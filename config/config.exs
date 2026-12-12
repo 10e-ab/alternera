@@ -250,7 +250,7 @@ config :alternera,
     # Outbound HTTP/1.1 (proxy -> upstream). The streaming pool's worker count
     # per upstream key is `H1ConnectionPool.default_size/0` (16), overridden
     # per tenant by `streaming_h1_pool_size`; there is no global knob for it.
-    # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
+    # Pool checkout timeout: how long a client waits to acquire a pooled connection.
     # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
     # for a limited pool of HTTP/1.1 connections to the same upstream.
     # Tunable at runtime via ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.
@@ -394,7 +394,7 @@ config :alternera,
     auth_cache_ttl_ms: 300_000,
     # API key validation cache (CachedApiKeyAuth plug)
     api_key_cache_ttl_ms: 60_000,
-    # Reverse-site sign-in by a proxy user's API key (Proxy.ApiKeySignIn):
+    # Reverse-site sign-in by a client's API key (Proxy.ApiKeySignIn):
     # how long another node keeps signing in a key that was revoked
     client_api_key_cache_ttl_ms: 30_000,
     # Trusted issuers' key sets (Proxy.JwksCache): how long a fetched set is
@@ -781,12 +781,12 @@ config :alternera, :actor_roles, Alternera.Accounts.EffectiveRole
 # named here so the SSL resources do not depend on the proxy at compile time.
 config :alternera, :ssl_notifier_effects, Alternera.Application.SSLNotifierEffects
 
-# Usage plans (`Alternera.Proxy.CallerLimits`): how often each node moves its quota
-# counts into `caller_quota_usage` and reads every node's totals back, and how long the
+# Usage plans (`Alternera.Proxy.ClientLimits`): how often each node moves its quota
+# counts into `client_quota_usage` and reads every node's totals back, and how long the
 # rows of an ended window are kept.
-config :alternera, :caller_limits,
-  caller_limits_flush_ms: 5_000,
-  caller_quota_retention_days: 90
+config :alternera, :client_limits,
+  client_limits_flush_ms: 5_000,
+  client_quota_retention_days: 90
 
 # What `Accounts` and `SettingsCache` ask of the parts above them
 # (`Alternera.Accounts.Hooks`, `Alternera.SettingsCache.Hooks`), named here so

@@ -19,13 +19,13 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   import Plug.Conn, only: [put_req_header: 3, get_resp_header: 2]
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.ReverseProxyTestHelpers
-  import Alternera.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_client: 2]
 
-  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.Pipelines
   alias Alternera.Proxy.AccessToken
   alias Alternera.Proxy.ApiKeySignIn
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.TestHelpers
   alias Alternera.TrafficRepo
@@ -36,7 +36,7 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
     on_exit(fn ->
       ApiKeySignIn.clear()
       JwtSignIn.clear()
-      CallerAssertion.clear()
+      ClientIdentityToken.clear()
     end)
 
     listeners = start_reverse_listeners!()
@@ -52,7 +52,7 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
       |> update_reverse_site!(%{sign_in: :required, sign_in_methods: [:tenant_token]})
 
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:api_key],
         reverse_site_ids: [site.id],
         token_scopes: ["orders:read", "orders:write"]
@@ -74,10 +74,10 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   end
 
   defp create_key!(user, tenant, actor) do
-    ProxyUserApiKey
+    ClientApiKey
     |> Ash.Changeset.for_create(
       :create,
-      %{proxy_user_id: user.id, tenant_id: tenant.id, name: "client"},
+      %{client_id: user.id, tenant_id: tenant.id, name: "client"},
       actor: actor,
       tenant: tenant.id
     )
@@ -141,7 +141,7 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
       assert header(token)["alg"] == "ES256"
 
       claims = claims(token)
-      assert claims["iss"] == CallerAssertion.issuer(ctx.tenant.id)
+      assert claims["iss"] == ClientIdentityToken.issuer(ctx.tenant.id)
       assert claims["sub"] == ctx.user.id
       assert claims["client_id"] == ctx.user.id
       assert claims["aud"] == "https://" <> ctx.host
@@ -328,7 +328,7 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   end
 
   describe "a site that accepts tenant tokens" do
-    test "signs the caller in as its proxy user; the upstream never sees the token", ctx do
+    test "signs the client in as its client; the upstream never sees the token", ctx do
       token = issue!(ctx)["access_token"]
 
       assert {:ok, %{status: 200, body: "upstream-ok"}} = site_request(ctx, "/tt-1", token)
@@ -344,7 +344,7 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
                  exchange_rows(
                    ctx.tenant.id,
                    "/tt-1",
-                   "status_code, auth_method, proxy_user_id::text, request_headers::text"
+                   "status_code, auth_method, client_id::text, request_headers::text"
                  )
 
         refute headers =~ token
@@ -428,16 +428,16 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
       assert upstream_request_count(ctx.upstream) == 0
     end
 
-    test "refuses a caller assertion of the same tenant presented as a token", ctx do
+    test "refuses a client identity token of the same tenant presented as a token", ctx do
       claims =
-        CallerAssertion.claims(
-          %{method: :api_key, proxy_user_id: ctx.user.id},
+        ClientIdentityToken.claims(
+          %{method: :api_key, client_id: ctx.user.id},
           ctx.tenant.id,
           "https://" <> ctx.host,
           60
         )
 
-      {:ok, assertion} = CallerAssertion.sign(ctx.tenant.id, claims)
+      {:ok, assertion} = ClientIdentityToken.sign(ctx.tenant.id, claims)
 
       assert {:ok, %{status: 401}} = site_request(ctx, "/tt-assertion", assertion)
       assert upstream_request_count(ctx.upstream) == 0

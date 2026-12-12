@@ -401,7 +401,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   # The draft's editing session went down (`Editing.SessionWatch`): the
   # tab joins it again or reads it again (`FlowEditing.session_down/4`),
-  # drawn or not, so its own client is not left in a session that is gone.
+  # drawn or not, so its own participant is not left in a session that is gone.
   def handle_info(
         {:editing_observed_down, key, {:session_down, pid, reason}},
         %{state: state},
@@ -494,9 +494,9 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   # Who is in the drawn editor's draft (`Editor.SessionBridge.tell_presence/1`),
   # for the title row while the Parallel or Text layout is shown; one that
   # comes after the layout went back to the canvas is the old editor's.
-  def handle_info({:pipeline_editor_presence, clients, me}, %{state: state}, _ctx) do
+  def handle_info({:pipeline_editor_presence, participants, me}, %{state: state}, _ctx) do
     if FlowParallel.parallel?(state),
-      do: {:ok, put_in(state.parallel[:presence], %{clients: clients, me: me}), []},
+      do: {:ok, put_in(state.parallel[:presence], %{participants: participants, me: me}), []},
       else: {:ok, state, []}
   end
 
@@ -620,7 +620,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   # Not drawn any more: the draft's changes are read when it is shown again.
   @impl AlterneraWeb.Workbench.Item
-  # The client it joined to edit is left too (`FlowEditing.leave/1`): the
+  # The participant it joined to edit is left too (`FlowEditing.leave/1`): the
   # draft stays, and the next change joins again.
   def deactivate(%{state: state}) do
     FlowState.unobserve_draft(state)

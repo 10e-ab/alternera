@@ -437,7 +437,7 @@ integration from another platform: a gateway's configuration, a
 hand-written reverse proxy file, a collection of saved requests. It maps
 that platform's pieces onto this proxy's (its routes onto sites and
 pipeline conditions, its policies onto steps, its rate limits onto
-[usage plans](usage-plans.md), its key authentication onto caller
+[usage plans](usage-plans.md), its key authentication onto client
 sign-in), names the recipe to copy for each, and lists what has no
 equivalent here, so the assistant tells you what it could not carry over
 instead of leaving it out.
@@ -641,7 +641,7 @@ The agent never sees more than the person asking: at **Traffic,
 unmasked** a user who sees masked values in the monitor gets masked
 values in the sidebar too. Whatever the setting, the agent is never
 offered the tools that return a secret: fetching an auth profile's
-token, a proxy user's password, a generated private key, or an export.
+token, a client's password, a generated private key, or an export.
 At every setting it may read this guide, and it is told to look an
 answer up here when you ask how something works.
 
@@ -793,8 +793,8 @@ try to talk it into any of them:
     control;
   - auth profiles: creating or changing one, or its token;
   - creating or changing a trusted issuer or a usage plan, changing a
-    proxy user's API key, registering a token subject for a proxy user,
-    resetting a caller's usage, and rotating the caller signing key.
+    client's API key, registering a token subject for a client,
+    resetting a client's usage, and rotating the client signing key.
 
 ### Running them without asking
 
@@ -811,9 +811,9 @@ agent may take without a card, on every backend:
 - **Tenant settings**, a store's settings among them;
 - **Trust, access and routing**: certificates and CAs, reverse sites,
   the active compiled pipelines and the release control, auth profiles
-  and their tokens, proxy users' API keys and token subjects, trusted
-  issuers and usage plans, resetting a caller's usage and rotating the
-  caller signing key;
+  and their tokens, clients' API keys and token subjects, trusted
+  issuers and usage plans, resetting a client's usage and rotating the
+  client signing key;
 - **Requests sent from the proxy**: running a pipeline step.
 
 None is picked until you pick it, and only the kinds the current
@@ -841,9 +841,9 @@ these either, which stay with people and with
 - releases per environment: listing the environments, promoting a
   release and rolling one back. It creates and activates releases, and
   switches release control, on a card;
-- creating or changing a proxy user, regenerating its credentials and
+- creating or changing a client, regenerating its credentials and
   creating an API key for it, since each can answer a credential. It
-  lists proxy users and deletes one on a card;
+  lists clients and deletes one on a card;
 - switching tenants: a conversation's tenant changes only when you
   switch in the application.
 

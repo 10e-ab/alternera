@@ -157,7 +157,7 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
   end
 
   defp people_foci(session) do
-    session |> Session.snapshot() |> Map.fetch!(:clients) |> Enum.map(& &1.focus)
+    session |> Session.snapshot() |> Map.fetch!(:participants) |> Enum.map(& &1.focus)
   end
 
   test "two people in the update review see each other", ctx do
@@ -167,10 +167,10 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     bob = open_review(ctx.bob)
     settle(ada)
 
-    refute has_element?(ada, "#diff-review-presence-clients", "Ada")
-    assert has_element?(ada, "#diff-review-presence-clients", "Bob")
-    assert has_element?(bob, "#diff-review-presence-clients", "Ada")
-    refute has_element?(bob, "#diff-review-presence-clients", "Bob")
+    refute has_element?(ada, "#diff-review-presence-participants", "Ada")
+    assert has_element?(ada, "#diff-review-presence-participants", "Bob")
+    assert has_element?(bob, "#diff-review-presence-participants", "Ada")
+    refute has_element?(bob, "#diff-review-presence-participants", "Bob")
   end
 
   # Review sessions are `:temporary` (`Editing.SessionSupervisor`): the
@@ -197,8 +197,8 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     end)
 
     settle(ada)
-    assert has_element?(ada, "#diff-review-presence-clients", "Bob")
-    assert has_element?(bob, "#diff-review-presence-clients", "Ada")
+    assert has_element?(ada, "#diff-review-presence-participants", "Bob")
+    assert has_element?(bob, "#diff-review-presence-participants", "Ada")
   end
 
   test "each chip says where that person is, and a click opens their item", ctx do
@@ -209,11 +209,11 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     settle(ada)
 
     # Ada is on 1, Bob passed over it to 2.
-    assert has_element?(ada, "#diff-review-presence-clients [data-editing-place]", "· 2")
-    assert has_element?(bob, "#diff-review-presence-clients [data-editing-place]", "· 1")
+    assert has_element?(ada, "#diff-review-presence-participants [data-editing-place]", "· 2")
+    assert has_element?(bob, "#diff-review-presence-participants [data-editing-place]", "· 1")
 
     ada
-    |> element("#diff-review-presence-clients button[phx-click='review_jump']")
+    |> element("#diff-review-presence-participants button[phx-click='review_jump']")
     |> render_click()
 
     html = render(ada)
@@ -222,7 +222,7 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     assert has_element?(ada, "#diff-review-presence-on-item", "Bob is on this")
 
     settle(bob)
-    assert has_element?(bob, "#diff-review-presence-clients [data-editing-place]", "· here")
+    assert has_element?(bob, "#diff-review-presence-participants [data-editing-place]", "· here")
   end
 
   test "the item open in the review goes into the assistant's page context", ctx do
@@ -484,7 +484,7 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
              "Ada is already reviewing. Reviewing together needs the collaborative editing licence; you are reviewing on your own."
            )
 
-    refute has_element?(bob, "#diff-review-presence-clients")
+    refute has_element?(bob, "#diff-review-presence-participants")
 
     # Bob is not in the session, so nothing tells his queue about Ada: he
     # starts on the first item and his own verdicts still work.
@@ -494,7 +494,7 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     assert render(bob) =~ "BBB two"
 
     settle(ada)
-    refute has_element?(ada, "#diff-review-presence-clients", "Bob")
+    refute has_element?(ada, "#diff-review-presence-participants", "Bob")
   end
 
   describe "the failure review" do
@@ -600,8 +600,8 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
       bob = open_failures(ctx.bob)
       assert has_element?(bob, "[data-review-item='failure:#{bob_test.id}']")
       settle(ada)
-      assert has_element?(ada, "#failure-review-presence-clients", "Bob")
-      assert has_element?(bob, "#failure-review-presence-clients", "Ada")
+      assert has_element?(ada, "#failure-review-presence-participants", "Bob")
+      assert has_element?(bob, "#failure-review-presence-participants", "Ada")
 
       session = Sessions.lookup(ctx.tenant.id)
       {:ok, agent_id, _snapshot} = Session.join(session, agent(ctx.ada_user), lease: true)

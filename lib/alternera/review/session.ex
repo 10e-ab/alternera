@@ -17,23 +17,23 @@ defmodule Alternera.Review.Session do
   `"candidate:<id>"` (a pending update candidate), `"failure:<test_id>"`
   or `"pipeline_failure:<pipeline_test_id>"`.
 
-  ## Clients
+  ## Participants
 
-  As in `Editing.Session`: a page joins as a process client (`lv:` id,
-  monitored), an agent as a lease client (`mcp:` id, no process, a lease
+  As in `Editing.Session`: a page joins as a process participant (`lv:` id,
+  monitored), an agent as a lease participant (`mcp:` id, no process, a lease
   renewed by each call and dropped by the heartbeat once it runs out).
-  A client watches (`:watch`) when its role may not write tests.
+  A participant watches (`:watch`) when its role may not write tests.
 
-  Process clients get `{:review, tenant_id, message}`:
+  Process participants get `{:review, tenant_id, message}`:
 
-    * `{:presence, clients}` — someone joined, left, or moved to an item
+    * `{:presence, participants}` — someone joined, left, or moved to an item
     * `{:proposals, proposals}` — a verdict was proposed or withdrawn
 
   ## Other instances
 
-  Clients are written to `Editing.Client` rows (`kind: :review`,
+  Participants are written to `Editing.Participant` rows (`kind: :review`,
   `document_id: "tenant"`) on every heartbeat; the session reads the other
-  instances' rows into its client list, so who is in the review and on
+  instances' rows into its participant list, so who is in the review and on
   which item crosses instances within about thirty seconds. Decisions
   reach another instance only when the nodes are clustered (the PubSub
   topic is local otherwise); the rows' own guards keep an unclustered race
@@ -54,7 +54,7 @@ defmodule Alternera.Review.Session do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Editing.Access, as: EditingAccess
-  alias Alternera.Editing.Client, as: ClientRow
+  alias Alternera.Editing.Participant, as: ParticipantRow
   alias Alternera.InstanceIdentity
   alias Alternera.Licensing
   alias Alternera.SystemActor
@@ -69,7 +69,7 @@ defmodule Alternera.Review.Session do
   @activity_cap 50
   @call_timeout 15_000
 
-  defmodule Client do
+  defmodule Participant do
     @moduledoc false
     defstruct [
       :id,
@@ -77,7 +77,7 @@ defmodule Alternera.Review.Session do
       :ref,
       :actor,
       :name,
-      :client_kind,
+      :participant_kind,
       :mode,
       :focus,
       :note,
@@ -95,7 +95,7 @@ defmodule Alternera.Review.Session do
     heartbeat_ms: @default_heartbeat_ms,
     lease_ms: @default_lease_ms,
     rate_per_s: @default_rate_per_s,
-    clients: %{},
+    participants: %{},
     remote: %{},
     proposals: %{},
     seq: 0,
@@ -103,7 +103,7 @@ defmodule Alternera.Review.Session do
     activity: []
   ]
 
-  @doc "The `document_id` the review's `Editing.Client` rows carry."
+  @doc "The `document_id` the review's `Editing.Participant` rows carry."
   def document_id, do: @document_id
 
   @doc false
@@ -113,59 +113,61 @@ defmodule Alternera.Review.Session do
   end
 
   @doc """
-  Joins the review. A process client passes `pid:`, a lease client
-  `lease: true`. Returns `{:ok, client_id, snapshot}`, or `{:error, reason}`
+  Joins the review. A process participant passes `pid:`, a lease participant
+  `lease: true`. Returns `{:ok, participant_id, snapshot}`, or `{:error, reason}`
   with `:denied` / `:unknown` (no role in the tenant, or it could not be
   read) or `{:review_cap, names}` (the licence, see the moduledoc).
   """
   def join(session, actor, opts), do: call(session, {:join, opts, actor})
 
   @doc "Leaves the review."
-  def leave(session, client_id), do: call(session, {:leave, client_id})
+  def leave(session, participant_id), do: call(session, {:leave, participant_id})
 
   @doc """
-  Puts a client on `item` (nil for none), with an optional `note` — what an
+  Puts a participant on `item` (nil for none), with an optional `note` — what an
   agent says it is doing there. The note stays until the next focus.
   """
-  def focus(session, client_id, item, note \\ nil),
-    do: call(session, {:focus, client_id, item, note})
+  def focus(session, participant_id, item, note \\ nil),
+    do: call(session, {:focus, participant_id, item, note})
 
   @doc """
-  Puts a client on the first of `items` that no other client, on this
+  Puts a participant on the first of `items` that no other participant, on this
   instance or another, is on, and returns it as `{:ok, item}`. When every
   one is held it takes the first anyway — someone being on an item is a
   hint, not a lock. `{:ok, nil}` for no items, focus untouched.
 
-  The pick and the focus are one call, so two clients opening the same
+  The pick and the focus are one call, so two participants opening the same
   queue at once get different items: picking from a snapshot and focusing
   afterwards let both see the first item free.
   """
-  def claim_first(session, client_id, items) when is_list(items),
-    do: call(session, {:claim_first, client_id, items})
+  def claim_first(session, participant_id, items) when is_list(items),
+    do: call(session, {:claim_first, participant_id, items})
 
   @doc """
   Proposes `verdict` (a string, as `Testing.Review` names them) on `item`
   with a `reason`, for a person to take with one click. One proposal per
   item; a newer one replaces it. A decision on the item clears it.
   """
-  def propose(session, client_id, item, verdict, reason, args \\ %{}),
-    do: call(session, {:propose, client_id, item, verdict, reason, args})
+  def propose(session, participant_id, item, verdict, reason, args \\ %{}),
+    do: call(session, {:propose, participant_id, item, verdict, reason, args})
 
   @doc "Withdraws the proposal on `item` (a person declined it)."
-  def drop_proposal(session, client_id, item),
-    do: call(session, {:drop_proposal, client_id, item})
+  def drop_proposal(session, participant_id, item),
+    do: call(session, {:drop_proposal, participant_id, item})
 
   @doc """
-  What happened since `seq`: decisions and proposals, the clients and the
+  What happened since `seq`: decisions and proposals, the participants and the
   open proposals. `truncated: true` when the history no longer reaches
   back that far.
   """
-  def changes_since(session, client_id, seq), do: call(session, {:changes_since, client_id, seq})
+  def changes_since(session, participant_id, seq),
+    do: call(session, {:changes_since, participant_id, seq})
 
-  @doc "Whether `client_id` was joined by the same user and key as `actor`."
-  def held_by?(session, client_id, actor), do: call(session, {:held_by?, client_id, actor})
+  @doc "Whether `participant_id` was joined by the same user and key as `actor`."
+  def held_by?(session, participant_id, actor),
+    do: call(session, {:held_by?, participant_id, actor})
 
-  @doc "Clients, proposals, recent activity and the history's last `seq`."
+  @doc "Participants, proposals, recent activity and the history's last `seq`."
   def snapshot(session), do: call(session, :snapshot)
 
   defp call(session, message), do: GenServer.call(session, message, @call_timeout)
@@ -217,11 +219,17 @@ defmodule Alternera.Review.Session do
 
     case join_access(state, actor, agent?) do
       {:granted, mode} ->
-        client = new_client(state, opts, actor, mode, agent?)
-        state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
-        upsert_row(state, client)
-        broadcast(state, {:presence, client_list(state)})
-        {:reply, {:ok, client.id, snapshot_of(state)}, state}
+        participant = new_participant(state, opts, actor, mode, agent?)
+
+        state =
+          cancel_idle(%{
+            state
+            | participants: Map.put(state.participants, participant.id, participant)
+          })
+
+        upsert_row(state, participant)
+        broadcast(state, {:presence, participant_list(state)})
+        {:reply, {:ok, participant.id, snapshot_of(state)}, state}
 
       refused ->
         Logger.warning(
@@ -233,55 +241,55 @@ defmodule Alternera.Review.Session do
     end
   end
 
-  def handle_call({:leave, client_id}, _from, state) do
-    {:reply, :ok, state |> drop_client(client_id) |> schedule_idle()}
+  def handle_call({:leave, participant_id}, _from, state) do
+    {:reply, :ok, state |> drop_participant(participant_id) |> schedule_idle()}
   end
 
-  def handle_call({:focus, client_id, item, note}, _from, state) do
+  def handle_call({:focus, participant_id, item, note}, _from, state) do
     with :ok <- valid_item(item, allow_nil: true),
-         {:ok, state} <- leased(state, client_id) do
-      {:reply, :ok, put_focus(state, client_id, item, note)}
+         {:ok, state} <- leased(state, participant_id) do
+      {:reply, :ok, put_focus(state, participant_id, item, note)}
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:claim_first, client_id, items}, _from, state) do
+  def handle_call({:claim_first, participant_id, items}, _from, state) do
     with :ok <- valid_items(items),
-         {:ok, state} <- leased(state, client_id) do
+         {:ok, state} <- leased(state, participant_id) do
       held =
         state
-        |> client_list()
-        |> Enum.reject(&(&1.id == client_id))
+        |> participant_list()
+        |> Enum.reject(&(&1.id == participant_id))
         |> MapSet.new(& &1.focus)
 
       case Enum.find(items, List.first(items), &(not MapSet.member?(held, &1))) do
         nil -> {:reply, {:ok, nil}, state}
-        item -> {:reply, {:ok, item}, put_focus(state, client_id, item, nil)}
+        item -> {:reply, {:ok, item}, put_focus(state, participant_id, item, nil)}
       end
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:propose, client_id, item, verdict, reason, args}, _from, state) do
+  def handle_call({:propose, participant_id, item, verdict, reason, args}, _from, state) do
     with :ok <- valid_item(item),
-         {:ok, state} <- leased(state, client_id) do
-      client = state.clients[client_id]
+         {:ok, state} <- leased(state, participant_id) do
+      participant = state.participants[participant_id]
 
       proposal = %{
         item: item,
         verdict: verdict,
         reason: reason,
         args: args || %{},
-        by: client.name,
-        client_id: client_id,
+        by: participant.name,
+        participant_id: participant_id,
         at: DateTime.utc_now()
       }
 
       state =
         %{state | proposals: Map.put(state.proposals, item, proposal)}
-        |> remember(%{type: "proposed", item: item, verdict: verdict, by: client.name})
+        |> remember(%{type: "proposed", item: item, verdict: verdict, by: participant.name})
 
       broadcast(state, {:proposals, state.proposals})
       {:reply, {:ok, proposal}, state}
@@ -290,24 +298,24 @@ defmodule Alternera.Review.Session do
     end
   end
 
-  def handle_call({:drop_proposal, client_id, item}, _from, state) do
-    case leased(state, client_id) do
-      {:ok, state} -> {:reply, :ok, decline(state, client_id, item)}
+  def handle_call({:drop_proposal, participant_id, item}, _from, state) do
+    case leased(state, participant_id) do
+      {:ok, state} -> {:reply, :ok, decline(state, participant_id, item)}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:changes_since, client_id, seq}, _from, state) do
-    case leased(state, client_id) do
+  def handle_call({:changes_since, participant_id, seq}, _from, state) do
+    case leased(state, participant_id) do
       {:ok, state} -> {:reply, {:ok, changes(state, seq)}, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:held_by?, client_id, actor}, _from, state) do
+  def handle_call({:held_by?, participant_id, actor}, _from, state) do
     held? =
-      case state.clients do
-        %{^client_id => %Client{actor: joined}} ->
+      case state.participants do
+        %{^participant_id => %Participant{actor: joined}} ->
           identity(actor) != :nobody and identity(joined) == identity(actor)
 
         _ ->
@@ -346,9 +354,12 @@ defmodule Alternera.Review.Session do
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    case Enum.find(state.clients, fn {_id, client} -> client.ref == ref end) do
-      {client_id, _client} -> {:noreply, state |> drop_client(client_id) |> schedule_idle()}
-      nil -> {:noreply, state}
+    case Enum.find(state.participants, fn {_id, participant} -> participant.ref == ref end) do
+      {participant_id, _participant} ->
+        {:noreply, state |> drop_participant(participant_id) |> schedule_idle()}
+
+      nil ->
+        {:noreply, state}
     end
   end
 
@@ -358,13 +369,13 @@ defmodule Alternera.Review.Session do
   end
 
   def handle_info(:idle_stop, state) do
-    if state.clients == %{}, do: {:stop, :normal, state}, else: {:noreply, state}
+    if state.participants == %{}, do: {:stop, :normal, state}, else: {:noreply, state}
   end
 
   # The tenant's tests topic carries the list's own messages too.
   def handle_info(_message, state), do: {:noreply, state}
 
-  # ── clients ─────────────────────────────────────────────────────────────
+  # ── participants ─────────────────────────────────────────────────────────────
 
   # Reviewing needs the role that writes tests, watching any role; only a
   # reviewing person counts against the licence.
@@ -384,27 +395,27 @@ defmodule Alternera.Review.Session do
     end
   end
 
-  defp new_client(state, opts, actor, mode, agent?) do
-    client =
+  defp new_participant(state, opts, actor, mode, agent?) do
+    participant =
       if Keyword.get(opts, :lease, false) do
-        %Client{id: "mcp:" <> Ecto.UUID.generate(), lease_until: now_ms() + state.lease_ms}
+        %Participant{id: "mcp:" <> Ecto.UUID.generate(), lease_until: now_ms() + state.lease_ms}
       else
         pid = Keyword.fetch!(opts, :pid)
-        %Client{id: "lv:" <> Ecto.UUID.generate(), pid: pid, ref: Process.monitor(pid)}
+        %Participant{id: "lv:" <> Ecto.UUID.generate(), pid: pid, ref: Process.monitor(pid)}
       end
 
     %{
-      client
+      participant
       | actor: actor,
         name: Review.actor_name(actor),
-        client_kind: if(agent?, do: :agent, else: :user),
+        participant_kind: if(agent?, do: :agent, else: :user),
         assistant_of: assistant_of(actor),
         mode: mode,
         joined_at: DateTime.utc_now()
     }
   end
 
-  defp decline(state, client_id, item) do
+  defp decline(state, participant_id, item) do
     case Map.pop(state.proposals, item) do
       {nil, _} ->
         state
@@ -415,7 +426,7 @@ defmodule Alternera.Review.Session do
             type: "declined",
             item: item,
             verdict: proposal.verdict,
-            by: state.clients[client_id].name
+            by: state.participants[participant_id].name
           })
 
         broadcast(state, {:proposals, state.proposals})
@@ -431,46 +442,47 @@ defmodule Alternera.Review.Session do
       seq: state.seq,
       events: events,
       truncated: is_integer(seq) and seq < floor,
-      clients: client_list(state),
+      participants: participant_list(state),
       proposals: Map.values(state.proposals)
     }
   end
 
-  defp drop_client(state, client_id) do
-    case Map.pop(state.clients, client_id) do
-      {nil, _clients} ->
+  defp drop_participant(state, participant_id) do
+    case Map.pop(state.participants, participant_id) do
+      {nil, _participants} ->
         state
 
-      {client, clients} ->
-        if client.ref, do: Process.demonitor(client.ref, [:flush])
-        delete_row(state, client_id)
-        state = %{state | clients: clients}
-        broadcast(state, {:presence, client_list(state)})
+      {participant, participants} ->
+        if participant.ref, do: Process.demonitor(participant.ref, [:flush])
+        delete_row(state, participant_id)
+        state = %{state | participants: participants}
+        broadcast(state, {:presence, participant_list(state)})
         state
     end
   end
 
-  # A lease client's call renews its lease and counts against its rate;
-  # a process client's passes untouched. An unknown client is refused.
-  defp leased(state, client_id) do
-    case state.clients do
-      %{^client_id => %Client{lease_until: until} = client} when is_integer(until) ->
+  # A lease participant's call renews its lease and counts against its rate;
+  # a process participant's passes untouched. An unknown participant is refused.
+  defp leased(state, participant_id) do
+    case state.participants do
+      %{^participant_id => %Participant{lease_until: until} = participant}
+      when is_integer(until) ->
         now = now_ms()
-        calls = Enum.filter(client.calls, &(now - &1 < 1_000))
+        calls = Enum.filter(participant.calls, &(now - &1 < 1_000))
 
         if length(calls) >= state.rate_per_s do
           Logger.warning(
-            "Review session of tenant #{state.tenant_id}: #{client_id} refused: " <>
+            "Review session of tenant #{state.tenant_id}: #{participant_id} refused: " <>
               "more than #{state.rate_per_s} calls a second"
           )
 
           {:error, :rate_limited}
         else
-          client = %{client | calls: [now | calls], lease_until: now + state.lease_ms}
-          {:ok, put_in(state.clients[client_id], client)}
+          participant = %{participant | calls: [now | calls], lease_until: now + state.lease_ms}
+          {:ok, put_in(state.participants[participant_id], participant)}
         end
 
-      %{^client_id => _client} ->
+      %{^participant_id => _participant} ->
         {:ok, state}
 
       _ ->
@@ -478,16 +490,16 @@ defmodule Alternera.Review.Session do
     end
   end
 
-  defp put_focus(state, client_id, item, note) do
-    client = state.clients[client_id]
+  defp put_focus(state, participant_id, item, note) do
+    participant = state.participants[participant_id]
 
-    if client.focus == item and client.note == note do
+    if participant.focus == item and participant.note == note do
       state
     else
-      client = %{client | focus: item, note: note}
-      state = put_in(state.clients[client_id], client)
-      upsert_row(state, client)
-      broadcast(state, {:presence, client_list(state)})
+      participant = %{participant | focus: item, note: note}
+      state = put_in(state.participants[participant_id], participant)
+      upsert_row(state, participant)
+      broadcast(state, {:presence, participant_list(state)})
       state
     end
   end
@@ -509,14 +521,14 @@ defmodule Alternera.Review.Session do
     %{state | seq: seq, history: Enum.take([{seq, event} | state.history], @history_cap)}
   end
 
-  defp client_list(state) do
+  defp participant_list(state) do
     local =
-      state.clients
+      state.participants
       |> Map.values()
       |> Enum.sort_by(& &1.joined_at, DateTime)
-      |> Enum.map(fn client ->
-        client
-        |> Map.take([:id, :name, :client_kind, :mode, :focus, :note, :assistant_of])
+      |> Enum.map(fn participant ->
+        participant
+        |> Map.take([:id, :name, :participant_kind, :mode, :focus, :note, :assistant_of])
         |> Map.put(:remote, false)
       end)
 
@@ -524,16 +536,16 @@ defmodule Alternera.Review.Session do
   end
 
   defp broadcast(state, message) do
-    Enum.each(state.clients, fn
-      {_id, %Client{pid: nil}} -> :ok
-      {_id, client} -> send(client.pid, {:review, state.tenant_id, message})
+    Enum.each(state.participants, fn
+      {_id, %Participant{pid: nil}} -> :ok
+      {_id, participant} -> send(participant.pid, {:review, state.tenant_id, message})
     end)
   end
 
   defp snapshot_of(state) do
     %{
       tenant_id: state.tenant_id,
-      clients: client_list(state),
+      participants: participant_list(state),
       proposals: state.proposals,
       activity: state.activity,
       seq: state.seq
@@ -543,7 +555,7 @@ defmodule Alternera.Review.Session do
   # ── the licence ─────────────────────────────────────────────────────────
 
   # Editing.Session's count: other users with a reviewing (`:edit`)
-  # client here, and other instances' live user rows, read now.
+  # participant here, and other instances' live user rows, read now.
   defp review_cap(state, actor) do
     if Licensing.feature_enabled?(:collaborative_editing) do
       :granted
@@ -551,14 +563,15 @@ defmodule Alternera.Review.Session do
       me = actor_id(actor)
 
       local =
-        for {_id, %Client{mode: :edit, client_kind: :user} = client} <- state.clients,
-            actor_id(client.actor) != me,
-            do: client.name
+        for {_id, %Participant{mode: :edit, participant_kind: :user} = participant} <-
+              state.participants,
+            actor_id(participant.actor) != me,
+            do: participant.name
 
       remote =
         for row <- read_rows(state),
             row.mode == :edit,
-            row.client_kind != :agent,
+            row.participant_kind != :agent,
             row.instance_id != InstanceIdentity.id(),
             do: row.name
 
@@ -571,32 +584,37 @@ defmodule Alternera.Review.Session do
 
   # ── other instances ─────────────────────────────────────────────────────
 
-  defp beat(%{clients: clients} = state) when clients == %{}, do: state
+  defp beat(%{participants: participants} = state) when participants == %{}, do: state
 
   defp beat(state) do
     now = now_ms()
 
     state =
-      state.clients
-      |> Enum.filter(fn {_id, client} -> client.lease_until && client.lease_until < now end)
-      |> Enum.reduce(state, fn {client_id, _client}, state ->
-        Logger.info("Review session of tenant #{state.tenant_id}: lease of #{client_id} ran out")
-        drop_client(state, client_id)
+      state.participants
+      |> Enum.filter(fn {_id, participant} ->
+        participant.lease_until && participant.lease_until < now
+      end)
+      |> Enum.reduce(state, fn {participant_id, _participant}, state ->
+        Logger.info(
+          "Review session of tenant #{state.tenant_id}: lease of #{participant_id} ran out"
+        )
+
+        drop_participant(state, participant_id)
       end)
 
-    Enum.each(state.clients, fn {_id, client} -> upsert_row(state, client) end)
+    Enum.each(state.participants, fn {_id, participant} -> upsert_row(state, participant) end)
     me = InstanceIdentity.id()
 
     remote =
       for row <- read_rows(state),
           row.instance_id != me,
-          not Map.has_key?(state.clients, row.client_id),
+          not Map.has_key?(state.participants, row.participant_id),
           into: %{} do
-        {row.client_id,
+        {row.participant_id,
          %{
-           id: row.client_id,
+           id: row.participant_id,
            name: row.name,
-           client_kind: row.client_kind,
+           participant_kind: row.participant_kind,
            mode: row.mode,
            focus: row.focus,
            note: nil,
@@ -607,27 +625,27 @@ defmodule Alternera.Review.Session do
 
     if remote != state.remote do
       state = %{state | remote: remote}
-      broadcast(state, {:presence, client_list(state)})
+      broadcast(state, {:presence, participant_list(state)})
       state
     else
       state
     end
   end
 
-  defp upsert_row(state, client) do
-    ClientRow
+  defp upsert_row(state, participant) do
+    ParticipantRow
     |> Ash.Changeset.for_create(
       :upsert,
       %{
         tenant_id: state.tenant_id,
         kind: :review,
         document_id: @document_id,
-        client_id: client.id,
+        participant_id: participant.id,
         instance_id: InstanceIdentity.id(),
-        name: client.name,
-        client_kind: client.client_kind,
-        mode: client.mode,
-        focus: client.focus,
+        name: participant.name,
+        participant_kind: participant.participant_kind,
+        mode: participant.mode,
+        focus: participant.focus,
         last_seen: DateTime.utc_now()
       },
       system(state)
@@ -639,14 +657,14 @@ defmodule Alternera.Review.Session do
 
       {:error, error} ->
         Logger.error(
-          "Review session of tenant #{state.tenant_id}: client row of #{client.id} not written: " <>
+          "Review session of tenant #{state.tenant_id}: participant row of #{participant.id} not written: " <>
             inspect(error)
         )
     end
   end
 
   defp read_rows(state) do
-    ClientRow
+    ParticipantRow
     |> Ash.Query.for_read(:for_draft, %{kind: :review, document_id: @document_id}, system(state))
     |> Ash.read()
     |> case do
@@ -655,17 +673,17 @@ defmodule Alternera.Review.Session do
 
       {:error, error} ->
         Logger.error(
-          "Review session of tenant #{state.tenant_id}: client rows not read: #{inspect(error)}"
+          "Review session of tenant #{state.tenant_id}: participant rows not read: #{inspect(error)}"
         )
 
         []
     end
   end
 
-  defp delete_row(state, client_id) do
-    ClientRow
+  defp delete_row(state, participant_id) do
+    ParticipantRow
     |> Ash.Query.filter(
-      kind == :review and document_id == ^@document_id and client_id == ^client_id
+      kind == :review and document_id == ^@document_id and participant_id == ^participant_id
     )
     |> Ash.read(system(state))
     |> case do
@@ -677,7 +695,7 @@ defmodule Alternera.Review.Session do
 
             {:error, error} ->
               Logger.warning(
-                "Review session of tenant #{state.tenant_id}: client row #{client_id} " <>
+                "Review session of tenant #{state.tenant_id}: participant row #{participant_id} " <>
                   "not deleted: #{inspect(error)}"
               )
           end
@@ -685,7 +703,7 @@ defmodule Alternera.Review.Session do
 
       {:error, error} ->
         Logger.warning(
-          "Review session of tenant #{state.tenant_id}: client row of #{client_id} not read: " <>
+          "Review session of tenant #{state.tenant_id}: participant row of #{participant_id} not read: " <>
             inspect(error)
         )
     end
@@ -693,13 +711,14 @@ defmodule Alternera.Review.Session do
     # The connection's owner went away mid-query: the pool exits the caller.
     :exit, reason ->
       Logger.warning(
-        "Review session of tenant #{state.tenant_id}: client row of #{client_id} not deleted: " <>
+        "Review session of tenant #{state.tenant_id}: participant row of #{participant_id} not deleted: " <>
           inspect(reason)
       )
   end
 
-  defp schedule_idle(%{clients: clients, idle_timer: nil} = state) when clients == %{},
-    do: %{state | idle_timer: Process.send_after(self(), :idle_stop, state.idle_ms)}
+  defp schedule_idle(%{participants: participants, idle_timer: nil} = state)
+       when participants == %{},
+       do: %{state | idle_timer: Process.send_after(self(), :idle_stop, state.idle_ms)}
 
   defp schedule_idle(state), do: state
 

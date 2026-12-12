@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.TrustedIssuer do
   @moduledoc """
-  An identity provider whose tokens a reverse site may sign callers in with
+  An identity provider whose tokens a reverse site may sign clients in with
   (`Proxy.JwtSignIn`), checked one of two ways, its `kind`:
 
   * `:jwt` — a JWT whose `iss` is `issuer`, signed by a key in the JSON Web
@@ -16,8 +16,8 @@ defmodule Alternera.Accounts.TrustedIssuer do
   A site names the issuers it trusts (`ReverseSite.trusted_issuer_ids`). The
   token's subject, the claim `subject_claim` names (`sub` by default; a
   client-credentials token usually carries `client_id`), is looked up among
-  the tenant's mapped subjects (`ProxyUserJwtSubject`): a mapped caller signs
-  in as that proxy user, with its groups. An unmapped one is refused unless
+  the tenant's mapped subjects (`ClientJwtSubject`): a mapped client signs
+  in as that client, with its groups. An unmapped one is refused unless
   `accept_unmapped_subjects` is set, and then exists only for the request,
   with the groups the `groups_claim` names in its token.
 
@@ -25,8 +25,8 @@ defmodule Alternera.Accounts.TrustedIssuer do
   string or a list; `scp` is another common name) for a pipeline's access
   block.
 
-  `unmapped_usage_plan_id` is the usage plan its unmapped callers are
-  counted against, each by its subject (`Proxy.CallerLimits`).
+  `unmapped_usage_plan_id` is the usage plan its unmapped clients are
+  counted against, each by its subject (`Proxy.ClientLimits`).
   """
 
   use Ash.Resource,
@@ -114,7 +114,7 @@ defmodule Alternera.Accounts.TrustedIssuer do
   changes do
     change Alternera.Accounts.Changes.ForgetTrustedIssuer, on: [:create, :update, :destroy]
 
-    change {Alternera.Accounts.Changes.BroadcastCallerLimitsChanged,
+    change {Alternera.Accounts.Changes.BroadcastClientLimitsChanged,
             attributes: [:unmapped_usage_plan_id]},
            on: [:create, :update, :destroy]
   end
@@ -204,7 +204,7 @@ defmodule Alternera.Accounts.TrustedIssuer do
       public? true
       constraints min_length: 1, max_length: 100
 
-      description "The claim that names the caller: `sub` for a user's token, often `client_id` or `azp` for a client-credentials one."
+      description "The claim that names the client: `sub` for a user's token, often `client_id` or `azp` for a client-credentials one."
     end
 
     attribute :scope_claim, :string do
@@ -220,7 +220,7 @@ defmodule Alternera.Accounts.TrustedIssuer do
       public? true
       constraints max_length: 100
 
-      description "The claim an unmapped caller's groups are read from, a list of names; empty means such a caller has none. A mapped caller has its proxy user's groups."
+      description "The claim an unmapped client's groups are read from, a list of names; empty means such a client has none. A mapped client has its client's groups."
     end
 
     attribute :accept_unmapped_subjects, :boolean do
@@ -228,7 +228,7 @@ defmodule Alternera.Accounts.TrustedIssuer do
       default false
       public? true
 
-      description "Sign in a caller whose subject is mapped to no proxy user, for that request only. Off: such a token is refused with 401."
+      description "Sign in a client whose subject is mapped to no client, for that request only. Off: such a token is refused with 401."
     end
 
     attribute :active, :boolean do
@@ -247,14 +247,14 @@ defmodule Alternera.Accounts.TrustedIssuer do
       public? true
     end
 
-    has_many :subjects, Alternera.Accounts.ProxyUserJwtSubject
+    has_many :subjects, Alternera.Accounts.ClientJwtSubject
 
     belongs_to :unmapped_usage_plan, Alternera.Accounts.UsagePlan do
       allow_nil? true
       public? true
       attribute_writable? true
 
-      description "The usage plan of the callers this provider signs in with no proxy user, each counted by its subject. Empty: the site's default plan applies."
+      description "The usage plan of the clients this provider signs in with no client, each counted by its subject. Empty: the site's default plan applies."
     end
   end
 

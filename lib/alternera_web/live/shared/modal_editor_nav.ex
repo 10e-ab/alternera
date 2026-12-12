@@ -24,11 +24,11 @@ defmodule AlterneraWeb.Live.Shared.ModalEditorNav do
 
   An editor component joins an editing session
   (`Alternera.Editing.Session`) when it mounts. A live component has no
-  unmount callback, and the session drops a client only when it leaves or its
+  unmount callback, and the session drops a participant only when it leaves or its
   process (the LiveView) dies, so after a patch to another editor or to the
-  list the old editor's client would stay joined: its presence chip lingers
+  list the old editor's participant would stay joined: its presence chip lingers
   in that draft and the session never idles. The editor tells the page which
-  session it joined (`{:editor_session, editor_id, pid, client_id}`, sent by
+  session it joined (`{:editor_session, editor_id, pid, participant_id}`, sent by
   the editor under its own message name); the page keeps it with
   `track_session/5` and calls `release_session/2` after every
   `handle_params/3`, which leaves the session once the editor shown is
@@ -134,12 +134,12 @@ defmodule AlterneraWeb.Live.Shared.ModalEditorNav do
   """
   @spec track_session(Phoenix.LiveView.Socket.t(), term(), pid(), String.t(), term()) ::
           Phoenix.LiveView.Socket.t()
-  def track_session(socket, editor_id, pid, client_id, current) do
-    session = %{editor_id: editor_id, pid: pid, client_id: client_id}
+  def track_session(socket, editor_id, pid, participant_id, current) do
+    session = %{editor_id: editor_id, pid: pid, participant_id: participant_id}
 
     if not is_nil(current) and editor_id == current do
       case socket.assigns[:editor_session] do
-        %{pid: ^pid, client_id: ^client_id} ->
+        %{pid: ^pid, participant_id: ^participant_id} ->
           :ok
 
         # The same editor joined another session (another tenant's): the
@@ -161,7 +161,7 @@ defmodule AlterneraWeb.Live.Shared.ModalEditorNav do
   @doc """
   Leaves the kept session when its editor is not the one shown now
   (`current`, nil when no editor is), so a patch to another editor or to
-  the list does not leave this page's client in it. A patch that stays on
+  the list does not leave this page's participant in it. A patch that stays on
   the same editor keeps it.
   """
   @spec release_session(Phoenix.LiveView.Socket.t(), term()) :: Phoenix.LiveView.Socket.t()
@@ -181,13 +181,13 @@ defmodule AlterneraWeb.Live.Shared.ModalEditorNav do
 
   @doc """
   Leaves a session kept as `track_session/5` keeps it (`%{editor_id, pid,
-  client_id}`): for a host that tracks its editors' sessions itself (the
+  participant_id}`): for a host that tracks its editors' sessions itself (the
   Workbench's test tab). A session that is gone (it stopped, or the call
   timed out) has nothing to leave; that is logged and the host goes on.
   """
-  @spec leave(%{editor_id: term(), pid: pid(), client_id: String.t()}) :: :ok
-  def leave(%{pid: pid, client_id: client_id, editor_id: editor_id}) do
-    Session.leave(pid, client_id)
+  @spec leave(%{editor_id: term(), pid: pid(), participant_id: String.t()}) :: :ok
+  def leave(%{pid: pid, participant_id: participant_id, editor_id: editor_id}) do
+    Session.leave(pid, participant_id)
   catch
     :exit, reason ->
       Logger.warning(

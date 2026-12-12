@@ -7,13 +7,13 @@ defmodule Alternera.TrustedProxies do
   call `resolve/2` with the peer and headers they hold.
 
   `conn.remote_ip` is the address that opened the socket. With nothing in front
-  of Phoenix that is the caller, which is what
+  of Phoenix that is the client, which is what
   `Alternera.Proxy.AuthRateLimiter` wants: it blocks an address for a
   minute after ten failed authentications, and `WebhookController` keys token
   guesses on it. Put an HTTP-terminating balancer in front — the topology
   `docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` describes for the web port — and
-  every caller arrives from the balancer instead, so ten bad tokens from
-  anyone lock out every legitimate webhook caller for the block duration.
+  every client arrives from the balancer instead, so ten bad tokens from
+  anyone lock out every legitimate webhook client for the block duration.
 
   ## Why an allowlist, and why from the right
 
@@ -24,7 +24,7 @@ defmodule Alternera.TrustedProxies do
   `option forwardfor`, nginx's `$proxy_add_x_forwarded_for`, and this
   product's own reverse proxy — see `H1PoolForwarder`'s `reverse_chain_xff/2`)
   puts the address it observed at the end, so the last entry is the proxy's
-  word, not the caller's.
+  word, not the client's.
 
   That only holds while every request really did pass through such a hop, and
   nothing in a request can tell you whether it did. So the peer address
@@ -32,7 +32,7 @@ defmodule Alternera.TrustedProxies do
   `:web_trusted_proxies`, and the chain is then walked right-to-left past
   further trusted hops, since with two proxies in front the last entry is the
   inner one rather than the client. The first untrusted address found that way
-  is the closest thing to the caller that anyone in the path vouched for.
+  is the closest thing to the client that anyone in the path vouched for.
 
   ## Configuration
 
@@ -58,7 +58,7 @@ defmodule Alternera.TrustedProxies do
   The client address for a request whose socket peer is `peer` and whose
   `X-Forwarded-For` header values are `forwarded`, by the rules above.
 
-  For callers that have no `Plug.Conn`: a LiveView reads the peer and the
+  For clients that have no `Plug.Conn`: a LiveView reads the peer and the
   headers from its socket's connect info (`:peer_data`, `:x_headers`).
   """
   @spec resolve(:inet.ip_address(), [String.t()]) :: :inet.ip_address()
@@ -76,7 +76,7 @@ defmodule Alternera.TrustedProxies do
     if trusted?(peer, trusted) do
       client_from_forwarded(forwarded, trusted) || peer
     else
-      # The caller did not come through a named proxy, so its header is its own
+      # The client did not come through a named proxy, so its header is its own
       # claim about itself and is ignored.
       peer
     end

@@ -39,10 +39,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     settle(ctx)
 
     # Each header shows the others, never the viewer's own chip.
-    assert has_element?(a, "#editing-presence [data-editing-client]", "Bob")
-    refute has_element?(a, "#editing-presence [data-editing-client]", "Ada")
-    assert has_element?(b, "#editing-presence [data-editing-client]", "Ada")
-    refute has_element?(b, "#editing-presence [data-editing-client]", "Bob")
+    assert has_element?(a, "#editing-presence [data-editing-participant]", "Bob")
+    refute has_element?(a, "#editing-presence [data-editing-participant]", "Ada")
+    assert has_element?(b, "#editing-presence [data-editing-participant]", "Ada")
+    refute has_element?(b, "#editing-presence [data-editing-participant]", "Bob")
 
     key = node_key(a, @tag_card)
 
@@ -88,9 +88,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     focus(a, "tag", "description")
     settle(ctx)
 
-    assert has_element?(b, "#editing-in-tag-description [data-editing-client]", "Ada")
+    assert has_element?(b, "#editing-in-tag-description [data-editing-participant]", "Ada")
     refute has_element?(b, "#editing-in-tag-description [data-editing-typing]")
-    assert has_element?(b, "##{@tag_card}-editing-clients [data-editing-client]", "Ada")
+    assert has_element?(b, "##{@tag_card}-editing-participants [data-editing-participant]", "Ada")
     assert has_element?(b, "##{@tag_card}[data-editing-others]")
     refute has_element?(b, "##{@tag_card}-description[disabled]")
     # Nobody sees themselves in a field.
@@ -108,10 +108,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     # A step's plugin settings are one field (E1), open to the others too.
     focus(a, "script-1", "settings")
     settle(ctx)
-    assert has_element?(b, "#editing-in-script-1-settings [data-editing-client]", "Ada")
-    assert has_element?(b, "##{@script_card}-editing-clients", "Ada")
+    assert has_element?(b, "#editing-in-script-1-settings [data-editing-participant]", "Ada")
+    assert has_element?(b, "##{@script_card}-editing-participants", "Ada")
     refute has_element?(b, "##{@script_card}-step-settings[disabled]")
-    refute has_element?(b, "##{@tag_card}-editing-clients")
+    refute has_element?(b, "##{@tag_card}-editing-participants")
     refute has_element?(b, "##{@tag_card}[data-editing-others]")
   end
 
@@ -127,7 +127,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     focus(a, "meta", "over_limit")
     settle(ctx)
 
-    assert has_element?(b, "#editing-in-meta-over_limit [data-editing-client]", "Ada")
+    assert has_element?(b, "#editing-in-meta-over_limit [data-editing-participant]", "Ada")
     refute has_element?(a, "#editing-in-meta-over_limit")
   end
 
@@ -143,7 +143,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     focus(a, "meta", "failure_log_level")
     settle(ctx)
 
-    assert has_element?(b, "#editing-in-meta-failure_log_level [data-editing-client]", "Ada")
+    assert has_element?(b, "#editing-in-meta-failure_log_level [data-editing-participant]", "Ada")
     refute has_element?(a, "#editing-in-meta-failure_log_level")
 
     a
@@ -171,7 +171,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     settle(ctx)
 
     assert has_element?(b, "#editing-in-tag-description [data-editing-typing]", "Ada is typing")
-    assert has_element?(b, "##{@tag_card}-editing-clients", "is typing")
+    assert has_element?(b, "##{@tag_card}-editing-participants", "is typing")
 
     # A change without the focus on the field shows the typing all the same.
     focus(a, "meta", nil)
@@ -237,12 +237,17 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     a |> element("#pipeline-editor-form") |> render_hook("editing_focus", %{"node" => "answer"})
     settle(ctx)
 
-    assert has_element?(b, "##{@answer_card}-editing-clients [data-editing-client]", "Ada")
+    assert has_element?(
+             b,
+             "##{@answer_card}-editing-participants [data-editing-participant]",
+             "Ada"
+           )
+
     assert has_element?(b, "##{@answer_card}[data-editing-others]")
-    refute has_element?(b, "##{@tag_card}-editing-clients")
+    refute has_element?(b, "##{@tag_card}-editing-participants")
     refute has_element?(b, "##{@tag_card}[data-editing-others]")
     # Nobody's own focus is shown back to them.
-    refute has_element?(a, "##{@answer_card}-editing-clients")
+    refute has_element?(a, "##{@answer_card}-editing-participants")
     refute has_element?(a, "##{@answer_card}[data-editing-others]")
 
     # Out of a field into the rest of its step: still in the step.
@@ -252,12 +257,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     focus(a, "tag", nil)
     settle(ctx)
     refute has_element?(b, "#editing-in-tag-description")
-    assert has_element?(b, "##{@tag_card}-editing-clients", "Ada")
-    refute has_element?(b, "##{@answer_card}-editing-clients")
+    assert has_element?(b, "##{@tag_card}-editing-participants", "Ada")
+    refute has_element?(b, "##{@answer_card}-editing-participants")
 
     blur(a)
     settle(ctx)
-    refute has_element?(b, "##{@tag_card}-editing-clients")
+    refute has_element?(b, "##{@tag_card}-editing-participants")
     refute has_element?(b, "[data-editing-others]")
   end
 
@@ -281,7 +286,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     assert log =~ "refused set_step_description: watching"
     assert step(ctx, "tag")["description"] in [nil, ""]
 
-    # Ada's page goes away (a closed browser tab), and with it her client.
+    # Ada's page goes away (a closed browser tab), and with it her participant.
     Process.flag(:trap_exit, true)
     ref = Process.monitor(a.pid)
     Process.exit(a.pid, :kill)
@@ -307,8 +312,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
     settle(ctx)
 
     assert has_element?(c, "#pipeline-editor-fields[disabled]")
-    assert has_element?(c, "#editing-presence [data-editing-client]", "Ada")
-    assert has_element?(c, "#editing-presence [data-editing-client]", "Bob")
+    assert has_element?(c, "#editing-presence [data-editing-participant]", "Ada")
+    assert has_element?(c, "#editing-presence [data-editing-participant]", "Bob")
     assert has_element?(a, "#editing-presence [data-editing-mode='watch']", "Vic")
     assert has_element?(b, "#editing-presence [data-editing-mode='watch']", "Vic")
     refute has_element?(a, "#editing-presence [data-editing-mode='watch']", "Bob")

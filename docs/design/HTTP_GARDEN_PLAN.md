@@ -225,7 +225,7 @@ build says so** ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md)
 from its parsed view, erasing exactly these five findings, so the echo is
 reached by resolving `a` to loopback instead; and the driver's connection
 arrives as `127.0.0.1` (a real tenant's IP identity), so the identity comes
-from a source-bound relay in the runner's BEAM rather than a proxy user on
+from a source-bound relay in the runner's BEAM rather than a client on
 the docker gateway. What survived: `port: <ours>` in
 `external-services.yml`. Same driver, same corpus,
 suite id `http-garden-forward`. Not in v1 because it needs auth fixtures
@@ -462,7 +462,7 @@ confirm the forward-port claim before phase 2 is planned.
 
 ## 10. Parked
 
-- **`http-garden-forward`** — §4. Needs an IP-authed proxy user fixture
+- **`http-garden-forward`** — §4. Needs an IP-authed client fixture
   and a `rewrite_host` pipeline fixture in `Conformance.Fixtures`.
 - **Fuzzing** (`mutations.py`) as a manual, non-baseline mode: the driver
   gains `--fuzz N` and writes discrepancies as observations, never cases.

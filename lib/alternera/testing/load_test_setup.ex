@@ -1,6 +1,6 @@
 defmodule Alternera.Testing.LoadTestSetup do
   @moduledoc """
-  Sets up a dedicated tenant and proxy user for load testing.
+  Sets up a dedicated tenant and client for load testing.
   Uses IP 127.0.0.4 for authentication to isolate load test traffic.
 
   Called via RPC from load_test/setup_load_test.sh and load_test/run_load_test.sh
@@ -10,8 +10,8 @@ defmodule Alternera.Testing.LoadTestSetup do
   require Ash.Query
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.ProxyIpAddress
-  alias Alternera.Accounts.ProxyUser
   alias Alternera.Accounts.Tenant
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
@@ -22,7 +22,7 @@ defmodule Alternera.Testing.LoadTestSetup do
   alias Alternera.Testing.PipelineProfiles
 
   @tenant_name "Load Test"
-  @proxy_user_display_name "Load Test User"
+  @client_display_name "Load Test User"
   @api_key_name "Load Test Runner API Key"
   @load_test_ip "127.0.0.4"
   @reverse_host "load-reverse.test"
@@ -58,15 +58,15 @@ defmodule Alternera.Testing.LoadTestSetup do
   }
 
   @doc """
-  Ensures the load test tenant, proxy user, and IP authorization exist.
+  Ensures the load test tenant, client, and IP authorization exist.
   Returns {:ok, tenant_id} or {:error, reason}.
   """
   def ensure_setup do
     Logger.info("Setting up Load Test tenant and user...")
 
     with {:ok, tenant} <- ensure_tenant(),
-         {:ok, proxy_user} <- ensure_proxy_user(tenant),
-         {:ok, _ip} <- ensure_ip_address(proxy_user, tenant),
+         {:ok, client} <- ensure_client(tenant),
+         {:ok, _ip} <- ensure_ip_address(client, tenant),
          {:ok, _key} <- ensure_api_key(tenant) do
       Logger.info(
         "Load Test setup complete (tenant: #{short_id(tenant.id)}, IP: #{@load_test_ip})"
@@ -649,28 +649,28 @@ defmodule Alternera.Testing.LoadTestSetup do
     )
   end
 
-  defp ensure_proxy_user(tenant) do
-    case find_proxy_user(tenant) do
-      {:ok, proxy_user} when not is_nil(proxy_user) ->
-        Logger.info("Found existing Load Test proxy user")
-        ensure_test_control_headers(proxy_user)
+  defp ensure_client(tenant) do
+    case find_client(tenant) do
+      {:ok, client} when not is_nil(client) ->
+        Logger.info("Found existing Load Test client")
+        ensure_test_control_headers(client)
 
       _ ->
-        Logger.info("Creating Load Test proxy user...")
-        create_proxy_user(tenant)
+        Logger.info("Creating Load Test client...")
+        create_client(tenant)
     end
   end
 
-  defp find_proxy_user(tenant) do
-    ProxyUser
-    |> Ash.Query.filter(tenant_id == ^tenant.id and display_name == @proxy_user_display_name)
+  defp find_client(tenant) do
+    Client
+    |> Ash.Query.filter(tenant_id == ^tenant.id and display_name == @client_display_name)
     |> Ash.read_one(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_proxy_user(tenant) do
-    ProxyUser.create(
+  defp create_client(tenant) do
+    Client.create(
       %{
-        display_name: @proxy_user_display_name,
+        display_name: @client_display_name,
         auth_methods: [:ip],
         auth_match: :any,
         active: true,
@@ -683,24 +683,24 @@ defmodule Alternera.Testing.LoadTestSetup do
   end
 
   # Load scenarios send the ALTERNERA-TEST-* headers as this user, which
-  # a proxy user has to be opted in to. A user created by an earlier setup is
+  # a client has to be opted in to. A user created by an earlier setup is
   # converged, not skipped.
-  defp ensure_test_control_headers(%{test_control_headers: true} = proxy_user),
-    do: {:ok, proxy_user}
+  defp ensure_test_control_headers(%{test_control_headers: true} = client),
+    do: {:ok, client}
 
-  defp ensure_test_control_headers(proxy_user) do
-    Logger.info("Enabling test-control headers for the Load Test proxy user")
+  defp ensure_test_control_headers(client) do
+    Logger.info("Enabling test-control headers for the Load Test client")
 
-    case ProxyUser.update(proxy_user, %{test_control_headers: true},
+    case Client.update(client, %{test_control_headers: true},
            authorize?: false,
-           tenant: proxy_user.tenant_id
+           tenant: client.tenant_id
          ) do
       {:ok, updated} ->
         {:ok, updated}
 
       {:error, error} ->
         Logger.error(
-          "Could not enable test-control headers for the Load Test proxy user: " <>
+          "Could not enable test-control headers for the Load Test client: " <>
             inspect(error)
         )
 
@@ -993,29 +993,29 @@ defmodule Alternera.Testing.LoadTestSetup do
     end
   end
 
-  defp ensure_ip_address(proxy_user, tenant) do
-    case find_ip_address(proxy_user, tenant) do
+  defp ensure_ip_address(client, tenant) do
+    case find_ip_address(client, tenant) do
       {:ok, ip} when not is_nil(ip) ->
         Logger.info("Found existing IP authorization for #{@load_test_ip}")
         {:ok, ip}
 
       _ ->
         Logger.info("Creating IP authorization for #{@load_test_ip}...")
-        create_ip_address(proxy_user, tenant)
+        create_ip_address(client, tenant)
     end
   end
 
-  defp find_ip_address(proxy_user, tenant) do
+  defp find_ip_address(client, tenant) do
     ProxyIpAddress
-    |> Ash.Query.filter(proxy_user_id == ^proxy_user.id and ip_address == @load_test_ip)
+    |> Ash.Query.filter(client_id == ^client.id and ip_address == @load_test_ip)
     |> Ash.read_one(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_ip_address(proxy_user, tenant) do
+  defp create_ip_address(client, tenant) do
     ProxyIpAddress.create(
       %{
         ip_address: @load_test_ip,
-        proxy_user_id: proxy_user.id,
+        client_id: client.id,
         tenant_id: tenant.id,
         active: true,
         description: "Load test client IP"

@@ -42,8 +42,8 @@ defmodule Alternera.Integration.ForwardProxyErrorAnswersTest do
 
   test "HTTP/1.1 turned off for the tenant is a 403 naming the refusal, then closed" do
     tenant = set_tenant!(create_tenant(), %{allowed_inbound_protocols: [:h2c, :h2]})
-    proxy_user = create_proxy_user(tenant)
-    auth = Base.encode64("#{proxy_user.username}:#{proxy_user.__metadata__[:plaintext_password]}")
+    client = create_client(tenant)
+    auth = Base.encode64("#{client.username}:#{client.__metadata__[:plaintext_password]}")
 
     %{port: port} = start_forward_proxy!()
     sock = connect!(port)
@@ -98,10 +98,10 @@ defmodule Alternera.Integration.ForwardProxyErrorAnswersTest do
     end
   end
 
-  # One proxied GET as `tenant`'s proxy user; the whole answer up to close.
+  # One proxied GET as `tenant`'s client; the whole answer up to close.
   defp forward_get(tenant, origin_port, path) do
-    proxy_user = create_proxy_user(tenant)
-    auth = Base.encode64("#{proxy_user.username}:#{proxy_user.__metadata__[:plaintext_password]}")
+    client = create_client(tenant)
+    auth = Base.encode64("#{client.username}:#{client.__metadata__[:plaintext_password]}")
     %{port: port} = start_forward_proxy!()
     sock = connect!(port)
 

@@ -116,7 +116,7 @@ defmodule Alternera.Pipelines.PreviewFlowTest do
         "settings" => %{
           "method" => "GET",
           "url" => "https://backend.example/rates",
-          "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
+          "as_client_id" => "0192f0c4-0000-7000-8000-000000000001",
           "targets" => [%{"output" => "status", "to" => %{"in" => "response_status"}}]
         }
       }
@@ -227,7 +227,7 @@ defmodule Alternera.Pipelines.PreviewFlowTest do
       "settings" => %{
         "method" => "GET",
         "url" => "https://backend.example/languages",
-        "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
+        "as_client_id" => "0192f0c4-0000-7000-8000-000000000001",
         "targets" => [%{"output" => "status", "to" => %{"in" => "vars", "name" => "now_here"}}]
       }
     }

@@ -33,7 +33,7 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
     * `:decision` — a `PathSelector.decide/1` result of shape
       `{:streaming, %{codec: ..., transport: ...}}`.
       A `{:refuse, _}` decision is a programming error here — the
-      caller refuses those connections itself.
+      client refuses those connections itself.
     * `:tenant_id` — opaque tenant identifier (binary).
     * `:tenant_settings` — settings struct with `body_max_size_bytes`,
       `body_inspect_max_bytes`, etc.
@@ -71,11 +71,11 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
   @doc """
   Dispatch an inbound connection to the appropriate streaming codec.
 
-  The caller (the dispatch wiring in `HttpProxyServer`) is responsible for:
+  The client (the dispatch wiring in `HttpProxyServer`) is responsible for:
 
     * Calling `PathSelector.decide/1` to produce the decision.
     * Verifying the decision is `{:streaming, _}` before invoking this
-      function. A `{:refuse, _}` decision is refused by the caller.
+      function. A `{:refuse, _}` decision is refused by the client.
     * Establishing the inbound connection (TLS handshake if applicable,
       protocol detection).
   """
@@ -150,7 +150,7 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
           # exchanges to inbound TLS metadata / lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
           # Threaded so the recording path (pipeline_executions etc.) can
-          # attribute exchanges to the authenticated proxy user.
+          # attribute exchanges to the authenticated client.
           auth_info: Map.get(ctx, :auth_info),
           # Reverse-proxy ingress context (feature 026); nil on the
           # forward path. Carries the site's fixed upstream + header

@@ -1,17 +1,17 @@
 defmodule Alternera.ExportImport.TenantResourcesImportTest do
   @moduledoc """
-  A tenant's environments, variables, reverse sites and proxy users travel
+  A tenant's environments, variables, reverse sites and clients travel
   in an archive (format version 18), by name: an import creates them in
   another tenant, leaves them Unchanged on a second run, skips them under
   Create only, takes secret values from `:secrets` (never from the file),
-  and finds the proxy users and sites the file brings for the pipelines
-  and proxy users that name them.
+  and finds the clients and sites the file brings for the pipelines
+  and clients that name them.
   """
   use Alternera.DataCase, async: true
 
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.ExportImport.{Archive, Importer, TenantResources}
   alias Alternera.Proxy.ReverseSite
   alias Alternera.ReverseProxyTestHelpers
@@ -49,7 +49,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
         upstream_port: 8443
       )
 
-    TestHelpers.create_proxy_user(source, %{
+    TestHelpers.create_client(source, %{
       display_name: "billing",
       auth_methods: [:api_key],
       groups: ["finance"],
@@ -110,7 +110,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     refute Map.has_key?(token, "value")
     assert Enum.any?(docs.tenant_variables, &(&1["environment"] == "staging"))
     assert [%{"name" => "shop", "upstream_port" => 8443}] = docs.reverse_sites
-    assert [%{"display_name" => "billing", "reverse_sites" => ["shop"]}] = docs.proxy_users
+    assert [%{"display_name" => "billing", "reverse_sites" => ["shop"]}] = docs.clients
   end
 
   test "an import creates everything by name, with secrets supplied", ctx do
@@ -121,7 +121,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert preview.summary.environments.create == 1
     assert preview.summary.tenant_variables.create == 2
     assert preview.summary.reverse_sites.create == 1
-    assert preview.summary.proxy_users.create == 1
+    assert preview.summary.clients.create == 1
 
     assert [%{name: "TOKEN", stored: false, supplied: false}] = preview.secrets
     assert Enum.any?(preview.warnings, &(&1 =~ "TOKEN is a secret"))
@@ -132,7 +132,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert results.environments.created == 1
     assert results.tenant_variables.created == 3, inspect(results.tenant_variables)
     assert results.reverse_sites.created == 1, inspect(results.reverse_sites)
-    assert results.proxy_users.created == 1, inspect(results.proxy_users)
+    assert results.clients.created == 1, inspect(results.clients)
 
     [env] = read_all(Environment, ctx.target)
     vars = read_all(Variable, ctx.target)
@@ -142,7 +142,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert Alternera.Vault.decrypt!(token.encrypted_value) == "fresh"
 
     [site] = read_all(ReverseSite, ctx.target)
-    [user] = read_all(ProxyUser, ctx.target)
+    [user] = read_all(Client, ctx.target)
     assert user.display_name == "billing"
     assert user.groups == ["finance"]
     assert user.reverse_site_ids == [site.id]
@@ -202,7 +202,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert again.environments.unchanged == 2
     assert again.tenant_variables.unchanged == 3, inspect(again.tenant_variables)
     assert again.reverse_sites.unchanged == 1, inspect(again.reverse_sites)
-    assert again.proxy_users.unchanged == 1, inspect(again.proxy_users)
+    assert again.clients.unchanged == 1, inspect(again.clients)
 
     {:ok, skipped} = Importer.apply_import(zip, ctx.target.id, :create_only)
     assert skipped.reverse_sites.skipped == 1
@@ -370,14 +370,14 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
   test "an include toggle leaves a group out", ctx do
     {:ok, results} =
       Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
-        include_proxy_users: false,
+        include_clients: false,
         include_variables: false
       )
 
-    assert results.proxy_users.created == 0
+    assert results.clients.created == 0
     assert results.tenant_variables.created == 0
     assert results.reverse_sites.created == 1
-    assert read_all(ProxyUser, ctx.target) == []
+    assert read_all(Client, ctx.target) == []
   end
 
   test "a short document keeps what it leaves out, and is no change applied twice", ctx do
@@ -396,7 +396,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
           "upstream_host" => "upstream-b.example.test"
         }
       ],
-      proxy_users: [%{"display_name" => "billing", "groups" => ["finance", "ops"]}]
+      clients: [%{"display_name" => "billing", "groups" => ["finance", "ops"]}]
     }
 
     {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
@@ -406,7 +406,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
       Importer.apply_import(zip, ctx.source.id, :update_existing, secrets: secrets)
 
     assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
-    assert results.proxy_users.updated == 1, inspect(results.proxy_users)
+    assert results.clients.updated == 1, inspect(results.clients)
     # The stored secret was supplied again: no change.
     assert results.tenant_variables.unchanged == 1
 
@@ -414,14 +414,14 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert env.color == "#22C55E"
     [site] = read_all(ReverseSite, ctx.source)
     assert site.upstream_host == "upstream-b.example.test" and site.upstream_port == 8443
-    [user] = read_all(Alternera.Accounts.ProxyUser, ctx.source, load: [:reverse_site_ids])
+    [user] = read_all(Alternera.Accounts.Client, ctx.source, load: [:reverse_site_ids])
     assert user.groups == ["finance", "ops"]
     assert user.reverse_site_ids == [site.id]
 
     {:ok, again} = Importer.validate(zip, ctx.source.id, mode: :update_existing, secrets: secrets)
     assert again.valid, inspect(again.errors)
 
-    for group <- [:environments, :tenant_variables, :reverse_sites, :proxy_users] do
+    for group <- [:environments, :tenant_variables, :reverse_sites, :clients] do
       assert again.summary[group].create == 0 and again.summary[group].update == 0,
              "#{group}: #{inspect(again.summary[group])}"
     end

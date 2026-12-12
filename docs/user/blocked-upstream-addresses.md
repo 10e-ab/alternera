@@ -114,7 +114,7 @@ base URL, which is checked the same way; `@reverse` says the same. The
 proxy connects to IPv4 addresses only, so an entry for an IPv6 address
 allows nothing. The two differ in who chooses the address: a reverse site's
 upstream is typed once by a tenant admin, while a forward-proxy target
-is chosen per request by every proxy user of every tenant. An entry with
+is chosen per request by every client of every tenant. An entry with
 `@forward` and no port therefore opens every port of that host to all of
 them; name the port where one is enough. `@forward` also covers a
 tunnel, a WebSocket upgrade, a request a pipeline sent somewhere else

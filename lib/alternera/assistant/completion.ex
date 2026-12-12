@@ -71,7 +71,7 @@ defmodule Alternera.Assistant.Completion do
   description, enabled, host_pattern, conditions, priority, deadline_ms,
   body_max_bytes, over_limit, failure_log_level, request_body_index,
   response_body_index, access_groups,
-  access_proxy_users, access_scopes, labels, parameters, context,
+  access_clients, access_scopes, labels, parameters, context,
   and four lists of steps: before (on the request), implementation (where the
   response comes from: one continue or upstream step, or steps that make a
   response), after (on the response) and on_error. A step is

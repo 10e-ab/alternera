@@ -10,7 +10,7 @@ upstream by the same codecs the forward door uses.
 
 A reverse hostname is public by design. The door asks for no proxy
 credentials, so the only thing that attributes a request to a tenant is the
-site its hostname matched; a site may still ask its callers to sign in
+site its hostname matched; a site may still ask its clients to sign in
 (<<reverse-sign-in>>). What a site can
 express is deliberately small: it routes by hostname alone and has no
 path-prefix routing, it carries no client IP allowlist, it has no listener
@@ -114,7 +114,7 @@ handshake is cancelled and counted as `:client_ca_unavailable`. An
 `:optional` one logs a warning and asks for nothing.
 Revocation is not checked.
 
-A site that signs callers in with a client certificate (`sign_in`
+A site that signs clients in with a client certificate (`sign_in`
 `:optional` or `:required`, `:client_certificate` in `sign_in_methods`)
 asks for one as well. With a bundle of its own the chain is verified as
 above first. Without one, `Listener.client_certificate_options/1` adds the
@@ -290,7 +290,7 @@ claimed (`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted),
 then the site's own cap (`claim_site_slot/3` with the site's
 `max_concurrent_connections`, which `SiteCache` carries in the vhost
 entry). Both doors draw on the one tenant quota, so a site that anonymous
-clients can fill would refuse the tenant's forward-proxy users; a cap on
+clients can fill would refuse the tenant's forward-clients; a cap on
 the site below that quota leaves them room. A site with no cap is counted
 all the same, so a cap set later starts from the connections that are
 open. The count is per node, in two ETS tables of `ConnectionAdmission`
@@ -428,7 +428,7 @@ holder path, where ALPN fallback already covers H1-only origins
 (<<streaming-path>>).
 
 For HTTP/2 there is no request head to read, but there is still a
-pre-read: `H2HolderCodec` expects its caller to have consumed the 24-byte
+pre-read: `H2HolderCodec` expects its client to have consumed the 24-byte
 client connection preface, so the ingress reads and verifies it itself
 under the same 30-second deadline, and any surplus bytes that arrived with
 it ride into the codec as `prefix_bytes`, the h2 analogue of
@@ -573,7 +573,7 @@ does not serve `example.com` itself. That is `HostPattern.Index.lookup/3`'s
 order over the same two tiers, walked against the table so a lookup reads
 one row per step instead of copying the index. The normalisation step is
 `SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI;
-the port is stripped by the callers.
+the port is stripped by the clients.
 
 [[answer-only-sites]]
 === Answer-only sites
@@ -635,21 +635,21 @@ its metadata, and `Preview.run/3` then shows the upstream node as
 response step run, unless a step answered or moved the request.
 
 [[reverse-sign-in]]
-=== Signing callers in
+=== Signing clients in
 
 A site's `sign_in` (`:open`, the default, `:optional` or `:required`) says
-whether its callers sign in, and `sign_in_methods` (default `[:api_key]`)
-how: `:api_key` (`Accounts.ProxyUserApiKey`, read from `api_key_header`,
+whether its clients sign in, and `sign_in_methods` (default `[:api_key]`)
+how: `:api_key` (`Accounts.ClientApiKey`, read from `api_key_header`,
 nil by default), `:jwt` (a token from one of the site's
 `trusted_issuer_ids`, `Accounts.TrustedIssuer`), `:tenant_token` (an
 access token of the tenant's own token endpoint, <<tenant-tokens>>),
 `:client_certificate`
-(a proxy user's registered certificate, `SSL.ProxyClientCertificate`) and
-`:client_address` (a proxy user's reserved address, <<reverse-client-address>>).
+(a client's registered certificate, `SSL.ProxyClientCertificate`) and
+`:client_address` (a client's reserved address, <<reverse-client-address>>).
 `SiteCache` keeps them in the entry and `Ingress` puts them in the codec's
 `reverse` context, so an edit applies to the next connection, like the
 other site settings. `Proxy.ReverseSignIn.check/3` decides, once per
-request: a connection carries the requests of different callers (a load
+request: a connection carries the requests of different clients (a load
 balancer in front, HTTP/2 streams), so the identity is never the
 connection's. A client certificate is the connection's, so it is the same
 for each of its requests.
@@ -678,31 +678,31 @@ signs in, or one that does not:
 |===
 
 A credential that is presented and does not sign in refuses the request
-whatever else it presents, and two that sign in as different callers (two
-caller keys) refuse it too. A method the site does not accept is not looked at.
+whatever else it presents, and two that sign in as different clients (two
+client keys) refuse it too. A method the site does not accept is not looked at.
 
-[[caller-key]]
-The caller key (`ReverseSignIn.caller_key/2`, which delegates to the SDK's
-`Plugin.Variables.caller_key/2` so that a template can read it as
-`${caller.key}`) names one caller from its `auth_info`:
-`user:<proxy_user_id>` for a proxy user, whichever credential and at either
-door; `subject:<trusted_issuer_id>:<subject>` for a JWT caller mapped to
+[[client-ref]]
+The client key (`ReverseSignIn.client_ref/2`, which delegates to the SDK's
+`Plugin.Variables.client_ref/2` so that a template can read it as
+`${client.ref}`) names one client from its `auth_info`:
+`client:<client_id>` for a client, whichever credential and at either
+door; `subject:<trusted_issuer_id>:<subject>` for a token subject mapped to
 none, a subject over 500 bytes (the cap a mapped one has) replaced by
 `sha256:<hex>` of it; otherwise `address:<client_ip>`, or nil without an
 address. An internal replay (`method: "internal"`) has none. The request
-fact `:caller` carries the key only for a caller that signed in; an
-anonymous caller has no `:caller`, and so reads `${caller.key}` empty.
+fact `:client` carries the key only for a client that signed in; an
+anonymous client has no `:client`, and so reads `${client.ref}` empty.
 
 A refusal says whose failure it is. A method answers `{:error, detail}`
 when the credential does not sign in (an unknown, revoked or expired key, a
 signature that does not verify, a token of the wrong type or audience, a
-certificate of no proxy user) and `{:unavailable, detail}` when the proxy
+certificate of no client) and `{:unavailable, detail}` when the proxy
 could not check it: a key, issuer or subject mapping that could not be read
 (`ApiKeySignIn`, `JwtSignIn`'s cache), an issuer's key set that cannot be
 had (`JwksCache`), or the tenant's own key set. `check/3` returns `{:failed, detail}` when any method
 answered an error, and `{:refuse, detail}` for nothing presented where the
-site requires it, two callers, or only unavailable checks. Both are 401.
-A caller that signed in is then held to its proxy user's own methods
+site requires it, two clients, or only unavailable checks. Both are 401.
+A client that signed in is then held to its client's own methods
 (<<reverse-user-methods>>) and checked against its allowed networks
 (<<caller-networks>>): outside them `check/3` returns
 `{:forbidden, detail}`, which the codecs answer 403.
@@ -710,20 +710,20 @@ A caller that signed in is then held to its proxy user's own methods
 Only `{:failed, detail}` counts: the codecs record it against the client
 address in `Proxy.AuthRateLimiter` (the reverse context's `client_ip`, else
 the codec's; both are the socket's peer, as the reverse ports read no PROXY
-header, so behind a balancer every caller shares its address), the limiter the
+header, so behind a balancer every client shares its address), the limiter the
 forward door counts wrong passwords in, with the same
 `failed_auth_max_attempts` (10) and `failed_auth_block_duration_ms`
-(60,000). At a site that signs callers in (`ReverseSignIn.signs_in?/1`), a
+(60,000). At a site that signs clients in (`ReverseSignIn.signs_in?/1`), a
 blocked address is answered 429 with `Retry-After` until the block ends
 (`AuthRateLimiter.blocked_for_ms/1`, rounded up to whole seconds, at least
-one) before its credential is looked at, so a caller guessing keys pays for
+one) before its credential is looked at, so a client guessing keys pays for
 each wrong one. A proxy that cannot check credentials blocks nobody, and an
 `:open` site never consults the limiter. The limiter counts per node.
 
 [[reverse-user-methods]]
-==== The proxy user's methods
+==== The client's methods
 
-A proxy user's `auth_methods` cover both doors (`Accounts.SignInMethods`):
+A client's `auth_methods` cover both doors (`Accounts.SignInMethods`):
 `:password` only the forward door checks; `:api_key` (its keys and the
 tenant tokens minted from one) and `:jwt` (an issuer's token for one of
 its subjects) only a reverse site; `:client_cert` and `:ip` both. The
@@ -736,7 +736,7 @@ every user with a key, `:jwt` to every user with a subject, and
 a reverse site.
 
 After `settle`, `ReverseSignIn` reads the signed-in user's methods and
-`auth_match` from `CallerNetworks.methods/1` (the same cached entry as the
+`auth_match` from `ClientNetworks.methods/1` (the same cached entry as the
 networks below) and maps each credential that signed in to the method it
 proves (`SignInMethods.of_reverse_method/1`: `:tenant_token` proves
 `:api_key`, `:client_certificate` `:client_cert`, `:client_address`
@@ -748,42 +748,42 @@ connection's certificate if it has `:client_cert`, and if it has `:ip` its
 address, either signed in by `:client_address` or, at a site that accepts
 `:client_address`, found as one of the user's reserved addresses by
 `Authenticator.reserved_address_user/1`. A missing proof is
-`{:refuse, detail}`, a 401 that counts nothing. A JWT caller mapped to no
-proxy user has no methods to hold it to. The token endpoint asks the same
+`{:refuse, detail}`, a 401 that counts nothing. A token subject mapped to no
+client has no methods to hold it to. The token endpoint asks the same
 cache whether the client's user has `:api_key` and answers
 `unauthorized_client` otherwise.
 
 [[caller-networks]]
 ==== Allowed networks
 
-A proxy user's `allowed_networks` (at most 32 addresses or CIDR blocks,
-`Alternera.IpBlock`; "Only from" in the proxy user form) restrict
+A client's `allowed_networks` (at most 32 addresses or CIDR blocks,
+`Alternera.IpBlock`; "Only from" in the client form) restrict
 where it may call from, whatever signed it in. They are not a method:
-they never identify a caller. `Accounts.Changes.NormalizeAllowedNetworks` stores each
+they never identify a client. `Accounts.Changes.NormalizeAllowedNetworks` stores each
 entry canonical (host bits cleared, no `/32` or `/128` on a single
 address) and refuses one that does not parse. Unlike a reserved address
 (`Accounts.ProxyIpAddress`, unique across the installation because it
 identifies its user) a block identifies nobody, so it carries no
 uniqueness and no super-admin rule.
 
-`Proxy.CallerNetworks.check/2` answers `:ok` for an empty list or an
+`Proxy.ClientNetworks.check/2` answers `:ok` for an empty list or an
 address inside it, `{:error, detail}` outside, and `{:unavailable,
 detail}` when the list could not be read. It caches each user's list,
 with `all_reverse_sites` and `reverse_site_ids` for
-`CallerNetworks.site_allowed/2` and `auth_methods` and `auth_match` for
-`CallerNetworks.methods/1`, in the ETS table `:proxy_caller_networks`
+`ClientNetworks.site_allowed/2` and `auth_methods` and `auth_match` for
+`ClientNetworks.methods/1`, in the ETS table `:proxy_client_networks`
 for `client_api_key_cache_ttl_ms`, dropped by `forget_user/1` from
-`Authenticator.invalidate_proxy_user_cache/1` as the keys are. An IPv4-mapped
+`Authenticator.invalidate_client_cache/1` as the keys are. An IPv4-mapped
 IPv6 address matches its IPv4 block. A stored entry that no longer parses
 is logged and left out, and a list left with none allows nothing.
 
 `ReverseSignIn.check/3` applies it to a `{:signed_in, identity, _}` with a
-`proxy_user_id`, against the reverse context's `client_ip`: outside, it
+`client_id`, against the reverse context's `client_ip`: outside, it
 returns `{:forbidden, detail}`, answered 403 (`serve_source_not_allowed/3`,
 `refuse_source_not_allowed/6`) before any pipeline and recorded as
 `{:proxy_refused, :source_not_allowed}`; an unreadable list is
 `{:refuse, detail}`, a 401. Neither counts in `AuthRateLimiter`: the
-credential was right. A JWT caller mapped to no proxy user has no list.
+credential was right. A token subject mapped to no client has no list.
 The same check runs at the token endpoint (<<tenant-tokens>>) and at the
 forward door, where `Authenticator.authenticate/2` turns a refusal into
 `{:error, :source_not_allowed}` and `SecureIngress.resolve_identity/3`
@@ -796,18 +796,18 @@ counted, as here.
 [[reverse-client-address]]
 ==== Client address
 
-`:client_address` signs a caller in by the address its connection comes
+`:client_address` signs a client in by the address its connection comes
 from. `ReverseSignIn` attempts it only when every other accepted method
 found nothing (`:absent`) and the request carries neither `Authorization`
-nor the site's key header: a presented credential names its caller, one
+nor the site's key header: a presented credential names its client, one
 that fails is refused rather than handed to the address's owner, and a
-header no method can read (`Bearer wrong`) is a caller presenting
+header no method can read (`Bearer wrong`) is a client presenting
 something, not nothing. `Authenticator.reserved_address_user/1` looks the
 address up in the forward door's IP cache, which holds only users with
 `:ip` among their methods; the user signs in when it is of the site's
 tenant, has `:ip`, its `auth_match` is `:any` or `:ip` is the only method
 a reverse site checks (`SignInMethods.reverse/1`), and
-`CallerNetworks.site_allowed/2` lets it in at the site. Anything else is `:absent`, so under `:required` the request
+`ClientNetworks.site_allowed/2` lets it in at the site. Anything else is `:absent`, so under `:required` the request
 gets the 401 for no credential and nothing is counted. The identity's
 `method` is `:client_address`; it adds no `WWW-Authenticate` challenge. The
 address is the socket's peer, as for the limiter above, so behind a
@@ -820,7 +820,7 @@ ticked.
 from `Authorization` as `Bearer <key>` (the scheme in any case), and counts
 it as presented only when it starts with `alternera_ck_`: under `:optional`
 another bearer token, meant for the upstream, goes on as it came. It signs
-in when it is known, `active`, not past `expires_at`, its proxy user is
+in when it is known, `active`, not past `expires_at`, its client is
 `active` and of the site's tenant, the tenant is not disabled, and the user
 has `all_reverse_sites` or the site in `reverse_site_ids`. The key is looked
 up by its SHA-256 and the answer cached in the ETS table
@@ -831,7 +831,7 @@ door's `auth_cache_ttl_ms` because it is how long another node keeps
 signing in a revoked key; an unknown key is not cached, and a failed read
 is logged and refuses the request. A change to a key or its user drops the
 user's entries on the node that made it
-(`Authenticator.invalidate_proxy_user_cache/1`, `ApiKeySignIn.forget_user/1`),
+(`Authenticator.invalidate_client_cache/1`, `ApiKeySignIn.forget_user/1`),
 a tenant change drops the tenant's; other nodes follow within that TTL.
 
 ==== JWTs from trusted issuers
@@ -862,15 +862,15 @@ presented token signs in when:
   id is what keeps those out;
 * the claim `subject_claim` names (`sub` by default) is a string;
 * the issuer is `active`;
-* the subject is mapped to a proxy user (`Accounts.ProxyUserJwtSubject`,
+* the subject is mapped to a client (`Accounts.ClientJwtSubject`,
   unique per issuer and subject) who is `active`, of an enabled tenant and
   may sign in at the site, or the issuer has `accept_unmapped_subjects`.
 
 The scopes are the claim `scope_claim` names (`scope` by default), split on
 spaces when it is a string, or its string elements when it is a list; any
-other value gives no scopes (`JwtSignIn.scopes/1`). A mapped caller's
-groups are its proxy user's, stamped later by `CallerGroups`; an
-unmapped one has no proxy user, its
+other value gives no scopes (`JwtSignIn.scopes/1`). A mapped client's
+groups are its client's, stamped later by `ClientGroups`; an
+unmapped one has no client, its
 `display_name` is the subject, and its groups are the list the issuer's
 `groups_claim` names.
 
@@ -878,7 +878,7 @@ Issuers and mapped subjects are cached in the ETS table
 `:proxy_jwt_sign_in` for `client_api_key_cache_ttl_ms`, a subject mapped
 to no one too. A write to an issuer drops its entries, its subjects and its
 key set on the node that made it (`Changes.ForgetTrustedIssuer`, through
-`Accounts.Hooks.trusted_issuer_changed/1`); a change to a proxy user or its
+`Accounts.Hooks.trusted_issuer_changed/1`); a change to a client or its
 subjects drops the user's entries and every "mapped to no one"
 (`JwtSignIn.forget_user/1`). A failed read is logged and refuses the
 request.
@@ -894,7 +894,7 @@ that issuer. A fetch is a `GET` of the issuer's `jwks_url` through the
 local proxy (`InternalHttpClient`, attributed to the issuer's tenant, 4
 seconds, a body of at most 256 KiB), run unlinked under
 `Alternera.TaskSupervisor`, so a crash fails only that issuer's
-callers; every caller waiting for the same issuer waits on that one fetch,
+clients; every client waiting for the same issuer waits on that one fetch,
 for up to 5 seconds. The set's keys of type `RSA`, `EC` or `OKP` whose
 `use`, when present, is `sig` are kept. A failed fetch is logged and the
 keys fetched before stay in use for `client_jwks_max_stale_ms` under
@@ -935,7 +935,7 @@ is mapped, scopes and groups read, exactly as for a JWT, and the identity's
 `method` is `:jwt`. An inactive answer is `{:error, …}`, counted against
 the address. A provider that cannot be asked is `{:unavailable, …}`, a
 401 that counts nothing. For a token that is no JWT, inactive at every
-issuer is the caller's failure; one issuer that could not be asked, with
+issuer is the client's failure; one issuer that could not be asked, with
 none active, makes it the proxy's.
 
 `Proxy.IntrospectionCache` holds the answers in the ETS table
@@ -968,68 +968,68 @@ At a site that accepts them the TLS listener asks for a certificate
 (<<reverse-tls>>), and `ProxyClientCertStore.match_at_reverse_site/2`
 matches the one the client sent by its SHA-256 fingerprint in the store the
 forward door uses. It signs in when the registration is `active`, assigned
-to a proxy user who is `active`, within its validity, of the site's tenant,
+to a client who is `active`, within its validity, of the site's tenant,
 and the user has `all_reverse_sites` or the site in `reverse_site_ids`.
 The store does not check the user's `auth_methods` here; `ReverseSignIn`
 then holds the user to `:client_cert` (<<reverse-user-methods>>). The store's entries
 carry `all_reverse_sites` and `reverse_site_ids`, refreshed with the store
-on every write to a proxy user. A plain HTTP request carries no
+on every write to a client. A plain HTTP request carries no
 certificate.
 
-==== Telling the upstream who the caller is
+==== Telling the upstream who the client is
 
-The `assert_caller` step (`Plugins.AssertCaller`, request side, written as
+The `pass_client_identity` step (`Plugins.PassClientIdentity`, request side, written as
 `call/3`) writes a JWT
-that `Proxy.CallerAssertion` signs with the tenant's key into the header
-it names, `alternera-caller` by default. The write replaces every
+that `Proxy.ClientIdentityToken` signs with the tenant's key into the header
+it names, `alternera-client` by default. The write replaces every
 spelling of that header the client sent, keeping the client's spelling;
-a step that skips an anonymous caller writes `:remove` there, which
+a step that skips an anonymous client writes `:remove` there, which
 drops them all. It asks through `Plugin.Provisional.Identity`, which the
 proxy answers in `Plugins.PluginHost.Identity`: the claims from the
 `auth_info` of the context's `exchange_request`
-(`CallerAssertion.claims/4`), then the signature
-(`CallerAssertion.sign/2`). The claims are `iss`
-(`CallerAssertion.issuer/1`: the web endpoint's public URL,
+(`ClientIdentityToken.claims/4`), then the signature
+(`ClientIdentityToken.sign/2`). The claims are `iss`
+(`ClientIdentityToken.issuer/1`: the web endpoint's public URL,
 `EndpointConfig.url/1`, plus `/.well-known/alternera/<tenant_id>`), `aud`
-(the step's `audience`), `sub` (`proxy_user_id`, else the token's
-`subject`), `auth_method`, `proxy_user_id`, `token_iss` and `token_sub`
-for a JWT caller, `groups` and `scope` when non-empty, `act` for a call
-made for a caller (below), `iat`, `nbf`, `exp`
+(the step's `audience`), `sub` (`client_id`, else the token's
+`subject`), `auth_method`, `client_id`, `token_iss` and `token_sub`
+for a client that signed in with a JWT, `groups` and `scope` when non-empty, `act` for a call
+made for a client (below), `iat`, `nbf`, `exp`
 (`lifetime_seconds` later, 60 by default, 5 to 3600) and a random `jti`.
-A Request step's call carries the calling exchange's caller as
-`on_behalf_of` in its `auth_info` (`CallerAssertion.on_behalf_of/1`, set
+A Request step's call carries the calling exchange's client as
+`on_behalf_of` in its `auth_info` (`ClientIdentityToken.on_behalf_of/1`, set
 by `Plugins.Request` and put there by `ForwardCall`; nil, and left out,
-for an anonymous caller), so a call made by a call nests one inside the
-other. `CallerAssertion.claims/4` follows `on_behalf_of` to the innermost
-caller and fills every claim above from it; the proxy users of the calls
+for an anonymous client), so a call made by a call nests one inside the
+other. `ClientIdentityToken.claims/4` follows `on_behalf_of` to the innermost
+client and fills every claim above from it; the clients of the calls
 on the way become `act` (RFC 8693 §4.1): `{"sub": <the call's user>}`,
 the user of the call before it nested inside as its own `act`. A call
-made for no signed-in caller is the pipeline's own: its user is `sub` and
+made for no signed-in client is the pipeline's own: its user is `sub` and
 there is no `act`. Only the assertion reads `on_behalf_of`: the forward
-side's conditions, access blocks and `${caller.<field>}` see the call's
-proxy user.
-A request with neither a proxy user nor a subject is anonymous: the step
+side's conditions, access blocks and `${client.<field>}` see the call's
+client.
+A request with neither a client nor a subject is anonymous: the step
 fails with `unauthenticated` and status 401, or with `anonymous: skip`
 goes on without the header. The header goes into the exchange's
 `redact_headers` directive, which the step answers in its result's
 `directives`. A preview (`dry_run?`) writes a description
 instead of a token and makes no key.
 
-The key is an `Accounts.CallerSigningKey`: one per tenant with no
+The key is an `Accounts.TokenSigningKey`: one per tenant with no
 `retired_at` (a partial unique index), ES256 on P-256, its private JWK
 encrypted with `Alternera.Vault`. The first assertion of a tenant
 creates it; two creating at once meet the index and the loser reads the
-winner's. `CallerAssertion` caches the decrypted key per tenant in the ETS
-table `:proxy_caller_signing_keys` for `client_api_key_cache_ttl_ms`.
-`CallerAssertion.rotate/1` retires the key and creates the next, dropping
+winner's. `ClientIdentityToken` caches the decrypted key per tenant in the ETS
+table `:proxy_token_signing_keys` for `client_api_key_cache_ttl_ms`.
+`ClientIdentityToken.rotate/1` retires the key and creates the next, dropping
 this node's entry; another node signs with the old key until its entry
 expires. `GET /.well-known/alternera/:tenant_id/jwks.json`
-(`AlterneraWeb.CallerKeysController`, outside every router pipeline,
+(`AlterneraWeb.TokenKeysController`, outside every router pipeline,
 as `/up` is) publishes the public JWKs of the signing key and of the keys
-retired within `CallerAssertion.retired_key_ttl_s/0`, a day, with
+retired within `ClientIdentityToken.retired_key_ttl_s/0`, a day, with
 `Cache-Control: public, max-age=300`. A tenant with no key and an id that
 names no tenant both get `{"keys": []}`; an id that is no UUID gets 404.
-The route needs no sign-in, so `CallerAssertion.key_set/1` caches each
+The route needs no sign-in, so `ClientIdentityToken.key_set/1` caches each
 answer, empty ones too, in the same table for five seconds: a request
 loop costs one read per tenant id in that time, not one per request.
 Making or rotating a key drops this node's entry; another node may serve
@@ -1060,7 +1060,7 @@ and never the secret.
 
 In `Proxy.AccessToken.issue/3` the secret is an API key resolved by
 `ApiKeySignIn.resolve_client/2` (the hash cache above, the same checks
-without the site), and `client_id` must be its proxy user's id, a user
+without the site), and `client_id` must be its client's id, a user
 with `:api_key` among its methods (`unauthorized_client` otherwise). The
 client address, `conn.remote_ip` as `AlterneraWeb.Plugs.ClientIp`
 resolved it, must then lie in the user's allowed networks
@@ -1079,9 +1079,9 @@ a token for are read from `SiteCache.exact_hosts/1`; exactly one gives
 `invalid_target`. A site absent from the cache (disabled, or behind a
 gate) is no target.
 
-The token is signed by `CallerAssertion.sign/3` with the tenant's caller
-key and `typ` `at+jwt` (RFC 9068), with `iss` `CallerAssertion.issuer/1`,
-`sub` and `client_id` the proxy user's id, `aud`, `scope` when non-empty,
+The token is signed by `ClientIdentityToken.sign/3` with the tenant's client
+key and `typ` `at+jwt` (RFC 9068), with `iss` `ClientIdentityToken.issuer/1`,
+`sub` and `client_id` the client's id, `aud`, `scope` when non-empty,
 `iat`, `nbf`, `exp` (`Tenant.access_token_lifetime_s` later, 600 by
 default, 60 to 3600), a random `jti` and `alternera_key_id`, the API key's
 id. Assertions keep `typ` `JWT`, which is what keeps the two apart: they
@@ -1092,7 +1092,7 @@ bearer token (not an API key) as presented when `JwtSignIn.peek/1` reads
 it and its `iss` is the tenant's issuer; any other goes to the other
 methods. It signs in when `typ` is `at+jwt` or
 `application/at+jwt` (case aside), `alg` is `ES256`, the key the token's
-`kid` names in `CallerAssertion.key_set/1` verifies it, `exp` and `nbf`
+`kid` names in `ClientIdentityToken.key_set/1` verifies it, `exp` and `nbf`
 hold with the leeway of `JwtSignIn.check_time/1`, an `aud` whose host
 `SiteCache.match/1` resolves to this site, and
 `ApiKeySignIn.key_by_id/3` finds the key `alternera_key_id` names still
@@ -1100,7 +1100,7 @@ signing in at the site as the user `sub` names. That lookup is cached in
 `:proxy_api_key_sign_in` under `{:key_id, id}` and dropped with the user's
 other entries, so a revoked key, a user turned off or a site taken from
 the user stops its tokens within `client_api_key_cache_ttl_ms`. The
-identity is `method: :tenant_token`, the proxy user, `api_key_id`, and the
+identity is `method: :tenant_token`, the client, `api_key_id`, and the
 token's scopes the user still has in `token_scopes`. The `Authorization`
 header is always removed; `pass_token_upstream` is the `:jwt` method's
 only. A key the cached key set lacks, made on another node within its five
@@ -1111,23 +1111,23 @@ seconds, refuses the token until the entry expires.
 A request that signs in carries the connection's `auth_info` (`method:
 :reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt`,
 `:tenant_token`, `:client_certificate` or `:client_address`),
-`proxy_user_id` (nil for an unmapped JWT caller),
+`client_id` (nil for an unmapped token subject),
 `display_name`, `tenant_id`, and for a key or a tenant token `api_key_id`
 (a tenant token also `scopes`), for a JWT
 `trusted_issuer_id`, `token_iss`, `subject`, `scopes` and, unmapped,
 `groups`. The
-pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
-`caller_group` conditions, `caller_scope` conditions read the scopes,
+pipelines see it, so `Proxy.ClientGroups` stamps the user's groups for
+`client_group` conditions, `client_scope` conditions read the scopes,
 `Pipelines.Access` reads groups and scopes
-(<<pipeline-access>>), and a step's templates and a script's `req.caller`
-read the caller through the request fact `:caller`
-(`Plugin.Variables.request_fact/2`, `${caller.<field>}`: `id`, `name`,
-`method`, `subject` and `issuer` for a JWT caller, `groups`, `scopes` and
-`key`, the <<caller-key,caller key>>; nil, read as empty, unless the caller is a proxy user or an unmapped JWT
-caller, the same test as the access block's). On the response side a
+(<<pipeline-access>>), and a step's templates and a script's `req.client`
+read the client through the request fact `:client`
+(`Plugin.Variables.request_fact/2`, `${client.<field>}`: `id`, `name`,
+`method`, `subject` and `issuer` for a client that signed in with a JWT, `groups`, `scopes` and
+`key`, the <<client-ref,client key>>; nil, read as empty, unless the client is a client or an unmapped JWT
+client, the same test as the access block's). On the response side a
 Rewrite reads it from the request as forwarded, with `client_cert`
 (the view's request, `Plugin.Template`); the mock and test matchers see it; and the
-recording carries `auth_method`, the user and who the caller was
+recording carries `auth_method`, the user and who the client was
 (<<recorded-caller>>). The headers the credentials
 were in are removed from the head first, so no step, recording or upstream
 sees them, except `Authorization` at a site with `pass_token_upstream`
@@ -1147,7 +1147,7 @@ header, under the tenant's redaction. An API key is always removed.
   key, and a bearer token of three segments where JWTs are accepted, or
   any bearer token at a site with an introspection issuer). A
   request without a body keeps the connection open; one with a body is
-  answered `Connection: close` with its body unread, so a caller that has
+  answered `Connection: close` with its body unread, so a client that has
   not signed in cannot make the proxy read an upload. A WebSocket
   handshake takes the same path. A blocked address gets
   `serve_sign_in_blocked/3` instead, through the same
@@ -1156,7 +1156,7 @@ header, under the tenant's redaction. An API key is always removed.
   logged per request, since the limiter logs the block once.
 * `H2HolderCodec.sign_in_stream/5` runs after the outage check of
   `dispatch_valid_stream/5`. A signed-in stream carries its `auth_info` in
-  its arrival and then its pending meta, and every read of the caller for
+  its arrival and then its pending meta, and every read of the client for
   one stream goes through `stream_auth_info/2` or `record_auth_info/2`;
   `state.auth_info` stays the connection's. A refusal is
   `refuse_unauthenticated/6`: 401 on the stream through
@@ -1169,12 +1169,12 @@ header, under the tenant's redaction. An API key is always removed.
 === Usage plans
 
 A usage plan (`Accounts.UsagePlan`, table `usage_plans`) limits how often
-one caller may call: a rate, `rate_requests` per `rate_per_seconds`
+one client may call: a rate, `rate_requests` per `rate_per_seconds`
 (1 to 3,600) with `rate_burst` at once, the burst defaulting to the rate's
 requests; a quota, `quota_requests` per calendar `quota_period` (`:day` or
-`:month`, in UTC); or both. A plan is assigned to a proxy user
-(`ProxyUser.usage_plan_id`), to an issuer's callers that map to no proxy
-user (`TrustedIssuer.unmapped_usage_plan_id`) and to a site's callers
+`:month`, in UTC); or both. A plan is assigned to a client
+(`Client.usage_plan_id`), to an issuer's clients that map to no
+client (`TrustedIssuer.unmapped_usage_plan_id`) and to a site's clients
 (`ReverseSite.default_usage_plan_id` for one that signed in,
 `anonymous_usage_plan_id` for one that did not, which a validation allows
 only where `sign_in` is `:optional`). Each assignment is of the same tenant
@@ -1183,39 +1183,39 @@ ACTION`, so a plan in use is not deleted: `RefuseWhileAssigned` counts the
 four columns first and names what holds it. Plans are not exported, as the users, issuers and sites they are assigned to are
 not.
 
-`Proxy.CallerLimits.Plans` keeps a copy of every tenant's plans and
-assignments in the ETS table `:caller_limit_plans`, so a request reads it
+`Proxy.ClientLimits.Plans` keeps a copy of every tenant's plans and
+assignments in the ETS table `:client_limit_plans`, so a request reads it
 and never the database: a row `{tenant_id, :tenant}` for a tenant with any
 assignment, then one per assignment, `{tenant_id, :user | :issuer |
 :site_default | :site_anonymous, id}` to the plan. It loads every tenant at
-start, one tenant on `{:caller_limits_changed, tenant_id}` on the topic
-`"caller_limits:changes"`, which every write to a plan or an assignment
+start, one tenant on `{:client_limits_changed, tenant_id}` on the topic
+`"client_limits:changes"`, which every write to a plan or an assignment
 broadcasts after its transaction
-(`Accounts.Changes.BroadcastCallerLimitsChanged`), and every tenant again
+(`Accounts.Changes.BroadcastClientLimitsChanged`), and every tenant again
 every 30 seconds in case a broadcast was missed. A reload inserts the new
 rows before it deletes the ones that went; a failed one is logged and keeps
 what was loaded.
 
-`Plans.plan_for/4` picks the caller's plan: its proxy user's; for a JWT
-caller mapped to no proxy user, its issuer's; at a site, for a caller that
+`Plans.plan_for/4` picks the client's plan: the client's own; for a token
+subject mapped to no client, its issuer's; at a site, for a client that
 signed in, the site's default; at an `:optional` site, for one that did
 not, the anonymous plan. An `:open` site limits no one, and the forward door
-reads only a proxy user's plan. The forward door's check runs where its
+reads only a client's plan. The forward door's check runs where its
 requests are parsed, so a request decrypted inside a `CONNECT` tunnel is
 counted and a tunnel relayed without decrypting is not.
 
-`Proxy.CallerLimits.check/5` counts one request under the
-<<caller-key,caller key>> (an internal replay has none and is not counted)
+`Proxy.ClientLimits.check/5` counts one request under the
+<<client-ref,client key>> (an internal replay has none and is not counted)
 in a bucket, `site:<reverse_site_id>` or `forward`, so a plan limits a
-caller at each site apart. It peeks at the quota without counting, checks
+client at each site apart. It peeks at the quota without counting, checks
 the rate, then counts the quota, so a request the rate refuses takes
 nothing of the quota and one the quota refuses nothing of the rate. It
 answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
 :quota_exceeded, retry_after_ms, fields}`.
 
-* The rate (`CallerLimits.Rate`) is the generic cell rate algorithm: one
+* The rate (`ClientLimits.Rate`) is the generic cell rate algorithm: one
   theoretical arrival time per key in monotonic microseconds, in an
-  `:atomics` cell that the key's row of the ETS table `:caller_limit_rate`
+  `:atomics` cell that the key's row of the ETS table `:client_limit_rate`
   holds. A request passes when the TAT less the
   tolerance `T × (burst − 1)` is not after now, `T` being
   `rate_per_seconds / rate_requests`, and moves the TAT on by `T`; a
@@ -1234,15 +1234,15 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   burst; the TAT is in the cell, out of reach of a match spec, so the
   sweep folds over the table a row at a time (`:ets.foldl/3`) rather than
   copying it out whole; a request that moved a key's TAT while the sweep
-  deleted it has that TAT carried into the key's new cell. A reset (`CallerLimits.forget/3`) drops a caller's
+  deleted it has that TAT carried into the key's new cell. A reset (`ClientLimits.forget/3`) drops a client's
   keys by match pattern inside ETS. In a
   cluster each key is counted on one owner (`Rate.check_owned/2`), the
-  member the pipeline store's ring names for `{tenant_id, "caller_limits/"
-  <> bucket, caller_key}` (`PipelineHook.ring_owner/1`, which is
+  member the pipeline store's ring names for `{tenant_id, "client_limits/"
+  <> bucket, client_ref}` (`PipelineHook.ring_owner/1`, which is
   `Store.Ring.owner/1`), asked with `:erpc.call/5` and a 50 ms timeout;
-  <<multi-instance-caller-limits,the cluster section>> has the fallback.
-* The quota (`CallerLimits.Quota`) counts in the ETS table
-  `:caller_limit_quota`, a row per tenant, bucket, caller key, period and
+  <<multi-instance-client-limits,the cluster section>> has the fallback.
+* The quota (`ClientLimits.Quota`) counts in the ETS table
+  `:client_limit_quota`, a row per tenant, bucket, client key, period and
   window start holding an `:atomics` array of two: what this node counted
   since its last flush and the total the database held then. A request
   passes while the two together are under the quota and adds one to the
@@ -1251,15 +1251,15 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   window ends. Only `Quota` touches the arrays (`Quota.rows/2` reads
   them as `{key, pending, shared}`). The counts are an array and not two
   counters in the row because `:ets.update_counter/4` queues every request
-  of one caller on the row's lock: 63,000 counts a second from 18
+  of one client on the row's lock: 63,000 counts a second from 18
   schedulers that way, against 2.7 million on the array. A row dropped
   (an ended window, a reset) carries a count that landed while it was
   being dropped into the key's new row.
-* `CallerLimits.Flusher` owns the quota table. Every
-  `caller_limits_flush_ms` (5,000) it takes each row's pending count out
+* `ClientLimits.Flusher` owns the quota table. Every
+  `client_limits_flush_ms` (5,000) it takes each row's pending count out
   into its total (`Quota.take/3`, the total first, so for that instant the
   count is seen twice, which errs towards refusing),
-  adds them to `caller_quota_usage` in one upsert per 500 rows (`used =
+  adds them to `client_quota_usage` in one upsert per 500 rows (`used =
   used + EXCLUDED.used ... RETURNING`), and sets each row's total to what
   came back; rows with nothing pending are read back with one `SELECT`. A
   failed write puts the counts back and logs an error, and the next tick
@@ -1267,9 +1267,9 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   flushed (`Quota.drop_flushed/2`): windows of one period do not overlap,
   so a match spec picks the rows whose window start is not the current
   one inside ETS, and only those are copied out and checked. Once an
-  hour rows of windows that ended more than `caller_quota_retention_days`
+  hour rows of windows that ended more than `client_quota_retention_days`
   (90) ago are deleted. Each tick that wrote
-  or read emits `[:alternera, :caller_limits, :flush]`.
+  or read emits `[:alternera, :client_limits, :flush]`.
 
 Both codecs call it right after sign-in, for a request that goes on
 (`:open`, `:anonymous` or signed in), with the reverse context as the
@@ -1277,33 +1277,33 @@ scope and the sign-in address, before any pipeline, mock or dial. A
 refusal goes through the sign-in refusal path with its fields: 429, body
 `Too Many Requests`, recorded as `{:proxy_refused, :rate_limited}` or
 `{:proxy_refused, :quota_exceeded}` in `awaiting_response_head`, logged
-at debug only (`H1PoolForwarder.serve_caller_limited/4`;
+at debug only (`H1PoolForwarder.serve_client_limited/4`;
 `H2HolderCodec.limited_stream/6` through `refuse_sign_in/6`). The
 holder codec serves every stream of a connection in one loop, so it
-asks with `defer_remote: true`: when another node counts the caller's
+asks with `defer_remote: true`: when another node counts the client's
 rate, `check_with_plan/5` answers `{:deferred, deferred}` without
-counting, the stream carries it as `:caller_limit_check` in its arrival,
-and `CallerLimits.check_deferred/1` runs first in the stream's decision
-task (`start_decision/5`), which answers `{:caller_limits, refused}` (no
-pipeline runs) or `{:caller_limits, admitted, outcome}` for
+counting, the stream carries it as `:client_limit_check` in its arrival,
+and `ClientLimits.check_deferred/1` runs first in the stream's decision
+task (`start_decision/5`), which answers `{:client_limits, refused}` (no
+pipeline runs) or `{:client_limits, admitted, outcome}` for
 `settle_decision/4`. A stream decided inline (no tenant, or
 `@max_pending_decisions` waiting) runs the deferred check inline in
 `decide_inline/5`, bounded by the same 50 ms. A request
 that passes at a site with `rate_limit_fields` carries its fields to its
 final response head, in place of the upstream's fields of the same names:
-in `parsed` on the HTTP/1.1 pool path (`add_caller_limit_fields/3`, after
-the response steps), as the `:caller_limit_fields` option of the
+in `parsed` on the HTTP/1.1 pool path (`add_client_limit_fields/3`, after
+the response steps), as the `:client_limit_fields` option of the
 HTTP/1.1-to-HTTP/2 bridge, and in the stream's pending meta in the
-holder codec (`put_caller_limit_fields/3`, beside `Server-Timing`). An answer
+holder codec (`put_client_limit_fields/3`, beside `Server-Timing`). An answer
 the HTTP/1.1 door writes itself (a mock, a pipeline's answer, a response
 cache's hit, the no-upstream `404`) carries them too: `answer_head/3`
 writes them after the answer's own headers, replacing any of the same
 names, and they are recorded with the headers the proxy sent. The holder
 codec adds them to a local answer's head in `send_local_answer/5` and to its
-own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera, :caller_limits,
+own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera, :client_limits,
 :refused]`.
 
-The codecs call it as `CallerLimits.check_with_plan/5`, which answers the
+The codecs call it as `ClientLimits.check_with_plan/5`, which answers the
 same with the id of the plan it counted against (nil when it counted
 nothing), and put that id in the request's `auth_info` as `usage_plan_id`
 before they act on the answer, so a refused request is recorded with its
@@ -1313,47 +1313,47 @@ keeps an earlier request's plan), and `H2HolderCodec.limited_stream/6` on
 the stream's, leaving the connection's alone.
 
 [[recorded-caller]]
-==== Who an exchange's caller was
+==== Who an exchange's client was
 
-Every exchange row records its caller in three columns of
-`http_exchanges`, which `Proxy.RecordedCaller.fields/1` reads from the
+Every exchange row records its client in three columns of
+`http_exchanges`, which `Proxy.RecordedClient.fields/1` reads from the
 request's `auth_info` and every recording path copies onto the row: the
-HTTP/1.1 door's ctx maps (`caller:`), the holder codec's for each stream
+HTTP/1.1 door's ctx maps (`client:`), the holder codec's for each stream
 (`stream_auth_info/2`), the WebSocket upgrade's row, and
 `HttpExchangeRecorder.broadcast_request/5`, which the `CONNECT` paths
 record through.
 
-* `caller_key`: the <<caller-key,caller key>> the plans count by,
-  `user:<proxy_user_id>` or `subject:<trusted_issuer_id>:<subject>`. An
-  anonymous caller and an internal replay have none: an anonymous one's
+* `client_ref`: the <<client-ref,client key>> the plans count by,
+  `client:<client_id>` or `subject:<trusted_issuer_id>:<subject>`. An
+  anonymous client and an internal replay have none: an anonymous one's
   address is `client_ip` already.
-* `caller_name`: the name at request time, the identity's `display_name`
+* `client_name`: the name at request time, the identity's `display_name`
   or else the JWT `subject`, at most 255 characters. `http_exchanges` has
-  no foreign key to `proxy_users` and proxy users keep no versions, so a
+  no foreign key to `clients` and clients keep no versions, so a
   row keeps the name after the user is renamed or deleted.
 * `usage_plan_id`: the plan the request was counted against, an anonymous
-  caller's included; nil when it was counted against none.
+  client's included; nil when it was counted against none.
 
 The columns are nullable with no default and no index (a search reads them
 inside a tenant and time range), and rows recorded before them read NULL.
-Search filters on them (`caller` matches the name or the key, `usage_plan`
+Search filters on them (`client` matches the name or the key, `usage_plan`
 the plan's current name through an `EXISTS` on `usage_plans`,
-`usage_plan_id` the id) and groups the tree by `caller` and `plan`, the
-plan named by `RecordedCaller.plan_names/2`; a plan deleted since groups as
+`usage_plan_id` the id) and groups the tree by `client` and `plan`, the
+plan named by `RecordedClient.plan_names/2`; a plan deleted since groups as
 `(deleted plan)`. The exchange's pipeline executions carry the same three
 columns, copied with the exchange's outcome when their rows are written
 (`PipelineHook.exchange_outcome/1`),
 and Search offers the same fields and levels on them; the advanced
-conditions of both live in `Search.CallerConditions`.
+conditions of both live in `Search.ClientConditions`.
 
 [[request-environment]]
 ==== The environment a request runs in
 
 `http_exchanges.environment_id` and `pipeline_executions.environment_id`
 name the `Testing.Environment` the request ran in.
-`Proxy.RequestEnvironment.resolve/2` takes a proxy user id and a reverse
-site id and answers the proxy user's `environment_id` if it has one, else
-the site's, else nil. A proxy user wins so that a tester's account reaches
+`Proxy.RequestEnvironment.resolve/2` takes a client id and a reverse
+site id and answers the client's `environment_id` if it has one, else
+the site's, else nil. A client wins so that a tester's account reaches
 its environment through any hostname, on either door. Without the
 `environments` licence only the tenant's built-in Saved environment
 (`Testing.Environment`'s `builtin`, <<saved-environment>>) counts: a
@@ -1368,11 +1368,11 @@ included. `H1PoolForwarder`'s loop drops it before reading the next head
 of a keep-alive connection (`RequestEnvironment.forget/1`), so a request
 refused before `put/2` is not recorded in the last one's; an HTTP/2
 stream's is on its own `auth_info`, never the connection's. A Request
-step's call keeps its caller's: `OutboundCall.context_fields/1` passes
+step's call keeps its client's: `OutboundCall.context_fields/1` passes
 the exchange's environment and `ForwardCall` puts it on the call's
 `auth_info` with `inherited_environment: true`, which `put/2` and
-`forget/1` leave alone, so the call runs in the caller's environment
-whichever proxy user it is made as. A trigger's call carries none, so it
+`forget/1` leave alone, so the call runs in the client's environment
+whichever client it is made as. A trigger's call carries none, so it
 runs and is recorded in no environment. An auth profile's token fetch
 runs in the environment whose token it fetches, the
 `token_fetch.environment_id` `Proxy.InternalAuth` puts on its
@@ -1397,22 +1397,22 @@ recording as `environment` in the recording context
 `HttpExchangeRecorder.route_exchange/5`, which every exchange row passes
 through, stamps that value on the database row and the broadcast map; a
 row whose context does not carry one (a request refused before sign-in,
-the CONNECT path) is resolved there from its `proxy_user_id` and
-`reverse_site_id`. The execution rows copy it with the caller
+the CONNECT path) is resolved there from its `client_id` and
+`reverse_site_id`. The execution rows copy it with the client
 (`PipelineHook.exchange_outcome/1`).
 
 Both ids are read with one SQL query each and cached in a `TtlCache`
 (`:proxy_request_environment_cache`) for `auth_cache_ttl_ms`, keyed
-`{:proxy_users, id}` and `{:reverse_sites, id}`. The query joins
+`{:clients, id}` and `{:reverse_sites, id}`. The query joins
 `environments` (`LEFT JOIN`), so an entry is `{environment_id, builtin?}`,
 or nil for none; `builtin?/1` caches an environment's own flag under
 `{:environments, id}`.
-`Authenticator.invalidate_proxy_user_cache/1` drops a user's entry,
+`Authenticator.invalidate_client_cache/1` drops a user's entry,
 `SiteCache.RefreshChange` a site's, and an environment's destroy clears
 the table; other nodes keep theirs until the TTL runs out. A failed read
 is logged, gives nil for that request and is not cached.
 
-`ProxyUser` and `ReverseSite` carry `environment_id` as a plain uuid, not
+`Client` and `ReverseSite` carry `environment_id` as a plain uuid, not
 a `belongs_to`: `Testing` sits in a boundary above `Accounts` and `Proxy`.
 The migration adds the foreign keys by hand (`ON DELETE SET NULL`), and
 `Accounts.Validations.EnvironmentInTenant` refuses another tenant's
@@ -1432,13 +1432,13 @@ as "Another environment (needs the environments licence)", so a save
 that does not touch the select keeps it; `EnvironmentTag.change/1` sets
 an id only with the licence or for Saved.
 `Testing.Environment` refuses turning an environment remote while a
-reverse site, proxy user or trigger names it, and the migration that
+reverse site, client or trigger names it, and the migration that
 added `compile_releases` cleared every such reference to an environment
 that was remote already. The traffic columns are soft references
 with no index, like `reverse_site_id`: a deleted environment's id stays on
 the rows.
 
-`CallerLimits.Fields` writes what a check found in the shape of the IETF
+`ClientLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a
 `"quota"` item: `q` the burst or quota, `w` the plan's period or the
 window's length in seconds, `r` what is left, `t` the seconds until a full
@@ -1446,29 +1446,29 @@ burst or the window's end. A refusal adds `Retry-After` in whole seconds,
 at least one. `ReverseSite.rate_limit_fields` (false by default) asks for
 the two fields on the responses a site passes.
 
-`CallerLimits.Refusals` counts each refusal on the node that answered
-it, for the usage view, in the ETS table `:caller_limit_refusals`: a row
-per tenant, bucket, caller key and wall-clock UTC hour, and one per
+`ClientLimits.Refusals` counts each refusal on the node that answered
+it, for the usage view, in the ETS table `:client_limit_refusals`: a row
+per tenant, bucket, client key and wall-clock UTC hour, and one per
 minute. The process joins the `:pg` group `:refusals` of the scope
-`:alternera_caller_limits`, and the tenant page reads the counts from that
+`:alternera_client_limits`, and the tenant page reads the counts from that
 group's nodes with `:erpc.multicall/5` (2 s; a node that fails is logged
 and left out), so a connected remote shell is not asked:
-refusals today on a proxy user's row and for a trusted issuer's unmapped
-subjects (`CallerLimits.caller_usage/4`, `issuer_subjects/5`), and a
-site's callers refused most in the last hour (`most_refused/3`). A sweep
+refusals today on a client's row and for a trusted issuer's unmapped
+subjects (`ClientLimits.client_usage/4`, `issuer_subjects/5`), and a
+site's clients refused most in the last hour (`most_refused/3`). A sweep
 every minute drops minute rows older than an hour and hour rows older
 than two days. The table holds at most 200,000 rows; past that a refusal
 is answered but not counted, and the sweep logs a warning. The quota numbers beside them are `usage/3`'s: the
-database total plus this node's pending counts. `CallerLimits.reset/3`
-deletes the caller's rows of the current day and month windows and
-forgets the caller's counts on this node (`CallerLimits.forget/3`), then
-broadcasts `{:caller_limits_reset, tenant_id, caller_key, origin}` on the
-caller limits topic, on which every other node's `CallerLimits.Plans`
-drops the caller's rate, pending quota and refusal rows the same way.
+database total plus this node's pending counts. `ClientLimits.reset/3`
+deletes the client's rows of the current day and month windows and
+forgets the client's counts on this node (`ClientLimits.forget/3`), then
+broadcasts `{:client_limits_reset, tenant_id, client_ref, origin}` on the
+client limits topic, on which every other node's `ClientLimits.Plans`
+drops the client's rate, pending quota and refusal rows the same way.
 
 The four processes (`Rate`, `Refusals`, `Plans`, `Flusher`) and the `:pg`
 scope `Refusals` joins, started before it, run under
-`CallerLimits.Supervisor`, after `AuthRateLimiter` in `Proxy.Supervisor`,
+`ClientLimits.Supervisor`, after `AuthRateLimiter` in `Proxy.Supervisor`,
 one for one; each owns its table, so a restart starts it empty.
 
 === Write errors
@@ -1573,9 +1573,9 @@ An entry is `host[:port][@forward|@reverse|@both]`
 (`SsrfAllowlist.parse_entry/1`): a host as a request names it, optionally
 one port, and the door it answers for. Without a door it answers for the
 reverse door alone, since a site's upstream is typed once by a tenant
-admin while a forward target is any proxy user's choice per request. Were
+admin while a forward target is any client's choice per request. Were
 one entry to answer for both, allowing `127.0.0.1` for a site would let
-every proxy user `CONNECT` to every port of it. The parser reads an IPv6 address
+every client `CONNECT` to every port of it. The parser reads an IPv6 address
 with a port in brackets, `[fd00::7]:8443`, but such an entry admits no
 dial: `resolve_host/2` looks a host up as IPv4 first and fails a name with
 no IPv4 address, an IPv6 literal included, as `:dns_resolution_failed`.

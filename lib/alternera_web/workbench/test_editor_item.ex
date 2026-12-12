@@ -16,7 +16,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
       `"new:<uuid>"`, which the editor joins each time it is drawn. A second
       request with the same seed selects that tab.
     * A reload restores `"test:new:<uuid>"` while its draft row is there (a
-      new test's session keeps it until ten minutes after its last client
+      new test's session keeps it until ten minutes after its last participant
       left, `Editing.Session`); after that the tab is dropped, and the
       Workbench logs why.
 
@@ -320,8 +320,8 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   # The editing session the drawn editor joined. A report from an editor
   # that is no longer drawn (it joined just before the tab was left) leaves
   # at once.
-  defp effect({:session, editor_id, pid, client_id}, state, _tab, ctx) do
-    session = %{editor_id: editor_id, pid: pid, client_id: client_id}
+  defp effect({:session, editor_id, pid, participant_id}, state, _tab, ctx) do
+    session = %{editor_id: editor_id, pid: pid, participant_id: participant_id}
 
     if ctx.shown? and editor_id == editor_id(state) do
       case state.session do

@@ -78,7 +78,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
   "What the step starts"), the same inputs and Make it a pipeline, no
   `item` or `index` and no To rows: the run is detached and gives nothing
   back. Its own fields (`<prefix>-run`), each left out of the settings at
-  its default: **Run as** (`proxy_user_id`, the granted proxy users, the
+  its default: **Run as** (`as_client_id`, the granted clients, the
   exchange's own when none), **Run timeout (ms)** (`run_timeout_ms`), **If
   no run slot is free** (`when_full`: fail or skip), **At most at once**
   (`max_parallel`) and **Record runs** (`record_runs`, a switch:
@@ -131,7 +131,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
 
   @input_class "alternera-input-sm w-full"
   # An Async's own fields, by the DOM id suffix that names them.
-  @async_fields ~w(proxy-user run-timeout when-full max-parallel)
+  @async_fields ~w(client run-timeout when-full max-parallel)
   @select_class "alternera-input-sm"
 
   @impl true
@@ -150,7 +150,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
      |> assign_new(:exchange_id, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
-     |> assign_new(:granted_proxy_users, fn -> [] end)
+     |> assign_new(:granted_clients, fn -> [] end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -763,10 +763,10 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
   end
 
   # An Async's own fields, each left out at its default.
-  defp put_async(settings, "proxy-user", value) do
+  defp put_async(settings, "client", value) do
     case String.trim(to_string(value)) do
-      "" -> Map.delete(settings, "proxy_user_id")
-      id -> Map.put(settings, "proxy_user_id", id)
+      "" -> Map.delete(settings, "as_client_id")
+      id -> Map.put(settings, "as_client_id", id)
     end
   end
 
@@ -902,9 +902,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
           {"value", "Text or a template"} | LocationPicker.kinds("source", side(settings))
         ],
         reserved: if(for_each?, do: CallInputs.reserved_for_each(), else: []),
-        proxy_users:
-          proxy_user_options(assigns.granted_proxy_users, Map.get(settings, "proxy_user_id")),
-        selected_user: Map.get(settings, "proxy_user_id"),
+        clients: client_options(assigns.granted_clients, Map.get(settings, "as_client_id")),
+        selected_user: Map.get(settings, "as_client_id"),
         run_timeout_ms: Map.get(settings, "run_timeout_ms"),
         default_run_timeout_ms: Async.default_run_timeout_ms(),
         max_run_timeout_ms: Async.max_run_timeout_ms(),
@@ -1407,23 +1406,23 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
         <div :if={@async?} id={"#{@prefix}-run"} class="space-y-2">
           <div>
             <label
-              for={"#{@prefix}-proxy-user"}
+              for={"#{@prefix}-client"}
               class="block text-xs font-medium text-gray-700 dark:text-gray-300"
             >
               Run as
             </label>
             <select
-              id={"#{@prefix}-proxy-user"}
-              name={"#{@prefix}-proxy-user"}
+              id={"#{@prefix}-client"}
+              name={"#{@prefix}-client"}
               phx-change="change"
               phx-target={@myself}
               class={[@select_class, "w-full"]}
             >
-              <option value="">The proxy user this exchange signed in as</option>
-              {Phoenix.HTML.Form.options_for_select(@proxy_users, @selected_user)}
+              <option value="">The client this exchange signed in as</option>
+              {Phoenix.HTML.Form.options_for_select(@clients, @selected_user)}
             </select>
             <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
-              An exchange no one signed in to fails the step with no_proxy_user unless a user is chosen here; the list holds the proxy users pipelines may act as.
+              An exchange no one signed in to fails the step with no_client unless a client is chosen here; the list holds the clients pipelines may act as.
             </p>
           </div>
           <p id={"#{@prefix}-run-timeout-help"} class="text-xs text-gray-500 dark:text-gray-300">
@@ -1546,9 +1545,9 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
 
   defp blank_to_nil(_other), do: nil
 
-  # The granted proxy users as select options, and a stored one that is
+  # The granted clients as select options, and a stored one that is
   # no longer granted, named so.
-  defp proxy_user_options(granted, selected) do
+  defp client_options(granted, selected) do
     options = Enum.map(granted, &{&1.display_name || &1.id, &1.id})
 
     if is_binary(selected) and not Enum.any?(granted, &(&1.id == selected)),

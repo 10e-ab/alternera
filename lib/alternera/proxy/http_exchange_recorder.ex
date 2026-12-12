@@ -28,7 +28,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
   alias Alternera.Proxy.RequestEnvironment
@@ -61,7 +61,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
     # Get tenant_id from auth_info for tenant-specific redaction
     tenant_id = Map.get(auth_info, :tenant_id)
-    caller = RecordedCaller.fields(auth_info)
+    client = RecordedClient.fields(auth_info)
 
     # Measure header redaction
     header_redact_start = System.monotonic_time(:microsecond)
@@ -147,15 +147,15 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       user_agent: get_header_value(redacted_headers, "User-Agent"),
       requested_at: requested_at,
       user_id: user_id,
-      # user_id is actually the proxy_user_id from auth
-      proxy_user_id: user_id,
+      # user_id is actually the client_id from auth
+      client_id: user_id,
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip),
-      # Who the caller was (`Proxy.RecordedCaller`).
-      caller_key: caller.caller_key,
-      caller_name: caller.caller_name,
-      usage_plan_id: caller.usage_plan_id,
+      # Who the client was (`Proxy.RecordedClient`).
+      client_ref: client.client_ref,
+      client_name: client.client_name,
+      usage_plan_id: client.usage_plan_id,
       # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Spy test info (if this request matched an spy test)
@@ -312,7 +312,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
               :rewritten_bodies,
               store_rewritten_bodies(prepared_request, record_id, tenant_id)
             )
-            # Redacted by the caller (`Streaming.Recording`) like the
+            # Redacted by the client (`Streaming.Recording`) like the
             # forwarded headers; nil unless a pipeline changed the head.
             |> Map.put(:original_request, Map.get(prepared_request, :original_request))
             |> Map.put(:original_response, Map.get(prepared_request, :original_response))
@@ -370,7 +370,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # consumers, none of the heavy storage work. Body content comes
   # straight from `prepared_request.body` / `response.body` (binaries
   # set by `BodyTee.to_recording_result/2` in the streaming `Recording`
-  # path). Size comes from `original_body_size` if the caller stashed
+  # path). Size comes from `original_body_size` if the client stashed
   # it (the discard-tee shape).
   defp build_thin_view(prepared_request, response, response_time_us, _retry_count) do
     request_body = thin_body(prepared_request[:body])
@@ -422,9 +422,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       trace_id: Map.get(prepared_request, :trace_id),
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       request_text_body: request_text,
       request_binary_body: request_binary,
@@ -592,7 +592,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # row `id` and the exchange's trace (`Proxy.TraceContext`: 32 hex, the
   # row's own id when it stores none), rendered via the formatter's keys.
   # Recording normally runs in a short-lived per-exchange Task, but a few
-  # entry points also run synchronously on the caller's long-lived codec /
+  # entry points also run synchronously on the client's long-lived codec /
   # ExchangeBuffer process — restoring the prior values prevents a stale id
   # from bleeding into that process's later, unrelated log lines. A nil
   # `record_id` removes both keys rather than logging `exch_id=`.
@@ -673,11 +673,11 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # absent (docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # Options: `:kind` labels the log line (a completed exchange and a failed one
-  # persist and broadcast identically; the failure callers are on the CONNECT
+  # persist and broadcast identically; the failure clients are on the CONNECT
   # path, where an upstream going down fails every CONNECT to that host at full
   # request rate, so those rows arrive as a burst at the moment the pool is
   # most contended — worth naming separately in the logs). `:inline?` says the
-  # caller is a connection process, which forbids sleeping; see
+  # client is a connection process, which forbids sleeping; see
   # `do_direct_insert/5`.
   defp route_exchange(db_record, exchange, prepared_request, attrs, opts) do
     # The environment the request ran in (`RequestEnvironment`), stamped
@@ -709,7 +709,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # The codecs pass the environment the request ran in, which its pipelines
   # read their variables in; a path that does not is resolved here from
-  # the row's proxy user and site.
+  # the row's client and site.
   defp stamp_environment(db_record, exchange, prepared_request) do
     environment_id =
       case Map.fetch(prepared_request, :environment_id) do
@@ -718,7 +718,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
         :error ->
           RequestEnvironment.resolve(
-            Map.get(exchange, :proxy_user_id),
+            Map.get(exchange, :client_id),
             Map.get(exchange, :reverse_site_id)
           )
       end
@@ -735,7 +735,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # Direct insert path, used when the ExchangeBuffer cannot take the row. It
   # used to have only a `{1, _}` clause, so any failed insert raised
-  # CaseClauseError into the caller's rescue and the row was lost with just a
+  # CaseClauseError into the client's rescue and the row was lost with just a
   # log line (L1.6, docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # The retry ladder is only free on the async commit Task. A scenario request
@@ -743,7 +743,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # the execution), so on that path this runs on the connection process and a
   # spent ladder would bill the client 1.6s of sleeps against a struggling
   # pool. `inline?: true` therefore attempts exactly once, the same rule
-  # `TestExecutionRecorder.create/2` follows for the same callers.
+  # `TestExecutionRecorder.create/2` follows for the same clients.
   defp do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts) do
     # Always set explicitly, never left to insert_with_retry/3's default: at
     # this call site `backoffs: []` and "no ladder" must not look like the same
@@ -905,13 +905,13 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # crash-surviving ETS and retry across flushes, instead of being retried
   # inline by one task that holds the only copy). The direct path remains the
   # fallback when it is switched off — the test suite does, so recorder writes
-  # stay on the caller's sandbox connection.
+  # stay on the client's sandbox connection.
   defp exchange_buffer_enabled? do
     Application.get_env(:alternera, :exchange_buffer_enabled, true)
   end
 
   # `opts` (feature 038): `termination: {termination, reason}` and
-  # `termination_phase:` — the legacy failure callers (`connect.ex`) say how the
+  # `termination_phase:` — the legacy failure clients (`connect.ex`) say how the
   # exchange ended so a NULL termination always means "pre-feature row".
   defp record_failed_exchange(
          prepared_request,
@@ -1259,7 +1259,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
        when is_binary(path) do
     # Twin of Streaming.Recording's staged_too_large?/2: never read a staged
-    # file past the realization ceiling back into memory — callers keep it
+    # file past the realization ceiling back into memory — clients keep it
     # on disk instead (store_large_staged_body/3,
     # docs/design/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size, fall
     # back to stat.
@@ -1495,9 +1495,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
@@ -1581,9 +1581,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
@@ -1623,7 +1623,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     |> Map.merge(convert_response_storage(error_storage))
   end
 
-  # Feature 038 on the legacy failure path: the caller's termination (or
+  # Feature 038 on the legacy failure path: the client's termination (or
   # NULLs when it gave none — never a guessed termination).
   defp termination_info_from_opts(opts) do
     case Keyword.fetch(opts, :termination) do
@@ -1909,7 +1909,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # What this exchange redacts: the scope `Streaming.Recording` built from
   # the tenant and the matched Configuration steps, or the tenant's alone
-  # for a caller that built none.
+  # for a client that built none.
   defp redaction(prepared_request),
     do: Map.get(prepared_request, :redaction) || prepared_request.tenant_id
 
@@ -2178,7 +2178,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     |> Map.put(:id, Ecto.UUID.dump!(record_id))
     |> Map.put(:created_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)
-    |> Map.update(:proxy_user_id, nil, &dump_uuid/1)
+    |> Map.update(:client_id, nil, &dump_uuid/1)
     |> Map.update(:executed_test_id, nil, &dump_uuid/1)
     |> Map.update(:test_execution_id, nil, &dump_uuid/1)
     |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)

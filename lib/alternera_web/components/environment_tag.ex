@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.Components.EnvironmentTag do
   @moduledoc """
   The environment a request runs in, as the screens show and pick it: a
-  proxy user's or reverse site's Environment select, the Environment column
+  client's or reverse site's Environment select, the Environment column
   of their lists, the Environment filter of the monitor's HTTP tab and of
   the Pipelines page's Executions tab, and the Environment line of an
   exchange's and an execution's details.

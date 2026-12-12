@@ -33,7 +33,7 @@ itself.
    with no compatibility layer. Once a third party has
    written a plugin, a rename breaks their code.
 3. **Keep "proxy" wherever it names the component**: forward proxy,
-   reverse proxy, proxy port, proxy users, `Alternera.Proxy.*` (which
+   reverse proxy, proxy port, clients, `Alternera.Proxy.*` (which
    stops stuttering: `AlterneraProxy.Proxy.HttpProxyServer` becomes
    `Alternera.Proxy.HttpProxyServer`), and `ALTERNERA_PROXY_PORT`.
 

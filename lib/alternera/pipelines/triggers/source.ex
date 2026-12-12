@@ -16,7 +16,7 @@ defmodule Alternera.Pipelines.Triggers.Source do
       `{{secret.NAME}}` the source reveals itself
       (`Plugin.Secret.reveal/3`, which reads the context's tenant). A
       variable changed later reaches the source when it is opened again;
-    * the context its calls are made with: the tenant, the proxy user the
+    * the context its calls are made with: the tenant, the client the
       trigger runs as (the source passes it to `Outbound.call/3`), the
       keys it may reveal, and what of its calls is recorded
       (`record_exchange/2`, from the trigger's `record_source_calls`). A
@@ -50,7 +50,7 @@ defmodule Alternera.Pipelines.Triggers.Source do
   @typedoc "What `open/1` needs of a trigger."
   @type spec :: %{
           required(:tenant_id) => String.t(),
-          required(:proxy_user_id) => String.t(),
+          required(:as_client_id) => String.t(),
           required(:source) => String.t() | nil,
           required(:source_settings) => map() | nil,
           optional(:id) => String.t(),
@@ -268,7 +268,7 @@ defmodule Alternera.Pipelines.Triggers.Source do
       # The environment the trigger runs in (`Triggers.Unit`): a revealed
       # secret and the source's calls are its.
       environment_id: environment(spec),
-      proxy_user_id: spec.proxy_user_id,
+      as_client_id: spec.as_client_id,
       reveal_keys: reveal_keys,
       plugin: plugin,
       record_exchange: record_exchange(spec, plugin),

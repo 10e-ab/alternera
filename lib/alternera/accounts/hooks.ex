@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.Hooks do
   @moduledoc """
-  What `Accounts` asks of the parts above it when a tenant, a proxy user or a
+  What `Accounts` asks of the parts above it when a tenant, a client or a
   membership changes: the contract, and the calls that go to it.
 
   `Accounts` sits in the Kernel, which depends on nothing, while almost every
@@ -22,10 +22,10 @@ defmodule Alternera.Accounts.Hooks do
 
   @doc """
   What to evict once a deleted tenant's transaction has committed, in the
-  order to run it. Called after the proxy users are gone, so it takes their
+  order to run it. Called after the clients are gone, so it takes their
   ids.
   """
-  @callback tenant_deleted_steps(tenant_id :: String.t(), proxy_user_ids :: [String.t()]) ::
+  @callback tenant_deleted_steps(tenant_id :: String.t(), client_ids :: [String.t()]) ::
               [step()]
 
   @doc "Carries a flip of `Tenant.disabled`, already committed, into the proxy's caches."
@@ -35,8 +35,8 @@ defmodule Alternera.Accounts.Hooks do
   @callback provision_default_ca(tenant_id :: String.t(), tenant_name :: String.t()) ::
               {:ok, term()} | {:error, term()}
 
-  @doc "Drops what is cached for a proxy user whose record or IP allowlist changed."
-  @callback proxy_user_changed(proxy_user_id :: String.t()) :: term()
+  @doc "Drops what is cached for a client whose record or IP allowlist changed."
+  @callback client_changed(client_id :: String.t()) :: term()
 
   @doc "Drops what is cached for a trusted issuer that changed: its settings and key set."
   @callback trusted_issuer_changed(issuer_id :: String.t()) :: term()
@@ -65,8 +65,8 @@ defmodule Alternera.Accounts.Hooks do
   @callback mask_pattern_notification_reference(tenant_id :: String.t()) :: String.t()
 
   @doc "See `c:tenant_deleted_steps/2`."
-  def tenant_deleted_steps(tenant_id, proxy_user_ids),
-    do: impl().tenant_deleted_steps(tenant_id, proxy_user_ids)
+  def tenant_deleted_steps(tenant_id, client_ids),
+    do: impl().tenant_deleted_steps(tenant_id, client_ids)
 
   @doc "See `c:tenant_disabled_changed/1`."
   def tenant_disabled_changed(tenant), do: impl().tenant_disabled_changed(tenant)
@@ -75,8 +75,8 @@ defmodule Alternera.Accounts.Hooks do
   def provision_default_ca(tenant_id, tenant_name),
     do: impl().provision_default_ca(tenant_id, tenant_name)
 
-  @doc "See `c:proxy_user_changed/1`."
-  def proxy_user_changed(proxy_user_id), do: impl().proxy_user_changed(proxy_user_id)
+  @doc "See `c:client_changed/1`."
+  def client_changed(client_id), do: impl().client_changed(client_id)
 
   @doc "See `c:trusted_issuer_changed/1`."
   def trusted_issuer_changed(issuer_id), do: impl().trusted_issuer_changed(issuer_id)

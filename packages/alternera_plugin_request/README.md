@@ -1,7 +1,7 @@
 # alternera_plugin_request
 
 The Request pipeline plugin: a step calls an HTTP or HTTPS service as a
-proxy user of the tenant, through the proxy's forward side, and writes the
+client of the tenant, through the proxy's forward side, and writes the
 response's body, status and headers where its To rows say. It builds on
 `alternera_plugin_sdk` alone and calls nothing of the proxy: the call goes
 through `Plugin.Provisional.Outbound`, an auth profile's token through

@@ -34,7 +34,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleaseCompareTest do
           after: [],
           on_error: [],
           access_groups: [],
-          access_proxy_users: [],
+          access_clients: [],
           access_scopes: []
         },
         attrs

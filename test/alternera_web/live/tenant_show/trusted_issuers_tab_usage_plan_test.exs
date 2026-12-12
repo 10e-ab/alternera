@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
   @moduledoc """
-  The Plan for unmapped callers select of the trusted issuer form
+  The Plan for unmapped clients select of the trusted issuer form
   (`TrustedIssuer.unmapped_usage_plan_id`).
   """
 
@@ -49,7 +49,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
   end
 
   defp open_edit(conn, tenant, issuer) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=caller_sign_in")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=tokens")
     view |> element("#edit-trusted-issuer-#{issuer.id}") |> render_click()
     view
   end

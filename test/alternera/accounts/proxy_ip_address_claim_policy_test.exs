@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
   @moduledoc """
-  A `ProxyIpAddress` binds a source address to a proxy user, and addresses
+  A `ProxyIpAddress` binds a source address to a client, and addresses
   are unique across the installation, so creating one claims the address for
   that user's tenant. Who may claim:
 
@@ -25,19 +25,19 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
 
   setup do
     tenant = create_tenant(%{})
-    proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
+    client = create_client(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
     admin = create_user(%{})
     create_membership(admin, tenant, "tenant_admin")
 
-    %{tenant: tenant, proxy_user: proxy_user, admin: admin}
+    %{tenant: tenant, client: client, admin: admin}
   end
 
-  defp attrs(proxy_user, tenant, ip) do
-    %{proxy_user_id: proxy_user.id, tenant_id: tenant.id, ip_address: ip}
+  defp attrs(client, tenant, ip) do
+    %{client_id: client.id, tenant_id: tenant.id, ip_address: ip}
   end
 
-  defp claim(actor, proxy_user, tenant, ip) do
-    ProxyIpAddress.create(attrs(proxy_user, tenant, ip), actor: actor, tenant: tenant.id)
+  defp claim(actor, client, tenant, ip) do
+    ProxyIpAddress.create(attrs(client, tenant, ip), actor: actor, tenant: tenant.id)
   end
 
   defp unique_ip,
@@ -69,7 +69,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
     test "a tenant admin member cannot claim an address", ctx do
       ip = unique_ip()
 
-      assert {:error, %Ash.Error.Forbidden{}} = claim(ctx.admin, ctx.proxy_user, ctx.tenant, ip)
+      assert {:error, %Ash.Error.Forbidden{}} = claim(ctx.admin, ctx.client, ctx.tenant, ip)
       assert row_count(ip) == 0
     end
 
@@ -78,7 +78,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       create_membership(tester, ctx.tenant, "test_admin")
       ip = unique_ip()
 
-      assert {:error, %Ash.Error.Forbidden{}} = claim(tester, ctx.proxy_user, ctx.tenant, ip)
+      assert {:error, %Ash.Error.Forbidden{}} = claim(tester, ctx.client, ctx.tenant, ip)
       assert row_count(ip) == 0
     end
 
@@ -87,7 +87,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       ip = unique_ip()
 
       assert {:ok, %ProxyIpAddress{ip_address: ^ip}} =
-               claim(super_admin, ctx.proxy_user, ctx.tenant, ip)
+               claim(super_admin, ctx.client, ctx.tenant, ip)
     end
 
     test "the system actor can claim an address", ctx do
@@ -95,11 +95,11 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       actor = Alternera.SystemActor.new()
 
       assert {:ok, %ProxyIpAddress{ip_address: ^ip}} =
-               claim(actor, ctx.proxy_user, ctx.tenant, ip)
+               claim(actor, ctx.client, ctx.tenant, ip)
     end
 
     test "a tenant admin can still toggle and release an address", ctx do
-      row = create_proxy_ip(ctx.proxy_user, ctx.tenant, unique_ip())
+      row = create_proxy_ip(ctx.client, ctx.tenant, unique_ip())
 
       assert {:ok, %ProxyIpAddress{active: false}} =
                ProxyIpAddress.update(row, %{active: false},
@@ -122,7 +122,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       ip = unique_ip()
 
       assert {:ok, %ProxyIpAddress{ip_address: ^ip}} =
-               claim(ctx.admin, ctx.proxy_user, ctx.tenant, ip)
+               claim(ctx.admin, ctx.client, ctx.tenant, ip)
     end
 
     test "a tenant admin member cannot claim an address once a second tenant exists", ctx do
@@ -130,7 +130,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       _other = create_tenant(%{})
       ip = unique_ip()
 
-      assert {:error, %Ash.Error.Forbidden{}} = claim(ctx.admin, ctx.proxy_user, ctx.tenant, ip)
+      assert {:error, %Ash.Error.Forbidden{}} = claim(ctx.admin, ctx.client, ctx.tenant, ip)
       assert row_count(ip) == 0
     end
   end

@@ -41,7 +41,7 @@ defmodule Alternera.ReverseProxy.Listener do
   identity (`SSL.ClientIdentity`) goes to the ingress in the TLS metadata
   as `:client_cert`.
 
-  A site that signs callers in with a client certificate (`sign_in`
+  A site that signs clients in with a client certificate (`sign_in`
   optional or required, `:client_certificate` in `sign_in_methods`) and has
   no bundle of its own asks for one too, with the forward door's options
   (`SecureIngress`): no certificate authorities named, no chain validation.
@@ -220,7 +220,7 @@ defmodule Alternera.ReverseProxy.Listener do
         # listeners — only claim_tenant_slot (post-match, in Ingress) gated them.
         #
         # Both slots are monitored on THIS handler pid (request_admission
-        # monitors its caller; request_admission_for_ip is passed self()), so a
+        # monitors its client; request_admission_for_ip is passed self()), so a
         # crash / external kill auto-releases them; the `after` releases promptly
         # on the normal AND :hijacked paths — a hijacked WS relay is a separate
         # process, so releasing the handler's admission slots when it exits is
@@ -513,7 +513,7 @@ defmodule Alternera.ReverseProxy.Listener do
       :client_certificate in Map.get(entry, :sign_in_methods, [])
   end
 
-  # A site that signs callers in with a client certificate, and verifies none
+  # A site that signs clients in with a client certificate, and verifies none
   # against a CA bundle of its own, asks for one with the forward door's
   # options (`SecureIngress`): `verify_peer` with an accept-all `verify_fun`
   # puts the CertificateRequest on the wire without validating a chain,

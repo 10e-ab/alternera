@@ -19,12 +19,12 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
   it, normalised the way the working copy is (`normalize/1`). It follows
   the editor's own operations as they were sent (a value the viewer typed
   over a masked one stays what was typed, not its mask), and takes the
-  places another client's operations touched from the masked document
+  places another participant's operations touched from the masked document
   (`follow/3`).
 
   The working copy keeps the editor's UI keys: a condition keeps its key by
   its editing id (`"_eid"`), a response header row by its `"id"`, so an
-  input another client's change does not touch keeps its DOM id. Response
+  input another participant's change does not touch keeps its DOM id. Response
   header rows are ordered by `"_pos"`, which `state_from_doc/2` sets from
   the document's order; a row is never re-keyed by a move.
   """
@@ -129,10 +129,10 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
 
   # ── the comparison's base ───────────────────────────────────────────────
 
-  # ── another client's value in a field this page shows ───────────────────
+  # ── another participant's value in a field this page shows ───────────────────
 
   @doc """
-  The values another client's operations changed in fields this page
+  The values another participant's operations changed in fields this page
   shows as text, as `EditingFocus` takes them (`editing:field-value`):
   `%{node, field, input, from, to}`, `input` the index of the control
   among the field's value controls, `from` and `to` as this viewer sees
@@ -171,7 +171,7 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
     do: EditingPostedFields.change(node, field, input, from, to)
 
   @doc """
-  The test's fields another client's operations set: what a Save must not
+  The test's fields another participant's operations set: what a Save must not
   take from the submitted form unless this page's user changed them since
   (`take_posted/4`).
   """
@@ -187,7 +187,7 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
   def normalize(doc), do: doc |> state_from_doc(%{}) |> wanted_doc()
 
   @doc """
-  `shown` after another client's operations: each place they touched (a
+  `shown` after another participant's operations: each place they touched (a
   field, a condition or header row by id, an entry or label by name) as it
   is in `display` (`normalize(display_doc(doc, scope))` of the session's
   document after them). Everything else stays as this editor showed it.
@@ -463,7 +463,7 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
 
   @doc """
   The working copy with an editing id on every condition (`"_eid"`) and
-  response header row (`"id"`) that has none yet: unique to this client,
+  response header row (`"id"`) that has none yet: unique to this participant,
   never derived from a UI key, which another editor may have too.
   """
   @spec assign_ids(map()) :: map()
@@ -488,7 +488,7 @@ defmodule AlterneraWeb.TestsLive.EditorSync do
 
   defp put_ids(rows, _key, _prefix), do: rows
 
-  @doc "An editing id no other client mints: `prefix` and eight random hex digits after a letter."
+  @doc "An editing id no other participant mints: `prefix` and eight random hex digits after a letter."
   @spec new_id(String.t()) :: String.t()
   def new_id(prefix),
     do: prefix <> "c" <> Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)

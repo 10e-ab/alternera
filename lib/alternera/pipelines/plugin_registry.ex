@@ -57,7 +57,7 @@ defmodule Alternera.Pipelines.PluginRegistry do
     Alternera.Plugins.Script,
     Alternera.Plugins.Configuration,
     Alternera.Plugins.Authorize,
-    Alternera.Plugins.AssertCaller,
+    Alternera.Plugins.PassClientIdentity,
     Alternera.Plugins.Respond,
     Alternera.Plugins.Fail,
     Alternera.Plugins.Return,
@@ -182,17 +182,17 @@ defmodule Alternera.Pipelines.PluginRegistry do
   def fetch(_id), do: :error
 
   @doc """
-  The ids of the installed plugins whose steps make their calls as a proxy
-  user of the tenant: those whose `settings_schema/0` has a
-  `proxy_user_id` field (Request, Anypoint MQ). The save checks that the
+  The ids of the installed plugins whose steps make their calls as a
+  client of the tenant: those whose `settings_schema/0` has a
+  `as_client_id` field (Request, Anypoint MQ). The save checks that the
   user is granted to pipelines (`Changes.ValidateSections`), and an export
   names the user beside its id for an import to find it again
   (`ExportImport`), for every one of them alike.
   """
-  @spec proxy_user_plugin_ids() :: [String.t()]
-  def proxy_user_plugin_ids do
+  @spec as_client_plugin_ids() :: [String.t()]
+  def as_client_plugin_ids do
     for plugin <- all(),
-        Enum.any?(plugin.settings_schema(), &(&1.key == "proxy_user_id")),
+        Enum.any?(plugin.settings_schema(), &(&1.key == "as_client_id")),
         do: plugin.__plugin__().id
   end
 

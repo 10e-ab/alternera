@@ -142,8 +142,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
     other = MaskingFixtures.member(tenant, "tenant_admin")
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
     {:ok, session} = Sessions.open(Sessions.key(tenant.id, :pipeline, pipeline.id), seed: %{})
-    {:ok, client, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
-    {:ok, _rev} = Session.apply(session, client, %{"type" => "remove_node", "id" => "tag"})
+    {:ok, participant, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
+    {:ok, _rev} = Session.apply(session, participant, %{"type" => "remove_node", "id" => "tag"})
     send(view.pid, {:editing_observed, Sessions.key(tenant.id, :pipeline, pipeline.id)})
     send(view.pid, {:flow_follow_draft, Sessions.key(tenant.id, :pipeline, pipeline.id)})
     _ = render(view)
@@ -172,8 +172,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
     key = Sessions.key(tenant.id, :pipeline, pipeline.id)
     {:ok, session} = Sessions.open(key, seed: %{})
-    {:ok, client, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
-    {:ok, _rev} = Session.apply(session, client, %{"type" => "remove_node", "id" => "tag"})
+    {:ok, participant, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
+    {:ok, _rev} = Session.apply(session, participant, %{"type" => "remove_node", "id" => "tag"})
     send(view.pid, {:editing_observed, key})
     send(view.pid, {:flow_follow_draft, key})
     _ = render(view)
@@ -183,7 +183,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
 
     # Put back as it was, the tests run again and pass.
     {:ok, _rev} =
-      Session.apply(session, client, %{
+      Session.apply(session, participant, %{
         "type" => "insert_node",
         "list" => "after",
         "index" => 0,
@@ -208,8 +208,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
     other = MaskingFixtures.member(tenant, "tenant_admin")
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
     {:ok, session} = Sessions.open(Sessions.key(tenant.id, :pipeline, pipeline.id), seed: %{})
-    {:ok, client, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
-    {:ok, _rev} = Session.apply(session, client, %{"type" => "remove_node", "id" => "tag"})
+    {:ok, participant, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
+    {:ok, _rev} = Session.apply(session, participant, %{"type" => "remove_node", "id" => "tag"})
 
     view = open_tests(conn, pipeline)
     assert has_element?(view, "#pipeline-flow-unseen-draft")

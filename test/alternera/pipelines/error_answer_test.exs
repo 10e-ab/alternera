@@ -243,7 +243,7 @@ defmodule Alternera.Pipelines.ErrorAnswerTest do
             {"no_items", 500},
             {"too_many_items", 500},
             {"no_response", 500},
-            {"no_proxy_user", 500},
+            {"no_client", 500},
             {"async_full", 503},
             {"no_upstream", 502}
           ] do

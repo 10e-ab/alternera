@@ -147,7 +147,7 @@ defmodule Alternera.Integration.ReverseProxyGatingTest do
 
   # REV-5 of docs/PROXY_SECURITY_REVIEW.md. Both doors draw on the tenant's
   # quota, so a site that anonymous clients can fill would refuse the
-  # tenant's forward-proxy users; a site's own cap bounds it below that.
+  # tenant's forward-clients; a site's own cap bounds it below that.
   describe "site connection cap" do
     test "with max_concurrent_connections=1 a second concurrent connection gets 503, and only on that site",
          ctx do

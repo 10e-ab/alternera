@@ -53,7 +53,7 @@ defmodule Alternera.Proxy.Streaming.RequestStepDoorTest do
     tenant = create_tenant()
 
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -99,7 +99,7 @@ defmodule Alternera.Proxy.Streaming.RequestStepDoorTest do
       "settings" => %{
         "url" => "https://service.example/check",
         "target" => %{"in" => "vars", "name" => "checked"},
-        "proxy_user_id" => user.id
+        "as_client_id" => user.id
       }
     }
   end

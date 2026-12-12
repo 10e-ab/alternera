@@ -19,16 +19,16 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
   suggests for its variables (the exporting tenant's, read at export) and
   the database ids. A
   pipeline goes by its name; a Call, For each or Async step names the
-  pipeline it calls (`pipeline_name`) and a step or trigger the proxy user
-  it acts as (`proxy_user_name`), and the ids beside them are dropped; an
-  access block lists its proxy users by name (`access_proxy_users_by_name`).
+  pipeline it calls (`pipeline_name`) and a step or trigger the client
+  it acts as (`as_client_name`), and the ids beside them are dropped; an
+  access block lists its clients by name (`access_clients_by_name`).
   A frozen test's stub of a call to another pipeline of the release names
   it by the id its name reads as (`name_id/2`). An id with no name beside
   it (a callee deleted before the release, or one outside it) stays.
 
   `read/1` puts the single file's shape back, ids included: each name gets
   a UUID made from it (`name_id/2`), which no record of any tenant has, so
-  the importer finds every pipeline and proxy user by name, as it does for
+  the importer finds every pipeline and client by name, as it does for
   a single file from another tenant, and a call between two pipelines of
   the directory still meets its callee.
 
@@ -217,7 +217,7 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
   defp named_only(%{} = map) do
     map
     |> drop_named("pipeline_id", "pipeline_name")
-    |> drop_named("proxy_user_id", "proxy_user_name")
+    |> drop_named("as_client_id", "as_client_name")
   end
 
   defp drop_named(map, id_key, name_key) do
@@ -228,21 +228,21 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
   end
 
   # The access block's ids that have a name become the list of names; an
-  # id without one stays in `access_proxy_users`.
-  defp access_by_name(%{"access_proxy_users" => [_ | _] = ids} = pipeline) do
-    names = Map.get(pipeline, "access_proxy_user_names") || %{}
+  # id without one stays in `access_clients`.
+  defp access_by_name(%{"access_clients" => [_ | _] = ids} = pipeline) do
+    names = Map.get(pipeline, "access_client_names") || %{}
     {named, bare} = Enum.split_with(ids, &is_binary(Map.get(names, &1)))
 
     pipeline
-    |> Map.delete("access_proxy_user_names")
-    |> Map.put("access_proxy_users", bare)
+    |> Map.delete("access_client_names")
+    |> Map.put("access_clients", bare)
     |> Map.put(
-      "access_proxy_users_by_name",
+      "access_clients_by_name",
       named |> Enum.map(&Map.fetch!(names, &1)) |> Enum.sort()
     )
   end
 
-  defp access_by_name(pipeline), do: Map.delete(pipeline, "access_proxy_user_names")
+  defp access_by_name(pipeline), do: Map.delete(pipeline, "access_client_names")
 
   @doc """
   `files` as a ZIP whose entries sit in the folder `folder`, for a
@@ -482,7 +482,7 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
   defp named_ids(%{} = map) do
     map
     |> id_for("pipeline_id", "pipeline_name", "pipeline")
-    |> id_for("proxy_user_id", "proxy_user_name", "proxy_user")
+    |> id_for("as_client_id", "as_client_name", "client")
   end
 
   defp id_for(map, id_key, name_key, kind) do
@@ -493,16 +493,16 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
     end
   end
 
-  defp access_ids(%{"access_proxy_users_by_name" => names} = pipeline) when is_list(names) do
-    named = Map.new(names, &{name_id("proxy_user", &1), &1})
+  defp access_ids(%{"access_clients_by_name" => names} = pipeline) when is_list(names) do
+    named = Map.new(names, &{name_id("client", &1), &1})
 
     pipeline
-    |> Map.delete("access_proxy_users_by_name")
+    |> Map.delete("access_clients_by_name")
     |> Map.put(
-      "access_proxy_users",
-      List.wrap(pipeline["access_proxy_users"]) ++ Enum.map(names, &name_id("proxy_user", &1))
+      "access_clients",
+      List.wrap(pipeline["access_clients"]) ++ Enum.map(names, &name_id("client", &1))
     )
-    |> Map.put("access_proxy_user_names", named)
+    |> Map.put("access_client_names", named)
   end
 
   defp access_ids(pipeline), do: pipeline

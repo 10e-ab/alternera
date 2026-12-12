@@ -256,7 +256,7 @@ defmodule Alternera.Testing.CompiledMockSpyCombinationTest do
     end
 
     # The two ways the mock side falls back: no active mock module, and a
-    # proxy user pinned to mock version 0 while a mock module is active.
+    # client pinned to mock version 0 while a mock module is active.
     defp mock_side_fallback(tenant_id, :no_module), do: {tenant_id, nil}
 
     defp mock_side_fallback(tenant_id, :pinned_to_zero) do

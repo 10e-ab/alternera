@@ -1,7 +1,7 @@
 defmodule Alternera.Editing.SessionTest do
   @moduledoc """
   The editing session of a pipeline: joining, operations reaching every
-  client in order, the draft row as the source of truth, the
+  participant in order, the draft row as the source of truth, the
   compare-and-set against another instance's session, saving through the
   pipeline's own action, and outside writes.
   """
@@ -79,7 +79,7 @@ defmodule Alternera.Editing.SessionTest do
     |> Ash.read_one!(actor: SystemActor.new(), tenant: tenant.id)
   end
 
-  # A second client: a process that forwards what it receives.
+  # A second participant: a process that forwards what it receives.
   defp join_from_other(session, actor, opts \\ []) do
     parent = self()
 
@@ -106,13 +106,13 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "join returns a snapshot of the stored pipeline and starts a draft at rev 0", ctx do
-    {:ok, client, snap} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, snap} = Session.join(ctx.session, ctx.admin)
 
-    assert is_binary(client)
+    assert is_binary(participant)
     assert snap.rev == 0
     assert snap.dirty == false
     assert [%{"id" => "tag"}] = snap.document["before"]
-    assert [%{name: "Ada", mode: :edit}] = snap.clients
+    assert [%{name: "Ada", mode: :edit}] = snap.participants
     assert %Draft{rev: 0, dirty: false} = draft(ctx)
   end
 
@@ -128,11 +128,11 @@ defmodule Alternera.Editing.SessionTest do
       end)
 
     assert log =~ "refused"
-    assert {:ok, client, _snap} = Session.join(ctx.session, ctx.viewer, mode: :watch)
+    assert {:ok, participant, _snap} = Session.join(ctx.session, ctx.viewer, mode: :watch)
 
     capture_log(fn ->
       assert {:error, :watching} =
-               Session.apply(ctx.session, client, %{
+               Session.apply(ctx.session, participant, %{
                  "type" => "set_meta",
                  "field" => "name",
                  "value" => "x"
@@ -140,12 +140,12 @@ defmodule Alternera.Editing.SessionTest do
     end)
   end
 
-  test "an operation is written to the draft and reaches every client", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+  test "an operation is written to the draft and reaches every participant", ctx do
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
     {_other, _other_id, _} = join_from_other(ctx.session, ctx.admin)
 
     op = %{"type" => "insert_node", "list" => "before", "node" => rewrite("second")}
-    assert {:ok, 1} = Session.apply(ctx.session, client, op)
+    assert {:ok, 1} = Session.apply(ctx.session, participant, op)
 
     key = ctx.key
 
@@ -162,14 +162,18 @@ defmodule Alternera.Editing.SessionTest do
     refute inspect(draft.log) =~ "x-tag"
   end
 
-  test "operations from two clients are applied in one order with no gap", ctx do
+  test "operations from two participants are applied in one order with no gap", ctx do
     {:ok, a, _} = Session.join(ctx.session, ctx.admin)
     {_pid, b, _} = join_from_other(ctx.session, ctx.admin)
 
     tasks =
-      for {client, n} <- Enum.flat_map(1..20, &[{a, "a#{&1}"}, {b, "b#{&1}"}]) do
+      for {participant, n} <- Enum.flat_map(1..20, &[{a, "a#{&1}"}, {b, "b#{&1}"}]) do
         Task.async(fn ->
-          Session.apply(ctx.session, client, %{"type" => "set_label", "key" => n, "value" => n})
+          Session.apply(ctx.session, participant, %{
+            "type" => "set_label",
+            "key" => n,
+            "value" => n
+          })
         end)
       end
 
@@ -179,14 +183,14 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "an observer is told the draft changed, without being a participant", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
     parent = self()
     observer = spawn(fn -> forward(parent) end)
     :ok = Session.observe(ctx.session, observer)
 
-    assert Enum.map(Session.snapshot(ctx.session).clients, & &1.id) == [client]
+    assert Enum.map(Session.snapshot(ctx.session).participants, & &1.id) == [participant]
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_node",
       "id" => "tag",
       "field" => "enabled",
@@ -199,7 +203,7 @@ defmodule Alternera.Editing.SessionTest do
     :ok = Session.unobserve(ctx.session, observer)
     flush_forwarded()
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_node",
       "id" => "tag",
       "field" => "enabled",
@@ -219,15 +223,15 @@ defmodule Alternera.Editing.SessionTest do
     :ok = Session.observe(ctx.session, observer)
     key = ctx.key
 
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
     assert_receive {:other, {:editing_observed, ^key}}
     flush_forwarded()
 
-    Session.focus(ctx.session, client, "tag")
+    Session.focus(ctx.session, participant, "tag")
     _ = Session.snapshot(ctx.session)
     refute_receive {:other, {:editing_observed, _}}, 100
 
-    :ok = Session.leave(ctx.session, client)
+    :ok = Session.leave(ctx.session, participant)
     assert_receive {:other, {:editing_observed, ^key}}
     send(observer, :stop)
   end
@@ -269,7 +273,7 @@ defmodule Alternera.Editing.SessionTest do
 
     not_told = %{
       # A join and a leave tell the observers themselves (`notify_observers/1`);
-      # a focus, typing and another instance's clients change nothing drawn.
+      # a focus, typing and another instance's participants change nothing drawn.
       "presence" => :joins_and_leaves_only,
       # Each follows an operation, which is told.
       "changes" => :follows_ops,
@@ -312,22 +316,25 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "a refused operation changes nothing and is logged", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
     log =
       warnings(fn ->
         assert {:error, :gone} =
-                 Session.apply(ctx.session, client, %{"type" => "remove_node", "id" => "nobody"})
+                 Session.apply(ctx.session, participant, %{
+                   "type" => "remove_node",
+                   "id" => "nobody"
+                 })
       end)
 
     assert log =~ "refused"
     assert draft(ctx).rev == 0
   end
 
-  test "the save check's errors reach the clients after an operation", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+  test "the save check's errors reach the participants after an operation", ctx do
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_settings",
       "id" => "tag",
       "settings" => %{"rewrites" => "not a list"}
@@ -337,7 +344,7 @@ defmodule Alternera.Editing.SessionTest do
     assert_receive {:editing, ^key, {:errors, errors}}
     assert Map.has_key?(errors, "tag")
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_settings",
       "id" => "tag",
       "settings" => rewrite("tag")["settings"]
@@ -348,7 +355,7 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "a role revoked mid-session refuses the next operation", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
     Alternera.Accounts.UserTenantMembership
     |> Ash.Query.filter(user_id == ^ctx.admin.id)
@@ -358,7 +365,7 @@ defmodule Alternera.Editing.SessionTest do
 
     capture_log(fn ->
       assert {:error, :denied} =
-               Session.apply(ctx.session, client, %{
+               Session.apply(ctx.session, participant, %{
                  "type" => "set_meta",
                  "field" => "name",
                  "value" => "x"
@@ -366,9 +373,9 @@ defmodule Alternera.Editing.SessionTest do
     end)
   end
 
-  test "a draft another instance moved is reloaded, the operation re-applied, the clients resynced",
+  test "a draft another instance moved is reloaded, the operation re-applied, the participants resynced",
        ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
     # Another instance's session writes rev 1 behind this one's back.
     row = draft(ctx)
@@ -384,7 +391,7 @@ defmodule Alternera.Editing.SessionTest do
     |> Ash.update!(actor: SystemActor.new(), tenant: ctx.tenant.id)
 
     assert {:ok, 2} =
-             Session.apply(ctx.session, client, %{
+             Session.apply(ctx.session, participant, %{
                "type" => "set_label",
                "key" => "here",
                "value" => "1"
@@ -398,16 +405,16 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "save runs the pipeline's update as the saver and leaves a clean draft", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_meta",
       "field" => "description",
       "value" => "Saved together"
     })
 
     assert {:ok, %{created: false, version_id: version_id, by: "Ada"}} =
-             Session.commit(ctx.session, client)
+             Session.commit(ctx.session, participant)
 
     assert is_binary(version_id)
 
@@ -434,32 +441,32 @@ defmodule Alternera.Editing.SessionTest do
   # The editor shows them: `ValidateDeclarations` puts a save's warnings
   # on the record's metadata, which the session hands back.
   test "a save returns its warnings", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_parameters",
       "parameters" => [%{"name" => "region", "type" => "text", "required" => false}]
     })
 
-    assert {:ok, %{warnings: warnings}} = Session.commit(ctx.session, client)
+    assert {:ok, %{warnings: warnings}} = Session.commit(ctx.session, participant)
     assert "parameter region is declared and no step reads it" in warnings
 
-    Session.apply(ctx.session, client, %{"type" => "set_parameters", "parameters" => []})
-    assert {:ok, %{warnings: []}} = Session.commit(ctx.session, client)
+    Session.apply(ctx.session, participant, %{"type" => "set_parameters", "parameters" => []})
+    assert {:ok, %{warnings: []}} = Session.commit(ctx.session, participant)
   end
 
   # Spec 061: the list page under the editor skips its own save's mark.
-  test "a save carries the saving client's process as the change origin", ctx do
+  test "a save carries the saving participant's process as the change origin", ctx do
     Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:#{ctx.tenant.id}")
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_meta",
       "field" => "description",
       "value" => "From the page"
     })
 
-    assert {:ok, _} = Session.commit(ctx.session, client)
+    assert {:ok, _} = Session.commit(ctx.session, participant)
 
     me = self()
     id = ctx.pipeline.id
@@ -467,9 +474,9 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "an outside write with an API key names the key, not its user", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_meta",
       "field" => "description",
       "value" => "mine"
@@ -487,9 +494,9 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "an outside write marks the session diverged; save is refused; take theirs reloads", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_meta",
       "field" => "description",
       "value" => "mine"
@@ -503,21 +510,21 @@ defmodule Alternera.Editing.SessionTest do
     assert_receive {:editing, ^key, {:diverged, %{by: "Ada"}}}, 2_000
 
     capture_log(fn ->
-      assert {:error, {:base_moved, %{by: "Ada"}}} = Session.commit(ctx.session, client)
+      assert {:error, {:base_moved, %{by: "Ada"}}} = Session.commit(ctx.session, participant)
     end)
 
     assert draft(ctx).diverged_at
 
-    assert {:ok, snap} = Session.resolve_divergence(ctx.session, client, :take_theirs)
+    assert {:ok, snap} = Session.resolve_divergence(ctx.session, participant, :take_theirs)
     assert snap.document["description"] == "theirs"
     assert snap.diverged == nil
     refute snap.dirty
   end
 
   test "overwrite saves over an outside write", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_meta",
       "field" => "description",
       "value" => "mine"
@@ -530,14 +537,15 @@ defmodule Alternera.Editing.SessionTest do
     key = ctx.key
     assert_receive {:editing, ^key, {:diverged, _}}, 2_000
 
-    assert {:ok, %{created: false}} = Session.resolve_divergence(ctx.session, client, :overwrite)
+    assert {:ok, %{created: false}} =
+             Session.resolve_divergence(ctx.session, participant, :overwrite)
 
     assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).description ==
              "mine"
   end
 
   test "an outside write on a draft without edits is followed quietly", ctx do
-    {:ok, _client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, _participant, _} = Session.join(ctx.session, ctx.admin)
 
     ctx.pipeline
     |> Ash.Changeset.for_update(:update, %{description: "theirs"})
@@ -556,11 +564,11 @@ defmodule Alternera.Editing.SessionTest do
   # whether a save elsewhere would lose anything. The editors call such a
   # draft one with no unsaved changes.
   test "an outside write on a draft whose edits were undone is followed quietly", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
     original = ctx.pipeline.description
 
     for value <- ["mine", original] do
-      Session.apply(ctx.session, client, %{
+      Session.apply(ctx.session, participant, %{
         "type" => "set_meta",
         "field" => "description",
         "value" => value
@@ -584,25 +592,25 @@ defmodule Alternera.Editing.SessionTest do
   end
 
   test "a save the action refuses returns its error and keeps the draft", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "set_settings",
       "id" => "tag",
       "settings" => %{"rewrites" => "bad"}
     })
 
     capture_log(fn ->
-      assert {:error, %Ash.Error.Invalid{}} = Session.commit(ctx.session, client)
+      assert {:error, %Ash.Error.Invalid{}} = Session.commit(ctx.session, participant)
     end)
 
     assert draft(ctx).dirty
   end
 
   test "discard returns the copy to the stored pipeline", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
-    Session.apply(ctx.session, client, %{"type" => "remove_node", "id" => "tag"})
-    assert :ok = Session.discard(ctx.session, client)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
+    Session.apply(ctx.session, participant, %{"type" => "remove_node", "id" => "tag"})
+    assert :ok = Session.discard(ctx.session, participant)
     assert [%{"id" => "tag"}] = Session.snapshot(ctx.session).document["before"]
     refute draft(ctx).dirty
   end
@@ -620,9 +628,9 @@ defmodule Alternera.Editing.SessionTest do
       })
       |> Ash.create!(actor: ctx.admin)
 
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
 
-    Session.apply(ctx.session, client, %{
+    Session.apply(ctx.session, participant, %{
       "type" => "insert_node",
       "list" => "before",
       "node" => %{
@@ -636,7 +644,7 @@ defmodule Alternera.Editing.SessionTest do
       }
     })
 
-    assert :ok = Session.discard(ctx.session, client)
+    assert :ok = Session.discard(ctx.session, participant)
 
     assert [] =
              Pipeline
@@ -657,8 +665,8 @@ defmodule Alternera.Editing.SessionTest do
     |> Ash.create!(actor: ctx.admin)
   end
 
-  defp point_loop_at(ctx, client, made) do
-    Session.apply(ctx.session, client, %{
+  defp point_loop_at(ctx, participant, made) do
+    Session.apply(ctx.session, participant, %{
       "type" => "insert_node",
       "list" => "before",
       "node" => %{
@@ -683,20 +691,20 @@ defmodule Alternera.Editing.SessionTest do
   # this round's to delete, though a step of this round points at it.
   test "discard keeps what Make it a pipeline made in an earlier round", ctx do
     made = made_pipeline(ctx)
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
-    Session.apply(ctx.session, client, %{"type" => "remove_node", "id" => "tag"})
-    assert :ok = Session.discard(ctx.session, client)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
+    Session.apply(ctx.session, participant, %{"type" => "remove_node", "id" => "tag"})
+    assert :ok = Session.discard(ctx.session, participant)
 
-    point_loop_at(ctx, client, made)
-    assert :ok = Session.discard(ctx.session, client)
+    point_loop_at(ctx, participant, made)
+    assert :ok = Session.discard(ctx.session, participant)
 
     assert exists?(ctx, made)
   end
 
   test "take theirs deletes what Make it a pipeline made for the draft", ctx do
-    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    {:ok, participant, _} = Session.join(ctx.session, ctx.admin)
     made = made_pipeline(ctx)
-    point_loop_at(ctx, client, made)
+    point_loop_at(ctx, participant, made)
 
     ctx.pipeline
     |> Ash.Changeset.for_update(:update, %{description: "theirs"})
@@ -705,7 +713,7 @@ defmodule Alternera.Editing.SessionTest do
     key = ctx.key
     assert_receive {:editing, ^key, {:diverged, _}}, 2_000
 
-    assert {:ok, _snap} = Session.resolve_divergence(ctx.session, client, :take_theirs)
+    assert {:ok, _snap} = Session.resolve_divergence(ctx.session, participant, :take_theirs)
     refute exists?(ctx, made)
   end
 
@@ -713,37 +721,37 @@ defmodule Alternera.Editing.SessionTest do
     key = Sessions.new_key(ctx.tenant.id, :pipeline)
     {:ok, session} = Sessions.open(key)
     ref = Process.monitor(session)
-    {:ok, client, snap} = Session.join(session, ctx.admin)
+    {:ok, participant, snap} = Session.join(session, ctx.admin)
     assert snap.document["before"] == []
 
-    Session.apply(session, client, %{
+    Session.apply(session, participant, %{
       "type" => "set_meta",
       "field" => "name",
       "value" => "Brand new #{System.unique_integer([:positive])}"
     })
 
-    Session.apply(session, client, %{
+    Session.apply(session, participant, %{
       "type" => "set_meta",
       "field" => "host_pattern",
       "value" => "new.example.com"
     })
 
     # An enabled pipeline is created with a response source (`Kinds.Pipeline`).
-    Session.apply(session, client, %{
+    Session.apply(session, participant, %{
       "type" => "insert_node",
       "list" => "implementation",
       "index" => 0,
       "node" => %{"type" => "upstream", "id" => "upstream"}
     })
 
-    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, client)
+    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, participant)
     assert_receive {:DOWN, ^ref, :process, _, :normal}
 
     assert %Pipeline{host_pattern: "new.example.com"} =
              Ash.get!(Pipeline, id, authorize?: false, tenant: ctx.tenant.id)
   end
 
-  test "leaving, and a client going down, remove it; the idle session stops and the draft stays",
+  test "leaving, and a participant going down, remove it; the idle session stops and the draft stays",
        ctx do
     key = Sessions.key(ctx.tenant.id, :pipeline, ctx.pipeline.id)
     DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, ctx.session)
@@ -751,17 +759,17 @@ defmodule Alternera.Editing.SessionTest do
     ref = Process.monitor(session)
 
     {pid, _other, _} = join_from_other(session, ctx.admin)
-    {:ok, client, _} = Session.join(session, ctx.admin)
+    {:ok, participant, _} = Session.join(session, ctx.admin)
     send(pid, :stop)
     assert_receive {:editing, ^key, {:presence, [%{name: "Ada"}]}}, 1_000
 
-    :ok = Session.leave(session, client)
+    :ok = Session.leave(session, participant)
     assert_receive {:DOWN, ^ref, :process, _, :normal}, 1_000
     assert %Draft{} = draft(ctx)
   end
 
-  test "deleting the pipeline tells the clients and stops the session", ctx do
-    {:ok, _client, _} = Session.join(ctx.session, ctx.admin)
+  test "deleting the pipeline tells the participants and stops the session", ctx do
+    {:ok, _participant, _} = Session.join(ctx.session, ctx.admin)
     ref = Process.monitor(ctx.session)
 
     Ash.destroy!(ctx.pipeline, actor: ctx.admin)

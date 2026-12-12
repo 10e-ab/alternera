@@ -1,6 +1,6 @@
 defmodule Alternera.Policies.EnvironmentAllowed do
   @moduledoc """
-  Ash policy check for setting the environment a proxy user's or reverse
+  Ash policy check for setting the environment a client's or reverse
   site's requests run in (`environment_id`): true with the `environments`
   licence, and without it for the tenant's built-in Saved environment
   (`Testing.Environment`'s `builtin`), the one that follows saves and every

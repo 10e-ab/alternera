@@ -8,7 +8,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   (`ProxyClientCertStore.match_at_reverse_site/2`). Both codecs ask it once
   per request, before pipelines, mocks or the upstream see the request:
   `H1PoolForwarder` (and so a WebSocket upgrade) and `H2HolderCodec` per
-  stream. A connection carries requests of different callers (a load
+  stream. A connection carries requests of different clients (a load
   balancer in front, HTTP/2 streams), so the answer is per request, never
   per connection; a client certificate is the connection's, and so the same
   for each of its requests.
@@ -29,10 +29,10 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   A credential that is presented and fails is refused, never taken for
   anonymous, whatever else the request presents. Two that sign in as
-  different callers are refused as well. A credential of a method the site
+  different clients are refused as well. A credential of a method the site
   does not accept is not looked at.
 
-  The site says what it accepts; the proxy user says what it signs in with
+  The site says what it accepts; the client says what it signs in with
   (`auth_methods`, `Accounts.SignInMethods`). A credential whose method the
   user does not have fails like a revoked one, and under `auth_match: :all`
   every method a reverse site checks must be proved for the same user, or
@@ -41,39 +41,39 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   A refusal says whose failure it is. `{:failed, detail}`: the request
   presented a credential that does not sign in (an unknown or revoked key, a
-  bad signature, an expired token, a certificate of no proxy user), what a
-  caller guessing keys produces; the codecs count it against the client
+  bad signature, an expired token, a certificate of no client), what a
+  client guessing keys produces; the codecs count it against the client
   address in `Proxy.AuthRateLimiter`, as the forward door counts a wrong
   password, and refuse an address that is blocked with 429 before they ask
   this module. `{:refuse, detail}`: nothing was presented where the site
-  requires it, two credentials name different callers, or the proxy could
+  requires it, two credentials name different clients, or the proxy could
   not check what was presented (a lookup failed, an issuer's key set
   cannot be fetched: `{:unavailable, detail}` from the method), none of
   which counts. Both are answered 401.
   """
 
-  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.Accounts.SignInMethods
   alias Alternera.Plugin.Variables
   alias Alternera.Proxy.AccessToken
   alias Alternera.Proxy.ApiKeySignIn
   alias Alternera.Proxy.Authenticator
-  alias Alternera.Proxy.CallerNetworks
+  alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.SSL.ProxyClientCertStore
 
   @methods [:api_key, :jwt, :tenant_token, :client_certificate, :client_address]
 
   @typedoc """
-  * `:open` — the site does not sign callers in; nothing changes.
+  * `:open` — the site does not sign clients in; nothing changes.
   * `:anonymous` — an `:optional` site and no credential; nothing changes.
   * `{:signed_in, identity, headers}` — merge `identity` into `auth_info` and
     remove `headers` (lower case) from the request.
   * `{:failed, detail}` — a credential was presented and did not sign in:
     count it against the address, and answer 401 with `www_authenticate/1`;
     `detail` is for the log.
-  * `{:forbidden, detail}` — the caller signed in from an address outside
-    its proxy user's allowed networks: answer 403, counting nothing.
+  * `{:forbidden, detail}` — the client signed in from an address outside
+    its client's allowed networks: answer 403, counting nothing.
   * `{:refuse, detail}` — answer 401 with `www_authenticate/1`, counting
     nothing.
   """
@@ -86,7 +86,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
           | {:refuse, String.t()}
 
   @doc """
-  Whether the reverse site `reverse` signs callers in (`:optional` or
+  Whether the reverse site `reverse` signs clients in (`:optional` or
   `:required`): where a blocked address is refused before `check/3`.
   """
   @spec signs_in?(map() | nil) :: boolean()
@@ -119,10 +119,10 @@ defmodule Alternera.Proxy.ReverseSignIn do
     {address, presented} = Enum.split_with(accepted(reverse), &(&1 == :client_address))
     results = Enum.map(presented, &attempt(&1, reverse, headers, tenant_id))
 
-    # The address signs a caller in only when the request presents nothing:
-    # a credential names its caller, one that fails is refused rather than
+    # The address signs a client in only when the request presents nothing:
+    # a credential names its client, one that fails is refused rather than
     # handed to whoever reserved the address, and so is a header that holds
-    # no credential this site can read (`Bearer wrong`): the caller chose
+    # no credential this site can read (`Bearer wrong`): the client chose
     # to present something.
     results =
       if address != [] and Enum.all?(results, &(&1 == :absent)) and
@@ -149,28 +149,28 @@ defmodule Alternera.Proxy.ReverseSignIn do
       List.keymember?(headers, ApiKeySignIn.key_header(reverse), 0)
   end
 
-  # The proxy user's own policy (`Accounts.SignInMethods`): a credential
+  # The client's own policy (`Accounts.SignInMethods`): a credential
   # signs in only when the user has its method, and under `auth_match: :all`
   # every method this door can check must pass for the same user. A key
   # whose user has keys switched off is refused like a revoked one; a
-  # caller that proved who it is but not everything its user demands is
+  # client that proved who it is but not everything its user demands is
   # refused without counting.
   defp user_methods({:signed_in, identity, _drop} = signed_in, credentials, reverse) do
-    case Map.get(identity, :proxy_user_id) do
+    case Map.get(identity, :client_id) do
       nil -> signed_in
-      proxy_user_id -> user_methods(signed_in, proxy_user_id, credentials, reverse)
+      client_id -> user_methods(signed_in, client_id, credentials, reverse)
     end
   end
 
   defp user_methods(result, _credentials, _reverse), do: result
 
-  defp user_methods(signed_in, proxy_user_id, credentials, reverse) do
+  defp user_methods(signed_in, client_id, credentials, reverse) do
     proofs =
       credentials
       |> Enum.map(&SignInMethods.of_reverse_method(elem(&1, 0).method))
       |> Enum.uniq()
 
-    case CallerNetworks.methods(proxy_user_id) do
+    case ClientNetworks.methods(client_id) do
       {:unavailable, detail} ->
         {:refuse, detail}
 
@@ -178,11 +178,11 @@ defmodule Alternera.Proxy.ReverseSignIn do
         case Enum.reject(proofs, &(&1 in methods)) do
           [method | _] ->
             {:failed,
-             "proxy user #{proxy_user_id} does not sign in with " <>
+             "client #{client_id} does not sign in with " <>
                String.downcase(SignInMethods.label(method))}
 
           [] when match == :all ->
-            all_methods(signed_in, proxy_user_id, methods, proofs, reverse)
+            all_methods(signed_in, client_id, methods, proofs, reverse)
 
           [] ->
             signed_in
@@ -194,7 +194,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   # they share the header, so either), the connection's certificate and the
   # address, as many of them as the user has, all naming this user. A
   # method the site does not accept cannot be proved here.
-  defp all_methods(signed_in, proxy_user_id, methods, proofs, reverse) do
+  defp all_methods(signed_in, client_id, methods, proofs, reverse) do
     required = SignInMethods.reverse(methods)
 
     missing =
@@ -204,7 +204,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
             not Enum.any?(proofs, &(&1 in [:api_key, :jwt])) and "a key or a token",
           :client_cert in required and :client_cert not in proofs and "a client certificate",
           :ip in required and :ip not in proofs and
-            not reserved_address?(proxy_user_id, reverse) and "one of its IP addresses"
+            not reserved_address?(client_id, reverse) and "one of its IP addresses"
         ],
         &is_binary/1
       )
@@ -215,24 +215,24 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
       missing ->
         {:refuse,
-         "proxy user #{proxy_user_id} signs in with all its methods; missing " <>
+         "client #{client_id} signs in with all its methods; missing " <>
            Enum.join(missing, ", ")}
     end
   end
 
-  defp reserved_address?(proxy_user_id, reverse) do
+  defp reserved_address?(client_id, reverse) do
     :client_address in accepted(reverse) and
       match?(
-        %{proxy_user_id: ^proxy_user_id},
+        %{client_id: ^client_id},
         Authenticator.reserved_address_user(Map.get(reverse, :client_ip))
       )
   end
 
-  # The second layer: a caller that signed in, by any method, calls from one
-  # of its proxy user's allowed networks, when the user has any
-  # (`Proxy.CallerNetworks`).
+  # The second layer: a client that signed in, by any method, calls from one
+  # of its client's allowed networks, when the user has any
+  # (`Proxy.ClientNetworks`).
   defp within_networks({:signed_in, identity, _drop} = signed_in, reverse) do
-    case CallerNetworks.check(Map.get(identity, :proxy_user_id), Map.get(reverse, :client_ip)) do
+    case ClientNetworks.check(Map.get(identity, :client_id), Map.get(reverse, :client_ip)) do
       :ok -> signed_in
       {:error, detail} -> {:forbidden, detail}
       {:unavailable, detail} -> {:refuse, detail}
@@ -241,7 +241,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   defp within_networks(result, _reverse), do: result
 
-  # A credential that failed is the caller's failure, whatever else could not
+  # A credential that failed is the client's failure, whatever else could not
   # be checked; a check that could not run alone is the proxy's.
   defp failure(results) do
     errors = for {:error, detail} <- results, do: detail
@@ -264,7 +264,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
          "no credential (accepted: #{Enum.map_join(accepted(reverse), ", ", &Atom.to_string/1)})"}
 
       signed_in |> Enum.map(&caller(elem(&1, 0))) |> Enum.uniq() |> length() > 1 ->
-        {:refuse, "credentials of different callers"}
+        {:refuse, "credentials of different clients"}
 
       true ->
         [{identity, _} | _] = signed_in
@@ -272,15 +272,15 @@ defmodule Alternera.Proxy.ReverseSignIn do
     end
   end
 
-  defp caller(identity), do: caller_key(identity, nil)
+  defp caller(identity), do: client_ref(identity, nil)
 
   @doc """
-  The key of the caller `auth_info` names, the client address `client_ip`
-  for one that did not sign in: `Plugin.Variables.caller_key/2`, the same a
-  template reads as `${caller.key}`.
+  The key of the client `auth_info` names, the client address `client_ip`
+  for one that did not sign in: `Plugin.Variables.client_ref/2`, the same a
+  template reads as `${client.ref}`.
   """
-  @spec caller_key(map() | nil, String.t() | tuple() | nil) :: String.t() | nil
-  defdelegate caller_key(auth_info, client_ip), to: Variables
+  @spec client_ref(map() | nil, String.t() | tuple() | nil) :: String.t() | nil
+  defdelegate client_ref(auth_info, client_ip), to: Variables
 
   defp accepted(reverse) do
     reverse
@@ -312,18 +312,18 @@ defmodule Alternera.Proxy.ReverseSignIn do
   # A reserved address (`Accounts.ProxyIpAddress`) of a user who signs in by
   # address alone here (`:ip` among its methods, under `:any`, or the only
   # method a reverse site can check) and may sign in at the site. Anything
-  # else is no credential: the caller presented nothing, so nothing failed.
+  # else is no credential: the client presented nothing, so nothing failed.
   defp attempt(:client_address, reverse, _headers, tenant_id) do
     with %{} = user <- Authenticator.reserved_address_user(Map.get(reverse, :client_ip)),
          ^tenant_id <- user.tenant_id,
-         {:ok, methods, match} <- CallerNetworks.methods(user.proxy_user_id),
+         {:ok, methods, match} <- ClientNetworks.methods(user.client_id),
          true <- :ip in methods,
          true <- match == :any or SignInMethods.reverse(methods) == [:ip],
-         true <- CallerNetworks.site_allowed(user.proxy_user_id, reverse.site_id) do
+         true <- ClientNetworks.site_allowed(user.client_id, reverse.site_id) do
       {:ok,
        %{
          method: :client_address,
-         proxy_user_id: user.proxy_user_id,
+         client_id: user.client_id,
          display_name: user.display_name,
          tenant_id: user.tenant_id
        }, []}
@@ -351,7 +351,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
         {:ok,
          %{
            method: :client_certificate,
-           proxy_user_id: entry.proxy_user_id,
+           client_id: entry.client_id,
            display_name: entry.display_name,
            tenant_id: entry.tenant_id
          }, []}
@@ -368,7 +368,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   defp bearer(headers) do
     with {_name, value} when is_binary(value) <- List.keyfind(headers, "authorization", 0),
          token when is_binary(token) <- ApiKeySignIn.bearer_token(String.trim(value)),
-         false <- String.starts_with?(token, ProxyUserApiKey.key_prefix()) do
+         false <- String.starts_with?(token, ClientApiKey.key_prefix()) do
       token
     else
       _ -> nil

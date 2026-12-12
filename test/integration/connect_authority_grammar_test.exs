@@ -33,13 +33,13 @@ defmodule Alternera.Integration.ConnectAuthorityGrammarTest do
     put_boot_feature(:secure_ingress, true)
 
     tenant = create_tenant()
-    proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+    client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
     %{port: port} = start_forward_proxy!()
 
     %{
       port: port,
-      auth: basic_auth_header(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+      auth: basic_auth_header(client.username, client.__metadata__[:plaintext_password])
     }
   end
 

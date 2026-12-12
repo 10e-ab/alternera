@@ -84,7 +84,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
     <div id="token-endpoint-section">
       <.alternera_section
         title="Token endpoint"
-        description="Clients trade a proxy user's id and one of its API keys for a short-lived access token, for the sites that accept this tenant's tokens."
+        description="Clients trade a client's id and one of its API keys for a short-lived access token, for the sites that accept this tenant's tokens."
       >
         <div class="space-y-4">
           <div>
@@ -98,7 +98,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
               phx-no-format
             >{@endpoint_url}</.code_block>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              POST grant_type=client_credentials, with the proxy user's id as client_id and an API
+              POST grant_type=client_credentials, with the client's id as client_id and an API
               key as client_secret.
             </p>
           </div>

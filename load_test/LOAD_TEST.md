@@ -468,7 +468,7 @@ Run the setup script to configure everything:
 This script:
 1. Creates the loopback alias for 127.0.0.4 (requires sudo)
 2. Creates the "Load Test" tenant via RPC
-3. Creates the "Load Test User" proxy user
+3. Creates the "Load Test User" client
 4. Configures IP-based authentication for 127.0.0.4
 
 #### Manual Setup Steps
@@ -566,8 +566,8 @@ Alternatively, create the tenant manually:
 
 1. Go to http://localhost:4000/admin/tenants
 2. Create tenant named "Load Test"
-3. Create a proxy user named "Load Test User" with IP auth mode
-4. Add IP address 127.0.0.4 to the proxy user
+3. Create a client named "Load Test User" with IP auth mode
+4. Add IP address 127.0.0.4 to the client
 
 ### Remote Testing Setup
 

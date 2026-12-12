@@ -62,7 +62,7 @@ defmodule Alternera.SystemTest.TestingTest do
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
     tenant = SystemTestHelper.get_system_test_tenant()
-    _proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    _client = SystemTestHelper.get_system_test_client()
     api_key = SystemTestHelper.get_system_test_api_key()
 
     # Clean up any existing test mocks/spies before each test

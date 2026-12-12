@@ -27,7 +27,7 @@ defmodule Alternera.Proxy.ReverseSignInTest do
     JwksCache.put_keys(issuer, [public(key)])
 
     user =
-      TestHelpers.create_proxy_user(tenant, %{
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:api_key, :jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site_id]
@@ -69,12 +69,12 @@ defmodule Alternera.Proxy.ReverseSignInTest do
   end
 
   describe "a JWT" do
-    test "of a mapped subject signs in as its proxy user, with its scopes", ctx do
+    test "of a mapped subject signs in as its client, with its scopes", ctx do
       token = token(ctx.key, claims(ctx, %{"scope" => "orders:read orders:write"}))
 
       assert {:signed_in, identity, ["authorization"]} = check(ctx, bearer(token))
       assert identity.method == :jwt
-      assert identity.proxy_user_id == ctx.user.id
+      assert identity.client_id == ctx.user.id
       assert identity.trusted_issuer_id == ctx.issuer.id
       assert identity.subject == "client-42"
       assert identity.scopes == ["orders:read", "orders:write"]
@@ -90,14 +90,14 @@ defmodule Alternera.Proxy.ReverseSignInTest do
           claims(ctx, %{"sub" => "ignored", "client_id" => "client-42", "scp" => ["a"]})
         )
 
-      assert {:signed_in, %{proxy_user_id: id, scopes: ["a"]}, _} = check(ctx, bearer(token))
+      assert {:signed_in, %{client_id: id, scopes: ["a"]}, _} = check(ctx, bearer(token))
       assert id == ctx.user.id
     end
 
     test "of an unmapped subject is refused, unless the issuer accepts it", ctx do
       token = token(ctx.key, claims(ctx, %{"sub" => "stranger", "groups" => ["ops", 7]}))
       assert {:failed, detail} = check(ctx, bearer(token))
-      assert detail =~ "mapped to no proxy user"
+      assert detail =~ "mapped to no client"
 
       update_issuer!(
         ctx.issuer,
@@ -106,7 +106,7 @@ defmodule Alternera.Proxy.ReverseSignInTest do
       )
 
       assert {:signed_in, identity, _} = check(ctx, bearer(token))
-      assert identity.proxy_user_id == nil
+      assert identity.client_id == nil
       assert identity.display_name == "stranger"
       assert identity.groups == ["ops"]
     end
@@ -188,7 +188,7 @@ defmodule Alternera.Proxy.ReverseSignInTest do
       assert check(ctx, bearer(token(ctx.key, claims(ctx))), reverse) == :anonymous
     end
 
-    test "of a turned-off issuer, or a proxy user not allowed at the site, is refused", ctx do
+    test "of a turned-off issuer, or a client not allowed at the site, is refused", ctx do
       token = token(ctx.key, claims(ctx))
       elsewhere = %{ctx.reverse | site_id: Ecto.UUID.generate()}
       assert {:failed, detail} = check(ctx, bearer(token), elsewhere)
@@ -203,7 +203,7 @@ defmodule Alternera.Proxy.ReverseSignInTest do
       token = token(ctx.key, claims(ctx))
       assert {:signed_in, _, _} = check(ctx, bearer(token))
 
-      [mapping] = Ash.read!(Alternera.Accounts.ProxyUserJwtSubject, authorize?: false)
+      [mapping] = Ash.read!(Alternera.Accounts.ClientJwtSubject, authorize?: false)
       Ash.destroy!(mapping, authorize?: false)
 
       assert {:failed, _} = check(ctx, bearer(token))
@@ -226,16 +226,16 @@ defmodule Alternera.Proxy.ReverseSignInTest do
        reverse: %{ctx.reverse | sign_in_methods: [:client_certificate]}}
     end
 
-    test "registered to a proxy user allowed at the site signs in as that user", ctx do
+    test "registered to a client allowed at the site signs in as that user", ctx do
       reverse = Map.put(ctx.reverse, :client_certificate_der, ctx.der)
 
-      assert {:signed_in, %{method: :client_certificate, proxy_user_id: id}, []} =
+      assert {:signed_in, %{method: :client_certificate, client_id: id}, []} =
                check(ctx, [], reverse)
 
       assert id == ctx.user.id
     end
 
-    test "needs the proxy user's certificate method, as the forward door does", ctx do
+    test "needs the client's certificate method, as the forward door does", ctx do
       reverse = Map.put(ctx.reverse, :client_certificate_der, ctx.der)
       assert {:signed_in, _, _} = check(ctx, [], reverse)
 
@@ -268,9 +268,9 @@ defmodule Alternera.Proxy.ReverseSignInTest do
   end
 
   describe "several methods" do
-    test "credentials of different callers are refused, of one caller sign in", ctx do
+    test "credentials of different clients are refused, of one client sign in", ctx do
       other =
-        TestHelpers.create_proxy_user(ctx.tenant, %{
+        TestHelpers.create_client(ctx.tenant, %{
           auth_methods: [:api_key, :jwt, :client_cert],
           all_reverse_sites: true
         })
@@ -285,12 +285,12 @@ defmodule Alternera.Proxy.ReverseSignInTest do
         |> Map.put(:client_certificate_der, MtlsFixtures.fixtures().client.cert_der)
 
       token = token(ctx.key, claims(ctx))
-      assert {:refuse, "credentials of different callers"} = check(ctx, bearer(token), reverse)
+      assert {:refuse, "credentials of different clients"} = check(ctx, bearer(token), reverse)
 
       map_subject!(other, ctx.issuer, "other")
       token = token(ctx.key, claims(ctx, %{"sub" => "other"}))
 
-      assert {:signed_in, %{proxy_user_id: id}, ["authorization"]} =
+      assert {:signed_in, %{client_id: id}, ["authorization"]} =
                check(ctx, bearer(token), reverse)
 
       assert id == other.id

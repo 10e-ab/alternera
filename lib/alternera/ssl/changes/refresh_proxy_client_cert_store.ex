@@ -3,7 +3,7 @@ defmodule Alternera.SSL.Changes.RefreshProxyClientCertStore do
   Refreshes `Alternera.SSL.ProxyClientCertStore` after any committed
   write to `Alternera.SSL.ProxyClientCertificate` (feature 029,
   data-model.md §1/§4), and after any committed write to
-  `Alternera.Accounts.ProxyUser` that could change what a stored
+  `Alternera.Accounts.Client` that could change what a stored
   entry denormalizes (`active`, `auth_methods`, `auth_match`).
 
   `after_transaction` (not `after_action`) so the reload reads committed
@@ -15,7 +15,7 @@ defmodule Alternera.SSL.Changes.RefreshProxyClientCertStore do
   `refresh/0` reloads the whole table (there is no per-tenant variant,
   unlike `ClientIdentityStore.refresh_tenant/1`), so this change is
   resource-agnostic and is attached on both resources' write actions,
-  including destroys — a deleted certificate or proxy user must stop
+  including destroys — a deleted certificate or client must stop
   matching as promptly as a deactivated one.
   """
 
@@ -26,7 +26,7 @@ defmodule Alternera.SSL.Changes.RefreshProxyClientCertStore do
   # This change contributes no attribute changes — only an after_transaction
   # hook — so it is safe on atomic actions. Without this, Ash cannot prove
   # that and every action carrying it would need `require_atomic? false`
-  # (mirrors Alternera.Accounts.Changes.InvalidateProxyUserAuthCache).
+  # (mirrors Alternera.Accounts.Changes.InvalidateClientAuthCache).
   @impl true
   def atomic(changeset, opts, context), do: {:ok, change(changeset, opts, context)}
 

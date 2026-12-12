@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.Changes.NormalizeAllowedNetworks do
   @moduledoc """
-  Checks a proxy user's `allowed_networks` and stores each entry in
+  Checks a client's `allowed_networks` and stores each entry in
   canonical form (`Alternera.IpBlock.to_string/1`: host bits cleared,
   no `/32` or `/128` on a single address), without duplicates. An entry
   that is not an address or a CIDR block refuses the write, naming it:

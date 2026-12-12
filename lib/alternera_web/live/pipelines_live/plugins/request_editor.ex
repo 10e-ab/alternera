@@ -26,11 +26,11 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
       row's name is suggested from the step's played call or saved output
       (`played_header_names`), else the preview exchange's response
       headers, else common ones (`TargetList.key_suggestions/2`).
-    * **Proxy user**, a select of the tenant's proxy users granted to
-      pipelines (`ProxyUser.granted_proxy_users/1`, `granted_proxy_users`
+    * **Client**, a select of the tenant's clients granted to
+      pipelines (`Client.granted_clients/1`, `granted_clients`
       from the pipeline editor); without any, a note says a tenant admin
-      must grant "Pipelines may act as this user" first
-      (`<prefix>-no-proxy-users`). A stored user that is no longer granted
+      must grant "Pipelines may act as this client" first
+      (`<prefix>-no-clients`). A stored user that is no longer granted
       is shown by its id and refused on save.
     * **Success statuses** (comma-separated: `2xx`, `201`, `200-204`;
       blank is the default, `2xx`) and **Follow redirects**.
@@ -64,7 +64,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   `setting_errors` (the same errors by key: From's and the To list's are
   shown where they are),
   `read_only`, `json_paths`, `name_hints`, `steps_before`, `played_header_names`,
-  `granted_proxy_users` and `notify`. Every field reports as it is typed
+  `granted_clients` and `notify`. Every field reports as it is typed
   (`change`, its own `phx-change` inside the pipeline form, `_target`
   naming it); From reports through `location`, the To list through
   `targets`, `add_target` and `remove_target`. The new settings go to the pipeline editor
@@ -106,7 +106,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
     "on" => ["5xx", "connection", "timeout"]
   }
 
-  @keys ~w(direction method url headers source targets proxy_user_id success_statuses
+  @keys ~w(direction method url headers source targets as_client_id success_statuses
            follow_redirects authorize trace_context retry)
 
   # "tenant" is the default and is stored as the key's absence.
@@ -123,11 +123,11 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   @doc """
   The settings a Request step added from a picker starts with: a GET to
   `https://` (to be completed), one To row writing the response body to the
-  variable `response`, success on `2xx`, and the proxy user preselected
+  variable `response`, success on `2xx`, and the client preselected
   only when exactly one is granted.
   """
   @spec initial_settings([map()]) :: map()
-  def initial_settings(granted_proxy_users) do
+  def initial_settings(granted_clients) do
     settings = %{
       "method" => "GET",
       "url" => "https://",
@@ -135,8 +135,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
       "success_statuses" => ["2xx"]
     }
 
-    case granted_proxy_users do
-      [%{id: id}] -> Map.put(settings, "proxy_user_id", id)
+    case granted_clients do
+      [%{id: id}] -> Map.put(settings, "as_client_id", id)
       _none_or_several -> settings
     end
   end
@@ -154,7 +154,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:name_hints, fn -> %{} end)
      |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:played_header_names, fn -> [] end)
-     |> assign_new(:granted_proxy_users, fn -> [] end)
+     |> assign_new(:granted_clients, fn -> [] end)
      |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:statuses_text, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -276,10 +276,10 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   defp field_change(socket, settings, "url", value),
     do: put_settings(socket, Map.put(settings, "url", String.trim(value)))
 
-  defp field_change(socket, settings, "proxy-user", value) do
+  defp field_change(socket, settings, "client", value) do
     case String.trim(value) do
-      "" -> put_settings(socket, Map.delete(settings, "proxy_user_id"))
-      id -> put_settings(socket, Map.put(settings, "proxy_user_id", id))
+      "" -> put_settings(socket, Map.delete(settings, "as_client_id"))
+      id -> put_settings(socket, Map.put(settings, "as_client_id", id))
     end
   end
 
@@ -481,7 +481,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
       else: stored |> List.wrap() |> Enum.map_join(", ", &text/1)
   end
 
-  defp proxy_user_options(granted, selected) do
+  defp client_options(granted, selected) do
     options = Enum.map(granted, &{&1.display_name || &1.id, &1.id})
 
     if is_binary(selected) and not Enum.any?(granted, &(&1.id == selected)),
@@ -571,7 +571,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
     settings = settings(assigns.settings)
     retry = retry(settings)
     url = Map.get(settings, "url")
-    selected = Map.get(settings, "proxy_user_id")
+    selected = Map.get(settings, "as_client_id")
     template_entries = TemplateSuggestions.step_entries(assigns)
 
     assigns =
@@ -581,7 +581,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
         headers: Map.get(settings, "headers", []),
         url_error: url_error(url),
         send_body?: Map.has_key?(settings, "source"),
-        proxy_users: proxy_user_options(assigns.granted_proxy_users, selected),
+        clients: client_options(assigns.granted_clients, selected),
         selected_user: selected,
         statuses: statuses_text(assigns.statuses_text, settings),
         retry: retry,
@@ -612,7 +612,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
       </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes its response body, status or headers where the To rows say. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
+          Calls an HTTP or HTTPS service as a client, through the forward side (its pipelines add the service's credentials), and writes its response body, status or headers where the To rows say. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
         </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 items-end">
@@ -786,24 +786,24 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
         />
 
         <div>
-          <label for={"#{@prefix}-proxy-user"} class={label_class()}>Proxy user</label>
+          <label for={"#{@prefix}-client"} class={label_class()}>Client</label>
           <select
-            id={"#{@prefix}-proxy-user"}
-            name={"#{@prefix}-proxy-user"}
+            id={"#{@prefix}-client"}
+            name={"#{@prefix}-client"}
             phx-change="change"
             phx-target={@myself}
             class={[@select_class, "w-full"]}
           >
-            <option value="">Choose a proxy user...</option>
-            {Phoenix.HTML.Form.options_for_select(@proxy_users, @selected_user)}
+            <option value="">Choose a client...</option>
+            {Phoenix.HTML.Form.options_for_select(@clients, @selected_user)}
           </select>
           <p
-            :if={@granted_proxy_users == []}
-            id={"#{@prefix}-no-proxy-users"}
+            :if={@granted_clients == []}
+            id={"#{@prefix}-no-clients"}
             role="note"
             class="mt-1 text-xs text-amber-700 dark:text-amber-300"
           >
-            No proxy user may be acted as yet: a tenant admin grants "Pipelines may act as this user" on a proxy user (Tenant → Proxy users).
+            No client may be acted as yet: a tenant admin grants "Pipelines may act as this client" on a client (Tenant → Clients).
           </p>
         </div>
 

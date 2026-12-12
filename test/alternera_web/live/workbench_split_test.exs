@@ -154,10 +154,10 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
   defp session_key(tenant, "pipeline-flow:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
 
-  defp clients(tenant, key) do
+  defp participants(tenant, key) do
     case Sessions.lookup(session_key(tenant, key)) do
       nil -> []
-      pid -> Session.snapshot(pid).clients
+      pid -> Session.snapshot(pid).participants
     end
   end
 
@@ -520,8 +520,8 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
       assert has_element?(view, "#workbench-pane-1 #p1-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-0-actions #wb-test-editor-save")
       assert has_element?(view, "#workbench-pane-1 #" <> item_id(ctx.pipeline_key) <> "-flow")
-      assert [_] = clients(ctx.tenant, ctx.test_key)
-      assert [_] = clients(ctx.tenant, ctx.pipeline_key)
+      assert [_] = participants(ctx.tenant, ctx.test_key)
+      assert [_] = participants(ctx.tenant, ctx.pipeline_key)
     end
 
     test "a dirty pipeline editor marks its own tab only", %{view: view} = ctx do
@@ -625,8 +625,8 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
 
       assert has_element?(view, "#workbench-pane-0 ##{item_id(one)} #p0-test-editor-form")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(two)} #p1-test-editor-form")
-      assert [_] = clients(ctx.tenant, one)
-      assert [_] = clients(ctx.tenant, two)
+      assert [_] = participants(ctx.tenant, one)
+      assert [_] = participants(ctx.tenant, two)
 
       view
       |> form("#p1-test-editor-form", %{"test" => %{"name" => "Second draft"}})

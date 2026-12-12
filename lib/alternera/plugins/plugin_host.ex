@@ -10,9 +10,9 @@ defmodule Alternera.Plugins.PluginHost do
   `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`, and a
   step's flow checks with `Pipelines.FlowCheck`'s conditions and cache
   settings and `Store.CacheKey`, a step's rate on
-  `Proxy.CallerLimits.Rate`, a stamped secret reference unstamped by
+  `Proxy.ClientLimits.Rate`, a stamped secret reference unstamped by
   `Pipelines.WireSecrets`, the tenant's `body_inspect_max_bytes`, a request's credentials from the tenant's auth
-  profiles (`PluginHost.Credentials`), the signed-in caller's assertion
+  profiles (`PluginHost.Credentials`), the signed-in client's assertion
   (`PluginHost.Identity`), and a Response cache step's lookup and fill
   (`Store.ResponseLookup`, `Store.FillObserver`), and the tenant a plugin
   host entry names by slug (`Accounts.Tenant`, read once the repo runs;
@@ -45,7 +45,7 @@ defmodule Alternera.Plugins.PluginHost do
   alias Alternera.Plugins.PluginHost.Credentials
   alias Alternera.Plugins.PluginHost.Identity
   alias Alternera.Proxy.BodySpool
-  alias Alternera.Proxy.CallerLimits.Rate
+  alias Alternera.Proxy.ClientLimits.Rate
   alias Alternera.Proxy.RecordedBody
   alias Alternera.Proxy.Streaming.Http1Head
   alias Alternera.Resource.Info, as: ResourceInfo
@@ -285,7 +285,7 @@ defmodule Alternera.Plugins.PluginHost do
   def body_inspect_max_bytes(tenant_id), do: Settings.get_body_inspect_max_bytes(tenant_id)
 
   # Plugin host packages start before the repo: until it runs this
-  # answers `:not_started`, which is no error, and the caller asks again.
+  # answers `:not_started`, which is no error, and the client asks again.
   # A disabled tenant's hosts do not start until it is enabled.
   @impl true
   def tenant_id_for_slug(slug) do
@@ -327,10 +327,10 @@ defmodule Alternera.Plugins.PluginHost do
   end
 
   @impl true
-  defdelegate caller_claims(context, audience, lifetime_seconds), to: Identity
+  defdelegate client_claims(context, audience, lifetime_seconds), to: Identity
 
   @impl true
-  defdelegate sign_caller(context, claims), to: Identity
+  defdelegate sign_client_identity(context, claims), to: Identity
 
   @impl true
   def recorded_body(exchange, side) do

@@ -1,8 +1,8 @@
 defmodule Alternera.Accounts.ProxyIpAddress do
   @moduledoc """
-  IP addresses reserved by proxy users for proxy authentication.
-  Each proxy user can reserve up to 10 IP addresses for authentication.
-  Scoped to tenants via the proxy_user relationship.
+  IP addresses reserved by clients for proxy authentication.
+  Each client can reserve up to 10 IP addresses for authentication.
+  Scoped to tenants via the client relationship.
   """
 
   use Ash.Resource,
@@ -17,8 +17,8 @@ defmodule Alternera.Accounts.ProxyIpAddress do
 
   require Logger
 
-  # Window the usage calculations below look back over. Matches the proxy-user
-  # row stats in AlterneraWeb.TenantShow.ProxyUsersTab.fetch_proxy_user_stats/1
+  # Window the usage calculations below look back over. Matches the client
+  # row stats in AlterneraWeb.TenantShow.ClientsTab.fetch_client_stats/1
   # (and the "Requests (24h)" label both render).
   @usage_window_hours 24
 
@@ -39,11 +39,11 @@ defmodule Alternera.Accounts.ProxyIpAddress do
 
     create :create do
       primary? true
-      accept [:proxy_user_id, :tenant_id, :ip_address, :description, :active]
+      accept [:client_id, :tenant_id, :ip_address, :description, :active]
 
-      # The proxy user must be one of the row's tenant (the update action
+      # The client must be one of the row's tenant (the update action
       # cannot change either, so create is the only place this can be wrong).
-      validate Alternera.Accounts.Validations.ProxyUserInTenant
+      validate Alternera.Accounts.Validations.ClientInTenant
 
       # Validate IP format and uniqueness
       change fn changeset, _context ->
@@ -59,14 +59,14 @@ defmodule Alternera.Accounts.ProxyIpAddress do
         end
       end
 
-      # Check proxy user doesn't exceed 10 IPs
+      # Check client doesn't exceed 10 IPs
       change fn changeset, _context ->
-        proxy_user_id = Ash.Changeset.get_attribute(changeset, :proxy_user_id)
+        client_id = Ash.Changeset.get_attribute(changeset, :client_id)
 
-        case count_proxy_user_ips(proxy_user_id) do
+        case count_client_ips(client_id) do
           {:ok, count} when count >= 10 ->
             Ash.Changeset.add_error(changeset,
-              message: "Maximum of 10 IP addresses allowed per proxy user"
+              message: "Maximum of 10 IP addresses allowed per client"
             )
 
           _ ->
@@ -97,7 +97,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
     end
 
     # Creating a row claims the address installation-wide (identity :unique_ip),
-    # and a connection from it is then served as the proxy user. Another
+    # and a connection from it is then served as the client. Another
     # tenant's admin must not be able to claim an address that tenant's clients
     # use, so beyond the bypasses above only a single-tenant installation lets a
     # tenant admin create one.
@@ -130,7 +130,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
     # The IP allowlist is cached alongside the auth decision, so allowlist edits
     # need the same treatment. :create counts here too — the cache can hold a
     # "not allowed" decision for an address being added right now.
-    change {Alternera.Accounts.Changes.InvalidateProxyUserAuthCache, field: :proxy_user_id},
+    change {Alternera.Accounts.Changes.InvalidateClientAuthCache, field: :client_id},
       on: [:create, :update, :destroy]
   end
 
@@ -164,7 +164,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
   end
 
   relationships do
-    belongs_to :proxy_user, Alternera.Accounts.ProxyUser do
+    belongs_to :client, Alternera.Accounts.Client do
       allow_nil? false
       public? true
     end
@@ -203,7 +203,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
   #     tenant's rows for the same address.
   #   * `id >= <window start>` — ids are UUIDv7, so a lower bound on the id
   #     prunes partitions (same trick as
-  #     AlterneraWeb.TenantShow.ProxyUsersTab.fetch_proxy_user_stats/1).
+  #     AlterneraWeb.TenantShow.ClientsTab.fetch_client_stats/1).
   #
   # Unbounded these ran as full scans on every render of the IP list —
   # measured 13.4 s (count) + 14.2 s (max) over 3.8M rows against 4 ms for the
@@ -282,11 +282,11 @@ defmodule Alternera.Accounts.ProxyIpAddress do
 
   defp valid_ip?(_), do: false
 
-  defp count_proxy_user_ips(proxy_user_id) do
+  defp count_client_ips(client_id) do
     require Ash.Query
 
     __MODULE__
-    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+    |> Ash.Query.filter(client_id == ^client_id)
     |> Ash.count(actor: Alternera.SystemActor.new())
   end
 end

@@ -35,7 +35,7 @@ response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
         to:
           in: vars
           name: translation_language
-    proxy_user_id: "0192f0c4-…"
+    as_client_id: "0192f0c4-…"
 ```
 
 ## What the step sends
@@ -61,7 +61,7 @@ response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
   Transform step's [From](pipelines.md#from-and-to). A value that is not
   text, a JSON object in a variable say, is sent as JSON. Without it the
   call has no body.
-- **Proxy user** (`proxy_user_id`): who the call is made as; see
+- **Client** (`as_client_id`): who the call is made as; see
   [the call goes through the forward side](#the-call-goes-through-the-forward-side).
 - **Success statuses**, **Follow redirects**, **Retry** and **Send
   traceparent**: see [statuses, errors and retries](#statuses-errors-and-retries).
@@ -145,35 +145,35 @@ removed. If the response cannot be written to disk, the step fails with
 
 ## The call goes through the forward side
 
-The call is made as a **proxy user** of the tenant, and goes through the
+The call is made as a **client** of the tenant, and goes through the
 forward side as that user's own traffic would: the forward-side
 pipelines matched on the service's host and that user run on it, mocks
 and spies apply, the tenant's outbound protocols and the SSRF guard
 apply, and the call is recorded as an exchange of its own, with
 **Auth method** `pipeline`. So the step needs no credential value for
 the service: either a forward-side pipeline matched on the service's
-host and the proxy user adds it, with a Rewrite step that sets the header
+host and the client adds it, with a Rewrite step that sets the header
 the service reads from a secret variable (`Bearer {{secret.API_KEY}}`),
 or the step's own header names the secret. Either way the call's own
 exchange records the reference, not the value. The call does not leave
 the proxy to reach the forward side, so it takes no client connection of
 the tenant.
 
-The proxy user must be one a tenant admin has granted to pipelines with
-**Pipelines may act as this user** ([proxy users](members-and-proxy-users.md));
+The client must be one a tenant admin has granted to pipelines with
+**Pipelines may act as this client** ([clients](members-and-clients.md));
 saving a step that names another one, or a user of another tenant or an
 inactive one, is refused. A grant removed later fails the step with
 `not_found`.
 
-The forward side sees the call as that proxy user: its conditions,
-access settings and `${caller.…}` variables read the proxy user, not the
+The forward side sees the call as that client: its conditions,
+access settings and `${client.…}` variables read the client, not the
 caller of the exchange that made the call. The call still carries that
-caller, so an [Assert caller](plugin-assert_caller.md) step on the
-forward side tells the service who the call is for, with the proxy user
+client, so an [Pass client identity](plugin-pass_client_identity.md) step on the
+forward side tells the service who the call is for, with the client
 as the one acting for it.
 
 Under [release control](pipelines.md#releases), the call runs in the
-environment of the exchange that made it, whatever proxy user it acts
+environment of the exchange that made it, whatever client it acts
 as: it reaches the same saved pipelines or release.
 
 A call's exchange links to the exchange whose pipeline made it, and back:
@@ -394,6 +394,6 @@ pipeline calls do; the exchange that would go deeper fails with
 
 The [preview](pipelines.md#previewing-against-the-recorded-exchange)
 sends no call on its own: it shows the step as **would call** the method
-and URL **as** the proxy user. To preview the steps after it,
+and URL **as** the client. To preview the steps after it,
 [run the step](pipelines.md#running-a-step-that-reaches-outside): its
 call is sent once and its output kept for later previews.

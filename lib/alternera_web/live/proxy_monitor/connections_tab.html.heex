@@ -254,11 +254,11 @@
                 id="conn-type-filter"
               />
               <.alternera_filter_select
-                label="Proxy User"
-                name="conn_filters[proxy_user_id]"
-                value={@conn_filters["proxy_user_id"] || ""}
-                options={[{"All", ""} | @proxy_user_options]}
-                id="conn-proxy-user-filter"
+                label="Client"
+                name="conn_filters[client_id]"
+                value={@conn_filters["client_id"] || ""}
+                options={[{"All", ""} | @client_options]}
+                id="conn-client-filter"
               />
             <% else %>
               <.alternera_filter_select

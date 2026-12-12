@@ -1,8 +1,8 @@
 defmodule Alternera.Proxy.RequestEnvironment do
   @moduledoc """
-  The environment a request runs in: the signed-in proxy user's
+  The environment a request runs in: the signed-in client's
   `environment_id` if it names one, else the reverse site's, else none
-  (`nil`). A proxy user wins over a site, so a tester account reaches the
+  (`nil`). A client wins over a site, so a tester account reaches the
   same environment through any hostname, on either door.
 
   The doors put it on the request's `auth_info` after sign-in (`put/2`),
@@ -15,8 +15,8 @@ defmodule Alternera.Proxy.RequestEnvironment do
   by it.
 
   Both ids are read once and cached (`TtlCache`) for `auth_cache_ttl_ms`,
-  per proxy user and per site, as `CallerGroups` caches a user's groups.
-  `Authenticator.invalidate_proxy_user_cache/1` drops a user's entry,
+  per client and per site, as `ClientGroups` caches a user's groups.
+  `Authenticator.invalidate_client_cache/1` drops a user's entry,
   `SiteCache.RefreshChange` a site's, and deleting an environment drops
   them all (the foreign keys set the ids to null). Other nodes keep their
   entries until the TTL runs out.
@@ -40,15 +40,15 @@ defmodule Alternera.Proxy.RequestEnvironment do
   def init_cache, do: TtlCache.init(@table)
 
   @doc """
-  The environment id for a request of proxy user `proxy_user_id` at reverse
+  The environment id for a request of client `client_id` at reverse
   site `reverse_site_id` (either may be nil), or nil.
   """
   @spec resolve(String.t() | nil, String.t() | nil) :: String.t() | nil
-  def resolve(proxy_user_id, reverse_site_id) do
-    if proxy_user_id || reverse_site_id do
+  def resolve(client_id, reverse_site_id) do
+    if client_id || reverse_site_id do
       licensed? = Licensing.feature_enabled?(:environments)
 
-      usable(cached(:proxy_users, proxy_user_id), licensed?) ||
+      usable(cached(:clients, client_id), licensed?) ||
         usable(cached(:reverse_sites, reverse_site_id), licensed?)
     end
   end
@@ -62,7 +62,7 @@ defmodule Alternera.Proxy.RequestEnvironment do
   @doc """
   `auth_info` with the request's environment as `environment_id`, set on
   every request after sign-in so a connection's `auth_info` never carries
-  an earlier request's: the proxy user's `auth_info` names, else the site
+  an earlier request's: the client's `auth_info` names, else the site
   `site_id`'s (`resolve/2`). A Request step's call (`Proxy.ForwardCall`)
   arrives with `inherited_environment: true` and keeps the environment of
   the request that made it; an auth profile's token fetch
@@ -88,7 +88,7 @@ defmodule Alternera.Proxy.RequestEnvironment do
   end
 
   def put(auth_info, site_id) do
-    case resolve(proxy_user_id(auth_info), site_id) do
+    case resolve(client_id(auth_info), site_id) do
       nil when is_nil(auth_info) -> nil
       environment_id -> Map.put(auth_info || %{}, :environment_id, environment_id)
     end
@@ -129,12 +129,12 @@ defmodule Alternera.Proxy.RequestEnvironment do
   def fetch(%{} = auth_info), do: Map.fetch(auth_info, :environment_id)
   def fetch(_auth_info), do: :error
 
-  defp proxy_user_id(%{proxy_user_id: id}) when is_binary(id) and id != "", do: id
-  defp proxy_user_id(_auth_info), do: nil
+  defp client_id(%{client_id: id}) when is_binary(id) and id != "", do: id
+  defp client_id(_auth_info), do: nil
 
-  @doc "Drops the cached environment of one proxy user."
+  @doc "Drops the cached environment of one client."
   @spec forget_user(String.t()) :: :ok
-  def forget_user(proxy_user_id), do: TtlCache.delete(@table, {:proxy_users, proxy_user_id})
+  def forget_user(client_id), do: TtlCache.delete(@table, {:clients, client_id})
 
   @doc "Drops the cached environment of one reverse site."
   @spec forget_site(String.t()) :: :ok
@@ -165,10 +165,10 @@ defmodule Alternera.Proxy.RequestEnvironment do
   end
 
   # Plain SQL, read on the request path: the environment id
-  # `ProxyUser` and `ReverseSite` both carry as a plain id, with whether it
+  # `Client` and `ReverseSite` both carry as a plain id, with whether it
   # is Saved; for an environment, whether it is Saved. `{id, builtin?}`,
   # nil for none.
-  defp load(table, id) when table in [:proxy_users, :reverse_sites, :environments] do
+  defp load(table, id) when table in [:clients, :reverse_sites, :environments] do
     case Ecto.UUID.dump(id) do
       {:ok, raw} ->
         case Alternera.Repo.query(query(table), [raw]) do

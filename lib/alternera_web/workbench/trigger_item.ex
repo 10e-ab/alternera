@@ -20,7 +20,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
   The tenant is in the key, as in `Workbench.ReverseSiteItem`, and the tab
   opens with `tenant: :key`; `load/2` reads the trigger, the tenant's
-  pipelines and its proxy users granted to pipelines as the signed-in user,
+  pipelines and its clients granted to pipelines as the signed-in user,
   so the resource policies decide what it may see.
 
   ## The tab
@@ -63,7 +63,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
   import AlterneraWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.ErrorMessage
   alias Alternera.Pipelines.BodySteps
   alias Alternera.Pipelines.CallTargets
@@ -121,8 +121,8 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     "description" => "",
     "pipeline_id" => "",
     "pipeline_name" => "",
-    "proxy_user_id" => "",
-    "proxy_user_name" => "",
+    "as_client_id" => "",
+    "as_client_name" => "",
     "enabled" => "false",
     "mode" => "interval",
     "cron" => "",
@@ -381,7 +381,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
   defp new_state(tenant_id, trigger, current_user, new_spec) do
     pipelines = load_pipelines(tenant_id, current_user)
-    proxy_users = load_proxy_users(tenant_id, current_user, trigger)
+    clients = load_clients(tenant_id, current_user, trigger)
 
     {kind, for_pipeline} =
       case {trigger, new_spec} do
@@ -393,7 +393,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
     saved_form =
       cond do
-        trigger -> form_for(trigger, pipelines, proxy_users)
+        trigger -> form_for(trigger, pipelines, clients)
         for_pipeline -> new_form_for(for_pipeline, pipelines, defaults)
         true -> defaults
       end
@@ -416,7 +416,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       source_view: nil,
       for_pipeline: for_pipeline,
       pipelines: pipelines,
-      proxy_users: proxy_users,
+      clients: clients,
       pipeline_served: nil,
       pipeline_body: nil
     }
@@ -514,14 +514,14 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     end
   end
 
-  defp form_for(trigger, pipelines, proxy_users) do
+  defp form_for(trigger, pipelines, clients) do
     %{
       "name" => trigger.name,
       "description" => trigger.description || "",
       "pipeline_id" => trigger.pipeline_id,
       "pipeline_name" => name_of(pipelines, trigger.pipeline_id),
-      "proxy_user_id" => trigger.proxy_user_id,
-      "proxy_user_name" => name_of(proxy_users, trigger.proxy_user_id),
+      "as_client_id" => trigger.as_client_id,
+      "as_client_name" => name_of(clients, trigger.as_client_id),
       "enabled" => to_string(trigger.enabled),
       "mode" => to_string(trigger.mode),
       "cron" => trigger.cron || "",
@@ -595,12 +595,12 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     end
   end
 
-  # The proxy users a run may be made as: active and granted to pipelines.
+  # The clients a run may be made as: active and granted to pipelines.
   # The trigger's own, if it has lost that since, stays listed so the
   # form shows it.
-  defp load_proxy_users(tenant_id, current_user, trigger) do
+  defp load_clients(tenant_id, current_user, trigger) do
     tenant_id
-    |> proxy_users_query(trigger)
+    |> clients_query(trigger)
     |> Ash.Query.select([:id, :username, :display_name, :active, :pipelines_may_act_as])
     |> Ash.read(actor: current_user, tenant: tenant_id)
     |> case do
@@ -618,23 +618,23 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
       {:error, error} ->
         Logger.error(
-          "#{@log} Could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
+          "#{@log} Could not read the clients of tenant #{tenant_id}: #{inspect(error)}"
         )
 
         []
     end
   end
 
-  defp proxy_users_query(tenant_id, nil) do
+  defp clients_query(tenant_id, nil) do
     Ash.Query.filter(
-      ProxyUser,
+      Client,
       tenant_id == ^tenant_id and active == true and pipelines_may_act_as == true
     )
   end
 
-  defp proxy_users_query(tenant_id, %{proxy_user_id: own_id}) do
+  defp clients_query(tenant_id, %{as_client_id: own_id}) do
     Ash.Query.filter(
-      ProxyUser,
+      Client,
       tenant_id == ^tenant_id and
         ((active == true and pipelines_may_act_as == true) or id == ^own_id)
     )
@@ -721,7 +721,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       state.form
       |> merge_form(own_kind(params, state.kind))
       |> pick_by_name(params, "pipeline", state.pipelines)
-      |> pick_by_name(params, "proxy_user", state.proxy_users)
+      |> pick_by_name(params, "as_client", state.clients)
 
     push_state(socket, %{state | form: form, error: nil})
   end
@@ -806,7 +806,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
   end
 
   # The Pipeline and Run as fields are typed or picked by name: the id
-  # follows the pipeline (proxy user) of exactly that name, and is blank
+  # follows the pipeline (client) of exactly that name, and is blank
   # while the name matches none.
   defp pick_by_name(form, params, field, records) do
     key = field <> "_name"
@@ -842,7 +842,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     end)
   end
 
-  defp proxy_user_suggestions(users) do
+  defp client_suggestions(users) do
     Enum.map(users, fn user ->
       notes = [user.display_name, if(not user.granted?, do: "not granted to pipelines")]
 
@@ -939,7 +939,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
          name: String.trim(form["name"] || ""),
          description: blank_nil(form["description"]),
          pipeline_id: blank_nil(form["pipeline_id"]),
-         proxy_user_id: blank_nil(form["proxy_user_id"]),
+         as_client_id: blank_nil(form["as_client_id"]),
          enabled: form["enabled"] == "true",
          mode: mode,
          cron: blank_nil(form["cron"]),
@@ -1280,8 +1280,8 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
         pipeline_unserved?: match?({_id, false}, state.pipeline_served),
         pipeline_body: Map.get(state, :pipeline_body),
-        proxy_user_suggestions: proxy_user_suggestions(state.proxy_users),
-        proxy_user_error: name_error(state.form, state.errors, "proxy_user", "proxy user"),
+        client_suggestions: client_suggestions(state.clients),
+        client_error: name_error(state.form, state.errors, "as_client", "client"),
         modes: @schedule_modes,
         kind: state.kind,
         overlaps: @overlaps,
@@ -1382,28 +1382,28 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
               </div>
               <div>
                 <label
-                  for={@dom_prefix <> "proxy-user"}
+                  for={@dom_prefix <> "client"}
                   class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
                 >
                   Run as
                 </label>
                 <.suggest_input
-                  id={@dom_prefix <> "proxy-user"}
-                  name="trigger_form[proxy_user_name]"
-                  value={@form["proxy_user_name"]}
-                  suggestions={@proxy_user_suggestions}
-                  placeholder="Type to find a proxy user"
+                  id={@dom_prefix <> "client"}
+                  name="trigger_form[as_client_name]"
+                  value={@form["as_client_name"]}
+                  suggestions={@client_suggestions}
+                  placeholder="Type to find a client"
                   phx-debounce="200"
                   class={[
                     "alternera-input w-full font-mono",
-                    @proxy_user_error && "alternera-input-error"
+                    @client_error && "alternera-input-error"
                   ]}
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  An active proxy user that pipelines may act as.
+                  An active client that pipelines may act as.
                 </p>
-                <p :if={@proxy_user_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
-                  {@proxy_user_error}
+                <p :if={@client_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
+                  {@client_error}
                 </p>
               </div>
             </div>

@@ -74,7 +74,7 @@ defmodule Alternera.Editing.SessionActivityTest do
   end
 
   describe "the draft's changes" do
-    test "each change reaches every client, with who made it", ctx do
+    test "each change reaches every participant, with who made it", ctx do
       {:ok, _} = Session.apply(ctx.session, ctx.a, set_tag("description", "x"))
 
       assert_receive {:a,

@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.UsagePlan.Changes.RefuseWhileAssigned do
   @moduledoc """
-  Refuses to delete a plan that a proxy user, a trusted issuer or a reverse
+  Refuses to delete a plan that a client, a trusted issuer or a reverse
   site still names, saying how many, so the admin knows what to change
   first. The foreign keys refuse it as well; this gives the reason.
 
@@ -47,7 +47,7 @@ defmodule Alternera.Accounts.UsagePlan.Changes.RefuseWhileAssigned do
     {:ok, plan_uuid} = Ecto.UUID.dump(plan_id)
 
     counts = [
-      {"proxy user", count("proxy_users", [:usage_plan_id], plan_uuid)},
+      {"client", count("clients", [:usage_plan_id], plan_uuid)},
       {"trusted issuer", count("trusted_issuers", [:unmapped_usage_plan_id], plan_uuid)},
       {"reverse site",
        count("reverse_sites", [:default_usage_plan_id, :anonymous_usage_plan_id], plan_uuid)}

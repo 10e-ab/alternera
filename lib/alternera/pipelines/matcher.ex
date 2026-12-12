@@ -129,7 +129,7 @@ defmodule Alternera.Pipelines.Matcher do
   end
 
   @doc """
-  `matches?/2` for a request whose `request_target/1` the caller holds.
+  `matches?/2` for a request whose `request_target/1` the client holds.
   """
   @spec matches?(map(), map(), request_target()) :: boolean()
   def matches?(pipeline, request, target) do
@@ -306,17 +306,17 @@ defmodule Alternera.Pipelines.Matcher do
       operators: ~w(equals starts_with contains regex in_list),
       keys: %{"pattern" => "an address, a prefix, a regex or a comma-separated list"}
     },
-    "proxy_user" => %{
+    "client" => %{
       operators: ~w(equals),
-      keys: %{"value" => "the id of the proxy user the request authenticated as"}
+      keys: %{"value" => "the id of the client the request authenticated as"}
     },
-    "caller_group" => %{
+    "client_group" => %{
       operators: ~w(equals),
       keys: %{
-        "value" => "a group the proxy user the request authenticated as belongs to"
+        "value" => "a group the client the request authenticated as belongs to"
       }
     },
-    "caller_scope" => %{
+    "client_scope" => %{
       operators: ~w(equals),
       keys: %{
         "value" => "a scope the token the request signed in with at a reverse site carries"

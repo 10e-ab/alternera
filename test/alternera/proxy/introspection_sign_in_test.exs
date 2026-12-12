@@ -29,7 +29,7 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
     issuer = create_introspection_issuer!(tenant, profile)
 
     user =
-      TestHelpers.create_proxy_user(tenant, %{
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:jwt],
         groups: ["partners"],
         reverse_site_ids: [site_id]
@@ -115,11 +115,11 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
     do: ReverseSignIn.check(reverse || ctx.reverse, headers, ctx.tenant.id)
 
   describe "an opaque token" do
-    test "the endpoint answers active for signs in as the mapped proxy user", ctx do
+    test "the endpoint answers active for signs in as the mapped client", ctx do
       endpoint(answer(ctx, %{"scope" => "orders:read"}))
 
       assert {:signed_in, identity, ["authorization"]} = check(ctx, bearer("opaque-1"))
-      assert identity.proxy_user_id == ctx.user.id
+      assert identity.client_id == ctx.user.id
       assert identity.method == :jwt
       assert identity.trusted_issuer_id == ctx.issuer.id
       assert identity.scopes == ["orders:read"]
@@ -266,7 +266,7 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
       assert {:signed_in, identity, _} = check(ctx, bearer("opaque-1"), reverse)
       assert identity.trusted_issuer_id == second.id
       assert identity.subject == "svc-7"
-      assert identity.proxy_user_id == nil
+      assert identity.client_id == nil
       assert_received {:asked, "https://idp.example.com/introspect"}
       assert_received {:asked, "https://other.example.com/introspect"}
     end
@@ -316,7 +316,7 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
     test "an answer without exp or iss signs in", ctx do
       endpoint(%{"active" => true, "aud" => ["orders-api"], "sub" => "client-42"})
       assert {:signed_in, identity, _} = check(ctx, bearer("opaque-1"))
-      assert identity.proxy_user_id == ctx.user.id
+      assert identity.client_id == ctx.user.id
     end
 
     test "an answer for another audience, without a subject, or of another token type is refused",
@@ -336,7 +336,7 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
          ctx do
       endpoint(answer(ctx, %{"sub" => "stranger"}))
       assert {:failed, detail} = check(ctx, bearer("opaque-1"))
-      assert detail =~ "mapped to no proxy user"
+      assert detail =~ "mapped to no client"
     end
   end
 

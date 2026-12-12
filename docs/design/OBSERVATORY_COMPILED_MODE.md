@@ -154,7 +154,7 @@ all traffic leaves from one address, so each target has an identity mode
 | Mode | Behaviour |
 |------|-----------|
 | `auto` (default) | `ip` for the local target, `basic` for every other |
-| `ip` | bind to the loopback aliases; the target's IP-authenticated proxy users match them |
+| `ip` | bind to the loopback aliases; the target's IP-authenticated clients match them |
 | `basic` | mint basic-auth credentials on the target and send `Proxy-Authorization` |
 | `none` | send no proxy identity at all |
 

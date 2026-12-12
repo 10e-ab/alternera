@@ -28,7 +28,7 @@ defmodule Alternera.Search.QueryBuilderUuidFilterTest do
 
     # Not trimmed: the monitor tabs share this validator and their own
     # filters cast the raw value, so a padded id they accepted would match
-    # nothing (or, for the proxy-user filter, everything).
+    # nothing (or, for the client filter, everything).
     test "refuses a fragment, a | list of full uuids and surrounding whitespace" do
       assert QueryBuilder.validate_uuid_filter("0199a1a0") == {:error, "Must be a valid UUID"}
       assert QueryBuilder.validate_uuid_filter("zzz") == {:error, "Must be a valid UUID"}

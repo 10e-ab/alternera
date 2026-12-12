@@ -164,9 +164,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   """
   @spec frame_presence?(map()) :: boolean()
   def frame_presence?(state) do
-    case frame_clients(state) do
+    case frame_participants(state) do
       nil -> false
-      {clients, me} -> Enum.any?(clients, &(&1.id != me))
+      {participants, me} -> Enum.any?(participants, &(&1.id != me))
     end
   end
 
@@ -175,28 +175,33 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   @doc "Who is in the draft, for the Workbench's title row."
   def frame_presence(assigns) do
-    {clients, me} = frame_clients(assigns.state) || {[], nil}
-    assigns = assign(assigns, clients: clients, me: me)
+    {participants, me} = frame_participants(assigns.state) || {[], nil}
+    assigns = assign(assigns, participants: participants, me: me)
 
     ~H"""
-    <EditingPresence.header id_prefix={"#{@id}-editing"} clients={@clients} me={@me} noun="pipeline" />
+    <EditingPresence.header
+      id_prefix={"#{@id}-editing"}
+      participants={@participants}
+      me={@me}
+      noun="pipeline"
+    />
     """
   end
 
-  defp frame_clients(state) do
+  defp frame_participants(state) do
     if FlowParallel.parallel?(state) do
       case state.parallel do
-        %{presence: %{clients: clients, me: me}} -> {clients, me}
+        %{presence: %{participants: participants, me: me}} -> {participants, me}
         _none -> nil
       end
     else
-      # The diagram has no client of its own (it edits as the user's,
-      # `Session.client_of/3`, which may be another window's): everyone but
+      # The diagram has no participant of its own (it edits as the user's,
+      # `Session.participant_of/3`, which may be another window's): everyone but
       # this page's own editors.
       case state.draft do
-        %{clients: clients} = draft ->
+        %{participants: participants} = draft ->
           own = Map.get(draft, :own, [])
-          {Enum.reject(clients, &(&1.id in own)), nil}
+          {Enum.reject(participants, &(&1.id in own)), nil}
 
         _none ->
           nil
@@ -360,7 +365,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           >
             <EditingPresence.header
               id_prefix={"#{@id}#{if(@presence_in_frame?, do: "-fullscreen")}-editing"}
-              clients={@ctx.collab.clients}
+              participants={@ctx.collab.participants}
               me={@ctx.collab.me}
               noun="pipeline"
             />
@@ -3439,8 +3444,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           :if={@ctx.timings.user || @ctx.timings.client_ip}
           title={
             if(@ctx.timings.user,
-              do: "The proxy user who made it",
-              else: "The client's address: no proxy user"
+              do: "The client who made it",
+              else: "The client's address: no client"
             )
           }
         >

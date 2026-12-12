@@ -259,14 +259,14 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
     |> Map.new(fn {condition, index} -> {"#{list}-#{index}", condition} end)
   end
 
-  # The types a list offers, by the side it is read on. Proxy User reads
+  # The types a list offers, by the side it is read on. Client reads
   # who sent the request, which only the pipeline editor's own lists offer
   # (its options need the viewer); a stored one still shows.
   defp types("skip_lookup_when"), do: side_types("request")
   defp types("store_when"), do: side_types("response")
 
   defp side_types(side),
-    do: Enum.reject(Conditions.types(side), &(elem(&1, 1) == "proxy_user"))
+    do: Enum.reject(Conditions.types(side), &(elem(&1, 1) == "client"))
 
   # Statuses as a list, each a number when it is one (else as typed, for
   # the save to refuse by name); blank, the default.

@@ -19,7 +19,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   alias Alternera.Pipelines.SecretParts
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Plugin.CallAdapter
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Settings
 
@@ -29,7 +29,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   runner's `context.exchange_request`) and from the context: the tenant, the parent exchange,
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
-  on its own token), the signed-in caller the call is made for, and the
+  on its own token), the signed-in client the call is made for, and the
   call's depth, and the environment the exchange runs in, which its calls
   run in too.
   """
@@ -47,8 +47,8 @@ defmodule Alternera.Pipelines.OutboundCall do
       tracestate: Map.get(request, :tracestate),
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
-      on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
-      # The call runs in the exchange's environment, whichever proxy user it
+      on_behalf_of: ClientIdentityToken.on_behalf_of(Map.get(request, :auth_info)),
+      # The call runs in the exchange's environment, whichever client it
       # is made as (`Proxy.RequestEnvironment.put/2`); a message source's
       # context, which has no exchange, names its trigger's own.
       environment_id: TenantVars.environment(request) || Map.get(context, :environment_id),
@@ -97,7 +97,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   @doc """
   A plugin's call (`Plugin.Provisional.Outbound.call/3`): `request` (method,
   url, headers, body) with the exchange's parts, made as `opts[:as]`
-  (`{:proxy_user, id}`) or `opts[:upstream]` (a name the plugin claims,
+  (`{:client, id}`) or `opts[:upstream]` (a name the plugin claims,
   `ForwardCall.upstream()`), within `opts[:timeout_ms]`, else the step's time
   left. The call may carry the exchange's stamped secret references anywhere
   in its request: nothing says where a plugin put them.
@@ -237,8 +237,8 @@ defmodule Alternera.Pipelines.OutboundCall do
 
   defp as(call, opts, context) do
     case {Keyword.get(opts, :as), Keyword.get(opts, :upstream)} do
-      {{:proxy_user, id}, nil} ->
-        {:ok, Map.put(call, :proxy_user_id, id)}
+      {{:client, id}, nil} ->
+        {:ok, Map.put(call, :as_client_id, id)}
 
       {nil, %{plugin: id} = upstream} ->
         if caller_id(context) == id do
@@ -260,7 +260,7 @@ defmodule Alternera.Pipelines.OutboundCall do
         )
 
         {:error, "invalid_request",
-         "a call is made as: {:proxy_user, id} or for a plugin's upstream:, one of them"}
+         "a call is made as: {:client, id} or for a plugin's upstream:, one of them"}
     end
   end
 

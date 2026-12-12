@@ -638,10 +638,10 @@ function noteDecorations(marks, doc) {
 }
 
 // The others' carets in this source (editing together): a bar in the
-// client's colour (a background class) with its name above, at its
+// participant's colour (a background class) with its name above, at its
 // offset; below on the first line, where the scroller would clip it. Replaced as a whole by `setRemoteCarets`; mapped through the
 // document's changes in between, so a caret stays at its text while this
-// client types before it.
+// participant types before it.
 const setRemoteCaretsEffect = StateEffect.define();
 
 class RemoteCaretWidget extends WidgetType {
@@ -699,7 +699,7 @@ const remoteCarets = StateField.define({
 });
 
 // The Text layouts' marks (AlterneraWeb.EditingTextMarks): where the
-// others are and what an agent changed, a tinted line in the client's colour
+// others are and what an agent changed, a tinted line in the participant's colour
 // (`css`) and a flag at its end, mapped through the document's changes as the
 // carets are. A "changed" flag is a button: a click is its Seen (`onSeen`).
 const setTextMarksEffect = StateEffect.define();
@@ -791,7 +791,7 @@ const textMarkTheme = EditorView.baseTheme({
 // The caret is an inline box of no size: its bar and flag are positioned
 // out of the line, so a caret arriving or leaving never changes a line's
 // height (an inline-block as tall as the line pushed the lines under it
-// down by a pixel or two whenever another client's caret came in).
+// down by a pixel or two whenever another participant's caret came in).
 const remoteCaretTheme = EditorView.baseTheme({
   ".cm-remote-caret": { position: "relative", display: "inline", width: "0" },
   ".cm-remote-caret-bar": { position: "absolute", left: "-1px", top: "-0.1em", width: "2px", height: "1.2em" },
@@ -1250,7 +1250,7 @@ function create({
       view.dispatch({ effects: setGhostEffect.of(ghost) });
       return ghost !== null;
     },
-    // The others' carets: [{client_id, name, color, offset}], replacing
+    // The others' carets: [{participant_id, name, color, offset}], replacing
     // the ones drawn.
     setRemoteCarets(carets) {
       view.dispatch({ effects: setRemoteCaretsEffect.of(Array.isArray(carets) ? carets : []) });

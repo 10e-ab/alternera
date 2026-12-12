@@ -38,8 +38,8 @@ run's answer. `error.step_id` names the step that failed, as it does for
 a request, so an On error written for traffic answers the same way. When
 On error does not answer, the run fails and answers 502.
 
-Each run is an exchange on the forward side, made as the trigger's proxy
-user and recorded under `http://triggers.alternera/<trigger name>`. The
+Each run is an exchange on the forward side, made as the trigger's
+client and recorded under `http://triggers.alternera/<trigger name>`. The
 calls the pipeline's Request steps make are exchanges of their own, under
 the run's exchange and in its trace, so the Monitor shows a run and
 everything it did together.
@@ -134,10 +134,10 @@ back with it.
 - **Name**: the trigger's name, unique in the tenant: letters, digits,
   underscore, dot and hyphen (`_ . -`), at most 64 characters.
 - **Pipeline**: the pipeline each run calls.
-- **Run as**: the proxy user the run's exchange is made as. It must be
+- **Run as**: the client the run's exchange is made as. It must be
   active and allowed to be acted as by pipelines. It decides whose
   exchange the run is in the Monitor and whose usage it counts as. A
-  Request step in the pipeline still names its own proxy user, and that
+  Request step in the pipeline still names its own client, and that
   user's mocks and spies are the ones its calls meet.
 - **Inputs**: a value for each of the pipeline's call inputs. A value may
   hold tenant variables (`{{NAME}}`) and secrets (`{{secret.NAME}}`),
@@ -418,7 +418,7 @@ The consumer's own calls to the queue (its polls, its deletes, and the
 calls that send a message back for a retry) are not runs of the pipeline,
 and by default nothing of them is recorded: the counters above are all
 there is. **Record the source's calls** records them as exchanges, made
-as the trigger's proxy user, its credentials masked as in a step's call:
+as the trigger's client, its credentials masked as in a step's call:
 
 | Setting | What is recorded | An idle trigger writes |
 |---|---|---|
@@ -433,7 +433,7 @@ tab of the Monitor filtered on that trace. A forward pipeline that matches
 the queue's host runs on these calls as on any other, and its executions
 are on the Executions tab.
 
-The calls count towards the proxy user's usage plan whatever this
+The calls count towards the client's usage plan whatever this
 setting says, and the setting takes effect when the source is next
 opened, which a save does.
 
@@ -520,7 +520,7 @@ rounds the wait down.
 
 ## Import, export and releases
 
-Triggers are exported with the pipelines and proxy users they name, by
+Triggers are exported with the pipelines and clients they name, by
 name, and they travel with a release's pipelines. The environments a
 trigger runs in travel by name too: a new trigger arrives in the
 environments of the same names here, without those this tenant does not

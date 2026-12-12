@@ -4,7 +4,7 @@
 The control plane is built on Ash. Almost every resource that holds tenant
 data declares attribute-based multitenancy on `tenant_id`, and its reads
 and writes carry a tenant. Sixteen declare `global? true` as well, among
-them `ApiKey`, `ProxyUser`, `ProxyIpAddress`, `ProxyUserApiKey`,
+them `ApiKey`, `Client`, `ProxyIpAddress`, `ClientApiKey`,
 `ProxyClientCertificate` and `Notification`, because they are read before
 a tenant is known or across every tenant in one pass: API-key
 authentication, the data plane's credential lookups, the schedulers'
@@ -43,19 +43,19 @@ settings that the rest of the system reads.
   allowing it. Stored as a hash, with a mandatory expiry and a disabled
   flag.
 
-| `Accounts.ProxyUser`, `Accounts.ProxyIpAddress`
+| `Accounts.Client`, `Accounts.ProxyIpAddress`
 | Credentials for the *data plane*: what a client presents to port 8888.
-  Never used to sign in. See <<inbound-lifecycle>>. A proxy user with
+  Never used to sign in. See <<inbound-lifecycle>>. A client with
   `pipelines_may_act_as` (default false; only a tenant admin, or a key
   with that role, may change it) is one a pipeline's Request step may
   call the forward side as, in process and without its credential
-  (<<request-steps>>); `ProxyUser.granted_proxy_users/1` and
-  `fetch_granted_proxy_user/2` read the grant; a Request step's call reads
-  it through `Proxy.GrantedProxyUsers`, cached like the groups below.
+  (<<request-steps>>); `Client.granted_clients/1` and
+  `fetch_granted_client/2` read the grant; a Request step's call reads
+  it through `Proxy.GrantedClients`, cached like the groups below.
   `groups` (default `[]`, at most 32 names of the form
-  `^[a-z0-9][a-z0-9._-]{0,63}$`) are what a pipeline's `caller_group`
-  condition matches; `Proxy.CallerGroups` caches them per user and
-  `Authenticator.invalidate_proxy_user_cache/1` drops the entry on a
+  `^[a-z0-9][a-z0-9._-]{0,63}$`) are what a pipeline's `client_group`
+  condition matches; `Proxy.ClientGroups` caches them per user and
+  `Authenticator.invalidate_client_cache/1` drops the entry on a
   change (<<interception>>). `environment_id` (default nil) is the
   environment the user's requests run in, over a reverse site's
   (<<request-environment>>). `all_reverse_sites` (default false) and
@@ -65,8 +65,8 @@ settings that the rest of the system reads.
   forward method is tried only when it is in the list, and exists to hold
   API keys.
 
-| `Accounts.ProxyUserApiKey`
-| An API key a proxy user signs in with at a reverse site
+| `Accounts.ClientApiKey`
+| An API key a client signs in with at a reverse site
   (<<reverse-sign-in>>). `alternera_ck_` and 32 URL-safe characters (24
   random bytes); only the lower-case hex SHA-256 is stored (`key_hash`,
   unique across tenants, so a key is found by its hash alone), with the
@@ -74,8 +74,8 @@ settings that the rest of the system reads.
   once, in the metadata `:plaintext_key`.
   `active` and `expires_at` (none means never) can be changed later; a
   create, a change and a delete each reach
-  `Authenticator.invalidate_proxy_user_cache/1` through
-  `InvalidateProxyUserAuthCache` (`on: [:create, :update, :destroy]`).
+  `Authenticator.invalidate_client_cache/1` through
+  `InvalidateClientAuthCache` (`on: [:create, :update, :destroy]`).
 
 | `SystemActor`
 | The actor for background jobs and internal calls. Bypasses
@@ -165,7 +165,7 @@ installation mail it on demand. It is keyed the same hashed, lower-cased
 way and counted whether or not the account exists. The counters are an ETS table
 per node, written through the process; `Admin.reset_admin_password/1`
 empties it. The proxy port's `AuthRateLimiter` is a separate table, so
-one browser's mistyped passwords never block the proxy users behind the
+one browser's mistyped passwords never block the clients behind the
 same address. `SIGN_IN_THROTTLE_ENABLED=false` switches the throttle off
 for installations that limit sign-in in front of the app; any other value,
 or none, leaves it on. A limiter in front sees the LiveView's websocket
@@ -276,7 +276,7 @@ sender completes the confirmation itself, calling the add-on's confirm
 action with the token it was handed, inside the `:change_email`
 transaction, so the new address is stored at once and no warning goes to
 the old one. `:change_email` still returns the record as it was before that
-nested update, so callers reload it. The interface hides the confirmation
+nested update, so clients reload it. The interface hides the confirmation
 status, the resend and reset actions and the sign-in page's reset toggle,
 and the members tab refuses to create an account for an unknown address,
 because the invite that would let its owner set a password cannot be sent.
@@ -471,7 +471,7 @@ refuse it as an unknown subject rather than a recognised one that is turned
 away: the forward door answers 407, an inbound client certificate resolves
 to an unknown fingerprint and a reverse site answers 421, so nothing on the
 traffic path leaks the fact that the tenant exists. The programmatic
-surfaces answer a caller that has already authenticated and been allowed
+surfaces answer a client that has already authenticated and been allowed
 into the tenant, and they say so. MCP runs the request with no tenant
 context, so a tenant-scoped tool reports a missing tenant. The JSON:API
 router, the export and import routes, the scenario webhook and every route
@@ -497,7 +497,7 @@ Each surface refuses in the code that establishes its identity:
 | Forward proxy, basic authentication
 | 407; the username resolves to nothing
 | `Proxy.Authenticator`, `verify_from_database/2` for a fresh lookup and
-  `proxy_user_status/1` for a cached credential
+  `client_status/1` for a cached credential
 
 | Forward proxy, client certificate
 | The fingerprint is unknown at the handshake
@@ -538,7 +538,7 @@ log, not in the response.
 How quickly this takes effect differs by credential type, and the difference
 is worth knowing before an incident. The basic-auth cache stores only the
 result of the expensive Bcrypt verification, never the user's continued
-right to authenticate: every cache hit re-checks the proxy user's status
+right to authenticate: every cache hit re-checks the client's status
 against the database first, so revocation is immediate even on a node the
 write-hook invalidation never reached. IP authentication is the other shape.
 It is served from a periodically refreshed table, so disabling is bound by
@@ -571,7 +571,7 @@ case differs per cache:
 | Cache | Worst-case lag on another node
 
 | Basic authentication
-| None. Every cached hit re-reads the proxy user and its tenant.
+| None. Every cached hit re-reads the client and its tenant.
 
 | IP authentication
 | `auth_cache_ttl_ms` under `:cache_ttls`, five minutes by default
@@ -586,8 +586,8 @@ case differs per cache:
 | The `SiteCache` periodic reload, `cache_refresh_ms`, thirty seconds by
   default.
 
-| Caller groups and the pipeline grant (`Proxy.CallerGroups`,
-  `Proxy.GrantedProxyUsers`)
+| Client groups and the pipeline grant (`Proxy.ClientGroups`,
+  `Proxy.GrantedClients`)
 | `auth_cache_ttl_ms`, as IP authentication.
 
 | Reverse-site API keys, trusted issuers and token subjects
@@ -615,7 +615,7 @@ case differs per cache:
   listener's thirty-second sweep. See below.
 |===
 
-`Proxy.CallerGroups`, `Proxy.GrantedProxyUsers`, `Proxy.CallerNetworks`,
+`Proxy.ClientGroups`, `Proxy.GrantedClients`, `Proxy.ClientNetworks`,
 `Proxy.ApiKeySignIn` and `Proxy.JwtSignIn` keep their entries in
 `Proxy.TtlCache`, one named ETS table each, rows `{key, value,
 expires_at}`. A hook's drop can land while a request is reading the row it
@@ -635,7 +635,7 @@ it with `disabled: false` changes nothing, writes nothing, returns
 `{:ok, _}` and runs no cache hook, and the tenant stays disabled. The
 `/api/system` route and the JSON:API route read the row immediately before
 the update, and the settings page sends the opposite of the value it holds,
-which is always a change, so none of them takes that path; a direct caller
+which is always a change, so none of them takes that path; a direct client
 has to read first. `tenant_stale_disabled_update_test.exs` pins the
 behaviour.
 
@@ -717,7 +717,7 @@ Three ways lead back, and MCP is not one of them:
 
 * **Enable tenant** in the tenant page's Actions menu, offered to a super admin under the
   `super_admin_bypass` licence. It runs the tenant's `:update` action with
-  the flag flipped and writes nothing else: API keys and proxy users keep
+  the flag flipped and writes nothing else: API keys and clients keep
   their own state.
 * `PATCH /api/json/tenants/:id/basic` with `disabled: false` in the
   attributes. `:update_basic` accepts the flag, and the router exempts the
@@ -748,7 +748,7 @@ warning raised for one.
 
 `Accounts.TenantRole` answers "is this user a tenant admin of that
 tenant" with three outcomes, not two: yes, no, and *could not be
-determined*, when the membership read failed. Callers that gate access
+determined*, when the membership read failed. Clients that gate access
 must not present the third as the second, since "you don't have
 permission" is false when the question was never answered. A disabled
 membership is treated as absent here, in the JSON:API router's
@@ -760,7 +760,7 @@ that picks a user a default tenant skips it. Those queries do not each
 spell the flag out: `UserTenantMembership` carries three read
 actions (`enabled_for_user`, `enabled_for_user_and_tenant`,
 `enabled_in_enabled_tenants`, the last also excluding disabled tenants)
-and every surface picks the one it means, so a new caller cannot forget
+and every surface picks the one it means, so a new client cannot forget
 the clause. `by_user_and_tenant` deliberately still sees disabled rows:
 `User.set_current_tenant` validates that a membership row exists, and
 membership administration has to be able to see what it is re-enabling.
@@ -810,7 +810,7 @@ their enabled membership, otherwise none. As a policy check
 so it passes for a signed-in super admin and for a `:super_admin` key only.
 A super admin's lower key gets no bypass and is judged by the policies
 below it, as any user's key is. `fetch/2` costs
-one read of `:enabled_for_user_and_tenant`, or none when the caller hands
+one read of `:enabled_for_user_and_tenant`, or none when the client hands
 it the user's enabled memberships from a read already made (see
 <<tenant-context-web>>). A demotion, a disabled or
 removed membership and a lapsed licence therefore reach the keys that
@@ -875,7 +875,7 @@ serves its stored response as recorded and answers the tenant's live
 traffic, so a `log_viewer`, who reads recorded traffic masked, may not
 make one. The MCP tools `create_test` and `create_test_from_exchange`
 call the resource with the key's user as actor, so the tool's
-`ApiKeyRole` clause and the resource policy both run. The callers that
+`ApiKeyRole` clause and the resource policy both run. The clients that
 create tests without a user are unaffected: `AutoMockCreator` acts as
 `SystemActor`, and the importer acts as whoever started the import, so an
 import by a `log_viewer` counts each test as failed.
@@ -1004,7 +1004,7 @@ whenever a membership changes.
 An actor can carry such a list as well, as its `:memberships` metadata
 (`Checks.ActorRoles.memberships/1`): `EffectiveRole.fetch/3` and
 `fetch_standing/3` given no list of their own, and `membership?/4` asked by
-`Checks.ActorTenantMembership`, answer from it. Only a caller that asks
+`Checks.ActorTenantMembership`, answer from it. Only a client that asks
 many policies about one actor at once puts it there:
 `Mcp.ContextReport` asks every MCP tool's policies for the stand-in key of
 the Context page, whose policies would otherwise read the membership row
@@ -1248,9 +1248,9 @@ checks.
   their compile controls without the licence only while a version is
   active.
 
-| `compiled_proxy_users`
-| Pinning a proxy user to mock and spy versions. Clearing a pin is
-  never gated (policy, proxy-users tab, MCP `clear_version_pins`).
+| `compiled_clients`
+| Pinning a client to mock and spy versions. Clearing a pin is
+  never gated (policy, clients tab, MCP `clear_version_pins`).
 
 | `synchronized_store`
 | Writing a `StoreConfig` with `kind: :synchronized` or `on_unavailable:
@@ -1297,9 +1297,9 @@ checks.
   (<<saved-environment>>) in the environment selects
   (`EnvironmentTag.stages/2`). Without it `Testing.VariableSubstitutor`
   drops the environment a load names before its cache key, so every
-  caller resolves the global variables only, and
+  client resolves the global variables only, and
   `Pipelines.EnvironmentSettings` reads Saved as following saves with no
-  directives. Setting a `ProxyUser`'s or `ReverseSite`'s `environment_id`
+  directives. Setting a `Client`'s or `ReverseSite`'s `environment_id`
   to any environment but Saved (`Policies.EnvironmentAllowed`; clearing
   it stays free), and without it `Proxy.RequestEnvironment.resolve/2`
   answers Saved or none, so traffic is recorded under Saved or no
@@ -1353,10 +1353,10 @@ checks.
   them at once.
 |===
 
-The reverse proxy, client sign-in (proxy users' API keys, groups, scopes
+The reverse proxy, client sign-in (clients' API keys, groups, scopes
 and networks, trusted issuers and token subjects, reverse sites' sign-in
 policies, access blocks, usage plans, the token endpoint and the Assert
-caller step), pipeline triggers, auth profiles, the protocol bridging
+client step), pipeline triggers, auth profiles, the protocol bridging
 policy, variables, the Configuration step's proxy keys,
 and the scheduled runs of pipeline tests, probes and scenarios are not
 licence features: no code path asks `Licensing` about them.
@@ -1367,7 +1367,7 @@ the Workbench, read from the same configuration key, and is not licensing.
 
 ==== Where a licence gate has to live
 
-A gate implemented as an Ash policy protects only callers that run through
+A gate implemented as an Ash policy protects only clients that run through
 authorization. Several paths deliberately do not: the system controller and
 parts of the MCP surface act with authorization disabled, and a resource
 policy is simply never consulted there. A gate written once, in the policy,
@@ -1476,7 +1476,7 @@ variables, environments but the built-in Saved one, API keys, every
 certificate kind, reverse sites and more), and the error names each
 blocker with a count. What goes with the tenant is its Saved environment
 (the `environments` foreign key to `tenants` cascades, and by then the
-table holds Saved alone), its proxy users, memberships, all recorded traffic (partitions dropped
+table holds Saved alone), its clients, memberships, all recorded traffic (partitions dropped
 after the transaction commits, never inside it, because a `DROP` there
 would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's

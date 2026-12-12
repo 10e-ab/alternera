@@ -116,15 +116,15 @@ defmodule AlterneraWeb.PipelinesLive.AsyncInlineFlowTest do
     assert has_element?(view, "#pipeline-flow-step-editor")
   end
 
-  test "the Async's Run as lists the proxy users pipelines may act as",
+  test "the Async's Run as lists the clients pipelines may act as",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     runner =
-      create_proxy_user(tenant, %{display_name: "audit-runner", pipelines_may_act_as: true})
+      create_client(tenant, %{display_name: "audit-runner", pipelines_may_act_as: true})
 
     view = editing(conn, pipeline)
     render_hook(view, "select_node", %{"path" => "before/0"})
 
-    assert has_element?(view, "select[id$='-proxy-user'] option[value='#{runner.id}']")
+    assert has_element?(view, "select[id$='-client'] option[value='#{runner.id}']")
   end
 
   test "a run's steps on the Async step count as recorded steps of the flow" do

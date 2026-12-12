@@ -5,7 +5,7 @@ defmodule Alternera.Policies.SingleTenantInstallation do
   `Alternera.Accounts.Tenant` row exists.
 
   Some rows are installation-wide (a `ProxyIpAddress` is unique across every
-  tenant, and a connection from that address is served as its proxy user), so
+  tenant, and a connection from that address is served as its client), so
   letting a tenant admin create one lets tenant A claim an address that
   tenant B's clients use. With a single tenant there is no tenant B, which is
   why a tenant admin may still do it there and no one but the licensed super

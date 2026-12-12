@@ -1,5 +1,5 @@
 // EditingFocus: tells the pipeline editor's editing session where this
-// client is (PipelinesLive.Editor, on #pipeline-editor-form), and draws
+// participant is (PipelinesLive.Editor, on #pipeline-editor-form), and draws
 // where the others are: their mouse pointers and text carets.
 //
 // A field carries data-editing-node (the node's id in the document, "meta"
@@ -8,11 +8,11 @@
 // fieldset around the plugin's editor. A node card carries
 // data-editing-node alone.
 //
-// Where this client is lasts until it goes elsewhere: a pointerdown or a
+// Where this participant is lasts until it goes elsewhere: a pointerdown or a
 // focusin inside a [data-editing-node] pushes "editing_focus" {node, field}
 // (field null outside a field), so a click anywhere in a step puts this
-// client in that step. A field that loses the focus to nothing within
-// BLUR_MS leaves this client in its node ({node, field: null}), not
+// participant in that step. A field that loses the focus to nothing within
+// BLUR_MS leaves this participant in its node ({node, field: null}), not
 // nowhere. "editing_blur" goes only when a click or focus lands inside the
 // form outside any [data-editing-node]. The same place is never pushed
 // twice in a row. Nothing is held: the others' fields stay enabled.
@@ -29,31 +29,31 @@
 //            null when it loses the focus. The Lua code editor (the
 //            LuaEditor hook) reports its caret as the DOM event
 //            "editing:caret" {offset} on its textarea.
-// Another client's value: LiveView never patches the value of a focused
-// input, so a field this client had focused would keep the old text, and
+// Another participant's value: LiveView never patches the value of a focused
+// input, so a field this participant had focused would keep the old text, and
 // the form, which posts every field, would carry it. The editor pushes
 // "editing:field-value" {values: [{node, field, input, from, to}]} (or
 // {id, from, to}, a condition's input by its DOM id) for what another
-// client changed; the control (`input` among the field's
+// participant changed; the control (`input` among the field's
 // value controls: every input but checkboxes, radios, hidden ones and
 // buttons, and textareas and selects) takes `to` when it still holds
 // `from`, that is when its user has not typed there since.
 //
-// What another client changed arrives as "editing:flash" {targets: [{node,
+// What another participant changed arrives as "editing:flash" {targets: [{node,
 // field}], name, color}: each target rings for a moment and is labelled
 // "<name> changed this" (AlterneraWeb.EditingFeedback).
 //
-// The others' arrive as the push event "editing:cursor" {client_id, name,
-// kind, position, color} (color: a background class of the client's) and
+// The others' arrive as the push event "editing:cursor" {participant_id, name,
+// kind, position, color} (color: a background class of the participant's) and
 // are drawn into the form's [data-editing-cursors] (phx-update="ignore",
 // over the form, pointer-events none), positioned from the target
 // element's box, again on every scroll, resize, layout change and patch.
 // A caret is placed at its offset with a mirror element copying the
 // field's text layout; a caret in the Lua editor goes to that editor as
 // the DOM event
-// "editing:remote-carets" [{client_id, name, color, offset}] on its
-// textarea, which CodeMirror draws itself. "editing:clients" {ids} drops
-// the cursors of clients that left; a pointer without news for
+// "editing:remote-carets" [{participant_id, name, color, offset}] on its
+// textarea, which CodeMirror draws itself. "editing:participants" {ids} drops
+// the cursors of participants that left; a pointer without news for
 // POINTER_STALE_MS goes too. A target not found or not visible (a
 // collapsed step) hides the cursor until it shows again.
 
@@ -89,7 +89,7 @@ function settingParts(el, keys) {
   return found.length > 0 ? found : [el];
 }
 
-// The colour a background class paints (a client's colour class), as CSS.
+// The colour a background class paints (a participant's colour class), as CSS.
 export function colourOf(colorClass) {
   if (!colorClass) return "rgb(99 102 241)";
   const probe = document.createElement("span");
@@ -428,7 +428,7 @@ const EditingFocus = {
     this.unmountDrawing();
   },
 
-  // ── this client's pointer and caret ─────────────────────────────────────
+  // ── this participant's pointer and caret ─────────────────────────────────────
 
   mountSending() {
     // The last position pushed per kind, as JSON, so a repeat is not sent.
@@ -523,7 +523,7 @@ const EditingFocus = {
   // ── the others' pointers and carets ─────────────────────────────────────
 
   mountDrawing() {
-    // client_id → {name, color, pointer, caret, pointerAt, pointerEl, caretEl}
+    // participant_id → {name, color, pointer, caret, pointerAt, pointerEl, caretEl}
     this.remote = new Map();
     // Lua textareas sent carets last, → the JSON sent.
     this.luaSent = new Map();
@@ -549,24 +549,24 @@ const EditingFocus = {
     this.el.addEventListener("click", this.onMarkSeen);
     const seenBefore = Array.from(loadSeenMarks());
     if (seenBefore.length > 0) this.pushEventTo(this.el, "editing_mark_seen", { keys: seenBefore });
-    // Who is active and who just came, on the heading's chips: a client's
+    // Who is active and who just came, on the heading's chips: a participant's
     // dot pings for ACTIVE_MS after its pointer, caret, typing or a change
-    // of its; a client that joins makes its chip pulse a few times. The
+    // of its; a participant that joins makes its chip pulse a few times. The
     // classes go on through this.js(), so the page's patches keep them.
     this.activeTimers = new Map();
-    this.knownClients = new Set(
-      Array.from(this.presence()?.querySelectorAll("[data-editing-client]") || []).map(
-        (el) => el.dataset.editingClient
+    this.knownParticipants = new Set(
+      Array.from(this.presence()?.querySelectorAll("[data-editing-participant]") || []).map(
+        (el) => el.dataset.editingParticipant
       )
     );
 
-    this.handleEvent("editing:clients", (info) => {
+    this.handleEvent("editing:participants", (info) => {
       if (!this.mine(info)) return;
       const { ids, typing } = info;
       const keep = new Set(ids || []);
-      for (const id of Array.from(this.remote.keys())) if (!keep.has(id)) this.dropClient(id);
-      for (const id of keep) if (!this.knownClients.has(id)) this.pulseJoin(id);
-      this.knownClients = keep;
+      for (const id of Array.from(this.remote.keys())) if (!keep.has(id)) this.dropParticipant(id);
+      for (const id of keep) if (!this.knownParticipants.has(id)) this.pulseJoin(id);
+      this.knownParticipants = keep;
       for (const id of typing || []) this.markActive(id);
       this.scheduleLayout();
     });
@@ -602,9 +602,9 @@ const EditingFocus = {
     this.staleTimer = setInterval(() => {
       const now = Date.now();
       let changed = false;
-      for (const client of this.remote.values()) {
-        if (client.pointer && now - client.pointerAt > POINTER_STALE_MS) {
-          client.pointer = null;
+      for (const participant of this.remote.values()) {
+        if (participant.pointer && now - participant.pointerAt > POINTER_STALE_MS) {
+          participant.pointer = null;
           changed = true;
         }
       }
@@ -642,13 +642,13 @@ const EditingFocus = {
     return this.el.ownerDocument.getElementById(this.el.dataset.presenceId || "editing-presence");
   },
 
-  // Another client's values, into the controls whose user has not typed
+  // Another participant's values, into the controls whose user has not typed
   // there since (see the header).
-  // What another client just changed: each target (a field, else its
+  // What another participant just changed: each target (a field, else its
   // node) rings for a moment (the "editing-flash" animation) and carries a
   // label with who changed it, in their colour, over the page.
-  onFlash({ targets, client_id, name, color, label: withLabel = true }) {
-    this.markActive(client_id);
+  onFlash({ targets, participant_id, name, color, label: withLabel = true }) {
+    this.markActive(participant_id);
     const overlay = this.overlay();
     for (const { node, field, keys } of targets || []) {
       const el = (field && findTarget(this.el, { node, field })) || findTarget(this.el, { node, field: null }) ||
@@ -708,10 +708,10 @@ const EditingFocus = {
 
   presenceChip(id) {
     const presence = this.presence();
-    return presence && presence.querySelector(`[data-editing-client="${CSS.escape(id)}"]`);
+    return presence && presence.querySelector(`[data-editing-participant="${CSS.escape(id)}"]`);
   },
 
-  // The client's dot in the heading pings until it has been still for
+  // The participant's dot in the heading pings until it has been still for
   // ACTIVE_MS.
   markActive(id) {
     const chip = id && this.presenceChip(id);
@@ -753,7 +753,7 @@ const EditingFocus = {
     }, AGENT_PULSE_MS);
   },
 
-  // A client that just joined: its chip pulses a few times.
+  // A participant that just joined: its chip pulses a few times.
   pulseJoin(id) {
     const chip = this.presenceChip(id);
     if (!chip) return;
@@ -764,26 +764,26 @@ const EditingFocus = {
     }, JOIN_PULSE_MS);
   },
 
-  onRemoteCursor({ client_id, name, kind, position, color }) {
-    if (!client_id || (kind !== "pointer" && kind !== "caret")) return;
-    if (position) this.markActive(client_id);
-    let client = this.remote.get(client_id);
-    if (!client) {
-      client = { name, color, pointer: null, caret: null, pointerAt: 0, pointerEl: null, caretEl: null };
-      this.remote.set(client_id, client);
+  onRemoteCursor({ participant_id, name, kind, position, color }) {
+    if (!participant_id || (kind !== "pointer" && kind !== "caret")) return;
+    if (position) this.markActive(participant_id);
+    let participant = this.remote.get(participant_id);
+    if (!participant) {
+      participant = { name, color, pointer: null, caret: null, pointerAt: 0, pointerEl: null, caretEl: null };
+      this.remote.set(participant_id, participant);
     }
-    client.name = name;
-    client.color = color;
-    client[kind] = position || null;
-    if (kind === "pointer") client.pointerAt = Date.now();
+    participant.name = name;
+    participant.color = color;
+    participant[kind] = position || null;
+    if (kind === "pointer") participant.pointerAt = Date.now();
     this.scheduleLayout();
   },
 
-  dropClient(id) {
-    const client = this.remote.get(id);
-    if (!client) return;
-    if (client.pointerEl) client.pointerEl.remove();
-    if (client.caretEl) client.caretEl.remove();
+  dropParticipant(id) {
+    const participant = this.remote.get(id);
+    if (!participant) return;
+    if (participant.pointerEl) participant.pointerEl.remove();
+    if (participant.caretEl) participant.caretEl.remove();
     this.remote.delete(id);
   },
 
@@ -802,27 +802,27 @@ const EditingFocus = {
     const box = overlay.getBoundingClientRect();
     const lua = new Map();
 
-    for (const [id, client] of this.remote) {
-      this.placePointer(overlay, box, id, client);
-      this.placeCaret(overlay, box, id, client, lua);
+    for (const [id, participant] of this.remote) {
+      this.placePointer(overlay, box, id, participant);
+      this.placeCaret(overlay, box, id, participant, lua);
     }
 
     this.sendLuaCarets(lua);
   },
 
-  ensure(overlay, client, id, kind) {
+  ensure(overlay, participant, id, kind) {
     const key = kind === "pointer" ? "pointerEl" : "caretEl";
-    let el = client[key];
-    if (el && (el.dataset.name !== client.name || el.dataset.color !== client.color)) {
+    let el = participant[key];
+    if (el && (el.dataset.name !== participant.name || el.dataset.color !== participant.color)) {
       el.remove();
       el = null;
     }
     if (!el || !el.isConnected) {
-      el = (kind === "pointer" ? makePointer : makeCaret)(safeId(id), client.name, client.color);
-      el.dataset.name = client.name;
-      el.dataset.color = client.color;
+      el = (kind === "pointer" ? makePointer : makeCaret)(safeId(id), participant.name, participant.color);
+      el.dataset.name = participant.name;
+      el.dataset.color = participant.color;
       overlay.appendChild(el);
-      client[key] = el;
+      participant[key] = el;
       if (kind === "pointer") {
         // The arrow takes the label's background colour (a class).
         const label = el.querySelector("span");
@@ -836,40 +836,40 @@ const EditingFocus = {
     if (el) el.style.display = "none";
   },
 
-  placePointer(overlay, box, id, client) {
-    const position = client.pointer;
-    if (!position) return this.hide(client.pointerEl);
+  placePointer(overlay, box, id, participant) {
+    const position = participant.pointer;
+    if (!position) return this.hide(participant.pointerEl);
     const el = findTarget(this.el, position);
-    if (!visible(el)) return this.hide(client.pointerEl);
+    if (!visible(el)) return this.hide(participant.pointerEl);
 
     const rect = el.getBoundingClientRect();
     const x = rect.left + position.rx * rect.width - box.left;
     const y = rect.top + position.ry * rect.height - box.top;
-    const pointer = this.ensure(overlay, client, id, "pointer");
+    const pointer = this.ensure(overlay, participant, id, "pointer");
     pointer.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     pointer.style.display = "block";
   },
 
-  placeCaret(overlay, box, id, client, lua) {
-    const position = client.caret;
-    if (!position) return this.hide(client.caretEl);
+  placeCaret(overlay, box, id, participant, lua) {
+    const position = participant.caret;
+    if (!position) return this.hide(participant.caretEl);
     const fieldEl = findTarget(this.el, position);
     const control = fieldEl && textControls(fieldEl)[position.input || 0];
-    if (!control) return this.hide(client.caretEl);
+    if (!control) return this.hide(participant.caretEl);
 
     // The Lua editor draws its own (its textarea is hidden while it runs).
     if (luaTextarea(control) && control.hidden) {
       if (!lua.has(control)) lua.set(control, []);
-      lua.get(control).push({ client_id: id, name: client.name, color: client.color, offset: position.offset });
-      return this.hide(client.caretEl);
+      lua.get(control).push({ participant_id: id, name: participant.name, color: participant.color, offset: position.offset });
+      return this.hide(participant.caretEl);
     }
 
-    if (!visible(control)) return this.hide(client.caretEl);
+    if (!visible(control)) return this.hide(participant.caretEl);
     const at = caretInControl(control, position.offset);
-    if (!at) return this.hide(client.caretEl);
+    if (!at) return this.hide(participant.caretEl);
 
     const rect = control.getBoundingClientRect();
-    const caret = this.ensure(overlay, client, id, "caret");
+    const caret = this.ensure(overlay, participant, id, "caret");
     const x = rect.left + at.left - box.left - 1;
     const y = rect.top + at.top - box.top;
     caret.style.height = `${Math.round(at.height)}px`;

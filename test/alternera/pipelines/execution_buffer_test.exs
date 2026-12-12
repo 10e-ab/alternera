@@ -142,7 +142,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
   end
 
   # ExchangeBuffer's path: built in its chunk task, queued from its flusher.
-  test "records built already are queued in the caller", ctx do
+  test "records built already are queued in the client", ctx do
     exchange_id = insert_exchange!(ctx.tenant.id)
 
     records =
@@ -243,7 +243,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
 
   # The row carries its steps' own time, every phase's and the pipelines a
   # step called, and the exchange's outcome the writer puts on it
-  # (`PipelineHook.put_exchange_outcome/2`), its caller and usage plan
+  # (`PipelineHook.put_exchange_outcome/2`), its client and usage plan
   # included; a terminated exchange has no response time worth charting.
   test "a record carries its steps' time and the exchange's outcome", ctx do
     alias Alternera.Proxy.Interceptors.PipelineHook
@@ -266,17 +266,17 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
       |> PipelineHook.put_exchange_outcome(%{
         response_time_us: 4_200,
         status_code: 503,
-        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
-        caller_name: "Partner A",
+        client_ref: "client:0192f3a0-0000-7000-8000-000000000001",
+        client_name: "Partner A",
         usage_plan_id: @plan_id
       })
 
     assert record.step_time_us == 425
     assert empty.step_time_us == nil
-    assert %{response_time_us: 4_200, status_code: 503, caller_name: "Partner A"} = record
+    assert %{response_time_us: 4_200, status_code: 503, client_name: "Partner A"} = record
 
-    # An anonymous exchange's rows carry no caller.
-    assert %{caller_key: nil, caller_name: nil, usage_plan_id: nil} =
+    # An anonymous exchange's rows carry no client.
+    assert %{client_ref: nil, client_name: nil, usage_plan_id: nil} =
              PipelineHook.exchange_outcome(%{status_code: 200})
 
     assert %{response_time_us: nil, status_code: 200} =
@@ -293,11 +293,12 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
              from(r in "pipeline_executions",
                where: r.exchange_id == type(^exchange_id, :binary_id),
                select:
-                 {r.step_time_us, r.response_time_us, r.status_code, r.caller_key, r.caller_name,
+                 {r.step_time_us, r.response_time_us, r.status_code, r.client_ref, r.client_name,
                   type(r.usage_plan_id, Ecto.UUID)}
              )
            ) ==
-             {425, 4_200, 503, "user:0192f3a0-0000-7000-8000-000000000001", "Partner A", @plan_id}
+             {425, 4_200, 503, "client:0192f3a0-0000-7000-8000-000000000001", "Partner A",
+              @plan_id}
   end
 
   # A Configuration step's redaction lists reach the execution records
@@ -328,7 +329,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
     assert [%{vars: %{"x-api-key" => "k1"}}] = plain.summary.steps
   end
 
-  # The records are built in a task of their own (the caller may be a
+  # The records are built in a task of their own (the client may be a
   # connection process), which queues them on the buffer before it exits.
   # A task that finished before the monitor was set reads as `:noproc`
   # (CI, 2026-10-15); what it queued is asserted after.

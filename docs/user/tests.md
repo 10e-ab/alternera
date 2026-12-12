@@ -302,7 +302,7 @@ create tests", or "Your permissions could not be checked. Please try
 again." when the role could not be read. The JSON:API answers 403.
 [Tests a client creates with headers](#creating-tests-with-headers) are
 made by the proxy, not by an account, and need no role: they need a
-proxy user that has **Test-control headers** switched on.
+client that has **Test-control headers** switched on.
 
 ## Creating a test from an exchange
 
@@ -401,11 +401,11 @@ touched.
 Every control header needs `ALTERNERA-TEST-ID` alongside it — that
 id names the test being written, becomes a header condition on it, and
 later selects it. Without the id the control headers are ignored. They
-act only for a [proxy user](members-and-proxy-users.md#creating-a-proxy-user)
+act only for a [client](members-and-clients.md#creating-a-client)
 that has **Test-control headers** switched on (off by default; set where
-the proxy user is created or edited). From any other proxy user, and on a
+the client is created or edited). From any other client, and on a
 [reverse proxy](reverse-proxy.md) site, whose clients are not the
-tenant's proxy users, a request carrying them is forwarded and recorded
+tenant's clients, a request carrying them is forwarded and recorded
 like any other, a mock that matches it answers it, and no test is
 created, updated or deleted. `ALTERNERA-TEST-ID` on its own selects
 a test for every client. The three actions are also switched per tenant
@@ -533,7 +533,7 @@ response without the header is left alone.
 
 ### Walkthrough: record a suite into mocks
 
-1. Switch **Test-control headers** on for the proxy user the suite
+1. Switch **Test-control headers** on for the client the suite
    authenticates as, and check that the **Auto-mock headers** switches
    are on on the tenant's
    [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
@@ -622,7 +622,7 @@ The left column of **Parallel** holds the identity and matching fields:
 
 **Match Conditions** are added from the **Add condition...** picker:
 **URL Pattern**, **Path Pattern**, **Method**, **Protocol**, **Header**,
-**Query Parameters**, **Port**, **Client IP**, **Proxy User**,
+**Query Parameters**, **Port**, **Client IP**, **Client**,
 **Request Body**, **Request Body JSON** and **Request Body XML**. Every
 enabled condition must hold. Values may contain `{{VARIABLE}}`
 placeholders; field names, JSON paths and XPaths may not.
@@ -646,7 +646,7 @@ accepts.
 | **Protocol** | **HTTP** or **HTTPS** |
 | **Port** | Exact |
 | **Client IP** | **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard (use \*)** or **In List** (comma-separated) |
-| **Proxy User** | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list and prefilled from the linked exchange. A request that authenticated as none (reverse proxy traffic, a replay) never matches |
+| **Client** | The [client](members-and-clients.md#clients) the request authenticated as, picked from a list and prefilled from the linked exchange. A request that authenticated as none (reverse proxy traffic, a replay) never matches |
 | **Request Body** | **Contains**, **Equals (exact match)** or **Regex** |
 | **Request Body JSON** | A JSONPath and an expected value; an empty value checks that the path exists, a list result passes when any element matches, strings compare case-insensitively. A new condition is prefilled with `$` and the whole recorded body |
 | **Request Body XML** | An XPath and an expected value, on the same terms; prefilled with `/*` |

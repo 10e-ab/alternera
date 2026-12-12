@@ -241,7 +241,7 @@ defmodule AlterneraWeb.LiveUserAuth do
 
   # `memberships` is an already-read enabled-membership list, or nil for
   # "read it if you need it". Only the mount has one to offer; every other
-  # caller goes through the public arity above and pays for its own read,
+  # client goes through the public arity above and pays for its own read,
   # which is what keeps a mid-session revocation visible to them.
   defp resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user, memberships)
        when is_binary(tenant_id) and tenant_id != "" do

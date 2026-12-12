@@ -14,7 +14,7 @@ Rename `integration_tests/` to `system_test/` and expand test coverage to compre
 ### 1. NEVER Create Random Tenants
 **System tests must NEVER create random tenants!** All tenants must be pre-configured in the database. Use only:
 - `IntegrationTestHelper.get_system_test_tenant()` - returns the pre-configured system test tenant
-- `IntegrationTestHelper.get_system_test_proxy_user()` - returns the pre-configured proxy user
+- `IntegrationTestHelper.get_system_test_client()` - returns the pre-configured client
 
 **Why?** Creating random tenants pollutes the database, makes cleanup difficult, and doesn't simulate real-world usage.
 
@@ -35,7 +35,7 @@ mix run system_test/setup_tenants.exs
 
 **System Test Tenants:**
 
-| Tenant | ID | IP | Proxy User | Purpose |
+| Tenant | ID | IP | Client | Purpose |
 |--------|----|----|------------|---------|
 | System Test | `b2512db0-3bef-42ec-a13f-02925c297063` | 127.0.0.3 | System Test User | Primary tests |
 | System Test 2 | `c3623ec1-4cf0-53fd-b24a-13a36d3a8174` | 127.0.0.5 | System Test 2 User | Multitenancy tests |
@@ -43,8 +43,8 @@ mix run system_test/setup_tenants.exs
 **Helper Functions:**
 - `IntegrationTestHelper.get_system_test_tenant()` - Primary tenant (127.0.0.3)
 - `IntegrationTestHelper.get_system_test_tenant_2()` - Secondary tenant (127.0.0.5)
-- `IntegrationTestHelper.get_system_test_proxy_user()` - Primary proxy user
-- `IntegrationTestHelper.get_system_test_proxy_user_2()` - Secondary proxy user
+- `IntegrationTestHelper.get_system_test_client()` - Primary client
+- `IntegrationTestHelper.get_system_test_client_2()` - Secondary client
 
 ### 4. 127.0.0.1 is OFF LIMITS
 **NEVER use 127.0.0.1 for test client IPs!** This IP is used by production/development tenants.
@@ -236,14 +236,14 @@ Implemented tests for:
 - ✅ Malformed auth header handling
 - ✅ Concurrent authentication from multiple IPs
 - ✅ Authentication caching
-- ✅ Proxy user association with exchanges
+- ✅ Client association with exchanges
 
 ### Step 8: Multitenancy Tests ✅
 **File: `system_test/multitenancy_test.exs`**
 
 Implemented tests for:
 - ✅ HTTP exchange isolation between tenants
-- ✅ Proxy user association with correct tenant
+- ✅ Client association with correct tenant
 - ✅ Pipeline isolation (tenant 1 pipelines don't apply to tenant 2)
 - ✅ Mock/test isolation (tenant 1 mocks don't apply to tenant 2)
 - ✅ Concurrent multi-tenant operations
@@ -1150,10 +1150,10 @@ Some gaps require new test infrastructure:
     - Malformed/empty auth header handling
     - Concurrent authentication from multiple IPs
     - Authentication caching
-    - Proxy user association with exchanges
+    - Client association with exchanges
   - `multitenancy_test.exs` - 8 tests for tenant isolation
     - HTTP exchange isolation between tenants
-    - Proxy user association with correct tenant
+    - Client association with correct tenant
     - Routing rules isolation
     - Mock/test isolation
     - Concurrent multi-tenant operations

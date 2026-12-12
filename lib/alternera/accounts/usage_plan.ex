@@ -1,23 +1,23 @@
 defmodule Alternera.Accounts.UsagePlan do
   @moduledoc """
-  How much one caller may send: a rate (`rate_requests` per
+  How much one client may send: a rate (`rate_requests` per
   `rate_per_seconds`, with a `rate_burst` that may pass at once) and a quota
   (`quota_requests` per calendar `quota_period`, a day or a month in UTC),
   either or both.
 
-  A plan is assigned to a proxy user (`ProxyUser.usage_plan_id`), to a
-  trusted issuer for the callers it signs in with no proxy user
+  A plan is assigned to a client (`Client.usage_plan_id`), to a
+  trusted issuer for the clients it signs in with no client
   (`TrustedIssuer.unmapped_usage_plan_id`), and to a reverse site as the
-  plan of a signed-in caller with none of its own and of an anonymous one
+  plan of a signed-in client with none of its own and of an anonymous one
   (`ReverseSite.default_usage_plan_id`, `anonymous_usage_plan_id`).
-  `Proxy.CallerLimits` counts each caller against the plan that applies, per
+  `Proxy.ClientLimits` counts each client against the plan that applies, per
   site or at the forward door.
 
   A plan that is assigned anywhere cannot be deleted; the error says how
   many name it.
 
   Every write tells each node's plan cache to drop the tenant
-  (`Changes.BroadcastCallerLimitsChanged`).
+  (`Changes.BroadcastClientLimitsChanged`).
   """
 
   use Ash.Resource,
@@ -26,7 +26,7 @@ defmodule Alternera.Accounts.UsagePlan do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  alias Alternera.Accounts.Changes.BroadcastCallerLimitsChanged
+  alias Alternera.Accounts.Changes.BroadcastClientLimitsChanged
   alias Alternera.Accounts.UsagePlan.Changes.{DefaultBurst, RefuseWhileAssigned}
   alias Alternera.Accounts.UsagePlan.Validations.Limits
 
@@ -118,7 +118,7 @@ defmodule Alternera.Accounts.UsagePlan do
   end
 
   changes do
-    change BroadcastCallerLimitsChanged, on: [:create, :update, :destroy]
+    change BroadcastClientLimitsChanged, on: [:create, :update, :destroy]
   end
 
   multitenancy do
@@ -134,7 +134,7 @@ defmodule Alternera.Accounts.UsagePlan do
       allow_nil? false
       public? true
       constraints min_length: 1, max_length: 100
-      description "What the plan is called, shown where it is assigned. Never sent to a caller."
+      description "What the plan is called, shown where it is assigned. Never sent to a client."
     end
 
     attribute :description, :string do
@@ -149,7 +149,7 @@ defmodule Alternera.Accounts.UsagePlan do
       public? true
       constraints min: 1, max: 1_000_000
 
-      description "How many requests a caller may send per rate_per_seconds, on average. Empty: the plan has no rate."
+      description "How many requests a client may send per rate_per_seconds, on average. Empty: the plan has no rate."
     end
 
     attribute :rate_per_seconds, :integer do
@@ -172,7 +172,7 @@ defmodule Alternera.Accounts.UsagePlan do
       public? true
       constraints min: 1, max: 10_000_000_000
 
-      description "How many requests a caller may send per quota_period. Empty: the plan has no quota."
+      description "How many requests a client may send per quota_period. Empty: the plan has no quota."
     end
 
     attribute :quota_period, :atom do

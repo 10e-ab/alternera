@@ -452,7 +452,7 @@ defmodule Alternera.Search.QueryBuilder do
 
   @doc """
   Deliberately search the stored values, masked or not — the explicit
-  opposite of `gate_masked_search/2`, for callers that are not answering a
+  opposite of `gate_masked_search/2`, for clients that are not answering a
   viewer (tests of the filters themselves, internal lookups).
   """
   @spec search_stored_values(Ash.Query.t() | module()) :: Ash.Query.t()
@@ -466,7 +466,7 @@ defmodule Alternera.Search.QueryBuilder do
   The masking configuration stored on the query by `gate_masked_search/2`
   (nil when the tenant's searches match stored values) or by
   `search_stored_values/1` (nil). A query that went through neither is a
-  caller bug that would silently search raw values, so it raises.
+  client bug that would silently search raw values, so it raises.
 
   Public for the field catalogues (`Alternera.Search.Fields.*`), whose
   sensitive conditions read it the way this module's simple filters do.
@@ -1083,31 +1083,31 @@ defmodule Alternera.Search.QueryBuilder do
   defdelegate apply_uuid_filter(query, field, value), to: QueryFilters
 
   @doc """
-  Filter by caller (`Proxy.RecordedCaller`): each `|`-separated term
-  matches the caller's recorded name or its key (`user:<id>`,
+  Filter by client (`Proxy.RecordedClient`): each `|`-separated term
+  matches the client's recorded name or its key (`client:<id>`,
   `subject:<issuer>:<subject>`), case-insensitively, anywhere in it.
   """
-  def apply_caller_filter(query, nil), do: query
-  def apply_caller_filter(query, ""), do: query
+  def apply_client_filter(query, nil), do: query
+  def apply_client_filter(query, ""), do: query
 
-  def apply_caller_filter(query, value) do
+  def apply_client_filter(query, value) do
     case parse_or_terms(value) do
       [] ->
         query
 
       [first | rest] ->
         combined =
-          Enum.reduce(rest, caller_term(first), fn term, acc ->
-            expr(^acc or ^caller_term(term))
+          Enum.reduce(rest, client_term(first), fn term, acc ->
+            expr(^acc or ^client_term(term))
           end)
 
         filter(query, ^combined)
     end
   end
 
-  defp caller_term(term) do
+  defp client_term(term) do
     pattern = "%#{escape_like_pattern(term)}%"
-    expr(ilike(caller_name, ^pattern) or ilike(caller_key, ^pattern))
+    expr(ilike(client_name, ^pattern) or ilike(client_ref, ^pattern))
   end
 
   @doc """
@@ -1265,7 +1265,7 @@ defmodule Alternera.Search.QueryBuilder do
   is refused. `apply_uuid_filter/3` and `apply_connection_id_filter/2`
   apply the same rule, so a refused value matches no rows. The monitor
   tabs' own filters cast the raw value too, so this must not trim unless
-  every caller's filter does.
+  every client's filter does.
 
   ## Examples
 

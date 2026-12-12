@@ -79,7 +79,7 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
     end
   end
 
-  # The session's lease clients: an agent's joins, never a person's editor.
+  # The session's lease participants: an agent's joins, never a person's editor.
   defp agent_clients(key) do
     case Sessions.lookup(key) do
       nil ->
@@ -88,7 +88,7 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
       pid ->
         pid
         |> Session.snapshot()
-        |> Map.fetch!(:clients)
+        |> Map.fetch!(:participants)
         |> Enum.filter(&String.starts_with?(&1.id, "mcp:"))
     end
   end

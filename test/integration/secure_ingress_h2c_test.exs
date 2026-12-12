@@ -63,10 +63,10 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
     # test-fixture failure dressed up as an ingress one.
     tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
 
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
-    register_cert!(tenant, proxy_user)
+    register_cert!(tenant, client)
     :ok = ProxyClientCertStore.refresh()
 
     %{port: port} = start_forward_proxy!()
@@ -74,9 +74,9 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
     %{
       port: port,
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       # Minted at create (`:password` is among the methods) and surfaced ONCE.
-      password: proxy_user.__metadata__[:plaintext_password]
+      password: client.__metadata__[:plaintext_password]
     }
   end
 
@@ -137,7 +137,7 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
       path = "/h2c-tls-password-#{System.unique_integer([:positive])}"
 
       send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
-        proxy_auth: basic(ctx.proxy_user.username, ctx.password)
+        proxy_auth: basic(ctx.client.username, ctx.password)
       )
 
       assert {:ok, "200"} = recv_h2_status(sock)
@@ -173,7 +173,7 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
       path = "/h2c-tls-wrong-#{System.unique_integer([:positive])}"
 
       send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
-        proxy_auth: basic(ctx.proxy_user.username, "not-the-password")
+        proxy_auth: basic(ctx.client.username, "not-the-password")
       )
 
       assert {:ok, @h2_http1_1_required} = recv_h2_goaway(sock)
@@ -189,12 +189,12 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
       # password is still owed on the request. This is what the load-test relay
       # target ("Tunnel mTLS+Password") uses.
       updated =
-        ctx.proxy_user
+        ctx.client
         |> Ash.Changeset.for_update(:update, %{auth_match: :all})
         |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
 
       :ok = ProxyClientCertStore.refresh()
-      %{proxy_user: updated}
+      %{client: updated}
     end
 
     test "credentials in the first HEADERS satisfy the owed password", ctx do
@@ -206,7 +206,7 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
       path = "/h2c-strict-ok-#{System.unique_integer([:positive])}"
 
       send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
-        proxy_auth: basic(ctx.proxy_user.username, ctx.password)
+        proxy_auth: basic(ctx.client.username, ctx.password)
       )
 
       assert {:ok, "200"} = recv_h2_status(sock),
@@ -249,7 +249,7 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password}
+          auth: {ctx.client.username, ctx.password}
         )
 
       send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}")
@@ -271,11 +271,11 @@ defmodule Alternera.Integration.SecureIngressH2cTest do
 
       path = "/h2c-strict-wrong-#{System.unique_integer([:positive])}"
 
-      # `auth_match: :all` requires the password to resolve to the SAME proxy
-      # user the certificate identified — credentials that resolve to nobody
+      # `auth_match: :all` requires the password to resolve to the SAME
+      # client the certificate identified — credentials that resolve to nobody
       # (or to somebody else) are not a partial pass.
       send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
-        proxy_auth: basic(ctx.proxy_user.username, "definitely-not-the-password")
+        proxy_auth: basic(ctx.client.username, "definitely-not-the-password")
       )
 
       assert {:ok, @h2_http1_1_required} = recv_h2_goaway(sock)

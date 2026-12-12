@@ -40,7 +40,7 @@ defmodule Alternera.PluginContractTest do
       }
     ],
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
-    "assert_caller" => [%{"audience" => "orders-service"}],
+    "pass_client_identity" => [%{"audience" => "orders-service"}],
     "for_each" => [
       %{
         "pipeline_id" => "00000000-0000-0000-0000-000000000002",
@@ -108,13 +108,13 @@ defmodule Alternera.PluginContractTest do
         "direction" => "request",
         "operation" => "publish",
         "destination" => "orders",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+        "as_client_id" => "00000000-0000-0000-0000-000000000003"
       },
       %{
         "direction" => "request",
         "operation" => "consume",
         "destination" => "orders",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "as_client_id" => "00000000-0000-0000-0000-000000000003",
         "batch_size" => 5
       }
     ],
@@ -125,13 +125,13 @@ defmodule Alternera.PluginContractTest do
         "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
         "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
         "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+        "as_client_id" => "00000000-0000-0000-0000-000000000003"
       },
       %{
         "direction" => "request",
         "operation" => "receive",
         "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "as_client_id" => "00000000-0000-0000-0000-000000000003",
         "max_messages" => 5
       }
     ],
@@ -139,7 +139,7 @@ defmodule Alternera.PluginContractTest do
       %{
         "url" => "https://service.example/x",
         "target" => %{"in" => "vars", "name" => "x"},
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+        "as_client_id" => "00000000-0000-0000-0000-000000000003"
       }
     ]
   }
@@ -166,7 +166,7 @@ defmodule Alternera.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration, Authorize, Assert caller, Rate limit, Serve API definition and Serve API docs stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
+  test "Configuration, Authorize, Pass client identity, Rate limit, Serve API definition and Serve API docs stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
     for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
@@ -174,7 +174,7 @@ defmodule Alternera.PluginContractTest do
           when id in [
                  "configuration",
                  "authorize",
-                 "assert_caller",
+                 "pass_client_identity",
                  "rate_limit",
                  "serve_api",
                  "api_docs"

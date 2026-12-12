@@ -2,7 +2,7 @@
 #
 #     mix run priv/repo/seeds.exs
 #
-# This will create an initial admin user and proxy user for new installations.
+# This will create an initial admin user and client for new installations.
 
 # Get or create the default tenant first
 # Creation lives in Alternera.Seeds so it can be tested. It goes through
@@ -63,23 +63,23 @@ else
   IO.puts("Users already exist (#{length(existing_users)} found). Skipping admin user creation.")
 end
 
-# Check if any proxy users exist
-existing_proxy_users =
-  Alternera.Accounts.ProxyUser
+# Check if any clients exist
+existing_clients =
+  Alternera.Accounts.Client
   |> Ash.read!(authorize?: false)
 
-if Enum.empty?(existing_proxy_users) do
-  IO.puts("No proxy users found. Creating initial proxy user with IP authentication...")
+if Enum.empty?(existing_clients) do
+  IO.puts("No clients found. Creating initial client with IP authentication...")
 
-  # Create a proxy user with IP-only authentication for localhost
-  # Generate a valid username matching the pattern proxy_user_[a-f0-9]{16}
+  # Create a client with IP-only authentication for localhost
+  # Generate a valid username matching the pattern client_[a-f0-9]{16}
   random_hex = :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
-  username = "proxy_user_#{random_hex}"
+  username = "client_#{random_hex}"
 
-  proxy_user =
-    Ash.Seed.seed!(Alternera.Accounts.ProxyUser, %{
+  client =
+    Ash.Seed.seed!(Alternera.Accounts.Client, %{
       username: username,
-      display_name: "Localhost Proxy User",
+      display_name: "Localhost Client",
       auth_methods: [:ip],
       auth_match: :any,
       password_hash: "not_used",
@@ -91,7 +91,7 @@ if Enum.empty?(existing_proxy_users) do
   _ip_address =
     Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
       ip_address: "127.0.0.1",
-      proxy_user_id: proxy_user.id,
+      client_id: client.id,
       tenant_id: default_tenant.id,
       active: true,
       description: "Localhost IP for development"
@@ -101,7 +101,7 @@ if Enum.empty?(existing_proxy_users) do
   _docker_ip =
     Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
       ip_address: "172.18.0.1",
-      proxy_user_id: proxy_user.id,
+      client_id: client.id,
       tenant_id: default_tenant.id,
       active: true,
       description: "Docker host bridge IP"
@@ -110,10 +110,10 @@ if Enum.empty?(existing_proxy_users) do
   IO.puts("""
 
   =====================================
-  ✓ Proxy user created!
+  ✓ Client created!
 
   Username: #{username}
-  Display Name: Localhost Proxy User
+  Display Name: Localhost Client
   Auth Mode: IP Only
   Authorized IPs:
     - 127.0.0.1 (localhost)
@@ -123,7 +123,5 @@ if Enum.empty?(existing_proxy_users) do
   =====================================
   """)
 else
-  IO.puts(
-    "Proxy users already exist (#{length(existing_proxy_users)} found). Skipping proxy user creation."
-  )
+  IO.puts("Clients already exist (#{length(existing_clients)} found). Skipping client creation.")
 end

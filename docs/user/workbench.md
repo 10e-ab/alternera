@@ -44,8 +44,8 @@ one you are on to bring its tabs back on screen.
 - [Replay](replay.md).
 - The editors a tenant's other pages open: a schema
   ([pipeline schemas](pipeline-schemas.md)), a reverse site
-  ([reverse proxy](reverse-proxy.md)), a proxy user
-  ([members and proxy users](members-and-proxy-users.md)), and an API
+  ([reverse proxy](reverse-proxy.md)), a client
+  ([members and clients](members-and-clients.md)), and an API
   definition, a trigger or a release comparison where the installation
   has them.
 

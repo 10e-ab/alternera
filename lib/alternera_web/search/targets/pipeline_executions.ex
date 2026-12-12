@@ -11,8 +11,8 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   the response time of the exchanges they ran on (`response_time_us`, copied
   from the exchange when the row is written). The tree groups by pipeline,
   revision, outcome and the exchange's host, method and status, and by the
-  exchange's caller and usage plan (copied onto the row like its outcome,
-  `Proxy.RecordedCaller`), labelled as the HTTP type labels them.
+  exchange's client and usage plan (copied onto the row like its outcome,
+  `Proxy.RecordedClient`), labelled as the HTTP type labels them.
 
   A row carries everything but the `summary` (every step's outcome, which can
   be large); expanding it reads the full record and renders it through the
@@ -23,9 +23,9 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   The simple form's Pipeline box matches pipeline names (an `exists` on the
   relationship), Pipeline ID the id, which the Executions tab's Open in
   Search link fills in. URL reads the path alone, as the HTTP type's does, so
-  a masked query-param value is never matched. Caller matches the caller's
+  a masked query-param value is never matched. Client matches the client's
   recorded name or key, as the HTTP type's does
-  (`QueryBuilder.apply_caller_filter/2`); the timeline reads the same Ash
+  (`QueryBuilder.apply_client_filter/2`); the timeline reads the same Ash
   query, so it needs no copy of its own.
   """
   use AlterneraWeb, :html
@@ -44,7 +44,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   alias Alternera.Pipelines.DeletedNames
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Proxy.QueryFilters
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Search.Fields
   alias Alternera.Search.QueryBuilder
   alias Alternera.Search.TimelinePipelineExecutions
@@ -71,7 +71,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     "status" => "",
     "min_time" => "",
     "error" => "",
-    "caller" => "",
+    "client" => "",
     "exchange" => "",
     "row_limit" => "100",
     "time_range" => "60",
@@ -80,7 +80,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   }
 
   @filter_keys ~w[id pipeline pipeline_id revision outcome method host url status min_time error
-                  caller exchange]
+                  client exchange]
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
@@ -104,8 +104,8 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     :reductions,
     :outside_us,
     :outside_kinds,
-    :caller_key,
-    :caller_name,
+    :client_ref,
+    :client_name,
     :usage_plan_id,
     :inserted_at
   ]
@@ -208,7 +208,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     |> QueryBuilder.apply_status_filter(filters["status"])
     |> apply_min_time_filter(filters["min_time"])
     |> apply_error_filter(filters["error"])
-    |> QueryBuilder.apply_caller_filter(filters["caller"])
+    |> QueryBuilder.apply_client_filter(filters["client"])
   end
 
   # A name, or `|` alternatives, matched against the pipeline's current
@@ -308,7 +308,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   def prepare_rows(rows, tenant_id) do
     rows
     |> DeletedNames.put_on_executions(tenant_id)
-    |> RecordedCaller.put_plan_names(tenant_id)
+    |> RecordedClient.put_plan_names(tenant_id)
     |> Enum.map(&Map.put(&1, :expanded, false))
   end
 
@@ -343,7 +343,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
           [execution] =
             [execution]
             |> DeletedNames.put_on_executions(tenant_id)
-            |> RecordedCaller.put_plan_names(tenant_id)
+            |> RecordedClient.put_plan_names(tenant_id)
 
           {:ok, execution}
 
@@ -389,7 +389,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   # -- tree --
 
   @impl true
-  def tree_dimensions, do: ~w(pipeline revision outcome host method status caller plan)
+  def tree_dimensions, do: ~w(pipeline revision outcome host method status client plan)
   @impl true
   def default_tree_group_keys, do: ~w(pipeline outcome)
 
@@ -421,9 +421,9 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   def tree_group_value("status", %{status_code: code}) when is_integer(code), do: to_string(code)
   def tree_group_value("status", _row), do: "(no status)"
 
-  # The exchange's caller and plan, under the HTTP type's labels, so a
-  # caller's group reads the same on both.
-  def tree_group_value(key, row) when key in ["caller", "plan"],
+  # The exchange's client and plan, under the HTTP type's labels, so a
+  # client's group reads the same on both.
+  def tree_group_value(key, row) when key in ["client", "plan"],
     do: HttpExchanges.tree_group_value(key, row)
 
   @impl true
@@ -553,9 +553,9 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
       placeholder="timeout|refused"
     />
     <.alternera_filter_text_input
-      label="Caller"
-      name="filters[caller]"
-      value={@filters["caller"] || ""}
+      label="Client"
+      name="filters[client]"
+      value={@filters["client"] || ""}
       placeholder="name|key"
     />
     <.alternera_filter_text_input
@@ -734,7 +734,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
       ExtraColumns.column("Engine Time", :execution_time_us, :duration_us, "w-28"),
       ExtraColumns.column("Reductions", :reductions, :integer, "w-28", outside: &outside_title/1),
       ExtraColumns.column("Error Message", :error_message, :text, "w-80"),
-      ExtraColumns.column("Caller", &caller_column/1, :text, "w-40"),
+      ExtraColumns.column("Client", &client_column/1, :text, "w-40"),
       ExtraColumns.column("Usage Plan", &usage_plan_column/1, :text, "w-40"),
       ExtraColumns.column("Execution ID", :id, :mono, "w-80"),
       ExtraColumns.column("Pipeline ID", :pipeline_id, :mono, "w-80"),
@@ -777,10 +777,10 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
 
   # -- helpers --
 
-  # The Caller and Usage Plan columns read as the tree's levels do; an empty
+  # The Client and Usage Plan columns read as the tree's levels do; an empty
   # cell for an exchange that did not sign in or was counted against no plan.
-  defp caller_column(row) do
-    if Map.get(row, :caller_key), do: tree_group_value("caller", row)
+  defp client_column(row) do
+    if Map.get(row, :client_ref), do: tree_group_value("client", row)
   end
 
   defp usage_plan_column(row) do

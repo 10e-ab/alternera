@@ -15,8 +15,8 @@
     {:alternera_resources_finance, "~> 0.9.1", checkout: "ALTERNERA_FINANCE_PATH"},
     # The queue plugins (github.com/10e-ab/alternera-anypoint-mq,
     # github.com/10e-ab/alternera-sqs).
-    {:alternera_plugin_anypoint_mq, "~> 0.9.1", checkout: "ALTERNERA_ANYPOINT_MQ_PATH"},
-    {:alternera_plugin_sqs, "~> 0.9.2", checkout: "ALTERNERA_SQS_PATH"},
+    {:alternera_plugin_anypoint_mq, "~> 0.9.2", checkout: "ALTERNERA_ANYPOINT_MQ_PATH"},
+    {:alternera_plugin_sqs, "~> 0.9.3", checkout: "ALTERNERA_SQS_PATH"},
     # The plugin hosts' runtime and the Camel and Command steps on it
     # (github.com/10e-ab/alternera-camel). In a checkout the Camel package's
     # host is built there (`alternera_plugin_camel/build_hosts.sh`), and the

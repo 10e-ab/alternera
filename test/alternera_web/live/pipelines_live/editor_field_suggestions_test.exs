@@ -2,7 +2,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
   @moduledoc """
   What the step editors' fields suggest in the pipeline editor: the `${…}`
   references of a template field (`TemplateSuggestions`, `${error.<field>}`
-  only where an error is handled, `${caller.<field>}` always), a header's
+  only where an error is handled, `${client.<field>}` always), a header's
   names and typical values, the tenant's store names, the names Throttle and
   Circuit breaker gates are shared under across the tenant's pipelines, and
   the Map step's body paths.
@@ -132,7 +132,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
           field <- ["message", "error-target"] do
         values = suggested(view, "#{card}-#{field}")
         assert "method" in values
-        assert "caller.subject" in values
+        assert "client.subject" in values
         assert mode(view, "#{card}-#{field}") == ["template"]
       end
 
@@ -186,7 +186,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
 
       assert "path" in suggested(view, "#{card}-url")
       assert mode(view, "#{card}-url") == ["template"]
-      assert "caller.key" in suggested(view, "#{card}-header-0-value")
+      assert "client.ref" in suggested(view, "#{card}-header-0-value")
     end
 
     test "Set's Value text and If missing", %{conn: conn, pipeline: pipeline} do
@@ -301,12 +301,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
       assert "application/json" in suggested(view, "pipeline-step-before-0-content-type")
     end
 
-    test "Assert caller's header suggests the request headers it may write", %{
+    test "Pass client identity's header suggests the request headers it may write", %{
       conn: conn,
       pipeline: pipeline
     } do
       view = open(conn, pipeline)
-      add_step(view, "assert_caller")
+      add_step(view, "pass_client_identity")
       names = suggested(view, "pipeline-step-before-0-header")
       assert "Accept" in names
       # The step refuses these on save, so they are not offered.
@@ -330,7 +330,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
       assert ~w(method path scheme host port query) -- key == []
       # A cache key refuses these, so they are not offered.
       refute "request_id" in key
-      refute "caller.subject" in key
+      refute "client.subject" in key
 
       assert has_element?(
                view,

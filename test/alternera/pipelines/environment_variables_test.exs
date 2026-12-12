@@ -102,7 +102,7 @@ defmodule Alternera.Pipelines.EnvironmentVariablesTest do
             "method" => "GET",
             "url" => "https://api.example.com/{{VERSION}}/orders",
             "target" => %{"in" => "vars", "name" => "result"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ]
@@ -168,12 +168,12 @@ defmodule Alternera.Pipelines.EnvironmentVariablesTest do
 
   describe "the environment on auth_info" do
     test "a Request step's call keeps the environment of the request that made it", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
 
-      inherited = %{proxy_user_id: user.id, environment_id: nil, inherited_environment: true}
+      inherited = %{client_id: user.id, environment_id: nil, inherited_environment: true}
       assert RequestEnvironment.put(inherited, nil) == inherited
 
-      assert RequestEnvironment.put(%{proxy_user_id: user.id}, nil).environment_id == ctx.qa.id
+      assert RequestEnvironment.put(%{client_id: user.id}, nil).environment_id == ctx.qa.id
     end
 
     test "a token fetch runs in the environment whose token it fetches", ctx do

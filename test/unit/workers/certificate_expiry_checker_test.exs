@@ -10,7 +10,7 @@ defmodule Alternera.Workers.CertificateExpiryCheckerTest do
       (marked recovered and kept as history, not destroyed)
 
   T028 (029) — the same coverage for proxy-ingress client certificate
-  registrations (`proxy_client_cert` type; links to the Proxy Users tab,
+  registrations (`proxy_client_cert` type; links to the Clients tab,
   where the Access Certificates section lives).
 
   Certificates cannot be uploaded already-expired (`certificate_expired`),
@@ -78,16 +78,16 @@ defmodule Alternera.Workers.CertificateExpiryCheckerTest do
   end
 
   # T028 helper — a proxy-ingress registration whose leaf expires
-  # `days_left` days out (public cert only, bound to a proxy user).
+  # `days_left` days out (public cert only, bound to a client).
   defp create_proxy_client_cert!(tenant, days_left, overrides \\ %{}) do
-    proxy_user = TestHelpers.create_proxy_user(tenant)
+    client = TestHelpers.create_client(tenant)
 
     params =
       Map.merge(
         %{
           name: "soon-expiring-access-#{System.unique_integer([:positive])}",
           cert_pem: expiring_in_params(days_left).cert_pem,
-          proxy_user_id: proxy_user.id
+          client_id: client.id
         },
         overrides
       )
@@ -290,7 +290,7 @@ defmodule Alternera.Workers.CertificateExpiryCheckerTest do
       assert notification.message =~ cert.name
       assert notification.metadata["cert_type"] == "proxy_client_cert"
       assert notification.metadata["cert_id"] == cert.id
-      assert notification.link == "/tenants/#{tenant.id}?tenants_tab=proxy"
+      assert notification.link == "/tenants/#{tenant.id}?tenants_tab=clients"
     end
 
     test "inside the 7-day error threshold the severity escalates", %{tenant: tenant} do

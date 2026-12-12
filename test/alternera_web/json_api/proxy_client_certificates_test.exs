@@ -15,7 +15,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       `certificate_expired`, `fingerprint_already_registered` (same-tenant
       re-register), `certificate_not_registrable` (another tenant's —
       uniqueness is global, and the refusal does not say live or deleted),
-      `proxy_user_not_found` (unknown id AND other-tenant proxy user)
+      `client_not_found` (unknown id AND other-tenant client)
     * PATCH update — name/description only; `cert_pem` immutable
     * PATCH :id/activate and :id/deactivate — flip the `active` flag
     * DELETE — removes the certificate
@@ -37,13 +37,13 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
 
   @default_fields ~w(
     name description subject serial_number fingerprint_sha256
-    valid_from valid_until active proxy_user_id inserted_at updated_at
+    valid_from valid_until active client_id inserted_at updated_at
   )
 
   setup %{conn: conn} do
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
-    proxy_user = TestHelpers.create_proxy_user(tenant)
+    client = TestHelpers.create_client(tenant)
 
     # create_user(current_tenant_id:) creates a tenant_admin membership.
     admin = TestHelpers.create_user(%{current_tenant_id: tenant.id})
@@ -58,7 +58,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       |> put_req_header("authorization", "Bearer #{mint_api_key(admin, :tenant_admin)}")
       |> put_req_header("content-type", "application/vnd.api+json")
 
-    {:ok, conn: conn, fx: fx, tenant: tenant, tenant_id: tenant.id, proxy_user_id: proxy_user.id}
+    {:ok, conn: conn, fx: fx, tenant: tenant, tenant_id: tenant.id, client_id: client.id}
   end
 
   # ---------------------------------------------------------------------------
@@ -114,13 +114,13 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
 
   # NOTE: no "tenant_id" in the body — multitenancy fills it (028 gotcha:
   # accepting :tenant_id would make it a required body attribute).
-  defp cert_params(fx, proxy_user_id, attr_overrides) do
+  defp cert_params(fx, client_id, attr_overrides) do
     attributes =
       Map.merge(
         %{
           "name" => "cert-#{System.unique_integer([:positive])}",
           "cert_pem" => fx.client.cert_pem,
-          "proxy_user_id" => proxy_user_id
+          "client_id" => client_id
         },
         attr_overrides
       )
@@ -128,8 +128,8 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
     %{"data" => %{"type" => "proxy_client_certificate", "attributes" => attributes}}
   end
 
-  defp create_cert!(conn, tenant_id, fx, proxy_user_id, overrides \\ %{}) do
-    conn = post(conn, certs_path(tenant_id), cert_params(fx, proxy_user_id, overrides))
+  defp create_cert!(conn, tenant_id, fx, client_id, overrides \\ %{}) do
+    conn = post(conn, certs_path(tenant_id), cert_params(fx, client_id, overrides))
     json_response(conn, 201)
   end
 
@@ -140,8 +140,8 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
            "expected an error with code #{inspect(code)}, got: #{inspect(errors)}"
   end
 
-  defp assert_create_error(conn, tenant_id, fx, proxy_user_id, overrides, code) do
-    conn = post(conn, certs_path(tenant_id), cert_params(fx, proxy_user_id, overrides))
+  defp assert_create_error(conn, tenant_id, fx, client_id, overrides, code) do
+    conn = post(conn, certs_path(tenant_id), cert_params(fx, client_id, overrides))
 
     assert json = json_response(conn, 422)
     assert_error_code(json, code)
@@ -169,9 +169,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      params = cert_params(fx, proxy_user_id, %{"name" => "partner-a"})
+      params = cert_params(fx, client_id, %{"name" => "partner-a"})
 
       # The 028 gotcha, made explicit: the request body carries no tenant_id.
       refute Map.has_key?(params["data"]["attributes"], "tenant_id")
@@ -183,7 +183,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
 
       assert json["data"]["id"]
       assert attrs["name"] == "partner-a"
-      assert attrs["proxy_user_id"] == proxy_user_id
+      assert attrs["client_id"] == client_id
       assert attrs["active"] == true
 
       # Derived metadata — fingerprint is lowercase hex of the leaf.
@@ -204,10 +204,10 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       json =
-        create_cert!(conn, tenant_id, fx, proxy_user_id, %{"description" => "partner A leaf"})
+        create_cert!(conn, tenant_id, fx, client_id, %{"description" => "partner A leaf"})
 
       assert json["data"]["attributes"]["description"] == "partner A leaf"
     end
@@ -219,13 +219,13 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
 
   describe "POST generate" do
     test "generates a certificate server-side and returns the private key exactly once, in meta",
-         %{conn: conn, tenant_id: tenant_id, proxy_user_id: proxy_user_id} do
+         %{conn: conn, tenant_id: tenant_id, client_id: client_id} do
       params = %{
         "data" => %{
           "type" => "proxy_client_certificate",
           "attributes" => %{
             "name" => "generated-laptop",
-            "proxy_user_id" => proxy_user_id,
+            "client_id" => client_id,
             "validity_days" => 30
           }
         }
@@ -238,7 +238,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
 
       assert json["data"]["id"]
       assert attrs["name"] == "generated-laptop"
-      assert attrs["proxy_user_id"] == proxy_user_id
+      assert attrs["client_id"] == client_id
       assert attrs["active"] == true
       assert is_binary(attrs["fingerprint_sha256"]) and attrs["fingerprint_sha256"] != ""
       assert is_binary(attrs["subject"]) and attrs["subject"] =~ "generated-laptop"
@@ -256,14 +256,14 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
     test "unlicensed: generate is refused with 403", %{
       conn: conn,
       tenant_id: tenant_id,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       Alternera.Licensing.put_test_override(:features, %{secure_ingress: false})
 
       params = %{
         "data" => %{
           "type" => "proxy_client_certificate",
-          "attributes" => %{"name" => "nope", "proxy_user_id" => proxy_user_id}
+          "attributes" => %{"name" => "nope", "client_id" => client_id}
         }
       }
 
@@ -278,11 +278,11 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
            conn: conn,
            tenant_id: tenant_id,
            fx: fx,
-           proxy_user_id: proxy_user_id
+           client_id: client_id
          } do
       # An ABSENT required attribute is refused by AshJsonApi itself as
       # 400 code "required" (same as upstream-client-certificates, 028).
-      params = cert_params(fx, proxy_user_id, %{})
+      params = cert_params(fx, client_id, %{})
 
       params =
         update_in(params, ["data", "attributes"], &Map.delete(&1, "cert_pem"))
@@ -296,7 +296,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       blob = Base.encode64(:crypto.strong_rand_bytes(64))
 
       conn3 =
-        post(conn, certs_path(tenant_id), cert_params(fx, proxy_user_id, %{"cert_pem" => blob}))
+        post(conn, certs_path(tenant_id), cert_params(fx, client_id, %{"cert_pem" => blob}))
 
       assert json = json_response(conn3, 422)
       assert_error_code(json, "pem_required")
@@ -306,13 +306,13 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       assert_create_error(
         conn,
         tenant_id,
         fx,
-        proxy_user_id,
+        client_id,
         %{"cert_pem" => "not a certificate"},
         "invalid_pem"
       )
@@ -322,7 +322,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       multi_pem = fx.client.cert_pem <> MtlsFixtures.stranger_client().cert_pem
 
@@ -330,7 +330,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
         conn,
         tenant_id,
         fx,
-        proxy_user_id,
+        client_id,
         %{"cert_pem" => multi_pem},
         "invalid_pem"
       )
@@ -340,7 +340,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       expired = MtlsFixtures.expired_client()
 
@@ -348,7 +348,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
         conn,
         tenant_id,
         fx,
-        proxy_user_id,
+        client_id,
         %{"cert_pem" => expired.cert_pem},
         "certificate_expired"
       )
@@ -358,40 +358,40 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      _first = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      _first = create_cert!(conn, tenant_id, fx, client_id)
 
       assert_create_error(
         conn,
         tenant_id,
         fx,
-        proxy_user_id,
+        client_id,
         %{},
         "fingerprint_already_registered"
       )
     end
 
     test "same certificate under ANOTHER tenant → certificate_not_registrable (global uniqueness)",
-         %{conn: conn, tenant_id: tenant_id, fx: fx, proxy_user_id: proxy_user_id} do
-      _first = create_cert!(conn, tenant_id, fx, proxy_user_id)
+         %{conn: conn, tenant_id: tenant_id, fx: fx, client_id: client_id} do
+      _first = create_cert!(conn, tenant_id, fx, client_id)
 
       other_tenant = TestHelpers.create_tenant()
-      other_proxy_user = TestHelpers.create_proxy_user(other_tenant)
+      other_client = TestHelpers.create_client(other_tenant)
       other_conn = other_tenant_admin_conn(other_tenant)
 
       other_conn =
         post(
           other_conn,
           certs_path(other_tenant.id),
-          cert_params(fx, other_proxy_user.id, %{})
+          cert_params(fx, other_client.id, %{})
         )
 
       assert json = json_response(other_conn, 422)
       assert_error_code(json, "certificate_not_registrable")
     end
 
-    test "unknown proxy_user_id → proxy_user_not_found", %{
+    test "unknown client_id → client_not_found", %{
       conn: conn,
       tenant_id: tenant_id,
       fx: fx
@@ -402,25 +402,25 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
         fx,
         Ecto.UUID.generate(),
         %{},
-        "proxy_user_not_found"
+        "client_not_found"
       )
     end
 
-    test "proxy user belonging to a different tenant → proxy_user_not_found", %{
+    test "client belonging to a different tenant → client_not_found", %{
       conn: conn,
       tenant_id: tenant_id,
       fx: fx
     } do
       other_tenant = TestHelpers.create_tenant()
-      foreign_proxy_user = TestHelpers.create_proxy_user(other_tenant)
+      foreign_client = TestHelpers.create_client(other_tenant)
 
       assert_create_error(
         conn,
         tenant_id,
         fx,
-        foreign_proxy_user.id,
+        foreign_client.id,
         %{},
-        "proxy_user_not_found"
+        "client_not_found"
       )
     end
   end
@@ -434,9 +434,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       index_conn = get(conn, certs_path(tenant_id))
@@ -457,9 +457,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       get_conn = get(conn, cert_path(tenant_id, cert_id))
@@ -480,9 +480,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       params = %{
@@ -508,9 +508,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       params = %{
@@ -538,9 +538,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
       assert created["data"]["attributes"]["active"] == true
 
@@ -565,9 +565,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       delete_conn = delete(conn, cert_path(tenant_id, cert_id))
@@ -587,10 +587,10 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       conn: conn,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
       # Create while licensed so there is something to read.
-      created = create_cert!(conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       Alternera.Licensing.put_test_override(:features, %{secure_ingress: false})
@@ -600,7 +600,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
         post(
           conn,
           certs_path(tenant_id),
-          cert_params(fx, proxy_user_id, %{
+          cert_params(fx, client_id, %{
             "cert_pem" => MtlsFixtures.stranger_client().cert_pem
           })
         )
@@ -640,9 +640,9 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
       tenant: tenant,
       tenant_id: tenant_id,
       fx: fx,
-      proxy_user_id: proxy_user_id
+      client_id: client_id
     } do
-      created = create_cert!(admin_conn, tenant_id, fx, proxy_user_id)
+      created = create_cert!(admin_conn, tenant_id, fx, client_id)
       cert_id = created["data"]["id"]
 
       conn = viewer_conn(tenant)
@@ -664,7 +664,7 @@ defmodule AlterneraWeb.JsonApi.ProxyClientCertificatesTest do
         post(
           conn,
           certs_path(tenant_id),
-          cert_params(fx, proxy_user_id, %{"name" => "nope", "cert_pem" => fresh_pem})
+          cert_params(fx, client_id, %{"name" => "nope", "cert_pem" => fresh_pem})
         )
 
       assert create_conn.status == 403

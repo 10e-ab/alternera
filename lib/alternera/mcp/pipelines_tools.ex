@@ -319,15 +319,15 @@ defmodule Alternera.Mcp.PipelinesTools do
       end
 
       argument :access_groups, {:array, :string} do
-        description "The access block, by group: once picked, the pipeline runs only for a caller signed in as a proxy user in one of these groups (or named in access_proxy_users); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_proxy_users, for a pipeline anyone may run"
+        description "The access block, by group: once picked, the pipeline runs only for a client in one of these groups (or named in access_clients); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_clients, for a pipeline anyone may run"
       end
 
-      argument :access_proxy_users, {:array, :uuid} do
-        description "The access block, by proxy user id: these proxy users may run the pipeline whatever their groups"
+      argument :access_clients, {:array, :uuid} do
+        description "The access block, by client id: these clients may run the pipeline whatever their groups"
       end
 
       argument :access_scopes, {:array, :string} do
-        description "The access block, by scope: a caller must carry every one of these scopes, from the token it signed in with (a JWT's scope claim), as well as pass access_groups and access_proxy_users when those are set"
+        description "The access block, by scope: a client must carry every one of these scopes, from the token it signed in with (a JWT's scope claim), as well as pass access_groups and access_clients when those are set"
       end
 
       argument :labels, :map do
@@ -370,7 +370,7 @@ defmodule Alternera.Mcp.PipelinesTools do
             request_body_index: input.arguments[:request_body_index],
             response_body_index: input.arguments[:response_body_index],
             access_groups: input.arguments[:access_groups],
-            access_proxy_users: input.arguments[:access_proxy_users],
+            access_clients: input.arguments[:access_clients],
             access_scopes: input.arguments[:access_scopes],
             labels: input.arguments[:labels] || %{}
           }
@@ -582,8 +582,8 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "Replacement groups of the access block (the whole list; [] for none); omit to keep them"
       end
 
-      argument :access_proxy_users, {:array, :uuid} do
-        description "Replacement proxy user ids of the access block (the whole list; [] for none); omit to keep them"
+      argument :access_clients, {:array, :uuid} do
+        description "Replacement client ids of the access block (the whole list; [] for none); omit to keep them"
       end
 
       argument :access_scopes, {:array, :string} do
@@ -942,7 +942,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       the inputs the preview has at that point, and save its output on the
       pipeline: later previews (preview_pipeline, the editor) feed it to the
       steps after it, and mark it stale once the call the step resolves
-      changes. The call is sent as the step's proxy user, through the
+      changes. The call is sent as the step's client, through the
       forward side, and recorded with the previewed exchange as its parent.
       Needs the right to edit the pipeline. Returns the preview, masked,
       with played (step_id, exchange_id of the call, writes_kept); played
@@ -1224,10 +1224,10 @@ defmodule Alternera.Mcp.PipelinesTools do
       Run a request built from method, url and headers through the
       tenant's enabled, saved pipelines as live traffic runs them (request
       head only; nothing is sent, the request comes from 127.0.0.1 with no
-      proxy user). It runs as a dry run, as the preview does: a step that
+      client). It runs as a dry run, as the preview does: a step that
       reaches outside (a Request step, in a called pipeline too) sends
       nothing and its outcome says what it would call (would_call, the
-      proxy user, a fingerprint); the steps after it run without its
+      client, a fingerprint); the steps after it run without its
       response. Returns original and transformed (method, url, headers),
       changes (in words), and pipelines: every pipeline that matched, in
       evaluation order, with its steps' outcomes, and allowed_methods: the
@@ -2234,7 +2234,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       request_body_index: rule.request_body_index,
       response_body_index: rule.response_body_index,
       access_groups: rule.access_groups,
-      access_proxy_users: rule.access_proxy_users,
+      access_clients: rule.access_clients,
       access_scopes: rule.access_scopes,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
@@ -2361,7 +2361,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       request_body_index: rule.request_body_index,
       response_body_index: rule.response_body_index,
       access_groups: rule.access_groups,
-      access_proxy_users: rule.access_proxy_users,
+      access_clients: rule.access_clients,
       access_scopes: rule.access_scopes,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,

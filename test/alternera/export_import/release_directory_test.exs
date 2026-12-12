@@ -32,7 +32,7 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
     {:ok, dev} = Releases.turn_on(dev, dev_user)
     {:ok, prod} = Releases.turn_on(prod, prod_user)
 
-    dev_svc = create_proxy_user(dev, %{display_name: "svc"})
+    dev_svc = create_client(dev, %{display_name: "svc"})
 
     callee = pipeline!(dev, dev_user, "Tax rates", %{})
 
@@ -41,7 +41,7 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
         before: [
           %{"id" => "rates", "plugin" => "call", "settings" => %{"pipeline_id" => callee.id}}
         ],
-        access_proxy_users: [to_string(dev_svc.id)]
+        access_clients: [to_string(dev_svc.id)]
       })
 
     {:ok, release} = Releases.create(dev.id, dev_user, name: "Moved")
@@ -121,8 +121,8 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
       |> YamlElixir.read_from_string()
 
     assert orders["name"] == "Orders / v2"
-    assert orders["access_proxy_users_by_name"] == ["svc"]
-    assert orders["access_proxy_users"] == []
+    assert orders["access_clients_by_name"] == ["svc"]
+    assert orders["access_clients"] == []
 
     assert [%{"configuration" => %{"pipeline_name" => "Tax rates"} = config}] = orders["before"]
     refute Map.has_key?(config, "pipeline_id")
@@ -179,7 +179,7 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
 
   test "an import of the zipped directory lands a ready release, calls and access by name",
        ctx do
-    prod_svc = create_proxy_user(ctx.prod, %{display_name: "svc"})
+    prod_svc = create_client(ctx.prod, %{display_name: "svc"})
     {:ok, zip} = ctx.release |> files!() |> ReleaseDirectory.zip("release-1.0.0")
 
     assert {:ok, %{release: _number, release_version: "1.0.0"}} =
@@ -191,7 +191,7 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
 
     assert [%{"settings" => %{"pipeline_id" => called}}] = orders.before
     assert called == to_string(tax.id)
-    assert orders.access_proxy_users == [to_string(prod_svc.id)]
+    assert orders.access_clients == [to_string(prod_svc.id)]
 
     # Turning release control on made a release of its own.
     [release] =
@@ -280,6 +280,6 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
     id = ReleaseDirectory.name_id("pipeline", "Orders")
     assert id == ReleaseDirectory.name_id("pipeline", "Orders")
     assert {:ok, _} = Ecto.UUID.cast(id)
-    refute id == ReleaseDirectory.name_id("proxy_user", "Orders")
+    refute id == ReleaseDirectory.name_id("client", "Orders")
   end
 end

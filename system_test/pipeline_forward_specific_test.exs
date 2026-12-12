@@ -10,7 +10,7 @@ defmodule Alternera.SystemTest.PipelineForwardSpecificTest do
   What pipelines do only at the forward door (spec 047, T059), in both
   evaluation modes:
 
-    1. A Proxy User condition matches the proxy user the client
+    1. A Client condition matches the client the client
        authenticated as.
     2. Inside a CONNECT tunnel the proxy intercepts, pipelines run; for a
        host the tenant ignores (a blind passthrough tunnel) they do not,
@@ -35,12 +35,12 @@ defmodule Alternera.SystemTest.PipelineForwardSpecificTest do
 
   setup_all ctx do
     ctx = PipelineMatrix.setup!(ctx, "ST047 ForwardOnly")
-    user = SystemTestHelper.get_system_test_proxy_user()
+    user = SystemTestHelper.get_system_test_client()
 
-    H.create_pipeline!(ctx, "proxy user", "/fw-proxy-user", %{
+    H.create_pipeline!(ctx, "client", "/fw-client", %{
       conditions: [
-        %{"type" => "path", "operator" => "starts_with", "pattern" => "/fw-proxy-user"},
-        %{"type" => "proxy_user", "value" => user.id}
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/fw-client"},
+        %{"type" => "client", "value" => user.id}
       ],
       on_receive: [H.set_header("X-Proxy-User", "matched")]
     })
@@ -50,8 +50,8 @@ defmodule Alternera.SystemTest.PipelineForwardSpecificTest do
     {:ok, ctx}
   end
 
-  test "1. a Proxy User condition matches the authenticated user", ctx do
-    response = PipelineMatrix.send!(ctx, path: "/fw-proxy-user/echo")
+  test "1. a Client condition matches the authenticated user", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/fw-client/echo")
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert Jason.decode!(response.body)["headers"]["x-proxy-user"] == ["matched"]
   end

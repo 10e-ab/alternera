@@ -491,7 +491,7 @@ a comment instead:
 computes every such length at run time.)
 
 The forward suite needs, on the proxy host, in addition to the garden images:
-the relay's source address bound to a proxy user in `TEST_TENANT_ID`
+the relay's source address bound to a client in `TEST_TENANT_ID`
 (`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
 Test tenant; macOS also needs `sudo ifconfig lo0 alias 127.0.0.3 up`),
 `172.31.244.10 a` in `/etc/hosts`, and `a@both` on the SSRF allowlist
@@ -777,7 +777,7 @@ Environment (same contract as the system-test runner):
 | `TESTSSL_SCAN_HOSTNAME` | `localhost` | the name the scan uses for SNI and certificate name checks (the address always comes from `--ip`). Set it to the certificate's name when the ingress serves an operator-provided certificate, or `cert_trust` is red for the runner's choice |
 | `HTTP_GARDEN_RELAY_PORT` | `18888` | `http-garden-forward`: port the driver container reaches the relay on |
 | `HTTP_GARDEN_RELAY_BIND` | `127.0.0.1` (macOS) / `0.0.0.0` (Linux) | relay bind address; Linux containers arrive on the docker bridge |
-| `HTTP_GARDEN_SOURCE_IP` | `127.0.0.3` | address the relay dials the proxy from — must be IP-bound to a proxy user in `TEST_TENANT_ID` |
+| `HTTP_GARDEN_SOURCE_IP` | `127.0.0.3` | address the relay dials the proxy from — must be IP-bound to a client in `TEST_TENANT_ID` |
 
 Artifacts land in `conformance/reports/conformance_<suite>_<ts>.*`: the
 JSON report the Observatory worker consumes, the raw console log, and for

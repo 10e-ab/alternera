@@ -2,14 +2,14 @@ defmodule AlterneraWeb.TestIdentitiesTest do
   @moduledoc """
   Tests for the 027 portable-identity minting endpoint (FR-050):
   POST /api/test/tenants/:id/test-identities — creates/rotates basic-auth
-  proxy users and returns plaintext credentials once.
+  clients and returns plaintext credentials once.
   """
   use AlterneraWeb.ConnCase, async: false
   import Alternera.TestHelpers
 
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
 
   alias Alternera.TrafficRepo
   alias Ecto.Adapters.SQL.Sandbox
@@ -44,11 +44,11 @@ defmodule AlterneraWeb.TestIdentitiesTest do
     |> post("/api/test/tenants/#{tenant.id}/test-identities", body)
   end
 
-  defp record_exchange!(tenant, proxy_user) do
+  defp record_exchange!(tenant, client) do
     Alternera.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
-      proxy_user_id: proxy_user.id,
+      client_id: client.id,
       method: "GET",
       url: "https://example.com/minted",
       status_code: 200,
@@ -59,13 +59,13 @@ defmodule AlterneraWeb.TestIdentitiesTest do
   end
 
   defp reload_by_username(tenant, username) do
-    ProxyUser
+    Client
     |> Ash.Query.filter(username == ^username)
     |> Ash.read!(authorize?: false, tenant: tenant.id)
   end
 
   defp minted_users(tenant) do
-    ProxyUser
+    Client
     |> Ash.Query.filter(contains(display_name, "Minted Test Identity"))
     |> Ash.read!(authorize?: false, tenant: tenant.id)
     |> Enum.filter(&(&1.tenant_id == tenant.id))
@@ -85,15 +85,15 @@ defmodule AlterneraWeb.TestIdentitiesTest do
         assert is_binary(username) and username != ""
         assert is_binary(password) and password != ""
 
-        [proxy_user] =
-          ProxyUser
+        [client] =
+          Client
           |> Ash.Query.filter(username == ^username)
           |> Ash.read!(authorize?: false, tenant: tenant.id)
 
-        assert :password in proxy_user.auth_methods
-        assert proxy_user.active == true
-        assert proxy_user.tenant_id == tenant.id
-        assert Bcrypt.verify_pass(password, proxy_user.password_hash)
+        assert :password in client.auth_methods
+        assert client.active == true
+        assert client.tenant_id == tenant.id
+        assert Bcrypt.verify_pass(password, client.password_hash)
       end
     end
 

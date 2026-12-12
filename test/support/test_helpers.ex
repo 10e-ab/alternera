@@ -124,12 +124,12 @@ defmodule Alternera.TestHelpers do
   end
 
   @doc """
-  Create a test proxy user.
+  Create a test client.
   """
-  def create_proxy_user(tenant, attrs \\ %{}) do
+  def create_client(tenant, attrs \\ %{}) do
     default_attrs = %{
       tenant_id: tenant.id,
-      display_name: "Proxy User #{System.unique_integer([:positive])}",
+      display_name: "Client #{System.unique_integer([:positive])}",
       auth_methods: [:password],
       auth_match: :any,
       active: true
@@ -137,18 +137,18 @@ defmodule Alternera.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    # Use Ash.create! directly with the ProxyUser resource
-    Alternera.Accounts.ProxyUser
+    # Use Ash.create! directly with the Client resource
+    Alternera.Accounts.Client
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   @doc """
-  Create a test IP address for a proxy user.
+  Create a test IP address for a client.
   """
-  def create_proxy_ip(proxy_user, tenant, ip_address, attrs \\ %{}) do
+  def create_proxy_ip(client, tenant, ip_address, attrs \\ %{}) do
     default_attrs = %{
-      proxy_user_id: proxy_user.id,
+      client_id: client.id,
       tenant_id: tenant.id,
       ip_address: ip_address,
       description: "Test IP",

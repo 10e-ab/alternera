@@ -3,9 +3,8 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
   A pipeline keeps a copy of its linked exchange
   (`linked_exchange_snapshot`, `Changes.SnapshotLinkedExchange`): taken
   whenever `source_exchange_id` is set or changed, cleared with it, left
-  alone otherwise. The migration's backfill builds the same copy in SQL;
-  the two are compared here on the same exchange. A body the copy cut is
-  reported skipped by the preview, not previewed as if whole.
+  alone otherwise. A body the copy cut is reported skipped by the preview,
+  not previewed as if whole.
   """
 
   use Alternera.DataCase, async: true
@@ -20,9 +19,6 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
   alias Alternera.Pipelines.Preview
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
-
-  @migration Alternera.Repo.Migrations.AddPipelineLinkedExchangeSnapshot
-  @migration_file "priv/repo/migrations/20261006093219_add_pipeline_linked_exchange_snapshot.exs"
 
   setup do
     {:ok, tenant: create_tenant(%{name: "S#{System.unique_integer([:positive])}"})}
@@ -173,96 +169,6 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
     end
   end
 
-  describe "the migration's SQL" do
-    test "builds the same copy as ExchangeSnapshot.build_for_pipeline/1", %{tenant: tenant} do
-      # Over the cap, with a three-byte character across the 64 KB line, so
-      # both cuts must back off to the character's start.
-      long = String.duplicate("a", 65_535) <> "€" <> "tail"
-
-      exchange =
-        exchange(tenant, %{
-          response_text_body: long,
-          response_body_size: byte_size(long),
-          request_text_body: nil,
-          request_binary_body: <<0, 1, 2>>,
-          request_storage_type: :inline_binary,
-          request_body_size: 3,
-          request_is_truncated: nil,
-          response_body_decompressed: true,
-          original_request: %{
-            "method" => "POST",
-            "url" => "https://copy.example.test/orders",
-            "headers" => %{"x-a" => ["1", "2"]}
-          },
-          response_headers: %{"content-type" => "text/plain", "set-cookie" => ["a=1", "b=2"]}
-        })
-
-      Repo.query!(
-        "UPDATE http_exchanges SET rewritten_bodies = $3 WHERE tenant_id = $1 AND id = $2",
-        [
-          Ecto.UUID.dump!(tenant.id),
-          Ecto.UUID.dump!(exchange.id),
-          %{
-            "response" => %{
-              "storage_type" => "inline_text",
-              "text" => long,
-              "size" => byte_size(long),
-              "content_type" => "text/plain"
-            },
-            "request" => %{
-              "storage_type" => "file",
-              "file_path" => "/nowhere/body.bin",
-              "size" => 70_000,
-              "content_type" => "application/octet-stream"
-            }
-          }
-        ]
-      )
-
-      pipeline = pipeline(tenant)
-
-      Repo.query!(
-        "UPDATE pipelines SET source_exchange_id = $2 WHERE id = $1",
-        [Ecto.UUID.dump!(pipeline.id), Ecto.UUID.dump!(exchange.id)]
-      )
-
-      reread = Ash.get!(HttpExchange, exchange.id, authorize?: false, tenant: tenant.id)
-
-      elixir =
-        reread |> ExchangeSnapshot.build_for_pipeline() |> Jason.encode!() |> Jason.decode!()
-
-      %{rows: [[sql]]} =
-        Repo.query!(
-          "SELECT s.snapshot FROM (#{snapshot_select_sql()}) AS s WHERE s.pipeline_id = $1",
-          [Ecto.UUID.dump!(pipeline.id)]
-        )
-
-      assert sql == elixir
-
-      # The cut ends before the euro sign, on a whole character.
-      assert byte_size(elixir["response_text_body"]) == 65_535
-      assert elixir["response_is_truncated"] == true
-      assert elixir["request_storage_type"] == "not_copied"
-      assert elixir["rewritten_bodies"]["response"]["truncated"] == true
-      assert elixir["rewritten_bodies"]["request"]["storage_type"] == "not_copied"
-      refute Map.has_key?(elixir["rewritten_bodies"]["request"], "file_path")
-    end
-
-    test "skips a pipeline whose exchange is no longer stored", %{tenant: tenant} do
-      exchange = exchange(tenant)
-      pipeline = pipeline(tenant, %{source_exchange_id: exchange.id})
-      delete_exchange(exchange)
-
-      %{rows: rows} =
-        Repo.query!(
-          "SELECT s.pipeline_id FROM (#{snapshot_select_sql()}) AS s WHERE s.pipeline_id = $1",
-          [Ecto.UUID.dump!(pipeline.id)]
-        )
-
-      assert rows == []
-    end
-  end
-
   test "the preview reports a body the copy cut as skipped, not as whole", %{tenant: tenant} do
     long = ~s({"a":") <> String.duplicate("x", 70_000) <> ~s("})
 
@@ -301,16 +207,5 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
       Ecto.UUID.dump!(exchange.tenant_id),
       Ecto.UUID.dump!(exchange.id)
     ])
-  end
-
-  # The migration's SELECT, from the migration module, loaded from its file
-  # when this VM has not loaded it (the migrations ran in another VM).
-  # `Code.require_file/1` loads a file once, however many tests ask.
-  defp snapshot_select_sql do
-    unless Code.ensure_loaded?(@migration), do: Code.require_file(@migration_file)
-    # The module is not known when this file compiles: built at run time,
-    # so the compiler does not check the call against it.
-    migration = Module.concat([to_string(@migration)])
-    migration.snapshot_select_sql()
   end
 end

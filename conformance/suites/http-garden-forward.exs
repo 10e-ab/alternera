@@ -11,7 +11,7 @@
 #
 # PREREQUISITES (the suite's preflight checks each and says which failed):
 #   - conformance/http_garden_prepare.sh run once on this machine
-#   - HTTP_GARDEN_SOURCE_IP bound to a proxy user in TEST_TENANT_ID
+#   - HTTP_GARDEN_SOURCE_IP bound to a client in TEST_TENANT_ID
 #     (system_test/setup_tenants.exs; macOS: sudo ifconfig lo0 alias 127.0.0.3 up)
 #   - `172.31.244.10 a` in /etc/hosts on the proxy host (a containerised
 #     proxy copies that file at creation — recreate it after an edit)

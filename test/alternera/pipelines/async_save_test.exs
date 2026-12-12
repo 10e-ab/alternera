@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.AsyncSaveTest do
   @moduledoc """
   An Async step (`Constructs.Async`) on save: a node of its own type that
-  names an existing pipeline and, when it names one, a proxy user granted
+  names an existing pipeline and, when it names one, a client granted
   to pipelines, or holds steps of its own. Once saved it counts as a
   call of the pipeline it starts (`Pipelines.Callers`), so that pipeline
   cannot be deleted under it, and an export names both.
@@ -48,20 +48,20 @@ defmodule Alternera.Pipelines.AsyncSaveTest do
 
   defp messages(result), do: Enum.map(result.errors, & &1.message)
 
-  test "a step that names an existing pipeline saves, without a proxy user", ctx do
+  test "a step that names an existing pipeline saves, without a client", ctx do
     result = validate(ctx.tenant, async(%{"pipeline_id" => to_string(ctx.callee.id)}))
 
     assert messages(result) == []
     assert [%{"type" => "async", "id" => "start-audit"}] = result.before
   end
 
-  test "a named proxy user must be one pipelines may act as", ctx do
-    granted = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
-    ungranted = create_proxy_user(ctx.tenant)
+  test "a named client must be one pipelines may act as", ctx do
+    granted = create_client(ctx.tenant, %{pipelines_may_act_as: true})
+    ungranted = create_client(ctx.tenant)
     id = to_string(ctx.callee.id)
 
     assert messages(
-             validate(ctx.tenant, async(%{"pipeline_id" => id, "proxy_user_id" => granted.id}))
+             validate(ctx.tenant, async(%{"pipeline_id" => id, "as_client_id" => granted.id}))
            ) ==
              []
 
@@ -69,17 +69,17 @@ defmodule Alternera.Pipelines.AsyncSaveTest do
              messages(
                validate(
                  ctx.tenant,
-                 async(%{"pipeline_id" => id, "proxy_user_id" => ungranted.id})
+                 async(%{"pipeline_id" => id, "as_client_id" => ungranted.id})
                )
              )
 
-    assert message =~ "the proxy user #{ungranted.id} is not one of this tenant's active users"
+    assert message =~ "the client #{ungranted.id} is not one of this tenant's active clients"
   end
 
-  test "an empty proxy user is none, not a user to check", ctx do
+  test "an empty client is none, not a user to check", ctx do
     id = to_string(ctx.callee.id)
 
-    assert messages(validate(ctx.tenant, async(%{"pipeline_id" => id, "proxy_user_id" => ""}))) ==
+    assert messages(validate(ctx.tenant, async(%{"pipeline_id" => id, "as_client_id" => ""}))) ==
              []
   end
 
@@ -212,8 +212,8 @@ defmodule Alternera.Pipelines.AsyncSaveTest do
   end
 
   test "a saved step is a call of the pipeline it starts, and the export names both", ctx do
-    user = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true, display_name: "auditor"})
-    step = async(%{"pipeline_id" => to_string(ctx.callee.id), "proxy_user_id" => user.id})
+    user = create_client(ctx.tenant, %{pipelines_may_act_as: true, display_name: "auditor"})
+    step = async(%{"pipeline_id" => to_string(ctx.callee.id), "as_client_id" => user.id})
 
     assert Node.pipeline_step?(step)
 
@@ -231,7 +231,7 @@ defmodule Alternera.Pipelines.AsyncSaveTest do
 
     exported = Exporter.export_pipeline(caller)
 
-    assert [%{"configuration" => %{"pipeline_name" => "audit", "proxy_user_name" => "auditor"}}] =
+    assert [%{"configuration" => %{"pipeline_name" => "audit", "as_client_name" => "auditor"}}] =
              exported["before"]
   end
 

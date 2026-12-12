@@ -21,7 +21,7 @@ defmodule Alternera.Policies.ChangingAnyAttribute do
       policy [action_type([:create, :update]),
               {Alternera.Policies.ChangingAnyAttribute,
                attributes: [:mock_version, :spy_version]}] do
-        forbid_unless {Alternera.Policies.FeatureEnabled, feature: :compiled_proxy_users}
+        forbid_unless {Alternera.Policies.FeatureEnabled, feature: :compiled_clients}
         authorize_if always()
       end
 

@@ -45,7 +45,7 @@ A change reaches every node of the installation within a second where the
 nodes form a cluster, and within a minute where they only share the
 database. A tenant whose pipelines run as a compiled version goes back to
 the interpreted pipelines until it is compiled again, so the change
-reaches its traffic at once. A proxy user pinned to a compiled version
+reaches its traffic at once. A client pinned to a compiled version
 keeps that version as it was built, plugin included, until the pin is
 changed.
 

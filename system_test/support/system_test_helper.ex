@@ -1,7 +1,7 @@
 defmodule Alternera.SystemTest.SystemTestHelper do
   @moduledoc """
   Helper functions for system tests. Provides utilities for creating
-  test data (tenants, users, proxy users) and cleaning up after tests.
+  test data (tenants, users, clients) and cleaning up after tests.
   All test data is created with specific prefixes to ensure easy identification
   and cleanup without affecting production data.
   """
@@ -9,7 +9,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   require Logger
   require Ash.Query
   alias Alternera.Accounts
-  alias Alternera.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
+  alias Alternera.Accounts.{Client, ProxyIpAddress, Tenant, User, UserTenantMembership}
   alias Alternera.Partition.Manager, as: PartitionManager
   alias Alternera.Partition.Naming, as: PartitionNaming
   alias Alternera.Pipelines.Flow
@@ -92,7 +92,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     struct(Alternera.Proxy.HttpExchange,
       id: ex["id"],
       tenant_id: ex["tenant_id"],
-      proxy_user_id: Map.get(ex, "proxy_user_id"),
+      client_id: Map.get(ex, "client_id"),
       method: ex["method"],
       url: ex["url"],
       forwarded_url: ex["forwarded_url"],
@@ -244,7 +244,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     use Agent
 
     def start_link(_opts \\ []) do
-      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: []} end,
+      Agent.start_link(fn -> %{tenants: [], clients: [], api_keys: []} end,
         name: __MODULE__
       )
     end
@@ -255,9 +255,9 @@ defmodule Alternera.SystemTest.SystemTestHelper do
       end)
     end
 
-    def track_proxy_user(proxy_user_id) do
+    def track_client(client_id) do
       Agent.update(__MODULE__, fn state ->
-        Map.update(state, :proxy_users, [proxy_user_id], &[proxy_user_id | &1])
+        Map.update(state, :clients, [client_id], &[client_id | &1])
       end)
     end
 
@@ -273,7 +273,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
 
     def clear do
       Agent.update(__MODULE__, fn _ ->
-        %{tenants: [], proxy_users: [], api_keys: []}
+        %{tenants: [], clients: [], api_keys: []}
       end)
     end
   end
@@ -281,9 +281,9 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   # Pre-configured system test tenants (persistent, not created per-test)
   # Run `mix run system_test/setup_tenants.exs` to create these
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
-  @system_test_proxy_user_id "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
+  @system_test_client_id "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
   @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
-  @system_test_2_proxy_user_id "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
+  @system_test_2_client_id "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
 
   @doc """
   Get the pre-configured system test tenant ("System Test").
@@ -322,59 +322,59 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Get the pre-configured system test proxy user.
+  Get the pre-configured system test client.
   """
-  def get_system_test_proxy_user do
-    case ProxyUser
-         |> Ash.Query.filter(id == ^@system_test_proxy_user_id)
+  def get_system_test_client do
+    case Client
+         |> Ash.Query.filter(id == ^@system_test_client_id)
          |> Ash.read_one(authorize?: false) do
-      {:ok, proxy_user} when not is_nil(proxy_user) ->
-        Logger.debug("Using existing system test proxy user: #{proxy_user.display_name}")
-        ensure_test_control_headers(proxy_user)
+      {:ok, client} when not is_nil(client) ->
+        Logger.debug("Using existing system test client: #{client.display_name}")
+        ensure_test_control_headers(client)
 
       _ ->
-        raise "System test proxy user not found! Run: mix run system_test/setup_tenants.exs"
+        raise "System test client not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 
   @doc """
-  Get the pre-configured second system test proxy user.
+  Get the pre-configured second system test client.
   """
-  def get_system_test_proxy_user_2 do
-    case ProxyUser
-         |> Ash.Query.filter(id == ^@system_test_2_proxy_user_id)
+  def get_system_test_client_2 do
+    case Client
+         |> Ash.Query.filter(id == ^@system_test_2_client_id)
          |> Ash.read_one(authorize?: false) do
-      {:ok, proxy_user} when not is_nil(proxy_user) ->
-        Logger.debug("Using existing system test proxy user 2: #{proxy_user.display_name}")
-        ensure_test_control_headers(proxy_user)
+      {:ok, client} when not is_nil(client) ->
+        Logger.debug("Using existing system test client 2: #{client.display_name}")
+        ensure_test_control_headers(client)
 
       _ ->
-        raise "System test proxy user 2 not found! Run: mix run system_test/setup_tenants.exs"
+        raise "System test client 2 not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 
   @doc """
-  Opts both system test proxy users in to the test-control headers, for a
+  Opts both system test clients in to the test-control headers, for a
   database that was seeded before the flag existed.
 
   Called by the bootstrap before any test of a file runs. The getters above
-  converge the flag as well, but only for a suite that asks for the proxy
-  user: one that just sends the headers found a user that was not opted in
+  converge the flag as well, but only for a suite that asks for the
+  client: one that just sends the headers found a user that was not opted in
   and created nothing. A user that does not exist is left to the getters,
   which say how to create it.
   """
-  def opt_in_system_test_proxy_users do
-    for id <- [@system_test_proxy_user_id, @system_test_2_proxy_user_id] do
-      case ProxyUser |> Ash.Query.filter(id == ^id) |> Ash.read_one(authorize?: false) do
-        {:ok, %ProxyUser{} = proxy_user} ->
-          ensure_test_control_headers(proxy_user)
+  def opt_in_system_test_clients do
+    for id <- [@system_test_client_id, @system_test_2_client_id] do
+      case Client |> Ash.Query.filter(id == ^id) |> Ash.read_one(authorize?: false) do
+        {:ok, %Client{} = client} ->
+          ensure_test_control_headers(client)
 
         {:ok, nil} ->
           :ok
 
         {:error, error} ->
           Logger.warning(
-            "[SystemTest] Could not read system test proxy user #{id} to opt it in to " <>
+            "[SystemTest] Could not read system test client #{id} to opt it in to " <>
               "the test-control headers: #{inspect(error)}"
           )
       end
@@ -384,14 +384,14 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   # The auto-mock suites send the ALTERNERA-TEST-* headers as these
-  # users, and a proxy user has to be opted in to those. setup_tenants.exs
+  # users, and a client has to be opted in to those. setup_tenants.exs
   # sets the flag; this converges a database that was seeded before it
   # existed, so the suites do not depend on the setup script being re-run.
-  defp ensure_test_control_headers(%{test_control_headers: true} = proxy_user), do: proxy_user
+  defp ensure_test_control_headers(%{test_control_headers: true} = client), do: client
 
-  defp ensure_test_control_headers(proxy_user) do
-    Logger.info("Enabling test-control headers for system test proxy user #{proxy_user.id}")
-    Ash.Seed.update!(proxy_user, %{test_control_headers: true})
+  defp ensure_test_control_headers(client) do
+    Logger.info("Enabling test-control headers for system test client #{client.id}")
+    Ash.Seed.update!(client, %{test_control_headers: true})
   end
 
   # File path for persisting API key (not tracked by git)
@@ -824,20 +824,20 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Create a test proxy user for authentication testing.
+  Create a test client for authentication testing.
   """
-  def create_test_proxy_user(tenant, opts \\ []) do
+  def create_test_client(tenant, opts \\ []) do
     auth_methods = Keyword.get(opts, :auth_methods, [:password])
     auth_match = Keyword.get(opts, :auth_match, :any)
     # Display names are unique in a tenant, and a tenant outlives one test.
     display_name =
       Keyword.get_lazy(opts, :display_name, fn ->
-        "Test Proxy User #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}"
+        "Test Client #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}"
       end)
     test_control_headers = Keyword.get(opts, :test_control_headers, false)
 
-    {:ok, proxy_user} =
-      ProxyUser.create(
+    {:ok, client} =
+      Client.create(
         %{
           tenant_id: tenant.id,
           display_name: display_name,
@@ -850,30 +850,30 @@ defmodule Alternera.SystemTest.SystemTestHelper do
         tenant: tenant.id
       )
 
-    ResourceTracker.track_proxy_user(proxy_user.id)
+    ResourceTracker.track_client(client.id)
 
     # Extract plaintext password from metadata if available
-    password = proxy_user.__metadata__[:plaintext_password]
+    password = client.__metadata__[:plaintext_password]
 
     Logger.info(
-      "Created test proxy user: #{proxy_user.username} " <>
+      "Created test client: #{client.username} " <>
         "(auth: #{auth_match} of #{inspect(auth_methods)})"
     )
 
     %{
-      proxy_user: proxy_user,
-      username: proxy_user.username,
+      client: client,
+      username: client.username,
       password: password,
-      credentials: build_basic_auth_header(proxy_user.username, password)
+      credentials: build_basic_auth_header(client.username, password)
     }
   end
 
   @doc """
-  Add an IP address to a proxy user for IP-based authentication.
+  Add an IP address to a client for IP-based authentication.
   If the IP is already in use, delete it first and recreate.
   """
   # NOTE: 127.0.0.1 is OFF LIMITS - used by the customer tenant
-  def add_test_ip_address(proxy_user, ip_address \\ "127.0.0.3") do
+  def add_test_ip_address(client, ip_address \\ "127.0.0.3") do
     # First, try to delete any existing IP address with this value
     # This handles the case where previous test cleanup failed
     case ProxyIpAddress
@@ -891,26 +891,26 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     {:ok, ip} =
       ProxyIpAddress.create(
         %{
-          proxy_user_id: proxy_user.id,
-          tenant_id: proxy_user.tenant_id,
+          client_id: client.id,
+          tenant_id: client.tenant_id,
           ip_address: ip_address,
           description: "Test IP",
           active: true
         },
         authorize?: false,
-        tenant: proxy_user.tenant_id
+        tenant: client.tenant_id
       )
 
     # Reset the proxy's IP auth cache and reload this address's entry from the
     # row just written, so it is recognized without waiting for a cache refresh.
-    case force_clear_ip_cache(ip_address, proxy_user.id, proxy_user.tenant_id) do
+    case force_clear_ip_cache(ip_address, client.id, client.tenant_id) do
       :ok ->
-        Logger.info("Added IP address #{ip_address} to proxy user #{proxy_user.id}")
+        Logger.info("Added IP address #{ip_address} to client #{client.id}")
         ip
 
       {:error, reason} ->
         Logger.error(
-          "Failed to seed IP #{ip_address} for proxy user #{proxy_user.id} into the " <>
+          "Failed to seed IP #{ip_address} for client #{client.id} into the " <>
             "proxy's IP cache: #{inspect(reason)}"
         )
 
@@ -933,9 +933,9 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   the database. Uses the HTTP API to reach the running proxy server.
 
   Returns `:ok`, or `{:error, reason}` when the address has no active allowlist
-  row or resolves to a different proxy user or tenant than the caller expects.
+  row or resolves to a different client or tenant than the caller expects.
   """
-  def force_clear_ip_cache(ip_address, proxy_user_id, tenant_id) do
+  def force_clear_ip_cache(ip_address, client_id, tenant_id) do
     # Always over the test API. The cache that matters is the running proxy's,
     # and that is never this VM: a test file that calls `Authenticator
     # .init_cache/0` (proxy_authentication_test.exs does) creates a local
@@ -943,7 +943,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     # sent every seed there instead of to the proxy.
     force_refresh_ip_cache_via_api(
       ip_address: ip_address,
-      proxy_user_id: proxy_user_id,
+      client_id: client_id,
       tenant_id: tenant_id
     )
   end
@@ -2210,13 +2210,13 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   # be deleted, in deletion order. The tenants FK on each of these tables has
   # NO on_delete action, so a single leftover row makes the tenant destroy
   # fail with "would leave records behind". Order matters where the children point
-  # at each other: IP addresses before proxy users, scenario executions before
+  # at each other: IP addresses before clients, scenario executions before
   # scenarios, reverse sites before the server certificates they restrict.
   # Tables whose FK already cascades (tests' candidates, reverse-site
-  # hostnames, memberships, compiled modules, rate-limit rows, proxy users and
-  # their IP addresses) are omitted — Postgres removes those for us. Proxy
-  # users must be: `ProxyUser.destroy` refuses one that has carried traffic
-  # (the audit-trail rule), which every proxy user a test authenticates with
+  # hostnames, memberships, compiled modules, rate-limit rows, clients and
+  # their IP addresses) are omitted — Postgres removes those for us.
+  # Clients must be: `Client.destroy` refuses one that has carried traffic
+  # (the audit-trail rule), which every client a test authenticates with
   # has, while the tenant delete takes them with it by design. So are the ten partitioned traffic tables
   # (http_exchanges and friends): Postgres has no FK to a partitioned table,
   # so they never block the delete, and dropping the tenant's partitions
@@ -2522,7 +2522,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up all tracked test resources...")
 
     # Clean up in reverse order of dependencies
-    Enum.each(resources.proxy_users, &cleanup_tracked_proxy_user/1)
+    Enum.each(resources.clients, &cleanup_tracked_client/1)
     Enum.each(resources.tenants, &cleanup_tracked_tenant/1)
 
     ResourceTracker.clear()
@@ -2530,12 +2530,12 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     Logger.info("Cleaned up all tracked resources")
   end
 
-  defp cleanup_tracked_proxy_user(proxy_user_id) do
-    case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
-      {:ok, proxy_user} ->
-        with {:error, error} <- ProxyUser.destroy(proxy_user, authorize?: false) do
+  defp cleanup_tracked_client(client_id) do
+    case Client |> Ash.get(client_id, authorize?: false) do
+      {:ok, client} ->
+        with {:error, error} <- Client.destroy(client, authorize?: false) do
           Logger.error(
-            "[SystemTest] Could not delete tracked proxy user #{proxy_user_id}: " <>
+            "[SystemTest] Could not delete tracked client #{client_id}: " <>
               inspect(error)
           )
         end
@@ -2551,14 +2551,14 @@ defmodule Alternera.SystemTest.SystemTestHelper do
 
       {:error, error} ->
         Logger.error(
-          "[SystemTest] Could not look up tracked proxy user #{proxy_user_id}: " <>
+          "[SystemTest] Could not look up tracked client #{client_id}: " <>
             inspect(error)
         )
     end
   rescue
     e ->
       Logger.error(
-        "[SystemTest] Cleanup of tracked proxy user #{proxy_user_id} crashed: " <>
+        "[SystemTest] Cleanup of tracked client #{client_id} crashed: " <>
           Exception.message(e)
       )
   end
@@ -2879,14 +2879,14 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Invalidate proxy user cache via API.
+  Invalidate client cache via API.
 
   Returns `:ok` or `{:error, reason}`.
   """
-  def invalidate_proxy_user_cache_via_api(proxy_user_id \\ nil) do
-    body = if proxy_user_id, do: %{"proxy_user_id" => proxy_user_id}, else: %{}
+  def invalidate_client_cache_via_api(client_id \\ nil) do
+    body = if client_id, do: %{"as_client_id" => client_id}, else: %{}
 
-    case test_api_post("/auth/invalidate-proxy-user-cache", body) do
+    case test_api_post("/auth/invalidate-client-cache", body) do
       {:ok, _} -> :ok
       error -> error
     end
@@ -2897,12 +2897,12 @@ defmodule Alternera.SystemTest.SystemTestHelper do
 
   Without options this clears the proxy's whole IP cache, so the next lookup
   reloads it from the database. With `:ip_address` the proxy reloads that
-  address's entry immediately from its allowlist row; `:proxy_user_id` and
+  address's entry immediately from its allowlist row; `:client_id` and
   `:tenant_id` are checked against that row and a mismatch is an error.
 
   ## Options
     - `:ip_address` - IP address to reload (optional)
-    - `:proxy_user_id` - the proxy user the address must resolve to (optional)
+    - `:client_id` - the client the address must resolve to (optional)
     - `:tenant_id` - the tenant the address must belong to (optional)
 
   Returns `:ok` or `{:error, reason}`.
@@ -2912,8 +2912,8 @@ defmodule Alternera.SystemTest.SystemTestHelper do
     body = if opts[:ip_address], do: Map.put(body, "ip_address", opts[:ip_address]), else: body
 
     body =
-      if opts[:proxy_user_id],
-        do: Map.put(body, "proxy_user_id", opts[:proxy_user_id]),
+      if opts[:client_id],
+        do: Map.put(body, "client_id", opts[:client_id]),
         else: body
 
     body = if opts[:tenant_id], do: Map.put(body, "tenant_id", opts[:tenant_id]), else: body

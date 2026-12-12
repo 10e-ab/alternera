@@ -36,7 +36,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   attr :given_pipeline, :map, required: true, doc: "the pipeline as the editor was given it"
   attr :form, Phoenix.HTML.Form, required: true
   attr :sections, :map, required: true
-  attr :collab, :map, required: true, doc: "the editing session's clients (`collab/1`)"
+  attr :collab, :map, required: true, doc: "the editing session's participants (`collab/1`)"
   attr :read_only, :boolean, required: true
   attr :linked_exchange_id, :string, required: true
   attr :exchange_id_input, :string, required: true
@@ -59,7 +59,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   attr :context_errors, :list, required: true
   attr :nesting_pipelines, :list, required: true
   attr :condition_types, :list, required: true
-  attr :proxy_user_options, :list, required: true
+  attr :client_options, :list, required: true
   attr :access_roster, :map, required: true, doc: "`AccessFields.roster/2`"
   attr :access_live, :any, default: :saved, doc: "`Releases.live_access/1`"
   attr :body_matching_enabled, :boolean, required: true
@@ -448,7 +448,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
         <AccessFields.fields
           dom_prefix={@dom_prefix}
           groups={access_value(@form, :access_groups)}
-          proxy_users={access_value(@form, :access_proxy_users)}
+          clients={access_value(@form, :access_clients)}
           scopes={access_value(@form, :access_scopes)}
           roster={@access_roster}
           live={@access_live}
@@ -456,7 +456,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           target={@myself}
           collab={@collab}
           errors={
-            for field <- [:access_groups, :access_scopes, :access_proxy_users],
+            for field <- [:access_groups, :access_scopes, :access_clients],
                 {message, opts} <- Keyword.get_values(@form.errors, field),
                 do: access_error(field, message, opts)
           }
@@ -677,7 +677,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
             id_prefix={@dom_prefix <> "pipeline-condition-"}
             conditions={Map.get(@pipeline, :conditions) || %{}}
             target={@myself}
-            proxy_user_options={@proxy_user_options}
+            client_options={@client_options}
             editing_field="condition"
           >
             <:presence :let={{_key, condition}}>
@@ -744,7 +744,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
       case field do
         :access_groups -> "Groups"
         :access_scopes -> "Scopes"
-        :access_proxy_users -> "Proxy users"
+        :access_clients -> "Clients"
       end
 
     "#{label}: #{text}"

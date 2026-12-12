@@ -64,11 +64,11 @@ defmodule Alternera.SystemTest.UpstreamFailureRecordingTest do
 
   setup do
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 

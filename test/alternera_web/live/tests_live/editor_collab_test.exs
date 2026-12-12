@@ -48,10 +48,10 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     # Each header shows the others, never the viewer's own chip.
-    assert has_element?(a, "#test-editing-presence [data-editing-client]", "Bob")
-    refute has_element?(a, "#test-editing-presence [data-editing-client]", "Ada")
-    assert has_element?(b, "#test-editing-presence [data-editing-client]", "Ada")
-    refute has_element?(b, "#test-editing-presence [data-editing-client]", "Bob")
+    assert has_element?(a, "#test-editing-presence [data-editing-participant]", "Bob")
+    refute has_element?(a, "#test-editing-presence [data-editing-participant]", "Ada")
+    assert has_element?(b, "#test-editing-presence [data-editing-participant]", "Ada")
+    refute has_element?(b, "#test-editing-presence [data-editing-participant]", "Bob")
 
     assert has_element?(a, "#test-editing-presence[aria-label='In this test now']")
 
@@ -221,7 +221,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     assert has_element?(a, "#test-editor-save")
     # Vic watches: the others see it on his chip; his own header leaves him out.
     assert has_element?(a, "#test-editing-presence [data-editing-mode='watch']", "Vic")
-    refute has_element?(v, "#test-editing-presence [data-editing-client]", "Vic")
+    refute has_element?(v, "#test-editing-presence [data-editing-participant]", "Vic")
 
     type_name(a, "Watched")
     settle(ctx)
@@ -367,7 +367,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
              )
 
       refute has_element?(a, "#test-editing-in-meta-status_code")
-      refute has_element?(a, "[data-editing-mark] ~ [data-editing-client]")
+      refute has_element?(a, "[data-editing-mark] ~ [data-editing-participant]")
       refute has_element?(a, "#test-editing-mark-meta-name")
 
       a |> element("#test-editing-mark-meta-status_code") |> render_click()

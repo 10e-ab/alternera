@@ -29,7 +29,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
     * what Save writes: `Editor.Save`;
     * the preview's exchange and its runs, the steps' saved outputs:
       `Editor.PreviewRuntime`;
-    * editing together, the editor as a client of the editing session:
+    * editing together, the editor as a participant of the editing session:
       `Editor.SessionBridge`;
     * the text mode (`text_mode`, the flow's Text layout): the pipeline as
       YAML in place of the fields and cards, `Editor.TextMode`.
@@ -42,7 +42,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   use AlterneraWeb, :live_component
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Editing.RenamePlan
   alias Alternera.Editing.StepRename
   alias Alternera.Pipelines
@@ -72,8 +72,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Pipelines.VarRefs
   alias Alternera.Settings
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.ConditionEditor
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.NotificationHelpers
   alias AlterneraWeb.PipelinesLive.EditingPanels
@@ -102,7 +102,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
 
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing), and so are
-  # where this client is in the editing session, and *Start editing*
+  # where this participant is in the editing session, and *Start editing*
   # (which checks for itself that it may). A watcher points and has a
   # caret too, and gets back the folds its browser remembers, and folds a
   # section, a card or a part, which changes only what this page shows (a
@@ -143,7 +143,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   @doc """
   Logs `message` at `level` from this module (`Logger.log/2`). The
   editor's events (`Editor.Events`), its save (`Editor.Save`), its
-  session client (`Editor.SessionBridge`) and its preview
+  session participant (`Editor.SessionBridge`) and its preview
   (`Editor.PreviewRuntime`) log through here, so a level set for the
   editor, as its tests set one, covers them as it did when they were the
   editor's own clauses.
@@ -503,18 +503,18 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       |> assign(:parameter_errors, [])
       |> assign(:context_errors, [])
       |> assign(:condition_types, ConditionEditor.match_types())
-      |> assign_new(:proxy_user_options, fn ->
-        ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      |> assign_new(:client_options, fn ->
+        ClientCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
-      # The access block's fields (`Editor.AccessFields`): the proxy users
+      # The access block's fields (`Editor.AccessFields`): the clients
       # they offer.
       |> assign_new(:access_roster, fn ->
         AccessFields.roster(socket_tenant_id, assigns[:current_user])
       end)
-      # Whether the saved block is the one callers meet (`Releases.live_access/1`).
+      # Whether the saved block is the one clients meet (`Releases.live_access/1`).
       |> assign(:access_live, access_live(given))
-      |> assign_new(:granted_proxy_users, fn ->
-        ProxyUser.granted_proxy_users(socket_tenant_id)
+      |> assign_new(:granted_clients, fn ->
+        Client.granted_clients(socket_tenant_id)
       end)
       |> assign_new(:show_history, fn -> false end)
       |> TestsPanel.init()
@@ -585,7 +585,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       |> assign_new(:rename_wizard, fn -> nil end)
       |> assign_new(:editing_discard_confirm, fn -> false end)
       |> assign_new(:editing_dirty, fn -> false end)
-      |> assign_new(:editing_clients, fn -> [] end)
+      |> assign_new(:editing_participants, fn -> [] end)
       |> assign_new(:editing_refused, fn -> [] end)
       |> assign_new(:editing_activity, fn -> [] end)
       |> assign_new(:editing_activity_all, fn -> false end)
@@ -1345,13 +1345,13 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
 
   defp ordered_conditions(conditions), do: Save.convert_map_to_list(conditions)
 
-  # What the editor shows of the editing session's other clients: built
+  # What the editor shows of the editing session's other participants: built
   # once per render, handed to every card and field that shows who is in
   # it.
   def collab(assigns) do
     EditingFeedback.collab(
       assigns[:editing],
-      assigns[:editing_clients],
+      assigns[:editing_participants],
       assigns[:editing_changes],
       assigns[:editing_feedback],
       assigns[:myself],
@@ -1398,7 +1398,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           form={@form}
           preview_exchange_id={@preview_exchange_id}
           editing={@editing}
-          editing_clients={@editing_clients}
+          editing_participants={@editing_participants}
           presence_in_frame?={@presence_in_frame?}
           editing_dirty={@editing_dirty}
           editing_diverged={@editing_diverged}
@@ -1544,7 +1544,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                   context_errors={@context_errors}
                   nesting_pipelines={@nesting_pipelines}
                   condition_types={@condition_types}
-                  proxy_user_options={@proxy_user_options}
+                  client_options={@client_options}
                   access_roster={@access_roster}
                   access_live={@access_live}
                   body_matching_enabled={@body_matching_enabled}
@@ -1611,9 +1611,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                       }
                       step_input?={not is_nil(@preview_exchange_id)}
                       exchange_id={@preview_exchange_id}
-                      proxy_user_options={@proxy_user_options}
+                      client_options={@client_options}
                       call_targets={@call_targets}
-                      granted_proxy_users={@granted_proxy_users}
+                      granted_clients={@granted_clients}
                       store_names={assigns[:store_names] || []}
                       current_user_id={assigns[:current_user] && @current_user.id}
                       api_definitions={assigns[:api_definitions] || []}
@@ -1689,7 +1689,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
             recorded_at={PreviewRuntime.recorded_at(@preview_exchange)}
             called_drafts={PreviewRuntime.draft_names(assigns, :call)}
             wrapper_drafts={PreviewRuntime.draft_names(assigns, :wrapper)}
-            granted_proxy_users={@granted_proxy_users}
+            granted_clients={@granted_clients}
             current_user={@current_user}
             myself={@myself}
             dom_prefix={@dom_prefix}
@@ -1701,7 +1701,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           :if={@editing}
           id_prefix={@dom_prefix <> "editing"}
           items={@editing_changes}
-          clients={@editing_clients}
+          participants={@editing_participants}
           open={@editing_change_open}
           target={@myself}
         />
@@ -1710,7 +1710,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           :if={@editing}
           id_prefix={@dom_prefix <> "editing"}
           activity={@editing_activity}
-          clients={@editing_clients}
+          participants={@editing_participants}
           all?={@editing_activity_all}
           target={@myself}
         />

@@ -58,7 +58,7 @@ defmodule Alternera.Plugins.RequestMemoryLimitsTest do
         "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
         "headers" => [%{"name" => "Accept", "value" => "application/json"}],
         "target" => %{"in" => "vars", "name" => "result"},
-        "proxy_user_id" => @user
+        "as_client_id" => @user
       },
       overrides
     )

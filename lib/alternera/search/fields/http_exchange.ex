@@ -11,7 +11,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
   Plain attributes go through the primitives in
   `Alternera.Search.FieldOps`. The handlers that live here are the
   ones only an exchange has: the connection id that spans two attributes,
-  the proxy-user relationship, the test result through `test_executions`,
+  the client relationship, the test result through `test_executions`,
   the jsonb headers and query params, and the load-test correlation tags
   read out of the request headers.
   """
@@ -26,7 +26,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.Streaming.Termination
   alias Alternera.Proxy.TraceContext
-  alias Alternera.Search.CallerConditions
+  alias Alternera.Search.ClientConditions
   alias Alternera.Search.FieldOps
   alias Alternera.Search.QueryBuilder
   alias Ash.Resource.Info
@@ -40,7 +40,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   # Uuid columns that name another record.
   @uuid_fields %{
-    "proxy_user_id" => :proxy_user_id,
+    "client_id" => :client_id,
     "reverse_site_id" => :reverse_site_id,
     "usage_plan_id" => :usage_plan_id,
     "executed_test_id" => :executed_test_id,
@@ -377,13 +377,13 @@ defmodule Alternera.Search.Fields.HttpExchange do
   def apply_condition(query, "auth_ip", operator, value, negate),
     do: FieldOps.apply_string_field(query, :auth_ip, operator, value, negate)
 
-  # Who the caller was (`Proxy.RecordedCaller`) and the plan it was counted
+  # Who the client was (`Proxy.RecordedClient`) and the plan it was counted
   # against, shared with the pipeline executions that copy them.
-  def apply_condition(query, "caller", operator, value, negate),
-    do: CallerConditions.apply_caller(query, operator, value, negate)
+  def apply_condition(query, "client", operator, value, negate),
+    do: ClientConditions.apply_client(query, operator, value, negate)
 
   def apply_condition(query, "usage_plan", operator, value, negate),
-    do: CallerConditions.apply_usage_plan(query, operator, value, negate)
+    do: ClientConditions.apply_usage_plan(query, operator, value, negate)
 
   def apply_condition(query, field, operator, value, negate)
       when is_map_key(@load_test_tag_headers, field),
@@ -398,10 +398,6 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   def apply_condition(query, "query_params", operator, value, negate),
     do: apply_query_params_field(query, operator, value, negate)
-
-  def apply_condition(query, field, operator, value, negate)
-      when field in ["proxy_user_name", "proxy_user"],
-      do: apply_proxy_user_field(query, operator, value, negate)
 
   # How the exchange ended (feature 038) and which way it travelled. All
   # four are atom columns with a vocabulary the resource pins with `one_of`,
@@ -592,42 +588,6 @@ defmodule Alternera.Search.Fields.HttpExchange do
   end
 
   # ============================================================================
-  # Proxy user
-  # ============================================================================
-
-  # Proxy user field handler (proxy_user_name, proxy_user)
-  defp apply_proxy_user_field(query, operator, value, negate) do
-    should_negate = negate or operator in ["not_contains", "not_eq"]
-    apply_proxy_user_filter(query, operator, value, should_negate)
-  end
-
-  defp apply_proxy_user_filter(query, op, value, false) when op in ["contains", "not_contains"] do
-    filter(
-      query,
-      proxy_user.display_name |> ilike(^"%#{value}%") or
-        proxy_user.username |> ilike(^"%#{value}%")
-    )
-  end
-
-  defp apply_proxy_user_filter(query, op, value, true) when op in ["contains", "not_contains"] do
-    filter(
-      query,
-      not (proxy_user.display_name |> ilike(^"%#{value}%") or
-             proxy_user.username |> ilike(^"%#{value}%"))
-    )
-  end
-
-  defp apply_proxy_user_filter(query, op, value, false) when op in ["eq", "not_eq"] do
-    filter(query, proxy_user.display_name == ^value or proxy_user.username == ^value)
-  end
-
-  defp apply_proxy_user_filter(query, op, value, true) when op in ["eq", "not_eq"] do
-    filter(query, proxy_user.display_name != ^value and proxy_user.username != ^value)
-  end
-
-  defp apply_proxy_user_filter(query, _operator, _value, _negate), do: query
-
-  # ============================================================================
   # Test result
   # ============================================================================
 
@@ -772,7 +732,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   # Header NAMES are case-insensitive (RFC 9110 §5.1). Stored header keys keep
   # their original casing, so key lookups match case-insensitively via
-  # `lower(key)` (the search `key` is already lowercased by the caller). This
+  # `lower(key)` (the search `key` is already lowercased by the client). This
   # also matches legacy rows whose keys were stored lowercased. Header VALUES
   # remain matched exactly, preserving prior semantics.
   defp apply_headers_key_value_filter(query, {req, resp}, key, val, true) do
@@ -1156,13 +1116,12 @@ defmodule Alternera.Search.Fields.HttpExchange do
       "method",
       "status_code",
       "client_ip",
-      "proxy_user_id",
+      "client_id",
       "connection_id",
       "parent_exchange_id",
       "trace_id",
       "secrets",
-      "proxy_user_name",
-      "proxy_user",
+      "client",
       "headers",
       "query_params",
       "request_body",
@@ -1194,7 +1153,6 @@ defmodule Alternera.Search.Fields.HttpExchange do
       "alpn_protocol",
       "auth_method",
       "auth_ip",
-      "caller",
       "usage_plan",
       "http2_stream_id",
       "pipeline_reductions",
@@ -1276,11 +1234,6 @@ defmodule Alternera.Search.Fields.HttpExchange do
         type: :string,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "Connection ID"
-      },
-      "proxy_user_name" => %{
-        type: :string,
-        operators: [:eq, :not_eq, :contains, :not_contains],
-        label: "Proxy User"
       },
       "headers" => %{
         type: :json,
@@ -1586,10 +1539,10 @@ defmodule Alternera.Search.Fields.HttpExchange do
         operators: [:eq, :not_eq, :contains, :not_contains],
         label: "Auth IP"
       },
-      "caller" => %{
+      "client" => %{
         type: :string,
         operators: [:eq, :not_eq, :contains, :not_contains],
-        label: "Caller"
+        label: "Client"
       },
       "usage_plan" => %{
         type: :string,

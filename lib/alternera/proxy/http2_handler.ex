@@ -284,7 +284,7 @@ defmodule Alternera.Proxy.Http2Handler do
     end
   end
 
-  # An h2c connection whose source address resolved no proxy user and that
+  # An h2c connection whose source address resolved no client and that
   # has no other identity — on the plain port, or on the TLS leg without a
   # client certificate or relay channel (`HttpProxyServer` sets
   # `authenticate_first_headers: true` on both). A preface carries no
@@ -410,7 +410,7 @@ defmodule Alternera.Proxy.Http2Handler do
   end
 
   # `auth_match: :all` with `:password`: the request must carry credentials
-  # resolving to the SAME proxy user the certificate identified (029 contract
+  # resolving to the SAME client the certificate identified (029 contract
   # §8). Uses `resolve_password_credentials/1`, NOT `authenticate/2` — the
   # full policy evaluation cannot see the certificate and would wrongly
   # re-fail the already-satisfied `:client_cert` method.
@@ -645,7 +645,7 @@ defmodule Alternera.Proxy.Http2Handler do
     do: " (the tenant's outbound protocols cannot serve HTTP/2 inbound)"
 
   defp refusal_hint(:password_credentials_required) do
-    " — the client certificate identified a proxy user whose `auth_match: :all` " <>
+    " — the client certificate identified a client whose `auth_match: :all` " <>
       "still owes `:password`, and the first HEADERS frame carried no matching " <>
       "`proxy-authorization`. HTTP/2 has no head for a byte-relay tunnel to inject " <>
       "credentials into (HPACK cannot be spliced), so this combination is not " <>
@@ -729,8 +729,8 @@ defmodule Alternera.Proxy.Http2Handler do
       # http_exchange rows record an honest nil instead of a dangling id.
       inbound_connection_id: inbound_connection_id,
       prefix_bytes: prefix_bytes,
-      # Per-proxy-user auth context — the codec reads it for mock/spy version
-      # pinning, record opt-out, and auth_method / proxy_user_id on recordings.
+      # Per-client auth context — the codec reads it for mock/spy version
+      # pinning, record opt-out, and auth_method / client_id on recordings.
       # Without threading it here every H2 exchange saw `auth_info: nil`.
       auth_info: auth_info,
       # SETTINGS was sent up-front in `attempt_streaming_forward` so the
@@ -759,7 +759,7 @@ defmodule Alternera.Proxy.Http2Handler do
   end
 
   # Record the inbound TCP connection on the byte-faithful H2 path. Called
-  # only when the caller's `auth_info` doesn't already carry an
+  # only when the client's `auth_info` doesn't already carry an
   # `inbound_connection_id` — i.e. h2c prior-knowledge (HTTPS+ALPN records
   # during the TLS auth flow). Returns the new id or nil on tenant-less /
   # error paths so the holder can still run without linking exchanges.
@@ -793,7 +793,7 @@ defmodule Alternera.Proxy.Http2Handler do
         target_port: nil,
         tenant_id: tenant_id
       }
-      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+      |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue
@@ -1085,7 +1085,7 @@ defmodule Alternera.Proxy.Http2Handler do
               # Mint h2c proxy clients set `:authority` to their connect
               # target (the proxy itself) and put the real upstream in
               # the `host` request header. We extract host here so the
-              # caller can use it as upstream when `:authority` is self.
+              # client can use it as upstream when `:authority` is self.
               host_header = regular_header(headers, "host")
               # The TLS leg's `auth_match: :all` password extra is checked
               # against this — H2's equivalent of the H1 head's

@@ -9,8 +9,7 @@ defmodule Alternera.Repo.Migrations.AddPipelineLinkedExchangeSnapshot do
   add_pipeline_linked_exchange_snapshot`. The backfill is by hand: every
   pipeline linked to an exchange that is still stored gets its copy, built
   in SQL in the shape `Testing.ExchangeSnapshot.build_for_pipeline/1`
-  builds (`snapshot_select_sql/0`; a test compares the two on the same
-  exchange). Pipelines whose exchange is already gone get none. Down drops
+  builds (`snapshot_select_sql/0`). Pipelines whose exchange is already gone get none. Down drops
   the columns, copies included.
   """
 

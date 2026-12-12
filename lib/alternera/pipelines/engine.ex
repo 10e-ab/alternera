@@ -22,7 +22,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Pipelines.StepVars
   alias Alternera.Pipelines.VariableReaders
   alias Alternera.Pipelines.WireSecrets
-  alias Alternera.Proxy.CallerGroups
+  alias Alternera.Proxy.ClientGroups
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
   alias Alternera.SingleFlight
@@ -572,10 +572,10 @@ defmodule Alternera.Pipelines.Engine do
   # Direct pipeline evaluation without GenServer serialization
   # This is the hot path - must be fast and concurrent
   defp do_apply_pipelines_direct(request, tenant_id, start_time, opts) do
-    # The caller's groups, for `caller_group` conditions (`Proxy.CallerGroups`):
+    # The client's groups, for `client_group` conditions (`Proxy.ClientGroups`):
     # read here, past the host fast path, so a request no pipeline can match
     # never looks them up.
-    request = CallerGroups.stamp(request)
+    request = ClientGroups.stamp(request)
 
     metadata = %{
       tenant_id: tenant_id,
@@ -1800,8 +1800,8 @@ defmodule Alternera.Pipelines.Engine do
           # `ExchangeBuffer`); present here so every row has the same keys.
           response_time_us: nil,
           status_code: nil,
-          caller_key: nil,
-          caller_name: nil,
+          client_ref: nil,
+          client_name: nil,
           usage_plan_id: nil,
           environment_id: nil,
           inserted_at: now

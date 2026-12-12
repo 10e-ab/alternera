@@ -34,7 +34,7 @@ defmodule Alternera.Assistant.MigrationGuidesTest do
   | Their piece | Here | How |
   |---|---|---|
   | An Acme route | A pipeline's host pattern and conditions | recipe:send_requests_to_another_host |
-  | An Acme key policy | Caller sign-in, API key | The site's Sign-in |
+  | An Acme key policy | Client sign-in, API key | The site's Sign-in |
 
   ###### No equivalent
 

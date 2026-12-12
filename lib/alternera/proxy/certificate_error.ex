@@ -428,7 +428,7 @@ defmodule Alternera.Proxy.CertificateError do
             # dropped. Every row here therefore HAS a registration, and the
             # error message already names which of its checks failed.
             {:client_handshake, :proxy_client_cert_rejected} ->
-              "The certificate presented from #{record.host} is registered but failed a check - the error message names which one. Review its registration and the proxy user it is assigned to."
+              "The certificate presented from #{record.host} is registered but failed a check - the error message names which one. Review its registration and the client it is assigned to."
 
             {_, :unknown} ->
               "Review error details and contact support if issue persists"

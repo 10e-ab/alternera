@@ -49,10 +49,10 @@ defmodule AlterneraWeb.TestsLive.EditorPatchNavigationTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp clients(tenant, test) do
+  defp participants(tenant, test) do
     case Sessions.lookup(Sessions.key(tenant.id, :test, test.id)) do
       nil -> []
-      pid -> Session.snapshot(pid).clients
+      pid -> Session.snapshot(pid).participants
     end
   end
 
@@ -63,7 +63,7 @@ defmodule AlterneraWeb.TestsLive.EditorPatchNavigationTest do
        %{conn: conn} = ctx do
     {:ok, view, _html} = live(conn, "/tests/#{ctx.one.id}/edit")
     _ = render(view)
-    assert [_] = clients(ctx.tenant, ctx.one)
+    assert [_] = participants(ctx.tenant, ctx.one)
 
     assert has_element?(
              view,
@@ -82,8 +82,8 @@ defmodule AlterneraWeb.TestsLive.EditorPatchNavigationTest do
     assert has_element?(view, "#test-editor-component-#{ctx.two.id} > #test-editor")
     refute has_element?(view, "#test-editor-component-#{ctx.one.id}")
     _ = render(view)
-    assert clients(ctx.tenant, ctx.one) == []
-    assert [_] = clients(ctx.tenant, ctx.two)
+    assert participants(ctx.tenant, ctx.one) == []
+    assert [_] = participants(ctx.tenant, ctx.two)
 
     # Close comes back to the first editor without leaving the page.
     view |> element("#test-editor-cancel") |> render_click()
@@ -91,7 +91,7 @@ defmodule AlterneraWeb.TestsLive.EditorPatchNavigationTest do
 
     assert stack_key(view, ctx.one)
     _ = render(view)
-    assert clients(ctx.tenant, ctx.two) == []
-    assert [_] = clients(ctx.tenant, ctx.one)
+    assert participants(ctx.tenant, ctx.two) == []
+    assert [_] = participants(ctx.tenant, ctx.one)
   end
 end

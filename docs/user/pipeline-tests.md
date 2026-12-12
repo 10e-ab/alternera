@@ -98,7 +98,7 @@ captured with ([creating tests with
 headers](tests.md#creating-tests-with-headers)):
 `ALTERNERA-TEST-CREATE: pipeline` beside an
 `ALTERNERA-TEST-ID`, alone or in a list with `mock` and `spy`. The
-same proxy-user opt-in, tenant switches and `-INCLUDE-URL`,
+same client opt-in, tenant switches and `-INCLUDE-URL`,
 `-EXCLUDE-URL` and `-MAX-DEPTH` filters apply.
 
 The test is saved as **Save as pipeline test** saves one, owned by the

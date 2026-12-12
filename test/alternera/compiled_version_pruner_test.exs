@@ -1,7 +1,7 @@
 defmodule Alternera.CompiledVersionPrunerTest do
   @moduledoc """
   `CompiledVersionPruner` keeps the newest N compiled versions per kind and
-  NEVER deletes the active version or a version pinned on a proxy user, then
+  NEVER deletes the active version or a version pinned on a client, then
   re-derives the status row's available-version lists.
   """
 
@@ -107,7 +107,7 @@ defmodule Alternera.CompiledVersionPrunerTest do
       store_test_versions(tenant.id, :mock, 1..6)
       store_test_versions(tenant.id, :spy, 1..4)
       {:ok, _} = TestsStorage.set_active_version_by_type(tenant.id, :mock, 1)
-      create_proxy_user(tenant, %{mock_version: 2, spy_version: 1})
+      create_client(tenant, %{mock_version: 2, spy_version: 1})
 
       {:ok, pins} = CompiledVersionPruner.pinned_versions(tenant.id)
       assert pins == %{mock: [2], spy: [1]}

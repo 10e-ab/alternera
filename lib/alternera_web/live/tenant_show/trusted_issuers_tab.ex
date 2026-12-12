@@ -2,7 +2,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
   @moduledoc """
   LiveComponent for the tenant's trusted issuers
   (`Alternera.Accounts.TrustedIssuer`): the identity providers whose
-  tokens a reverse site may sign callers in with. An issuer is one of two
+  tokens a reverse site may sign clients in with. An issuer is one of two
   kinds, picked in the form with a segmented control:
 
   * Key set (JWT), `:jwt` — the token is a JWT the proxy verifies alone
@@ -22,7 +22,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
   (`ReverseSite.trusted_issuer_ids`). On every successful write the parent
   LiveView `send_update`s `ReverseSitesTab` so the site form's issuer list
   stays in step. `UsagePlansTab` has the parent ask for a reload of the
-  plans the form offers for unmapped callers (`reload_usage_plans`).
+  plans the form offers for unmapped clients (`reload_usage_plans`).
   """
 
   use AlterneraWeb, :live_component
@@ -30,7 +30,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
 
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Testing.AuthProfile
-  alias AlterneraWeb.TenantShow.{CallerUsage, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ClientUsage, UsagePlansTab}
 
   @kind_options [{"jwt", "Key set (JWT)"}, {"introspection", "Introspection"}]
   @kinds Enum.map(@kind_options, &elem(&1, 0))
@@ -107,7 +107,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
     end
   end
 
-  # Unmapped callers (spec 068 S6): the issuer's most active unmapped
+  # Unmapped clients (spec 068 S6): the issuer's most active unmapped
   # subjects, read when the modal opens, since each read goes to the
   # database and asks every node.
   def handle_event("show_subjects", %{"id" => id}, socket) do
@@ -120,13 +120,13 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
          |> assign(:subjects_issuer, issuer)
          |> assign(
            :subjects_plan,
-           CallerUsage.get_plan(tenant_id, issuer.unmapped_usage_plan_id, current_user)
+           ClientUsage.get_plan(tenant_id, issuer.unmapped_usage_plan_id, current_user)
          )
-         |> assign(:can_reset_usage, CallerUsage.can_reset?(current_user, tenant_id))
+         |> assign(:can_reset_usage, ClientUsage.can_reset?(current_user, tenant_id))
          |> load_subjects()}
 
       {:error, message} ->
-        Logger.warning("Trusted issuer not found for its unmapped callers: #{id}")
+        Logger.warning("Trusted issuer not found for its unmapped clients: #{id}")
         notify_parent({:error, message})
         {:noreply, socket}
     end
@@ -136,7 +136,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
     {:noreply, socket |> assign(:subjects_issuer, nil) |> assign(:subjects, nil)}
   end
 
-  def handle_event("reset_subject", %{"caller-key" => key}, socket) do
+  def handle_event("reset_subject", %{"client-ref" => key}, socket) do
     %{tenant_id: tenant_id, current_user: current_user, subjects_issuer: issuer} =
       socket.assigns
 
@@ -148,16 +148,16 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
 
         {:noreply, socket}
 
-      not CallerUsage.can_reset?(current_user, tenant_id) ->
+      not ClientUsage.can_reset?(current_user, tenant_id) ->
         Logger.warning(
           "Refused to reset the usage of #{key} in tenant #{tenant_id}: not a tenant admin"
         )
 
-        notify_parent({:error, "Only a tenant admin may reset a caller's usage"})
+        notify_parent({:error, "Only a tenant admin may reset a client's usage"})
         {:noreply, socket}
 
       true ->
-        case CallerUsage.reset(tenant_id, key) do
+        case ClientUsage.reset(tenant_id, key) do
           :ok ->
             subject = String.replace_prefix(key, "subject:" <> issuer.id <> ":", "")
             notify_parent({:success, "Usage of #{subject} reset"})
@@ -308,7 +308,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
 
   defp load_subjects(socket) do
     %{tenant_id: tenant_id, subjects_issuer: issuer, subjects_plan: plan} = socket.assigns
-    assign(socket, :subjects, CallerUsage.issuer_subjects(tenant_id, issuer.id, plan))
+    assign(socket, :subjects, ClientUsage.issuer_subjects(tenant_id, issuer.id, plan))
   end
 
   defp find_issuer(socket, id) do

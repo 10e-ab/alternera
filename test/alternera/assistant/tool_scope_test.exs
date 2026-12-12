@@ -73,7 +73,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
           :create_reverse_site,
           :create_trusted_issuer,
           :create_usage_plan,
-          :create_proxy_user_jwt_subject,
+          :create_client_jwt_subject,
           :set_auth_profile_token,
           :create_auth_profile,
           :update_auth_profile,
@@ -107,7 +107,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
   end
 
   # What a tool's action puts into its result when it hands out a secret
-  # it just minted: a proxy user's password, a generated private key.
+  # it just minted: a client's password, a generated private key.
   @secret_markers ~r/plaintext_password|private_key_pem/
 
   test "every tool whose action can return a minted secret is never offered" do
@@ -118,7 +118,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
           do: tool.name
 
     # The scan finds the known ones, so it reads the right blocks.
-    assert :create_proxy_user in returning_secrets
+    assert :create_client in returning_secrets
     assert :generate_proxy_client_cert in returning_secrets
 
     assert returning_secrets -- ToolScope.never_for_assistant() == [],
@@ -162,7 +162,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
 
     refute :search_http_proxy_logs in narrowed
     refute :fetch_auth_profile_token in narrowed
-    refute :regenerate_proxy_user in narrowed
+    refute :regenerate_client in narrowed
     assert :list_pipelines in narrowed
     assert :join_editing_session in narrowed
   end

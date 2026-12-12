@@ -180,7 +180,7 @@ defmodule Alternera.Conformance do
       script: "conformance/suites/http11probe-forward.exs",
       target: "forward proxy port",
       # Docker as above, plus host prerequisites the preflight verifies
-      # with a real request: an IP-bound proxy user for the relay's source
+      # with a real request: an IP-bound client for the relay's source
       # address, and `probe` resolving to the origin (and allowlisted) on
       # the PROXY host — see the runner's moduledoc for why the two ends
       # must resolve the same name differently.
@@ -209,7 +209,7 @@ defmodule Alternera.Conformance do
       script: "conformance/suites/http-garden-forward.exs",
       target: "forward proxy port, vs reference transducers",
       # Docker as above, plus host prerequisites the runner's preflight
-      # verifies with a real request: an IP-bound proxy user for the relay's
+      # verifies with a real request: an IP-bound client for the relay's
       # source address, `a` resolving to loopback, `a` on the SSRF allowlist.
       requires: [:docker]
     }

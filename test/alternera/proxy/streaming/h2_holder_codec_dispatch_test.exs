@@ -40,7 +40,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecDispatchTest do
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
   import Alternera.TestHelpers,
-    only: [assert_eventually: 1, create_proxy_user: 1, create_proxy_user: 2, create_tenant: 0]
+    only: [assert_eventually: 1, create_client: 1, create_client: 2, create_tenant: 0]
 
   alias Alternera.Pipelines
   alias Alternera.Proxy.StreamBudget
@@ -307,11 +307,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecDispatchTest do
         get_headers(authority, "/mocked") ++
           [{"alternera-test-id", "update-me"}, {"alternera-test-update", "mock"}]
 
-      # The headers act only for a proxy user that is opted in.
-      opted_in = create_proxy_user(tenant, %{test_control_headers: true})
+      # The headers act only for a client that is opted in.
+      opted_in = create_client(tenant, %{test_control_headers: true})
 
       conn =
-        connect(tenant.id, auth_info: %{record_exchange: false, proxy_user_id: opted_in.id})
+        connect(tenant.id, auth_info: %{record_exchange: false, client_id: opted_in.id})
 
       conn = send_request(conn, 1, update_headers)
       {_conn, status, body, _} = read_response(conn, 1)
@@ -320,12 +320,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecDispatchTest do
       assert body == "upstream:MISSING", "expected the upstream's answer, got #{inspect(body)}"
       assert_receive {:upstream_hit, %{path: "/mocked"}}, 2_000
 
-      # For a proxy user that is not opted in the header is an ordinary
+      # For a client that is not opted in the header is an ordinary
       # request header: the request is matched like any other, and the mock
       # answers it.
-      plain = create_proxy_user(tenant)
+      plain = create_client(tenant)
 
-      conn = connect(tenant.id, auth_info: %{record_exchange: false, proxy_user_id: plain.id})
+      conn = connect(tenant.id, auth_info: %{record_exchange: false, client_id: plain.id})
       conn = send_request(conn, 1, update_headers)
       {_conn, "200", "served-by-mock", _} = read_response(conn, 1)
       refute_receive {:upstream_hit, _}, 300

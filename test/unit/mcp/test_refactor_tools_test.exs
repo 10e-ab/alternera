@@ -371,7 +371,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
       mock(ctx, "members", %{
         priority: 1,
         conditions: %{
-          "0" => %{"type" => "caller_group", "operator" => "equals", "value" => "partners"}
+          "0" => %{"type" => "client_group", "operator" => "equals", "value" => "partners"}
         }
       })
 
@@ -391,7 +391,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
 
       assert {:ok, replay} = run(ctx, :replay_test_changes, %{changes: changes})
       assert [%{test: "members", reason: reason}] = replay.left_out_tests
-      assert reason =~ "caller_group"
+      assert reason =~ "client_group"
 
       viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
 
@@ -408,7 +408,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
       name: members
       type: mock
       conditions:
-        - type: caller_group
+        - type: client_group
           operator: equals
           value: partners
       status_code: 200
@@ -417,7 +417,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
       assert {:error, message} =
                run(ctx, :replay_test_changes, %{changes: [%{text: text, create: true}]})
 
-      assert Exception.message(message) =~ "caller_group"
+      assert Exception.message(message) =~ "client_group"
     end
 
     test "a masked reader cannot replay a url row that reads the query", ctx do

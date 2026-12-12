@@ -270,7 +270,7 @@ defmodule Alternera.SystemTest.PipelineAuthorizeRenewalTest do
     H.create_pipeline!(%{ctx | host_pattern: "localhost"}, "credentials #{callee}", callee, %{
       conditions: [
         %{"type" => "path", "operator" => "starts_with", "pattern" => callee},
-        %{"type" => "proxy_user", "value" => ctx.caller.id}
+        %{"type" => "client", "value" => ctx.caller.id}
       ],
       before: [authorize()],
       implementation: [H.upstream_step()]

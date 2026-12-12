@@ -396,7 +396,7 @@ defmodule AlterneraWeb.Components.BlockedAddressNote do
             <% end %>
             <p :if={@port_entry} id={"#{@id}-port"}>
               <code class="font-mono">{@entry}</code>
-              allows every port of the host to every proxy user. To allow this port alone, write
+              allows every port of the host to every client. To allow this port alone, write
               <code class="font-mono">{@port_entry}</code>
               instead.
             </p>

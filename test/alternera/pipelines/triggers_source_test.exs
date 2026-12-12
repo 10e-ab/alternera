@@ -42,7 +42,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest.CallingSource do
     case Outbound.call(
            context,
            %{method: "POST", url: url, headers: headers},
-           as: {:proxy_user, context.proxy_user_id}
+           as: {:client, context.as_client_id}
          ) do
       {:ok, %{body: body}} -> {:ok, [%{id: "m-1", handle: "h-1", body: body}]}
       {:error, type, message} -> {:error, type, message}
@@ -62,7 +62,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
   @moduledoc """
   A message source opened by the proxy (`Pipelines.Triggers.Source`): its
   settings resolved from the tenant's variables, its secret revealed, its
-  calls made as the trigger's proxy user and unrecorded, with no exchange
+  calls made as the trigger's client and unrecorded, with no exchange
   around them. The forward side is stubbed for the test's own process tree
   (`Alternera.ScopedEnv`).
   """
@@ -102,7 +102,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
   end
 
   defp spec(tenant, settings),
-    do: %{tenant_id: tenant.id, proxy_user_id: @user, source: "sqs", source_settings: settings}
+    do: %{tenant_id: tenant.id, as_client_id: @user, source: "sqs", source_settings: settings}
 
   describe "available/0 and schema/1" do
     test "list the plugins that offer a source, by name, and read a source's settings" do
@@ -183,7 +183,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
   end
 
   describe "a source opened by the proxy" do
-    test "gets its settings resolved and its secret revealed, and calls as the proxy user, unrecorded",
+    test "gets its settings resolved and its secret revealed, and calls as the client, unrecorded",
          %{tenant: tenant} do
       settings = %{"queue_url" => "https://{{QUEUE_HOST}}/q", "key" => "{{secret.QUEUE_KEY}}"}
 
@@ -196,7 +196,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
 
       assert_received {:called, call}
       assert call.url == "https://queue.example/q"
-      assert call.proxy_user_id == @user
+      assert call.as_client_id == @user
       assert call.tenant_id == tenant.id
       assert call.record_exchange == false
       assert call.parent_exchange_id == nil

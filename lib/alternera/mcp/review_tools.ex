@@ -1,7 +1,7 @@
 defmodule Alternera.Mcp.ReviewTools do
   @moduledoc """
   MCP tools for the tenant's shared test review (spec 060): list what needs
-  review, join the review as a lease client, claim an item, read it, propose
+  review, join the review as a lease participant, claim an item, read it, propose
   a verdict for a person to take, or carry a verdict out.
 
   The review has two kinds of item, named by an `item` string:
@@ -14,11 +14,11 @@ defmodule Alternera.Mcp.ReviewTools do
   ## Sessions and the token
 
   `join_review_session` returns a `token`: url-safe Base64 (no padding) of
-  `tenant_id|review|client_id`, with the same rules as
+  `tenant_id|review|participant_id`, with the same rules as
   `Mcp.EditingTools`: it carries no secret, every call checks the tenant,
-  that the client is a lease client (`mcp:...`) and that the session still
+  that the participant is a lease participant (`mcp:...`) and that the session still
   holds it, joined by the caller (same user, same API key). A token whose
-  session or client is gone is `review_session_gone`; the agent joins again.
+  session or participant is gone is `review_session_gone`; the agent joins again.
   `list_review_items` and `get_review_item` need no session.
 
   ## Verdicts
@@ -93,12 +93,15 @@ defmodule Alternera.Mcp.ReviewTools do
 
       run fn _input, context ->
         with {:ok, tenant_id} <- tenant(context),
-             {:ok, client_id, snapshot} <- open_and_join(tenant_id, context.actor) do
+             {:ok, participant_id, snapshot} <- open_and_join(tenant_id, context.actor) do
           result =
             snapshot
             |> Map.drop([:tenant_id])
             |> Map.update!(:proposals, &Map.values/1)
-            |> Map.merge(%{token: encode_token(tenant_id, client_id), client_id: client_id})
+            |> Map.merge(%{
+              token: encode_token(tenant_id, participant_id),
+              participant_id: participant_id
+            })
 
           {:ok, jsonify(result)}
         end
@@ -112,8 +115,9 @@ defmodule Alternera.Mcp.ReviewTools do
       argument :since_seq, :integer, allow_nil?: false, description: "The seq you have"
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "get review changes", fn pid, client_id ->
-          case Session.changes_since(pid, client_id, input.arguments.since_seq) do
+        with_session(context, input.arguments.token, "get review changes", fn pid,
+                                                                              participant_id ->
+          case Session.changes_since(pid, participant_id, input.arguments.since_seq) do
             {:ok, changes} -> {:ok, jsonify(changes)}
             {:error, reason} -> session_error("get review changes", reason)
           end
@@ -133,10 +137,11 @@ defmodule Alternera.Mcp.ReviewTools do
         description: "What you are doing there, a few words (at most 200 characters)"
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "focus review item", fn pid, client_id ->
+        with_session(context, input.arguments.token, "focus review item", fn pid,
+                                                                             participant_id ->
           args = input.arguments
 
-          case Session.focus(pid, client_id, args[:item], args[:note]) do
+          case Session.focus(pid, participant_id, args[:item], args[:note]) do
             :ok -> {:ok, %{"ok" => true}}
             {:error, reason} -> session_error("focus review item", reason)
           end
@@ -180,10 +185,10 @@ defmodule Alternera.Mcp.ReviewTools do
 
         with {:ok, parsed} <- parse_item(args.item),
              :ok <- check_verdict(parsed, args.verdict, args[:args] || %{}) do
-          with_session(context, args.token, "propose review verdict", fn pid, client_id ->
+          with_session(context, args.token, "propose review verdict", fn pid, participant_id ->
             case Session.propose(
                    pid,
-                   client_id,
+                   participant_id,
                    args.item,
                    args.verdict,
                    args.reason,
@@ -221,8 +226,8 @@ defmodule Alternera.Mcp.ReviewTools do
 
         with {:ok, parsed} <- parse_item(args.item),
              :ok <- check_verdict(parsed, args.verdict, verdict_args) do
-          with_session(context, args.token, "apply review verdict", fn pid, client_id ->
-            apply_verdict(pid, client_id, parsed, args, verdict_args, context)
+          with_session(context, args.token, "apply review verdict", fn pid, participant_id ->
+            apply_verdict(pid, participant_id, parsed, args, verdict_args, context)
           end)
         end
       end
@@ -283,8 +288,9 @@ defmodule Alternera.Mcp.ReviewTools do
       argument :token, :string, allow_nil?: false, description: "From join_review_session"
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "leave review session", fn pid, client_id ->
-          :ok = Session.leave(pid, client_id)
+        with_session(context, input.arguments.token, "leave review session", fn pid,
+                                                                                participant_id ->
+          :ok = Session.leave(pid, participant_id)
           {:ok, %{"ok" => true}}
         end)
       end
@@ -348,7 +354,8 @@ defmodule Alternera.Mcp.ReviewTools do
     end
   end
 
-  defp participant(client), do: Map.take(client, [:name, :client_kind, :mode, :focus])
+  defp participant(participant),
+    do: Map.take(participant, [:name, :participant_kind, :mode, :focus])
 
   defp list_updates(scope_ids, actor, tenant_id, claims) do
     if Licensing.feature_enabled?(:test_staleness) do
@@ -690,10 +697,10 @@ defmodule Alternera.Mcp.ReviewTools do
   defp arg(args, key) when is_map(args),
     do: Enum.find_value(args, fn {k, v} -> if to_string(k) == key, do: v end)
 
-  defp apply_verdict(pid, client_id, {type, id}, arguments, verdict_args, context) do
+  defp apply_verdict(pid, participant_id, {type, id}, arguments, verdict_args, context) do
     opts = [actor: context.actor, tenant: context.tenant]
 
-    with :ok <- focus_first(pid, client_id, arguments.item),
+    with :ok <- focus_first(pid, participant_id, arguments.item),
          {:ok, result} <- run_verdict(type, id, arguments.verdict, verdict_args, opts) do
       {:ok,
        jsonify(
@@ -705,8 +712,8 @@ defmodule Alternera.Mcp.ReviewTools do
     end
   end
 
-  defp focus_first(pid, client_id, item) do
-    case Session.focus(pid, client_id, item, nil) do
+  defp focus_first(pid, participant_id, item) do
+    case Session.focus(pid, participant_id, item, nil) do
       :ok ->
         :ok
 
@@ -899,8 +906,8 @@ defmodule Alternera.Mcp.ReviewTools do
   # that idles out between the two is opened again.
   defp open_and_join(tenant_id, actor) do
     case Sessions.open_and_join(tenant_id, actor, lease: true) do
-      {:ok, _pid, client_id, snapshot} ->
-        {:ok, client_id, snapshot}
+      {:ok, _pid, participant_id, snapshot} ->
+        {:ok, participant_id, snapshot}
 
       {:error, :denied} ->
         ErrorLog.log("join review session", :denied)
@@ -922,13 +929,13 @@ defmodule Alternera.Mcp.ReviewTools do
     end
   end
 
-  defp encode_token(tenant_id, client_id),
-    do: Base.url_encode64("#{tenant_id}|review|#{client_id}", padding: false)
+  defp encode_token(tenant_id, participant_id),
+    do: Base.url_encode64("#{tenant_id}|review|#{participant_id}", padding: false)
 
   defp decode_token(token) do
     with {:ok, raw} <- Base.url_decode64(token, padding: false),
-         [tenant_id, "review", "mcp:" <> _ = client_id] <- String.split(raw, "|", parts: 3) do
-      {:ok, tenant_id, client_id}
+         [tenant_id, "review", "mcp:" <> _ = participant_id] <- String.split(raw, "|", parts: 3) do
+      {:ok, tenant_id, participant_id}
     else
       _ -> :error
     end
@@ -936,9 +943,9 @@ defmodule Alternera.Mcp.ReviewTools do
 
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),
-         {:ok, pid, client_id} <- resolve(token, tenant_id, context.actor, operation) do
+         {:ok, pid, participant_id} <- resolve(token, tenant_id, context.actor, operation) do
       try do
-        fun.(pid, client_id)
+        fun.(pid, participant_id)
       catch
         :exit, {:timeout, _call} = reason ->
           ErrorLog.log(operation, {:session_timeout, reason})
@@ -956,10 +963,10 @@ defmodule Alternera.Mcp.ReviewTools do
   end
 
   defp resolve(token, tenant_id, actor, operation) do
-    with {:ok, ^tenant_id, client_id} <- decode_token(token),
+    with {:ok, ^tenant_id, participant_id} <- decode_token(token),
          pid when is_pid(pid) <- Sessions.lookup(tenant_id),
-         true <- held_by?(pid, client_id, actor) do
-      {:ok, pid, client_id}
+         true <- held_by?(pid, participant_id, actor) do
+      {:ok, pid, participant_id}
     else
       _ ->
         ErrorLog.log(operation, :review_session_gone)
@@ -967,8 +974,8 @@ defmodule Alternera.Mcp.ReviewTools do
     end
   end
 
-  defp held_by?(pid, client_id, actor) do
-    Session.held_by?(pid, client_id, actor)
+  defp held_by?(pid, participant_id, actor) do
+    Session.held_by?(pid, participant_id, actor)
   catch
     :exit, _ -> false
   end

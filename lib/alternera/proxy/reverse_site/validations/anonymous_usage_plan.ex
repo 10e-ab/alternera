@@ -2,7 +2,7 @@ defmodule Alternera.Proxy.ReverseSite.Validations.AnonymousUsagePlan do
   @moduledoc """
   Refuses an anonymous usage plan on a site whose `sign_in` is not
   `:optional`: an open site counts no one, and a site that requires sign-in
-  has no anonymous callers. Reads the attributes as they will be stored, so
+  has no anonymous clients. Reads the attributes as they will be stored, so
   a site moved off `:optional` must drop its anonymous plan in the same
   write.
   """

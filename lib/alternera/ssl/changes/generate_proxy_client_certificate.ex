@@ -16,7 +16,7 @@ defmodule Alternera.SSL.Changes.GenerateProxyClientCertificate do
   `force_change_attribute`d — the resource has no key column to put it in),
   and copied into the created record's `__metadata__[:private_key_pem]` by
   an `after_action` hook, mirroring the "shown once" idiom used for
-  `Alternera.Accounts.ProxyUser` password minting. Once the create
+  `Alternera.Accounts.Client` password minting. Once the create
   response is sent, the key is gone — rotation is generate-new +
   delete-old, same as an uploaded certificate.
   """
@@ -45,7 +45,7 @@ defmodule Alternera.SSL.Changes.GenerateProxyClientCertificate do
     |> Ash.Changeset.set_context(%{generated_private_key_pem: generated.private_key_pem})
     |> Ash.Changeset.after_action(&attach_private_key_metadata/2)
     # Reuse the upload path's validation + derivation verbatim (fingerprint
-    # uniqueness pre-check, proxy_user tenant-membership check, expiry
+    # uniqueness pre-check, client tenant-membership check, expiry
     # check, and subject/serial/fingerprint/validity derivation). That
     # validation defers to `before_action` — i.e. runs AFTER policy
     # authorization — see its moduledoc; calling it here keeps that

@@ -111,7 +111,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
         Map.merge(
           %{
             "pipeline_id" => "audit",
-            "proxy_user_id" => "named-user",
+            "as_client_id" => "named-user",
             "inputs" => [%{"name" => "order", "value" => "42"}]
           },
           settings
@@ -149,7 +149,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
       assert {:ok,
               %{
                 pipeline_id: "p",
-                proxy_user_id: nil,
+                as_client_id: nil,
                 inputs: [],
                 run_timeout_ms: 10_000,
                 when_full: :fail,
@@ -175,8 +175,8 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
       assert {:error, ["Async: record_runs is true or false"]} =
                Async.init(%{"pipeline_id" => "p", "record_runs" => "no"})
 
-      assert {:error, ["Async: proxy_user_id is a proxy user's id"]} =
-               Async.init(%{"pipeline_id" => "p", "proxy_user_id" => 7})
+      assert {:error, ["Async: as_client_id is a client's id"]} =
+               Async.init(%{"pipeline_id" => "p", "as_client_id" => 7})
 
       assert {:error, ["Async: input 2: a is passed twice"]} =
                Async.init(%{
@@ -221,7 +221,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
                method: "GET",
                url: "http://async.alternera/caller/audit-step",
                tenant_id: ^t,
-               proxy_user_id: "named-user",
+               as_client_id: "named-user",
                timeout_ms: 10_000,
                parent_exchange_id: "parent",
                depth: 1,
@@ -243,23 +243,23 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
 
     test "made without a named user is the exchange's own, which needs no grant",
          %{tenant: t} do
-      request = Map.put(@request, :auth_info, %{proxy_user_id: "signed-in"})
-      settings = Map.delete(async()["settings"], "proxy_user_id")
+      request = Map.put(@request, :auth_info, %{client_id: "signed-in"})
+      settings = Map.delete(async()["settings"], "as_client_id")
 
       result = run(t, [%{async() | "settings" => settings}], request)
 
       assert entry(result, "audit-step").outcome == :started
-      assert_receive {:async_call, %{proxy_user_id: "signed-in", as_own_user: true}, _, _}
+      assert_receive {:async_call, %{as_client_id: "signed-in", as_own_user: true}, _, _}
     end
 
-    test "without a named user or a signed-in one fails no_proxy_user and starts nothing",
+    test "without a named user or a signed-in one fails no_client and starts nothing",
          %{tenant: t} do
-      settings = Map.delete(async()["settings"], "proxy_user_id")
+      settings = Map.delete(async()["settings"], "as_client_id")
 
       {result, _log} = with_log(fn -> run(t, [%{async() | "settings" => settings}]) end)
 
       assert result.status == :error
-      assert result.error.type == "no_proxy_user"
+      assert result.error.type == "no_client"
       refute_receive {:async_call, _, _, _}, 100
     end
 
@@ -356,12 +356,12 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
             "value" => "10.0.0.9"
           }),
           branch.("parent-user", %{
-            "type" => "proxy_user",
+            "type" => "client",
             "operator" => "equals",
             "value" => "parent-user"
           }),
           branch.("run-user", %{
-            "type" => "proxy_user",
+            "type" => "client",
             "operator" => "equals",
             "value" => "named-user"
           })
@@ -371,7 +371,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
       request =
         Map.merge(@dry, %{
           client_ip: "10.0.0.9",
-          auth_info: %{proxy_user_id: "parent-user", method: "basic"}
+          auth_info: %{client_id: "parent-user", method: "basic"}
         })
 
       result = run(t, [Map.put(inline(), "steps", [choice])], request)
@@ -399,9 +399,9 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
       assert entry(result, "after").outcome == :applied
     end
 
-    test "needs no proxy user and takes no slot", %{tenant: t} do
+    test "needs no client and takes no slot", %{tenant: t} do
       Application.put_env(:alternera, :max_async_runs, 0)
-      step = async() |> update_in(["settings"], &Map.delete(&1, "proxy_user_id"))
+      step = async() |> update_in(["settings"], &Map.delete(&1, "as_client_id"))
 
       result = run(t, [step], @dry)
 
@@ -506,7 +506,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
         "settings" =>
           Map.merge(
             %{
-              "proxy_user_id" => "named-user",
+              "as_client_id" => "named-user",
               "inputs" => [%{"name" => "order", "value" => "42"}]
             },
             settings
@@ -587,7 +587,7 @@ defmodule Alternera.Pipelines.Constructs.AsyncTest do
       callee: %{id: "audit", name: "audit", tenant_id: "t"},
       values: %{},
       fields: %{tenant_id: "t", depth: 1},
-      proxy_user_id: "u",
+      as_client_id: "u",
       own_user?: false,
       timeout_ms: 1_000,
       record?: true,

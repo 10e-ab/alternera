@@ -15,7 +15,7 @@ defmodule Alternera.Accounts.Changes.InvalidateApiKeyCache do
   key cannot be located from the record. Every cached key for that user is
   dropped and re-verified on the next call.
 
-  Mirrors `InvalidateProxyUserAuthCache`: resource-level rather than at the call
+  Mirrors `InvalidateClientAuthCache`: resource-level rather than at the call
   sites, and in `after_transaction` so the cache is cleared only once the write
   has committed.
 

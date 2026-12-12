@@ -57,7 +57,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
     tenant = create_tenant(%{name: "Run Tenant #{System.unique_integer([:positive])}"})
 
     bot =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         display_name: "Lookup bot",
         auth_methods: [:password],
         auth_match: :any,
@@ -77,7 +77,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
               "method" => "GET",
               "url" => "https://api.example.test/lookup",
               "target" => %{"in" => "vars", "name" => "result"},
-              "proxy_user_id" => bot.id
+              "as_client_id" => bot.id
             }
           }
         ]

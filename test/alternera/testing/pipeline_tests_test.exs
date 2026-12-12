@@ -175,8 +175,8 @@ defmodule Alternera.Testing.PipelineTestsTest do
 
     test "takes every call a Request step made, from the execution and the child exchanges",
          %{tenant: tenant, admin: admin} do
-      proxy_user =
-        TestHelpers.create_proxy_user(tenant, %{
+      client =
+        TestHelpers.create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           pipelines_may_act_as: true
@@ -189,7 +189,7 @@ defmodule Alternera.Testing.PipelineTestsTest do
           "url" => "https://auth.example/token",
           "method" => "POST",
           "target" => %{"in" => "vars", "name" => "token"},
-          "proxy_user_id" => proxy_user.id
+          "as_client_id" => client.id
         }
       }
 
@@ -242,8 +242,8 @@ defmodule Alternera.Testing.PipelineTestsTest do
 
   describe "an Async step's run" do
     setup %{tenant: tenant} do
-      proxy_user =
-        TestHelpers.create_proxy_user(tenant, %{
+      client =
+        TestHelpers.create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           pipelines_may_act_as: true
@@ -255,7 +255,7 @@ defmodule Alternera.Testing.PipelineTestsTest do
         "settings" => %{
           "url" => "https://audit.example/notify",
           "method" => "GET",
-          "proxy_user_id" => proxy_user.id
+          "as_client_id" => client.id
         }
       }
 
@@ -569,8 +569,8 @@ defmodule Alternera.Testing.PipelineTestsTest do
     # recorded: the run is refused rather than calling out, and says why.
     test "a pipeline that did not run on the exchange and makes a call",
          %{tenant: tenant, admin: admin} do
-      proxy_user =
-        TestHelpers.create_proxy_user(tenant, %{
+      client =
+        TestHelpers.create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           pipelines_may_act_as: true
@@ -583,7 +583,7 @@ defmodule Alternera.Testing.PipelineTestsTest do
           "url" => "https://auth.example/token",
           "method" => "POST",
           "target" => %{"in" => "vars", "name" => "token"},
-          "proxy_user_id" => proxy_user.id
+          "as_client_id" => client.id
         }
       }
 

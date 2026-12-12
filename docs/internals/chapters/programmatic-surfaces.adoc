@@ -39,10 +39,10 @@ test-mode flag, rather than by resource policies.
   (<<tenant-tokens>>). Unauthenticated by session or key and outside every
   router pipeline; the client authenticates with its client id and secret.
 
-| Caller-assertion keys
+| Signing keys
 | `GET /.well-known/alternera/:tenant_id/jwks.json`
-| The tenant's public JWKs an upstream verifies an `Alternera-Caller`
-  assertion with (`CallerKeysController`), outside every router pipeline;
+| The tenant's public JWKs an upstream verifies an `Alternera-Client`
+  assertion with (`TokenKeysController`), outside every router pipeline;
   an empty set for a tenant with no key or no such tenant.
 |===
 
@@ -70,7 +70,7 @@ declares its own routes in a `json_api` block. Two conventions recur:
 * A create action should not accept `tenant_id`. Multitenancy fills it in,
   and accepting it turns it into a required body attribute in the
   generated schema. The SSL resources and `ReverseSite` follow the rule;
-  `Pipeline`, `Test`, `Scenario`, `Variable` and `ProxyUser` accept it. `Pipeline` and
+  `Pipeline`, `Test`, `Scenario`, `Variable` and `Client` accept it. `Pipeline` and
   `Variable` also run a `SetTenantFromRoute` change that fills it from the
   path, ahead of anything the body says, and so does `ReverseSite`, which
   does not accept it.
@@ -208,7 +208,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ReviewTools` | Review sessions: joining and leaving one, listing and reading its items and changes, focusing an item, proposing and applying a verdict, and the dismissed changes.
 | `ApiDefinitionTools`, `ApiExampleTools` | API definitions (importing, inferring and generating one, saving, releasing, the active version, adding a pipeline, traffic checks, drift and drift fixes) and their examples.
 | `SchemaTools` | The schema registry: listing, reading, saving and deleting schemas, and `format_yaml`.
-| `UsagePlanTools` | Usage plans and per-caller usage: `get_caller_usage`, `reset_caller_usage`.
+| `UsagePlanTools` | Usage plans and per-client usage: `get_client_usage`, `reset_client_usage`.
 | `StoreTools` | Stores: listing them and their keys, reading and deleting an entry, clearing a store, updating its configuration.
 | `ResourceTools` | Resource packages' records: listing resources, querying (a filter, or the Resources page's simple or advanced search), reading, creating, updating and deleting records, their change history and `run_resource_calculation`.
 | `ResourceSearchTools` | The Resources page's search fields and saved searches: describing, listing, reading, creating, updating, deleting and running them.
@@ -216,7 +216,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `AssistantTools` | `assistant_permission` and `propose_form_values`, which only the assistant calls (<<assistant>>).
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
-| `AdminTools` | Proxy users, memberships, users, variables and authorization profiles.
+| `AdminTools` | Clients, memberships, users, variables and authorization profiles.
 | `MetricsTools` | Pool statistics, memory, stream budgets, partitions, cleanup.
 | `ObservatoryTools` | Running and reading system, load, conformance and download runs.
 | `SessionTools` | Listing tenants and switching the active one.
@@ -353,16 +353,16 @@ and the OTP application and version its module belongs to.
 `get_pipeline_text`, `check_pipeline_text` and `save_pipeline_text`
 (`Mcp.PipelineTextTools`) carry a pipeline as the Text layout's YAML
 (`ExportImport.PipelineText`). `render/2` writes the export's
-`proxy_user_name` beside a step's `proxy_user_id` and the access block's
-`access_proxy_user_names`, read from the pipeline's tenant
-(`Exporter.proxy_user_names_of/1`, no read when the pipeline names no
-proxy user); `parse/2` drops both, so a save keeps the ids alone. The
+`as_client_name` beside a step's `as_client_id` and the access block's
+`access_client_names`, read from the pipeline's tenant
+(`Exporter.client_names_of/1`, no read when the pipeline names no
+client); `parse/2` drops both, so a save keeps the ids alone. The
 editor's Text layout (`PipelinesLive.Editor.TextMode`) passes the names
 in instead: it keeps them in `:text_user_names`, read when the text opens
 and again only when a session message brings an id it has not seen,
 because its template renders the text on every render. The History
 comparison's text diff (`FlowHistory.text_diff/2`) reads the names of
-both revisions' proxy users once and writes them the same way. A save
+both revisions' clients once and writes them the same way. A save
 reads the text (`parse/2`), checks
 it with `Pipelines.Validation.validate/2`, places each error on its line
 (`diagnostics/2`) and only then runs the `create_pipeline` or
@@ -717,8 +717,8 @@ matches the newest exchanges of the last `hours` (at most 200) with
 `TestMatcher.matches?/2` against the enabled mocks, then spies, before and
 after the change, and lists by id the exchanges that reach another test
 or the same mock with other answer fields. It reads no body and no
-signed-in caller, so a change with a request-body, `proxy_user`,
-`caller_group` or `caller_scope` row is refused, and a caller who
+signed-in client, so a change with a request-body, `client`,
+`client_group` or `client_scope` row is refused, and a caller who
 reads masked cannot replay a row on a header or query parameter the tenant masks, or one
 that can reach a URL's query string (a `url` row other than an
 `equals_without_query`, or an `equals` or `starts_with` whose pattern
@@ -775,7 +775,7 @@ where a `super_admin` key satisfies every clause. Several groups (`AdminTools`, 
 the underlying read or write with `authorize?: false`, so the resource's
 policies do not run at all on this path; that is why licence gates are
 restated on this path rather than inherited. `:multi_tenant`,
-`:masking_access`, `:compiled_proxy_users`, `:secure_ingress`,
+`:masking_access`, `:compiled_clients`, `:secure_ingress`,
 `:compiled_pipelines` and `:rate_limiting` are checked inside the action
 bodies, a raise or an error tuple that each action's rescue clause turns
 into a tool error. Either way, changing a resource policy does not
@@ -935,7 +935,7 @@ session must stick to one node.
   always applies here: `GET /api/test/exchanges?tenant_id=` reads another
   tenant's traffic only where the key's user holds a role, and without the
   parameter reads the key's own tenant. The installation-wide routes
-  (the metrics report, engine statistics, the proxy-user cache, the
+  (the metrics report, engine statistics, the client cache, the
   passthrough flush) name no tenant and need only a valid key. Four are
   judged installation-wide instead — `tenant_admin` in the key's own
   tenant, or the licensed bypass for a tenant-less one — because what they
@@ -1000,24 +1000,24 @@ session must stick to one node.
   the editor's order instead of the sorted order Ymlr gives a small map,
   leaving what a step's `configuration` and the labels hold alphabetical;
   version 6 writes a step's `settings` as `configuration` and, for a
-  step of a plugin in `PluginRegistry.proxy_user_plugin_ids/0` (Request,
-  Anypoint MQ), `proxy_user_name` beside `proxy_user_id` (an archive reads the
-  tenant's proxy users once, `Exporter.proxy_user_names/1`). The importer
+  step of a plugin in `PluginRegistry.as_client_plugin_ids/0` (Request,
+  Anypoint MQ), `client_name` beside `client_id` (an archive reads the
+  tenant's clients once, `Exporter.client_names/1`). The importer
   reads either key, preferring `configuration` with a preview warning when
-  a step has both, and re-points a `proxy_user_id` the tenant does not have
+  a step has both, and re-points a `client_id` the tenant does not have
   (compared trimmed) at its one user of that display name that pipelines
-  may act as. A display name is unique in its tenant (`ProxyUser`'s
+  may act as. A display name is unique in its tenant (`Client`'s
   `:unique_display_name` identity, an exact match, the index
-  `proxy_users_unique_display_name_index` on `tenant_id` and
+  `clients_unique_display_name_index` on `tenant_id` and
   `display_name`), so a name finds one user at most; the user may still
-  lack the grant. An access block writes `access_proxy_user_names` (id to
-  display name) beside `access_proxy_users`, and the importer re-points an
-  id the tenant does not have at its one proxy user of that name, granted
+  lack the grant. An access block writes `access_client_names` (id to
+  display name) beside `access_clients`, and the importer re-points an
+  id the tenant does not have at its one client of that name, granted
   or not; an id no single name finds is kept, lets no one in, and the
   preview warns. With `keep_access: true` (the Import page's **Keep this
   environment's access**, offered for a release file) `Importer` writes
   none of the file's access blocks: a pipeline the tenant has, by id or
-  name, keeps its `access_groups`, `access_proxy_users` and
+  name, keeps its `access_groups`, `access_clients` and
   `access_scopes`, and a new one gets empty ones. Version 7 adds a pipeline's tests under `tests`
   (`Testing.PipelineTests.export_tests/2`, read back by `PipelineTests.import_tests`). Version 8
   adds the tenant's recipes (`Pipelines.Recipe`), which Export All
@@ -1171,29 +1171,29 @@ session must stick to one node.
   `StepFiles.store/5`), so a pipeline it skips or refuses stores none,
   and a refused file leaves the pipeline that pins it refused by its
   save. It reports `files` (stored, unchanged, failed). Format version 17
-  adds the tenant's environments, variables, reverse sites and proxy
-  users (`ExportImport.TenantResources`), which Export All (the
+  adds the tenant's environments, variables, reverse sites and
+  clients (`ExportImport.TenantResources`), which Export All (the
   `ExportController` route and the MCP `export_all`) passes to
   `Archive.create_archive/4` as `tenant_resources:` (a map of group to
   documents). `TenantResources.export/2` reads without policies, so each
-  caller passes `proxy_users: false` unless its actor is a tenant admin
-  or test admin (`EffectiveRole.one_of?/3`), the roles `ProxyUser`'s
+  caller passes `clients: false` unless its actor is a tenant admin
+  or test admin (`EffectiveRole.one_of?/3`), the roles `Client`'s
   read policy admits; the group is then empty. The archive writes one
-  `environments/`, `variables/`, `reverse_sites/` or `proxy_users/`
+  `environments/`, `variables/`, `reverse_sites/` or `clients/`
   entry per document, counted in `resource_counts` only when there are
   any. Every reference is by name: a variable's environment, a
-  site's server certificate, usage plans and trusted issuers, a proxy
-  user's usage plan and reverse sites. A secret variable's value is never
-  written and a proxy user's credentials are never carried. The group of
+  site's server certificate, usage plans and trusted issuers, a
+  client's usage plan and reverse sites. A secret variable's value is never
+  written and a client's credentials are never carried. The group of
   the variables is `:tenant_variables` inside the importer, whose
   `:variables` key already holds the variables the pipelines need.
   `Format.migrate/2` from 16 empties the document's `:tenant_resources`.
   Apply writes the four groups first, in the order they refer to each
   other, before the schemas, API definitions and pipelines, which refer to
-  sites and proxy users; when it created proxy users, the importer reads
-  the tenant's proxy users again before it re-points the pipelines' ids.
+  sites and clients; when it created clients, the importer reads
+  the tenant's clients again before it re-points the pipelines' ids.
   Each record is matched by its key (an environment's or site's name, a
-  variable's environment and key, a proxy user's display name), skipped
+  variable's environment and key, a client's display name), skipped
   under `create_only`, `unchanged` when equal, and written otherwise;
   two records sharing a key refuse the entry. Only the fields a document
   states are compared and written (`TenantResources.stated/3`, a null
@@ -1216,7 +1216,7 @@ session must stick to one node.
   sites of a cycle (a swap), which no order can write. A name the tenant lacks is left unset
   with a warning. Writes run as the actor when there is one.
   `include_environments`, `include_variables`, `include_reverse_sites`
-  and `include_proxy_users` leave a group out; the preview's
+  and `include_clients` leave a group out; the preview's
   `tenant_resource_groups` names the groups the file carries, whatever
   is left out, for the import page's Include boxes. Format version 18 adds
   the records of the resource packages (`ExportImport.ResourceRecords`):
@@ -1275,7 +1275,7 @@ session must stick to one node.
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
   `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/`,
   `api_definitions/`, `environments/`, `variables/`, `reverse_sites/` or
-  `proxy_users/`) declared over
+  `clients/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`, and a step's file to
   `files/`. Both mount

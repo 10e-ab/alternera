@@ -13,7 +13,7 @@ defmodule Alternera.Plugins.Request do
           %{"output" => "headers", "key" => "etag",
             "to" => %{"in" => "vars", "name" => "translation_etag"}}
         ],
-        "proxy_user_id" => "0192…",
+        "as_client_id" => "0192…",
         "success_statuses" => ["2xx"],
         "follow_redirects" => false,
         "retry" => %{"max_attempts" => 3, "delay_ms" => 200, "backoff" => "exponential",
@@ -39,13 +39,13 @@ defmodule Alternera.Plugins.Request do
   marks the variables header rows write (`header_vars`) so the recording
   redacts them as those headers (`Pipelines.StepVars`).
 
-  The call goes to the forward side as the proxy user `proxy_user_id`
+  The call goes to the forward side as the client `as_client_id`
   names, in process (`Plugin.Provisional.Outbound`): forward-side pipelines matched
   on the service's host and that user run on it and add the service's
   credentials, so the step holds none (FR-045, FR-047); the outbound
   controls apply (FR-043); the call is recorded as an exchange of its own,
   linked to this one (FR-050). The user must be of the tenant, active and
-  granted to pipelines ("pipelines may act as this user"), checked at
+  granted to pipelines ("pipelines may act as this client"), checked at
   save; a grant removed later fails the step with `not_found` (FR-045a).
 
   ## Results and errors
@@ -105,8 +105,8 @@ defmodule Alternera.Plugins.Request do
   The step reaches outside (`side_effect?/0`). In the editor's preview
   (`dry_run?`) it sends nothing and says what it would call, as whom, and
   the call's `fingerprint`: a keyed HMAC of the method, the URL, the
-  resolved headers (names lowercased, sorted), the body and the proxy
-  user, the values a real run sends. Played (the preview's Play) it runs
+  resolved headers (names lowercased, sorted), the body and the
+  client, the values a real run sends. Played (the preview's Play) it runs
   for real and also returns `record`, a copy of the request as built and
   of the response as it came, bodies cut at 64 KB
   (`Plugin.Provisional.SavedOutput.copy_body/1`).
@@ -157,7 +157,7 @@ defmodule Alternera.Plugins.Request do
     name: "Request",
     settings: :cast,
     description:
-      "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews."
+      "Calls an HTTP or HTTPS service as a client and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews."
 
   require Logger
 
@@ -209,7 +209,7 @@ defmodule Alternera.Plugins.Request do
       headers: {["headers"], headers(Settings.rows(cast, ["headers"]))},
       source: {["source"], source(cast, access)},
       targets: {["targets"], checked_rows(cast.targets || [], direction)},
-      proxy_user_id: {["proxy_user_id"], proxy_user(values["proxy_user_id"])},
+      as_client_id: {["as_client_id"], client(values["as_client_id"])},
       success_statuses: {["success_statuses"], success_statuses(values, cast.raw)},
       retry: {["retry", "on"], retry}
     }
@@ -230,7 +230,7 @@ defmodule Alternera.Plugins.Request do
            source: ok.source,
            target: body_target(ok.targets),
            targets: ok.targets,
-           proxy_user_id: ok.proxy_user_id,
+           as_client_id: ok.as_client_id,
            success_statuses: ok.success_statuses,
            follow_redirects: values["follow_redirects"],
            retry: ok.retry,
@@ -517,15 +517,15 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
-  # A proxy user's id: a UUID in its hyphenated form, either case.
+  # A client's id: a UUID in its hyphenated form, either case.
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
 
-  defp proxy_user(id) do
+  defp client(id) do
     id = String.trim(id)
 
     if Regex.match?(@uuid, id),
       do: {:ok, String.downcase(id)},
-      else: {:error, "proxy_user_id is not a proxy user's id"}
+      else: {:error, "as_client_id is not a client's id"}
   end
 
   # The cast reads an empty list as unset and fills the default, but a
@@ -793,7 +793,7 @@ defmodule Alternera.Plugins.Request do
     with_marks(
       %{
         would_call: "#{opts.method} #{url}",
-        as_proxy_user_id: opts.proxy_user_id,
+        as_client_id: opts.as_client_id,
         targets: Enum.map(rows(opts), &describe_row/1),
         writes_response: writes_response?(rows(opts)),
         fingerprint: fingerprint,
@@ -846,7 +846,7 @@ defmodule Alternera.Plugins.Request do
   @doc """
   The fingerprint of a resolved call (`Plugin.Provisional.SavedOutput.fingerprint/1`, a keyed
   HMAC) of its method, URL, headers (names lowercased, sorted with their
-  values), body and proxy user. The dry run and the real run compute it from the
+  values), body and client. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call. A secret reference
   counts as the setting writes it, without the exchange's token
   (`Plugin.Provisional.Outbound.unstamp/1`), which differs on every exchange. A
@@ -866,7 +866,7 @@ defmodule Alternera.Plugins.Request do
       Outbound.unstamp(request.url),
       headers,
       fingerprint_body(request.body),
-      request.proxy_user_id
+      request.as_client_id
     ])
   end
 
@@ -891,7 +891,7 @@ defmodule Alternera.Plugins.Request do
          shown_url: origin <> shown_path(path),
          headers: outgoing_headers(inputs, opts.headers, content_type),
          body: body,
-         proxy_user_id: opts.proxy_user_id,
+         as_client_id: opts.as_client_id,
          redact_credentials?: false,
          references: %{
            url: opts.origin <> opts.path,
@@ -1387,7 +1387,7 @@ defmodule Alternera.Plugins.Request do
 
         result =
           Outbound.call(context, request,
-            as: {:proxy_user, request.proxy_user_id},
+            as: {:client, request.as_client_id},
             timeout_ms: left,
             cap: opts.response_cap,
             send_traceparent: trace_choice(opts),
@@ -1875,7 +1875,7 @@ defmodule Alternera.Plugins.Request do
         type: :list,
         required: false,
         description:
-          "Headers sent with the call; values may hold templates and tenant variables, a credential as a secret one (`Bearer {{secret.API_KEY}}`), which the call's recording shows as the reference. The framing headers (Host, Content-Length, Connection, …) are the proxy's. A credential's value does not belong here: name a secret variable, or let a forward-side pipeline matched on the service's host and the proxy user add it.",
+          "Headers sent with the call; values may hold templates and tenant variables, a credential as a secret one (`Bearer {{secret.API_KEY}}`), which the call's recording shows as the reference. The framing headers (Host, Content-Length, Connection, …) are the proxy's. A credential's value does not belong here: name a secret variable, or let a forward-side pipeline matched on the service's host and the client add it.",
         item: %{
           fields: [
             %{
@@ -1909,13 +1909,13 @@ defmodule Alternera.Plugins.Request do
         "At least one row; the response body to one place at most. A step whose body row writes its direction's body runs in the body phase, where the response status is no longer written."
       ),
       %{
-        key: "proxy_user_id",
+        key: "as_client_id",
         # Who the call is made as: the step's own choice.
         configurable: false,
         type: :string,
         required: true,
         description:
-          "The proxy user the call is made as: one of the tenant's, active, with \"Pipelines may act as this user\" granted. Forward-side pipelines matched on this user run on the call."
+          "The client the call is made as: one of the tenant's, active, with \"Pipelines may act as this client\" granted. Forward-side pipelines matched on this user run on the call."
       },
       %{
         key: "success_statuses",

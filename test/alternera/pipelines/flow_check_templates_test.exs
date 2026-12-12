@@ -37,7 +37,7 @@ defmodule Alternera.Pipelines.FlowCheckTemplatesTest do
       for text <- [
             "plain",
             "${var.x} ${var.x.y.z} ${error.message} ${steps.a.status} ${input.n}",
-            "${context.tier} ${path.id} ${client_cert.subject} ${caller.key}",
+            "${context.tier} ${path.id} ${client_cert.subject} ${client.ref}",
             "${method} ${path} ${client_ip} ${request_id} ${timestamp} ${allowed_methods}",
             "{{NAME}} {{secret.TOKEN}}"
           ] do

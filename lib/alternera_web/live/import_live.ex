@@ -18,7 +18,7 @@ defmodule AlterneraWeb.ImportLive do
 
   @accepted_extensions ~w(.yaml .yml .zip)
 
-  # The environments, variables, reverse sites and proxy users of an
+  # The environments, variables, reverse sites and clients of an
   # Export all file (`Importer`'s `@resource_includes`): the preview's and
   # the results' key, the Include assign and option, the tick's value and
   # its label.
@@ -28,7 +28,7 @@ defmodule AlterneraWeb.ImportLive do
     # need, whatever this tick says.
     {:tenant_variables, :include_variables, "variables", "Variables in the file"},
     {:reverse_sites, :include_reverse_sites, "reverse_sites", "Reverse sites"},
-    {:proxy_users, :include_proxy_users, "proxy_users", "Proxy users"},
+    {:clients, :include_clients, "clients", "Clients"},
     {:systems, :include_systems, "systems", "Systems"},
     {:dismissed_hosts, :include_dismissed_hosts, "dismissed_hosts", "Dismissed hosts"}
   ]
@@ -57,7 +57,7 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_environments, true)
       |> assign(:include_variables, true)
       |> assign(:include_reverse_sites, true)
-      |> assign(:include_proxy_users, true)
+      |> assign(:include_clients, true)
       |> assign(:include_systems, true)
       |> assign(:include_dismissed_hosts, true)
       |> assign(:keep_access, false)
@@ -371,7 +371,7 @@ defmodule AlterneraWeb.ImportLive do
             <% resource_summary = Map.get(@preview.summary, :resources, %{}) %>
             <% resource_total =
               resource_totals(if(@include_resources, do: resource_summary, else: %{})) %>
-            <%!-- Environments, variables, reverse sites and proxy users: a
+            <%!-- Environments, variables, reverse sites and clients: a
                   group left out is not in the summary's counts. --%>
             <% tenant_total = tenant_resource_totals(@preview.summary) %>
             <% total_create =
@@ -527,7 +527,7 @@ defmodule AlterneraWeb.ImportLive do
               include_environments: @include_environments,
               include_variables: @include_variables,
               include_reverse_sites: @include_reverse_sites,
-              include_proxy_users: @include_proxy_users,
+              include_clients: @include_clients,
               include_systems: @include_systems,
               include_dismissed_hosts: @include_dismissed_hosts
             } %>
@@ -956,7 +956,7 @@ defmodule AlterneraWeb.ImportLive do
                 <span class="text-sm">
                   <span class="font-medium">Keep this environment's access</span>
                   <span class="block text-xs text-gray-600 dark:text-gray-300">
-                    A pipeline that is here keeps its own access settings (groups, proxy users, scopes); a new one takes the file's.
+                    A pipeline that is here keeps its own access settings (groups, clients, scopes); a new one takes the file's.
                   </span>
                 </span>
               </label>
@@ -1252,7 +1252,7 @@ defmodule AlterneraWeb.ImportLive do
                   <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
-              <%!-- Environments, variables, reverse sites and proxy users,
+              <%!-- Environments, variables, reverse sites and clients,
                     a card per group the import touched. --%>
               <div
                 :for={{group, _key, value, label} <- tenant_resource_groups()}
@@ -1598,7 +1598,7 @@ defmodule AlterneraWeb.ImportLive do
     end
   end
 
-  # Environments, variables, reverse sites and proxy users: each written
+  # Environments, variables, reverse sites and clients: each written
   # with the user's own rights, so no role is checked here.
   def handle_event("toggle_include", %{"group" => group}, socket)
       when group in @tenant_resource_values do
@@ -1934,7 +1934,7 @@ defmodule AlterneraWeb.ImportLive do
     do:
       "Adds new tests and pipelines and replaces matching ones with the file's version: " <>
         "a field the file does not state is reset to its default or cleared, bodies included. " <>
-        "Environments, variables, sites and proxy users keep a field the file leaves out."
+        "Environments, variables, sites and clients keep a field the file leaves out."
 
   defp import_mode_help(_mode), do: ""
 
@@ -1995,7 +1995,7 @@ defmodule AlterneraWeb.ImportLive do
   defp tenant_resource_groups, do: @tenant_resource_groups
 
   # The summed counts of the environments, variables, reverse sites and
-  # proxy users the preview would write.
+  # clients the preview would write.
   defp tenant_resource_totals(summary) do
     @tenant_resource_groups
     |> Enum.map(fn {group, _key, _value, _label} -> Map.get(summary, group, %{}) end)

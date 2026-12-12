@@ -16,9 +16,8 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
   `Proxy.RecordedBody`), and `as_exchange/1` turns it back into an
   exchange-shaped map the preview, `Pipelines.JsonPaths` and
   `PipelinesLive.NameHints` take. The migration that added the column
-  builds the same map in SQL for the pipelines linked before it
-  (`AddPipelineLinkedExchangeSnapshot.snapshot_select_sql/0`); a test keeps
-  the two equal, so a change to one is a change to both.
+  built the same map in SQL, once, for the pipelines linked before it
+  (`AddPipelineLinkedExchangeSnapshot.snapshot_select_sql/0`).
 
   A body over 64 KB is cut at the last whole UTF-8 character at or before
   64 KB, so the cut text stays valid UTF-8 (a jsonb string must be).
@@ -74,7 +73,7 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
       "status_code" => fetch(exchange, :status_code),
       "response_time_us" => fetch(exchange, :response_time_us),
       "client_ip" => fetch(exchange, :client_ip),
-      "proxy_user_id" => fetch(exchange, :proxy_user_id),
+      "client_id" => fetch(exchange, :client_id),
       "requested_at" => format_datetime(fetch(exchange, :requested_at))
     }
   end
@@ -131,7 +130,7 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
   # The fields `as_exchange/1` gives back, as the exchange's atom keys.
   @exchange_fields ~w(method url request_headers response_headers query_params
     request_text_body response_text_body status_code response_time_us client_ip
-    proxy_user_id request_content_type response_content_type request_body_size
+    client_id request_content_type response_content_type request_body_size
     response_body_size request_body_decompressed response_body_decompressed
     request_is_truncated response_is_truncated request_storage_type
     response_storage_type original_request original_response rewritten_bodies)a
@@ -342,7 +341,7 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
       status_code: nil,
       response_time_us: nil,
       client_ip: nil,
-      proxy_user_id: nil,
+      client_id: nil,
       requested_at: nil
     }
   end

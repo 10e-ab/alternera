@@ -170,7 +170,7 @@ defmodule Alternera.Integration.ValidateApiAfterOnAnswerTest do
         else: Application.delete_env(:alternera, :forward_call)
     end)
 
-    user = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+    user = TestHelpers.create_client(ctx.tenant, %{pipelines_may_act_as: true})
     source = if before == [], do: %{}, else: %{"source" => %{"in" => "request_body"}}
 
     insert_pipeline(%{
@@ -189,7 +189,7 @@ defmodule Alternera.Integration.ValidateApiAfterOnAnswerTest do
             Map.merge(source, %{
               "method" => "POST",
               "url" => "https://prices.example/price",
-              "proxy_user_id" => user.id,
+              "as_client_id" => user.id,
               "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
             })
         }

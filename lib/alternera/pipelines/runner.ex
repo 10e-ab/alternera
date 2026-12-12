@@ -9194,7 +9194,7 @@ defmodule Alternera.Pipelines.Runner do
          callee: callee,
          values: values,
          fields: fields,
-         proxy_user_id: user,
+         as_client_id: user,
          own_user?: own?,
          timeout_ms: step.opts.run_timeout_ms,
          record?: step.opts.record_runs?,
@@ -9236,19 +9236,19 @@ defmodule Alternera.Pipelines.Runner do
 
   defp async_by(_callee, _step, _frame, _fields), do: nil
 
-  # The proxy user the step names (granted, checked on save and by the
+  # The client the step names (granted, checked on save and by the
   # forward side), else the one the exchange signed in as, read from the
   # request as the door gave it (`exchange/1`), which no step writes.
-  defp async_user(%{opts: %{proxy_user_id: id}}, _frame) when is_binary(id), do: {:ok, id, false}
+  defp async_user(%{opts: %{as_client_id: id}}, _frame) when is_binary(id), do: {:ok, id, false}
 
   defp async_user(_step, frame) do
     case get_in(frame.ex, [:request, :auth_info]) do
-      %{proxy_user_id: id} when is_binary(id) and id != "" ->
+      %{client_id: id} when is_binary(id) and id != "" ->
         {:ok, id, true}
 
       _none ->
-        {:error, "no_proxy_user",
-         "the request signed in as no proxy user: name the one the run is made as (proxy_user_id)"}
+        {:error, "no_client",
+         "the request signed in as no client: name the one the run is made as (as_client_id)"}
     end
   end
 
@@ -9298,7 +9298,7 @@ defmodule Alternera.Pipelines.Runner do
   # step inside one runs live and not here, so a dry run shows a choice's
   # head and neutral steps only. What it does to the message is dropped, and its
   # failure is recorded under the step (`run_error` in the summary) without
-  # failing it. Its outcomes are the step's `calls`. Neither a proxy user
+  # failing it. Its outcomes are the step's `calls`. Neither a client
   # nor a slot is needed: no call is made as anyone.
   defp async_in_place(step, context, frame) do
     with {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
@@ -9332,7 +9332,7 @@ defmodule Alternera.Pipelines.Runner do
 
   # The request a live run is made with (`AsyncRun.run/1`), as its steps
   # would see it: a GET of the run's URL with no headers and no body, from
-  # the forward side's loopback address, signed in as the run's proxy user
+  # the forward side's loopback address, signed in as the run's client
   # by the pipeline method (`ForwardCall`'s `auth_info`). Nothing of the
   # starting request's client, sign-in or body comes along.
   defp async_request(step, frame) do
@@ -9365,15 +9365,15 @@ defmodule Alternera.Pipelines.Runner do
 
     {user_id, name} =
       case step.opts do
-        %{proxy_user_id: id} when is_binary(id) -> {id, nil}
-        _own -> {Map.get(signed_in, :proxy_user_id), Map.get(signed_in, :display_name)}
+        %{as_client_id: id} when is_binary(id) -> {id, nil}
+        _own -> {Map.get(signed_in, :client_id), Map.get(signed_in, :display_name)}
       end
 
     %{
       method: "pipeline",
       ip: AsyncRun.client_ip(),
       tenant_id: tenant_of(frame),
-      proxy_user_id: user_id,
+      client_id: user_id,
       display_name: name
     }
   end

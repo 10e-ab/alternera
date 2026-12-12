@@ -8,7 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
     * `pipelines_exchange_id` deep links pre-fill the exchange filter.
     * The Refresh button (#pipeline-executions-refresh) reloads without crashing.
     * Old `monitor_tab=applied_pipelines` deep links redirect here.
-    * The Caller column, and an expanded row's caller and usage plan.
+    * The Client column, and an expanded row's client and usage plan.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -132,12 +132,12 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
     refute html =~ "Applied Rules"
   end
 
-  test "the Caller column names the exchange's caller, and the details its plan", %{
+  test "the Client column names the exchange's client, and the details its plan", %{
     conn: conn,
     tenant: tenant
   } do
     pipeline =
-      insert_pipeline(%{tenant_id: tenant.id, name: "Caller demo", host_pattern: "c.test"})
+      insert_pipeline(%{tenant_id: tenant.id, name: "Client demo", host_pattern: "c.test"})
 
     plan =
       Alternera.Accounts.UsagePlan
@@ -153,8 +153,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
         tenant_id: tenant.id,
         pipeline_id: pipeline.id,
         original_url: "https://c.test/orders",
-        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
-        caller_name: "Partner A",
+        client_ref: "client:0192f3a0-0000-7000-8000-000000000001",
+        client_name: "Partner A",
         usage_plan_id: plan.id
       })
 
@@ -181,9 +181,9 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
     |> element("#pipeline-executions-stream [data-row-id='#{signed_in.id}'] [phx-value-id]")
     |> render_click()
 
-    caller = view |> element("#execution-caller-#{signed_in.id}-content") |> render()
-    assert caller =~ "Partner A"
-    assert caller =~ "Gold partners"
+    client = view |> element("#execution-client-#{signed_in.id}-content") |> render()
+    assert client =~ "Partner A"
+    assert client =~ "Gold partners"
   end
 
   test "triggered runs are listed under Started by Trigger, kept out of Traffic", %{

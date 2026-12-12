@@ -284,9 +284,9 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
     default: %{},
     doc: "step id => the step's description, shown under the step in the step lists"
 
-  attr :proxy_user_names, :map,
+  attr :client_names, :map,
     default: %{},
-    doc: "proxy user id => display name, for a Request step's \"would call … as …\""
+    doc: "client id => display name, for a Request step's \"would call … as …\""
 
   attr :streaming, :map,
     default: %{},
@@ -517,7 +517,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           :if={match?({:ok, _}, @preview)}
           result={elem(@preview, 1)}
           descriptions={@descriptions}
-          proxy_user_names={@proxy_user_names}
+          client_names={@client_names}
           streaming={@streaming}
           viewer={@viewer}
           recorded={@inputs && Map.get(@inputs, :recorded)}
@@ -998,7 +998,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
 
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
-  attr :proxy_user_names, :map, default: %{}
+  attr :client_names, :map, default: %{}
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :recorded, :list, default: nil
@@ -1071,7 +1071,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           label="Request body"
           body={@result.bodies.request || passed(@result, :request)}
           descriptions={@descriptions}
-          proxy_user_names={@proxy_user_names}
+          client_names={@client_names}
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.request_body}
@@ -1123,7 +1123,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           steps={@result.request_outcomes}
           settings_tenant_id={@result.tenant_id}
           descriptions={@descriptions}
-          proxy_user_names={@proxy_user_names}
+          client_names={@client_names}
           controls_for={@controls.request}
         >
           <:step_state :let={step}>
@@ -1172,7 +1172,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
             id={"#{@dom_prefix}pipeline-preview-outer-on-error-#{index}-steps"}
             steps={handler.outcomes}
             settings_tenant_id={@result.tenant_id}
-            proxy_user_names={@proxy_user_names}
+            client_names={@client_names}
           />
         </div>
       </.section>
@@ -1230,7 +1230,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
               steps={@result.response.outcomes}
               settings_tenant_id={@result.tenant_id}
               descriptions={@descriptions}
-              proxy_user_names={@proxy_user_names}
+              client_names={@client_names}
               controls_for={@controls.response}
             >
               <:step_state :let={step}>
@@ -1260,7 +1260,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           label="Response body"
           body={@result.bodies.response || passed(@result, :response)}
           descriptions={@descriptions}
-          proxy_user_names={@proxy_user_names}
+          client_names={@client_names}
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.response_body}
@@ -1281,7 +1281,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         variables={Map.get(@result, :variables)}
         recorded={@recorded}
         way_out={Map.get(@result, :way_out)}
-        proxy_user_names={@proxy_user_names}
+        client_names={@client_names}
         tenant_id={@result.tenant_id}
         exchange_id={@viewer.exchange_id}
         dom_prefix={@dom_prefix}
@@ -1303,7 +1303,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   attr :variables, :map, default: nil
   attr :recorded, :list, default: nil
   attr :way_out, :map, default: nil
-  attr :proxy_user_names, :map, default: %{}
+  attr :client_names, :map, default: %{}
   attr :tenant_id, :string, default: nil
   attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
@@ -1410,7 +1410,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
                       :if={pipeline.outcomes ++ pipeline.body_outcomes != []}
                       id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-steps"}
                       steps={pipeline.outcomes ++ pipeline.body_outcomes}
-                      proxy_user_names={@proxy_user_names}
+                      client_names={@client_names}
                       settings_tenant_id={@tenant_id}
                       controls_for={[]}
                     />
@@ -2185,7 +2185,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   attr :label, :string, required: true
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
-  attr :proxy_user_names, :map, default: %{}
+  attr :client_names, :map, default: %{}
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
@@ -2222,7 +2222,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         label={@label}
         body={@body}
         descriptions={@descriptions}
-        proxy_user_names={@proxy_user_names}
+        client_names={@client_names}
         streaming={@streaming}
         viewer={@viewer}
         controls_for={@controls_for}
@@ -2238,7 +2238,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   attr :label, :string, required: true
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
-  attr :proxy_user_names, :map, default: %{}
+  attr :client_names, :map, default: %{}
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
@@ -2331,7 +2331,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
-        proxy_user_names={@proxy_user_names}
+        client_names={@client_names}
         streaming={@streaming}
         streams_title="Streams on live traffic; the preview holds the body"
       />
@@ -2359,7 +2359,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
-        proxy_user_names={@proxy_user_names}
+        client_names={@client_names}
         streaming={@streaming}
         streams_title="Streams on live traffic; the preview holds the body"
         controls_for={@controls_for}
@@ -2404,7 +2404,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
-        proxy_user_names={@proxy_user_names}
+        client_names={@client_names}
         streaming={@streaming}
         streams_title="Streams on live traffic; the preview holds the body"
         controls_for={@controls_for}
@@ -2908,7 +2908,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   as the preview hands it): "<status> · ran <time>" or "<status> · from
   live traffic <time>", a link to the call's exchange, then, when it is
   stale, why (`changed`: the method or URL it calls now against the one
-  that made the output, else its headers, body or proxy user), a note
+  that made the output, else its headers, body or client), a note
   when the writes were too large to keep, and one when its body leaves no
   `body` output (`body_output: false`: cut or not text). `ids` names the line (`line`),
   the link (`exchange`), the reason (`stale_reason`) and the note
@@ -2987,7 +2987,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
       "The step now calls #{call_line(call_now)}; this output came from " <>
         "#{call_line(call_then)}. Run the step again to refresh it."
     else
-      "The step's headers, body or proxy user changed since this output was made. " <>
+      "The step's headers, body or client changed since this output was made. " <>
         "Run the step again to refresh it."
     end
   end

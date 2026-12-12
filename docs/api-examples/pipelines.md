@@ -13,7 +13,7 @@ Authorization: Bearer apikey_[your-api-key-here]
 ```
 
 Keys are generated on **Settings → Your API keys** and shown once. The
-Client-Id/Client-Secret headers authenticate proxy users, not the API.
+Client-Id/Client-Secret headers authenticate clients, not the API.
 
 ## Base URL
 

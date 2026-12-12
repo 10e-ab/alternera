@@ -252,7 +252,7 @@ defmodule Alternera.Pipelines.SavedStepOutputRedactionTest do
       )
 
     assert shown.stale?
-    assert shown.changed == ["headers, body or proxy user"]
+    assert shown.changed == ["headers, body or client"]
   end
 
   describe "a step whose To list writes several values" do

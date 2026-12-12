@@ -56,7 +56,7 @@ defmodule Alternera.Pipelines.RequestCompiledParityTest do
             "method" => "GET",
             "url" => "https://service.example/check${path}",
             "target" => %{"in" => "request_headers", "name" => "X-Checked"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ],
@@ -112,8 +112,8 @@ defmodule Alternera.Pipelines.RequestCompiledParityTest do
     compiled = compiled(p)
     assert_received {:called, c_call}
 
-    assert Map.take(c_call, [:method, :url, :headers, :body, :proxy_user_id, :depth]) ==
-             Map.take(i_call, [:method, :url, :headers, :body, :proxy_user_id, :depth])
+    assert Map.take(c_call, [:method, :url, :headers, :body, :client_id, :depth]) ==
+             Map.take(i_call, [:method, :url, :headers, :body, :client_id, :depth])
 
     assert i_call.url == "https://service.example/check/orders"
     assert interpreted.headers["X-Checked"] == "checked-ok"

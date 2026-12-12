@@ -134,7 +134,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
             _ -> port
           end
 
-        # Publish the actual bound port so in-process callers (the replay /
+        # Publish the actual bound port so in-process clients (the replay /
         # probe executors that loop back through the proxy) can discover it
         # without re-reading config — which would be wrong under `port: 0`
         # ephemeral binding or a runtime override.
@@ -624,7 +624,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
           |> apply_preamble_attribution(identity)
           |> Map.put(:tenant_id, auth_info.tenant_id)
           |> Map.put(:auth_method, ProxyHelpers.auth_method_to_string(auth_info.method))
-          |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+          |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
         )
 
       %{fingerprint: fingerprint, entry: entry} = identity ->
@@ -643,8 +643,8 @@ defmodule Alternera.Proxy.HttpProxyServer do
             {nil, %{}}
           else
             {ProxyHelpers.auth_method_to_string(SecureIngress.cert_method_atom(entry)),
-             ConnectionRecorder.proxy_user_attrs(%{
-               proxy_user_id: entry.proxy_user_id,
+             ConnectionRecorder.client_attrs(%{
+               client_id: entry.client_id,
                display_name: entry.display_name
              })}
           end
@@ -850,7 +850,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       ip: Map.get(identity, :preamble_client_ip) || client_ip,
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
-      proxy_user_id: entry.proxy_user_id,
+      client_id: entry.client_id,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version
     }
@@ -865,7 +865,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
     # nothing owed, so the codec-side check never arms (D4).
     if :password in SecureIngress.required_extras(entry) and
          not Map.get(identity, :password_satisfied, false) do
-      {:ok, entry.tenant_id, auth_info, entry.proxy_user_id}
+      {:ok, entry.tenant_id, auth_info, entry.client_id}
     else
       {:ok, entry.tenant_id, auth_info, nil}
     end
@@ -932,7 +932,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
           remaining_data: remaining_data,
           connection_id: Logger.metadata()[:con_id],
           client_ip: client_ip,
-          user_id: Map.get(auth_info, :proxy_user_id),
+          user_id: Map.get(auth_info, :client_id),
           auth_info: Map.put(auth_info, :inbound_connection_id, inbound_id),
           socket_type: :ssl,
           settings_sent: false,
@@ -1129,7 +1129,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # A `Proxy-Authorization` header on the request is IGNORED (and stripped
   # before upstream). The relay authenticates the channel and IS the
   # identity for everything it carries, so a client-supplied credential
-  # cannot re-point the connection at another proxy user. Honoring it would
+  # cannot re-point the connection at another client. Honoring it would
   # mean verifying an arbitrary credential on every request — an unmetered
   # password-guessing oracle whose success is observable through the served
   # tenant's rules — and would let a credential from another tenant serve on
@@ -1142,7 +1142,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       data,
       Map.get(auth_info, :ip) || client_ip,
       auth_info.tenant_id,
-      auth_info.proxy_user_id,
+      auth_info.client_id,
       auth_info,
       %{proxy_leg_tls: true}
     )
@@ -1174,7 +1174,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
 
   # auth_match :all with :password selected: the certificate established
   # the connection, but the request must ALSO carry credentials resolving
-  # to the SAME proxy user. Enforced on the request head that starts the
+  # to the SAME client. Enforced on the request head that starts the
   # connection's traffic; a mismatch answers 407 and closes (the streaming
   # path's existing unauthenticated behavior — per-request credential
   # mixing on a kept-alive connection is not a thing the streaming path
@@ -1229,7 +1229,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
          entry,
          _method
        ) do
-    Logger.warning("[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}")
+    Logger.warning("[SecureIngress] auth_match :all client #{entry.client_id}: #{why}")
 
     case kind do
       :refuse ->
@@ -1255,7 +1255,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
        "request credentials from blocked IP #{client_ip} not checked (rate limited) — 429"}
     else
       case Authenticator.resolve_password_credentials(headers) do
-        {:ok, user_id} when user_id == entry.proxy_user_id ->
+        {:ok, user_id} when user_id == entry.client_id ->
           :ok
 
         {:error, :authentication_unavailable} ->
@@ -1273,7 +1273,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       ip: client_ip,
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
-      proxy_user_id: entry.proxy_user_id,
+      client_id: entry.client_id,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id
@@ -1295,7 +1295,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       data,
       client_ip,
       entry.tenant_id,
-      entry.proxy_user_id,
+      entry.client_id,
       auth_info,
       %{proxy_leg_tls: true}
     )
@@ -1372,7 +1372,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       {:ok, remaining_data} ->
         # T044 dispatch: route through PathSelector. A preface carries no
         # headers, so the source IP is the only identity available here. When
-        # it resolves no proxy user, `Http2Handler` authenticates the
+        # it resolves no client, `Http2Handler` authenticates the
         # connection from the `proxy-authorization` of its first HEADERS frame
         # (`authenticate_first_headers: true`) and refuses it when that fails
         # too — never serves it tenant-less.
@@ -1408,14 +1408,14 @@ defmodule Alternera.Proxy.HttpProxyServer do
             remaining_data: remaining_data,
             connection_id: connection_id,
             client_ip: client_ip,
-            user_id: Map.get(ip_auth_info, :proxy_user_id),
+            user_id: Map.get(ip_auth_info, :client_id),
             # Connection-level attribution from the IP auth above.
             ip_auth_info: ip_auth_info,
             # The same identity goes to the codec, as it does on HTTP/1.1 and
             # on the TLS leg. Handed an empty map, every exchange of an
-            # address-authenticated connection was anonymous: no proxy user
+            # address-authenticated connection was anonymous: no client
             # on the row, no recording opt-out, no pinned rule version, and
-            # the test-control headers refused for want of a proxy user.
+            # the test-control headers refused for want of a client.
             auth_info: ip_auth_info,
             authenticate_first_headers: is_nil(tenant_id),
             socket_type: :gen_tcp,
@@ -1546,7 +1546,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   #   * `:incomplete` — the head wasn't fully present in `initial_data`, so
   #     whether the client presents a `Proxy-Authorization` is not known yet.
   #     NOT definitive — a valid header-authed tenant may still be in the
-  #     unread bytes, so callers MUST NOT 407 this case. The address is not
+  #     unread bytes, so clients MUST NOT 407 this case. The address is not
   #     consulted either: a presented credential is evaluated before it
   #     (`Authenticator.authenticate/2`), and authenticating a registered
   #     address here would serve its user before the credential was read.
@@ -1600,7 +1600,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   Published to `:persistent_term` at listener init, so it reflects the real
   port even under `port: 0` ephemeral binding or a runtime override. Falls
   back to the configured default when the server hasn't started yet (e.g.
-  called before init in a test). Used by in-process callers that loop back
+  called before init in a test). Used by in-process clients that loop back
   through the proxy (replay / probe executors).
   """
   @spec bound_port() :: :inet.port_number()
@@ -1640,7 +1640,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # grammar and can NEVER parse (feature 030 D15 — treating that as
   # `:incomplete` made the password-check path sit silent for the whole head
   # deadline while every other identity path answered 400 in milliseconds).
-  # Header keys are downcased so callers can do
+  # Header keys are downcased so clients can do
   # `Map.get(headers, "proxy-authorization")` regardless of how the client
   # cased the original header.
   def peek_request_headers(initial_data) do
@@ -1972,7 +1972,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # resolve a Proxy-Authorization tenant whose header spanned multiple TCP
   # segments. Bounded by `@max_request_head_bytes`. Mirrors the parse front
   # door's raw recv; `:gen_tcp.recv(socket, 0, _)` blocks for at least one byte
-  # or a timeout, so the caller's retry loop always makes progress or terminates.
+  # or a timeout, so the client's retry loop always makes progress or terminates.
   defp read_more_request_head(socket, buffer) do
     remaining = plain_head_remaining()
 
@@ -2058,8 +2058,8 @@ defmodule Alternera.Proxy.HttpProxyServer do
             :ip,
             :tenant_id,
             :display_name,
-            :proxy_user_id,
-            # Per-proxy-user dispatch overrides. Without these the
+            :client_id,
+            # Per-client dispatch overrides. Without these the
             # mock/spy version selection collapses to whatever the tenant
             # has active.
             :mock_version,
@@ -2582,7 +2582,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
         )
 
         # Record failed auth attempt for rate limiting (one the proxy could
-        # not check is not the caller's: `record_failure/2`)
+        # not check is not the client's: `record_failure/2`)
         AuthRateLimiter.record_failure(request_data.client_ip, reason)
 
         # Send 407 Proxy Authentication Required and close
@@ -2715,7 +2715,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
         tenant_id: tenant_id,
         auth_method: ProxyHelpers.auth_method_to_string(auth_method)
       }
-      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+      |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue
@@ -2750,7 +2750,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
               tenant_id: tenant_id,
               auth_method: ProxyHelpers.auth_method_to_string(auth_method)
             }
-            |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+            |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
             |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
           )
 

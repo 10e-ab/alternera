@@ -1,6 +1,6 @@
 defmodule Alternera.Editing.SessionLeaseTest do
   @moduledoc """
-  Agents in an editing session: lease clients without a process, the
+  Agents in an editing session: lease participants without a process, the
   history they catch up from, several operations at once, and the editor
   cap, which leaves agents out.
   """
@@ -14,7 +14,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
 
   require Ash.Query
 
-  alias Alternera.Editing.Client
+  alias Alternera.Editing.Participant
   alias Alternera.Editing.Session
   alias Alternera.Licensing
   alias Alternera.SystemActor
@@ -44,9 +44,9 @@ defmodule Alternera.Editing.SessionLeaseTest do
   end
 
   defp agents(ctx),
-    do: Enum.filter(Session.snapshot(ctx.session).clients, &match?("mcp:" <> _, &1.id))
+    do: Enum.filter(Session.snapshot(ctx.session).participants, &match?("mcp:" <> _, &1.id))
 
-  defp client(ctx, id), do: Enum.find(agents(ctx), &(&1.id == id))
+  defp participant(ctx, id), do: Enum.find(agents(ctx), &(&1.id == id))
 
   # True once `check` is, polling every 20 ms for up to two seconds.
   defp eventually(check, tries \\ 100) do
@@ -57,12 +57,12 @@ defmodule Alternera.Editing.SessionLeaseTest do
     end
   end
 
-  defp flush(ctx), do: flush_client(ctx.session, ctx.a_pid, :a)
+  defp flush(ctx), do: flush_participant(ctx.session, ctx.a_pid, :a)
 
   # The lease the session holds for `id` runs until (monotonic ms).
-  defp lease_until(ctx, id), do: :sys.get_state(ctx.session).clients[id].lease_until
+  defp lease_until(ctx, id), do: :sys.get_state(ctx.session).participants[id].lease_until
 
-  describe "lease clients" do
+  describe "lease participants" do
     setup do
       ctx = setup_session()
       {a_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
@@ -71,7 +71,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
       ctx
     end
 
-    test "a client is held by the user and key that joined, never by an actor without an id",
+    test "a participant is held by the user and key that joined, never by an actor without an id",
          ctx do
       {id, _snap} = join_agent(ctx)
 
@@ -87,10 +87,10 @@ defmodule Alternera.Editing.SessionLeaseTest do
 
       assert "mcp:" <> _ = id
       assert snap.rev == 0
-      assert_receive {:a, {:editing, _, {:presence, clients}}}
+      assert_receive {:a, {:editing, _, {:presence, participants}}}
 
-      assert %{name: "dev-agent", client_kind: :agent, mode: :edit} =
-               Enum.find(clients, &(&1.id == id))
+      assert %{name: "dev-agent", participant_kind: :agent, mode: :edit} =
+               Enum.find(participants, &(&1.id == id))
     end
 
     test "the assistant's agent shows as the assistant of its user", ctx do
@@ -107,9 +107,9 @@ defmodule Alternera.Editing.SessionLeaseTest do
       }
 
       {:ok, id, _snap} = Session.join(ctx.session, actor, lease: true)
-      assert_receive {:a, {:editing, _, {:presence, clients}}}
+      assert_receive {:a, {:editing, _, {:presence, participants}}}
 
-      assert %{name: name, client_kind: :agent} = Enum.find(clients, &(&1.id == id))
+      assert %{name: name, participant_kind: :agent} = Enum.find(participants, &(&1.id == id))
       assert name == "Assistant for #{bob.name}"
     end
 
@@ -119,10 +119,10 @@ defmodule Alternera.Editing.SessionLeaseTest do
       flush(ctx)
 
       :ok = Session.working_on(ctx.session, id, "tag", "settings", "  translating the output  ")
-      assert_receive {:a, {:editing, _, {:presence, clients}}}
+      assert_receive {:a, {:editing, _, {:presence, participants}}}
 
       assert %{focus: "tag", field: "settings", note: "translating the output"} =
-               Enum.find(clients, &(&1.id == id))
+               Enum.find(participants, &(&1.id == id))
 
       {:ok, %{results: [:applied]}} =
         Session.apply_many(
@@ -133,15 +133,15 @@ defmodule Alternera.Editing.SessionLeaseTest do
         )
 
       assert_receive {:a, {:editing, _, {:ops, _rev, [entry]}}}
-      assert %{client_id: ^id, client_kind: :agent, by: "dev-agent"} = entry
+      assert %{participant_id: ^id, participant_kind: :agent, by: "dev-agent"} = entry
 
-      clients = Session.snapshot(ctx.session).clients
+      participants = Session.snapshot(ctx.session).participants
 
       assert %{focus: "meta", field: "description", note: nil} =
-               Enum.find(clients, &(&1.id == id))
+               Enum.find(participants, &(&1.id == id))
     end
 
-    test "process clients receive the agent's operations; the agent is sent nothing", ctx do
+    test "process participants receive the agent's operations; the agent is sent nothing", ctx do
       {id, _snap} = join_agent(ctx)
       flush(ctx)
 
@@ -155,12 +155,17 @@ defmodule Alternera.Editing.SessionLeaseTest do
       {id, _snap} = join_agent(ctx)
       assert a != id
 
-      assert_receive {:a, {:editing, _, {:presence, clients}}} when length(clients) == 2, 1_000
-      assert_receive {:a, {:editing, _, {:presence, clients}}} when length(clients) == 1, 1_000
+      assert_receive {:a, {:editing, _, {:presence, participants}}}
+                     when length(participants) == 2,
+                     1_000
+
+      assert_receive {:a, {:editing, _, {:presence, participants}}}
+                     when length(participants) == 1,
+                     1_000
 
       assert eventually(fn ->
-               Client
-               |> Ash.Query.filter(client_id == ^id)
+               Participant
+               |> Ash.Query.filter(participant_id == ^id)
                |> Ash.read!(actor: SystemActor.new(), tenant: ctx.tenant.id)
                |> Enum.empty?()
              end)
@@ -185,7 +190,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
         renewed
       end)
 
-      assert Enum.any?(Session.snapshot(ctx.session).clients, &(&1.id == id))
+      assert Enum.any?(Session.snapshot(ctx.session).participants, &(&1.id == id))
     end
 
     test "too many calls a second are refused" do
@@ -203,7 +208,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
 
     test "an agent that joins again takes its own place, renewed, in the mode it asks", ctx do
       {id, _snap} = join_agent(ctx)
-      assert %{mode: :edit} = client(ctx, id)
+      assert %{mode: :edit} = participant(ctx, id)
       :ok = Session.working_on(ctx.session, id, "tag", "settings", "translating the output")
 
       # Its place, not what it was doing: the note and focus go.
@@ -252,7 +257,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
     test "an agent leaves", ctx do
       {id, _snap} = join_agent(ctx)
       :ok = Session.leave(ctx.session, id)
-      refute Enum.any?(Session.snapshot(ctx.session).clients, &(&1.id == id))
+      refute Enum.any?(Session.snapshot(ctx.session).participants, &(&1.id == id))
     end
   end
 
@@ -268,13 +273,20 @@ defmodule Alternera.Editing.SessionLeaseTest do
       for n <- 1..3,
           do: {:ok, _} = Session.apply(ctx.session, ctx.a, set_tag("timeout_ms", n * 100))
 
-      assert {:ok, %{ops: ops, rev: 3, changes: changes, activity: activity, clients: clients}} =
+      assert {:ok,
+              %{
+                ops: ops,
+                rev: 3,
+                changes: changes,
+                activity: activity,
+                participants: participants
+              }} =
                Session.changes_since(ctx.session, ctx.agent, 0)
 
       assert [%{rev: 1, by: "Ada"}, %{rev: 2}, %{rev: 3, op: %{"value" => 300}}] = ops
       assert [%{field: "timeout_ms"}] = changes
       assert length(activity) == 3
-      assert length(clients) == 2
+      assert length(participants) == 2
 
       assert {:ok, %{ops: []}} = Session.changes_since(ctx.session, ctx.agent, 3)
     end

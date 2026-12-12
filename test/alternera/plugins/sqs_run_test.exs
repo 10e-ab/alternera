@@ -78,7 +78,7 @@ defmodule Alternera.Plugins.SqsRunTest do
           "settings" => %{
             "operation" => "receive",
             "queue_url" => @queue,
-            "proxy_user_id" => @user,
+            "as_client_id" => @user,
             "targets" => [%{"output" => "messages", "to" => %{"in" => "vars", "name" => "msgs"}}]
           }
         }
@@ -155,7 +155,7 @@ defmodule Alternera.Plugins.SqsRunTest do
       "settings" => %{
         "operation" => "delete",
         "queue_url" => @queue,
-        "proxy_user_id" => @user,
+        "as_client_id" => @user,
         "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
         "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}",
         "receipt_handle" => "${input.item.receipt_handle}"
@@ -237,7 +237,7 @@ defmodule Alternera.Plugins.SqsRunTest do
           Map.merge(
             %{
               "queue_url" => @queue,
-              "proxy_user_id" => @user,
+              "as_client_id" => @user,
               "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
               "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}"
             },

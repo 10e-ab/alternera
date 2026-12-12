@@ -565,11 +565,11 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/settings_tab.html.heex"
     ),
     tab.(
-      :tenant_caller_sign_in,
+      :tenant_tokens,
       @tenant_bar,
-      "caller_sign_in",
-      "/tenants/:id?tenants_tab=caller_sign_in",
-      :caller_sign_in,
+      "tokens",
+      "/tenants/:id?tenants_tab=tokens",
+      :tokens,
       "tenant_show/trusted_issuers_tab.html.heex"
     ),
     tab.(
@@ -597,12 +597,12 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/members_tab.html.heex"
     ),
     tab.(
-      :tenant_proxy_users,
+      :tenant_clients,
       @tenant_bar,
-      "proxy",
-      "/tenants/:id?tenants_tab=proxy",
-      :proxy_users,
-      "tenant_show/proxy_users_tab.html.heex"
+      "clients",
+      "/tenants/:id?tenants_tab=clients",
+      :clients,
+      "tenant_show/clients_tab.html.heex"
     ),
     tab.(
       :tenant_certificates,

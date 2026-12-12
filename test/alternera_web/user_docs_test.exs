@@ -163,14 +163,14 @@ defmodule AlterneraWeb.UserDocsTest do
           dir,
           "app-links",
           "[HTTP](app:/monitor?monitor_tab=http&x=1) and " <>
-            "[Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy \"Title\")"
+            "[Clients](app:/tenants/{tenant}?tenants_tab=clients \"Title\")"
         )
 
       assert page.html =~
                ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push" class="docs-app-link">HTTP</a>)
 
       assert page.html =~
-               ~s(<a href="/tenants/{tenant}?tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push" class="docs-app-link" title="Title">Proxy Users</a>)
+               ~s(<a href="/tenants/{tenant}?tenants_tab=clients" data-phx-link="redirect" data-phx-link-state="push" class="docs-app-link" title="Title">Clients</a>)
     end
 
     test "refuses an app: link that is not an absolute path", %{tmp_dir: dir} do

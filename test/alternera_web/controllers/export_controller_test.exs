@@ -103,7 +103,7 @@ defmodule AlterneraWeb.ExportControllerTest do
                "environments" => 1,
                "variables" => 0,
                "reverse_sites" => 0,
-               "proxy_users" => 0,
+               "clients" => 0,
                "systems" => 0,
                "dismissed_hosts" => 0,
                # Format 18: the finance package's records, none here.

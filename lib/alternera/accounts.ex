@@ -22,13 +22,13 @@ defmodule Alternera.Accounts do
 
     resource Alternera.Accounts.UserTenantMembership
     resource Alternera.Accounts.ApiKey
-    resource Alternera.Accounts.ProxyUser
+    resource Alternera.Accounts.Client
     resource Alternera.Accounts.ProxyIpAddress
-    resource Alternera.Accounts.ProxyUserApiKey
-    resource Alternera.Accounts.ProxyUserJwtSubject
+    resource Alternera.Accounts.ClientApiKey
+    resource Alternera.Accounts.ClientJwtSubject
     resource Alternera.Accounts.TrustedIssuer
     resource Alternera.Accounts.UsagePlan
-    resource Alternera.Accounts.CallerSigningKey
+    resource Alternera.Accounts.TokenSigningKey
     resource Alternera.Accounts.Notification
     resource Alternera.Accounts.InstallationSettings
     resource Alternera.Accounts.SavedWorkbench

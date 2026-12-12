@@ -273,7 +273,7 @@ defmodule Alternera.Editing.RenameApply do
     %{
       "at" => DateTime.utc_now() |> DateTime.to_iso8601(),
       "by" => Keyword.get(opts, :by),
-      "client_kind" => "refactoring",
+      "participant_kind" => "refactoring",
       "type" => type,
       "target" => Keyword.get(opts, :callee),
       "name" => Enum.map_join(shown, ", ", &elem(&1, 1)),

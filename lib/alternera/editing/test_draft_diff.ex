@@ -109,7 +109,7 @@ defmodule Alternera.Editing.TestDraftDiff do
       item
       | by: by,
         at: last && last["at"],
-        agent: if(last && last["client_kind"] == "agent", do: last["by"])
+        agent: if(last && last["participant_kind"] == "agent", do: last["by"])
     }
     |> Map.delete(:row)
   end

@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Components.StatLine do
   @moduledoc """
-  A page header's line of counts, "5 members · 10 proxy users · 49,542
+  A page header's line of counts, "5 members · 10 clients · 49,542
   requests", each count a way to where its things are. It takes the place
   of a row of stat cards where the counts are context, not the page's
   subject.

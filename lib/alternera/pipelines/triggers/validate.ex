@@ -20,7 +20,7 @@ defmodule Alternera.Pipelines.Triggers.Validate do
     settings, a `batch_size`, a `poll_wait_ms` or a `record_source_calls`
     other than off;
   - a pipeline that is not the tenant's;
-  - a proxy user that is not the tenant's, active and granted to pipelines;
+  - a client that is not the tenant's, active and granted to pipelines;
   - a required call input of the pipeline that `inputs` leaves out, and a
     constant input that does not convert to its parameter's type or that
     its schema refuses;
@@ -31,8 +31,8 @@ defmodule Alternera.Pipelines.Triggers.Validate do
     enabled triggers, each counted once per environment it runs in
     (`Triggers.Unit`), past the tenant's `max_trigger_runs`.
 
-  The pipeline, proxy user and input checks run when the write changes
-  them or enables the trigger, so a trigger whose proxy user lost its
+  The pipeline, client and input checks run when the write changes
+  them or enables the trigger, so a trigger whose client lost its
   grant can still be disabled or deleted.
   """
 
@@ -41,7 +41,7 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Licensing
   alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Pipeline
@@ -66,7 +66,7 @@ defmodule Alternera.Pipelines.Triggers.Validate do
          :ok <- record_source_calls(changeset),
          :ok <- source(changeset),
          :ok <- pipeline_and_inputs(changeset),
-         :ok <- proxy_user(changeset),
+         :ok <- client(changeset),
          :ok <- environments(changeset) do
       tenant_cap(changeset)
     end
@@ -393,19 +393,19 @@ defmodule Alternera.Pipelines.Triggers.Validate do
 
   defp read_pipeline(_tenant_id, _pipeline_id), do: :not_found
 
-  defp proxy_user(changeset) do
-    if checking?(changeset, [:proxy_user_id]) do
-      case ProxyUser.fetch_granted_proxy_user(
+  defp client(changeset) do
+    if checking?(changeset, [:as_client_id]) do
+      case Client.fetch_granted_client(
              value(changeset, :tenant_id),
-             value(changeset, :proxy_user_id)
+             value(changeset, :as_client_id)
            ) do
         {:ok, _user} ->
           :ok
 
         {:error, :not_found} ->
           {:error,
-           field: :proxy_user_id,
-           message: "the proxy user must be the tenant's, active and granted to pipelines"}
+           field: :as_client_id,
+           message: "the client must be the tenant's, active and granted to pipelines"}
       end
     else
       :ok

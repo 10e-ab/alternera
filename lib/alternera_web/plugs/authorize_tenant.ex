@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Plugs.AuthorizeTenant do
   @moduledoc """
-  Refuses an export, import or certificate-download request whose caller may
+  Refuses an export, import or certificate-download request whose client may
   not act in the tenant the path (or `?tenant_id=`) names.
 
   All three controllers mount this, and it answers through
@@ -11,7 +11,7 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
   one tenant export another the user happened to belong to.
 
   It then refuses a **disabled** tenant. That used to be covered indirectly,
-  by the tenant page disabling every API key and proxy user when a tenant was
+  by the tenant page disabling every API key and client when a tenant was
   disabled; that cascade is gone, so the check belongs on the request, where
   the MCP and JSON:API surfaces already make it.
 

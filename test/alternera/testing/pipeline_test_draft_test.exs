@@ -22,8 +22,8 @@ defmodule Alternera.Testing.PipelineTestDraftTest do
     admin = TestHelpers.create_user()
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
 
-    proxy_user =
-      TestHelpers.create_proxy_user(tenant, %{
+    client =
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -36,7 +36,7 @@ defmodule Alternera.Testing.PipelineTestDraftTest do
         "url" => "https://auth.example/token",
         "method" => "POST",
         "target" => %{"in" => "vars", "name" => "token"},
-        "proxy_user_id" => proxy_user.id
+        "as_client_id" => client.id
       }
     }
 

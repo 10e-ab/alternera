@@ -78,7 +78,7 @@ defmodule Alternera.SystemTest.DataProtectionTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     tenant = SystemTestHelper.get_system_test_tenant()
-    _proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    _client = SystemTestHelper.get_system_test_client()
 
     # Reset redaction settings before each test
     {:ok, _} =

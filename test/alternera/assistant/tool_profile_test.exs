@@ -49,7 +49,7 @@ defmodule Alternera.Assistant.Turn.ToolProfileTest do
     assert area.(page: :pipelines, review_item: "item-1") == :review
     assert area.(page: :tenant_admin, tab: "reverse_sites") == :reverse_sites
     assert area.(page: :tenant_admin, tab: "client_certificates") == :certificates
-    assert area.(page: :tenant_admin, tab: "caller_sign_in") == :authorization
+    assert area.(page: :tenant_admin, tab: "tokens") == :authorization
     assert area.(page: :tenant_admin, tab: "display") == :tenant_settings
     assert area.(page: :tenant_admin) == nil
     assert area.(page: :docs) == nil

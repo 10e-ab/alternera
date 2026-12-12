@@ -121,7 +121,7 @@ defmodule Alternera.HttpUtilsStepsTemplateTest do
       "settings" => %{
         "method" => "GET",
         "url" => "https://backend.example/items/${steps.make.body}?q=${steps.make.body}",
-        "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
+        "as_client_id" => "0192f0c4-0000-7000-8000-000000000001",
         "targets" => []
       }
     }

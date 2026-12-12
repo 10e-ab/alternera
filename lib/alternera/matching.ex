@@ -73,10 +73,14 @@ defmodule Alternera.Matching do
   `Pipelines.AllowedMethods` counts a private pipeline's methods; 15, the
   rename from "Alternera Proxy" to "Alternera", for the same reason as 13:
   a module built under 14 calls the `AlterneraProxy.*` modules, which are
-  `Alternera.*` now.
+  `Alternera.*` now; 16, the rename of proxy users and callers to clients:
+  a module built under 15 embeds each pipeline
+  with its access list under `access_proxy_users`, which the access check
+  reads as `access_clients` now, and its conditions and steps under the
+  old type and plugin names.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 15
+  def semantics_version, do: 16
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a
@@ -98,17 +102,17 @@ defmodule Alternera.Matching do
   @spec negated?(term()) :: boolean()
   defdelegate negated?(condition), to: Conditions
 
-  @doc "The id of the proxy user a request authenticated as, or nil."
-  @spec request_proxy_user_id(map()) :: String.t() | nil
-  defdelegate request_proxy_user_id(request), to: Conditions
+  @doc "The id of the client a request authenticated as, or nil."
+  @spec request_client_id(map()) :: String.t() | nil
+  defdelegate request_client_id(request), to: Conditions
 
-  @doc "See `Alternera.Matching.Conditions.request_caller_groups/1`."
-  @spec request_caller_groups(map()) :: [String.t()]
-  defdelegate request_caller_groups(request), to: Conditions
+  @doc "See `Alternera.Matching.Conditions.request_client_groups/1`."
+  @spec request_client_groups(map()) :: [String.t()]
+  defdelegate request_client_groups(request), to: Conditions
 
-  @doc "See `Alternera.Matching.Conditions.request_caller_scopes/1`."
-  @spec request_caller_scopes(map()) :: [String.t()]
-  defdelegate request_caller_scopes(request), to: Conditions
+  @doc "See `Alternera.Matching.Conditions.request_client_scopes/1`."
+  @spec request_client_scopes(map()) :: [String.t()]
+  defdelegate request_client_scopes(request), to: Conditions
 
   @doc "The operator a stored operator means (`\"matches\"` resolved)."
   @spec canonical_operator(String.t() | nil, term()) :: term()
@@ -150,7 +154,7 @@ defmodule Alternera.Matching do
   @doc """
   Whether every condition holds. The conditions go through `conditions/1`
   first: a disabled condition, or an entry that is not a map, is dropped
-  (pipelines never write `"enabled"`; tests' callers filtered already).
+  (pipelines never write `"enabled"`; tests' clients filtered already).
   nil holds.
 
   Options:

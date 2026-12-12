@@ -8,7 +8,7 @@ defmodule Alternera.SystemTest.TestIdentity do
 
     * `:ip` (default) — historical behavior: each identity slot is a loopback
       source IP the client binds to (`127.0.0.3` primary / `127.0.0.5`
-      secondary), matched by the target's IP-auth proxy users. Requires
+      secondary), matched by the target's IP-auth clients. Requires
       loopback aliases on the client host.
 
     * `:basic` — portable behavior: at bootstrap the suite self-provisions

@@ -80,7 +80,7 @@ alternera --context prod import acme.zip --mode update_existing --secrets prod.s
 
 `export` writes the tenant's **Export all** archive: tests, pipelines,
 recipes, schemas, API definitions, settings, environments, variables,
-reverse sites and proxy users ([what the files hold](import-export.md#what-the-files-hold)).
+reverse sites and clients ([what the files hold](import-export.md#what-the-files-hold)).
 `import` shows the installation's own preview, asks, and applies:
 
 - `--mode` is the [import mode](import-export.md#choosing-an-import-mode):
@@ -92,7 +92,7 @@ reverse sites and proxy users ([what the files hold](import-export.md#what-the-f
 Secret variables travel without their values. `--secrets` names a file
 of `KEY=value` lines, a variable of an environment as
 `staging/KEY=value`; on a terminal the client asks for any still
-missing. A variable the target has keeps its stored value. Proxy users
+missing. A variable the target has keeps its stored value. Clients
 travel without their credentials, so one created in the target gets a
 new username and password there.
 
@@ -107,7 +107,7 @@ new username and password there.
 | `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |
 | `envs` | environments: list, get, create, update, save, delete, and `reorder NAME...` |
 | `vars` | variables: list, get, set, unset (`--env` for an environment's) |
-| `proxy-users` | proxy users; create prints the new password once |
+| `clients` | clients; create prints the new password once |
 | `apis` | API definitions: list, get, import, update, release, releases, activate, delete |
 | `pipelines`, `tests` | list, get, create, update, save, delete |
 | `releases` | pipeline releases: list, get, create, activate, promote, rollback, environments, export, and `control on\|off` |
@@ -122,7 +122,7 @@ new username and password there.
 | `settings` | the tenant's settings by group: list, get, set |
 
 Every kind has `list` and `get`. Records are named by their name (a
-proxy user by its display name) or id.
+client by its display name) or id.
 
 - `create -f FILE` and `update NAME -f FILE` take a YAML or JSON file of
   attributes, as the [JSON:API](reference-json-api.md) names them.
@@ -145,7 +145,7 @@ alternera auth-profiles save -f carrier.yaml --env-value client_secret=CARRIER_S
 
 A file names a record another one points at by its name: a site's
 `server_certificate: Shop`, a proxy client certificate's
-`proxy_user: Partners`, and the client writes the id.
+`client: Partners`, and the client writes the id.
 
 A CA certificate's subject, issuer, dates, serial, fingerprint and key
 come from its PEM unless the file states them. A certificate is fixed
@@ -165,7 +165,7 @@ variable is for; left out, the variable keeps the description it has.
 [MCP tools](mcp.md), which act in the tenant the API key
 belongs to: the client refuses when that is not the `--tenant` one,
 so use a key made for the tenant. A trigger file names its pipeline
-and proxy user (`pipeline: Nightly`, `proxy_user: Pipelines`) and the
+and client (`pipeline: Nightly`, `client: Pipelines`) and the
 client looks up their ids. `settings get GROUP` shows a group as
 `settings set GROUP -f FILE` takes it; a setting the file leaves out
 keeps its value.
@@ -245,7 +245,7 @@ tenants:
 ```
 
 It creates a tenant that is missing, adds members or changes their
-role, writes the environments, variables, reverse sites and proxy users,
+role, writes the environments, variables, reverse sites and clients,
 and then imports the archives under `import`. It shows the plan first
 and asks; `--dry-run` stops there. A secret takes its value from
 `from_env`, `from_file` or `value`, and keeps the stored one when it
@@ -257,7 +257,7 @@ environment's `source` is what it
 `saves`, and its `settings` are its
 [setting overrides](variables-and-auth-profiles.md#environments), keyed
 as on a Configuration step; stated, they replace the environment's
-whole set. Sites and proxy users are written in the fields an export
+whole set. Sites and clients are written in the fields an export
 writes them in.
 
 The example leaves these keys out:

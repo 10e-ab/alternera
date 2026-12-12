@@ -3,7 +3,7 @@ defmodule AlterneraWeb.Live.Shared.CompiledVersionsTest do
   The version dropdowns offer exactly what compiled-version retention keeps.
 
   Each dropdown used to carry its own hard cap (100 on the pipelines page, 25 per
-  proxy-user row, none on the tests page) because nothing pruned compiled
+  client row, none on the tests page) because nothing pruned compiled
   versions. Now that retention bounds them, a cap below it would hide versions
   the tenant deliberately keeps.
   """

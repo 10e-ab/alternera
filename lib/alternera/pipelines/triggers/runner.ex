@@ -112,8 +112,8 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   what a poll in flight brings back (in a task, as a settle is), lets its
   message runs end and settle, and closes the source; a lease is handed
   over once those runs and releases end, never after the queued messages'
-  runs. An update that changes the source, its settings or the proxy
-  user closes the source once nothing is in flight or queued and opens it anew; any
+  runs. An update that changes the source, its settings or the
+  client closes the source once nothing is in flight or queued and opens it anew; any
   other update takes effect at the next poll. What a node shutting down
   cannot settle in `terminate/2`'s 25 000 ms comes back after its hold.
   """
@@ -583,7 +583,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
         :mode,
         :source,
         :source_settings,
-        :proxy_user_id,
+        :as_client_id,
         :tenant_id,
         :record_source_calls
       ])

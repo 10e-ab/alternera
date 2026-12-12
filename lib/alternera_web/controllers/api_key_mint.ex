@@ -2,7 +2,7 @@ defmodule AlterneraWeb.ApiKeyMint do
   @moduledoc """
   Makes an API key for a user, as `POST /api/auth/api-keys` (an email and
   password, `AlterneraWeb.ApiKeySignInController`) and
-  `POST /api/admin/api-keys` (the caller's own installation key,
+  `POST /api/admin/api-keys` (the client's own installation key,
   `AlterneraWeb.AdminApiController`) both do: the tenant named by id,
   slug or name among the user's tenants (for a super admin, the ones they
   are a member of), the key given the user's role there (a super admin's,

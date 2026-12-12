@@ -1,7 +1,7 @@
 defmodule Alternera.Editing.SessionInstancesTest do
   @moduledoc """
-  An editing session and other instances: the `Editing.Client` rows it
-  writes and sweeps, the clients of other instances it shows, and the poll
+  An editing session and other instances: the `Editing.Participant` rows it
+  writes and sweeps, the participants of other instances it shows, and the poll
   of the draft row while they are there.
   """
 
@@ -15,9 +15,9 @@ defmodule Alternera.Editing.SessionInstancesTest do
 
   require Ash.Query
 
-  alias Alternera.Editing.Client
   alias Alternera.Editing.Document
   alias Alternera.Editing.Draft
+  alias Alternera.Editing.Participant
   alias Alternera.Editing.Session
   alias Alternera.InstanceIdentity
   alias Alternera.SystemActor
@@ -29,13 +29,13 @@ defmodule Alternera.Editing.SessionInstancesTest do
   defp system(ctx), do: [actor: SystemActor.new(), tenant: ctx.tenant.id]
 
   defp rows(ctx) do
-    Client
+    Participant
     |> Ash.Query.filter(document_id == ^ctx.pipeline.id)
     |> Ash.read!(system(ctx))
   end
 
   defp remote_row(ctx, attrs \\ %{}) do
-    Client
+    Participant
     |> Ash.Changeset.for_create(
       :upsert,
       Map.merge(
@@ -43,10 +43,10 @@ defmodule Alternera.Editing.SessionInstancesTest do
           tenant_id: ctx.tenant.id,
           kind: :pipeline,
           document_id: ctx.pipeline.id,
-          client_id: "lv:remote",
+          participant_id: "lv:remote",
           instance_id: "another-instance",
           name: "Rita",
-          client_kind: :user,
+          participant_kind: :user,
           mode: :edit,
           focus: "tag",
           last_seen: DateTime.utc_now()
@@ -58,14 +58,14 @@ defmodule Alternera.Editing.SessionInstancesTest do
     |> Ash.create!()
   end
 
-  test "a join writes the client's row; focus reaches it; a leave deletes it", ctx do
+  test "a join writes the participant's row; focus reaches it; a leave deletes it", ctx do
     {_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
 
-    assert [%Client{client_id: ^a, mode: :edit, name: "Ada"} = row] = rows(ctx)
+    assert [%Participant{participant_id: ^a, mode: :edit, name: "Ada"} = row] = rows(ctx)
     assert row.instance_id == InstanceIdentity.id()
 
     Session.focus(ctx.session, a, "tag")
-    assert_eventually(fn -> assert [%Client{focus: "tag"}] = rows(ctx) end)
+    assert_eventually(fn -> assert [%Participant{focus: "tag"}] = rows(ctx) end)
 
     :ok = Session.leave(ctx.session, a)
     assert rows(ctx) == []
@@ -73,27 +73,29 @@ defmodule Alternera.Editing.SessionInstancesTest do
 
   test "a beat deletes the tenant's rows not seen for 90 seconds", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
-    remote_row(ctx, %{client_id: "lv:gone", last_seen: DateTime.add(DateTime.utc_now(), -91)})
-    assert_eventually(fn -> refute Enum.any?(rows(ctx), &(&1.client_id == "lv:gone")) end)
+
+    remote_row(ctx, %{participant_id: "lv:gone", last_seen: DateTime.add(DateTime.utc_now(), -91)})
+
+    assert_eventually(fn -> refute Enum.any?(rows(ctx), &(&1.participant_id == "lv:gone")) end)
   end
 
-  test "a client of another instance shows as remote, until its row ages out", ctx do
+  test "a participant of another instance shows as remote, until its row ages out", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     remote_row(ctx)
 
-    assert_receive {:a, {:editing, _, {:presence, clients}}}
-                   when length(clients) == 2,
+    assert_receive {:a, {:editing, _, {:presence, participants}}}
+                   when length(participants) == 2,
                    1_000
 
-    assert %{name: "Rita", remote: true, focus: "tag"} = Enum.find(clients, & &1.remote)
-    assert %{name: "Ada", remote: false} = Enum.find(clients, &(not &1.remote))
+    assert %{name: "Rita", remote: true, focus: "tag"} = Enum.find(participants, & &1.remote)
+    assert %{name: "Ada", remote: false} = Enum.find(participants, &(not &1.remote))
 
     remote_row(ctx, %{last_seen: DateTime.add(DateTime.utc_now(), -91)})
 
     assert_receive {:a, {:editing, _, {:presence, [%{name: "Ada"}]}}}, 1_000
   end
 
-  test "while another instance has clients, its writes to the draft reach this one", ctx do
+  test "while another instance has participants, its writes to the draft reach this one", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     remote_row(ctx)
     assert_receive {:a, {:editing, _, {:presence, [_, _]}}}, 1_000
@@ -105,7 +107,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
     assert %{"type" => "resynced"} = List.last(snapshot.activity)
   end
 
-  test "without clients of another instance nothing polls the draft", ctx do
+  test "without participants of another instance nothing polls the draft", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     write_from_other_instance(ctx, "renamed elsewhere")
     refute_receive {:a, {:editing, _, {:resync, _}}}, 300
@@ -129,7 +131,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
     |> Ash.update!(system(ctx))
   end
 
-  test "the poll stops once the other instance's clients are gone", ctx do
+  test "the poll stops once the other instance's participants are gone", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     remote_row(ctx)
     assert_receive {:a, {:editing, _, {:presence, [_, _]}}}, 1_000

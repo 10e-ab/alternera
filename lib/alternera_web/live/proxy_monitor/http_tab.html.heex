@@ -384,7 +384,7 @@
           id="on-error-filter"
         />
         <%!-- Environment Filter: the environment the request ran in
-              (`http_exchanges.environment_id`: the proxy user's, else the
+              (`http_exchanges.environment_id`: the client's, else the
               reverse site's): Saved, and with the licence every one. --%>
         <.alternera_filter_select
           :if={@environments != []}

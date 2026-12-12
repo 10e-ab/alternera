@@ -33,7 +33,7 @@ defmodule Alternera.Pipelines.TriggersRunnerTest do
   setup do
     checkout_proxy_repos!(shared: false)
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     %{tenant: tenant, user: user}
   end
 
@@ -67,7 +67,7 @@ defmodule Alternera.Pipelines.TriggersRunnerTest do
           tenant_id: ctx.tenant.id,
           name: "s#{System.unique_integer([:positive])}",
           pipeline_id: pipeline.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           mode: :interval,
           interval_ms: 60_000
         },
@@ -150,9 +150,9 @@ defmodule Alternera.Pipelines.TriggersRunnerTest do
                "is not a time zone"
     end
 
-    test "a proxy user not granted to pipelines", ctx do
-      other = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: false})
-      result = trigger(ctx, callee(ctx, [return_step("x")]), %{proxy_user_id: other.id})
+    test "a client not granted to pipelines", ctx do
+      other = create_client(ctx.tenant, %{pipelines_may_act_as: false})
+      result = trigger(ctx, callee(ctx, [return_step("x")]), %{as_client_id: other.id})
       assert error_text(result) =~ "granted to pipelines"
     end
 

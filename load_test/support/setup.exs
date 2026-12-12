@@ -13,7 +13,7 @@ defmodule LoadTest.Setup do
       connection binds to 127.0.0.4 so the proxy attributes traffic to the
       Load Test tenant by source IP.
     * `:basic` (TEST_AUTH_MODE=basic) — portable identity: no source binding
-      at all. At startup `provision!/0` mints a basic-auth ProxyUser via the
+      at all. At startup `provision!/0` mints a basic-auth Client via the
       test-mode API and every proxy-bound request/CONNECT carries a
       `proxy-authorization` header. Credentials live only in memory
       (:persistent_term), never on disk (FR-055).
@@ -51,7 +51,7 @@ defmodule LoadTest.Setup do
   """
 
   @tenant_name "Load Test"
-  @proxy_user_display_name "Load Test User"
+  @client_display_name "Load Test User"
   @load_test_ip "127.0.0.4"
   @load_test_ip_tuple {127, 0, 0, 4}
   @credentials_key {:load_test_setup, :proxy_credentials}
@@ -67,7 +67,7 @@ defmodule LoadTest.Setup do
   @project_root Path.expand("../..", __DIR__)
 
   def tenant_name, do: @tenant_name
-  def proxy_user_display_name, do: @proxy_user_display_name
+  def client_display_name, do: @client_display_name
   def load_test_ip, do: @load_test_ip
 
   @doc """

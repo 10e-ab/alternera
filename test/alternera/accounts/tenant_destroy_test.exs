@@ -73,8 +73,8 @@ defmodule Alternera.Accounts.TenantDestroyTest do
     tenant_bin = Ecto.UUID.dump!(tenant.id)
     # The acting super admin's own membership must not block and goes with the tenant.
     create_membership(admin, tenant)
-    # A used proxy user goes with the tenant too.
-    proxy_user = create_proxy_user(tenant)
+    # A used client goes with the tenant too.
+    client = create_client(tenant)
 
     # Traffic: one row in the tenant's own partition, one parked in a global default partition.
     :ok = Manager.create_tenant_partition(:http_exchanges, tenant.id)
@@ -82,8 +82,8 @@ defmodule Alternera.Accounts.TenantDestroyTest do
     tenant_partition = Naming.tenant_partition_name(:http_exchanges, tenant.id)
 
     Repo.query!(
-      "INSERT INTO http_exchanges (tenant_id, method, url, proxy_user_id) VALUES ($1, 'GET', 'http://x/', $2)",
-      [tenant_bin, Ecto.UUID.dump!(proxy_user.id)]
+      "INSERT INTO http_exchanges (tenant_id, method, url, client_id) VALUES ($1, 'GET', 'http://x/', $2)",
+      [tenant_bin, Ecto.UUID.dump!(client.id)]
     )
 
     Repo.query!(
@@ -125,7 +125,7 @@ defmodule Alternera.Accounts.TenantDestroyTest do
 
     assert {:error, _} = Ash.get(Tenant, tenant.id, authorize?: false)
     assert count("user_tenant_memberships", tenant.id) == 0
-    assert count("proxy_users", tenant.id) == 0
+    assert count("clients", tenant.id) == 0
     assert count("tenants_versions", tenant.id, "version_source_id") == 0
     refute relation_exists?(tenant_partition)
     assert count(conn_default, tenant.id) == 0

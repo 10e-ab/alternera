@@ -17,16 +17,16 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     * `sync/1` after every change the tab makes: the fields that differ
       from the draft's copy go to the session as operations
       (`set_field`, `set_label`, `remove_label`);
-    * `on_message/2`: another client's operations, applied in order (a gap
+    * `on_message/2`: another participant's operations, applied in order (a gap
       reads the snapshot again), a resync, who is in it, and divergence. A
       snapshot older than what this tab already sent is ignored;
     * `commit/1` and `discard/1`: Save and Discard through the session, so
-      the save is the draft's own and the other clients follow it;
+      the save is the draft's own and the other participants follow it;
     * `leave/1` when the tab is no longer drawn; the draft stays;
     * `rejoin/3` when the session went down (`Editing.SessionWatch`).
 
   State: `draft` is nil (no session: the tab saves on its own, as before)
-  or `%{key, pid, client_id, rev, doc, mode, clients, diverged}`.
+  or `%{key, pid, participant_id, rev, doc, mode, participants, diverged}`.
   """
 
   require Logger
@@ -55,17 +55,17 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
     case Sessions.with_session(key, [], &join_as(&1, user, mode)) do
-      {:ok, pid, client_id, snapshot, mode} ->
+      {:ok, pid, participant_id, snapshot, mode} ->
         SessionWatch.watch(pid, {:editing, key})
 
         draft = %{
           key: key,
           pid: pid,
-          client_id: client_id,
+          participant_id: participant_id,
           rev: snapshot.rev,
           doc: snapshot.document,
           mode: mode,
-          clients: Map.get(snapshot, :clients, []),
+          participants: Map.get(snapshot, :participants, []),
           diverged: snapshot.diverged
         }
 
@@ -141,8 +141,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
 
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
-      {:ok, client_id, snapshot} ->
-        {:ok, pid, client_id, snapshot, mode}
+      {:ok, participant_id, snapshot} ->
+        {:ok, pid, participant_id, snapshot, mode}
 
       # One editor at a time (the licence), or a role that may not edit:
       # the tab reads along.
@@ -156,8 +156,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
   end
 
   @doc "Leaves the draft (it stays for the next join): the state without `draft`."
-  def leave(%{draft: %{pid: pid, client_id: client_id}} = state) do
-    Session.leave(pid, client_id)
+  def leave(%{draft: %{pid: pid, participant_id: participant_id}} = state) do
+    Session.leave(pid, participant_id)
     Map.put(state, :draft, nil)
   catch
     :exit, reason ->
@@ -245,7 +245,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
 
   defp send_ops(draft, ops) do
     Enum.reduce_while(ops, {:ok, draft.rev}, fn op, {:ok, rev} ->
-      case Session.apply(draft.pid, draft.client_id, op) do
+      case Session.apply(draft.pid, draft.participant_id, op) do
         {:ok, rev} -> {:cont, {:ok, rev}}
         # A label removed meanwhile by someone else.
         {:error, :gone} -> {:cont, {:ok, rev}}
@@ -258,7 +258,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
 
   @doc "What the session told this tab: the state with it taken in."
   def on_message(%{draft: %{} = draft} = state, {:ops, rev, entries}) do
-    others = Enum.reject(entries, &(Map.get(&1, :client_id) == draft.client_id))
+    others = Enum.reject(entries, &(Map.get(&1, :participant_id) == draft.participant_id))
 
     cond do
       # Our own, already in our copy.
@@ -293,8 +293,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
         |> take(snapshot.document, draft.doc)
   end
 
-  def on_message(%{draft: %{} = draft} = state, {:presence, clients}),
-    do: %{state | draft: %{draft | clients: clients}}
+  def on_message(%{draft: %{} = draft} = state, {:presence, participants}),
+    do: %{state | draft: %{draft | participants: participants}}
 
   def on_message(%{draft: %{} = draft} = state, {:diverged, info}),
     do: %{state | draft: %{draft | diverged: info}}
@@ -332,7 +332,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     # The whole working copy first; a change the draft refused stops the
     # save, so it never saves less than the tab shows.
     case sync_result(state, true) do
-      {:ok, state} -> {Session.commit(draft.pid, draft.client_id), state}
+      {:ok, state} -> {Session.commit(draft.pid, draft.participant_id), state}
       {{:error, reason}, state} -> {{:error, {:not_in_draft, reason}}, state}
     end
   catch
@@ -351,8 +351,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
   discard before they write the definition themselves, and keep the text
   when that write is refused).
   """
-  def discard(%{draft: %{mode: :edit, pid: pid, client_id: client_id} = draft} = state) do
-    case Session.discard(pid, client_id) do
+  def discard(%{draft: %{mode: :edit, pid: pid, participant_id: participant_id} = draft} = state) do
+    case Session.discard(pid, participant_id) do
       :ok ->
         snapshot = Session.snapshot(pid)
         %{state | draft: %{draft | doc: snapshot.document, rev: snapshot.rev, diverged: nil}}
@@ -376,8 +376,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
   saved definition again). `{:error, state}` when the session refused
   (logged).
   """
-  def resolve(%{draft: %{pid: pid, client_id: client_id} = draft} = state, choice) do
-    case Session.resolve_divergence(pid, client_id, choice) do
+  def resolve(%{draft: %{pid: pid, participant_id: participant_id} = draft} = state, choice) do
+    case Session.resolve_divergence(pid, participant_id, choice) do
       {:ok, %{document: document, rev: rev}} ->
         {:ok,
          %{state | draft: %{draft | doc: document, rev: rev, diverged: nil}} |> take(document)}
@@ -407,8 +407,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
   def follow(_state), do: :error
 
   @doc "The others in the draft (not this tab), for the tab to name."
-  def others(%{draft: %{clients: clients, client_id: own}}),
-    do: Enum.reject(clients || [], &(&1[:id] == own))
+  def others(%{draft: %{participants: participants, participant_id: own}}),
+    do: Enum.reject(participants || [], &(&1[:id] == own))
 
   def others(_state), do: []
 

@@ -36,7 +36,7 @@ defmodule Alternera.Proxy.ForwardCallAuthRenewalTest do
     end)
 
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     port = start_upstream(["Bearer tok-2"])
 
     profile =
@@ -166,7 +166,7 @@ defmodule Alternera.Proxy.ForwardCallAuthRenewalTest do
         url: "http://127.0.0.1:#{ctx.port}#{path}",
         headers: if(body, do: [{"content-type", "application/json"}], else: []),
         tenant_id: ctx.tenant.id,
-        proxy_user_id: ctx.user.id,
+        as_client_id: ctx.user.id,
         parent_exchange_id: Uniq.UUID.uuid7(),
         depth: 1,
         timeout_ms: 5_000

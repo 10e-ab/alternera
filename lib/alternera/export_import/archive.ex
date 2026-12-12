@@ -73,7 +73,7 @@ defmodule Alternera.ExportImport.Archive do
 
   `tenant_resources:` (default none) is `%{group => [document]}` from
   `TenantResources.export/1` (format version 17): the tenant's
-  environments, variables, reverse sites and proxy users, and its systems
+  environments, variables, reverse sites and clients, and its systems
   and dismissed hosts (format version 19), each written to
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
   them.
@@ -124,7 +124,7 @@ defmodule Alternera.ExportImport.Archive do
     # Each pipeline as its file holds it, with its triggers: the
     # manifest in `meta.yaml` reads their variables too.
     names = Exporter.pipeline_names(pipelines)
-    users = if pipelines == [], do: %{}, else: Exporter.proxy_user_names(tenant.id)
+    users = if pipelines == [], do: %{}, else: Exporter.client_names(tenant.id)
 
     exported =
       Enum.map(pipelines, fn pipeline ->
@@ -210,7 +210,7 @@ defmodule Alternera.ExportImport.Archive do
         {[{filename, Exporter.to_yaml(definition)} | acc_files], MapSet.put(used, filename)}
       end)
 
-    # Environments, variables, reverse sites and proxy users, named as
+    # Environments, variables, reverse sites and clients, named as
     # schemas are.
     {files, used} =
       for group <- TenantResources.groups(),
@@ -633,7 +633,7 @@ defmodule Alternera.ExportImport.Archive do
     "environments" => {:tenant_resources, :environments},
     "variables" => {:tenant_resources, :tenant_variables},
     "reverse_sites" => {:tenant_resources, :reverse_sites},
-    "proxy_users" => {:tenant_resources, :proxy_users},
+    "clients" => {:tenant_resources, :clients},
     "systems" => {:tenant_resources, :systems},
     "dismissed_hosts" => {:tenant_resources, :dismissed_hosts}
   }

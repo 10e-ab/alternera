@@ -8,14 +8,14 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   ## Editing together
 
-  The editor is a client of the test's editing session
+  The editor is a participant of the test's editing session
   (`Alternera.Editing.Session`, kind `:test`): the session holds the
   working copy as an `Testing.TestDocument` in a draft row, so it
   survives a reload and is shared by everyone with the test open. The
   editor keeps its state for the page and changes it as it always has;
   after each event (`handle_event/3`, but for `@unsynced_events`) it sends
   the difference to the session (`TestsLive.EditorSync`,
-  `Editing.TestDiff`), and rebuilds its state from another client's
+  `Editing.TestDiff`), and rebuilds its state from another participant's
   operations. Without a session (a page not connected yet, a session that
   could not be reached) it edits and saves on its own, as before.
 
@@ -35,7 +35,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   page's close warning) sends the old `{:test_saved, action, test}`.
 
   The header (`#test-editing-presence`) shows everyone in the session; the
-  `EditingFocus` hook on the form reports where this client is
+  `EditingFocus` hook on the form reports where this participant is
   (`data-editing-node` / `data-editing-field`: `"meta"` and a
   `TestDocument` field, a condition's editing id and `"condition"`, a
   response header row's id and `"header"`, `"request_headers"` /
@@ -97,13 +97,13 @@ defmodule AlterneraWeb.TestsLive.Editor do
   alias Alternera.Testing.TestText
   alias Alternera.Testing.Variable
   alias Alternera.Testing.VariableSubstitutor
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.ConditionEditor
   alias AlterneraWeb.Components.DivergenceChoice
   alias AlterneraWeb.Components.EditorFind
   alias AlterneraWeb.Components.EnabledSwitch
   alias AlterneraWeb.Components.HostPatternField
   alias AlterneraWeb.Components.MaskedValue
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.EditingPostedFields
   alias AlterneraWeb.EditingTextMarks
@@ -122,7 +122,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   alias AlterneraWeb.Workbench
 
   # What a read-only editor still answers: reads, the masked values' eye
-  # (checked again on its own), where this client is in the editing
+  # (checked again on its own), where this participant is in the editing
   # session, *Start editing* (which checks for itself that it may), and
   # the response script's preview *Run again*, which runs the script dry and
   # keeps its result in this editor alone; the tabs, the layout, and the Text
@@ -279,7 +279,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       query_string: preview_query_string(exchange_data),
       body: Map.get(exchange_data, :request_body, ""),
       client_ip: Map.get(exchange_data, :client_ip, ""),
-      auth_info: %{proxy_user_id: Map.get(exchange_data, :proxy_user_id)}
+      auth_info: %{client_id: Map.get(exchange_data, :client_id)}
     }
 
     # Use TestMatcher to evaluate with details
@@ -345,21 +345,21 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   # Extract condition params from various event patterns
   defp extract_condition_params(params) do
-    extract_proxy_user_params(params) ||
+    extract_client_params(params) ||
       extract_direct_params(params) ||
       extract_select_change_params(params) ||
       extract_target_params(params) ||
       {nil, nil, nil}
   end
 
-  # The proxy user select: a change event carries the input's own name and
+  # The client select: a change event carries the input's own name and
   # value, so the select names itself after its condition.
-  defp extract_proxy_user_params(%{"proxy_user_condition" => _} = params) do
-    {key, value} = ProxyUserCondition.changed(params)
+  defp extract_client_params(%{"client_condition" => _} = params) do
+    {key, value} = ClientCondition.changed(params)
     {key, "value", value}
   end
 
-  defp extract_proxy_user_params(_), do: nil
+  defp extract_client_params(_), do: nil
 
   # Pattern 1: Direct key/field/value from phx-value-*
   defp extract_direct_params(%{"key" => key, "field" => field, "value" => value})
@@ -579,7 +579,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(snapshot, "client_ip") || "",
-      proxy_user_id: Map.get(snapshot, "proxy_user_id"),
+      client_id: Map.get(snapshot, "client_id"),
       response_time_us: Map.get(snapshot, "response_time_us"),
       request_headers: request_headers,
       response_headers: response_headers,
@@ -635,7 +635,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(exchange, :client_ip) || "",
-      proxy_user_id: Map.get(exchange, :proxy_user_id),
+      client_id: Map.get(exchange, :client_id),
       response_time_us: Map.get(exchange, :response_time_us),
       request_headers: request_headers,
       response_headers: response_headers,
@@ -720,7 +720,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
-      proxy_user_id: nil,
+      client_id: nil,
       response_time_us: nil,
       request_headers: request_headers,
       response_headers: response_headers,
@@ -742,7 +742,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
-      proxy_user_id: nil,
+      client_id: nil,
       response_time_us: nil,
       request_headers: %{},
       response_headers: %{},
@@ -1308,8 +1308,8 @@ defmodule AlterneraWeb.TestsLive.Editor do
       |> assign_new(:executions_window, &FlowExecutions.default_window/0)
       |> assign_new(:editor_history, fn -> nil end)
       |> assign_editor_layout(assigns[:editor_layout])
-      |> assign_new(:proxy_user_options, fn ->
-        ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      |> assign_new(:client_options, fn ->
+        ClientCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
 
     # Reading the file head is disk I/O, so do it only when the test actually
@@ -1328,7 +1328,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       |> assign_new(:editing_confirm, fn -> nil end)
       |> assign_new(:editing_discard_confirm, fn -> false end)
       |> assign_new(:editing_dirty, fn -> false end)
-      |> assign_new(:editing_clients, fn -> [] end)
+      |> assign_new(:editing_participants, fn -> [] end)
       |> assign_new(:editing_activity, fn -> [] end)
       |> assign_new(:editing_activity_all, fn -> false end)
       |> assign_new(:editing_changes, fn -> [] end)
@@ -1866,14 +1866,14 @@ defmodule AlterneraWeb.TestsLive.Editor do
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
     case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
-      {:ok, pid, client_id, snapshot, watching} ->
+      {:ok, pid, participant_id, snapshot, watching} ->
         SessionWatch.watch(pid, {:editing, key})
         shown = shown_of(snapshot.document, socket.assigns.masking)
 
         socket
         |> assign(:editing, %{
           pid: pid,
-          client_id: client_id,
+          participant_id: participant_id,
           key: key,
           doc: snapshot.document,
           shown: shown,
@@ -1905,8 +1905,9 @@ defmodule AlterneraWeb.TestsLive.Editor do
   # who edits (`watching`, nil when editing; empty when nobody does).
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
-      {:ok, client_id, snapshot} ->
-        {:ok, pid, client_id, snapshot, if(mode == :watch, do: editors(snapshot.clients))}
+      {:ok, participant_id, snapshot} ->
+        {:ok, pid, participant_id, snapshot,
+         if(mode == :watch, do: editors(snapshot.participants))}
 
       {:error, {:editor_cap, names}} ->
         Logger.warning(
@@ -1914,7 +1915,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
         )
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, names}
+          {:ok, participant_id, snapshot} -> {:ok, pid, participant_id, snapshot, names}
           other -> other
         end
 
@@ -1922,8 +1923,11 @@ defmodule AlterneraWeb.TestsLive.Editor do
         Logger.warning("TestsLive.Editor: editing this test was refused, watching")
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, editors(snapshot.clients)}
-          other -> other
+          {:ok, participant_id, snapshot} ->
+            {:ok, pid, participant_id, snapshot, editors(snapshot.participants)}
+
+          other ->
+            other
         end
 
       other ->
@@ -1931,17 +1935,17 @@ defmodule AlterneraWeb.TestsLive.Editor do
     end
   end
 
-  defp editors(clients) do
-    for client <- clients, to_string(client.mode) == "edit", do: client.name
+  defp editors(participants) do
+    for participant <- participants, to_string(participant.mode) == "edit", do: participant.name
   end
 
   defp leave_session(%{assigns: %{editing: %{} = editing}} = socket) do
-    session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
+    session_call(fn -> Session.leave(editing.pid, editing.participant_id) end)
 
     socket
     |> assign(:editing, nil)
     |> assign(:editing_watching, nil)
-    |> assign(:editing_clients, [])
+    |> assign(:editing_participants, [])
   end
 
   defp leave_session(socket), do: socket
@@ -1962,8 +1966,8 @@ defmodule AlterneraWeb.TestsLive.Editor do
   # The session this editor is in, for the page: a live component has no
   # unmount, so the page leaves it once it shows another editor or none
   # (`Live.Shared.ModalEditorNav.release_session/2`).
-  defp tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
-    notify_host(socket, {:test_editor_session, socket.assigns.id, pid, client_id})
+  defp tell_session(%{assigns: %{editing: %{pid: pid, participant_id: participant_id}}} = socket) do
+    notify_host(socket, {:test_editor_session, socket.assigns.id, pid, participant_id})
     socket
   end
 
@@ -2034,7 +2038,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     |> assign(:editing_confirm, nil)
     |> assign(:editing_discard_confirm, false)
     |> put_dirty(snapshot.dirty and Map.get(snapshot, :changes, []) != [])
-    |> assign(:editing_clients, snapshot.clients)
+    |> assign(:editing_participants, snapshot.participants)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
     |> assign(:session_errors, Map.get(snapshot, :errors, %{}))
@@ -2044,12 +2048,12 @@ defmodule AlterneraWeb.TestsLive.Editor do
   # A watcher may start editing once nobody else edits, here or on another
   # instance, unless it may not change tests at all.
   defp assign_can_start(socket) do
-    me = socket.assigns.editing && socket.assigns.editing.client_id
+    me = socket.assigns.editing && socket.assigns.editing.participant_id
 
     can? =
       not is_nil(socket.assigns.editing_watching) and not socket.assigns.read_only_access and
-        not Enum.any?(socket.assigns.editing_clients, fn client ->
-          client.id != me and to_string(client.mode) == "edit"
+        not Enum.any?(socket.assigns.editing_participants, fn participant ->
+          participant.id != me and to_string(participant.mode) == "edit"
         end)
 
     assign(socket, :editing_can_start, can?)
@@ -2158,7 +2162,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
         })
         |> put_dirty(true)
 
-      # Another client's operation landed in between, or one of these was
+      # Another participant's operation landed in between, or one of these was
       # refused (a row removed meanwhile): the session's copy is the one
       # to go on from.
       {:ok, _rev, refused} ->
@@ -2186,7 +2190,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   defp send_ops(editing, ops) do
     ops
     |> Enum.reduce_while({:ok, editing.rev, []}, fn op, {:ok, last, refused} ->
-      case Session.apply(editing.pid, editing.client_id, op) do
+      case Session.apply(editing.pid, editing.participant_id, op) do
         {:ok, rev} ->
           {:cont, {:ok, rev, refused}}
 
@@ -2256,7 +2260,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     shown = shown_of(snapshot.document, socket.assigns.masking)
 
     # What changed against what this page showed, as the operations that
-    # would have done it: the same marks and pushes as another client's ops.
+    # would have done it: the same marks and pushes as another participant's ops.
     changed = if editing[:shown], do: TestDiff.diff(editing.shown, shown), else: []
 
     socket
@@ -2310,26 +2314,26 @@ defmodule AlterneraWeb.TestsLive.Editor do
   defp on_session_message(socket, {:diverged, info}),
     do: socket |> assign(:editing_diverged, info) |> assign(:editing_confirm, nil)
 
-  defp on_session_message(socket, {:presence, clients}) do
+  defp on_session_message(socket, {:presence, participants}) do
     socket
-    |> assign(:editing_clients, clients)
+    |> assign(:editing_participants, participants)
     |> assign_can_start()
-    |> EditingFeedback.push("editing:clients", %{
-      ids: Enum.map(clients, & &1.id),
-      typing: for(client <- clients, client[:typing], do: client.id)
+    |> EditingFeedback.push("editing:participants", %{
+      ids: Enum.map(participants, & &1.id),
+      typing: for(participant <- participants, participant[:typing], do: participant.id)
     })
-    |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
+    |> EditingFeedback.after_presence(participants, socket.assigns.editing.doc)
   end
 
-  # Another client's pointer or caret: straight on to the EditingFocus
+  # Another participant's pointer or caret: straight on to the EditingFocus
   # hook, which draws it. No assign, no render.
   defp on_session_message(socket, {:cursor, info}) do
     EditingFeedback.push(socket, "editing:cursor", %{
-      client_id: info.client_id,
+      participant_id: info.participant_id,
       name: info.name,
       kind: info.kind,
       position: info.position,
-      color: EditingPresence.solid_color(info.client_id)
+      color: EditingPresence.solid_color(info.participant_id)
     })
   end
 
@@ -2381,15 +2385,15 @@ defmodule AlterneraWeb.TestsLive.Editor do
   defp session_errors_for(errors, where) when is_map(errors), do: Map.get(errors, where, [])
   defp session_errors_for(_errors, _where), do: []
 
-  # Where this client is: the EditingFocus hook reports the field (or
+  # Where this participant is: the EditingFocus hook reports the field (or
   # node) with the focus; the session shows it to the others. Nothing is
   # held: the others' fields stay enabled and the last change wins.
-  # A field's own change since another client set it makes it this page's
+  # A field's own change since another participant set it makes it this page's
   # again (`EditorSync.take_posted/3`).
   defp forget_stale(stale, ops),
     do: MapSet.difference(stale, MapSet.new(EditorSync.fields_set(ops)))
 
-  # Another client's values into the fields this page shows: LiveView leaves
+  # Another participant's values into the fields this page shows: LiveView leaves
   # a focused input's value alone, so `EditingFocus` sets it while the user
   # has not typed there (`EditorSync.field_values/3`).
   # A condition's inputs by their DOM ids (`condition-<key>-<field>`), the
@@ -2416,7 +2420,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     if new == old do
       socket
     else
-      Session.focus(editing.pid, editing.client_id, node, field)
+      Session.focus(editing.pid, editing.participant_id, node, field)
       assign(socket, :editing_focus, new)
     end
   end
@@ -2585,7 +2589,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
         context -> [close: close?, context: context]
       end
 
-    session_call(fn -> Session.commit(editing.pid, editing.client_id, opts) end)
+    session_call(fn -> Session.commit(editing.pid, editing.participant_id, opts) end)
   end
 
   defp committed(socket, result, close?) do
@@ -2705,12 +2709,12 @@ defmodule AlterneraWeb.TestsLive.Editor do
     user = socket.assigns.current_user
 
     case session_call(fn -> Session.join(editing.pid, user, mode: :edit) end) do
-      {:ok, client_id, snapshot} ->
-        session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
+      {:ok, participant_id, snapshot} ->
+        session_call(fn -> Session.leave(editing.pid, editing.participant_id) end)
 
         {:noreply,
          socket
-         |> assign(:editing, %{editing | client_id: client_id})
+         |> assign(:editing, %{editing | participant_id: participant_id})
          |> assign(:editing_watching, nil)
          |> assign(:editing_focus, nil)
          |> put_read_only()
@@ -2807,7 +2811,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     end
   end
 
-  # Called when the editor opens on a test, and when another client's
+  # Called when the editor opens on a test, and when another participant's
   # change in the editing session touches the conditions or the linked
   # exchange; the skip-refetch case of update/2 reuses
   # socket.assigns[:condition_match_status] inline.
@@ -2990,7 +2994,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     collab =
       EditingFeedback.collab(
         assigns.editing,
-        assigns[:editing_clients],
+        assigns[:editing_participants],
         assigns[:editing_changes],
         assigns[:editing_feedback],
         assigns.myself,
@@ -3056,7 +3060,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     end
   end
 
-  # Where this client is: the field (or node) with the focus.
+  # Where this participant is: the field (or node) with the focus.
   # The page's user has seen what an agent changed there
   # (`EditingFeedback.collab/7`): the mark goes until a newer change. The
   # keys come joined by "|" from the mark's Seen, as a list from the
@@ -3088,11 +3092,11 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   defp editor_event("editing_blur", _params, socket), do: {:noreply, move_focus(socket, nil, nil)}
 
-  # This client's mouse pointer or text caret, for the others to see.
+  # This participant's mouse pointer or text caret, for the others to see.
   defp editor_event("editing_cursor", params, socket) do
-    with %{editing: %{pid: pid, client_id: client_id}} <- socket.assigns,
+    with %{editing: %{pid: pid, participant_id: participant_id}} <- socket.assigns,
          {:ok, kind, position} <- EditingPresence.cursor_params(params) do
-      Session.cursor(pid, client_id, kind, position)
+      Session.cursor(pid, participant_id, kind, position)
     else
       {:error, reason} ->
         Logger.warning(
@@ -3158,7 +3162,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   defp editor_event("editing_discard_cancel", _params, socket),
     do: {:noreply, assign(socket, :editing_discard_confirm, false)}
 
-  # A saved test's draft goes back to the stored test: every client gets
+  # A saved test's draft goes back to the stored test: every participant gets
   # `{:resync, snapshot}`, this one too. A new test's draft is deleted and
   # its session stops: the editor closes. *Discard and close*, in the
   # page's close warning (which is its confirmation), discards the same
@@ -3169,7 +3173,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     close? = event == "editing_discard_close"
     socket = assign(socket, :editing_discard_confirm, false)
 
-    case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
+    case session_call(fn -> Session.discard(editing.pid, editing.participant_id) end) do
       :ok when close? ->
         notify_host(socket, {:test_draft_discarded, "Unsaved changes discarded"})
         {:noreply, assign(socket, :editing, nil)}
@@ -3220,7 +3224,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
          %{assigns: %{editing: %{} = editing}} = socket
        ) do
     case session_call(fn ->
-           Session.resolve_divergence(editing.pid, editing.client_id, :take_theirs)
+           Session.resolve_divergence(editing.pid, editing.participant_id, :take_theirs)
          end) do
       {:ok, snapshot} ->
         {:noreply,
@@ -3239,7 +3243,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     socket = sync_session(socket)
 
     case session_call(fn ->
-           Session.resolve_divergence(editing.pid, editing.client_id, :overwrite)
+           Session.resolve_divergence(editing.pid, editing.participant_id, :overwrite)
          end) do
       {:ok, %{test_id: id}} ->
         saved(socket, id, false)
@@ -3293,7 +3297,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   end
 
   # Only the field the user changed: the form posts every field, and one
-  # another client changed while it had the focus here still holds the
+  # another participant changed while it had the focus here still holds the
   # old text (`EditorSync.take_posted/3`).
   defp editor_event("validate", %{"test" => test_params} = params, socket) do
     typed = EditorSync.take_posted(test_params, :change, target: params["_target"])
@@ -5283,7 +5287,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
       protocol: guess_protocol_from_test(test),
       port: if(is_integer(port), do: Integer.to_string(port), else: port),
       client_ip: client_ip,
-      proxy_user_id: Map.get(exchange_data, :proxy_user_id) || ""
+      client_id: Map.get(exchange_data, :client_id) || ""
     }
   end
 
@@ -5307,8 +5311,8 @@ defmodule AlterneraWeb.TestsLive.Editor do
   defp prefill_condition(%{"type" => "client_ip"} = condition, defaults, _exchange_data),
     do: Map.put(condition, "pattern", defaults.client_ip)
 
-  defp prefill_condition(%{"type" => "proxy_user"} = condition, defaults, _exchange_data),
-    do: Map.put(condition, "value", defaults.proxy_user_id)
+  defp prefill_condition(%{"type" => "client"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "value", defaults.client_id)
 
   defp prefill_condition(%{"type" => "request_body_json"} = condition, _defaults, exchange_data),
     do: condition |> Map.put("json_path", "$") |> auto_populate_json_condition(exchange_data)
@@ -6269,12 +6273,12 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   # The types the "Add condition..." picker offers: `ConditionEditor`'s,
   # with headers stored as "header", the spelling `TestMasking` reads.
-  # Mocks and spies are matched without the caller's groups
-  # (`Proxy.CallerGroups` stamps them for pipelines only), and the caller
+  # Mocks and spies are matched without the client's groups
+  # (`Proxy.ClientGroups` stamps them for pipelines only), and the client
   # conditions are pipeline vocabulary, so scopes are left out with them.
   defp condition_types,
     do:
-      ConditionEditor.match_types(header_type: "header", caller_group: false, caller_scope: false)
+      ConditionEditor.match_types(header_type: "header", client_group: false, client_scope: false)
 
   # What the match conditions say about the request body: `:none` without an
   # enabled body condition, `:body_only` when the enabled conditions are all

@@ -59,14 +59,14 @@ defmodule Alternera.SystemTest.ErrorHandlingAdvancedTest do
     TestServer.start()
 
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     # Reset response timeout to default
     SystemTestHelper.reset_tenant_response_timeout(tenant)
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 

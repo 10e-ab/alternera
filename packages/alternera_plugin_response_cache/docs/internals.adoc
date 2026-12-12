@@ -98,7 +98,7 @@ from the package's application, a dependency of the proxy's.
 It draws the container's fields, each blank at its default (the key's
 placeholder is `default_key/0`), the two condition lists through
 `Plugin.Editor.Conditions` (the host's condition editor; the types of a
-side without Proxy user, whose options need the viewer), the response
+side without Client, whose options need the viewer), the response
 rules and On miss, a segmented Run on / Fail whose Run on leaves the key
 out. A condition is named in the condition editor's events by its list
 and place (`skip_lookup_when-0`). A number is kept as an integer when it

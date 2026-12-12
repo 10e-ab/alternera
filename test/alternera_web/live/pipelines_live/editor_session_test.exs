@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
   @moduledoc """
-  The pipeline editor as a client of its editing session (feature 055):
+  The pipeline editor as a participant of its editing session (feature 055):
   the working copy is a draft that survives a reload, Update keeps the
   editor open, a save made elsewhere is announced and blocks Update until
   someone takes it or overwrites it, and the list marks a pipeline with
@@ -73,8 +73,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
   end
 
   # With the `_target` a browser sends: without one the editor takes every
-  # posted field (`EditingPostedFields.take/3`), and this client's form may
-  # still hold a value another client has just changed.
+  # posted field (`EditingPostedFields.take/3`), and this participant's form may
+  # still hold a value another participant has just changed.
   defp type_name(view, name) do
     view
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => name}})
@@ -342,7 +342,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
     key = Sessions.key(ctx.tenant.id, :pipeline, ctx.pipeline.id)
     old = Sessions.lookup(key)
-    assert [_editor | _] = Session.snapshot(old).clients
+    assert [_editor | _] = Session.snapshot(old).participants
 
     ref = Process.monitor(old)
     Process.exit(old, :kill)
@@ -352,7 +352,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
       _ = render(view)
       fresh = Sessions.lookup(key)
       assert is_pid(fresh) and fresh != old
-      assert [_editor | _] = Session.snapshot(fresh).clients
+      assert [_editor | _] = Session.snapshot(fresh).participants
     end)
 
     type_name(view, "Renamed after the crash")

@@ -162,7 +162,7 @@ defmodule AlterneraWeb.EditorCollabHelpers do
     })
   end
 
-  # What the EditingFocus hook pushes for this client's pointer or caret.
+  # What the EditingFocus hook pushes for this participant's pointer or caret.
   def cursor(view, kind, position) do
     view
     |> element("#pipeline-editor-form")
@@ -179,8 +179,8 @@ defmodule AlterneraWeb.EditorCollabHelpers do
   end
 
   # With the `_target` a browser sends: without one the editor takes every
-  # posted field (`EditingPostedFields.take/3`), and this client's form may
-  # still hold a value another client has just changed.
+  # posted field (`EditingPostedFields.take/3`), and this participant's form may
+  # still hold a value another participant has just changed.
   def set_host(view, host) do
     view
     |> form("#pipeline-editor-form", %{"pipeline" => %{"host_pattern" => host}})

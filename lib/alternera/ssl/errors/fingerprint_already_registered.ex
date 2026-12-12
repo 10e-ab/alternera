@@ -3,7 +3,7 @@ defmodule Alternera.SSL.Errors.FingerprintAlreadyRegistered do
   Raised when a `Alternera.SSL.ProxyClientCertificate` upload matches the
   SHA-256 fingerprint of an existing registration — in ANY tenant: fingerprint
   uniqueness is global so a presented client certificate always resolves to
-  exactly one proxy user (feature 029, contracts/proxy_client_certificates_api.md).
+  exactly one client (feature 029, contracts/proxy_client_certificates_api.md).
   Renders as JSON:API 422 `fingerprint_already_registered`.
   """
   use Splode.Error,

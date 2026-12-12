@@ -93,9 +93,9 @@ defmodule Alternera.SystemTest.Bootstrap do
     reset_tenant_defaults()
 
     # The suites that drive tests through the ALTERNERA-TEST-* headers
-    # need their proxy users opted in before the first request, whether or
+    # need their clients opted in before the first request, whether or
     # not the file ever asks the helper for the user.
-    opt_in_proxy_users()
+    opt_in_clients()
 
     # In basic-auth identity mode (TEST_AUTH_MODE=basic, feature 027) mint
     # per-tenant credentials via the target's test-mode API before any test
@@ -155,10 +155,10 @@ defmodule Alternera.SystemTest.Bootstrap do
     end
   end
 
-  defp opt_in_proxy_users do
+  defp opt_in_clients do
     alias Alternera.SystemTest.SystemTestHelper
 
-    SystemTestHelper.opt_in_system_test_proxy_users()
+    SystemTestHelper.opt_in_system_test_clients()
   end
 
   defp start_distributed_node do

@@ -53,7 +53,7 @@ defmodule Alternera.Pipelines.Releases do
       SettingsCache.get_setting(tenant_id, :release_control, false) == true
   end
 
-  @access_fields [:access_groups, :access_proxy_users, :access_scopes]
+  @access_fields [:access_groups, :access_clients, :access_scopes]
 
   @doc """
   What callers of `pipeline` meet now when its saved access block
@@ -61,7 +61,7 @@ defmodule Alternera.Pipelines.Releases do
   force (release control off, or the live revision has the same block),
   `:not_released` when no active release holds the pipeline, so nothing of
   it runs, or `{:revision, number, block}` with the live revision's block
-  (`access_groups`, `access_proxy_users`, `access_scopes`). `:error` when
+  (`access_groups`, `access_clients`, `access_scopes`). `:error` when
   the live revision cannot be read (logged).
   """
   @spec live_access(map()) ::
@@ -625,8 +625,8 @@ defmodule Alternera.Pipelines.Releases do
   `PluginSwitches`) would not reach traffic. The tenant goes interpreted,
   which serves the change from the next request, and a compile brings it
   back (`compile_tenant/2` activates what it builds). Without the compile
-  licence it stays interpreted. A version pinned on a proxy user is that
-  user's own choice and is left alone.
+  licence it stays interpreted. A version pinned on a client is that
+  client's own choice and is left alone.
   """
   @spec follow_compiled(String.t()) :: :ok
   def follow_compiled(tenant_id) do

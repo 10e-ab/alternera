@@ -1,7 +1,7 @@
 defmodule Alternera.Mcp.EditingTools do
   @moduledoc """
   MCP tools that put an agent in a pipeline's or a test's shared editing draft
-  (`Alternera.Editing.Session`) as a lease client: join, read what the
+  (`Alternera.Editing.Session`) as a lease participant: join, read what the
   others did, apply operations, preview, save, leave.
 
   ## Previewing a draft
@@ -31,12 +31,12 @@ defmodule Alternera.Mcp.EditingTools do
   ## The token
 
   `join_editing_session` returns a `token`: url-safe Base64 (no padding) of
-  `tenant_id|kind|document_id|client_id`. It carries no secret; every call
-  checks that its tenant is the caller's, that its client id is a lease
-  client (`mcp:...`) and that the session still has that client, joined by
-  the caller: the same user with the same API key. Client ids are listed to
+  `tenant_id|kind|document_id|participant_id`. It carries no secret; every call
+  checks that its tenant is the caller's, that its participant id is a lease
+  participant (`mcp:...`) and that the session still has that participant, joined by
+  the caller: the same user with the same API key. Participant ids are listed to
   every participant, so a token built from another agent's id is refused. A token
-  whose session or client is gone (left, lease run out, session closed) is
+  whose session or participant is gone (left, lease run out, session closed) is
   `editing_session_gone`; the agent joins again.
 
   Results are JSON-safe: atoms become strings, a refused operation
@@ -45,10 +45,10 @@ defmodule Alternera.Mcp.EditingTools do
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias Alternera.Editing.ClientToken
   alias Alternera.Editing.Diff
   alias Alternera.Editing.Document
   alias Alternera.Editing.Kind
+  alias Alternera.Editing.ParticipantToken
   alias Alternera.Editing.RenameApply
   alias Alternera.Editing.RenamePlan
   alias Alternera.Editing.Session
@@ -127,8 +127,9 @@ defmodule Alternera.Mcp.EditingTools do
       end
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "get editing changes", fn pid, client_id ->
-          case Session.changes_since(pid, client_id, input.arguments.since_rev) do
+        with_session(context, input.arguments.token, "get editing changes", fn pid,
+                                                                               participant_id ->
+          case Session.changes_since(pid, participant_id, input.arguments.since_rev) do
             {:ok, changes} ->
               changes
               |> Map.put(:resync, false)
@@ -160,10 +161,16 @@ defmodule Alternera.Mcp.EditingTools do
         description: "The rev you last saw; `others` is what happened after it"
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "apply editing ops", fn pid, client_id ->
+        with_session(context, input.arguments.token, "apply editing ops", fn pid,
+                                                                             participant_id ->
           with :ok <- Document.check_inline_steps(input.arguments.ops),
                {:ok, result} <-
-                 Session.apply_many(pid, client_id, input.arguments.ops, input.arguments.base_rev) do
+                 Session.apply_many(
+                   pid,
+                   participant_id,
+                   input.arguments.ops,
+                   input.arguments.base_rev
+                 ) do
             {:ok, jsonify(result)}
           else
             {:error, reason} -> session_error("apply editing ops", reason)
@@ -219,8 +226,8 @@ defmodule Alternera.Mcp.EditingTools do
 
       run fn input, context ->
         with_session(context, input.arguments.token, "commit editing session", fn pid,
-                                                                                  client_id ->
-          commit_with_renames(pid, client_id, input.arguments, context)
+                                                                                  participant_id ->
+          commit_with_renames(pid, participant_id, input.arguments, context)
         end)
       end
     end
@@ -243,10 +250,11 @@ defmodule Alternera.Mcp.EditingTools do
       end
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "focus editing session", fn pid, client_id ->
+        with_session(context, input.arguments.token, "focus editing session", fn pid,
+                                                                                 participant_id ->
           args = input.arguments
 
-          case Session.working_on(pid, client_id, args[:node], args[:field], args[:note]) do
+          case Session.working_on(pid, participant_id, args[:node], args[:field], args[:note]) do
             :ok -> {:ok, %{"ok" => true}}
             {:error, reason} -> session_error("focus editing session", reason)
           end
@@ -260,8 +268,9 @@ defmodule Alternera.Mcp.EditingTools do
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
 
       run fn input, context ->
-        with_session(context, input.arguments.token, "leave editing session", fn pid, client_id ->
-          :ok = Session.leave(pid, client_id)
+        with_session(context, input.arguments.token, "leave editing session", fn pid,
+                                                                                 participant_id ->
+          :ok = Session.leave(pid, participant_id)
           {:ok, %{"ok" => true}}
         end)
       end
@@ -325,7 +334,7 @@ defmodule Alternera.Mcp.EditingTools do
   # session call, so a slow preview is not taken for a session that is gone.
   defp preview_draft(context, arguments, operation, opts) do
     with {:ok, snapshot} <-
-           with_session(context, arguments.token, operation, fn pid, _client_id ->
+           with_session(context, arguments.token, operation, fn pid, _participant_id ->
              {:ok, Session.snapshot(pid)}
            end),
          :ok <- pipeline_draft(snapshot, operation) do
@@ -361,25 +370,25 @@ defmodule Alternera.Mcp.EditingTools do
   defp apply_text(context, %{token: token, text: text}) do
     operation = "apply editing text"
 
-    with_session(context, token, operation, fn pid, client_id ->
+    with_session(context, token, operation, fn pid, participant_id ->
       snapshot = Session.snapshot(pid)
 
       if snapshot.kind == :api_definition,
-        do: apply_definition_text(pid, client_id, snapshot, text, operation),
-        else: apply_pipeline_text(pid, client_id, snapshot, text, context, operation)
+        do: apply_definition_text(pid, participant_id, snapshot, text, operation),
+        else: apply_pipeline_text(pid, participant_id, snapshot, text, context, operation)
     end)
   end
 
   # An API definition's text is one field of its draft
   # (`ApiDefinitions.DraftDocument`): set as a whole, the later write
   # winning; the draft marks text that does not read as YAML.
-  defp apply_definition_text(pid, client_id, snapshot, text, operation) do
+  defp apply_definition_text(pid, participant_id, snapshot, text, operation) do
     ops =
       if snapshot.document["source"] == text,
         do: [],
         else: [%{"type" => "set_field", "field" => "source", "value" => text}]
 
-    case apply_ops(pid, client_id, ops, snapshot.rev) do
+    case apply_ops(pid, participant_id, ops, snapshot.rev) do
       {:ok, rev, failed} ->
         errors = Session.snapshot(pid).errors
 
@@ -396,7 +405,7 @@ defmodule Alternera.Mcp.EditingTools do
     end
   end
 
-  defp apply_pipeline_text(pid, client_id, snapshot, text, context, operation) do
+  defp apply_pipeline_text(pid, participant_id, snapshot, text, context, operation) do
     with :ok <- pipeline_draft(snapshot, operation),
          {:ok, fields, warnings} <-
            PipelineTextTools.read_for_draft(text, stored_id(snapshot.document_id), context) do
@@ -407,7 +416,7 @@ defmodule Alternera.Mcp.EditingTools do
 
       %{ops: ops, refused: refused} = Diff.diff(snapshot.document, wanted)
 
-      case apply_ops(pid, client_id, ops, snapshot.rev) do
+      case apply_ops(pid, participant_id, ops, snapshot.rev) do
         {:ok, rev, failed} ->
           changes = length(ops) - length(failed)
 
@@ -497,13 +506,13 @@ defmodule Alternera.Mcp.EditingTools do
   end
 
   # At most 100 operations a call (`Session.apply_many/4`).
-  defp apply_ops(_pid, _client_id, [], rev), do: {:ok, rev, []}
+  defp apply_ops(_pid, _participant_id, [], rev), do: {:ok, rev, []}
 
-  defp apply_ops(pid, client_id, ops, rev) do
+  defp apply_ops(pid, participant_id, ops, rev) do
     ops
     |> Enum.chunk_every(100)
     |> Enum.reduce_while({:ok, rev, []}, fn chunk, {:ok, rev, failed} ->
-      case Session.apply_many(pid, client_id, chunk, rev) do
+      case Session.apply_many(pid, participant_id, chunk, rev) do
         {:ok, %{results: results, rev: rev}} ->
           more =
             for {op, result} <- Enum.zip(chunk, results), result != :applied, do: {op, result}
@@ -533,7 +542,7 @@ defmodule Alternera.Mcp.EditingTools do
       end
 
     with :ok <- known_document(key, actor),
-         {:ok, _pid, client_id, snapshot} <- open_and_join(key, actor, mode, kind) do
+         {:ok, _pid, participant_id, snapshot} <- open_and_join(key, actor, mode, kind) do
       {_tenant, kind, document_id} = key
 
       result =
@@ -542,7 +551,7 @@ defmodule Alternera.Mcp.EditingTools do
         |> cut_bodies(kind)
         |> as_text(kind, args[:text] == true, actor, tenant_id)
         |> Map.merge(%{
-          token: ClientToken.encode(tenant_id, kind, document_id, client_id),
+          token: ParticipantToken.encode(tenant_id, kind, document_id, participant_id),
           mode: mode,
           kind: kind
         })
@@ -607,8 +616,8 @@ defmodule Alternera.Mcp.EditingTools do
   # idles out between the two is opened again.
   defp open_and_join(key, actor, mode, kind) do
     case Sessions.open_and_join(key, actor, lease: true, mode: mode) do
-      {:ok, pid, client_id, snapshot} ->
-        {:ok, pid, client_id, snapshot}
+      {:ok, pid, participant_id, snapshot} ->
+        {:ok, pid, participant_id, snapshot}
 
       {:error, {:editor_cap, names}} ->
         ErrorLog.log("join editing session", {:editor_cap, names})
@@ -642,22 +651,22 @@ defmodule Alternera.Mcp.EditingTools do
   # A save that renames a name other pipelines use: shown first (`update`
   # omitted), else saved with the pipelines it names
   # (`Editing.RenameApply`), in one transaction.
-  defp commit_with_renames(pid, client_id, arguments, context) do
+  defp commit_with_renames(pid, participant_id, arguments, context) do
     case kind_of_session(pid) do
       :pipeline ->
         case RenamePlan.for_session(pid, context.tenant, context.actor) do
           :none ->
-            commit(pid, client_id, arguments, context, nil)
+            commit(pid, participant_id, arguments, context, nil)
 
           {:ok, edited, changes, items} ->
-            answer_affected(pid, client_id, arguments, context, {edited, changes, items})
+            answer_affected(pid, participant_id, arguments, context, {edited, changes, items})
 
           {:error, message} ->
             {:error, message}
         end
 
       _test ->
-        commit(pid, client_id, arguments, context, nil)
+        commit(pid, participant_id, arguments, context, nil)
     end
   end
 
@@ -668,7 +677,7 @@ defmodule Alternera.Mcp.EditingTools do
     end
   end
 
-  defp answer_affected(pid, client_id, arguments, context, {edited, changes, items} = plan) do
+  defp answer_affected(pid, participant_id, arguments, context, {edited, changes, items} = plan) do
     case chosen(arguments[:update], items) do
       :ask ->
         {:ok,
@@ -695,7 +704,7 @@ defmodule Alternera.Mcp.EditingTools do
 
         writes = RenameApply.rename_writes(items, choices, edited, changes, context.actor)
 
-        commit(pid, client_id, arguments, context, {plan, choices, writes})
+        commit(pid, participant_id, arguments, context, {plan, choices, writes})
     end
   end
 
@@ -741,11 +750,11 @@ defmodule Alternera.Mcp.EditingTools do
     }
   end
 
-  defp commit(pid, client_id, arguments, context, renaming) do
+  defp commit(pid, participant_id, arguments, context, renaming) do
     close = arguments[:close] == true
     writes = if renaming, do: elem(renaming, 2), else: []
 
-    case Session.commit(pid, client_id, close: close, with: writes) do
+    case Session.commit(pid, participant_id, close: close, with: writes) do
       {:ok, info} ->
         info =
           case renaming do
@@ -791,9 +800,9 @@ defmodule Alternera.Mcp.EditingTools do
 
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),
-         {:ok, pid, client_id} <- resolve(token, tenant_id, context.actor, operation) do
+         {:ok, pid, participant_id} <- resolve(token, tenant_id, context.actor, operation) do
       try do
-        fun.(pid, client_id)
+        fun.(pid, participant_id)
       catch
         # A slow call (a save) may still finish: rejoining as if the session
         # were gone could redo work it has already stored.
@@ -808,13 +817,13 @@ defmodule Alternera.Mcp.EditingTools do
     end
   end
 
-  # The session behind the token, when it runs and still has the client,
+  # The session behind the token, when it runs and still has the participant,
   # and the caller is who joined as it.
   defp resolve(token, tenant_id, actor, operation) do
-    with {:ok, {^tenant_id, _kind, _id} = key, client_id} <- ClientToken.decode(token),
+    with {:ok, {^tenant_id, _kind, _id} = key, participant_id} <- ParticipantToken.decode(token),
          pid when is_pid(pid) <- Sessions.lookup(key),
-         true <- held_by?(pid, client_id, actor) do
-      {:ok, pid, client_id}
+         true <- held_by?(pid, participant_id, actor) do
+      {:ok, pid, participant_id}
     else
       _ ->
         ErrorLog.log(operation, :editing_session_gone)
@@ -822,8 +831,8 @@ defmodule Alternera.Mcp.EditingTools do
     end
   end
 
-  defp held_by?(pid, client_id, actor) do
-    Session.held_by?(pid, client_id, actor)
+  defp held_by?(pid, participant_id, actor) do
+    Session.held_by?(pid, participant_id, actor)
   catch
     :exit, _ -> false
   end

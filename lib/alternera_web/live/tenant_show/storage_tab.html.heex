@@ -256,7 +256,7 @@
                   type="number"
                   name="compiled_versions_to_keep"
                   min="0"
-                  help="Compiled pipeline/mock/spy versions kept per kind; older ones are pruned by data cleanup. The active and any proxy-user-pinned versions are always kept. 0 keeps every version. This is also how many versions the version dropdowns offer — on the Pipelines and Tests pages and on each proxy user — so nothing kept is hidden; with 0 they list every version, which on a busy tenant can be thousands of options per dropdown."
+                  help="Compiled pipeline/mock/spy versions kept per kind; older ones are pruned by data cleanup. The active and any client-pinned versions are always kept. 0 keeps every version. This is also how many versions the version dropdowns offer — on the Pipelines and Tests pages and on each client — so nothing kept is hidden; with 0 they list every version, which on a busy tenant can be thousands of options per dropdown."
                   value={
                     Map.get(
                       @form_data,

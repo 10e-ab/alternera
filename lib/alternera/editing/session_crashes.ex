@@ -4,16 +4,16 @@ defmodule Alternera.Editing.SessionCrashes do
   again.
 
   Sessions are `:temporary` (`Editing.SessionSupervisor`), and their
-  clients join again as soon as one went down (`Editing.SessionWatch`). A
+  participants join again as soon as one went down (`Editing.SessionWatch`). A
   draft that loads but crashes its session on a timer (the heartbeat, a
-  poll) would then crash, be opened by every client and crash again for
+  poll) would then crash, be opened by every participant and crash again for
   as long as anyone has it open. This server monitors every session
   `Editing.Sessions` and `Review.Sessions` start (`track/2`) and records
   each exit other than `:normal` or a shutdown against its key, in an ETS
   table; `Editing.Sessions.open/2` and `Review.Sessions.open/2` refuse a
   key that crashed `limit` times within `window_ms` (default 3 in a
   minute, `:editing_session_crash_limit` as `{limit, window_ms}`) with
-  `{:error, :crash_loop}`, logged. Every client already copes with a
+  `{:error, :crash_loop}`, logged. Every participant already copes with a
   session it cannot open: the editors edit without one, a review page
   reviews alone, an agent is told. Once the window has passed, the next
   open starts a session again.
@@ -24,8 +24,8 @@ defmodule Alternera.Editing.SessionCrashes do
 
   Only a session that started is counted. One whose `init` fails (the
   database down, its document deleted) never gets a pid to track: the open
-  returns that error and the client goes on without a session, and nothing
-  opens it again on its own, since clients join again only after a running
+  returns that error and the participant goes on without a session, and nothing
+  opens it again on its own, since participants join again only after a running
   session went down. The open path is not rate-limited for such failures.
   """
 

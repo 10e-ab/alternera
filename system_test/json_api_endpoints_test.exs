@@ -392,38 +392,38 @@ defmodule Alternera.SystemTest.JsonApiEndpointsTest do
   end
 
   # ============================================================================
-  # Proxy Users (NEW)
+  # Clients (NEW)
   # ============================================================================
 
-  describe "Proxy Users JSON:API" do
-    test "list proxy users", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/proxy-users", api_key)
+  describe "Clients JSON:API" do
+    test "list clients", %{tenant: tenant, api_key: api_key} do
+      resp = json_api_get("/tenants/#{tenant.id}/clients", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
 
-    test "get proxy user by id", %{tenant: tenant, api_key: api_key} do
-      proxy_user = SystemTestHelper.get_system_test_proxy_user()
-      resp = json_api_get("/tenants/#{tenant.id}/proxy-users/#{proxy_user.id}", api_key)
+    test "get client by id", %{tenant: tenant, api_key: api_key} do
+      client = SystemTestHelper.get_system_test_client()
+      resp = json_api_get("/tenants/#{tenant.id}/clients/#{client.id}", api_key)
       assert resp.status == 200
-      assert resp.body["data"]["id"] == proxy_user.id
-      assert resp.body["data"]["attributes"]["display_name"] == proxy_user.display_name
+      assert resp.body["data"]["id"] == client.id
+      assert resp.body["data"]["attributes"]["display_name"] == client.display_name
     end
 
-    test "update proxy user via JSON:API", %{tenant: tenant, api_key: api_key} do
-      proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    test "update client via JSON:API", %{tenant: tenant, api_key: api_key} do
+      client = SystemTestHelper.get_system_test_client()
 
       on_exit(fn ->
         restore_body = %{
           data: %{
-            type: "proxy_user",
-            id: proxy_user.id,
-            attributes: %{display_name: proxy_user.display_name}
+            type: "client",
+            id: client.id,
+            attributes: %{display_name: client.display_name}
           }
         }
 
         json_api_patch(
-          "/tenants/#{tenant.id}/proxy-users/#{proxy_user.id}",
+          "/tenants/#{tenant.id}/clients/#{client.id}",
           restore_body,
           api_key
         )
@@ -431,15 +431,15 @@ defmodule Alternera.SystemTest.JsonApiEndpointsTest do
 
       update_body = %{
         data: %{
-          type: "proxy_user",
-          id: proxy_user.id,
+          type: "client",
+          id: client.id,
           attributes: %{display_name: "Updated via JSON:API"}
         }
       }
 
       patch_resp =
         json_api_patch(
-          "/tenants/#{tenant.id}/proxy-users/#{proxy_user.id}",
+          "/tenants/#{tenant.id}/clients/#{client.id}",
           update_body,
           api_key
         )

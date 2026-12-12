@@ -13,7 +13,7 @@ defmodule Alternera.PipelineProfilesHelpers do
 
   import ExUnit.Assertions
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.Evaluator
   alias Alternera.Pipelines.Pipeline
@@ -111,7 +111,7 @@ defmodule Alternera.PipelineProfilesHelpers do
   end
 
   def caller_names(tenant_id) do
-    ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
+    Client |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
   @doc """
@@ -149,7 +149,7 @@ defmodule Alternera.PipelineProfilesHelpers do
     assert profile in ["secrets", "secrets:body"] == "LOADTEST_KEY" in variable_keys(tenant_id)
 
     assert profile in ["request_step", "large_body:request"] ==
-             "LOADTEST PROFILE caller" in caller_names(tenant_id)
+             "LOADTEST PROFILE client" in caller_names(tenant_id)
 
     # Body steps run only with the tenant's body transformations on.
     assert Ash.get!(Alternera.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==

@@ -96,7 +96,7 @@ body lives. The row's `url` and `Host` are the client's on every path;
 where a pipeline sent the request goes into `forwarded_url` and
 `forwarded_host`, nil unless a pipeline moved it (<<interception>>). A
 Request step's call is recorded like any forward exchange, with
-`auth_method` `"pipeline"`, the proxy user it was made as and
+`auth_method` `"pipeline"`, the client it was made as and
 `parent_exchange_id`, the exchange whose pipeline made it (the ctx key
 of the same name, set only by the forwarder serving a `Proxy.ForwardCall`;
 nil on every other row; partial index on `(tenant_id,
@@ -104,7 +104,7 @@ parent_exchange_id)`), and its id is the one `ForwardCall` minted
 (<<request-steps>>). A plugin's own call to a name it claims
 (xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]),
 an External step's call to a plugin host over HTTP among them, is recorded
-the same way, with no proxy user; its upstream headers are not on the row:
+the same way, with no client; its upstream headers are not on the row:
 `H1PoolForwarder` writes them into the head after the recording took it.
 
 Every row also belongs to a trace (`Proxy.TraceContext`), a 16-byte W3C
@@ -1625,8 +1625,8 @@ that module first, never at an emit site:
 
 | `source_not_allowed`
 | `proxy_refused`
-| A reverse site answered 403 to a caller that signed in from an address
-  outside its proxy user's allowed networks (<<caller-networks>>), before
+| A reverse site answered 403 to a client that signed in from an address
+  outside its client's allowed networks (<<caller-networks>>), before
   any pipeline ran.
 
 | `rate_limited`
@@ -1775,8 +1775,8 @@ mid-connection. Two helpers assemble those updates and they differ on
 purpose: `maybe_add_field` drops a `nil`, while `maybe_add_stat` drops a
 `nil` and a zero as well. A zero counter is not news, but a `nil` field
 means the thing never happened and is worth distinguishing from a zero.
-`proxy_user_id` deliberately carries no foreign key, so that an insert
-landing after the proxy user was deleted still records who the traffic
+`client_id` deliberately carries no foreign key, so that an insert
+landing after the client was deleted still records who the traffic
 belonged to instead of failing. `tls_session_resumed` is stamped on both
 the inbound and the outbound row, because resumption is a property of each
 leg separately.

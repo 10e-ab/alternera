@@ -11,7 +11,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
   dialed. The call runs inside an exchange on the forward side, sent
   through the forward call module (`Pipelines.OutboundCall.forward_call/0`,
   `Proxy.ForwardCall`) to `http://triggers.alternera/<name>` as the
-  trigger's proxy user. That name is never matched and never dialed: the
+  trigger's client. That name is never matched and never dialed: the
   exchange runs the harness it is given (`:candidates`) in place of the
   pipelines its host matches. The pipeline's Request steps are exchanges
   of their own, children of the run's, in its trace.
@@ -160,7 +160,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
         %{
           method: "GET",
           tenant_id: trigger.tenant_id,
-          proxy_user_id: trigger.proxy_user_id,
+          as_client_id: trigger.as_client_id,
           # The run's environment (`Triggers.Unit`): its variables, stores,
           # settings and gates, and its callees (`Engine.served_set/2`).
           environment_id: Unit.environment(trigger),

@@ -7,7 +7,7 @@ defmodule Alternera.Pipelines.MatchTest do
   request runs as a dry run (`pipeline_dry_run`, read by
   `Runner.exchange/1`), as the editor's preview runs, so a step that
   reaches outside (a Request step, in a called pipeline too) says what it
-  would call (`would_call`, the proxy user, a fingerprint) instead of
+  would call (`would_call`, the client, a fingerprint) instead of
   calling, and the steps after it run on what it left: no response. The pipeline
   editor's Test tab (`PipelinesLive.Test`), the MCP tool
   `match_test_pipelines` and the JSON:API route
@@ -19,7 +19,7 @@ defmodule Alternera.Pipelines.MatchTest do
   `${allowed_methods}` or `req.allowed_methods` gets, so a 404 pipeline
   that answers 405 with `Allow` can be checked here.
 
-  The request comes from `127.0.0.1` with no proxy user, so a condition on
+  The request comes from `127.0.0.1` with no client, so a condition on
   either reads that.
 
   Each matched pipeline says what its Implementation is

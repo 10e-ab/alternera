@@ -59,7 +59,7 @@ defmodule Alternera.SystemTest.SSLCertificateTest do
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     # Record initial cert error count for this tenant
     initial_errors = get_tenant_cert_errors(tenant.id)
@@ -67,7 +67,7 @@ defmodule Alternera.SystemTest.SSLCertificateTest do
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       initial_error_count: initial_count
     }
   end

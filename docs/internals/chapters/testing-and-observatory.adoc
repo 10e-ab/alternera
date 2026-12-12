@@ -545,7 +545,7 @@ so under load none times out where another is only slow,
 `branching` (a choice on `x-loadtest-branch` and a try around a Fail that
 fires on `x-loadtest-fail: 1`, which the client sends on about one request
 in ten), `request_step` (a Request step to the first mock's `/health` as
-the proxy user `LOADTEST PROFILE caller`, then a Respond step with the
+the client `LOADTEST PROFILE client`, then a Respond step with the
 call's status, so the request itself never goes upstream), `secrets` (the
 secret `LOADTEST_KEY` into a header and a query parameter), and
 `large_body:request` (a Request step that sends the held upload on to the
@@ -602,7 +602,7 @@ The end of a run removes the profile through
 `PipelineProfiles.remove_all/1` (it disables the profile pipelines instead
 of deleting them, so the executions the run recorded, which hold only a
 pipeline id, still show a name and an Edit link; it deletes the variable
-and the proxy user and leaves the tenant interpreted) and puts
+and the client and leaves the tenant interpreted) and puts
 the held-bytes budget back to its configured value
 (`PipelineProbe.reset_budget_limit/1`). Both happen on the Load Test
 tenant's reset only: profiles are installed there alone, the budget is the
@@ -1006,7 +1006,7 @@ endif::[]
 A target also decides how the suites identify themselves to the proxy
 under test. The historical identity is a source address: the system suite
 binds its connections to `127.0.0.3` and `127.0.0.5` and the load suite to
-`127.0.0.4`, loopback aliases the target's IP-authenticated proxy users
+`127.0.0.4`, loopback aliases the target's IP-authenticated clients
 match. That means nothing from another host, where every connection leaves
 from one address, so `Target.test_auth_mode` (`:auto`, `:ip`, `:basic` or
 `:none`) selects the mode and `TestWorker.build_runner_env/3` hands the

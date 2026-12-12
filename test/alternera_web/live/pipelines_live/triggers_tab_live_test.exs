@@ -26,11 +26,10 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
   setup %{conn: conn} do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
-    proxy_user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    client = create_client(tenant, %{pipelines_may_act_as: true})
     pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Nightly", private: true})
 
-    {:ok,
-     conn: log_in_user(conn, user), tenant: tenant, proxy_user: proxy_user, pipeline: pipeline}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, client: client, pipeline: pipeline}
   end
 
   defp trigger!(ctx, attrs \\ %{}) do
@@ -42,7 +41,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
           tenant_id: ctx.tenant.id,
           name: "s#{System.unique_integer([:positive])}",
           pipeline_id: ctx.pipeline.id,
-          proxy_user_id: ctx.proxy_user.id,
+          as_client_id: ctx.client.id,
           mode: :interval,
           interval_ms: 60_000,
           inputs: %{}

@@ -33,7 +33,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   @doc """
   A tenant masking `x-customer-ref`, Ada, Bob, Tess and Vic signed in on
   connections of their own, and a mock whose editing session is stopped
-  when the test ends. The caller puts the tenant in whichever settings
+  when the test ends. The client puts the tenant in whichever settings
   cache its LiveViews read.
   """
   def setup_tests_editor_collab(%{conn: conn}) do
@@ -97,7 +97,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   end
 
   @doc """
-  Waits for the session to handle what it was sent, and for every client's
+  Waits for the session to handle what it was sent, and for every participant's
   page to show what the session sent it.
 
   A page hands a session message to its editor with `send_update/2`, a
@@ -108,9 +108,9 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   render that follows, as in `AlterneraWeb.EditorCollabHelpers.settle/1`.
   """
   def settle(ctx) do
-    %{clients: clients} = :sys.get_state(Sessions.lookup(ctx.key))
+    %{participants: participants} = :sys.get_state(Sessions.lookup(ctx.key))
 
-    for %{pid: pid} <- Map.values(clients), is_pid(pid), do: sync_page(pid)
+    for %{pid: pid} <- Map.values(participants), is_pid(pid), do: sync_page(pid)
 
     :ok
   end
@@ -135,8 +135,8 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   @doc """
   Types `name` in the name field, with the `_target` a browser sends:
   without one the editor takes every posted field
-  (`EditingPostedFields.take/3`), and this client's form may still hold a
-  value another client has just changed.
+  (`EditingPostedFields.take/3`), and this participant's form may still hold a
+  value another participant has just changed.
   """
   def type_name(view, name) do
     view

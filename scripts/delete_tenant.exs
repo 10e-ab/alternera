@@ -69,7 +69,7 @@ defmodule TenantDeleter do
     "environments",
     "http_exchanges_legacy",
     "proxy_ip_addresses",
-    "proxy_users",
+    "clients",
     "rate_limit_counters",
     "pipelines",
     "pipeline_compilation_status",

@@ -40,7 +40,7 @@ where it acts.
 
 | Inbound client certificates
 | `SSL.ProxyClientCertificate`, `SSL.ProxyClientCertStore`
-| Presented *by a client* to the secure ingress; resolves to a proxy user
+| Presented *by a client* to the secure ingress; resolves to a client
   by fingerprint.
 |===
 
@@ -138,12 +138,12 @@ for the endpoint certificate. Deactivate-then-activate is a read followed
 by a write, and under `READ COMMITTED` two activations in one scope each
 read a snapshot taken before the other committed, so neither finds a
 sibling to deactivate. For a tenant CA the unique index catches that and
-refuses the second caller — correct rows, but an error for an ordinary
+refuses the second client — correct rows, but an error for an ordinary
 request; for the endpoint certificate, which has no scoping column and
 therefore no index, nothing catches it and the table is left with two
 active rows. Taking the lock before the sibling query makes the pair
 atomic: the second activation waits, then reads a fresh snapshot in which
-the first one's row is the sibling to deactivate, and both callers get
+the first one's row is the sibling to deactivate, and both clients get
 what they asked for.
 
 Deactivation and deletion are one path too, but hung off a notifier rather
@@ -177,15 +177,15 @@ warning a deactivation raises, which is why the certificates page hides
 Delete on that row; the refusal is what tells the MCP tool and the
 JSON:API route the same thing. `Changes.RefuseDestroyingActiveCertificate`
 re-reads the row inside the destroy's own transaction with `FOR UPDATE`
-rather than trusting the flag on the record the caller loaded: that flag is
+rather than trusting the flag on the record the client loaded: that flag is
 both too old to judge a delete after a deactivation and too new to catch an
-activation that landed between the caller's read and the transaction, which
+activation that landed between the client's read and the transaction, which
 would otherwise take the tenant's live CA. `:activate` updates the same row
 under the tenant's activation advisory lock, so the two serialise. The disk
 half of the cleanup logs a failed
 `rm -rf` and names the directory to remove by hand instead of raising: it
 runs from the notifier, after the row is already gone, so raising would only
-fail a caller whose delete had succeeded.
+fail a client whose delete had succeeded.
 
 The signing path
 reads the active CA id from `SettingsCache` (<<tenancy-and-auth>>), which
@@ -209,7 +209,7 @@ spelling of a name and every host one wildcard leaf covers is one row,
 and the table holds no more rows than there are leaves.
 
 Only on a miss is the GenServer asked, and it does not mint: it queues
-the job in an `SSL.MintQueue` and answers the caller when the job's
+the job in an `SSL.MintQueue` and answers the client when the job's
 process ends. The queue runs one mint per tenant at a time, in arrival
 order, and at most 4 tenants at once (`@max_concurrent_mints`); a tenant
 whose mint ends goes to the back of the line if it has more waiting. The
@@ -219,9 +219,9 @@ tenant's first request waits for a free slot, never for the backlog.
 Because a tenant's mints are serial and a leaf lives under its tenant's
 directory, concurrent first requests for one host are still generated
 once: the second job finds the file. Nothing is refused or dropped; a
-job whose caller has gone by the time its turn comes is skipped. Each
+job whose client has gone by the time its turn comes is skipped. Each
 mint is a monitored process that returns its result as its exit reason,
-so an exception while minting reaches the caller as
+so an exception while minting reaches the client as
 `{:error, {:generation_failed, exception}}` and a mint that dies some
 other way as `{:error, {:generation_failed, reason}}`, and neither
 touches the manager. The manager itself is a
@@ -288,7 +288,7 @@ against a strict DNS-name grammar *before* they are written into the
 `openssl` configuration, which is the boundary keeping operator input out
 of that config grammar. The validity rule differs from the manager's: the
 minter caps at the smallest of the requested lifetime, the CA's remaining
-lifetime and 398 days (365 when the caller asks for nothing), and refuses
+lifetime and 398 days (365 when the client asks for nothing), and refuses
 outright with `:ca_expired` rather than issue a leaf from a CA with no
 life left.
 
@@ -714,7 +714,7 @@ dials and fails again.
 === Inbound client certificates
 
 `SSL.ProxyClientCertificate` stores a public certificate and binds its
-fingerprint to one proxy user. Uniqueness is global, not per tenant, so a
+fingerprint to one client. Uniqueness is global, not per tenant, so a
 handshake resolves unambiguously. The fingerprint stays its tenant's after
 a delete: the `:destroy` action writes an
 `SSL.ProxyClientCertificateTombstone` (fingerprint, deleting tenant, time)
@@ -725,7 +725,7 @@ presenting the certificate, so without the tombstone a second tenant
 could register a deleted certificate and have the first tenant's client
 authenticate into it. Both refusals are the one error
 `certificate_not_registrable`, which names neither the case nor the
-tenant; a fingerprint registered in the caller's own tenant keeps
+tenant; a fingerprint registered in the client's own tenant keeps
 `fingerprint_already_registered`. The tombstone table has no tenant key
 and is readable and writable by the system actor only, it survives its
 tenant, and a tenant may register its own deleted certificate again. The
@@ -742,7 +742,7 @@ user's method list: a registration only matches while its user still has
 certificate. What the load itself filters is the tenant: a disabled
 tenant's certificates are absent from the table altogether, and the
 disable write hook refreshes so the flip does not wait for the periodic
-reload. The caller refuses the connection on any error, including a
+reload. The client refuses the connection on any error, including a
 missing table.
 
 The proxy can also *generate* an access certificate: an RSA self-signed
@@ -761,7 +761,7 @@ detail rather than a policy.
 Outbound dials use `session_tickets: :auto` and resume normally. OTP
 29.1.2 is the floor for this: on 29.1.1 a concurrent handshake could take the
 ticket another had offered, and a server that accepted it got
-`illegal_parameter` back, a 502 to the caller. The
+`illegal_parameter` back, a 502 to the client. The
 interception path sets `:disabled`, and the secure ingress runs its own
 per-listener ticket machinery instead of the stock one. Both of the latter
 follow from the same fact: these listeners upgrade an already-accepted
@@ -883,7 +883,7 @@ from `signature_algs` alone, so a client that narrows its offer far
 enough is refused with `insufficient_security`. Earlier releases also
 fed `signature_algs_cert` into that choice and answered such a client
 with SHA-224. The reverse listener sets the option only for a site that
-signs callers in with a client certificate and verifies none against a
+signs clients in with a client certificate and verifies none against a
 CA bundle of its own
 (xref:reverse-ingress.adoc[reverse ingress]); such a certificate is then
 judged as the ingress judges it. Every other site leaves the option unset

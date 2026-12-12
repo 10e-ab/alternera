@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Components.EnvironmentTagTest do
   @moduledoc """
-  The options of a proxy user's or reverse site's Environment select: the
+  The options of a client's or reverse site's Environment select: the
   environments that run here, and a remote one only while the record
   names it.
   """

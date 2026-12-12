@@ -18,7 +18,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   alias Alternera.MaskedSearch
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchange
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.SiteCache
   alias Alternera.Search.{QueryBuilder, Timeline}
   alias Alternera.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
@@ -77,11 +77,11 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     :http2_stream_id,
     :http2_multiplexed,
     :client_ip,
-    :proxy_user_id,
-    # Who the caller was (`Proxy.RecordedCaller`): the Caller column and the
-    # tree's caller and plan levels.
-    :caller_key,
-    :caller_name,
+    :client_id,
+    # Who the client was (`Proxy.RecordedClient`): the Client column and the
+    # tree's client and plan levels.
+    :client_ref,
+    :client_name,
     :usage_plan_id,
     :direction,
     # Feature 038
@@ -131,7 +131,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     "request_body_size" => "",
     "response_body_size" => "",
     "connection_id" => "",
-    "caller" => "",
+    "client" => "",
     "row_limit" => "100",
     "time_range" => "60",
     "date_from" => "",
@@ -144,7 +144,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   # from drifting.
   @filter_keys ~w[id status protocol client_protocol url query_params headers
                   body response_time_min response_time_max request_body_size
-                  response_body_size connection_id caller]
+                  response_body_size connection_id client]
 
   @timeline_graphs [
     {"requests", "Requests", "hero-chart-bar"},
@@ -223,7 +223,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_body_filter(filters["body"])
     |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
-    |> QueryBuilder.apply_caller_filter(filters["caller"])
+    |> QueryBuilder.apply_client_filter(filters["client"])
   end
 
   # The timeline's simple-mode counts are hand-written Ecto on the
@@ -278,18 +278,17 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       :pipeline_reductions,
       # Mock or spy (the `test_kind` fact of `metadata`), for its column.
       :test_kind,
-      proxy_user: Ash.Query.select(Alternera.Accounts.ProxyUser, [:id, :username, :display_name])
+      client: Ash.Query.select(Alternera.Accounts.Client, [:id, :username, :display_name])
     ]
   end
 
   @impl true
   def prepare_rows(exchanges, tenant_id) do
     plan_names =
-      RecordedCaller.plan_names(tenant_id, Enum.map(exchanges, &Map.get(&1, :usage_plan_id)))
+      RecordedClient.plan_names(tenant_id, Enum.map(exchanges, &Map.get(&1, :usage_plan_id)))
 
     Enum.map(exchanges, fn exchange ->
       exchange
-      |> Map.put(:proxy_user_name, proxy_user_name(exchange))
       |> Map.put(:usage_plan_name, Map.get(plan_names, Map.get(exchange, :usage_plan_id)))
       |> Map.put(:expanded, false)
     end)
@@ -303,7 +302,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
            actor: actor,
            tenant: tenant_id,
            load: [
-             :proxy_user,
+             :client,
              :request_text_body,
              :request_binary_body,
              :response_text_body,
@@ -321,8 +320,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
         {:ok,
          loaded_exchange
          |> Map.put(:expanded, true)
-         |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
-         |> RecordedCaller.put_plan_name(tenant_id)
+         |> RecordedClient.put_plan_name(tenant_id)
          |> EnvironmentTag.put_environment(tenant_id)
          |> ExchangePipelineChanges.put(actor, tenant_id)
          |> BlockedAddressNote.put_reverse_site_upstream(actor, tenant_id)}
@@ -337,7 +335,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     case Ash.get(HttpExchange, exchange_id,
            actor: actor,
            tenant: tenant_id,
-           load: [:proxy_user, :pipelines_applied, :test_executed]
+           load: [:client, :pipelines_applied, :test_executed]
          ) do
       {:ok, exchange} ->
         {:ok, exchange}
@@ -375,20 +373,6 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
 
   defp body_type_from_id(_), do: nil
 
-  # The Proxy User column: nil (shown as "-") for an exchange no proxy user
-  # made, where the details say "Unknown".
-  defp proxy_user_column(%{proxy_user: %{display_name: name}}) when is_binary(name), do: name
-  defp proxy_user_column(%{proxy_user: %{username: name}}) when is_binary(name), do: name
-  defp proxy_user_column(_exchange), do: nil
-
-  defp proxy_user_name(exchange) do
-    case exchange.proxy_user do
-      %{display_name: display_name} when is_binary(display_name) -> display_name
-      %{username: username} when is_binary(username) -> username
-      _ -> "Unknown"
-    end
-  end
-
   # -- sort --
 
   @impl true
@@ -408,7 +392,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   # -- tree --
 
   @impl true
-  def tree_dimensions, do: ~w(host path url method status caller plan)
+  def tree_dimensions, do: ~w(host path url method status client plan)
   @impl true
   def default_tree_group_keys, do: ~w(host path)
 
@@ -461,10 +445,10 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     end
   end
 
-  # The caller by the name it had then (`Proxy.RecordedCaller`), else its
+  # The client by the name it had then (`Proxy.RecordedClient`), else its
   # key; a request that did not sign in has neither.
-  def tree_group_value("caller", exchange) do
-    case {Map.get(exchange, :caller_name), Map.get(exchange, :caller_key)} do
+  def tree_group_value("client", exchange) do
+    case {Map.get(exchange, :client_name), Map.get(exchange, :client_ref)} do
       {name, _key} when is_binary(name) and name != "" -> name
       {_name, key} when is_binary(key) -> key
       _ -> "(not signed in)"
@@ -664,9 +648,9 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       error={Map.get(@filter_errors, :id)}
     />
     <.alternera_filter_text_input
-      label="Caller"
-      name="filters[caller]"
-      value={@filters["caller"] || ""}
+      label="Client"
+      name="filters[client]"
+      value={@filters["client"] || ""}
       placeholder="name|key"
     />
     <.alternera_filter_text_input
@@ -759,8 +743,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Exchange ID", :id, :mono, "w-80"),
       ExtraColumns.column("Responded", :responded_at, :datetime, "w-48"),
       ExtraColumns.column("Client IP", :client_ip, :mono, "w-36"),
-      ExtraColumns.column("Proxy User", &proxy_user_column/1, :text, "w-40"),
-      ExtraColumns.column("Caller", &caller_column/1, :text, "w-40"),
+      ExtraColumns.column("Client", &client_column/1, :text, "w-40"),
       ExtraColumns.column("Usage Plan", &usage_plan_column/1, :text, "w-40"),
       ExtraColumns.column("Auth Method", :auth_method, :text, "w-32"),
       ExtraColumns.column("Auth IP", :auth_ip, :mono, "w-36"),
@@ -806,10 +789,10 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     |> Enum.filter(&(&1.key != "dir" or SiteCache.installation_enabled?()))
   end
 
-  # The Caller and Usage Plan columns read as the tree's levels do; an empty
+  # The Client and Usage Plan columns read as the tree's levels do; an empty
   # cell for a request that did not sign in or was counted against no plan.
-  defp caller_column(row) do
-    if Map.get(row, :caller_key), do: tree_group_value("caller", row)
+  defp client_column(row) do
+    if Map.get(row, :client_ref), do: tree_group_value("client", row)
   end
 
   defp usage_plan_column(row) do
@@ -976,11 +959,11 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     |> apply_if(filters["response_time_max"], &apply_response_time_max_filter/2)
     |> apply_if(filters["request_body_size"], &apply_request_body_size_filter/2)
     |> apply_if(filters["response_body_size"], &apply_response_body_size_filter/2)
-    |> apply_if(filters["caller"], &apply_caller_filter/2)
+    |> apply_if(filters["client"], &apply_client_filter/2)
   end
 
-  # As `QueryBuilder.apply_caller_filter/2` matches it for the results.
-  defp apply_caller_filter(query, value) do
+  # As `QueryBuilder.apply_client_filter/2` matches it for the results.
+  defp apply_client_filter(query, value) do
     import Ecto.Query
 
     case QueryBuilder.parse_or_terms(value) do
@@ -991,7 +974,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
         dyn =
           Enum.reduce(terms, dynamic([e], false), fn term, acc ->
             pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
-            dynamic([e], ^acc or ilike(e.caller_name, ^pattern) or ilike(e.caller_key, ^pattern))
+            dynamic([e], ^acc or ilike(e.client_name, ^pattern) or ilike(e.client_ref, ^pattern))
           end)
 
         where(query, ^dyn)

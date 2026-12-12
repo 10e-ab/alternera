@@ -215,7 +215,7 @@ defmodule Alternera.Pipelines.ForEachWaitingChoiceTest do
     async = %{
       "id" => "later",
       "type" => "async",
-      "settings" => %{"proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001"},
+      "settings" => %{"as_client_id" => "0192f0c4-0000-7000-8000-000000000001"},
       "steps" => [call("work"), choice([note("ran")]), returns("${var.seen}")]
     }
 

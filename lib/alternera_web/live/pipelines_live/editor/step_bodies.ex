@@ -45,12 +45,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraWeb.PipelinesLive.EditorTree
   alias AlterneraWeb.PipelinesLive.ExchangePairs
   alias AlterneraWeb.PipelinesLive.GuardText
-  alias AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor
   alias AlterneraWeb.PipelinesLive.Plugins.AuthorizeEditor
   alias AlterneraWeb.PipelinesLive.Plugins.CallEditor
   alias AlterneraWeb.PipelinesLive.Plugins.CloseEditor
   alias AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor
   alias AlterneraWeb.PipelinesLive.Plugins.FailEditor
+  alias AlterneraWeb.PipelinesLive.Plugins.PassClientIdentityEditor
   alias AlterneraWeb.PipelinesLive.Plugins.PivotEditor
   alias AlterneraWeb.PipelinesLive.Plugins.RateLimitEditor
   alias AlterneraWeb.PipelinesLive.Plugins.RequestEditor
@@ -95,7 +95,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
       assigns
       |> assign(:editing_in, %{
         node: assigns.node_id,
-        clients: EditingPresence.in_fields(assigns.ctx.collab, assigns.node_id, @settings_fields)
+        participants:
+          EditingPresence.in_fields(assigns.ctx.collab, assigns.node_id, @settings_fields)
       })
       |> assign(:advanced_fields, @advanced_fields)
       |> assign(:state, step_state(node.plugin))
@@ -189,7 +190,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
             pipeline_id={@ctx.pipeline_id}
             calls_back={@ctx.calls_back}
             exchange_id={@ctx.exchange_id}
-            granted_proxy_users={@ctx.granted_proxy_users}
+            granted_clients={@ctx.granted_clients}
             editing_in={@editing_in}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             step_id={Map.get(@ctx.info, @node.key, %{id: nil}).id}
@@ -244,7 +245,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
       class="mt-2"
       node={@node_id}
       fields={@advanced_fields}
-      clients={EditingPresence.in_fields(@ctx.collab, @node_id, @advanced_fields)}
+      participants={EditingPresence.in_fields(@ctx.collab, @node_id, @advanced_fields)}
     >
       <div class="flex flex-wrap items-end gap-3">
         <%!-- A Throttle or Circuit breaker step's On refusal stands in
@@ -415,7 +416,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
               class="mb-1"
               node={Map.get(branch, :eid)}
               fields={@meta_fields}
-              clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
+              participants={
+                EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)
+              }
             >
               <StepFields.branch_id_field
                 dom={"#{@dom}-branch-#{i}"}
@@ -1265,7 +1268,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
         id_prefix={@ctx.dom_prefix <> "pipeline-condition-"}
         conditions={@conditions}
         target={@ctx.myself}
-        proxy_user_options={@ctx.proxy_user_options}
+        client_options={@ctx.client_options}
         editing_field="condition"
         steps_before={@steps_before}
       >
@@ -1328,7 +1331,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
   @spec step_editor(module()) :: module()
   def step_editor(plugin), do: editor_module(plugin.editor())
 
-  defp editor_module({:builtin, :assert_caller}), do: AssertCallerEditor
+  defp editor_module({:builtin, :pass_client_identity}), do: PassClientIdentityEditor
   defp editor_module({:builtin, :authorize}), do: AuthorizeEditor
   defp editor_module({:builtin, :call}), do: CallEditor
   defp editor_module({:builtin, :close}), do: CloseEditor

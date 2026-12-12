@@ -37,7 +37,7 @@ defmodule Alternera.Review.Sessions do
   @doc """
   Opens the tenant's review session (`open/2`, with `open_opts`) and joins
   it as `actor` (`Review.Session.join/3`, with `join_opts`):
-  `{:ok, pid, client_id, snapshot}`, or the error of either. A session
+  `{:ok, pid, participant_id, snapshot}`, or the error of either. A session
   that stops on its idle timer between the two is opened and joined again
   (`Editing.Rejoin`); one that keeps stopping gives `{:error, :stopped}`.
   """
@@ -47,8 +47,8 @@ defmodule Alternera.Review.Sessions do
     Rejoin.run(
       fn -> open(tenant_id, open_opts) end,
       fn pid ->
-        with {:ok, client_id, snapshot} <- Session.join(pid, actor, join_opts),
-             do: {:ok, pid, client_id, snapshot}
+        with {:ok, participant_id, snapshot} <- Session.join(pid, actor, join_opts),
+             do: {:ok, pid, participant_id, snapshot}
       end,
       "Review session of tenant #{tenant_id}"
     )
@@ -116,8 +116,8 @@ defmodule Alternera.Review.Sessions do
 
   @doc """
   Who is in the tenant's review now, on any instance: the local session's
-  clients and the other instances' live rows, one entry per client id, as
-  `%{id, name, client_kind, mode, focus}`. Read without joining, for the
+  participants and the other instances' live rows, one entry per participant id, as
+  `%{id, name, participant_kind, mode, focus}`. Read without joining, for the
   list's "reviewing" chip and `list_review_items`.
   """
   @spec participants(String.t()) :: [map()]
@@ -125,38 +125,38 @@ defmodule Alternera.Review.Sessions do
     local =
       case lookup(tenant_id) do
         nil -> []
-        pid -> local_clients(tenant_id, pid)
+        pid -> local_participants(tenant_id, pid)
       end
 
     rows =
-      Alternera.Editing.Client
+      Alternera.Editing.Participant
       |> Ash.Query.for_read(:for_draft, %{kind: :review, document_id: Session.document_id()})
       |> Ash.read(actor: Alternera.SystemActor.new(), tenant: tenant_id)
       |> case do
         {:ok, rows} ->
           Enum.map(rows, fn row ->
             %{
-              id: row.client_id,
+              id: row.participant_id,
               name: row.name,
-              client_kind: row.client_kind,
+              participant_kind: row.participant_kind,
               mode: row.mode,
               focus: row.focus
             }
           end)
 
         {:error, error} ->
-          Logger.error("Review clients of tenant #{tenant_id} not read: #{inspect(error)}")
+          Logger.error("Review participants of tenant #{tenant_id} not read: #{inspect(error)}")
           []
       end
 
     Enum.uniq_by(local ++ rows, & &1.id)
   end
 
-  defp local_clients(tenant_id, pid) do
+  defp local_participants(tenant_id, pid) do
     pid
     |> Session.snapshot()
-    |> Map.fetch!(:clients)
-    |> Enum.map(&Map.take(&1, [:id, :name, :client_kind, :mode, :focus]))
+    |> Map.fetch!(:participants)
+    |> Enum.map(&Map.take(&1, [:id, :name, :participant_kind, :mode, :focus]))
   catch
     :exit, reason ->
       Logger.warning("Review session of tenant #{tenant_id} not reachable: #{inspect(reason)}")
@@ -165,7 +165,7 @@ defmodule Alternera.Review.Sessions do
 
   @doc """
   Who is on each item now, as `%{item => [name]}`, from `participants/1`;
-  `except` leaves one client out (the asker's own).
+  `except` leaves one participant out (the asker's own).
   """
   @spec claims(String.t(), String.t() | nil) :: %{String.t() => [String.t()]}
   def claims(tenant_id, except \\ nil) do

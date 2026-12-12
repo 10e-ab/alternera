@@ -4,7 +4,7 @@ defmodule Alternera.Accounts.Changes.ForgetTrustedIssuer do
   has committed (`Accounts.Hooks.trusted_issuer_changed/1`): its settings,
   its mapped subjects and its key set, so a change or a removal applies on
   the next request on this node. `after_transaction`, as
-  `InvalidateProxyUserAuthCache`, so a concurrent request cannot cache the
+  `InvalidateClientAuthCache`, so a concurrent request cannot cache the
   row from before the commit.
   """
 

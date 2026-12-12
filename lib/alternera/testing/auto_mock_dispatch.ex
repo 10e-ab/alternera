@@ -16,18 +16,18 @@ defmodule Alternera.Testing.AutoMockDispatch do
 
   Contract: pure delegation to `AutoMockCreator.*_from_view/4` (and
   `delete_mocks/3`). All work runs under the `Alternera.TaskSupervisor`
-  so the caller process isn't blocked on DB writes.
+  so the client process isn't blocked on DB writes.
 
   ## Who may send the headers
 
   The three headers write to the tenant's tests, so they act for one kind of
-  client only: a client of the forward door whose proxy user has
+  client only: a client of the forward door whose client has
   `test_control_headers` set (`TestControlAccess.allowed?/2`). The tenant's
   own switches are a second gate, read in `dispatch/6`.
 
-  A client of a reverse site is whoever can reach it, and a proxy user that
+  A client of a reverse site is whoever can reach it, and a client that
   is not opted in is any client that holds one of the tenant's credentials.
-  For both, and for a connection attributed to no proxy user, the headers
+  For both, and for a connection attributed to no client, the headers
   are ordinary request headers, forwarded and recorded, and they create,
   update and delete nothing (`client_may_mutate?/3`). Both codecs ask
   `mutation?/4` and pass the same client to `dispatch/6`, so the two doors
@@ -49,12 +49,12 @@ defmodule Alternera.Testing.AutoMockDispatch do
   Whether the client of a connection may write tests with the control
   headers. `reverse` is the connection's reverse-ingress context, `nil` on
   the forward door; `auth_info` is what the connection authenticated as.
-  Reads the proxy user, so callers ask only for a request that carries a
+  Reads the client, so clients ask only for a request that carries a
   control header.
   """
   @spec client_may_mutate?(map() | nil, map() | nil, String.t() | nil) :: boolean()
-  def client_may_mutate?(nil, %{proxy_user_id: proxy_user_id}, tenant_id),
-    do: TestControlAccess.allowed?(proxy_user_id, tenant_id)
+  def client_may_mutate?(nil, %{client_id: client_id}, tenant_id),
+    do: TestControlAccess.allowed?(client_id, tenant_id)
 
   def client_may_mutate?(_reverse, _auth_info, _tenant_id), do: false
 
@@ -139,10 +139,10 @@ defmodule Alternera.Testing.AutoMockDispatch do
   defp describe_client(%{} = reverse, _auth_info),
     do: "reverse site #{inspect(Map.get(reverse, :site_id))}"
 
-  defp describe_client(nil, %{proxy_user_id: proxy_user_id}) when is_binary(proxy_user_id),
-    do: "proxy user #{proxy_user_id} is not opted in"
+  defp describe_client(nil, %{client_id: client_id}) when is_binary(client_id),
+    do: "client #{client_id} is not opted in"
 
-  defp describe_client(nil, _auth_info), do: "no proxy user"
+  defp describe_client(nil, _auth_info), do: "no client"
 
   defp dispatch_mutation(exchange_view, headers_map, tenant_id, request_data, only) do
     case TestMatcher.check_test_header(headers_map) do

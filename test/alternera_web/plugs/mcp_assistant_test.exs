@@ -91,7 +91,7 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
       refute "search_http_proxy_logs" in names
       refute "get_http_exchange_body" in names
       refute "fetch_auth_profile_token" in names
-      refute "regenerate_proxy_user" in names
+      refute "regenerate_client" in names
 
       assert refused?(
                rpc(ctx.conn, "tools/call", %{

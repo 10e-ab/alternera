@@ -45,24 +45,24 @@ defmodule Alternera.Pipelines.MatchTestDryRunTest do
 
     tenant = TestHelpers.create_tenant()
 
-    proxy_user =
-      TestHelpers.create_proxy_user(tenant, %{
+    client =
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
       })
 
-    {:ok, tenant: tenant, proxy_user: proxy_user}
+    {:ok, tenant: tenant, client: client}
   end
 
-  defp request_step(proxy_user),
+  defp request_step(client),
     do: %{
       "id" => "check",
       "plugin" => "request",
       "settings" => %{
         "url" => "https://dependency.example/status",
         "target" => %{"in" => "vars", "name" => "checked"},
-        "proxy_user_id" => proxy_user.id
+        "as_client_id" => client.id
       }
     }
 
@@ -93,8 +93,8 @@ defmodule Alternera.Pipelines.MatchTestDryRunTest do
   defp steps(result), do: result.pipelines |> Enum.flat_map(& &1.steps)
 
   test "a Request step says what it would call and calls nothing; the steps after it run",
-       %{tenant: tenant, proxy_user: proxy_user} do
-    add_pipeline(tenant, %{before: [request_step(proxy_user), @after_check]})
+       %{tenant: tenant, client: client} do
+    add_pipeline(tenant, %{before: [request_step(client), @after_check]})
 
     assert {:ok, result} =
              MatchTest.run(tenant.id, %{method: "GET", url: "https://shop.example.test/cart"})
@@ -108,12 +108,12 @@ defmodule Alternera.Pipelines.MatchTestDryRunTest do
   end
 
   test "a Request step in a pipeline a Call runs calls nothing either",
-       %{tenant: tenant, proxy_user: proxy_user} do
+       %{tenant: tenant, client: client} do
     callee =
       add_pipeline(tenant, %{
         name: "dependency check",
         host_pattern: "callee.example.test",
-        before: [request_step(proxy_user)]
+        before: [request_step(client)]
       })
 
     add_pipeline(tenant, %{

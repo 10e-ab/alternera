@@ -192,10 +192,10 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
   defp session_key(tenant, "pipeline-flow:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
-  defp clients(tenant, key) do
+  defp participants(tenant, key) do
     case Sessions.lookup(session_key(tenant, key)) do
       nil -> []
-      pid -> Session.snapshot(pid).clients
+      pid -> Session.snapshot(pid).participants
     end
   end
 
@@ -410,7 +410,7 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
                )
       end
 
-      for key <- [a, b, c, d], do: assert([_] = clients(ctx.tenant, key))
+      for key <- [a, b, c, d], do: assert([_] = participants(ctx.tenant, key))
     end
   end
 
@@ -440,8 +440,8 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
                "#p1-pipeline-editor-form[data-presence-id='p1-editing-presence']"
              )
 
-      assert [_] = clients(ctx.tenant, ctx.one)
-      assert [_] = clients(ctx.tenant, ctx.two)
+      assert [_] = participants(ctx.tenant, ctx.one)
+      assert [_] = participants(ctx.tenant, ctx.two)
     end
 
     test "an edit dirties its own draft and tab only", %{view: view} = ctx do

@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.AccessCertificatesTabTest do
   @moduledoc """
-  T005 — Tests for the Access Certificates section of the Proxy Users tab in
+  T005 — Tests for the Access Certificates section of the Clients tab in
   tenant show (029-secure-forward-proxy): registered proxy client certificates
   that authenticate CLIENTS to the proxy's TLS listener (public cert only — no
   private key is ever uploaded, stored, or rendered).
@@ -9,8 +9,8 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
   (LiveView section). Renders as a section below the user list in the `proxy`
   tab (T042, following the Server Certificates / Reverse Sites precedent).
 
-  Covers: list rendering (name, proxy user, truncated fingerprint, validity,
-  active badge), the create modal (name/description/proxy-user select/cert PEM
+  Covers: list rendering (name, client, truncated fingerprint, validity,
+  active badge), the create modal (name/description/client select/cert PEM
   textarea — and NO key or password fields anywhere), activate/deactivate/
   delete row actions, the < 30-day expiry warning badge, and the
   `:secure_ingress` license gate (server_certificates_tab precedent).
@@ -38,7 +38,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
   setup do
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant()
-    proxy_user = create_proxy_user(tenant, %{display_name: "Cert Holder #{unique_id}"})
+    client = create_client(tenant, %{display_name: "Cert Holder #{unique_id}"})
 
     # create_user(current_tenant_id:) creates a tenant_admin membership.
     admin =
@@ -48,19 +48,19 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
         current_tenant_id: tenant.id
       })
 
-    {:ok, tenant: tenant, admin: admin, proxy_user: proxy_user}
+    {:ok, tenant: tenant, admin: admin, client: client}
   end
 
-  # Access certificates render as a section of the Proxy Users tab.
-  defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=proxy"
+  # Access certificates render as a section of the Clients tab.
+  defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=clients"
 
   # Direct-to-resource registration; the cert material defaults to the
   # stranger_client fixture (explicit 90-day validity — no expiry warning).
-  defp register_cert(tenant, proxy_user, attrs) do
+  defp register_cert(tenant, client, attrs) do
     defaults = %{
       name: "access-cert-#{System.unique_integer([:positive])}",
       cert_pem: MtlsFixtures.stranger_client().cert_pem,
-      proxy_user_id: proxy_user.id
+      client_id: client.id
     }
 
     ProxyClientCertificate
@@ -113,7 +113,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
     defaults = %{
       "name" => "generated-#{System.unique_integer([:positive])}",
       "description" => "",
-      "proxy_user_id" => "",
+      "client_id" => "",
       "validity_days" => "365"
     }
 
@@ -129,7 +129,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       "name" => "registered-#{System.unique_integer([:positive])}",
       "description" => "",
       "cert_pem" => "",
-      "proxy_user_id" => ""
+      "client_id" => ""
     }
 
     view
@@ -140,9 +140,9 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
   end
 
   describe "rendering" do
-    test "lists registered certs: name, proxy user, truncated fingerprint, validity, active badge",
-         %{conn: conn, admin: admin, tenant: tenant, proxy_user: proxy_user} do
-      cert = register_cert(tenant, proxy_user, %{name: "Acme Access 2026", description: "prod"})
+    test "lists registered certs: name, client, truncated fingerprint, validity, active badge",
+         %{conn: conn, admin: admin, tenant: tenant, client: client} do
+      cert = register_cert(tenant, client, %{name: "Acme Access 2026", description: "prod"})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -157,8 +157,8 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       assert html =~ "Acme Access 2026"
       assert html =~ "prod"
 
-      # The bound proxy user is shown by display name.
-      assert html =~ proxy_user.display_name
+      # The bound client is shown by display name.
+      assert html =~ client.display_name
 
       # Truncated fingerprint shown (lowercase hex).
       assert html =~ String.slice(cert.fingerprint_sha256, 0, 16)
@@ -185,10 +185,10 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       cert =
-        register_cert(tenant, proxy_user, %{
+        register_cert(tenant, client, %{
           name: "Expiring Access Cert",
           cert_pem: short_lived_cert_pem()
         })
@@ -201,8 +201,8 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
   end
 
   describe "create modal" do
-    test "form has name, description, proxy-user select, cert PEM textarea — and NO key fields",
-         %{conn: conn, admin: admin, tenant: tenant, proxy_user: proxy_user} do
+    test "form has name, description, client select, cert PEM textarea — and NO key fields",
+         %{conn: conn, admin: admin, tenant: tenant, client: client} do
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
@@ -220,11 +220,11 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
                "form#access-certificate-form [name='access_certificate_form[description]']"
              )
 
-      # Proxy-user select offers the tenant's proxy users.
+      # Client select offers the tenant's clients.
       assert has_element?(
                view,
-               "form#access-certificate-form select[name='access_certificate_form[proxy_user_id]'] option",
-               proxy_user.display_name
+               "form#access-certificate-form select[name='access_certificate_form[client_id]'] option",
+               client.display_name
              )
 
       assert has_element?(
@@ -244,7 +244,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -256,11 +256,11 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
           "name" => "Registered Access Cert",
           "description" => "partner integration",
           "cert_pem" => MtlsFixtures.fixtures().client.cert_pem,
-          "proxy_user_id" => proxy_user.id
+          "client_id" => client.id
         })
 
       assert html =~ "Registered Access Cert"
-      assert html =~ proxy_user.display_name
+      assert html =~ client.display_name
 
       # Modal closed and the form reset — no PEM material is echoed.
       refute has_element?(view, "form#access-certificate-form")
@@ -272,7 +272,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -280,25 +280,25 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       # Wait for the async user rows, then confirm the indicator is absent —
       # this user has no registered certificate yet.
       assert_eventually(fn ->
-        assert has_element?(view, "#edit-proxy-user-#{proxy_user.id}")
+        assert has_element?(view, "#edit-client-#{client.id}")
       end)
 
-      refute has_element?(view, "#proxy-user-cert-indicator-#{proxy_user.id}")
+      refute has_element?(view, "#client-cert-indicator-#{client.id}")
 
       open_create_modal(view)
 
       submit_create(view, %{
         "name" => "Indicator Sync Cert",
         "cert_pem" => MtlsFixtures.fixtures().client.cert_pem,
-        "proxy_user_id" => proxy_user.id
+        "client_id" => client.id
       })
 
-      # The user rows are rendered by ProxyUsersTab, which only reloads on a
-      # tenant change — the parent send_update (reload_proxy_users: true) is
+      # The user rows are rendered by ClientsTab, which only reloads on a
+      # tenant change — the parent send_update (reload_clients: true) is
       # what makes the cert-count indicator appear WITHOUT a remount. The
       # reload rides the tab's async Task loader, so poll.
       assert_eventually(fn ->
-        assert has_element?(view, "#proxy-user-cert-indicator-#{proxy_user.id}", "1 cert")
+        assert has_element?(view, "#client-cert-indicator-#{client.id}", "1 cert")
       end)
     end
   end
@@ -307,7 +307,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
     test "happy path: submit shows the one-time reveal with both PEMs, then close clears the key",
          %{conn: conn, admin: admin, tenant: tenant} do
       cert_user =
-        create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+        create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -318,7 +318,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       submit_generate(view, %{
         "name" => "Generated Access Cert",
         "description" => "minted server-side",
-        "proxy_user_id" => cert_user.id
+        "client_id" => cert_user.id
       })
 
       # Form modal closed, one-time reveal open.
@@ -343,7 +343,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
         |> Ash.Query.filter(name == "Generated Access Cert")
         |> Ash.read!(tenant: tenant.id, authorize?: false)
 
-      assert stored.proxy_user_id == cert_user.id
+      assert stored.client_id == cert_user.id
       assert stored.cert_pem =~ "BEGIN CERTIFICATE"
 
       # Close the reveal: the modal is gone and the key is gone from the
@@ -374,7 +374,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
 
       submit_generate(view, %{
         "name" => "Keystore Cert",
-        "proxy_user_id" => "",
+        "client_id" => "",
         "p12_passphrase" => "hunter2"
       })
 
@@ -428,7 +428,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
       open_generate_modal(view)
-      submit_generate(view, %{"name" => "Minted Pass", "proxy_user_id" => ""})
+      submit_generate(view, %{"name" => "Minted Pass", "client_id" => ""})
 
       # Assert the marker ELEMENT, not a literal phrase — the "shown once"
       # emphasis is its own span, so the words are split across markup.
@@ -441,7 +441,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
 
       submit_generate(view, %{
         "name" => "Chosen Pass",
-        "proxy_user_id" => "",
+        "client_id" => "",
         "p12_passphrase" => "my-own-secret"
       })
 
@@ -462,7 +462,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
       open_generate_modal(view)
-      submit_generate(view, %{"name" => "Unbound Cert", "proxy_user_id" => ""})
+      submit_generate(view, %{"name" => "Unbound Cert", "client_id" => ""})
 
       assert has_element?(view, "#generated-access-certificate-reveal")
 
@@ -471,8 +471,8 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
         |> Ash.Query.filter(name == "Unbound Cert")
         |> Ash.read!(tenant: tenant.id, authorize?: false)
 
-      assert stored.proxy_user_id == nil,
-             "generating without a proxy user must be allowed — binding happens later"
+      assert stored.client_id == nil,
+             "generating without a client must be allowed — binding happens later"
 
       assert has_element?(view, "#access-certificate-unassigned-#{stored.id}")
     end
@@ -483,7 +483,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       tenant: tenant
     } do
       cert_user =
-        create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+        create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -492,7 +492,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
 
       submit_generate(view, %{
         "name" => "Bad Validity Cert",
-        "proxy_user_id" => cert_user.id,
+        "client_id" => cert_user.id,
         "validity_days" => "0"
       })
 
@@ -527,9 +527,9 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = register_cert(tenant, proxy_user, %{name: "Toggle Access Cert"})
+      cert = register_cert(tenant, client, %{name: "Toggle Access Cert"})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -559,9 +559,9 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = register_cert(tenant, proxy_user, %{name: "Deletable Access Cert"})
+      cert = register_cert(tenant, client, %{name: "Deletable Access Cert"})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -584,9 +584,9 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = register_cert(tenant, proxy_user, %{name: "Gated Access Cert"})
+      cert = register_cert(tenant, client, %{name: "Gated Access Cert"})
       put_secure_ingress_feature(false)
 
       conn = log_in_user(conn, admin)
@@ -605,11 +605,11 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       certs =
         for i <- 1..11 do
-          register_cert(tenant, proxy_user, %{
+          register_cert(tenant, client, %{
             name: "Paged Access Cert #{i}",
             cert_pem: distinct_cert_pem()
           })
@@ -639,10 +639,10 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
       conn: conn,
       admin: admin,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       for i <- 1..3 do
-        register_cert(tenant, proxy_user, %{
+        register_cert(tenant, client, %{
           name: "Short List Cert #{i}",
           cert_pem: distinct_cert_pem()
         })

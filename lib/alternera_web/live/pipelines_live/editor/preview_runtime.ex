@@ -561,7 +561,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewRuntime do
 
   @doc """
   A change to the draft outside an event (`handle_event/3` tells
-  auto-test itself): a step editor's change, another client's
+  auto-test itself): a step editor's change, another participant's
   operations. The preview runs again, and auto-test is told.
   """
   def draft_changed(socket), do: socket |> refresh_preview() |> TestsPanel.draft_changed()

@@ -37,7 +37,7 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   queue's tests still fail (`outcomes`, each item's latest run here; an
   item never opened counts as not handled) with **Previous** to go back.
 
-  While the modal is open the page is a client of the tenant's shared
+  While the modal is open the page is a participant of the tenant's shared
   review session (`Review.Session`, item `"pipeline_failure:<test id>"`),
   as the Tests page's failure review is: who is in the review shows in the
   title, Next and Previous step over items somebody else is on, and a
@@ -162,8 +162,8 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   defp assign_review_defaults(socket) do
     socket
     |> assign_new(:review_session, fn -> nil end)
-    |> assign_new(:review_client_id, fn -> nil end)
-    |> assign_new(:review_clients, fn -> [] end)
+    |> assign_new(:review_participant_id, fn -> nil end)
+    |> assign_new(:review_participants, fn -> [] end)
     |> assign_new(:review_focus, fn -> nil end)
     |> assign_new(:review_join_tried?, fn -> false end)
   end
@@ -854,9 +854,9 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
     [actor: user, tenant: tenant_id, origin: origin(socket)]
   end
 
-  # The review session's client id; a view reviewing alone (no session)
+  # The review session's participant id; a view reviewing alone (no session)
   # has none and is named by its LiveView process instead.
-  defp origin(socket), do: socket.assigns.review_client_id || self()
+  defp origin(socket), do: socket.assigns.review_participant_id || self()
 
   defp decide(socket, test, what, fun) do
     test_id = test.id
@@ -1011,13 +1011,13 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
     # A session that idles out as it is joined is opened again
     # (`Review.Sessions.open_and_join/4`).
     case ReviewSessions.open_and_join(tenant_id, socket.assigns.current_user, pid: self()) do
-      {:ok, pid, client_id, snapshot} ->
+      {:ok, pid, participant_id, snapshot} ->
         SessionWatch.watch(pid, {:review, tenant_id})
 
         assign(socket,
           review_session: pid,
-          review_client_id: client_id,
-          review_clients: snapshot.clients
+          review_participant_id: participant_id,
+          review_participants: snapshot.participants
         )
 
       {:error, {:review_cap, names}} ->
@@ -1052,8 +1052,8 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
 
     assign(socket,
       review_session: nil,
-      review_client_id: nil,
-      review_clients: [],
+      review_participant_id: nil,
+      review_participants: [],
       review_focus: nil,
       review_join_tried?: false
     )
@@ -1062,7 +1062,7 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   defp sync_review_focus(socket) do
     item = socket.assigns |> current() |> then(&(&1 && item(&1)))
 
-    if socket.assigns.review_client_id && item != socket.assigns.review_focus do
+    if socket.assigns.review_participant_id && item != socket.assigns.review_focus do
       case review_call(socket, "focus", &ReviewSession.focus(&1, &2, item)) do
         {{:ok, :ok}, socket} ->
           assign(socket, :review_focus, item)
@@ -1110,10 +1110,10 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
 
   defp review_call(socket, what, fun) do
     case socket.assigns do
-      %{review_session: pid, review_client_id: client_id}
-      when is_pid(pid) and is_binary(client_id) ->
+      %{review_session: pid, review_participant_id: participant_id}
+      when is_pid(pid) and is_binary(participant_id) ->
         try do
-          {{:ok, fun.(pid, client_id)}, socket}
+          {{:ok, fun.(pid, participant_id)}, socket}
         catch
           :exit, reason ->
             Logger.error(
@@ -1122,7 +1122,11 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
             )
 
             {:exit,
-             assign(socket, review_session: nil, review_client_id: nil, review_clients: [])}
+             assign(socket,
+               review_session: nil,
+               review_participant_id: nil,
+               review_participants: []
+             )}
         end
 
       _ ->
@@ -1131,14 +1135,15 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   end
 
   defp claimed_by_others(socket) do
-    me = socket.assigns.review_client_id
+    me = socket.assigns.review_participant_id
 
-    socket.assigns.review_clients
+    socket.assigns.review_participants
     |> Enum.reject(&(&1.id == me or is_nil(&1.focus)))
     |> MapSet.new(& &1.focus)
   end
 
-  defp handle_review_message(%{assigns: %{review_client_id: nil}} = socket, _message), do: socket
+  defp handle_review_message(%{assigns: %{review_participant_id: nil}} = socket, _message),
+    do: socket
 
   # The session went down (`Editing.SessionWatch`): joined again, and the
   # item shown claimed again. One about a session already left is old news.
@@ -1152,15 +1157,20 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
     )
 
     socket
-    |> assign(review_session: nil, review_client_id: nil, review_clients: [], review_focus: nil)
+    |> assign(
+      review_session: nil,
+      review_participant_id: nil,
+      review_participants: [],
+      review_focus: nil
+    )
     |> attempt_review_join()
     |> sync_review_focus()
   end
 
   defp handle_review_message(socket, {:session_down, _pid, _reason}), do: socket
 
-  defp handle_review_message(socket, {:presence, clients}),
-    do: assign(socket, :review_clients, clients)
+  defp handle_review_message(socket, {:presence, participants}),
+    do: assign(socket, :review_participants, participants)
 
   # Agents' proposals are the Tests page's; this review has none to take.
   defp handle_review_message(socket, {:proposals, _proposals}), do: socket
@@ -1173,17 +1183,17 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
     socket
   end
 
-  # Where each other client is, for its chip (`EditingPresence.header/1`).
+  # Where each other participant is, for its chip (`EditingPresence.header/1`).
   defp review_places(assigns) do
     queue = Enum.map(assigns.queue, &item/1)
     shown = assigns |> current() |> then(&(&1 && item(&1)))
     total = length(queue)
 
-    for client <- assigns.review_clients,
-        client.id != assigns.review_client_id,
-        place = review_place(client.focus, shown, queue, total),
+    for participant <- assigns.review_participants,
+        participant.id != assigns.review_participant_id,
+        place = review_place(participant.focus, shown, queue, total),
         into: %{},
-        do: {client.id, place}
+        do: {participant.id, place}
   end
 
   defp review_place(nil, _shown, _queue, _total), do: nil
@@ -1226,14 +1236,14 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
       >
         <:title_extra>
           <div
-            :if={@review_clients != []}
+            :if={@review_participants != []}
             id="pipeline-test-review-presence"
             class="flex min-w-0 items-center"
           >
             <EditingPresence.header
               id_prefix="pipeline-test-review-chips"
-              clients={@review_clients}
-              me={@review_client_id}
+              participants={@review_participants}
+              me={@review_participant_id}
               noun="review"
               places={@places}
               jump="review_jump"

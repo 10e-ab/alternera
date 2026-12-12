@@ -1494,7 +1494,7 @@ defmodule Alternera.Plugins.Script do
 
   # The request facts a template resolves (`${path}`, `${method}`,
   # `${request_id}`, `${timestamp}`, `${client_ip}`, `${client_cert.…}`,
-  # `${caller.…}`), read from the same
+  # `${client.…}`), read from the same
   # request by the same function, so `req.path` is `${path}` at this step:
   # the path without the query, after any earlier Rewrite of it. A copy,
   # like the rest of `req`: a script that assigns to one changes nothing.

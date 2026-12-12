@@ -54,7 +54,7 @@ defmodule Alternera.SystemTest.LargePayloadTest do
 
   setup_all do
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     # Save original settings to restore later
     original_file_domains = tenant.save_large_payload_to_file_domains || []
@@ -88,7 +88,7 @@ defmodule Alternera.SystemTest.LargePayloadTest do
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       original_file_domains: original_file_domains
     }
   end

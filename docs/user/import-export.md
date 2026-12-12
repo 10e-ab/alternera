@@ -23,16 +23,16 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
-| Environments, variables, reverse sites, proxy users | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only, and the proxy users only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a proxy user's credentials |
+| Environments, variables, reverse sites, clients | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only, and the clients only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a client's credentials |
 | [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all** only, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no auth profiles,
-no members, no secret variable's value or proxy user's credentials, and
+no members, no secret variable's value or client's credentials, and
 no recorded traffic. Ids survive the trip, so a later import updates
 the same tests and pipelines instead of creating twins. A recipe
 travels without its id: it is matched by its slug, and a schema, an API
-definition, an environment, a reverse site or a proxy user by its
+definition, an environment, a reverse site or a client by its
 name.
 
 ## Walkthrough: copy tests and pipelines to another tenant
@@ -52,7 +52,7 @@ name.
    a first copy, **Update existing** to refresh an earlier copy.
 5. Choose what to import (see [below](#choosing-what-to-import)).
 6. **Apply Import** and read **Results**: each failed test, pipeline,
-   settings group, environment, variable, reverse site or proxy user is
+   settings group, environment, variable, reverse site or client is
    listed there by name with its reason.
 7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
@@ -61,7 +61,7 @@ name.
    than what happens to be saved,
    [move a release](#moving-a-release-to-another-environment) instead.
 8. Recreate what does not travel: auth profiles, certificates and
-   members, and the secret variables' values and proxy users'
+   members, and the secret variables' values and clients'
    credentials, which an **Export all** ZIP leaves out. On a target that uses
    compiled matching, compile and activate a new version, since an
    imported pipeline or mock is not in the active one.
@@ -127,7 +127,7 @@ this": untick what you want to leave out or keep as it is.
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
   change nothing is not written: **Results** count it as **Unchanged**.
-- **Environments, variables, reverse sites and proxy users**, which only
+- **Environments, variables, reverse sites and clients**, which only
   an **Export all** ZIP carries, each have a checkbox under **Include:**
   when the file carries any; untick one to leave that group out whole.
   There is no tick per entry: a group is imported whole, under the mode
@@ -174,13 +174,13 @@ in one environment is what goes live in the next.
    step names that API then stops the release from being created).
    The preview warns about a Call whose pipeline is neither in
    the file nor on the target, a Request, Anypoint MQ or Amazon SQS step
-   whose proxy user the target does not have, and an access block that names a proxy user the
+   whose client the target does not have, and an access block that names a client the
    target does not have. Those steps fail when they run, and the block
-   refuses that caller, so import or create what they need first.
+   refuses that client, so import or create what they need first.
    Tick **Keep this environment's access** when access is set up apart in
    each environment: a pipeline the target has then keeps its own access
-   settings (groups, proxy users, scopes), and only a new one takes the
-   file's, so it never arrives open to anyone. A group or proxy user the
+   settings (groups, clients, scopes), and only a new one takes the
+   file's, so it never arrives open to anyone. A group or client the
    target does not have lets no one in until you change its access.
 4. Choose what to import, as for [any file](#choosing-what-to-import),
    except that the pipelines are compared with what is live on the
@@ -222,7 +222,7 @@ live.
 under `pipelines/`, and the schemas, API definitions and step files it
 carries in folders of their own. It holds no database ids, no export
 time and no values for the variables it needs (only their names: the
-values belong to each environment), and pipelines and proxy users go by
+values belong to each environment), and pipelines and clients go by
 name, so the same release
 always gives the same files and a change between two releases shows as
 a change to the files of the pipelines it touched. That makes it the
@@ -278,8 +278,8 @@ it with every pipeline or every test ticked; the tenant page's
   it is on the target; with none ticked the ZIP holds no
   `settings.yaml`.
 
-Proxy users travel by name only (a Request, Anypoint MQ or Amazon SQS
-step's proxy user, an access block's users): the import matches them by name on the target. Auth
+Clients travel by name only (a Request, Anypoint MQ or Amazon SQS
+step's client, an access block's users): the import matches them by name on the target. Auth
 profiles are not exported.
 
 ### Every export
@@ -320,7 +320,7 @@ tests/<type>s/<name>.yaml
 environments/<name>.yaml       Export all only
 variables/<environment>__<key>.yaml  Export all only; global__<key> for a global one
 reverse_sites/<name>.yaml      Export all only
-proxy_users/<name>.yaml        Export all only
+clients/<name>.yaml            Export all only
 systems/<key>.yaml             Export all only
 dismissed_hosts/<host>.yaml    Export all only
 resources/<package>.<resource>.json  Export all only, one per resource, JSON
@@ -386,8 +386,8 @@ steps it holds (`before`, `implementation`, `after`, `on_error`; a
 choice's `branches` and `otherwise`). A step's `configuration` and the
 labels stay alphabetical. Names travel beside the ids they explain:
 a Call step's `pipeline_name`, a [Request](plugin-request.md) step's
-`proxy_user_name` and an access block's `access_proxy_user_names` (each
-of its `access_proxy_users` ids to its proxy user's name);
+`client_name` and an access block's `access_client_names` (each
+of its `access_clients` ids to its client's name);
 [the import](#importing) uses them when the target lacks the id.
 
 A release file, a single pipeline's file and the ZIP's `meta.yaml` carry
@@ -398,11 +398,11 @@ and `value` for a plain one the source tenant defines) and
 while they run. A disabled pipeline needs nothing and adds nothing.
 
 The **Export all** ZIP also carries the tenant's environments,
-variables, reverse sites and proxy users, each naming what it refers to
+variables, reverse sites and clients, each naming what it refers to
 by name, never by id. A variable names its environment; a reverse site
 its hostnames, server certificate, usage plans, trusted issuers and
-environment; a proxy user its usage plan, reverse sites and environment. A **secret variable
-travels without its value**, and a **proxy user without its
+environment; a client its usage plan, reverse sites and environment. A **secret variable
+travels without its value**, and a **client without its
 credentials**: no username, password, API key or client certificate.
 An environment carries its place in the source tenant's order: the
 import creates new environments in that order, after the target's own,
@@ -542,7 +542,7 @@ single-file export whose `resource_type` is not `test`, `pipeline`,
 document that is not a mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
 **Settings**, **Recipes**, **Schemas**, **API definitions**,
 **Resources**, **Environments**, **Variables in the file**, **Reverse
-sites** and **Proxy users** leave a group out. **Variables in the file**
+sites** and **Clients** leave a group out. **Variables in the file**
 covers only the file's variables: the [Variables step](#the-variables-step)
 still writes the values you enter there. Nothing is written until you apply.
 
@@ -569,18 +569,18 @@ The preview also warns about what the target cannot satisfy:
   step](#the-variables-step)'s, below.
 - A Call step whose pipeline the target has under another id is pointed
   at the target's pipeline of that name. A Request, Anypoint MQ or
-  Amazon SQS step whose proxy user the target lacks by id takes the
-  target's one proxy user of that name
+  Amazon SQS step whose client the target lacks by id takes the
+  target's one client of that name
   that pipelines may act as; with none or several, the step keeps the
-  exported id and fails until you pick its proxy user in the editor. An
-  id the tenant has is kept, even when that user may not act for
+  exported id and fails until you pick its client in the editor. An
+  id the tenant has is kept, even when that client may not act for
   pipelines.
-- An access block's proxy user that the target lacks by id becomes the
-  target's one proxy user of that name, so a block naming a system user
+- An access block's client that the target lacks by id becomes the
+  target's one client of that name, so a block naming a system user
   such as `billing-service` lets in that environment's `billing-service`.
   With none or several of that name, the block keeps the exported id,
-  which lets no caller in, and the preview says so (`Pipeline "<name>"
-  lets in proxy user "<user>", who is not found here`).
+  which lets no client in, and the preview says so (`Pipeline "<name>"
+  lets in client "<user>", who is not found here`).
 - A pipeline from an older format that the import converted is named
   with the row it took ([format versions](#format-versions)).
 - New recipes that would take the target past the 200 recipes a tenant
@@ -659,7 +659,7 @@ written, so a value cannot be cleared this way. **Overwrite all**
 replaces: the record becomes the file, so an unstated field goes back to
 its default or is cleared, bodies included, and the file behind a
 cleared body is reclaimed. Environments, variables, reverse sites and
-proxy users are the exception: under either mode a field the file leaves
+clients are the exception: under either mode a field the file leaves
 out keeps its value (see the API section below).
 
 A recipe is matched by its **slug** alone. Create only skips one the
@@ -698,7 +698,7 @@ and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 schemas, for API definitions, for each resource whose records the
 file carries (each shown when the file carries any; a resource this
 build does not host with its records skipped and the reason) and for
-the environments, variables, reverse sites, proxy users, systems and
+the environments, variables, reverse sites, clients, systems and
 dismissed hosts of an **Export all** ZIP (each shown when the import touched any, in orange
 when any of its writes failed), and
 **Updated**,
@@ -751,7 +751,7 @@ Both routes take the options that leave parts of the file out:
 | Option | What it leaves out | Also taken by MCP's |
 |--------|--------------------|---------------------|
 | `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_apply` (the same six) |
-| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users`, `include_systems`, `include_dismissed_hosts` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
+| `include_environments`, `include_variables`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
 | `include_resources` | Every resource record, as unticking **Resources** does | `import_apply` |
 | `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
 
@@ -777,9 +777,9 @@ for a differing plain one, an empty `value` leaving the item; MCP's
 `variables` (`created`, `updated`, `failed`) and what is still missing
 under `variables_left`.
 
-The environments, variables, reverse sites and proxy users of an
+The environments, variables, reverse sites and clients of an
 **Export all** ZIP are matched by name (a variable by its environment
-and key, a proxy user by its display name): created when the tenant has
+and key, a client by its display name): created when the tenant has
 none, skipped under `create_only` when it has one, **Unchanged** when it
 holds what the file says and written otherwise. Only the fields a file
 states are compared and written, so a field it leaves out keeps its
@@ -795,10 +795,10 @@ the site giving it up first. Two sites swapping hostnames have no such
 order and are refused; move them in two imports, through a temporary
 hostname. The preview's summary
 counts them as `environments`, `tenant_variables`, `reverse_sites` and
-`proxy_users` (`create`, `update`, `skip`), and apply's results the
+`clients` (`create`, `update`, `skip`), and apply's results the
 same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
-`include_reverse_sites` and `include_proxy_users` leave a group out.
+`include_reverse_sites` and `include_clients` leave a group out.
 
 A [system](systems.md) is matched by its key and a dismissed host by
 the host, the same way. A system's endpoints travel inside it, each with
@@ -841,7 +841,7 @@ pipelines read the new values at once. `include_resources`, `true` or
 `false` and `true` when omitted, leaves them all out, as unticking
 **Resources** on the import page does; MCP's `import_apply` takes it
 too, and MCP's `export_all` writes everything **Export all** does, the
-records and the environments, variables, sites and proxy users included.
+records and the environments, variables, sites and clients included.
 A resource file that is not valid JSON is an error in the preview naming
 the file, and nothing is imported until it is fixed or removed.
 
@@ -855,11 +855,11 @@ equals the stored one; a Log Viewer's is answered `403`. The preview's `secrets`
 file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the
-results. A reverse site or proxy user naming a certificate, usage plan,
+results. A reverse site or client naming a certificate, usage plan,
 issuer, site or environment the tenant lacks is written without it, and the preview
-says so. A proxy user created by an import gets a new username and,
+says so. A client created by an import gets a new username and,
 for password sign-in, a new password; read them on the
-[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page.
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
 
 ## Format versions
 
@@ -929,7 +929,7 @@ is brought up to date as it is read, one version at a time:
   `files/` or in a `files` list. A file of an older version carries none:
   a step's module must then be stored in the target tenant already.
 - Version 17 adds the tenant's environments, variables, reverse sites
-  and proxy users to the **Export all** ZIP. A file of an older version
+  and clients to the **Export all** ZIP. A file of an older version
   imports none of them.
 - Version 18 adds the [resource](resources.md) records to the **Export
   all** ZIP, under `resources/`. A file of an older version carries none

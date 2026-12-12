@@ -160,7 +160,7 @@ period suffix), an integer, or a generated `$N` placeholder list. Every data
 value is bound; `partition_maintenance_worker.ex` additionally
 `Ecto.UUID.dump/1`s its ids, which raises on a non-UUID. The
 LiveView findings (`observatory_live.ex`, `tenant_show_live.ex`,
-`proxy_users_tab.ex`) interpolate nothing user-supplied; browser params reach
+`clients_tab.ex`) interpolate nothing user-supplied; browser params reach
 these queries only as bound parameters or after allowlist validation.
 
 `Manager.create_tenant_partition/2` splices a full `tenant_id` into
@@ -174,7 +174,7 @@ themselves through `Naming.tenant_uuid!/1`, which raises on anything else.
 - **Test-only helpers (14)** — `start_test_instance/*` in `authenticator.ex`,
   `rate_limit_manager.ex`, `settings_cache.ex`, `certificate_manager.ex`,
   `routing_rule_engine.ex` (now `pipelines/engine.ex`), `stream_buffer.ex`. Guarded `when is_pid(test_pid)`,
-  id is `:erlang.phash2/1`, callers exist only under `test/`.
+  id is `:erlang.phash2/1`, clients exist only under `test/`.
 - **Per-tenant stream atoms (13)** — `stream_types.ex`. Input is a tenant uuid
   normalised by `Ecto.UUID.cast!/1`; bounded by rows in `tenants`. Deleting a
   tenant does not reclaim its 12 atoms, so the bound is "tenants ever created
@@ -218,13 +218,13 @@ Surfaced during the first pass. All but the last were closed on 2026-09-26:
   `generate_domain_cert` and `delete_domain_cert`, and
   `get_certificate_for_domain_with_cert/3` joins it into the directory of the
   CA that signs. A `../<tenant>/certificates/cert-<id>` value made another
-  tenant's CA sign a leaf for any hostname, filed where the caller could list
-  it, and let the caller delete that tenant's leaves. The tab serves only the
+  tenant's CA sign a leaf for any hostname, filed where the client could list
+  it, and let the client delete that tenant's leaves. The tab serves only the
   certificate, never its key, so no usable MITM credential left the node.
   `list_generated_domain_certificates/2`, `delete_domain_certificate/3` and
   `get_certificate_for_domain_with_cert/3` now refuse a tenant or certificate
   id that is not a UUID; another tenant's real certificate uuid only names a
-  directory under the caller's own tenant, which does not exist.
+  directory under the client's own tenant, which does not exist.
 - `Partition.Naming.storage_path/3` (feeds `rm_rf`) validates its tenant
   segment through `Naming.tenant_uuid!/1`, as do `short_tenant_id/1` and
   `Manager.create_tenant_partition/2`. `BodyStorage.cleanup_tenant_files/1`
@@ -295,7 +295,7 @@ write-time check.
   literal aggregates (`COUNT(*)`, `MAX(requested_at)`); every value is bound.
 - **Atoms (17)** — built from literal lists (`@latency_groups`,
   `@buffer_prefixes`, `@recording_buffers`, the RST_STREAM code names behind a
-  range guard) or from caller atoms that are all literals
+  range guard) or from client atoms that are all literals
   (`Pagination.assign_page/5`).
 - **`ProcessTree` (4)** — `/proc/<int>/…` from an OS pid; `pgrep`/`ps` with
   argv built from literals and integers.
@@ -395,7 +395,7 @@ positives, so none changes the code.
   `:assistant_dir` config and the conversation's UUIDv7 primary key.
   `Paths.history_path/2` adds `agent_session_id`, which `ConversationServer`
   mints with `Ecto.UUID.generate/0` on the first turn and stores through
-  `Conversation.set_agent_session`. No screen or API sets it: the only caller
+  `Conversation.set_agent_session`. No screen or API sets it: the only client
   is the server, as the system actor, and the resource is not exposed through
   JSON:API. A CLI backend reports its own session id, but `Turn.Api`, the only
   reader and writer of the path, echoes the id it was given.
@@ -433,7 +433,7 @@ positives, now in the baseline. The 19 baselined entries the scan no longer
 reports were dropped.
 
 - **Removed from the code (10)** — literal SQL held in a local variable
-  (`CallerLimits.usage/3` and `reset/3`, `ProxyUserForm.request_stats/2`) and
+  (`ClientLimits.usage/3` and `reset/3`, `ClientForm.request_stats/2`) and
   the two queries `Partition.RowCounts` assembled from module attributes are
   now module attributes themselves. `ExchangeSnapshot` and the SDK's
   `Plugin.Test.Host.recorded_body/2` look a side's field names up in a literal
@@ -446,10 +446,10 @@ reports were dropped.
 - **SQL (10)** — `Partition.Manager` drops and deletes from names built by
   `Partition.Naming` (see "SQL.Query" above). `Revisions.whole_version_exists/3`
   is called with literal column names and placeholders. `Store.Persistent`'s
-  `query/3`, `execute/3` and `query!/2` take SQL its callers build from
-  literals and generated `$N` placeholders. `CallerLimits.Flusher` builds
+  `query/3`, `execute/3` and `query!/2` take SQL its clients build from
+  literals and generated `$N` placeholders. `ClientLimits.Flusher` builds
   `($1, …)` tuples from row indexes, and `Plans.query/2` is a wrapper whose
-  callers pass literals. Every value is bound.
+  clients pass literals. Every value is bound.
 - **Generated modules (6)** — `Pipelines.Compiler` and `TestsCompiler`
   compile source they generate, writing every value from a pipeline or test
   as a literal with `inspect/2` (`code_literal/1`), and name the module from
@@ -487,9 +487,9 @@ itself. PCRE refuses a pattern past its compiled-size limit.
   stored-body fields up in a literal map instead of building
   `:"#{side}_…"` atoms, as the sixth pass did for `ExchangeSnapshot`.
 - **Hardened (2)** — `BodySpool.remove_edited/2` globs the tenant's date
-  directory for `<exchange>-held-<side>-edited-<name>_*`. Its only caller,
+  directory for `<exchange>-held-<side>-edited-<name>_*`. Its only client,
   the Script plugin, passes a unique integer, but it now refuses a name
-  that is not digits, as `open_edited/2` already did, so a later SDK caller
+  that is not digits, as `open_edited/2` already did, so a later SDK client
   cannot widen the glob. `Resources.Orphans` counts the rows of a table it
   read from `information_schema`, and now quotes it with
   `TenantCleanup.quoted/1`, which refuses a name that is not an identifier.
@@ -501,7 +501,7 @@ itself. PCRE refuses a pattern past its compiled-size limit.
   (at most 200 bytes, no backreferences) and `Transform.Regex.safe_replace/3`
   (it walks the matches under the same limit before replacing).
   `Testing.Explore` and `Pipelines.Explore.Grep` search with a pattern from
-  the UI or an MCP caller: lines are cut (`@line_cap`, 2,000 bytes), each
+  the UI or an MCP client: lines are cut (`@line_cap`, 2,000 bytes), each
   match is limited and the search stops at a time budget. `RegexCache`
   itself is the helper.
 - **Regex, compiled to validate (5)** — `Tenant`'s pattern-list
@@ -576,7 +576,7 @@ itself. PCRE refuses a pattern past its compiled-size limit.
 - **Decompression (1)** — the gzip and deflate clause of
   `Compression.streaming_decompress_chunk/2` has no output cap of its own.
   Traffic reaches it only through `streaming_decompress_chunk_capped/3`,
-  in 16 KiB input slices, which stops past the cap; the one direct caller
+  in 16 KiB input slices, which stops past the cap; the one direct client
   checks the brotli encoder's own output.
 - **Hash (1)** — `ApiDefinitions.library_name/2` takes six hex characters
   of an MD5 of a namespace only to tell generated definitions' names

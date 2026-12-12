@@ -11,7 +11,7 @@ defmodule AlterneraWeb.UserDocs.ShellLexer do
     * single- and double-quoted strings, with `$VAR` inside double quotes,
     * variables (`$NAME`, `${NAME}`, `$?` and the other specials),
     * the command word of each command, and shell keywords such as `export`,
-    * options (`-x`, `--proxy-user`, `-Dhttp.proxyHost=…`),
+    * options (`-x`, `--client`, `-Dhttp.proxyHost=…`),
     * assignments (`NAME=value`), numbers, and the operators `|`, `&&`,
       `;`, `>` and the trailing `\\` of a continued line.
 
@@ -103,7 +103,7 @@ defmodule AlterneraWeb.UserDocs.ShellLexer do
     end
   end
 
-  # `-x`, `--proxy-user`, `-Dhttp.proxyPort=8888`; a lone `-` is stdin, not an
+  # `-x`, `--client`, `-Dhttp.proxyPort=8888`; a lone `-` is stdin, not an
   # option.
   defp argument("-" <> _ = option) when option != "-" do
     if String.contains?(option, "="),

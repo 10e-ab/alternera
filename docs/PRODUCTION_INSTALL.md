@@ -85,7 +85,7 @@ docker compose -f docker-compose.prod.yml up -d
 ```
 
 `bin/seed` creates the default tenant with its partitions and its CA, the
-initial admin user and a proxy user for localhost. Running it again changes
+initial admin user and a client for localhost. Running it again changes
 nothing that exists, and repairs a default tenant that has no CA.
 
 Then open the web UI straight away: the first visitor sets the admin password

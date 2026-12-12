@@ -13,7 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTimings do
   the exchange's, as it ran.
 
   Beside them, what the ends show of the exchange: on the Request end its
-  method, who made it (its proxy user, else the client's address) and when; on the
+  method, who made it (its client, else the client's address) and when; on the
   Response end the status the client gets, the dry run's (what the
   pipeline as drawn would answer), else the one recorded.
   """
@@ -84,7 +84,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTimings do
       recorded_answer?: recorded_answer?(preview),
       method: method(preview, exchange),
       requested_at: exchange && Map.get(exchange, :requested_at),
-      user: exchange && user_name(Map.get(exchange, :proxy_user)),
+      user: exchange && user_name(Map.get(exchange, :client)),
       client_ip: exchange && Map.get(exchange, :client_ip)
     }
   end
@@ -145,7 +145,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTimings do
 
   defp method(_preview, _exchange), do: nil
 
-  # A proxy user loaded with the exchange (`FlowState`), by the name the
+  # A client loaded with the exchange (`FlowState`), by the name the
   # monitor shows.
   defp user_name(%{display_name: name}) when is_binary(name) and name != "", do: name
   defp user_name(%{username: name}) when is_binary(name), do: name

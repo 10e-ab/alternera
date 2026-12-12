@@ -186,21 +186,21 @@ defmodule Alternera.SystemTest.ProxyAuthorizationTest do
   end
 
   # ============================================================================
-  # Proxy User Isolation
+  # Client Isolation
   # ============================================================================
 
-  describe "proxy user isolation" do
-    test "exchanges record the correct proxy user per tenant", %{tenant1: tenant1} do
-      proxy_user1 = SystemTestHelper.get_system_test_proxy_user()
+  describe "client isolation" do
+    test "exchanges record the correct client per tenant", %{tenant1: tenant1} do
+      client1 = SystemTestHelper.get_system_test_client()
 
-      TestServer.add("/proxy-user-isolation",
+      TestServer.add("/client-isolation",
         via: :get,
-        to: fn conn -> Plug.Conn.send_resp(conn, 200, "proxy user test") end
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "client test") end
       )
 
       {response, test_id} =
         SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/proxy-user-isolation"),
+          to: TestServer.url("/client-isolation"),
           from_ip: {127, 0, 0, 3}
         )
 
@@ -208,22 +208,22 @@ defmodule Alternera.SystemTest.ProxyAuthorizationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
       assert exchange != nil
-      assert exchange.proxy_user_id == proxy_user1.id
+      assert exchange.client_id == client1.id
       assert exchange.status_code == 200
       assert exchange.method == "GET"
     end
 
-    test "tenant 2 requests use tenant 2's proxy user", %{tenant2: tenant2} do
-      proxy_user2 = SystemTestHelper.get_system_test_proxy_user_2()
+    test "tenant 2 requests use tenant 2's client", %{tenant2: tenant2} do
+      client2 = SystemTestHelper.get_system_test_client_2()
 
-      TestServer.add("/proxy-user-isolation-t2",
+      TestServer.add("/client-isolation-t2",
         via: :get,
-        to: fn conn -> Plug.Conn.send_resp(conn, 200, "proxy user test t2") end
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "client test t2") end
       )
 
       {response, test_id} =
         SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/proxy-user-isolation-t2"),
+          to: TestServer.url("/client-isolation-t2"),
           from_ip: {127, 0, 0, 5}
         )
 
@@ -231,7 +231,7 @@ defmodule Alternera.SystemTest.ProxyAuthorizationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
-      assert exchange.proxy_user_id == proxy_user2.id
+      assert exchange.client_id == client2.id
       assert exchange.status_code == 200
       assert exchange.method == "GET"
     end

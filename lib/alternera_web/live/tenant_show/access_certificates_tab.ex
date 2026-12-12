@@ -4,30 +4,30 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
   tenant page (029-secure-forward-proxy, T025). Distinct from the upstream
   mTLS tab (`ClientCertificatesTab`): these are PUBLIC certificates that
   INBOUND clients present to the proxy's secure listener, each pinned to a
-  `Alternera.Accounts.ProxyUser` the presenting client authenticates
+  `Alternera.Accounts.Client` the presenting client authenticates
   as (`Alternera.SSL.ProxyClientCertificate`).
 
-  Rendered as a section of the Proxy Users tab (below `ProxyUsersTab`), not
-  as a tab of its own — an access certificate is a credential OF a proxy
-  user. On every successful write here the parent LiveView `send_update`s
-  the users component so the per-row cert-count indicators and no-cert
+  Rendered as a section of the Clients tab (below `ClientsTab`), not
+  as a tab of its own — an access certificate is a credential OF a
+  client. On every successful write here the parent LiveView `send_update`s
+  the clients component so the per-row cert-count indicators and no-cert
   warnings stay in sync.
 
   Public certificate only — no private key or password is ever uploaded
   or stored, so unlike the 028 tab there are no write-only uncontrolled
   fields. Only derived metadata (subject, fingerprint, validity window,
-  active state) plus the bound proxy user is displayed; the PEM itself is
+  active state) plus the bound client is displayed; the PEM itself is
   never rendered back out.
 
   One exception, outbound only: the Generate flow (`:generate` action)
   mints a keypair server-side and shows the private key EXACTLY ONCE in a
   reveal modal (`@generated_certificate`, the `__metadata__` "shown once"
-  idiom from proxy-user password minting). The key exists only in that
+  idiom from client password minting). The key exists only in that
   assign, is never logged, and is cleared on close — the reveal cannot be
   reopened; a lost key means delete + generate anew.
 
   Certificate material is immutable after create — rotation is
-  register-new + delete-old, preserving the fingerprint↔proxy-user
+  register-new + delete-old, preserving the fingerprint↔client
   binding `Alternera.SSL.ProxyClientCertStore` relies on at
   handshake time.
 
@@ -42,7 +42,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SSL.Pkcs12
   alias Alternera.SSL.ProxyClientCertificate
   alias AlterneraWeb.Live.Shared.Pagination
@@ -55,7 +55,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
       socket
       |> assign(:certificates_by_id, %{})
       |> assign(:certificate_count, 0)
-      |> assign(:proxy_users, [])
+      |> assign(:clients, [])
       |> assign(:show_certificate_modal, false)
       |> assign(:certificate_form, default_certificate_form())
       |> assign(:certificate_form_error, nil)
@@ -75,8 +75,8 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
   end
 
   @impl true
-  # A sibling (the Proxy Users section of this tab) binds and releases
-  # certificates when a user is created or edited, so the list here has to be
+  # A sibling (the Clients section of this tab) binds and releases
+  # certificates when a client is created or edited, so the list here has to be
   # re-read — otherwise a certificate the operator JUST assigned still reads
   # "Unassigned" until the page is reloaded.
   def update(%{reload_certificates: true}, socket) do
@@ -93,7 +93,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
-        |> reload_proxy_users()
+        |> reload_clients()
         |> reload_certificates()
       else
         socket
@@ -120,9 +120,9 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
         |> assign(:show_certificate_modal, true)
         |> assign(:certificate_form, default_certificate_form())
         |> assign(:certificate_form_error, nil)
-        # Refresh the select on every open so newly created proxy users
+        # Refresh the select on every open so newly created clients
         # are offered without a full tab reload.
-        |> reload_proxy_users()
+        |> reload_clients()
 
       {:noreply, socket}
     end)
@@ -148,7 +148,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
         name: params["name"],
         description: blank_to_nil(params["description"]),
         cert_pem: params["cert_pem"],
-        proxy_user_id: blank_to_nil(params["proxy_user_id"])
+        client_id: blank_to_nil(params["client_id"])
       }
 
       case ProxyClientCertificate
@@ -187,8 +187,8 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
         |> assign(:generate_form, default_generate_form())
         |> assign(:generate_form_error, nil)
         # Same reason as the register modal: refresh the select on every
-        # open so newly created proxy users are offered.
-        |> reload_proxy_users()
+        # open so newly created clients are offered.
+        |> reload_clients()
 
       {:noreply, socket}
     end)
@@ -224,7 +224,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
       attrs = %{
         name: params["name"],
         description: blank_to_nil(params["description"]),
-        proxy_user_id: blank_to_nil(params["proxy_user_id"]),
+        client_id: blank_to_nil(params["client_id"]),
         validity_days: blank_to_nil(params["validity_days"])
       }
 
@@ -383,9 +383,9 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
   def active_badge(true), do: {"green", "Active"}
   def active_badge(false), do: {"gray", "Inactive"}
 
-  @doc "The bound proxy user's display name; `\"—\"` when not loaded."
-  def proxy_user_name(%{proxy_user: %{display_name: name}}) when is_binary(name), do: name
-  def proxy_user_name(_cert), do: "—"
+  @doc "The bound client's display name; `\"—\"` when not loaded."
+  def client_name(%{client: %{display_name: name}}) when is_binary(name), do: name
+  def client_name(_cert), do: "—"
 
   # Private helpers
 
@@ -538,7 +538,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
     certificates =
       case Ash.read(
              ProxyClientCertificate
-             |> Ash.Query.load(:proxy_user)
+             |> Ash.Query.load(:client)
              |> Ash.Query.sort(inserted_at: :asc),
              actor: current_user,
              tenant: tenant_id
@@ -561,15 +561,15 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
     |> Pagination.assign_page(:certificates, certificates, socket.assigns.certificates_page)
   end
 
-  # The register form's proxy-user select: the tenant's proxy users, by
+  # The register form's client select: the tenant's clients, by
   # display name. A failed read degrades to an empty select (logged).
-  defp reload_proxy_users(socket) do
+  defp reload_clients(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    proxy_users =
+    clients =
       case Ash.read(
-             ProxyUser
+             Client
              |> Ash.Query.filter(tenant_id == ^tenant_id)
              |> Ash.Query.select([:id, :display_name, :username])
              |> Ash.Query.sort(display_name: :asc),
@@ -581,13 +581,13 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
 
         {:error, error} ->
           Logger.error(
-            "Failed to load proxy users for access certificates tab (tenant #{tenant_id}): #{inspect(error)}"
+            "Failed to load clients for access certificates tab (tenant #{tenant_id}): #{inspect(error)}"
           )
 
           []
       end
 
-    assign(socket, :proxy_users, proxy_users)
+    assign(socket, :clients, clients)
   end
 
   defp default_certificate_form do
@@ -595,7 +595,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
       "name" => "",
       "description" => "",
       "cert_pem" => "",
-      "proxy_user_id" => ""
+      "client_id" => ""
     }
   end
 
@@ -603,7 +603,7 @@ defmodule AlterneraWeb.TenantShow.AccessCertificatesTab do
     %{
       "name" => "",
       "description" => "",
-      "proxy_user_id" => "",
+      "client_id" => "",
       "validity_days" => "365",
       "p12_passphrase" => ""
     }

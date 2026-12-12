@@ -104,7 +104,7 @@ defmodule Alternera.Pipelines.SecretPartsTest do
         "queue_url" => "https://sqs.eu-north-1.amazonaws.com/1/orders",
         "access_key_id" => "AKIDEXAMPLE",
         "secret_access_key" => "{{secret.TOKEN}}",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "as_client_id" => "00000000-0000-0000-0000-000000000003",
         "targets" => [%{"output" => "messages", "to" => %{"in" => "vars", "name" => "m"}}]
       }
 
@@ -188,9 +188,9 @@ defmodule Alternera.Pipelines.SecretPartsTest do
       "configuration" => %{},
       # Authorize takes no settings.
       "authorize" => %{},
-      # Assert caller's audience is no template: a secret reference in it
+      # Pass client identity's audience is no template: a secret reference in it
       # is sent as written, never resolved.
-      "assert_caller" => %{"audience" => "{{secret.TOKEN}}"},
+      "pass_client_identity" => %{"audience" => "{{secret.TOKEN}}"},
       "call" => %{},
       "for_each" => %{},
       # Their input templates take plain variables only.
@@ -229,7 +229,7 @@ defmodule Alternera.Pipelines.SecretPartsTest do
       "anypoint_mq" => %{
         "operation" => "publish",
         "destination" => "orders",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "as_client_id" => "00000000-0000-0000-0000-000000000003",
         "properties" => [%{"name" => "p", "value" => "${header.x-id}"}]
       },
       # Its secret access key is revealed to sign the call, a child
@@ -239,7 +239,7 @@ defmodule Alternera.Pipelines.SecretPartsTest do
         "queue_url" => "https://sqs.eu-north-1.amazonaws.com/1/orders",
         "access_key_id" => "AKIDEXAMPLE",
         "secret_access_key" => "{{secret.TOKEN}}",
-        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "as_client_id" => "00000000-0000-0000-0000-000000000003",
         "attributes" => [%{"name" => "p", "value" => "${header.x-id}"}],
         "targets" => [%{"output" => "message_id", "to" => %{"in" => "vars", "name" => "m"}}]
       }

@@ -8,7 +8,7 @@ defmodule Alternera.Proxy.SecureIngress do
   classification: pushing the consumed bytes back (`:gen_tcp.unrecv/2`, the
   `Connect.setup_protocol_detection/8` precedent), terminating TLS with the
   installation's endpoint certificate, and resolving a presented client
-  certificate to a `proxy_user` via `ProxyClientCertStore.match/1`.
+  certificate to a `client` via `ProxyClientCertStore.match/1`.
 
   Refusal doctrine (contract §2): every path that does not yield a working
   connection CLOSES the socket and logs why. A presented-but-unmatched
@@ -35,15 +35,15 @@ defmodule Alternera.Proxy.SecureIngress do
 
   require Logger
   # Record macros for SAN extraction — the shared module exposes the OTP
-  # records and leaves reading them to each caller's policy code.
+  # records and leaves reading them to each client's policy code.
   require Alternera.SSL.X509
 
   alias Alternera.EndpointConfig
   alias Alternera.Licensing
   alias Alternera.Proxy.Authenticator
   alias Alternera.Proxy.AuthRateLimiter
-  alias Alternera.Proxy.CallerNetworks
   alias Alternera.Proxy.CertificateErrorRecorder
+  alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.Connect
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionRecorder
@@ -291,7 +291,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
   Returns `{:ok, accept}` or `{:error, reason}`; on error the socket is
   already closed and the refusal logged (and recorded/counted where the
-  contract says so). Callers only propagate.
+  contract says so). Clients only propagate.
   """
   @spec tls_accept(:gen_tcp.socket(), binary(), String.t()) ::
           {:ok, accept()} | {:error, atom()}
@@ -525,9 +525,9 @@ defmodule Alternera.Proxy.SecureIngress do
             # allowlist — evaluated here, at handshake time (contract §3).
             # The :password member (if any) is request-scoped and enforced
             # by the dispatcher on the head request.
-            # The user's allowed networks (`Proxy.CallerNetworks`) are a
+            # The user's allowed networks (`Proxy.ClientNetworks`) are a
             # second layer over every method, the certificate too.
-            networks = CallerNetworks.check(entry.proxy_user_id, client_ip)
+            networks = ClientNetworks.check(entry.client_id, client_ip)
 
             cond do
               not ip_extra_satisfied?(entry, client_ip) ->
@@ -539,7 +539,7 @@ defmodule Alternera.Proxy.SecureIngress do
                 {:unavailable, detail} = networks
 
                 Logger.error(
-                  "[SecureIngress] allowed networks of proxy user #{entry.proxy_user_id} " <>
+                  "[SecureIngress] allowed networks of client #{entry.client_id} " <>
                     "could not be read: #{detail}"
                 )
 
@@ -570,7 +570,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
   defp ip_extra_satisfied?(entry, client_ip) do
     if entry.auth_match == :all and :ip in entry.auth_methods do
-      Authenticator.ip_matches_user?(client_ip, entry.proxy_user_id)
+      Authenticator.ip_matches_user?(client_ip, entry.client_id)
     else
       true
     end
@@ -711,7 +711,7 @@ defmodule Alternera.Proxy.SecureIngress do
   # reaches here — refused at handshake by resolve_identity (029 FR-009).
 
   # Cert-matched: the credential is an additional factor. When present it
-  # MUST be valid and resolve to the SAME proxy user (D5 — a wrong
+  # MUST be valid and resolve to the SAME client (D5 — a wrong
   # credential is misconfiguration evidence even when nothing is owed);
   # when the entry's :all policy owes :password, it is REQUIRED.
   defp resolve_channel_state(%{entry: entry} = identity, fields, _client_ip) do
@@ -726,7 +726,7 @@ defmodule Alternera.Proxy.SecureIngress do
       {scheme, credential} ->
         with :ok <- require_basic_scheme(scheme),
              {:ok, user_id} <- resolve_channel_credential(credential),
-             :ok <- require_same_user(user_id, entry.proxy_user_id) do
+             :ok <- require_same_user(user_id, entry.client_id) do
           {:ok,
            identity
            |> Map.put(:password_satisfied, true)
@@ -826,7 +826,7 @@ defmodule Alternera.Proxy.SecureIngress do
         {:error, :client_cert_required_by_policy}
 
       :ip in resolved.auth_methods ->
-        if Authenticator.ip_matches_user?(client_ip, resolved.proxy_user_id) do
+        if Authenticator.ip_matches_user?(client_ip, resolved.client_id) do
           {:ok, channel_auth_info(resolved, client_ip)}
         else
           {:error, :ip_extra_not_satisfied}
@@ -853,14 +853,14 @@ defmodule Alternera.Proxy.SecureIngress do
       ip: client_ip,
       tenant_id: resolved.tenant_id,
       display_name: resolved.display_name,
-      proxy_user_id: resolved.proxy_user_id,
+      client_id: resolved.client_id,
       mock_version: resolved.mock_version,
       spy_version: resolved.spy_version
     }
   end
 
   # D7: the asserted client-ip feeds attribution (auth_info[:ip] and the
-  # inbound row) on authenticated channels only, and only for a proxy user
+  # inbound row) on authenticated channels only, and only for a client
   # that may assert one (`asserted_address/2`).
   defp override_attributed_ip(auth_info, nil), do: auth_info
   defp override_attributed_ip(auth_info, client_ip), do: Map.put(auth_info, :ip, client_ip)
@@ -876,21 +876,21 @@ defmodule Alternera.Proxy.SecureIngress do
     |> Map.put(:preamble_client_port, client_port)
   end
 
-  # The address pair the preamble asserts, when the channel's proxy user may
+  # The address pair the preamble asserts, when the channel's client may
   # assert one (`relay_client_address`, `RelayClientAddressAccess`), else
   # `{nil, nil}` and the observed address is recorded. Being authenticated is
-  # not enough: any proxy user can offer `rpsr/1` and write a preamble, and
+  # not enough: any client can offer `rpsr/1` and write a preamble, and
   # the address would be whatever it liked, in the tenant's own records. The
   # permission is read once per channel, and only when an address is asserted.
-  defp asserted_address(%{client_ip: nil}, _proxy_user), do: {nil, nil}
+  defp asserted_address(%{client_ip: nil}, _client), do: {nil, nil}
 
-  defp asserted_address(fields, %{proxy_user_id: proxy_user_id, tenant_id: tenant_id}) do
-    if RelayClientAddressAccess.allowed?(proxy_user_id, tenant_id) do
+  defp asserted_address(fields, %{client_id: client_id, tenant_id: tenant_id}) do
+    if RelayClientAddressAccess.allowed?(client_id, tenant_id) do
       {fields.client_ip, fields.client_port}
     else
       Logger.info(
-        "[SecureIngress] rpsr/1 channel of proxy user #{proxy_user_id} asserted " <>
-          "client-ip #{fields.client_ip} — ignored: the proxy user may not assert a " <>
+        "[SecureIngress] rpsr/1 channel of client #{client_id} asserted " <>
+          "client-ip #{fields.client_ip} — ignored: the client may not assert a " <>
           "client address (relay_client_address is off)"
       )
 
@@ -940,14 +940,14 @@ defmodule Alternera.Proxy.SecureIngress do
   defp log_unlimited_refusal(:missing_channel_credential, client_ip) do
     Logger.warning(
       "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: the preamble carried " <>
-        "no credential but the certificate's proxy user requires a password " <>
+        "no credential but the certificate's client requires a password " <>
         "(auth_match: :all) — enable channel credentials on the relay"
     )
   end
 
   defp log_unlimited_refusal({:unsupported_auth_method, method}, client_ip) do
     Logger.error(
-      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: the proxy user's " <>
+      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: the client's " <>
         "auth_match: :all policy selects #{inspect(method)}, which the channel-auth " <>
         "path cannot evaluate — refusing rather than admitting on the password alone"
     )
@@ -1376,7 +1376,7 @@ defmodule Alternera.Proxy.SecureIngress do
     # wrongly re-fail the already-satisfied :client_cert method.
     if :password in required_extras(entry) and not Map.get(pre_auth, :password_satisfied, false) do
       case Authenticator.resolve_password_credentials(headers) do
-        {:ok, user_id} when user_id == entry.proxy_user_id ->
+        {:ok, user_id} when user_id == entry.client_id ->
           # The row was recorded unattributed at handshake (credentials
           # still owed) — the stamp below completes it, mirroring
           # dispatch_cert_authenticated on the streaming path.
@@ -1384,7 +1384,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
         other ->
           Logger.warning(
-            "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: CONNECT " <>
+            "[SecureIngress] auth_match :all client #{entry.client_id}: CONNECT " <>
               "credentials missing or resolving to a different user — 407 " <>
               "(#{inspect(other)})"
           )
@@ -1417,7 +1417,7 @@ defmodule Alternera.Proxy.SecureIngress do
     %{
       auth_method: ProxyHelpers.auth_method_to_string(cert_method_atom(entry)),
       auth_info: %{
-        proxy_user_id: entry.proxy_user_id,
+        client_id: entry.client_id,
         display_name: entry.display_name
       }
     }
@@ -1488,7 +1488,7 @@ defmodule Alternera.Proxy.SecureIngress do
       ip: Map.get(pre_auth, :preamble_client_ip) || client_ip,
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
-      proxy_user_id: entry.proxy_user_id,
+      client_id: entry.client_id,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id
@@ -1733,7 +1733,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
     ctx.plain_dispatch.(ssl_socket, buffered, %{
       tenant_id: ctx.tenant_id,
-      user_id: Map.get(auth_info, :proxy_user_id),
+      user_id: Map.get(auth_info, :client_id),
       auth_info: auth_info,
       client_ip: ctx.client_ip
     })
@@ -1757,7 +1757,7 @@ defmodule Alternera.Proxy.SecureIngress do
           host,
           port,
           ctx.client_ip,
-          Map.get(ctx.auth_info || %{}, :proxy_user_id),
+          Map.get(ctx.auth_info || %{}, :client_id),
           ctx.auth_info
         )
 
@@ -1890,7 +1890,7 @@ defmodule Alternera.Proxy.SecureIngress do
   defp connect_record_ctx(ctx) do
     %{
       tenant_id: ctx.tenant_id,
-      user_id: Map.get(ctx.auth_info, :proxy_user_id),
+      user_id: Map.get(ctx.auth_info, :client_id),
       auth_info: ctx.auth_info,
       connect_start: Map.get(ctx, :connect_start, System.monotonic_time(:microsecond))
     }

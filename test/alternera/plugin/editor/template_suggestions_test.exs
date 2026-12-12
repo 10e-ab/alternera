@@ -32,8 +32,8 @@ defmodule Alternera.Plugin.Editor.TemplateSuggestionsTest do
   defp values(entries), do: Enum.map(entries, & &1.value)
 
   defp caller,
-    do: ~w(caller.key caller.id caller.name caller.method caller.subject caller.issuer
-           caller.groups caller.scopes)
+    do: ~w(client.ref client.id client.name client.method client.subject client.issuer
+           client.groups client.scopes)
 
   test "the facts, then the pipeline's inputs, path parameters and context" do
     assert values(TemplateSuggestions.base(@hints)) ==
@@ -70,8 +70,8 @@ defmodule Alternera.Plugin.Editor.TemplateSuggestionsTest do
   end
 
   test "the caller's fields are always offered" do
-    assert "caller.subject" in values(TemplateSuggestions.base(%{}))
-    assert "caller.groups" in values(TemplateSuggestions.base(@hints))
+    assert "client.subject" in values(TemplateSuggestions.base(%{}))
+    assert "client.groups" in values(TemplateSuggestions.base(@hints))
   end
 
   test "the error's fields only for a step that handles an error" do

@@ -43,7 +43,7 @@ defmodule Alternera.H2TestClient do
 
   @doc """
   A connected `{client, server}` TCP socket pair on loopback, both owned by
-  the caller, both passive binary mode.
+  the client, both passive binary mode.
   """
   def loopback_pair do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])

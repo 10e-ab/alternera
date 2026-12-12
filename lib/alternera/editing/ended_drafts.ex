@@ -2,17 +2,17 @@ defmodule Alternera.Editing.EndedDrafts do
   @moduledoc """
   How the draft of a new pipeline ended, by its session's key: created or
   discarded. A `new:` draft's row goes when it ends, and an idle session's
-  goes the same way (`Editing.Session`), so without this a client still
+  goes the same way (`Editing.Session`), so without this a participant still
   holding the key could not tell a draft that was finished from one that
   timed out, and would open the first as a blank draft under the same id,
   whose Create makes a second pipeline. `Editing.Sessions.open/2` refuses
   such a key with `{:error, {:draft_ended, info}}`.
 
-  `info` is `%{outcome: {:created, id} | :discarded, by: name, client_id: id}`.
+  `info` is `%{outcome: {:created, id} | :discarded, by: name, participant_id: id}`.
 
   An entry lives in this instance's memory for at least `@ttl_ms`, as long
   as a Workbench tab plausibly stays hidden, and no longer than the
-  instance: a key is random and nothing else ever asks for it. A client on
+  instance: a key is random and nothing else ever asks for it. A participant on
   another instance, whose session of the key runs apart from this one, is
   not told.
   """

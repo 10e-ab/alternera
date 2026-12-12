@@ -1,7 +1,7 @@
 defmodule Alternera.Mcp.ReviewToolsTest do
   @moduledoc """
   The MCP review tools (spec 060): an agent lists what needs review, joins
-  the tenant's review session as a lease client, claims, reads, proposes and
+  the tenant's review session as a lease participant, claims, reads, proposes and
   applies verdicts, with the guards of `Testing.Review` and masking for a
   caller who may not read the tenant's recorded values.
   """
@@ -184,7 +184,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
   defp reload(resource, record, tenant),
     do: Ash.get!(resource, record.id, authorize?: false, tenant: tenant.id)
 
-  defp decode_client(token) do
+  defp decode_participant(token) do
     {:ok, raw} = Base.url_decode64(token, padding: false)
     raw |> String.split("|") |> List.last()
   end
@@ -210,7 +210,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
       {:ok, _} =
         TestUpdateCandidate.dismiss_update(settled, %{}, authorize?: false, tenant: tenant.id)
 
-      # Another client takes the first candidate.
+      # Another participant takes the first candidate.
       other = join!(agent(ctx.bob, "bob-agent", :test_admin), tenant)
 
       {:ok, _} =
@@ -272,10 +272,10 @@ defmodule Alternera.Mcp.ReviewToolsTest do
     test "a token is the caller's own; another actor's is refused", ctx do
       %{tenant: tenant, admin: admin} = ctx
       joined = join!(admin, tenant)
-      assert "mcp:" <> _ = decode_client(joined["token"])
-      assert joined["client_id"] == decode_client(joined["token"])
+      assert "mcp:" <> _ = decode_participant(joined["token"])
+      assert joined["participant_id"] == decode_participant(joined["token"])
       assert is_integer(joined["seq"])
-      assert [%{"name" => "admin-agent", "client_kind" => "agent"}] = joined["clients"]
+      assert [%{"name" => "admin-agent", "participant_kind" => "agent"}] = joined["participants"]
 
       stolen = agent(ctx.bob, "bob-agent", :test_admin)
 
@@ -323,7 +323,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
                call(:get_review_changes, %{token: token, since_seq: 0}, admin, tenant)
 
       assert [%{"item" => ^item, "verdict" => "dismiss"}] = changes["proposals"]
-      assert Enum.any?(changes["clients"], &(&1["focus"] == item))
+      assert Enum.any?(changes["participants"], &(&1["focus"] == item))
 
       # Nothing was written.
       assert reload(TestUpdateCandidate, candidate, tenant).dismissed_at == nil
@@ -375,7 +375,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
           receive do: (:stop -> :ok)
         end)
 
-      assert_receive {:joined, {:ok, _client_id, _snapshot}}
+      assert_receive {:joined, {:ok, _participant_id, _snapshot}}
 
       assert %{"token" => _} = join!(admin, tenant)
 

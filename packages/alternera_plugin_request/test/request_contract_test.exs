@@ -28,14 +28,14 @@ defmodule Alternera.Plugins.RequestContractTest do
     settings: [
       %{
         "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
-        "proxy_user_id" => @user,
+        "as_client_id" => @user,
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
       },
       %{
         "direction" => "response",
         "method" => "POST",
         "url" => "https://api.example.com/audit",
-        "proxy_user_id" => @user,
+        "as_client_id" => @user,
         "source" => %{"in" => "response_body"},
         "headers" => [%{"name" => "Accept", "value" => "application/json"}],
         "targets" => [%{"output" => "status", "to" => %{"in" => "vars", "name" => "st"}}]
@@ -54,7 +54,7 @@ defmodule Alternera.Plugins.RequestContractTest do
   end
 
   defp settings(more),
-    do: Map.merge(%{"url" => "https://api.example.com/x", "proxy_user_id" => @user}, more)
+    do: Map.merge(%{"url" => "https://api.example.com/x", "as_client_id" => @user}, more)
 
   test "the phase follows from the signature: a body source or body row puts it in the body phase" do
     assert phase(settings(%{})) == [:request]

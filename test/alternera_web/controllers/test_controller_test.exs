@@ -30,7 +30,7 @@ defmodule AlterneraWeb.TestControllerTest do
     {"/api/test/pipelines/compile-and-activate", %{"tenant_id" => "fake"}},
     {"/api/test/pipelines/deactivate-compiled", %{"tenant_id" => "fake"}},
     {"/api/test/auth/clear-rate-limit", %{"ip" => "127.0.0.1"}},
-    {"/api/test/auth/invalidate-proxy-user-cache", %{}},
+    {"/api/test/auth/invalidate-client-cache", %{}},
     {"/api/test/auth/force-refresh-ip-cache", %{}},
     {"/api/test/rate-limiting/pause", %{"tenant_id" => "fake", "traffic_type" => "http"}},
     {"/api/test/rate-limiting/resume", %{"tenant_id" => "fake", "traffic_type" => "http"}},
@@ -257,12 +257,12 @@ defmodule AlterneraWeb.TestControllerTest do
       assert body["success"] == true
     end
 
-    test "POST invalidate-proxy-user-cache returns 200", %{conn: conn, raw_key: raw_key} do
+    test "POST invalidate-client-cache returns 200", %{conn: conn, raw_key: raw_key} do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
         |> put_req_header("content-type", "application/json")
-        |> post("/api/test/auth/invalidate-proxy-user-cache", %{})
+        |> post("/api/test/auth/invalidate-client-cache", %{})
 
       assert response.status == 200
       body = Jason.decode!(response.resp_body)
@@ -554,7 +554,7 @@ defmodule AlterneraWeb.TestControllerTest do
       raw_key: raw_key
     } do
       # `AuthRateLimiter` is keyed on client address, so the block is not the
-      # caller's tenant's to lift — the same reason `reset-rate-limits` will
+      # client's tenant's to lift — the same reason `reset-rate-limits` will
       # not touch the table at all. Judged installation-wide, at the bar
       # `force-refresh-ip-cache` uses.
       {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
@@ -635,7 +635,7 @@ defmodule AlterneraWeb.TestControllerTest do
      user}
   end
 
-  describe "POST /api/test/auth/invalidate-proxy-user-cache" do
+  describe "POST /api/test/auth/invalidate-client-cache" do
     setup do
       # Isolated cache tables for this test process. The action runs inline in
       # the test process, so it reaches them through `Authenticator`'s
@@ -646,14 +646,14 @@ defmodule AlterneraWeb.TestControllerTest do
       :ok
     end
 
-    test "without proxy_user_id drops every cached basic-auth decision", %{
+    test "without client_id drops every cached basic-auth decision", %{
       conn: conn,
       raw_key: raw_key,
       tenant: tenant
     } do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, _user_id, _info} = Authenticator.authenticate(headers)
@@ -670,13 +670,13 @@ defmodule AlterneraWeb.TestControllerTest do
              "the basic-auth cache is what \"invalidates all\" has to empty"
     end
 
-    test "without proxy_user_id reloads the IP cache instead of emptying it", %{
+    test "without client_id reloads the IP cache instead of emptying it", %{
       conn: conn,
       raw_key: raw_key,
       tenant: tenant
     } do
-      revoked = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      kept = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      revoked = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      kept = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       revoked_ip = create_proxy_ip(revoked, tenant, "203.0.113.10")
       _kept_ip = create_proxy_ip(kept, tenant, "203.0.113.11")
 
@@ -706,10 +706,10 @@ defmodule AlterneraWeb.TestControllerTest do
              "an untouched user must keep authenticating across the invalidation"
     end
 
-    test "without proxy_user_id keeps the refresh marker, so the next refresh is not a cold start",
+    test "without client_id keeps the refresh marker, so the next refresh is not a cold start",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.20")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "203.0.113.20")
 
       # One miss forces the first full load, which is what writes
       # `:last_refresh`; the per-user reload the create hook runs does not.
@@ -739,13 +739,13 @@ defmodule AlterneraWeb.TestControllerTest do
              "a cold start would have cleared this legitimate rate-limit counter"
     end
 
-    test "with proxy_user_id re-resolves only that user's IP entries", %{
+    test "with client_id re-resolves only that user's IP entries", %{
       conn: conn,
       raw_key: raw_key,
       tenant: tenant
     } do
-      revoked = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      kept = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      revoked = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      kept = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       revoked_ip = create_proxy_ip(revoked, tenant, "203.0.113.30")
       _kept_ip = create_proxy_ip(kept, tenant, "203.0.113.31")
 
@@ -759,7 +759,7 @@ defmodule AlterneraWeb.TestControllerTest do
           set: [active: false]
         )
 
-      assert post_invalidate(conn, raw_key, %{"proxy_user_id" => revoked.id}).status == 200
+      assert post_invalidate(conn, raw_key, %{"client_id" => revoked.id}).status == 200
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "203.0.113.30")
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.31")
@@ -774,7 +774,7 @@ defmodule AlterneraWeb.TestControllerTest do
     } do
       # The action must go through `Authenticator`'s table accessors. Naming
       # `:proxy_ip_cache` literally reached past this process's isolated tables
-      # and mutated the global one — invisible to the caller, and destructive
+      # and mutated the global one — invisible to the client, and destructive
       # to whatever was actually serving traffic.
       global = :proxy_ip_cache
       assert :ets.whereis(global) != :undefined, "precondition: the global table exists"
@@ -813,11 +813,11 @@ defmodule AlterneraWeb.TestControllerTest do
       assert Jason.decode!(response.resp_body)["error"] =~ "not available"
     end
 
-    test "rejects a proxy_user_id that is not a string", %{conn: conn, raw_key: raw_key} do
-      response = post_invalidate(conn, raw_key, %{"proxy_user_id" => 42})
+    test "rejects a client_id that is not a string", %{conn: conn, raw_key: raw_key} do
+      response = post_invalidate(conn, raw_key, %{"client_id" => 42})
 
       assert response.status == 400
-      assert Jason.decode!(response.resp_body)["error"] =~ "proxy_user_id"
+      assert Jason.decode!(response.resp_body)["error"] =~ "client_id"
     end
   end
 
@@ -835,29 +835,29 @@ defmodule AlterneraWeb.TestControllerTest do
       :ok
     end
 
-    test "a seeded address authenticates with the proxy user the database names",
+    test "a seeded address authenticates with the client the database names",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "Seeded IP User",
           mock_version: 3
         })
 
-      _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.7")
+      _ip = create_proxy_ip(client, tenant, "198.51.100.7")
 
       response =
         force_refresh_ip_cache(conn, raw_key, %{
           "ip_address" => "198.51.100.7",
-          "proxy_user_id" => proxy_user.id,
+          "client_id" => client.id,
           "tenant_id" => tenant.id
         })
 
       assert response.status == 200
 
       assert {:ok, user_id, auth_info} = Authenticator.authenticate(%{}, "198.51.100.7")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
       assert auth_info.method == "ip"
       assert auth_info.tenant_id == tenant.id
       assert auth_info.display_name == "Seeded IP User"
@@ -866,8 +866,8 @@ defmodule AlterneraWeb.TestControllerTest do
 
     test "the reset drops cached entries so the next lookup reloads from the database",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.8")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "198.51.100.8")
 
       assert {:ok, _user_id, _auth_info} = Authenticator.authenticate(%{}, "198.51.100.8")
 
@@ -885,12 +885,12 @@ defmodule AlterneraWeb.TestControllerTest do
 
     test "seeding an address with no active allowlist row is refused",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       response =
         force_refresh_ip_cache(conn, raw_key, %{
           "ip_address" => "198.51.100.9",
-          "proxy_user_id" => proxy_user.id,
+          "client_id" => client.id,
           "tenant_id" => tenant.id
         })
 
@@ -900,16 +900,16 @@ defmodule AlterneraWeb.TestControllerTest do
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "198.51.100.9")
     end
 
-    test "seeding an address allowlisted for another proxy user is refused",
+    test "seeding an address allowlisted for another client is refused",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      owner = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      other = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      owner = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      other = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(owner, tenant, "198.51.100.10")
 
       response =
         force_refresh_ip_cache(conn, raw_key, %{
           "ip_address" => "198.51.100.10",
-          "proxy_user_id" => other.id,
+          "client_id" => other.id,
           "tenant_id" => tenant.id
         })
 
@@ -934,8 +934,8 @@ defmodule AlterneraWeb.TestControllerTest do
 
     test "the reset drops an entry whose row was deactivated behind the cache's back",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.40")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "203.0.113.40")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.40")
 
@@ -958,15 +958,15 @@ defmodule AlterneraWeb.TestControllerTest do
 
     test "the reset alone picks up a row activated behind the cache's back",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           mock_version: 4,
           spy_version: 5
         })
 
-      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.41", %{active: false})
+      _ip = create_proxy_ip(client, tenant, "203.0.113.41", %{active: false})
 
       # One miss forces the first full load, which is what writes
       # `:last_refresh` — and with it the staleness this endpoint exists to
@@ -989,14 +989,14 @@ defmodule AlterneraWeb.TestControllerTest do
       # eight-element tuple and resolves the user's methods and match policy
       # out of it.
       assert {:ok, user_id, info} = Authenticator.authenticate(%{}, "203.0.113.41")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
       assert info.method == "ip"
       assert info.tenant_id == tenant.id
-      assert info.display_name == proxy_user.display_name
+      assert info.display_name == client.display_name
 
       # The version pins decide which compiled mocks and spies the
       # exchange is served against, so an entry that reloaded without them
-      # authenticates and then behaves as a different proxy user.
+      # authenticates and then behaves as a different client.
       assert info.mock_version == 4
       assert info.spy_version == 5
     end
@@ -1006,35 +1006,35 @@ defmodule AlterneraWeb.TestControllerTest do
       # The reset goes through `clear_ip_cache/0`; seeding goes through
       # `reload_ip_entry/1`, which resolves the table separately. Only an empty
       # body was posted here before, so nothing pinned that second accessor.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.45")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "203.0.113.45")
 
       response =
         force_refresh_ip_cache(conn, raw_key, %{
           "ip_address" => "203.0.113.45",
-          "proxy_user_id" => proxy_user.id,
+          "client_id" => client.id,
           "tenant_id" => tenant.id
         })
 
       assert response.status == 200, "got #{response.status}: #{response.resp_body}"
 
       assert {:ok, user_id, _info} = Authenticator.authenticate(%{}, "203.0.113.45")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
 
       assert :ets.lookup(:proxy_ip_cache, "203.0.113.45") == [],
              "the seeded entry belongs in this process's table, not the global one"
     end
 
-    test "a seeded address allowlisted for another proxy user is refused",
+    test "a seeded address allowlisted for another client is refused",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      owner = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      other = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      owner = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      other = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(owner, tenant, "203.0.113.46")
 
       response =
         force_refresh_ip_cache(conn, raw_key, %{
           "ip_address" => "203.0.113.46",
-          "proxy_user_id" => other.id,
+          "client_id" => other.id,
           "tenant_id" => tenant.id
         })
 
@@ -1047,8 +1047,8 @@ defmodule AlterneraWeb.TestControllerTest do
 
     test "an untouched user keeps authenticating across the reset",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.42")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "203.0.113.42")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.42")
 
@@ -1065,7 +1065,7 @@ defmodule AlterneraWeb.TestControllerTest do
          %{conn: conn, raw_key: raw_key} do
       # The action must go through `Authenticator`'s table accessors. Naming
       # `:proxy_ip_cache` literally reached past this process's isolated tables
-      # and emptied the global one — invisible to the caller, and destructive
+      # and emptied the global one — invisible to the client, and destructive
       # to whatever was actually serving traffic.
       global = :proxy_ip_cache
       assert :ets.whereis(global) != :undefined, "precondition: the global table exists"
@@ -1090,7 +1090,7 @@ defmodule AlterneraWeb.TestControllerTest do
     conn
     |> put_req_header("authorization", "Bearer #{raw_key}")
     |> put_req_header("content-type", "application/json")
-    |> post("/api/test/auth/invalidate-proxy-user-cache", body)
+    |> post("/api/test/auth/invalidate-client-cache", body)
   end
 
   defp force_refresh_ip_cache(conn, raw_key, body) do

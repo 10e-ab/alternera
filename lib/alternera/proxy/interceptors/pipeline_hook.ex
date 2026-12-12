@@ -115,7 +115,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback pipeline_names(binary(), [term()]) :: map()
 
   # Which cluster member owns a key: the pipeline store's ring, which the
-  # caller limits' rate shares (`CallerLimits.Rate`).
+  # client limits' rate shares (`ClientLimits.Rate`).
   @callback ring_owner({String.t(), String.t(), String.t()}) :: node()
 
   # What runs under the proxy's supervisors, at the place each list is asked for.
@@ -358,8 +358,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   (`pipeline_executions.response_time_us` and `status_code`), so Search can
   chart them per pipeline without a join. A terminated exchange's response
   time is time nobody waited for, as `Search.TimelineResponseTime` counts it,
-  so it is left out. The rows carry the exchange's caller too
-  (`caller_key`, `caller_name`, `usage_plan_id`, `Proxy.RecordedCaller`)
+  so it is left out. The rows carry the exchange's client too
+  (`client_ref`, `client_name`, `usage_plan_id`, `Proxy.RecordedClient`)
   and the environment it ran in (`environment_id`,
   `Proxy.RequestEnvironment`), the ids dumped for the raw insert. Plain data, read by the proxy: no
   implementation needed.
@@ -367,8 +367,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @spec exchange_outcome(map()) :: %{
           response_time_us: integer() | nil,
           status_code: integer() | nil,
-          caller_key: String.t() | nil,
-          caller_name: String.t() | nil,
+          client_ref: String.t() | nil,
+          client_name: String.t() | nil,
           usage_plan_id: binary() | nil,
           environment_id: binary() | nil
         }
@@ -377,8 +377,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
       response_time_us:
         if(Map.get(exchange, :termination), do: nil, else: Map.get(exchange, :response_time_us)),
       status_code: Map.get(exchange, :status_code),
-      caller_key: Map.get(exchange, :caller_key),
-      caller_name: Map.get(exchange, :caller_name),
+      client_ref: Map.get(exchange, :client_ref),
+      client_name: Map.get(exchange, :client_name),
       usage_plan_id: dump_id(Map.get(exchange, :usage_plan_id)),
       environment_id: dump_id(Map.get(exchange, :environment_id))
     }

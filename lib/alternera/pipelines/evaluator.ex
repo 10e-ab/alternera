@@ -914,7 +914,7 @@ defmodule Alternera.Pipelines.Evaluator do
       response_body_index: get_pipeline_field(pipeline_map, :response_body_index, "auto"),
       # An older payload has no access block: anyone, until the tenant recompiles.
       access_groups: get_pipeline_field(pipeline_map, :access_groups, []),
-      access_proxy_users: get_pipeline_field(pipeline_map, :access_proxy_users, []),
+      access_clients: get_pipeline_field(pipeline_map, :access_clients, []),
       access_scopes: get_pipeline_field(pipeline_map, :access_scopes, []),
       directives: get_pipeline_field(pipeline_map, :directives, %{}),
       step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),

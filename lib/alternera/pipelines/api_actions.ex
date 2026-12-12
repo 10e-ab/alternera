@@ -248,7 +248,7 @@ defmodule Alternera.Pipelines.ApiActions do
   Plays step `step_id` of stored pipeline `pipeline_id`: runs the preview
   (`Pipelines.Preview.run/3` with `play:`) against `exchange_id`, else the
   linked exchange or its copy, with that one step run for real. Its call is
-  sent as the step's proxy user and recorded with the preview's exchange as
+  sent as the step's client and recorded with the preview's exchange as
   its parent. On success the output is saved
   (`Pipelines.SavedStepOutputs.entry/2`, action `:save_step_output`) and the
   answer is the preview run again on it, masked, with `played`: the step id

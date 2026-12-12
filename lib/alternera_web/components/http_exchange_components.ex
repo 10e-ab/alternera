@@ -37,7 +37,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.OutsideMark
-  alias AlterneraWeb.Components.RecordedCallerFields
+  alias AlterneraWeb.Components.RecordedClientFields
   alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -969,14 +969,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             />
 
             <.details_field
-              :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
-              label="Proxy User"
-              value={@request.proxy_user_name}
-              filter_field={if @show_filter_buttons, do: "proxy_user_name"}
-              show_filter_buttons={@show_filter_buttons}
-            />
-
-            <.details_field
               :if={
                 Map.has_key?(@request, :user) && @request.user &&
                   not match?(%Ash.NotLoaded{}, @request.user)
@@ -997,9 +989,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               value={Map.get(@full_exchange, :auth_ip)}
             />
 
-            <RecordedCallerFields.caller_fields
+            <RecordedClientFields.client_fields
               record={@full_exchange}
-              id_prefix={"#{@dom_id_prefix}req-caller-#{@full_exchange.id}"}
+              id_prefix={"#{@dom_id_prefix}req-client-#{@full_exchange.id}"}
               show_filter_buttons={@show_filter_buttons}
             />
 
@@ -2114,7 +2106,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   # Ash reads and broadcasts carry atoms; the JSON side of a flat map may
   # carry strings. Unknown strings fall through as-is so they are never
   # mistaken for a completed exchange.
-  # A caller with an explicit `select` that predates the field: not loaded is
+  # A client with an explicit `select` that predates the field: not loaded is
   # the same as not set.
   defp normalize_termination(%Ash.NotLoaded{}), do: nil
   defp normalize_termination(nil), do: nil
@@ -2461,7 +2453,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   # proxy: a part of request and response, not a fourth piece. Then
   # `<sep>12.3k reductions`, the steps' work count, when the row has it,
   # and, with `noted`, what of the steps' work ran outside the BEAM and is
-  # not in that count; without it the caller draws the mark itself.
+  # not in that count; without it the client draws the mark itself.
   defp pipeline_time_pieces_text(pieces, separator, noted \\ true) do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
@@ -2742,7 +2734,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       body_size: ex.request_body_size || 0,
       storage_type: ex.request_storage_type,
       is_truncated: ex.request_is_truncated || false,
-      proxy_user_name: get_proxy_user_name(ex),
       user: Map.get(ex, :user)
     }
   end
@@ -2784,7 +2775,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       body_size: Map.get(ex, :request_body_size, 0),
       storage_type: Map.get(ex, :request_storage_type),
       is_truncated: Map.get(ex, :request_is_truncated, false),
-      proxy_user_name: get_proxy_user_name(ex),
       user: Map.get(ex, :user)
     }
   end
@@ -2811,10 +2801,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       }
     end
   end
-
-  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when is_binary(name), do: name
-  defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
-  defp get_proxy_user_name(_), do: nil
 
   # Get the row ID for expanding - now just uses id directly.
   # Previously needed row_id fallback when pending/completed had different IDs.
@@ -4179,7 +4165,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
 
   Shown only when the trace says something the exchange's own id does not
   (`trace_panel?/1`): it stores a trace (a client's `traceparent`, its
-  caller's), or the trace has other members. An exchange alone in a trace
+  client's), or the trace has other members. An exchange alone in a trace
   of its own id gets no panel.
 
   Cost: `count` is read when the row is expanded (the HTTP tab's

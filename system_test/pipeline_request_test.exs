@@ -19,7 +19,7 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
        the service's status, answered by On error.
     3. An address the SSRF guard refuses: `blocked`.
     4. The service's credential is added by a forward-side pipeline matched
-       on the proxy user the step calls as; the step holds none.
+       on the client the step calls as; the step holds none.
     5. The To list: the service's status and one of its headers go to
        variables, which a Respond step reads.
     6. Paths inside a variable: the service's JSON goes to one variable, a
@@ -28,7 +28,7 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
     7. Writing into paths: the To rows put the service's status and body
        into `ctx` at `upstream.status` and `stock`, built from nothing.
 
-  The proxy user the steps call as is created granted to pipelines.
+  The client the steps call as is created granted to pipelines.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_request_test.exs
   """
@@ -39,7 +39,7 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SystemTest.PipelineScenarioHelper, as: H
   alias Alternera.SystemTest.SystemTestHelper
 
@@ -49,7 +49,7 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 Request")
 
     {:ok, user} =
-      ProxyUser.create(
+      Client.create(
         %{
           tenant_id: ctx.tenant.id,
           display_name: "ST047 request caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
@@ -62,12 +62,12 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
         tenant: ctx.tenant.id
       )
 
-    SystemTestHelper.ResourceTracker.track_proxy_user(user.id)
+    SystemTestHelper.ResourceTracker.track_client(user.id)
     {:ok, Map.put(ctx, :caller, user)}
   end
 
   defp request_step(ctx, settings) do
-    %{"plugin" => "request", "settings" => Map.merge(%{"proxy_user_id" => ctx.caller.id}, settings)}
+    %{"plugin" => "request", "settings" => Map.merge(%{"as_client_id" => ctx.caller.id}, settings)}
   end
 
   # A path unique to the row, so each row's pipelines match only its own requests.
@@ -189,11 +189,11 @@ defmodule Alternera.SystemTest.PipelineRequestTest do
 
     # The step's call goes out on the forward side to localhost, whatever
     # door the client used: the credential pipeline matches there, on the
-    # proxy user the step calls as.
+    # client the step calls as.
     H.create_pipeline!(%{ctx | host_pattern: "localhost"}, "credentials #{path(ctx, "k")}", "/keyed", %{
       conditions: [
         %{"type" => "path", "operator" => "starts_with", "pattern" => "/keyed"},
-        %{"type" => "proxy_user", "value" => ctx.caller.id}
+        %{"type" => "client", "value" => ctx.caller.id}
       ],
       on_receive: [H.set_header("X-Api-Key", "service-key")]
     })

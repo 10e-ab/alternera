@@ -2,7 +2,7 @@ defmodule Alternera.Editing.SessionTestKindTest do
   @moduledoc """
   The editing session of a test (feature 055, phase 4): the same process
   as a pipeline's, with `Editing.Kinds.Test` for reading, checking and
-  saving. Two clients, the draft row, a save through the test's own
+  saving. Two participants, the draft row, a save through the test's own
   `:update` with `expected_updated_at`, outside writes heard on
   `"tests:<tenant>"`, a new test created, and who may edit.
   """
@@ -90,7 +90,8 @@ defmodule Alternera.Editing.SessionTestKindTest do
     {pid, result}
   end
 
-  test "two clients: an op reaches the draft, a save writes the test with its stale guard", ctx do
+  test "two participants: an op reaches the draft, a save writes the test with its stale guard",
+       ctx do
     {:ok, a, snap} = Session.join(ctx.session, ctx.admin)
     assert snap.document["name"] == "Orders mock"
     [row] = snap.document["response_headers"]
@@ -227,7 +228,7 @@ defmodule Alternera.Editing.SessionTestKindTest do
     assert {:ok, _id, _snap} = result
   end
 
-  test "typing on a response header row shows on the client", ctx do
+  test "typing on a response header row shows on the participant", ctx do
     {:ok, a, snap} = Session.join(ctx.session, ctx.admin)
     [row] = snap.document["response_headers"]
 
@@ -239,7 +240,7 @@ defmodule Alternera.Editing.SessionTestKindTest do
         "value" => "x"
       })
 
-    client = Enum.find(Session.snapshot(ctx.session).clients, &(&1.id == a))
-    assert client.typing == %{node: row["id"], field: "header"}
+    participant = Enum.find(Session.snapshot(ctx.session).participants, &(&1.id == a))
+    assert participant.typing == %{node: row["id"], field: "header"}
   end
 end

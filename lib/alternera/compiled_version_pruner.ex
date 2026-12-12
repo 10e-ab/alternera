@@ -24,9 +24,9 @@ defmodule Alternera.CompiledVersionPruner do
     tests;
     `set_active_version` validates that the active version is listed in
     `available_versions`, so deleting it would wedge the status row;
-  * any mock or spy version **pinned on a proxy user** —
-    `proxy_users.mock_version`, `spy_version`; a pinned user routes through
-    that exact version and would silently lose its routing. A proxy user
+  * any mock or spy version **pinned on a client** —
+    `clients.mock_version`, `spy_version`; a pinned user routes through
+    that exact version and would silently lose its routing. A client
     pins no pipeline version: its environment decides which pipelines it
     runs;
   * the pipeline version each named environment runs: its newest
@@ -50,7 +50,7 @@ defmodule Alternera.CompiledVersionPruner do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.Tenant
   alias Alternera.Pipelines.CompilationStatus
   alias Alternera.Pipelines.CompiledModule
@@ -171,7 +171,7 @@ defmodule Alternera.CompiledVersionPruner do
   end
 
   @doc """
-  Mock and spy versions pinned on the tenant's proxy users, per kind:
+  Mock and spy versions pinned on the tenant's clients, per kind:
   `{:ok, %{mock: [..], spy: [..]}}`. `nil` (tenant default) and `0`
   (interpreted) are not versions and are dropped.
   """
@@ -179,7 +179,7 @@ defmodule Alternera.CompiledVersionPruner do
           {:ok, %{mock: [integer()], spy: [integer()]}} | {:error, term()}
   def pinned_versions(tenant_id) do
     query =
-      ProxyUser
+      Client
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.Query.select([:id, :mock_version, :spy_version])
 
@@ -193,7 +193,7 @@ defmodule Alternera.CompiledVersionPruner do
 
       {:error, error} ->
         Logger.error(
-          "Failed to read proxy-user version pins for tenant #{tenant_id}: #{inspect(error)}"
+          "Failed to read client version pins for tenant #{tenant_id}: #{inspect(error)}"
         )
 
         {:error, error}

@@ -74,7 +74,7 @@ defmodule AlterneraWeb.Endpoint do
 
   plug Plug.RequestId
 
-  # Before anything that reads or logs the caller's address. A no-op unless
+  # Before anything that reads or logs the client's address. A no-op unless
   # WEB_TRUSTED_PROXIES names the balancer in front of this endpoint; see the
   # plug's moduledoc for why the peer address, not the header, decides.
   plug AlterneraWeb.Plugs.ClientIp

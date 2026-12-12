@@ -11,7 +11,7 @@ defmodule Alternera.SystemTest.MultitenancyTest do
 
   Tests verify that:
   - HTTP exchanges are isolated between tenants
-  - Proxy users are isolated between tenants
+  - Clients are isolated between tenants
   - Pipelines only apply to their tenant
   - Mocks/tests only apply to their tenant
   - Settings changes in one tenant don't affect others
@@ -85,16 +85,16 @@ defmodule Alternera.SystemTest.MultitenancyTest do
     # Use both pre-configured system test tenants
     tenant1 = SystemTestHelper.get_system_test_tenant()
     tenant2 = SystemTestHelper.get_system_test_tenant_2()
-    proxy_user1 = SystemTestHelper.get_system_test_proxy_user()
-    proxy_user2 = SystemTestHelper.get_system_test_proxy_user_2()
+    client1 = SystemTestHelper.get_system_test_client()
+    client2 = SystemTestHelper.get_system_test_client_2()
 
     api_key = context[:api_key]
 
     %{
       tenant1: tenant1,
       tenant2: tenant2,
-      proxy_user1: proxy_user1,
-      proxy_user2: proxy_user2,
+      client1: client1,
+      client2: client2,
       api_key: api_key
     }
   end
@@ -315,11 +315,11 @@ defmodule Alternera.SystemTest.MultitenancyTest do
       refute test_id1 in tenant2_test_ids
     end
 
-    test "proxy users are associated with correct tenant", %{
+    test "clients are associated with correct tenant", %{
       tenant1: tenant1,
       tenant2: tenant2,
-      proxy_user1: proxy_user1,
-      proxy_user2: proxy_user2
+      client1: client1,
+      client2: client2
     } do
       # Add route twice for two requests
       for _ <- 1..2 do
@@ -355,11 +355,11 @@ defmodule Alternera.SystemTest.MultitenancyTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      # Verify proxy users are correct
-      assert exchange1.proxy_user_id == proxy_user1.id
-      assert exchange2.proxy_user_id == proxy_user2.id
-      assert proxy_user1.tenant_id == tenant1.id
-      assert proxy_user2.tenant_id == tenant2.id
+      # Verify clients are correct
+      assert exchange1.client_id == client1.id
+      assert exchange2.client_id == client2.id
+      assert client1.tenant_id == tenant1.id
+      assert client2.tenant_id == tenant2.id
     end
   end
 

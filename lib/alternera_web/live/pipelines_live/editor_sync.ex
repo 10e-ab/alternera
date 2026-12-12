@@ -149,7 +149,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSync do
   @node_text_fields ["step_id", "description", "timeout_ms"]
 
   @doc """
-  The values another client's operations changed in fields this page
+  The values another participant's operations changed in fields this page
   shows as text, as `EditingFocus` takes them (`editing:field-value`,
   `AlterneraWeb.EditingPostedFields`): a pipeline field
   (`{"meta", field}`) and a step's id, description and timeout
@@ -178,7 +178,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSync do
     |> Enum.uniq_by(&{&1.node, &1.field, &1.input})
   end
 
-  @doc "The pipeline's own fields another client's operations set (`set_meta`)."
+  @doc "The pipeline's own fields another participant's operations set (`set_meta`)."
   @spec fields_set([map()]) :: [String.t()]
   def fields_set(ops), do: for(%{"type" => "set_meta", "field" => field} <- ops, do: field)
 end

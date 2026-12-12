@@ -1,7 +1,7 @@
 defmodule Alternera.Plugins.RateLimitTest do
   @moduledoc """
   The Rate limit step (`Plugins.RateLimit`): its settings, a key template
-  resolved per request (`${caller.key}` by default), the refusal
+  resolved per request (`${client.ref}` by default), the refusal
   `rate_limited` with status 429 and `Retry-After`, a bucket of the step's
   own, and a dry run and a pipeline test that count nothing.
   """
@@ -13,7 +13,7 @@ defmodule Alternera.Plugins.RateLimitTest do
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.Plugins.RateLimit
-  alias Alternera.Proxy.CallerLimits.Rate
+  alias Alternera.Proxy.ClientLimits.Rate
 
   setup do
     tenant = "rate-limit-#{System.unique_integer([:positive])}"
@@ -52,7 +52,7 @@ defmodule Alternera.Plugins.RateLimitTest do
 
   describe "settings" do
     test "requests and per_seconds are required; burst and key default" do
-      assert {:ok, %{rate: %{requests: 5, per_seconds: 60, burst: 5}, key: "${caller.key}"}} =
+      assert {:ok, %{rate: %{requests: 5, per_seconds: 60, burst: 5}, key: "${client.ref}"}} =
                RateLimit.init(%{"requests" => 5, "per_seconds" => 60})
 
       assert {:ok, %{rate: %{burst: 9}, key: "${var.tenant}"}} =
@@ -85,7 +85,7 @@ defmodule Alternera.Plugins.RateLimitTest do
       assert RateLimit.raises(%{}) == [{"rate_limited", 429}]
 
       assert RateLimit.describe(%{"requests" => 10, "per_seconds" => 1, "burst" => 20}) ==
-               "Rate limit: 10 per 1 s, burst 20 per ${caller.key}"
+               "Rate limit: 10 per 1 s, burst 20 per ${client.ref}"
 
       # A rate left to a Configuration step.
       assert RateLimit.describe(%{"key" => "${client_ip}"}) ==
@@ -93,10 +93,10 @@ defmodule Alternera.Plugins.RateLimitTest do
 
       # Half a rate: the part set is shown, the other named as Configuration's.
       assert RateLimit.describe(%{"requests" => 10}) ==
-               "Rate limit: 10 requests per ${caller.key}, the period from Configuration"
+               "Rate limit: 10 requests per ${client.ref}, the period from Configuration"
 
       assert RateLimit.describe(%{"per_seconds" => 60}) ==
-               "Rate limit per 60 s per ${caller.key}, the requests from Configuration"
+               "Rate limit per 60 s per ${client.ref}, the requests from Configuration"
     end
   end
 
@@ -169,10 +169,10 @@ defmodule Alternera.Plugins.RateLimitTest do
     assert RateLimit.raises(%{"requests" => 1}) == [{"rate_limited", 429}]
   end
 
-  test "an empty key, or none, counts by the caller's key" do
+  test "an empty key, or none, counts by the client's key" do
     for settings <- [%{"key" => ""}, %{}] do
       settings = Map.merge(%{"requests" => 1, "per_seconds" => 60}, settings)
-      assert {"${caller.key}", :plain} in RateLimit.templates(settings)
+      assert {"${client.ref}", :plain} in RateLimit.templates(settings)
     end
 
     assert RateLimit.exchange_templates(%{"requests" => 1, "key" => "${path}"}) == [

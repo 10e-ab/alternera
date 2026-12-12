@@ -636,9 +636,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       # it is a column that renders blank until the operator reloads the page
       # and the row is refetched from the DB. Keep this map a superset of that
       # list.
-      proxy_user_id: Map.get(exchange, :proxy_user_id),
-      caller_key: Map.get(exchange, :caller_key),
-      caller_name: Map.get(exchange, :caller_name),
+      client_id: Map.get(exchange, :client_id),
+      client_ref: Map.get(exchange, :client_ref),
+      client_name: Map.get(exchange, :client_name),
       usage_plan_id: Map.get(exchange, :usage_plan_id),
       environment_id: Map.get(exchange, :environment_id),
       pipeline_evaluation_mode: Map.get(exchange, :pipeline_evaluation_mode),

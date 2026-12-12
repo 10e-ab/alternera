@@ -18,10 +18,10 @@ to upstreams, on the three pages of the
   ([**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification));
 - upstream client certificates, the identities the proxy presents to
   servers that demand mutual TLS
-  ([**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)).
+  ([**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)).
 
 The certificate a client presents to the proxy is covered under
-[access certificates](members-and-proxy-users.md#access-certificates),
+[access certificates](members-and-clients.md#access-certificates),
 and the reverse proxy's own under
 [server certificates](reverse-proxy.md#server-certificates). None of
 the three tabs is gated. Every write on them needs the `tenant_admin`
@@ -217,7 +217,7 @@ Some upstreams require the client to present a certificate. An
 upstream client certificate is such an identity — leaf, optional
 intermediate chain and private key — that the proxy presents when it
 dials a host matching one of the identity's **Host Patterns**. The
-[**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+[**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)
 page lists them under **Upstream
 Client Certificates** with **Name / Status**, **Subject** and key type
 (such as `RSA 2048`), **Host Patterns**, **Expires** with a badge
@@ -316,7 +316,7 @@ surfacing as a connection reset on the first request.
   root they chain to. The fingerprint in the log line is the identity
   that was actually presented — compare it with the **Fingerprint
   (SHA-256)** column on the
-  [**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+  [**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)
   page.
 - **No identity is presented** (`client_cert_required`). The host
   pattern has to match the hostname the proxy dials, which after a
@@ -446,7 +446,7 @@ upstream types are `unknown_ca`, `hostname_mismatch`, `expired`,
 under **Custom CA Certificates**, while a client-side `alert_unknown_ca`
 means the client does not trust the tenant CA yet, and
 `proxy_client_cert_rejected` is the proxy refusing an
-[access certificate](members-and-proxy-users.md#access-certificates).
+[access certificate](members-and-clients.md#access-certificates).
 
 ### Expiry notifications
 

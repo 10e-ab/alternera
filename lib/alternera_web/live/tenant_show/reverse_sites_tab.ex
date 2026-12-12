@@ -17,7 +17,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   alias Alternera.Settings.Defaults
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
-  alias AlterneraWeb.TenantShow.{CallerUsage, ReverseSiteForm, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
 
@@ -65,7 +65,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       |> assign(:master_switch_error, nil)
       |> assign(:all_sites, [])
       |> assign(:refused_site, nil)
-      |> assign(:refused_callers, [])
+      |> assign(:refused_clients, [])
       |> Pagination.assign_page(:sites, [], 1)
 
     {:ok, socket}
@@ -128,12 +128,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   end
 
   @impl true
-  # Refused callers (spec 068 S6): the callers refused most at the site in
+  # Refused clients (spec 068 S6): the clients refused most at the site in
   # the last hour, read when the modal opens, since the read asks every node.
   def handle_event("show_refused", %{"id" => id}, socket) do
     case find_site(socket, id) do
       nil ->
-        Logger.warning("Reverse site not found for its refused callers: #{id}")
+        Logger.warning("Reverse site not found for its refused clients: #{id}")
         notify_parent({:error, "Reverse site not found"})
         {:noreply, socket}
 
@@ -143,12 +143,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
         {:noreply,
          socket
          |> assign(:refused_site, site)
-         |> assign(:refused_callers, CallerUsage.most_refused(tenant_id, site.id, current_user))}
+         |> assign(:refused_clients, ClientUsage.most_refused(tenant_id, site.id, current_user))}
     end
   end
 
   def handle_event("hide_refused", _params, socket) do
-    {:noreply, socket |> assign(:refused_site, nil) |> assign(:refused_callers, [])}
+    {:noreply, socket |> assign(:refused_site, nil) |> assign(:refused_clients, [])}
   end
 
   def handle_event("sites_page", %{"page" => page}, socket) do
@@ -371,13 +371,13 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   # The one line under the Sign-in control, describing the chosen mode.
   def sign_in_help("optional"),
     do:
-      "A caller may sign in; a request that brings no credentials goes on anonymous. Credentials that do not sign in are refused with 401."
+      "A client may sign in; a request that brings no credentials goes on anonymous. Credentials that do not sign in are refused with 401."
 
   def sign_in_help("required"),
     do: "Every request must sign in; any other is refused with 401."
 
   def sign_in_help(_open),
-    do: "The site does not sign callers in. Credentials a caller sends go on untouched."
+    do: "The site does not sign clients in. Credentials a client sends go on untouched."
 
   @doc "The site's sign-in methods in words, for the list badge and the read-only notice."
   def sign_in_methods_label(methods) do

@@ -13,7 +13,7 @@ defmodule Alternera.SystemTest.PipelineScenarioHelper do
 
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Proxy.Authenticator
   alias Alternera.SystemTest.SystemTestHelper
 
@@ -181,12 +181,12 @@ defmodule Alternera.SystemTest.PipelineScenarioHelper do
   def request(settings), do: %{"plugin" => "request", "settings" => settings}
 
   @doc """
-  A proxy user pipelines may act as, for Request steps (`request_as/2`);
+  A client pipelines may act as, for Request steps (`request_as/2`);
   removed when the run ends.
   """
   def caller!(ctx) do
     {:ok, caller} =
-      ProxyUser.create(
+      Client.create(
         %{
           tenant_id: ctx.tenant.id,
           display_name: "#{ctx.prefix} caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
@@ -199,13 +199,13 @@ defmodule Alternera.SystemTest.PipelineScenarioHelper do
         tenant: ctx.tenant.id
       )
 
-    SystemTestHelper.ResourceTracker.track_proxy_user(caller.id)
+    SystemTestHelper.ResourceTracker.track_client(caller.id)
     caller
   end
 
   @doc "A Request step acting as `caller` (`caller!/1`)."
   def request_as(caller, settings),
-    do: request(Map.merge(%{"proxy_user_id" => caller.id}, settings))
+    do: request(Map.merge(%{"as_client_id" => caller.id}, settings))
 
   @doc "A choice: `branches` is a list of `{conditions, steps}`, `otherwise` a step list."
   def choice(branches, otherwise \\ []),

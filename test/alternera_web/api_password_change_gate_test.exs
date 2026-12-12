@@ -43,7 +43,7 @@ defmodule AlterneraWeb.ApiPasswordChangeGateTest do
 
   defp paths(tenant) do
     [
-      {:get, "/api/json/tenants/#{tenant.id}/proxy-users"},
+      {:get, "/api/json/tenants/#{tenant.id}/clients"},
       {:get, "/api/tenants/#{tenant.id}/settings/export"},
       {:post, "/mcp"}
     ]

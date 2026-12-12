@@ -46,7 +46,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
 
       assert has_element?(
                b,
-               "#pipeline-section-before-editing-inside [data-editing-client]",
+               "#pipeline-section-before-editing-inside [data-editing-participant]",
                "Ada"
              )
 
@@ -117,9 +117,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{choice_card}-editing-inside [data-editing-client]", "Ada")
+      assert has_element?(b, "##{choice_card}-editing-inside [data-editing-participant]", "Ada")
       # Ada is in a step of the choice, not in the choice itself.
-      refute has_element?(b, "##{choice_card}-editing-clients")
+      refute has_element?(b, "##{choice_card}-editing-participants")
 
       # A step dragged from Before into the branch: a move into the
       # folded card.
@@ -147,7 +147,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{@tag_card}-meta-editing [data-editing-client]", "Ada")
+      assert has_element?(b, "##{@tag_card}-meta-editing [data-editing-participant]", "Ada")
       refute has_element?(b, "##{@tag_card}-list-editing")
       refute has_element?(b, "##{@tag_card}-advanced-editing")
       # Nobody sees themselves there.
@@ -159,14 +159,14 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{@tag_card}-list-editing [data-editing-client]", "Ada")
+      assert has_element?(b, "##{@tag_card}-list-editing [data-editing-participant]", "Ada")
       refute has_element?(b, "##{@tag_card}-meta-editing")
 
       focus(a, "tag", "on_error")
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{@tag_card}-advanced-editing [data-editing-client]", "Ada")
+      assert has_element?(b, "##{@tag_card}-advanced-editing [data-editing-participant]", "Ada")
       refute has_element?(b, "##{@tag_card}-list-editing")
 
       # In the step, in no field: the card only.
@@ -174,7 +174,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{@tag_card}-editing-clients", "Ada")
+      assert has_element?(b, "##{@tag_card}-editing-participants", "Ada")
       refute has_element?(b, "[id^='#{@tag_card}-'][id$='-editing']")
     end
 
@@ -192,7 +192,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "##{branch}-editing-inside [data-editing-client]", "Ada")
+      assert has_element?(b, "##{branch}-editing-inside [data-editing-participant]", "Ada")
       refute has_element?(b, "##{branch}-meta-editing")
 
       # The branch's own Id: its part header and its Id & description.
@@ -202,7 +202,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       _ = render(b)
 
       assert has_element?(b, "##{branch}-editing-inside", "Ada")
-      assert has_element?(b, "##{branch}-meta-editing [data-editing-client]", "Ada")
+      assert has_element?(b, "##{branch}-meta-editing [data-editing-participant]", "Ada")
 
       # Folded, a change inside it is noted on its header for a while.
       b |> element("##{branch}-collapse") |> render_click()
@@ -231,9 +231,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      chips = "##{@tag_card}-editing-clients"
+      chips = "##{@tag_card}-editing-participants"
       assert has_element?(b, "#{chips}[data-editing-count='3']")
-      assert b |> element(chips) |> render() |> count_matches(~r/data-editing-client=/) == 1
+      assert b |> element(chips) |> render() |> count_matches(~r/data-editing-participant=/) == 1
       assert has_element?(b, "#{chips}-more[data-editing-more='2']", "+2")
       # Everyone's name is in the row's tooltip.
       [title] =
@@ -251,7 +251,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "#{chips} [data-editing-client]", "Ada")
+      assert has_element?(b, "#{chips} [data-editing-participant]", "Ada")
       refute has_element?(b, "#{chips}-more")
     end
   end
@@ -307,15 +307,21 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
 
       assert_push_event(b, "editing:cursor", %{
-        client_id: client_id,
+        participant_id: participant_id,
         name: "Ada",
         kind: :pointer,
         position: %{"node" => "tag", "field" => nil, "rx" => 0.5, "ry" => 0.25},
         color: "bg-" <> _
       })
 
-      assert is_binary(client_id)
-      assert has_element?(b, "#editing-presence [data-editing-client='#{client_id}']", "Ada")
+      assert is_binary(participant_id)
+
+      assert has_element?(
+               b,
+               "#editing-presence [data-editing-participant='#{participant_id}']",
+               "Ada"
+             )
+
       refute_push_event(a, "editing:cursor", %{})
 
       # Out of the form: no pointer. Fractions are kept to 0..1.
@@ -409,13 +415,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
       settle(ctx)
 
       # Ada alone first, then both.
-      assert_push_event(a, "editing:clients", %{ids: [_, _]})
+      assert_push_event(a, "editing:participants", %{ids: [_, _]})
       assert has_element?(a, "#editing-cursors[phx-update='ignore']")
 
       GenServer.stop(b.pid)
       settle(ctx)
       render(a)
-      assert_push_event(a, "editing:clients", %{ids: [_one]})
+      assert_push_event(a, "editing:participants", %{ids: [_one]})
     end
   end
 end

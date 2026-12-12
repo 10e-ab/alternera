@@ -396,7 +396,7 @@ defmodule Alternera.Proxy.Connect do
     # other dial of them (`SelfLoopGuard`, which the H1, H2 and WebSocket
     # dials already ask). The SSRF guard does not cover it: the node's own
     # routable address is on no deny list, and an allowlist entry for loopback
-    # admits `127.0.0.1` on every port. Inside such a tunnel a proxy user
+    # admits `127.0.0.1` on every port. Inside such a tunnel a client
     # reached the forward door again from the node's own address, where ten
     # wrong credentials block that address for every internal call the node
     # makes through itself (introspection, key sets, token fetches).
@@ -527,7 +527,7 @@ defmodule Alternera.Proxy.Connect do
   # Returns {:ok, tls_info_map} or {:error, :fatal} if the connection is broken.
   #
   # IMPORTANT: Each recv'd packet MUST be forwarded before we do anything else.
-  # If forwarding fails after recv, the connection is broken and we must signal the caller
+  # If forwarding fails after recv, the connection is broken and we must signal the client
   # to close both sockets (not start the tunnel).
   defp capture_passthrough_tls_handshake(client_socket, upstream_socket) do
     # Step 1: Read ClientHello from client
@@ -646,7 +646,7 @@ defmodule Alternera.Proxy.Connect do
           target_port: port,
           tenant_id: tenant_id
         }
-        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+        |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
       )
@@ -900,7 +900,7 @@ defmodule Alternera.Proxy.Connect do
         # front-door H1 handler carried explicitly in request_data by
         # HttpProxyServer (avoids a Connect -> HttpProxyServer module cycle).
         # W8.14: the dispatch closure now captures the tunnel's connection_id
-        # + resolved auth itself (2-arity), so callers pass only the socket +
+        # + resolved auth itself (2-arity), so clients pass only the socket +
         # any already-read inner bytes — the old call put `user_id` in the
         # connection_id slot and dropped auth_info, forcing inner requests to
         # re-auth (407 for header-authed tenants).
@@ -1713,7 +1713,7 @@ defmodule Alternera.Proxy.Connect do
   # forwarder ran: it took (and released) ownership of the SSL socket and
   # recorded the inbound close, so the caller must not record another.
   # `:not_dispatched` when the forwarder never ran (a refusal, or no request
-  # arrived) and the close is the caller's to record. `:hijacked` when a wss
+  # arrived) and the close is the client's to record. `:hijacked` when a wss
   # upgrade handed the socket to WebSocketRelay (caller must NOT close it).
   defp maybe_dispatch_streaming_ssl(
          ssl_socket,
@@ -1762,7 +1762,7 @@ defmodule Alternera.Proxy.Connect do
                 :ip,
                 :tenant_id,
                 :display_name,
-                :proxy_user_id,
+                :client_id,
                 :inbound_connection_id,
                 # See plaintext path: the mock/spy version selection.
                 :mock_version,
@@ -1980,7 +1980,7 @@ defmodule Alternera.Proxy.Connect do
     error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
 
     # Record the same detail the client received on the wire (the
-    # caller's error response formats `reason` into the body) — a bare
+    # client's error response formats `reason` into the body) — a bare
     # "Connection failed" row hid the concrete dial failure.
     record_connect_exchange(request_data, host, port, reason, ctx, 502, error_message)
   end
@@ -2149,7 +2149,7 @@ defmodule Alternera.Proxy.Connect do
           handshake_duration_us: handshake_duration_us,
           auth_method: auth_method
         }
-        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+        |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(proxy_cert)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(ssl_socket))
@@ -2944,7 +2944,7 @@ defmodule Alternera.Proxy.Connect do
   end
 
   # Record an inbound connection for a failed client handshake.
-  # Returns the inbound_connection_id for the caller to pass to close_connection/3.
+  # Returns the inbound_connection_id for the client to pass to close_connection/3.
   defp record_handshake_error_inbound_connection(
          socket,
          host,
@@ -2966,7 +2966,7 @@ defmodule Alternera.Proxy.Connect do
         target_port: port,
         tenant_id: tenant_id
       }
-      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+      |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   end

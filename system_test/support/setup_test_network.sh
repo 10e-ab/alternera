@@ -18,7 +18,7 @@ TEST_IP_LOAD_TEST="127.0.0.4"   # Load Test tenant
 TEST_IP_SYSTEM_2="127.0.0.5"    # System Test tenant 2 (multitenancy tests)
 TEST_IP_RELAY_CUSTOMER="127.0.0.97"   # Companion relay tls+ip mode - customer tenant
 TEST_IP_RELAY_SYSTEM="127.0.0.98" # Companion relay tls+ip mode - System Test tenant
-# NEVER map a proxy user to this one: it is the "unauthorized source" for the
+# NEVER map a client to this one: it is the "unauthorized source" for the
 # auth-rejection tests, which pass authentication (and assert 407 against an
 # upstream 404) the moment it resolves to one. Relay fixtures use .97/.98.
 TEST_IP_UNAUTHORIZED="127.0.0.99"  # Unauthorized IP (no tenant mapped)

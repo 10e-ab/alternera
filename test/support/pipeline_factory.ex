@@ -260,7 +260,7 @@ defmodule Alternera.PipelineFactory do
       host_pattern: attrs[:host_pattern] || "test.example.com",
       priority: attrs[:priority] || 100,
       enabled: Map.get(attrs, :enabled, true),
-      # Without this, `continue: true` passed by a caller was silently dropped
+      # Without this, `continue: true` passed by a client was silently dropped
       # and every factory pipeline terminated the cascade.
       continue: Map.get(attrs, :continue, false),
       conditions: attrs[:conditions] || []
@@ -279,7 +279,7 @@ defmodule Alternera.PipelineFactory do
             :parameters,
             :context,
             :access_groups,
-            :access_proxy_users,
+            :access_clients,
             :access_scopes
           ]
       )
@@ -388,7 +388,7 @@ defmodule Alternera.PipelineFactory do
     %{
       pipeline_id: attrs[:pipeline_id] || Ecto.UUID.generate(),
       tenant_id: attrs[:tenant_id] || Ecto.UUID.generate(),
-      # Without this an `exchange_id` passed by a caller was silently dropped,
+      # Without this an `exchange_id` passed by a client was silently dropped,
       # and every execution was recorded without one.
       exchange_id: attrs[:exchange_id],
       request_id: attrs[:request_id] || "req-#{System.unique_integer([:positive])}",
@@ -405,8 +405,8 @@ defmodule Alternera.PipelineFactory do
       response_time_us: attrs[:response_time_us],
       status_code: attrs[:status_code],
       reductions: attrs[:reductions],
-      caller_key: attrs[:caller_key],
-      caller_name: attrs[:caller_name],
+      client_ref: attrs[:client_ref],
+      client_name: attrs[:client_name],
       usage_plan_id: attrs[:usage_plan_id],
       environment_id: attrs[:environment_id]
     }

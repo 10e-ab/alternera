@@ -1,8 +1,8 @@
 defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
   @moduledoc """
   The usage plan fields of the reverse site form, under Sign-in: the plan
-  for signed-in callers (`default_usage_plan_id`), the plan for anonymous
-  callers (`anonymous_usage_plan_id`, shown only while sign-in is optional
+  for signed-in clients (`default_usage_plan_id`), the plan for anonymous
+  clients (`anonymous_usage_plan_id`, shown only while sign-in is optional
   and cleared by a save in any other mode) and the Send RateLimit fields
   switch (`rate_limit_fields`).
   """
@@ -201,7 +201,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
                stored(tenant, site)
     end
 
-    test "moving sign-in to open keeps the plan for signed-in callers", %{
+    test "moving sign-in to open keeps the plan for signed-in clients", %{
       conn: conn,
       tenant: tenant,
       plan: plan,

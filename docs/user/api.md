@@ -25,8 +25,8 @@ Create a key on
 |---------------------------|------------------------------------------------------------------------------------------------------|
 | **Key Name (Optional)**   | A label such as *CI pipeline*                                                                        |
 | **Tenant**                | The tenant the key may act in, one of your memberships. A super admin can choose **— No tenant (Super Admin key) —** instead |
-| **Role**                  | **Log Viewer**, **Test Admin**, **Administrator** or, for a tenant-less key, **Super Admin**; see [what each role may do](members-and-proxy-users.md#what-each-role-may-do) |
-| **May see masked values** | With the `masking_access` gate: the key reads recorded values unmasked ([details](members-and-proxy-users.md#may-see-masked-values)) |
+| **Role**                  | **Log Viewer**, **Test Admin**, **Administrator** or, for a tenant-less key, **Super Admin**; see [what each role may do](members-and-clients.md#what-each-role-may-do) |
+| **May see masked values** | With the `masking_access` gate: the key reads recorded values unmasked ([details](members-and-clients.md#may-see-masked-values)) |
 | **Default Tenant (Optional)** | Tenant-less keys only: where an MCP session starts                                               |
 | **Expires In**            | 7, 30 (the default), 90 or 180 days, or 1 year; an expired key is refused                            |
 
@@ -48,7 +48,7 @@ A key belongs to the user who created it and stops working the moment
 that user is disabled. It acts with the lower of its own role and the
 role its owner holds in the tenant now, so lowering, disabling or
 removing the owner's membership reaches the key at once
-([which role is asked](members-and-proxy-users.md#which-role-is-asked)).
+([which role is asked](members-and-clients.md#which-role-is-asked)).
 
 ### Using a key
 
@@ -88,7 +88,7 @@ create a new key for another tenant.
 ### Managing a tenant's keys
 
 The tenant page's
-[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page
 (tenant admins, with the `multi_user` feature) lists every key bound to
 the tenant, newest first, ten per page: **Name** (with the creation date
 and the creator's email), **Client ID**, **Tenant** (with
@@ -242,7 +242,7 @@ Writes use the JSON:API shape, `{"data": {"type": "test",
 ### Tenant access
 
 Tenant-scoped resources live under `/tenants/:tenant_id/...`: tests,
-test executions, test versions, pipelines, proxy users, variables,
+test executions, test versions, pipelines, clients, variables,
 environments, auth profiles, the four certificate kinds, reverse sites,
 exchanges, connections, WebSocket sessions and messages, and more. The
 router reads the tenant id from the path and checks that the key may
@@ -266,12 +266,12 @@ whichever way it points.
 
 Resources of a gated feature answer `403` without it: writes to
 environments (`environments`; a variable of an environment is refused as
-invalid instead), setting a proxy user's or reverse site's
+invalid instead), setting a client's or reverse site's
 `environment_id` to any environment but the built-in Saved one
 (`environments`; clearing it is always allowed), making a release live
 in, or rolling it back in, a named environment (`environments`, as
-`feature_not_licensed`), setting a proxy user's
-pinned mock or spy version (`compiled_proxy_users`; clearing one is
+`feature_not_licensed`), setting a client's
+pinned mock or spy version (`compiled_clients`; clearing one is
 always allowed) and version reads (`version_history`). A `DELETE` of an
 environment is never gated, only held to its usual role, because the
 rows block deleting the tenant. The built-in Saved environment
@@ -300,8 +300,8 @@ carries microseconds, and a rounded one never matches. When the
 pipeline was saved since, nothing is written and the answer is `409`
 with the code `stale`; the error's `meta` gives the current `updated_at`
 and who saved it. Without it a `PATCH` writes over whatever was saved in
-between. A pipeline's `callers` field, the pipelines that call it, is
-sent only when asked for: `?fields[pipeline]=name,callers`.
+between. A pipeline's `clients` field, the pipelines that call it, is
+sent only when asked for: `?fields[pipeline]=name,clients`.
 
 These routes give a program what the [pipeline editor](pipelines.md)
 gives a person, and answer as the MCP tools of the same purpose do
@@ -337,7 +337,7 @@ JSON. Members read and tenant admins write:
 | `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin; release control for the default environment |
 | `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin; the `environments` gate |
 | `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin; release control on |
-| `GET …/:id/export` | The file as YAML, masked for the caller | A member |
+| `GET …/:id/export` | The file as YAML, masked for the client | A member |
 | `DELETE …/:id` | Deletes a ready release | A tenant admin |
 | `GET …/environments` | The environments in the order promotion follows, with what each runs (below) | A member |
 | `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin |

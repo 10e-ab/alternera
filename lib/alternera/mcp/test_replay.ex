@@ -9,20 +9,20 @@ defmodule Alternera.Mcp.TestReplay do
 
   The exchanges are the tenant's newest (`exchanges`, at most #{@max}) in
   the last `hours`, optionally only those whose URL's host (and port)
-  contains `host`, read as the caller; the path and query are not
+  contains `host`, read as the client; the path and query are not
   compared, so the count tells nothing about them. Each request is
   matched as the matcher matches it (`TestMatcher.matches?/2`: the host
   pattern, then every enabled condition row, variables substituted): the
   first enabled mock in priority order, else the first enabled spy. A
   request's test-id header is not followed, and neither a body nor the
-  signed-in proxy user's groups and scopes are read: a change whose rows
-  compare a request body, a proxy user, a caller group or a caller scope
+  signed-in client's groups and scopes are read: a change whose rows
+  compare a request body, a client, a client group or a client scope
   is refused.
 
   Only what differs is reported, and by name: the exchange's id, the test
   it reached before and after, and for the same mock the answer fields the
   change alters (status, which response headers, whether the body, script
-  or delay differ). No recorded value is returned. A caller who reads the
+  or delay differ). No recorded value is returned. A client who reads the
   tenant's traffic masked (`MaskingAccess`) cannot replay a change whose
   rows compare a header or query value the tenant masks, or a URL's query
   string: whether such a row matches would tell them the value. An
@@ -146,7 +146,7 @@ defmodule Alternera.Mcp.TestReplay do
   # ── what may be replayed ──────────────────────────────────────────────
 
   # The enabled tests the change leaves alone but replay cannot evaluate
-  # faithfully (a body, a signed-in caller, or for a masked reader a masked
+  # faithfully (a body, a signed-in client, or for a masked reader a masked
   # key or a query string) are left out of both sides, so they neither win
   # in the wrong place nor tell a masked reader whether their row matched,
   # and named under `left_out_tests`. The changed tests were checked by
@@ -206,7 +206,7 @@ defmodule Alternera.Mcp.TestReplay do
     do: "a #{type} row compares the request body, which replay does not read"
 
   defp unreadable(%{"type" => type}, _scope)
-       when type in ["proxy_user", "caller_group", "caller_scope"],
+       when type in ["client", "client_group", "client_scope"],
        do: "a #{type} row compares who signed in, which a recorded exchange does not keep"
 
   defp unreadable(_row, :unmasked), do: nil

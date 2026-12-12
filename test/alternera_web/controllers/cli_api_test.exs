@@ -3,7 +3,7 @@ defmodule AlterneraWeb.CliApiTest do
   The endpoints the command-line client needs besides the JSON:API and
   export/import: trading a password for an API key
   (`ApiKeySignInController`), creating tenants and users, managing members
-  by email (`AdminApiController`), and creating and deleting proxy users
+  by email (`AdminApiController`), and creating and deleting clients
   through the JSON:API.
   """
   use AlterneraWeb.ConnCase, async: true
@@ -11,7 +11,7 @@ defmodule AlterneraWeb.CliApiTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.ApiKey
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.Tenant
   alias Alternera.Licensing
   alias Alternera.Pipelines.ApiDefinition
@@ -427,7 +427,7 @@ defmodule AlterneraWeb.CliApiTest do
     end
   end
 
-  describe "proxy users through the JSON:API" do
+  describe "clients through the JSON:API" do
     test "a tenant admin creates and deletes one", %{conn: conn} do
       tenant = create_tenant()
       user = create_user()
@@ -441,9 +441,9 @@ defmodule AlterneraWeb.CliApiTest do
 
       body =
         conn
-        |> post("/api/json/tenants/#{tenant.id}/proxy-users", %{
+        |> post("/api/json/tenants/#{tenant.id}/clients", %{
           data: %{
-            type: "proxy_user",
+            type: "client",
             attributes: %{
               tenant_id: tenant.id,
               display_name: "ci-runner",
@@ -458,10 +458,10 @@ defmodule AlterneraWeb.CliApiTest do
       id = body["data"]["id"]
       assert is_binary(body["meta"]["plaintext_password"])
 
-      assert Ash.get!(ProxyUser, id, tenant: tenant.id, authorize?: false).display_name ==
+      assert Ash.get!(Client, id, tenant: tenant.id, authorize?: false).display_name ==
                "ci-runner"
 
-      assert conn |> delete("/api/json/tenants/#{tenant.id}/proxy-users/#{id}") |> response(200)
+      assert conn |> delete("/api/json/tenants/#{tenant.id}/clients/#{id}") |> response(200)
     end
   end
 

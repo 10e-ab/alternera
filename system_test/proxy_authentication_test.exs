@@ -68,11 +68,11 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 
@@ -176,7 +176,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "IP-based authentication from 127.0.0.3" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
     test "allows requests from authorized IP addresses", %{tenant: tenant} do
       TestServer.add("/test",
@@ -219,7 +219,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "IP-based authentication from different loopback addresses" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
     @describetag :requires_loopback_aliases
 
@@ -384,7 +384,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Multiple concurrent authentications" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
     test "handles concurrent requests from different IPs", %{tenant: tenant1} do
       # Add 6 routes for 6 requests (2 IPs * 3 requests each)
@@ -440,7 +440,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Authentication caching" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
     test "caches valid IP authentication for performance", %{tenant: _tenant} do
       # Add 5 routes for 5 requests (TestServer consumes routes after use)
@@ -465,13 +465,13 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
     end
   end
 
-  describe "Proxy user state" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+  describe "Client state" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
-    test "active proxy user can authenticate", %{tenant: tenant} do
-      # The pre-configured proxy user should be active
-      proxy_user = SystemTestHelper.get_system_test_proxy_user()
-      assert proxy_user.active == true
+    test "active client can authenticate", %{tenant: tenant} do
+      # The pre-configured client should be active
+      client = SystemTestHelper.get_system_test_client()
+      assert client.active == true
 
       TestServer.add("/test",
         via: :get,
@@ -490,14 +490,14 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.proxy_user_id == proxy_user.id
+      assert exchange.client_id == client.id
       assert exchange.status_code == 200
       assert exchange.method == "GET"
     end
   end
 
   describe "Tenant state" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
     test "enabled tenant can process requests", %{tenant: tenant} do
       # Verify tenant is not disabled
@@ -532,13 +532,13 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
     # seeded System Test tenant: a crashed run must not leave it disabled
     # (the 2026-08-22 dirty-state incident).
     @describetag :requires_loopback_alias_127_0_0_99
-    test "a disabled tenant's proxy users are refused; re-enable restores them" do
+    test "a disabled tenant's clients are refused; re-enable restores them" do
       tenant = SystemTestHelper.create_test_tenant("disabled_check")
       # Nothing in this file runs the ResourceTracker sweep, so delete the
       # ephemeral tenant here — on failure too, whatever state it is in.
       on_exit(fn -> SystemTestHelper.cleanup_test_tenant(tenant) end)
 
-      %{credentials: credentials} = SystemTestHelper.create_test_proxy_user(tenant)
+      %{credentials: credentials} = SystemTestHelper.create_test_client(tenant)
 
       # The other describes in this file send failing auth attempts from
       # 127.0.0.99, and test order is seed-randomized — clear the per-IP
@@ -616,7 +616,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
     # Ephemeral tenant on 127.0.0.99 (no seeded identity claims that address),
     # so a crashed run cannot leave a seeded tenant holding an extra address.
     @describetag :requires_loopback_alias_127_0_0_99
-    test "a freshly allowlisted address authenticates as its proxy user" do
+    test "a freshly allowlisted address authenticates as its client" do
       tenant = SystemTestHelper.create_test_tenant("ip_seed_check")
 
       on_exit(fn ->
@@ -627,15 +627,15 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
         SystemTestHelper.force_clear_ip_cache()
       end)
 
-      %{proxy_user: proxy_user} =
-        SystemTestHelper.create_test_proxy_user(tenant, auth_methods: [:ip])
+      %{client: client} =
+        SystemTestHelper.create_test_client(tenant, auth_methods: [:ip])
 
       # Other describes here send failing auth attempts from 127.0.0.99 and
       # test order is seed-randomized: clear that address's block so this
       # request is evaluated on its allowlist entry.
       :ok = SystemTestHelper.clear_auth_rate_limit("127.0.0.99")
 
-      SystemTestHelper.add_test_ip_address(proxy_user, "127.0.0.99")
+      SystemTestHelper.add_test_ip_address(client, "127.0.0.99")
 
       TestServer.add("/ip-seeded",
         via: :get,
@@ -652,11 +652,11 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
     end
   end
 
-  describe "Proxy user associated with exchange" do
-    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+  describe "Client associated with exchange" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded client)
     @describetag :requires_ip_auth
-    test "exchanges record the authenticated proxy user", %{tenant: tenant} do
-      proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    test "exchanges record the authenticated client", %{tenant: tenant} do
+      client = SystemTestHelper.get_system_test_client()
 
       TestServer.add("/test",
         via: :get,
@@ -675,7 +675,7 @@ defmodule Alternera.SystemTest.ProxyAuthenticationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.proxy_user_id == proxy_user.id
+      assert exchange.client_id == client.id
       assert exchange.status_code == 200
       assert exchange.method == "GET"
     end

@@ -25,10 +25,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowMatchPanel do
 
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Private
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.ConditionEditor
   alias AlterneraWeb.Components.EnabledSwitch
   alias AlterneraWeb.Components.HostPatternField
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor.Panels
   alias AlterneraWeb.PipelinesLive.FlowComponents
@@ -65,9 +65,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowMatchPanel do
             do: Map.new(flow.draft.conditions, &{&1["_eid"], &1}),
             else: %{}
           ),
-        proxy_users:
+        clients:
           if(editing?,
-            do: ProxyUserCondition.options(flow.tenant_id, assigns.current_user),
+            do: ClientCondition.options(flow.tenant_id, assigns.current_user),
             else: []
           ),
         # A private pipeline's box on the canvas is its Parameters: the
@@ -218,7 +218,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowMatchPanel do
               id_prefix={"#{@id}-match-condition-"}
               conditions={@conditions}
               target={@target}
-              proxy_user_options={@proxy_users}
+              client_options={@clients}
               numbered_labels
             />
           </form>

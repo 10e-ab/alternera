@@ -75,12 +75,12 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
         do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
     end)
 
-    {:ok, client, _} = Session.join(session, ctx.admin)
-    {session, client}
+    {:ok, participant, _} = Session.join(session, ctx.admin)
+    {session, participant}
   end
 
-  defp apply_all(session, client, ops),
-    do: for(op <- ops, do: {:ok, _rev} = Session.apply(session, client, op))
+  defp apply_all(session, participant, ops),
+    do: for(op <- ops, do: {:ok, _rev} = Session.apply(session, participant, op))
 
   defp yes_to_all(items),
     do: Map.new(items, &{RenameApply.key(&1), %{update?: true, carry?: true}})
@@ -127,13 +127,13 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
     end
 
     test "the wrapper's own reads and writes follow at once", ctx do
-      {session, client} = open(ctx, ctx.wrapper)
+      {session, participant} = open(ctx, ctx.wrapper)
       doc = :sys.get_state(session).document
 
       assert [%{"type" => "set_settings", "id" => "write-id"}] =
                ops = StepRename.context_ops(doc, "request_id", "trace")
 
-      apply_all(session, client, ops)
+      apply_all(session, participant, ops)
 
       [%{"settings" => %{"targets" => [target]}}] = :sys.get_state(session).document["before"]
       assert target["to"] == %{"in" => "context", "name" => "trace"}
@@ -166,10 +166,10 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
     end
 
     test "a save renames the declaration, the wrapper's write and every Yes together", ctx do
-      {session, client} = open(ctx, ctx.wrapper)
+      {session, participant} = open(ctx, ctx.wrapper)
       doc = :sys.get_state(session).document
 
-      apply_all(session, client, [
+      apply_all(session, participant, [
         %{"type" => "set_context", "context" => [%{"name" => "trace", "type" => "text"}]}
         | StepRename.context_ops(doc, "request_id", "trace")
       ])
@@ -178,7 +178,7 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
       assert changes == [{:context, "request_id", "trace"}]
 
       writes = RenameApply.rename_writes(items, yes_to_all(items), edited, changes, ctx.admin)
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
 
       assert [%{"name" => "trace"}] = reload(ctx, ctx.wrapper).context
 
@@ -223,13 +223,13 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
     end
 
     test "the wrapper's own reads follow at once, its endpoints at save", ctx do
-      {session, client} = open(ctx, ctx.wrapper)
+      {session, participant} = open(ctx, ctx.wrapper)
       doc = :sys.get_state(session).document
       renamed = [%{"name" => "level", "type" => "text", "kind" => "inner"}]
 
       assert RenamePlan.own_renames(doc["parameters"], renamed) == [{"tier", "level"}]
 
-      apply_all(session, client, [
+      apply_all(session, participant, [
         %{"type" => "set_parameters", "parameters" => renamed}
         | StepRename.input_ops(doc, "tier", "level")
       ])
@@ -240,7 +240,7 @@ defmodule Alternera.Editing.RenamePlanNestingTest do
       assert [%{kind: :inner, role: :write, name: "tier"}] = item.stored.sites
 
       writes = RenameApply.rename_writes([item], yes_to_all([item]), edited, changes, ctx.admin)
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
 
       [%{"settings" => %{"rewrites" => [%{"set" => set}]}}] = reload(ctx, ctx.wrapper).after
       assert set == %{"x-tier" => "${input.level}"}

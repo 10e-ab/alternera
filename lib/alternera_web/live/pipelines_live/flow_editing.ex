@@ -9,13 +9,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   so the flow goes on drawing it and closing still asks about it. **Edit**
   stays for an edit mode that could not start.
 
-  The flow writes as a client of the session: the user's own editor's
-  client when one is open (`Session.client_of/3`, as a step's Save in the
+  The flow writes as a participant of the session: the user's own editor's
+  participant when one is open (`Session.participant_of/3`, as a step's Save in the
   details always did), else one it joins itself, `quiet` (it is sent no
   session messages) on the first change. It learns of every change, its
   own too, as the session's observer and draws the draft again
   (`FlowState.follow_draft/2`); after its own change it draws at once. The
-  client it joined is left when a Workbench tab is no longer drawn, and with
+  participant it joined is left when a Workbench tab is no longer drawn, and with
   the process; a tab shown again joins again (`rejoin/2`).
 
   After a Save or a Discard the settings form is drawn anew (`edit_gen`):
@@ -88,7 +88,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
         not FlowState.view_only?(state)
 
   @doc """
-  Puts the flow in edit mode, with a client in the pipeline's editing
+  Puts the flow in edit mode, with a participant in the pipeline's editing
   session: the draft is drawn from then on.
   """
   @spec start(FlowState.t(), term()) :: FlowState.t()
@@ -196,7 +196,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   Leaves edit mode and stays joined to the draft, unlike `stop/1`: the other
   tabs edit no pipeline, but show the draft drawn, Tests runs on it, and its
   changes are still asked about on closing. Configuration takes the same
-  client up again (`settle/2`).
+  participant up again (`settle/2`).
   """
   @spec stand_down(FlowState.t()) :: FlowState.t()
   def stand_down(state), do: %{state | editing?: false, edit_notice: nil}
@@ -204,9 +204,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   @doc """
   The pipeline's editing session went down (`Editing.SessionWatch`: an
   `{:editing_observed_down, key, {:session_down, pid, reason}}`). When it
-  was the one the flow draws and the flow had its own client in it, in
+  was the one the flow draws and the flow had its own participant in it, in
   edit mode, the flow joins the draft again (a fresh session from the
-  draft row); otherwise it reads the draft again once a client (the
+  draft row); otherwise it reads the draft again once a participant (the
   user's editor) has joined it again (`FlowState.schedule_follow/1`),
   observing the new session (`FlowState.follow_draft/2`).
   """
@@ -234,16 +234,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   defp rejoin_after_down(state, _own, _user), do: FlowState.schedule_follow(state)
 
   @doc """
-  Lets go of the client the flow joined (not the editor's), keeping edit
+  Lets go of the participant the flow joined (not the editor's), keeping edit
   mode: the next change joins again. A Workbench tab no longer drawn.
   """
   @spec leave(FlowState.t()) :: FlowState.t()
   def leave(%{own_client: nil} = state), do: state
 
-  def leave(%{own_client: client_id} = state) do
+  def leave(%{own_client: participant_id} = state) do
     case Sessions.lookup(FlowState.draft_key(state)) do
       nil -> :ok
-      pid -> Session.leave(pid, client_id)
+      pid -> Session.leave(pid, participant_id)
     end
 
     %{state | own_client: nil}
@@ -445,7 +445,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
 
   @doc """
   `link_exchange/3` from outside edit mode: the Executions tab, which edits
-  nothing, still connects through the draft. The client that writes it
+  nothing, still connects through the draft. The participant that writes it
   stays in the session, so the flow goes on drawing the draft that holds
   the link; edit mode does not start.
   """
@@ -1642,10 +1642,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   end
 
   defp apply_each(state, ops) do
-    %{session: pid, client_id: client_id} = state.draft
+    %{session: pid, participant_id: participant_id} = state.draft
 
     Enum.reduce_while(ops, :ok, fn op, :ok ->
-      case Session.apply(pid, client_id, op) do
+      case Session.apply(pid, participant_id, op) do
         {:ok, _rev} ->
           {:cont, :ok}
 
@@ -1832,7 +1832,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   defp commit(state, writes) do
     opts = [with: writes, force: Map.get(state, :overwrite?, false)]
 
-    case Session.commit(state.draft.session, state.draft.client_id, opts) do
+    case Session.commit(state.draft.session, state.draft.participant_id, opts) do
       {:ok, info} ->
         {:ok, info}
 
@@ -1917,7 +1917,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   end
 
   defp take_theirs(state) do
-    case Session.resolve_divergence(state.draft.session, state.draft.client_id, :take_theirs) do
+    case Session.resolve_divergence(state.draft.session, state.draft.participant_id, :take_theirs) do
       {:ok, _snapshot} ->
         :ok
 
@@ -1956,7 +1956,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   end
 
   defp do_discard(state) do
-    case Session.discard(state.draft.session, state.draft.client_id) do
+    case Session.discard(state.draft.session, state.draft.participant_id) do
       :ok ->
         :ok
 
@@ -1977,7 +1977,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   @spec dismiss_notice(FlowState.t()) :: FlowState.t()
   def dismiss_notice(state), do: %{state | edit_notice: nil}
 
-  # A client to write with: the one the flow has while its session runs,
+  # A participant to write with: the one the flow has while its session runs,
   # the user's editor's, or one joined now. The session's draft is drawn,
   # and observed, from then on. A session that idles out as it is joined
   # is opened again (`Sessions.with_session/3`).
@@ -1985,27 +1985,27 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
     key = FlowState.draft_key(state)
 
     case Sessions.with_session(key, FlowState.draft_open_opts(state), fn pid ->
-           with {:ok, client_id, own} <- client(pid, state, user),
-                do: {:ok, pid, client_id, own}
+           with {:ok, participant_id, own} <- participant(pid, state, user),
+                do: {:ok, pid, participant_id, own}
          end) do
-      {:ok, pid, client_id, own} ->
+      {:ok, pid, participant_id, own} ->
         FlowState.observe(state, pid)
 
         state = %{state | own_client: own}
 
         state =
-          if match?(%{session: ^pid, client_id: ^client_id}, state.draft),
+          if match?(%{session: ^pid, participant_id: ^participant_id}, state.draft),
             do: state,
             else: FlowState.follow_draft(state, user)
 
         case state.draft do
-          %{session: ^pid, client_id: ^client_id} ->
+          %{session: ^pid, participant_id: ^participant_id} ->
             {:ok, state}
 
           other ->
             Logger.error(
-              "Pipeline flow: joined the draft of #{state.pipeline.id} as #{client_id} but " <>
-                "drew #{inspect(other && Map.take(other, [:client_id]))}"
+              "Pipeline flow: joined the draft of #{state.pipeline.id} as #{participant_id} but " <>
+                "drew #{inspect(other && Map.take(other, [:participant_id]))}"
             )
 
             {:error, "Could not open the draft."}
@@ -2039,21 +2039,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
       {:error, "The draft did not answer. Try again."}
   end
 
-  # The flow's own client while it is in the session; else the user's
+  # The flow's own participant while it is in the session; else the user's
   # editor's; else a quiet one joined now (`own`: the one to leave).
-  defp client(pid, state, user) do
+  defp participant(pid, state, user) do
     own = state.own_client
 
     cond do
       own && Session.held_by?(pid, own, user) ->
         {:ok, own, own}
 
-      editor = Session.client_of(pid, user, call_ms()) ->
+      editor = Session.participant_of(pid, user, call_ms()) ->
         {:ok, editor, nil}
 
       true ->
         case Session.join(pid, user, mode: :edit, quiet: true) do
-          {:ok, client_id, _snapshot} -> {:ok, client_id, client_id}
+          {:ok, participant_id, _snapshot} -> {:ok, participant_id, participant_id}
           {:error, reason} -> {:error, reason}
         end
     end

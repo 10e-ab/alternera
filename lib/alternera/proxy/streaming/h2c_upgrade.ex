@@ -79,7 +79,7 @@ defmodule Alternera.Proxy.Streaming.H2cUpgrade do
   #
   # Returns `{:ok, settings}` or `{:error, reason}`.
   #
-  # `@doc false`: no production caller. RFC 7540 §3.2 does say the server
+  # `@doc false`: no production client. RFC 7540 §3.2 does say the server
   # SHOULD treat the `HTTP2-Settings` payload as the client's initial SETTINGS,
   # but in this architecture it isn't needed: the synthesized stream-1 HEADERS
   # are consumed by THIS proxy's `H2HolderCodec` (its own HPACK decoder, sized
@@ -109,7 +109,7 @@ defmodule Alternera.Proxy.Streaming.H2cUpgrade do
   ## ── execute upgrade ───────────────────────────────────────────────────
 
   @doc """
-  Execute the h2c upgrade. The caller has already parsed the H1 request
+  Execute the h2c upgrade. The client has already parsed the H1 request
   and confirmed `detect_upgrade?/1`.
 
   Required `parsed_request` keys:
@@ -165,9 +165,9 @@ defmodule Alternera.Proxy.Streaming.H2cUpgrade do
           inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
           prefix_bytes: stream1_bytes,
           bridge_opts: Keyword.get(opts, :bridge_opts, []),
-          # Thread per-proxy-user auth context so the upgraded H2 connection
+          # Thread per-client auth context so the upgraded H2 connection
           # keeps mock/spy version pinning, record opt-out, and auth_method /
-          # proxy_user_id on its http_exchanges rows (parity with the ALPN path).
+          # client_id on its http_exchanges rows (parity with the ALPN path).
           auth_info: Keyword.get(opts, :auth_info)
         ]
         |> Enum.reject(fn {_, v} -> is_nil(v) end)

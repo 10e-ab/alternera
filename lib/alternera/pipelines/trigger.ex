@@ -6,7 +6,7 @@ defmodule Alternera.Pipelines.Trigger do
 
   A run is a call of `pipeline_id`, made as `Pipelines.CallHarness` makes
   one, with `inputs` as the values of the pipeline's call inputs, inside an
-  exchange on the forward side made as `proxy_user_id`
+  exchange on the forward side made as `as_client_id`
   (`Pipelines.Triggers.Run`). `Pipelines.Triggers` runs the triggers.
 
   It runs in Live (`runs_in_live`, the default environment) and in each
@@ -34,7 +34,7 @@ defmodule Alternera.Pipelines.Trigger do
     :name,
     :description,
     :pipeline_id,
-    :proxy_user_id,
+    :as_client_id,
     :enabled,
     :mode,
     :cron,
@@ -82,7 +82,7 @@ defmodule Alternera.Pipelines.Trigger do
     references do
       reference :tenant, on_delete: :delete
       reference :pipeline, on_delete: :delete
-      reference :proxy_user, on_delete: :delete
+      reference :as_client, on_delete: :delete
     end
   end
 
@@ -208,11 +208,11 @@ defmodule Alternera.Pipelines.Trigger do
       description "The pipeline each run calls, private or not. Its Before, own Implementation steps and After run; its pivot is skipped, so no upstream is dialed."
     end
 
-    attribute :proxy_user_id, :uuid do
+    attribute :as_client_id, :uuid do
       allow_nil? false
       public? true
 
-      description "The proxy user a run's exchange is made as: whose exchange it is and whose usage it counts as. It must be active and granted to pipelines. A Request step in the pipeline names its own proxy user."
+      description "The client a run's exchange is made as: whose exchange it is and whose usage it counts as. It must be active and granted to pipelines. A Request step in the pipeline names its own client."
     end
 
     attribute :enabled, :boolean do
@@ -394,7 +394,7 @@ defmodule Alternera.Pipelines.Trigger do
       public? true
       constraints one_of: [:off, :messages, :all]
 
-      description "source mode: which of the source's own calls to the broker are recorded as exchanges, made as the trigger's proxy user in a trace whose id is the trigger's id: off (default, none), messages (every receive that brought messages and every settle call: delete, visibility change, nack) or all (every call, empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Calls count towards the proxy user's usage plan whatever this says."
+      description "source mode: which of the source's own calls to the broker are recorded as exchanges, made as the trigger's client in a trace whose id is the trigger's id: off (default, none), messages (every receive that brought messages and every settle call: delete, visibility change, nack) or all (every call, empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Calls count towards the client's usage plan whatever this says."
     end
 
     attribute :runs_in_live, :boolean do
@@ -428,7 +428,7 @@ defmodule Alternera.Pipelines.Trigger do
       define_attribute? false
     end
 
-    belongs_to :proxy_user, Alternera.Accounts.ProxyUser do
+    belongs_to :as_client, Alternera.Accounts.Client do
       public? true
       domain Alternera.Accounts
       define_attribute? false

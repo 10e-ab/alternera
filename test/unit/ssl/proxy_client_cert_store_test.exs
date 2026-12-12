@@ -16,8 +16,8 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       `ClientIdentityStore.refresh_tenant/1` and deliberately unlike
       `SiteCache.refresh/0`).
     * write-hook refresh on all five `SSL.ProxyClientCertificate` actions AND
-      on `Accounts.ProxyUser` deactivate/destroy (entries denormalize
-      `proxy_user_active`), so `match/1` must reflect Ash writes with NO
+      on `Accounts.Client` deactivate/destroy (entries denormalize
+      `client_active`), so `match/1` must reflect Ash writes with NO
       manual refresh in these tests.
     * `handle_continue(:initial_load)` populates the table at boot, gated
       exactly like the periodic timer on `refresh_interval_ms == :disabled`
@@ -50,11 +50,11 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
   # Data-model §4 entry shape — the full denormalized map, nothing extra
   # needed at handshake time, nothing sensitive carried along.
   @entry_keys Enum.sort([
-                :proxy_user_id,
+                :client_id,
                 :tenant_id,
                 :display_name,
                 :cert_active,
-                :proxy_user_active,
+                :client_active,
                 :auth_methods,
                 :all_reverse_sites,
                 :reverse_site_ids,
@@ -73,8 +73,8 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
 
     # Unified auth model: only users with the :client_cert method selected
     # participate in handshake matching (evaluate/1 refuses otherwise).
-    proxy_user =
-      TestHelpers.create_proxy_user(tenant, %{
+    client =
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:password, :client_cert],
         auth_match: :any
       })
@@ -95,7 +95,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       end
     end)
 
-    {:ok, fx: fx, tenant: tenant, proxy_user: proxy_user}
+    {:ok, fx: fx, tenant: tenant, client: client}
   end
 
   defp register!(ctx, overrides \\ %{}) do
@@ -104,7 +104,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
         %{
           name: "access-#{System.unique_integer([:positive])}",
           cert_pem: ctx.fx.client.cert_pem,
-          proxy_user_id: ctx.proxy_user.id
+          client_id: ctx.client.id
         },
         overrides
       )
@@ -132,11 +132,11 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
     entry =
       Map.merge(
         %{
-          proxy_user_id: ctx.proxy_user.id,
+          client_id: ctx.client.id,
           tenant_id: ctx.tenant.id,
-          display_name: ctx.proxy_user.display_name,
+          display_name: ctx.client.display_name,
           cert_active: true,
-          proxy_user_active: true,
+          client_active: true,
           auth_methods: [:password, :client_cert],
           auth_match: :any,
           valid_from: DateTime.add(DateTime.utc_now(), -3600, :second),
@@ -170,11 +170,11 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       assert {:ok, entry} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
 
       assert Enum.sort(Map.keys(entry)) == @entry_keys
-      assert entry.proxy_user_id == ctx.proxy_user.id
+      assert entry.client_id == ctx.client.id
       assert entry.tenant_id == ctx.tenant.id
-      assert entry.display_name == ctx.proxy_user.display_name
+      assert entry.display_name == ctx.client.display_name
       assert entry.cert_active == true
-      assert entry.proxy_user_active == true
+      assert entry.client_active == true
       assert entry.auth_methods == [:password, :client_cert]
       assert entry.auth_match == :any
       assert %DateTime{} = entry.valid_from
@@ -195,7 +195,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       # Dropping :client_cert from the user's methods excludes the
       # registration from handshake matching; the user's update hook
       # refreshes the store in-process (sandbox-visible).
-      ctx.proxy_user
+      ctx.client
       |> Ash.Changeset.for_update(:update, %{auth_methods: [:password], auth_match: :any},
         tenant: ctx.tenant.id,
         authorize?: false
@@ -239,14 +239,14 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       assert {:error, :not_yet_valid} = ProxyClientCertStore.match(stranger.cert_der)
     end
 
-    test "deactivated proxy user → {:error, :user_inactive}", ctx do
+    test "deactivated client → {:error, :user_inactive}", ctx do
       register!(ctx)
       assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
 
-      # The ProxyUser write hook must refresh the store — entries carry
-      # proxy_user_active, so this cannot be evaluated lazily from the DB.
+      # The Client write hook must refresh the store — entries carry
+      # client_active, so this cannot be evaluated lazily from the DB.
       {:ok, _} =
-        ctx.proxy_user
+        ctx.client
         |> Ash.Changeset.for_update(:update, %{active: false})
         |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
 
@@ -267,7 +267,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       assert :ok = ProxyClientCertStore.refresh()
 
       assert {:ok, entry} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
-      assert entry.proxy_user_id == ctx.proxy_user.id
+      assert entry.client_id == ctx.client.id
     end
   end
 
@@ -316,24 +316,24 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
 
       Ash.update!(disabled, %{disabled: false}, action: :update, authorize?: false)
       assert {:ok, entry} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
-      assert entry.proxy_user_id == ctx.proxy_user.id
+      assert entry.client_id == ctx.client.id
     end
 
-    test "destroying the bound proxy user unbinds the cert and stops it matching", ctx do
+    test "destroying the bound client unbinds the cert and stops it matching", ctx do
       cert = register!(ctx)
       assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
 
-      :ok = Ash.destroy(ctx.proxy_user, authorize?: false, tenant: ctx.tenant.id)
+      :ok = Ash.destroy(ctx.client, authorize?: false, tenant: ctx.tenant.id)
 
       # The registration SURVIVES the user's deletion (on_delete: :nilify) —
       # certificates are independent objects that can be re-bound to another
-      # proxy user — but an unbound one authenticates as nobody.
+      # client — but an unbound one authenticates as nobody.
       assert {:error, :unassigned} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
 
       assert {:ok, reloaded} =
                Ash.get(ProxyClientCertificate, cert.id, authorize?: false, tenant: ctx.tenant.id)
 
-      assert reloaded.proxy_user_id == nil
+      assert reloaded.client_id == nil
     end
   end
 
@@ -353,7 +353,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
 
       # The load must RAISE here, not return {:error, _} — that is the whole
       # point. In production the trigger was a dev hot-recompile purging
-      # ProxyUser mid-reload (`Ash.Query.load(:proxy_user)` raised
+      # Client mid-reload (`Ash.Query.load(:client)` raised
       # ArgumentError); four crashes in 35ms exhausted the supervisor's
       # restart intensity, because init/1 re-runs the load on every restart,
       # and the whole application exited. Any throw out of the load has to be
@@ -404,7 +404,7 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
       assert {:ok, entry} = await_match(ctx.fx.client.cert_der),
              "restarted store never loaded the registration (boot load missing)"
 
-      assert entry.proxy_user_id == ctx.proxy_user.id
+      assert entry.client_id == ctx.client.id
     end
 
     test "the boot load runs on handle_continue, seeing all tenants", ctx do

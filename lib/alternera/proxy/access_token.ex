@@ -2,13 +2,13 @@ defmodule Alternera.Proxy.AccessToken do
   @moduledoc """
   The access tokens of a tenant's token endpoint (OAuth 2.0 client
   credentials, RFC 6749 §4.4): minting them (`issue/2`, for
-  `AlterneraWeb.TokenController`) and signing a caller in at a reverse
+  `AlterneraWeb.TokenController`) and signing a client in at a reverse
   site with one (`check/3`, the `tenant_token` method of
   `Proxy.ReverseSignIn`).
 
   ## Minting
 
-  The client is a proxy user: `client_id` is the user's id and the client
+  The client is a client: `client_id` is the user's id and the client
   secret is one of its API keys (`Proxy.ApiKeySignIn.resolve_client/2`:
   known, active, not expired, its user active, the tenant enabled). The
   token names one reverse site of the tenant as its audience, picked by the
@@ -20,9 +20,9 @@ defmodule Alternera.Proxy.AccessToken do
   `token_scopes` (`invalid_scope` otherwise); none asked for grants them
   all.
 
-  The token is a JWT signed with the tenant's caller key
-  (`CallerAssertion.sign/3`) under the header `typ` `at+jwt` (RFC 9068),
-  with `iss` the tenant's issuer (`CallerAssertion.issuer/1`), `sub` and
+  The token is a JWT signed with the tenant's signing key
+  (`ClientIdentityToken.sign/3`) under the header `typ` `at+jwt` (RFC 9068),
+  with `iss` the tenant's issuer (`ClientIdentityToken.issuer/1`), `sub` and
   `client_id` the user's id, `aud` the site's origin (`https://host`),
   `scope` when any is granted, `iat`, `nbf`, `exp` (the tenant's
   `access_token_lifetime_s` later), a random `jti`, and `alternera_key_id`,
@@ -32,9 +32,9 @@ defmodule Alternera.Proxy.AccessToken do
 
   A bearer token counts as presented when it is shaped as a JWT and its
   `iss` is the tenant's issuer; any other goes to the other methods. It
-  signs in when its `typ` is `at+jwt` (so a caller assertion, which shares
+  signs in when its `typ` is `at+jwt` (so a client identity token, which shares
   issuer and key, is refused), it is ES256 and verifies with a key of the
-  tenant's key set (`CallerAssertion.key_set/1`), `exp` and `nbf` hold
+  tenant's key set (`ClientIdentityToken.key_set/1`), `exp` and `nbf` hold
   (`JwtSignIn.check_time/1`), an `aud` names this site (its host resolves
   to the site through `SiteCache.match/1`), and its key still signs in at
   the site (`ApiKeySignIn.key_by_id/3`) as the user `sub` names. Revoking
@@ -47,8 +47,8 @@ defmodule Alternera.Proxy.AccessToken do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.Proxy.ApiKeySignIn
-  alias Alternera.Proxy.CallerAssertion
-  alias Alternera.Proxy.CallerNetworks
+  alias Alternera.Proxy.ClientIdentityToken
+  alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.SiteCache
 
@@ -61,7 +61,7 @@ defmodule Alternera.Proxy.AccessToken do
   @typedoc "What a request signed in with a token carries, merged into `auth_info`."
   @type identity :: %{
           method: :tenant_token,
-          proxy_user_id: String.t(),
+          client_id: String.t(),
           display_name: String.t(),
           tenant_id: String.t(),
           api_key_id: String.t(),
@@ -83,7 +83,7 @@ defmodule Alternera.Proxy.AccessToken do
   `tenant_id`, asked from the client address `client_ip`. Answers
   `{:ok, %{access_token, expires_in, scope}}` or an RFC 6749 error;
   `access_denied` when the client authenticated from an address outside its
-  proxy user's allowed networks (`Proxy.CallerNetworks`).
+  client's allowed networks (`Proxy.ClientNetworks`).
   """
   @spec issue(String.t(), map(), :inet.ip_address() | String.t() | nil) ::
           {:ok, %{access_token: String.t(), expires_in: pos_integer(), scope: String.t() | nil}}
@@ -106,7 +106,7 @@ defmodule Alternera.Proxy.AccessToken do
 
   defp client(tenant_id, %{"client_id" => id, "client_secret" => secret}) do
     case ApiKeySignIn.resolve_client(secret, tenant_id) do
-      {:ok, %{proxy_user_id: ^id} = client} -> {:ok, client}
+      {:ok, %{client_id: ^id} = client} -> {:ok, client}
       {:ok, _other} -> {:error, "invalid_client", "client authentication failed"}
       {:error, _detail} -> {:error, "invalid_client", "client authentication failed"}
       {:unavailable, _detail} -> {:error, "server_error", "the client could not be checked"}
@@ -116,10 +116,10 @@ defmodule Alternera.Proxy.AccessToken do
   defp client(_tenant_id, _params),
     do: {:error, "invalid_client", "client_id and client_secret are required"}
 
-  # A token is minted from an API key, so a client whose proxy user does not
+  # A token is minted from an API key, so a client that does not
   # sign in with keys (`Accounts.SignInMethods`) gets none.
   defp uses_keys(client) do
-    case CallerNetworks.methods(client.proxy_user_id) do
+    case ClientNetworks.methods(client.client_id) do
       {:ok, methods, _match} ->
         if :api_key in methods,
           do: :ok,
@@ -134,7 +134,7 @@ defmodule Alternera.Proxy.AccessToken do
   # gets none; the token is checked again where it is used, since a token
   # carried elsewhere would otherwise get round the restriction.
   defp within_networks(client, client_ip) do
-    case CallerNetworks.check(client.proxy_user_id, client_ip) do
+    case ClientNetworks.check(client.client_id, client_ip) do
       :ok -> :ok
       {:error, detail} -> {:error, "access_denied", detail}
       {:unavailable, _detail} -> {:error, "server_error", "the client could not be checked"}
@@ -239,9 +239,9 @@ defmodule Alternera.Proxy.AccessToken do
 
     claims =
       %{
-        "iss" => CallerAssertion.issuer(tenant_id),
-        "sub" => client.proxy_user_id,
-        "client_id" => client.proxy_user_id,
+        "iss" => ClientIdentityToken.issuer(tenant_id),
+        "sub" => client.client_id,
+        "client_id" => client.client_id,
         "aud" => audience,
         "iat" => now,
         "nbf" => now,
@@ -251,7 +251,7 @@ defmodule Alternera.Proxy.AccessToken do
       }
       |> put_scope(scopes)
 
-    case CallerAssertion.sign(tenant_id, claims, @typ) do
+    case ClientIdentityToken.sign(tenant_id, claims, @typ) do
       {:ok, token} ->
         {:ok, token}
 
@@ -282,7 +282,7 @@ defmodule Alternera.Proxy.AccessToken do
 
   def check(reverse, token, tenant_id) do
     with {:ok, header, claims} <- JwtSignIn.peek(token),
-         true <- claims["iss"] == CallerAssertion.issuer(tenant_id) || :absent do
+         true <- claims["iss"] == ClientIdentityToken.issuer(tenant_id) || :absent do
       case verify(reverse, header, token, tenant_id) do
         {:ok, identity} -> {:ok, identity}
         {:error, detail} -> {:error, "tenant token: #{detail}"}
@@ -301,7 +301,7 @@ defmodule Alternera.Proxy.AccessToken do
       {:ok,
        %{
          method: :tenant_token,
-         proxy_user_id: client.proxy_user_id,
+         client_id: client.client_id,
          display_name: client.display_name,
          tenant_id: client.tenant_id,
          api_key_id: client.key_id,
@@ -341,10 +341,10 @@ defmodule Alternera.Proxy.AccessToken do
       {:error, "the signature does not verify"}
   end
 
-  # The tenant's key set; one that cannot be read (`CallerAssertion.key_set/1`
-  # logs why) is the proxy's failure, not the caller's.
+  # The tenant's key set; one that cannot be read (`ClientIdentityToken.key_set/1`
+  # logs why) is the proxy's failure, not the client's.
   defp tenant_key_set(tenant_id) do
-    case CallerAssertion.key_set(tenant_id) do
+    case ClientIdentityToken.key_set(tenant_id) do
       {:ok, key_set} -> {:ok, key_set}
       {:error, _detail} -> {:unavailable, "the tenant's key set could not be read"}
     end
@@ -371,8 +371,8 @@ defmodule Alternera.Proxy.AccessToken do
   defp check_key(%{"alternera_key_id" => key_id, "sub" => sub}, site_id, tenant_id)
        when is_binary(key_id) and is_binary(sub) do
     case ApiKeySignIn.key_by_id(key_id, site_id, tenant_id) do
-      {:ok, %{proxy_user_id: ^sub} = client} -> {:ok, client}
-      {:ok, _other} -> {:error, "key #{key_id} is another proxy user's"}
+      {:ok, %{client_id: ^sub} = client} -> {:ok, client}
+      {:ok, _other} -> {:error, "key #{key_id} is another client's"}
       {:error, detail} -> {:error, detail}
       {:unavailable, detail} -> {:unavailable, detail}
     end

@@ -43,7 +43,7 @@ defmodule Alternera.Integration.ForwardProxyConnectionQuotaTest do
         max_concurrent_connections: 1
       })
 
-    proxy_user = create_proxy_user(tenant)
+    client = create_client(tenant)
     on_exit(fn -> ConnectionAdmission.reset_tenant_connection_count(tenant.id) end)
 
     %{port: port} = start_forward_proxy!()
@@ -52,7 +52,7 @@ defmodule Alternera.Integration.ForwardProxyConnectionQuotaTest do
       port: port,
       tenant: tenant,
       origin: start_plain_origin!(),
-      auth: basic(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+      auth: basic(client.username, client.__metadata__[:plaintext_password])
     }
   end
 
@@ -84,7 +84,7 @@ defmodule Alternera.Integration.ForwardProxyConnectionQuotaTest do
     # H1-only outbound. Credentials in the first HEADERS frame resolve the
     # tenant too late for that and the codec dials the origin as h2c.
     setup ctx do
-      ip_user = create_proxy_user(ctx.tenant, %{auth_methods: [:ip], auth_match: :any})
+      ip_user = create_client(ctx.tenant, %{auth_methods: [:ip], auth_match: :any})
       create_proxy_ip(ip_user, ctx.tenant, "127.0.0.1")
 
       # The IP cache is global ETS that outlives the sandbox rollback.

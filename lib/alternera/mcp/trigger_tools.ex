@@ -76,7 +76,7 @@ defmodule Alternera.Mcp.TriggerTools do
       description """
       Create a pipeline trigger, or change one (trigger_id). A run calls
       the pipeline (private or not) the way a Call step does, with `inputs`
-      as its call inputs, inside an exchange made as proxy_user_id and
+      as its call inputs, inside an exchange made as as_client_id and
       recorded under http://triggers.alternera/<name>; its upstream is
       never dialed. A run is empty when the pipeline returns nothing (a
       queue poll that brought no message), failed on a status of 400 or
@@ -95,9 +95,9 @@ defmodule Alternera.Mcp.TriggerTools do
       argument :pipeline_id, :uuid,
         description: "The pipeline each run calls (required to create)"
 
-      argument :proxy_user_id, :uuid,
+      argument :as_client_id, :uuid,
         description:
-          "The proxy user a run is made as, active and granted to pipelines (required to create)"
+          "The client a run is made as, active and granted to pipelines (required to create)"
 
       argument :enabled, :boolean, description: "Whether it runs"
 

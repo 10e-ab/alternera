@@ -41,9 +41,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
 
   attr :editing, :map,
     required: true,
-    doc: "this client's place in the editing session, nil outside one"
+    doc: "this participant's place in the editing session, nil outside one"
 
-  attr :editing_clients, :list, required: true
+  attr :editing_participants, :list, required: true
 
   attr :presence_in_frame?, :boolean,
     default: false,
@@ -103,7 +103,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
         <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
       </.link>
       <%!-- The draft's note, in the heading's line: empty (its
-         placeholder) until the draft has changes, so another client's
+         placeholder) until the draft has changes, so another participant's
          first change never moves anything; the discard question
          replaces the note in place. The note and its placeholder sit in
          one element: as two siblings of the columns, their swap (the
@@ -192,8 +192,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
       >
         <EditingPresence.header
           id_prefix={@dom_prefix <> "editing"}
-          clients={@editing_clients}
-          me={@editing.client_id}
+          participants={@editing_participants}
+          me={@editing.participant_id}
         />
       </div>
     </div>
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
 
   attr :editing_watching, :list,
     required: true,
-    doc: "the names of who is editing while this client watches, nil while it edits"
+    doc: "the names of who is editing while this participant watches, nil while it edits"
 
   attr :editing_can_start, :boolean, required: true
   attr :editing_diverged, :map, required: true

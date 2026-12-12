@@ -54,7 +54,7 @@ defmodule AlterneraWeb.UserDocsAppLinksTest do
 
   test "the checker accepts a real screen and rejects a wrong path, tab or parameter" do
     assert problems("/monitor?monitor_tab=http") == []
-    assert problems("/tenants/{tenant}?tenants_tab=proxy") == []
+    assert problems("/tenants/{tenant}?tenants_tab=clients") == []
     assert problems("/settings?settings_tab=api") == []
     assert problems("/pipelines/new/flow") == []
 

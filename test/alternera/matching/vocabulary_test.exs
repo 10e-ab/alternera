@@ -67,9 +67,9 @@ defmodule Alternera.Matching.VocabularyTest do
                  "protocol",
                  "port",
                  "client_ip",
-                 "proxy_user",
-                 "caller_group",
-                 "caller_scope",
+                 "client",
+                 "client_group",
+                 "client_scope",
                  "boolean",
                  "request_body",
                  "request_body_json",
@@ -154,21 +154,21 @@ defmodule Alternera.Matching.VocabularyTest do
       assert_both(c, base_request(%{client_ip: "9.9.9.9"}), false)
     end
 
-    test "proxy_user" do
+    test "client" do
       user = "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
-      c = %{"type" => "proxy_user", "value" => user}
-      assert_both(c, base_request(%{auth_info: %{proxy_user_id: user}}), true)
+      c = %{"type" => "client", "value" => user}
+      assert_both(c, base_request(%{auth_info: %{client_id: user}}), true)
       assert_both(c, base_request(), false)
     end
 
-    test "caller_group" do
-      c = %{"type" => "caller_group", "value" => "partners"}
+    test "client_group" do
+      c = %{"type" => "client_group", "value" => "partners"}
       assert_both(c, base_request(%{auth_info: %{groups: ["ops", "partners"]}}), true)
       assert_both(c, base_request(), false)
     end
 
-    test "caller_scope" do
-      c = %{"type" => "caller_scope", "value" => "orders:write"}
+    test "client_scope" do
+      c = %{"type" => "client_scope", "value" => "orders:write"}
       assert_both(c, base_request(%{auth_info: %{scopes: ["orders:read", "orders:write"]}}), true)
       assert_both(c, base_request(%{auth_info: %{scopes: ["Orders:Write"]}}), false)
       assert_both(c, base_request(), false)

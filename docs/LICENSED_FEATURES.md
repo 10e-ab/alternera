@@ -33,7 +33,7 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
 These need no key and no feature flag, and work the same in both editions:
 the reverse proxy (its listeners, sites and server certificates), client
 sign-in at reverse sites (API keys, trusted issuers and token subjects,
-groups, access blocks on pipelines, usage plans, the Assert caller step and
+groups, access blocks on pipelines, usage plans, the Pass client identity step and
 the token endpoint), pipeline triggers, auth profiles, the protocol bridging
 policy, variables, every setting of the Configuration
 plugin, and scheduled pipeline tests, probes and scenarios. None of them is
@@ -118,12 +118,12 @@ Every feature falls into one of three categories:
 | `multi_tenant` | Mostly controls | Tenant switcher, switch action, member CRUD, search-share flag; plus membership list truncated to 1 | Pinned to one org; engine runs single-tenant |
 | `compiled_pipelines` | Control only | *Compiling* pipelines into versioned modules (`CompilationSupervisor.compile_tenant/2`, MCP activation, Pipelines page controls); evaluation is free | Pipelines run, always interpreted |
 | `compiled_tests` | Control only | The Tests page's compile and activate controls for mocks and spies; evaluation is free | Mocks and spies run, always interpreted |
-| `compiled_proxy_users` | Control only | Per-proxy-user version-pinning dropdowns | Proxy users work; can't pin per-user versions |
+| `compiled_clients` | Control only | Per-client version-pinning dropdowns | Clients work; can't pin per-user versions |
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
-| `environments` | Config surface + runtime | `Environment` writes and `reorder` (destroy stays free), writes of a non-global `Variable`, setting `environment_id` on a `ProxyUser` or `ReverseSite` (clearing stays free), the Environments page and the environment selects and filters, the reading of an environment's variables (`VariableSubstitutor`), the environment a request runs in (`RequestEnvironment`) and the applying of its settings (`EnvironmentSettings`), all for every environment but the tenant's built-in Saved one | The built-in Saved environment only: proxy users, reverse sites, replays and Try it out can run requests in it, on the saved pipelines, with the global variables and the tenant's settings; everything else resolves the global variables and runs in none; stored environments, their variables and the users' and sites' choices stay and come back with the licence |
+| `environments` | Config surface + runtime | `Environment` writes and `reorder` (destroy stays free), writes of a non-global `Variable`, setting `environment_id` on a `Client` or `ReverseSite` (clearing stays free), the Environments page and the environment selects and filters, the reading of an environment's variables (`VariableSubstitutor`), the environment a request runs in (`RequestEnvironment`) and the applying of its settings (`EnvironmentSettings`), all for every environment but the tenant's built-in Saved one | The built-in Saved environment only: clients, reverse sites, replays and Try it out can run requests in it, on the saved pipelines, with the global variables and the tenant's settings; everything else resolves the global variables and runs in none; stored environments, their variables and the users' and sites' choices stay and come back with the licence |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/alternera/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
@@ -271,11 +271,11 @@ activating no version stay open.
 - `lib/alternera_web/live/tests_live.html.heex` — Compilation Controls
   panel hidden (`show_compile_panel?/2`)
 
-### `compiled_proxy_users` — Control only
+### `compiled_clients` — Control only
 
-Gates only the per-proxy-user version-pinning selectors (assigning a specific
-compiled mock or spy version to an individual proxy user; which pipelines a
-proxy user runs follows its environment, not a pin). Proxy-user CRUD is ungated,
+Gates only the per-client version-pinning selectors (assigning a specific
+compiled mock or spy version to an individual client; which pipelines a
+client runs follows its environment, not a pin). Client CRUD is ungated,
 and the per-user version attributes (`mock_version`, `spy_version`) are honored
 at runtime unconditionally.
 
@@ -283,12 +283,12 @@ at runtime unconditionally.
 those can only be created via `compiled_tests`. With no compiled versions there is
 nothing to pin regardless, so this gate is largely secondary.
 
-**Free tier:** Proxy users work normally; per-user compiled-version dropdowns
+**Free tier:** Clients work normally; per-user compiled-version dropdowns
 hidden.
 
 **Enforcement:**
-- `lib/alternera_web/live/tenant_show/proxy_users_tab.ex` — `has_any_versions?/2`
-- `lib/alternera_web/live/tenant_show/proxy_users_tab.html.heex` — version dropdowns wrapped
+- `lib/alternera_web/live/tenant_show/clients_tab.ex` — `has_any_versions?/2`
+- `lib/alternera_web/live/tenant_show/clients_tab.html.heex` — version dropdowns wrapped
 
 ### `rate_limiting` — Config only
 
@@ -416,7 +416,7 @@ exception to the rule that a downgraded installation keeps running what it
 has: the free tier is the global variables, and an environment's values would
 otherwise keep resolving with no page left to see or change them.
 
-A proxy user and a reverse site name the environment their requests run in
+A client and a reverse site name the environment their requests run in
 (`environment_id`). Setting one goes through a `ChangingAnyAttribute` policy
 with `forbid_unless Alternera.Policies.EnvironmentAllowed`: the licence, or
 the built-in Saved environment; clearing it back to none stays free.
@@ -427,8 +427,8 @@ environment's settings only with the licence too, and reads Saved as
 following saves without it; they do not need `configuration_plugin`, which
 gates the same keys on a Configuration step.
 
-**Free tier:** Saved beside Live: the proxy user and reverse site forms, the
-Workbench's proxy user and site tabs, Replay, Try it out, the header picker
+**Free tier:** Saved beside Live: the client and reverse site forms, the
+Workbench's client and site tabs, Replay, Try it out, the header picker
 and the Environment filter of the monitor and the executions offer Saved
 alone (`AlterneraWeb.Components.EnvironmentTag.stages/2`). No Environments
 page, no other environment, no environment variables or settings, no
@@ -438,7 +438,7 @@ environment selects in the test editor, scenarios or triggers.
 - `lib/alternera/testing/environment.ex` — `forbid_unless` policy
 - `lib/alternera/testing/variable.ex` — validation on non-global writes
 - `lib/alternera/testing/variable_substitutor.ex` — `licensed_environment/1`
-- `lib/alternera/accounts/proxy_user.ex`, `lib/alternera/proxy/reverse_site.ex`
+- `lib/alternera/accounts/client.ex`, `lib/alternera/proxy/reverse_site.ex`
   (`lib/alternera/policies/environment_allowed.ex`)
   — `ChangingAnyAttribute` policy on `environment_id`
 - `lib/alternera/proxy/request_environment.ex` — `resolve/2`
@@ -523,7 +523,7 @@ is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
 
 `compiled_versions_to_keep` (compiled pipeline/mock/spy versions kept per kind by
 `DataCleanupWorker` → `CompiledVersionPruner`; the active and any
-proxy-user-pinned versions are always kept; 0 = keep all) is a storage cap and
+client-pinned versions are always kept; 0 = keep all) is a storage cap and
 is **not** gated.
 
 Uniformity is enforced by the **worker**, not by forcing all columns equal: when
@@ -658,7 +658,7 @@ failures**).
 **Free tier:** one editing user per session. The same user may edit from a
 second tab; anyone else who asks to edit is refused with
 `{:editor_cap, names}` and joins as a watcher, which is not limited. Editors
-on other instances count, by their `Editing.Client` rows. Agents (a client
+on other instances count, by their `Editing.Participant` rows. Agents (a client
 whose actor is an API key) neither count nor are refused, so one person and
 their agents can work together. Review works the same way:
 `{:review_cap, names}` refuses a second reviewer, who then reviews on
@@ -771,7 +771,7 @@ code before relying on this — enforcement drifts.
 | `super_admin_bypass` | `SuperAdminCheck` Ash policy on ~20 resources; all paths deny on free tier |
 | `multi_user` | Single Ash `create` policy on `User`; MCP `create_user` routes through it (no `authorize?: false`) |
 | `metrics` | Collector GenServer not started; all APIs funnel through `ensure_started/0` → `:disabled` |
-| `environments` | `forbid_unless` on `Environment` writes and on setting a proxy user's or site's `environment_id` (Saved aside); `VariableSubstitutor` reads no environment's variables and `RequestEnvironment` resolves none but Saved without it |
+| `environments` | `forbid_unless` on `Environment` writes and on setting a client's or site's `environment_id` (Saved aside); `VariableSubstitutor` reads no environment's variables and `RequestEnvironment` resolves none but Saved without it |
 
 ### Leaks found by the audit (now fixed)
 
@@ -781,7 +781,7 @@ code before relying on this — enforcement drifts.
 | 2 | `test_staleness` | Two visible "Check Staleness" buttons (guarded only by `type == :mock`); `check_staleness` handler ungated → `CaseClauseError` on free tier; apply/dismiss candidate handlers ungated; no data-layer gate on `TestUpdateCandidate`. | HIGH |
 | 3 | `rate_limiting` | MCP `update_tenant_rate_limits` ungated; `PATCH /api/system/tenants/:id` uses `authorize?: false` and accepted rate-limit fields — reachable by any User API key. | HIGH |
 | 4 | `compiled_rules` (now `compiled_pipelines` and `compiled_tests`) | MCP `compile_rules` / `set_active_rule_version` / `deactivate_rules` ungated; `CompilationSupervisor.compile_tenant` choke point had no check. | MEDIUM |
-| 5 | `compiled_proxy_users` | LiveView `update_user_version` handler ungated (the version-pin MCP tools don't expose those fields, so no MCP vector). | MEDIUM |
+| 5 | `compiled_clients` | LiveView `update_user_version` handler ungated (the version-pin MCP tools don't expose those fields, so no MCP vector). | MEDIUM |
 
 ### Fixes applied (2026-07-23)
 
@@ -792,7 +792,7 @@ and asserts the enforcing path denies the operation, with a positive control).
 
 **Design rule: reverting to the free-tier default is always allowed.** Every
 gate only blocks moves *away from* the free-tier default. Moves *back to* it —
-`rate_limit_enabled: false`, clearing a proxy-user
+`rate_limit_enabled: false`, clearing a client
 version pin (nil), removing a tenant member, deactivating compiled pipelines /
 `activate_compiled_pipelines(null)`, disabling compiled tests — stay open with the
 feature off, so a downgraded install is never locked into licensed settings it
@@ -810,7 +810,7 @@ install starts there); the comparison lives in
   `changeset.atomics` (as a cast literal), not `changeset.attributes` — a
   non-literal expression atomic can't be compared statically and conservatively
   counts as non-default. Used for the rate-limit, advanced-retention,
-  staleness-tuning, masking-access and proxy-user-version field gates.
+  staleness-tuning, masking-access and client-version field gates.
 - `Alternera.Licensing.sets_non_default?/3` — true when a value differs from
   the attribute's declared default; shared by the Ash check and the two
   `authorize?: false` source-level gates.
@@ -822,8 +822,8 @@ the revert rule above):
   `:destroy` is deliberately ungated (removal moves back toward single-user).
 - `Tenant` `:update`/`:update_rate_limits` when a rate-limit field changes →
   `forbid_unless :rate_limiting`.
-- `ProxyUser` create/update when a version-pin field changes →
-  `forbid_unless :compiled_proxy_users`.
+- `Client` create/update when a version-pin field changes →
+  `forbid_unless :compiled_clients`.
 - `TestUpdateCandidate` all actions → `forbid_unless :test_staleness`
   (`policy always()`). On reads this manifests as an empty result set (Ash
   filters unauthorized reads), which is still "blocked".
@@ -856,7 +856,7 @@ skip Ash policies (both only gate non-default values, per the revert rule):
 - Both "Check Staleness" buttons hidden via `:if feature_enabled?(:test_staleness)`;
   the `check_staleness` handler and all apply/dismiss candidate handlers (in both
   `tests_list_tab.ex` and `tests_live.ex`) gate early.
-- The proxy-user `update_user_version` handler gates on `:compiled_proxy_users`
+- The client `update_user_version` handler gates on `:compiled_clients`
   only when pinning a version (clearing the pin stays open).
 - `tests_live.ex` `toggle_compiled_enabled` gates only the enabling direction;
   `users_tab.ex` `delete_member` is ungated (matches the destroy policy).
@@ -875,7 +875,7 @@ Most leaks traced to two shared patterns, not independent bugs:
    entirely. This is what makes `multi_tenant` fully open over MCP.
 
 Plus a structural gap (**since addressed** — see "Fixes applied" above): the audit
-found **no `FeatureEnabled` policy on `Tenant`, `UserTenantMembership`, `ProxyUser`,
+found **no `FeatureEnabled` policy on `Tenant`, `UserTenantMembership`, `Client`,
 or `TestUpdateCandidate`** — those features were enforced only in LiveView/UI
 handlers, which MCP and controllers bypass. The fix replicated the data-layer Ash
 policy pattern already used by `multi_user`, and added explicit source-level strips/guards for the two
@@ -889,7 +889,7 @@ tools) that Ash policies cannot cover.
    actor) is still rate-limited on free tier despite the hidden config card.
    Mitigated by the revert rule: setting `rate_limit_enabled: false` (and
    nil-ing thresholds) stays allowed on free tier through every surface.
-2. **`compiled_proxy_users` is effectively redundant.** It hides dropdowns that can
+2. **`compiled_clients` is effectively redundant.** It hides dropdowns that can
    only be populated by `compiled_pipelines` or `compiled_tests`; with no compiled versions there is
    nothing to pin.
 3. **`:features` config key is shared** by both `Alternera.Licensing` overrides

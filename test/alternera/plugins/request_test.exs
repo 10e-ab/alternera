@@ -94,7 +94,7 @@ defmodule Alternera.Plugins.RequestTest do
         "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
         "headers" => [%{"name" => "Accept", "value" => "application/json"}],
         "target" => %{"in" => "vars", "name" => "result"},
-        "proxy_user_id" => @user
+        "as_client_id" => @user
       },
       overrides
     )
@@ -250,8 +250,8 @@ defmodule Alternera.Plugins.RequestTest do
       assert {:error, ["headers 1: Host is the proxy's to set"]} =
                Request.init(settings(%{"headers" => [%{"name" => "Host", "value" => "x"}]}))
 
-      assert {:error, ["proxy_user_id is required"]} =
-               Request.init(Map.delete(settings(), "proxy_user_id"))
+      assert {:error, ["as_client_id is required"]} =
+               Request.init(Map.delete(settings(), "as_client_id"))
 
       # A step without a target is allowed now (spec 056): its targets may
       # be empty, the call made for its side effect alone.
@@ -330,7 +330,7 @@ defmodule Alternera.Plugins.RequestTest do
       assert call.method == "POST"
       assert call.url == "https://api.example.com/v2/translate?lang=sv"
       assert call.headers == [{"Accept", "application/json"}]
-      assert call.proxy_user_id == @user
+      assert call.as_client_id == @user
       assert call.tenant_id == "tenant-1"
       assert call.parent_exchange_id == "exchange-1"
       assert call.depth == 1
@@ -361,7 +361,7 @@ defmodule Alternera.Plugins.RequestTest do
 
       caller = %{
         method: :api_key,
-        proxy_user_id: "caller-1",
+        client_id: "caller-1",
         display_name: "Orders app",
         api_key_id: "key-1",
         groups: ["partners"]
@@ -372,7 +372,7 @@ defmodule Alternera.Plugins.RequestTest do
 
       assert call.on_behalf_of == %{
                method: :api_key,
-               proxy_user_id: "caller-1",
+               client_id: "caller-1",
                display_name: "Orders app",
                groups: ["partners"]
              }
@@ -958,7 +958,7 @@ defmodule Alternera.Plugins.RequestTest do
 
       assert %{
                would_call: "POST https://api.example.com/v2/translate?lang=sv",
-               as_proxy_user_id: @user
+               as_client_id: @user
              } = summary(result)
     end
 

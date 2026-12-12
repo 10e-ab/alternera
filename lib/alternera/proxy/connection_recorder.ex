@@ -57,7 +57,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:local_ip, attrs[:local_ip])
       |> maybe_put(:local_port, attrs[:local_port])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
-      |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
+      |> maybe_put(:client_id, dump_uuid(attrs[:client_id]))
       # Feature 029 (secure ingress): proxy-leg TLS + pinned client cert.
       |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
       |> maybe_put(:client_cert_fingerprint, attrs[:client_cert_fingerprint])
@@ -76,7 +76,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
        %{
          id: id,
          connection_id: attrs[:connection_id],
-         # Callers pass an atom (:https, :http2). The row above stores it as
+         # Clients pass an atom (:https, :http2). The row above stores it as
          # text, so the list query returns a string; a live row carrying the
          # atom could never match the tab's Type filter, which compares
          # against the select's string value.
@@ -102,9 +102,9 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          tls_to_proxy: attrs[:tls_to_proxy],
          client_cert_fingerprint: attrs[:client_cert_fingerprint],
          # display_name is broadcast-only (live rows show the name without a
-         # DB roundtrip); persisted rows resolve it via a proxy_users join.
-         proxy_user_id: attrs[:proxy_user_id],
-         proxy_user_display_name: attrs[:proxy_user_display_name],
+         # DB roundtrip); persisted rows resolve it via a clients join.
+         client_id: attrs[:client_id],
+         client_display_name: attrs[:client_display_name],
          local_ip: attrs[:local_ip],
          local_port: attrs[:local_port],
          connected_at: now,
@@ -137,7 +137,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       attrs
       |> Map.put(:tenant_id, tenant_id)
       |> Map.put(:auth_method, auth_method)
-      |> Map.merge(proxy_user_attrs(auth_info))
+      |> Map.merge(client_attrs(auth_info))
     )
   end
 
@@ -157,7 +157,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   def record_inbound_close(id, close_reason \\ :normal, stats \\ %{}) when is_binary(id) do
     now = DateTime.utc_now()
     reason_str = stringify_reason(close_reason)
-    # Allow callers to pass tenant_id to skip the SELECT query
+    # Allow clients to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
     spawn_followup_writer(id, "inbound connection close", fn ->
@@ -299,21 +299,21 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   established.
 
   The TLS leg (feature 029) opens its inbound row at handshake time, but a
-  proxy user whose `auth_match` is `:all` with `:password` selected still
+  client whose `auth_match` is `:all` with `:password` selected still
   owes credentials on the first request head — until those arrive, the row
   must not claim the connection was authenticated. Called only on success,
   so a connection that never authenticates keeps an unattributed row.
   """
   @spec update_inbound_auth(binary(), String.t() | nil, map() | nil) :: :ok
   def update_inbound_auth(id, auth_method, auth_info) when is_binary(id) do
-    # inbound_connections carries only proxy_user_id (no display name), and
+    # inbound_connections carries only client_id (no display name), and
     # raw table writes take dumped UUIDs — exactly like record_inbound_open/1.
-    proxy_user_id = auth_info |> proxy_user_attrs() |> Map.get(:proxy_user_id)
+    client_id = auth_info |> client_attrs() |> Map.get(:client_id)
 
     updates =
       []
       |> maybe_add_field(:auth_method, auth_method)
-      |> maybe_add_field(:proxy_user_id, dump_uuid(proxy_user_id))
+      |> maybe_add_field(:client_id, dump_uuid(client_id))
 
     if updates != [] do
       spawn_followup_writer(id, "inbound auth stamp", fn ->
@@ -332,7 +332,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
         if updated == 0 do
           Logger.warning(
             "[ConnectionRecorder] inbound auth stamp matched no open row for #{id}; " <>
-              "the connection will be recorded without its proxy user"
+              "the connection will be recorded without its client"
           )
         end
       end)
@@ -509,7 +509,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   # --- Helpers ---
 
-  # Spawns an async DB-writer process that explicitly carries the caller's
+  # Spawns an async DB-writer process that explicitly carries the client's
   # `$callers` chain. In production this is a harmless no-op; under the Ecto SQL
   # sandbox (tests) it lets the spawned process resolve the owner connection via
   # allowance-by-caller, so writes are visible to the test's checked-out
@@ -547,7 +547,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # final information rather than a lost race: the insert was permanently
   # rejected (already logged loudly) or the row's partition was dropped under
   # a connection that outlived its retention. Neither is retriable, and
-  # neither is the caller's fault — one line at info, no error, no backoff.
+  # neither is the client's fault — one line at info, no error, no backoff.
   defp log_missing_row(0, table, id) do
     Logger.info(
       "[ConnectionRecorder] #{table} row #{id} no longer exists; close not recorded " <>
@@ -564,17 +564,17 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # follows the open by microseconds (an SSRF-refused CONNECT, an immediate
   # econnrefused) could look up the id before the insert process was even
   # scheduled, find nothing, and run out of order — the exact race this
-  # exists to close. So the caller registers the pid and only then releases
+  # exists to close. So the client registers the pid and only then releases
   # the writer, which deregisters itself when it is done, whatever the
   # outcome.
   defp spawn_open_writer(id, label, fun) when is_binary(id) do
-    callers = [self() | Process.get(:"$callers", [])]
+    clients = [self() | Process.get(:"$callers", [])]
     table = open_writer_table()
     slot = RecordingTasks.enter()
 
     pid =
       spawn(fn ->
-        Process.put(:"$callers", callers)
+        Process.put(:"$callers", clients)
 
         receive do
           :run ->
@@ -601,14 +601,14 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # UPDATE is indistinguishable from success. Waiting means a zero-row result
   # is now MEANINGFUL: the insert is finished, so the row either exists or
   # never will (permanently rejected insert, or a partition dropped under a
-  # long-lived connection). Callers report that themselves; nothing retries a
+  # long-lived connection). Clients report that themselves; nothing retries a
   # row that is not coming.
   defp spawn_followup_writer(id, label, fun) when is_binary(id) do
-    callers = [self() | Process.get(:"$callers", [])]
+    clients = [self() | Process.get(:"$callers", [])]
     slot = RecordingTasks.enter()
 
     spawn(fn ->
-      Process.put(:"$callers", callers)
+      Process.put(:"$callers", clients)
 
       try do
         await_open_writer(id, label)
@@ -677,12 +677,12 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   # Converts tenant_id to string UUID for broadcasting.
   # Two cases:
-  #   known_tenant_id set  → caller passed a string UUID; use it directly.
+  #   known_tenant_id set  → client passed a string UUID; use it directly.
   #                          (tenant_id here is the dumped binary from dump_uuid/1,
   #                          not the original string — so we cannot use it.)
   #   known_tenant_id nil  → tenant_id is raw binary from the DB; cast it to string.
   # The byte_size guard additionally rejects accidental 16-byte binary UUIDs from
-  # callers, which would otherwise pass is_binary/1 and silently produce garbage topics.
+  # clients, which would otherwise pass is_binary/1 and silently produce garbage topics.
   defp ensure_string_uuid(known_tenant_id, _db_tenant_id)
        when is_binary(known_tenant_id) and byte_size(known_tenant_id) == 36,
        do: known_tenant_id
@@ -740,21 +740,21 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   end
 
   @doc """
-  Proxy-user attribution attrs for `record_inbound_open/1`, from the
-  Authenticator's `auth_info` map (which carries `:proxy_user_id` alongside
+  Client attribution attrs for `record_inbound_open/1`, from the
+  Authenticator's `auth_info` map (which carries `:client_id` alongside
   `:display_name`). Merge like `local_addr_attrs/1`. `%{}` when auth never
   resolved a user, so the row's fields stay nil (unknown), never fabricated.
   """
-  @spec proxy_user_attrs(map() | nil) :: map()
-  def proxy_user_attrs(%{proxy_user_id: proxy_user_id} = auth_info)
-      when is_binary(proxy_user_id) do
+  @spec client_attrs(map() | nil) :: map()
+  def client_attrs(%{client_id: client_id} = auth_info)
+      when is_binary(client_id) do
     %{
-      proxy_user_id: proxy_user_id,
-      proxy_user_display_name: Map.get(auth_info, :display_name)
+      client_id: client_id,
+      client_display_name: Map.get(auth_info, :display_name)
     }
   end
 
-  def proxy_user_attrs(_), do: %{}
+  def client_attrs(_), do: %{}
 
   @doc """
   Kernel-maintained wire-level byte counters for an open socket, as a stats

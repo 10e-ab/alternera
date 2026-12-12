@@ -108,7 +108,7 @@ it is recorded.
 
 Two kinds of identity exist and must not be confused:
 
-* *Proxy users* (`Accounts.ProxyUser`) are credentials a client presents to
+* *Clients* (`Accounts.Client`) are credentials a client presents to
   the data plane: a username and password, a source IP address, a client
   certificate, or a combination. Each belongs to one tenant, and its
   display name is what appears in the recorded rows.
@@ -131,7 +131,7 @@ In order, on the forward door:
 . *Classification*. The first bytes decide whether this is plaintext
   HTTP/1.1, an HTTP/2 preface, or a TLS record.
 . *Authentication*. Basic credentials, the source IP, a client certificate,
-  or the relay preamble resolve to a proxy user and therefore a tenant. A
+  or the relay preamble resolve to a client and therefore a tenant. A
   failed attempt is rate-limited per source address.
 . *Interception*. Before the request is forwarded, the tenant's pipelines
   can rewrite it or change how it is forwarded, a mock can answer it without

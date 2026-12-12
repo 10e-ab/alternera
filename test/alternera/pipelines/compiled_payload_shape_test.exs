@@ -17,8 +17,8 @@ defmodule Alternera.Pipelines.CompiledPayloadShapeTest do
   alias Alternera.Pipelines
 
   @shape_keys [
+    :access_clients,
     :access_groups,
-    :access_proxy_users,
     :access_scopes,
     :body_conditions,
     :body_max_bytes,

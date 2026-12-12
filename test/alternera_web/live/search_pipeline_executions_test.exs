@@ -3,7 +3,7 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
   The Pipeline Executions type on the Search page, end to end: the simple
   filters (pipeline name, outcome, host, processing time), the execution_id
   deep link, expanding a row into the Executions tab's details, sorting,
-  the tree, the three graphs, advanced mode, and the exchange's caller and
+  the tree, the three graphs, advanced mode, and the exchange's client and
   usage plan copied onto each row.
   """
   use AlterneraWeb.ConnCase, async: true
@@ -49,8 +49,8 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
         step_time_us: 400,
         response_time_us: 12_000,
         status_code: 200,
-        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
-        caller_name: "Partner A",
+        client_ref: "client:0192f3a0-0000-7000-8000-000000000001",
+        client_name: "Partner A",
         usage_plan_id: gold.id
       })
 
@@ -65,8 +65,8 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
         status_code: 502,
         success: false,
         error_message: "upstream refused the connection",
-        caller_key: "subject:0192f3a0-0000-7000-8000-0000000000aa:svc-reports",
-        caller_name: "svc-reports"
+        client_ref: "subject:0192f3a0-0000-7000-8000-0000000000aa:svc-reports",
+        client_name: "svc-reports"
       })
 
     other =
@@ -236,29 +236,29 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
     assert render(view) =~ "Auth header"
   end
 
-  test "the Caller filter matches the exchange's caller by name or key", ctx do
+  test "the Client filter matches the exchange's client by name or key", ctx do
     {:ok, view, _html} =
-      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&caller=partner%20a|svc-")
+      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&client=partner%20a|svc-")
 
     await(view, &(&1 =~ "shop-alpha.example.test/cart" and &1 =~ "shop-alpha.example.test/pay"))
     refute render(view) =~ "login-beta.example.test"
 
     {:ok, view, _html} =
-      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&caller=subject:")
+      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&client=subject:")
 
     await(view, &(&1 =~ "shop-alpha.example.test/pay"))
     refute render(view) =~ "shop-alpha.example.test/cart"
   end
 
-  test "the tree groups by caller and usage plan", ctx do
+  test "the tree groups by client and usage plan", ctx do
     {:ok, view, _html} =
       live(
         log_in_user(ctx.conn, ctx.user),
-        @all_path <> "&search_view=tree&search_group_by=caller,plan"
+        @all_path <> "&search_view=tree&search_group_by=client,plan"
       )
 
     await(view, &(&1 =~ "Partner A"))
-    assert has_element?(view, "#search-remove-group-key-caller")
+    assert has_element?(view, "#search-remove-group-key-client")
     assert has_element?(view, "#search-remove-group-key-plan")
     html = render(view)
     assert html =~ "svc-reports"
@@ -288,11 +288,11 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
       refute render(view) =~ "login-beta.example.test"
     end
 
-    test "Caller and Usage Plan conditions match the copied caller", ctx do
-      query = tree([%{"field" => "caller", "operator" => "not_contains", "value" => "partner"}])
+    test "Client and Usage Plan conditions match the copied client", ctx do
+      query = tree([%{"field" => "client", "operator" => "not_contains", "value" => "partner"}])
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), advanced_path(query))
 
-      # Negated, the execution of no caller stays.
+      # Negated, the execution of no client stays.
       await(view, &(&1 =~ "login-beta.example.test" and &1 =~ "shop-alpha.example.test/pay"))
       refute render(view) =~ "shop-alpha.example.test/cart"
 

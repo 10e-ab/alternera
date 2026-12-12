@@ -51,8 +51,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.AuthRenewal
   alias Alternera.Proxy.BodySpool
   alias Alternera.Proxy.BridgePolicy
-  alias Alternera.Proxy.CallerLimits
   alias Alternera.Proxy.CertificateErrorRecorder
+  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ExchangeBuffer
@@ -67,7 +67,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.PassthroughStatsCollector
   alias Alternera.Proxy.ProxyHelpers
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.ReverseHeaders
@@ -218,7 +218,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           close_inbound_after(state, result)
       end
 
-      # `:idle` only picks the plain close above; to the caller an idle
+      # `:idle` only picks the plain close above; to the client an idle
       # keep-alive connection ended normally.
       if result == :idle, do: :ok, else: result
     rescue
@@ -250,7 +250,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # sign-ins (`serve_sign_in_blocked/3`); the H2 holder codec sends the same.
   @sign_in_blocked_body "Too Many Requests"
 
-  # The body of a reverse site's 403 to a caller outside its allowed
+  # The body of a reverse site's 403 to a client outside its allowed
   # networks (`serve_source_not_allowed/3`); the H2 holder codec sends the
   # same.
   @source_not_allowed_body "Forbidden"
@@ -404,11 +404,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # inbound connection's TLS metadata, lifetime, etc.
       inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
       # Threaded so the recording path attributes exchanges to the
-      # authenticated proxy user.
+      # authenticated client.
       auth_info: Keyword.get(opts, :auth_info),
       # The connection's own `auth_info`. On a reverse site that signs
-      # callers in, each request starts from it and adds its own caller
-      # (`sign_in/2`), so one request's caller never carries over to the
+      # clients in, each request starts from it and adds its own client
+      # (`sign_in/2`), so one request's client never carries over to the
       # next request of a keep-alive connection.
       connection_auth_info: Keyword.get(opts, :auth_info),
       # A pipeline's Request step served on a connection of its own
@@ -453,7 +453,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # Returns what `handle_connection/2` closes the connection on: `:ok`,
   # `:hijacked`, `{:error, reason}`, or `:idle` for a keep-alive connection
   # that sent no next request. `:idle` exists only to pick the plain close
-  # there, which hands its caller `:ok`; nothing outside should match on it.
+  # there, which hands its client `:ok`; nothing outside should match on it.
   defp loop(state) do
     # The last request's environment goes before the next head is read, so
     # a request refused before it gets its own is not recorded in it
@@ -705,10 +705,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A reverse site that signs callers in decides first, before the request
-  # is matched, mocked, recorded with a caller or dialled
+  # A reverse site that signs clients in decides first, before the request
+  # is matched, mocked, recorded with a client or dialled
   # (`Proxy.ReverseSignIn`). The connection's `auth_info` is the start of
-  # every request's; a signed-in caller is merged into it, and the
+  # every request's; a signed-in client is merged into it, and the
   # credential removed from the head so no step, recording or upstream
   # sees it.
   #
@@ -717,7 +717,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # door, and an address blocked for too many is answered 429 before its
   # credential is looked at, so guessing keys costs the guesser.
   #
-  # A caller that goes on is counted against its usage plan
+  # A client that goes on is counted against its usage plan
   # (`limited_request/3`) before anything else runs.
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
     state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
@@ -748,8 +748,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The forward door: only a proxy user's own plan applies, counted in the
-  # `forward` bucket (`Proxy.CallerLimits`).
+  # The forward door: only a client's own plan applies, counted in the
+  # `forward` bucket (`Proxy.ClientLimits`).
   defp forward_admitted_request(state, parsed),
     do: limited_request(state, parsed, state.client_ip)
 
@@ -760,24 +760,24 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp reverse_site_id(%{reverse: %{site_id: site_id}}), do: site_id
   defp reverse_site_id(_state), do: nil
 
-  # The caller's usage plan at this site (`Proxy.CallerLimits`): a caller
+  # The client's usage plan at this site (`Proxy.ClientLimits`): a client
   # over its rate or quota is answered 429 with `Retry-After` and the
   # RateLimit fields, before any pipeline, mock or upstream; one that
   # passes carries the fields to its response when the site asks for them
-  # (`put_caller_limit_fields/2`).
+  # (`put_client_limit_fields/2`).
   defp limited_request(state, parsed, client_ip) do
     scope = Map.get(state, :reverse) || :forward
 
     {result, plan_id} =
-      CallerLimits.check_with_plan(state.tenant_id, scope, state.auth_info, client_ip)
+      ClientLimits.check_with_plan(state.tenant_id, scope, state.auth_info, client_ip)
 
     # The plan goes on the recording, a refused request's too
-    # (`Proxy.RecordedCaller`), and so does the environment the request
+    # (`Proxy.RecordedClient`), and so does the environment the request
     # runs in, which its pipelines read their variables in
     # (`Proxy.RequestEnvironment`).
     auth_info =
       state.auth_info
-      |> RecordedCaller.put_plan(plan_id)
+      |> RecordedClient.put_plan(plan_id)
       |> RequestEnvironment.put(reverse_site_id(state))
 
     state = %{state | auth_info: auth_info}
@@ -787,22 +787,22 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         admitted_request(state, parsed)
 
       {:ok, fields} ->
-        admitted_request(state, put_caller_limit_fields(state, parsed, fields))
+        admitted_request(state, put_client_limit_fields(state, parsed, fields))
 
       {:refuse, reason, _retry_after_ms, fields} ->
-        serve_caller_limited(state, parsed, reason, fields)
+        serve_client_limited(state, parsed, reason, fields)
     end
   end
 
-  defp put_caller_limit_fields(%{reverse: %{rate_limit_fields: true}}, parsed, [_ | _] = fields),
-    do: Map.put(parsed, :caller_limit_fields, fields)
+  defp put_client_limit_fields(%{reverse: %{rate_limit_fields: true}}, parsed, [_ | _] = fields),
+    do: Map.put(parsed, :client_limit_fields, fields)
 
-  defp put_caller_limit_fields(_state, parsed, _fields), do: parsed
+  defp put_client_limit_fields(_state, parsed, _fields), do: parsed
 
-  # The upstream's own RateLimit fields give way to the caller's: they
+  # The upstream's own RateLimit fields give way to the client's: they
   # describe the plan this proxy enforces.
-  defp add_caller_limit_fields(
-         %{caller_limit_fields: fields} = parsed,
+  defp add_client_limit_fields(
+         %{client_limit_fields: fields} = parsed,
          resp_headers,
          raw_resp_head
        ) do
@@ -812,7 +812,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     {headers, head}
   end
 
-  defp add_caller_limit_fields(_parsed, resp_headers, raw_resp_head),
+  defp add_client_limit_fields(_parsed, resp_headers, raw_resp_head),
     do: {resp_headers, raw_resp_head}
 
   defp admitted_request(state, parsed) do
@@ -980,7 +980,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # otherwise re-record the stale mock, and the upstream route would
       # never be hit). Mirrors the legacy path skipping `TestExecutor` when
       # `auto_mock_action != nil` (`http_proxy_server.ex`). The headers of a
-      # reverse client, or of a proxy user that is not opted in, are not
+      # reverse client, or of a client that is not opted in, are not
       # acted on, so such a request is matched like any other.
       TestHook.mutation?(parsed.headers, state.reverse, state.auth_info, state.tenant_id) ->
         forward_after_mock_check(state, parsed)
@@ -1591,10 +1591,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # status the proxy would answer with. When an On error answers, the answer
   # goes out (the connection closes after it: the request body may still be
   # on the socket) and is recorded with the handler's outcomes:
-  # `{:answered, status}`. Otherwise `{:none, parsed}`, and the caller
+  # `{:answered, status}`. Otherwise `{:none, parsed}`, and the client
   # answers and records the failure as it would without pipelines, on
   # `parsed`: an On error that ran and did not answer leaves its outcomes
-  # and `handled_by` there. `termination` is the failure the caller would
+  # and `handled_by` there. `termination` is the failure the client would
   # record without an answer; the answered row keeps it beside the
   # pipeline's answer.
   defp on_error_answer(state, parsed, acc, type, status, message, termination) do
@@ -1688,9 +1688,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # A Request step's call (`Proxy.ForwardCall`) reads the response off its
   # own connection, where a timeout, a refused dial and a failed forward-side
   # pipeline all look like a status the proxy made up. Each place the forward
-  # side fails a request with nothing to answer tells the caller the error
+  # side fails a request with nothing to answer tells the client the error
   # type, so the step keeps it (FR-055). A no-op on every client connection.
-  # `details` carry what the caller may read beyond the type: a failed
+  # `details` carry what the client may read beyond the type: a failed
   # pipeline's answer's `status` and `headers` (`report_fail_closed/3`).
   defp report_failure(state, type, message, details \\ %{})
 
@@ -1800,8 +1800,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: conn && conn.outbound_record_id,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      caller: RecordedCaller.fields(state.auth_info),
+      client_id: get_in(state.auth_info || %{}, [:client_id]),
+      client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
@@ -1926,7 +1926,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # already been matched on the client's own body, and the recording keeps
   # it (`:original_request_body`). A body that cannot be rewritten is
   # forwarded as it came; either way the pipeline execution says what happened.
-  # A Request step's call that carries its caller's references is resolved
+  # A Request step's call that carries its client's references is resolved
   # after the steps (`resolve_after_body_steps/3`).
   #
   # Returns `{:ok, state, parsed}`, or `:failed` when the body could not be
@@ -1969,7 +1969,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A Request step's call body that carries its caller's stamped references
+  # A Request step's call body that carries its client's stamped references
   # (`stamped_call_body?/1`) goes upstream resolved whatever the body steps
   # did with it. They resolve only what they leave in memory
   # (`BodyRewrite.wire_body/2`): a body they did not hold (transformations
@@ -2005,7 +2005,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       bridging?(state, parsed) ->
         {:hold, "the request goes through the HTTP/2 bridge"}
 
-      # A call body that carries its caller's references is resolved whole
+      # A call body that carries its client's references is resolved whole
       # before it goes (`resolve_after_body_steps/3`): a reference can
       # straddle two pieces, and the filters resolve none.
       stamped_call_body?(state) ->
@@ -2288,8 +2288,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Whether a Request step's call body carries its caller's stamped
-  # references: the call has its caller's token, and its body is among the
+  # Whether a Request step's call body carries its client's stamped
+  # references: the call has its client's token, and its body is among the
   # parts it names (`forward_call_secrets/1`; a call that names none may
   # carry them anywhere). Without the token nothing in it resolves.
   defp stamped_call_body?(%{forward_call: %{secret_token: token}} = state)
@@ -2302,7 +2302,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # `BodyRewrite.Unheld`). A
   # step that requires it (Validate) fails instead of being skipped, and a
   # Respond or Fail placed after a body step answers or fails
-  # (`BodyRewrite.unheld/5`); the caller then answers from the exchange's
+  # (`BodyRewrite.unheld/5`); the client then answers from the exchange's
   # stop. The connection closes after the answer, since the body may still
   # be on the socket, unread, unless the request has none.
   defp unheld_request_body(parsed, pipelines, %Unheld{} = unheld) do
@@ -2750,7 +2750,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         # Hand the bytes already off the socket back with the error. They are
-        # gone from the connection either way, so a caller that re-read the
+        # gone from the connection either way, so a client that re-read the
         # body for recording would both wait again and stitch a gap into the
         # captured bytes.
         {:error, reason, state, acc_done(acc)}
@@ -2798,7 +2798,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
       # Over the inspection cap. Stop buffering and hand the consumed RAW
       # prefix back (framing-on mode forwards every input byte verbatim, so
-      # the acc is the exact wire prefix). The caller re-streams it via
+      # the acc is the exact wire prefix). The client re-streams it via
       # `recv_buffer` (prefix-then-stream) — no OOM, no 413.
       {:ok, acc} when new_size > cap ->
         {:over_cap, %{state | recv_buffer: <<>>}, acc_done(acc)}
@@ -3253,7 +3253,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       port: parsed.port,
       client_ip: Map.get(state, :client_ip) || "127.0.0.1",
       tenant_id: state.tenant_id,
-      # TestMatcher reads request[:auth_info] to resolve per-proxy-user
+      # TestMatcher reads request[:auth_info] to resolve per-client
       # mock_version/spy_version pinning; without it those overrides always
       # fall back to the tenant-level active version.
       auth_info: Map.get(state, :auth_info),
@@ -3520,7 +3520,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # exchange (no upstream connection). We reuse the existing drain helpers
   # so chunked / content-length / no-body cases are handled identically
   # to the early-failure path. Returns `{acc, state, outcome}` — on
-  # `:incomplete` (drain budget expired / socket error) the caller drops
+  # `:incomplete` (drain budget expired / socket error) the client drops
   # keep-alive so the next request on the socket doesn't start mid-body;
   # on `:refused` (malformed chunked framing) the caller must answer 400
   # instead of the mock — the forward path refuses the same bytes, and a
@@ -3568,7 +3568,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # Absolute-form targets (proxy-form request line, `GET http://h:p/abs`) are
   # reduced to their path-and-query — `Recording.build_url/3` and the URL
   # matcher both expect just the path in `:path`. Falls back to the live target
-  # for callers that didn't go through `parse_request_head/2`.
+  # for clients that didn't go through `parse_request_head/2`.
   defp recorded_path(parsed) do
     case Map.get(parsed, :original_target) || parsed.target do
       "http://" <> _ = t -> uri_path_and_query(t)
@@ -3582,7 +3582,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     # Record the ORIGINAL client-facing identity (pre-rewrite), not the
     # rewritten upstream target. Falls back to live values when no original
-    # was stashed (e.g. callers that didn't go through parse_request_head).
+    # was stashed (e.g. clients that didn't go through parse_request_head).
     rec_scheme = Map.get(parsed, :original_scheme) || to_string(state.upstream_scheme)
     rec_host = Map.get(parsed, :original_host) || parsed.host
     rec_port = Map.get(parsed, :original_port) || parsed.port
@@ -3634,8 +3634,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: nil,
       upstream_called: false,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      caller: RecordedCaller.fields(state.auth_info),
+      client_id: get_in(state.auth_info || %{}, [:client_id]),
+      client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
       # T103: a mock match carries the matched test's id (stamped on
       # `parsed` by the serve path). Thread it so the recording records
@@ -4256,7 +4256,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # sent as the client wrote it, taken from the current block (never
   # manipulate header case), and one a step added as the step wrote it.
   # `headers` may name a header in either case. `case_map` is the current
-  # block's (`request_header_case/1`), when the caller has it.
+  # block's (`request_header_case/1`), when the client has it.
   #
   # The early scrub ran before any step, so the depth header is dropped again
   # here: every changed head passes through, and it never reaches an upstream.
@@ -4909,7 +4909,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
        when status not in 100..199 and status not in [204, 304] do
     conn = if keep_alive?, do: "keep-alive", else: "close"
     length = Integer.to_string(body_bytes(served_body))
-    sent = [{"Connection", conn}, {"Content-Length", length} | caller_fields(parsed)]
+    sent = [{"Connection", conn}, {"Content-Length", length} | client_fields(parsed)]
     {answer_head(status, headers, sent), sent}
   end
 
@@ -4936,7 +4936,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     sent = [
       {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
-      framing | caller_fields(parsed)
+      framing | client_fields(parsed)
     ]
 
     {{:stream, answer_head(status, headers, sent), {Body.stream(body), frame, last}}, sent}
@@ -4946,8 +4946,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # answer, a cache hit, the no-upstream 404). `sent` is what it writes
   # beside the answer's own headers: the `Connection` decided for the
   # client's socket, the framing, then a reverse site's RateLimit fields
-  # (`caller_fields/1`), which replace any of the same names the answer
-  # carries, as they replace an upstream's (`add_caller_limit_fields/3`).
+  # (`client_fields/1`), which replace any of the same names the answer
+  # carries, as they replace an upstream's (`add_client_limit_fields/3`).
   defp answer_head(status, headers, [
          {"Connection", conn},
          {framing_name, framing_value} | fields
@@ -5122,16 +5122,16 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     [
       {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
-      framing | caller_fields(parsed)
+      framing | client_fields(parsed)
     ]
   end
 
-  # A reverse site's RateLimit fields for an admitted caller on a plan
-  # (`put_caller_limit_fields/3`), [] otherwise.
-  defp caller_fields(parsed), do: Map.get(parsed, :caller_limit_fields, [])
+  # A reverse site's RateLimit fields for an admitted client on a plan
+  # (`put_client_limit_fields/3`), [] otherwise.
+  defp client_fields(parsed), do: Map.get(parsed, :client_limit_fields, [])
 
   # Frame a binary body as HTTP/1.1 chunked-encoding wire bytes (64 KiB
-  # chunks), excluding the terminating `0\r\n\r\n` (callers append it).
+  # chunks), excluding the terminating `0\r\n\r\n` (clients append it).
   defp chunk_frame_body(<<>>), do: ""
 
   defp chunk_frame_body(body) do
@@ -5170,7 +5170,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # handshake completes.
   #
   # Returning `:ok` here (rather than `{:ws_fallback, _}`) tells the
-  # caller in `handle_connection/2` that this connection is fully
+  # client in `handle_connection/2` that this connection is fully
   # consumed — the relay has closed both sockets, so the post-loop
   # cleanup must NOT touch the inbound (matches the `:hijacked` branch).
   # We signal that by returning `:hijacked` so the existing dispatch
@@ -5267,7 +5267,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           # (`put_trace/2`).
           |> put_trace(state)
           # What is known of the exchange (`ExchangeMetadata`): a Request
-          # step's call starts out knowing which parts carry its caller's
+          # step's call starts out knowing which parts carry its client's
           # stamped secret references.
           |> Map.put(:metadata, ExchangeMetadata.new(secrets: forward_call_secrets(state)))
 
@@ -5321,9 +5321,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp inherited_trace(_state), do: nil
 
-  # The parts a Request step's call carries its caller's stamped references
+  # The parts a Request step's call carries its client's stamped references
   # in; a call that does not say may carry them anywhere in its request.
-  # A call without its caller's token carries none: no reference in it
+  # A call without its client's token carries none: no reference in it
   # would resolve, and none is stamped (a message source's own call, which
   # signs with its secret revealed).
   defp forward_call_secrets(%{forward_call: %{secrets: parts}}) when is_list(parts), do: parts
@@ -5358,7 +5358,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # second one. Detect by checking the first line: if it doesn't
       # have an `HTTP/x.y` version token after the URI, the request
       # is malformed and waiting for more bytes is pointless. Reject
-      # with `:invalid_request_line` so the caller sends 400.
+      # with `:invalid_request_line` so the client sends 400.
       malformed_first_line?(buffer) ->
         log_unparseable_head(state, buffer)
         {:error, :invalid_request_line}
@@ -5615,7 +5615,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # Reject framing that would desync the pooled keep-alive upstream or the
   # H1->H2 bridge (CL:CL smuggling, TE+CL, malformed/duplicate TE,
-  # duplicate/NUL Host). Returns `:ok` or `{:error, reason}`; the caller
+  # duplicate/NUL Host). Returns `:ok` or `{:error, reason}`; the client
   # turns any error into 400 + close.
   defp validate_request_head_framing(headers, extracted) do
     with :ok <- validate_content_length_framing(headers),
@@ -5955,7 +5955,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # body whose length is otherwise undetermined, and MUST NOT be applied more
   # than once. We accept a request body only when the whole coding list parses
   # and ends in exactly one `chunked` — `H1Grammar.chunked_final?/1`, the same
-  # classification the response side and the reverse door use. The caller
+  # classification the response side and the reverse door use. The client
   # turns `false` into 400 + close.
   #
   # F2: this used to take only the LAST comma-separated element and `trim` it,
@@ -5993,7 +5993,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # clean non-negative decimal integer (e.g. the comma-list "5, 10", which
   # `Integer.parse/1` happily reads as 5). Either lets a lenient H1 upstream read
   # a different byte count than we stream → CL:CL request smuggling on the pooled
-  # keep-alive connection. The caller rejects such requests (400 + close).
+  # keep-alive connection. The client rejects such requests (400 + close).
   defp invalid_content_length?(headers) do
     case for {"content-length", v} <- headers, do: v do
       [] -> false
@@ -6231,7 +6231,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # mode `parsed.host/port` stay the originals until `apply_reverse_baseline/2`
   # runs, so any divergence can only come from `apply_upstream_target_rewrite/3`).
   # Rule rewrites win over the site's fixed upstream — matching forward-path
-  # semantics. Callers without a parse-time original (no `:original_host`)
+  # semantics. Clients without a parse-time original (no `:original_host`)
   # can't have run the rewrite path, so the baseline applies.
   defp reverse_pipeline_rewrote_target?(parsed) do
     case Map.get(parsed, :original_host) do
@@ -6841,11 +6841,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The 401 of a reverse site that signs callers in, for a request whose key
+  # The 401 of a reverse site that signs clients in, for a request whose key
   # is missing or does not sign in. Answered before anything else runs: no
   # pipeline, mock or upstream. A request without a body keeps the
   # connection open; one with a body is answered and closed, its body
-  # unread, so a caller that has not signed in cannot make the proxy read an
+  # unread, so a client that has not signed in cannot make the proxy read an
   # upload (and an `Expect: 100-continue` is never told to send it).
   # Recorded as `proxy_refused` / `unauthenticated`.
   defp serve_unauthenticated(state, parsed, detail) do
@@ -6861,8 +6861,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     serve_sign_in_refusal(state, parsed, 401, headers, @unauthenticated_body, :unauthenticated)
   end
 
-  # The 403 of a reverse site to a caller that signed in from an address
-  # outside its proxy user's allowed networks (`Proxy.CallerNetworks`).
+  # The 403 of a reverse site to a client that signed in from an address
+  # outside its client's allowed networks (`Proxy.ClientNetworks`).
   # The credential was right, so nothing is counted against the address.
   # Recorded as `proxy_refused` / `source_not_allowed`.
   defp serve_source_not_allowed(state, parsed, detail) do
@@ -6882,7 +6882,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     )
   end
 
-  # The 429 of a reverse site that signs callers in, for a request from an
+  # The 429 of a reverse site that signs clients in, for a request from an
   # address `AuthRateLimiter` blocked after too many credentials that did
   # not sign in, with `Retry-After` until the block ends. Answered as the
   # 401 is, before the credential is looked at. Not logged per request: the
@@ -6894,13 +6894,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     serve_sign_in_refusal(state, parsed, 429, headers, @sign_in_blocked_body, :sign_in_blocked)
   end
 
-  # The 429 of a caller over its usage plan (`Proxy.CallerLimits`), with
+  # The 429 of a client over its usage plan (`Proxy.ClientLimits`), with
   # `Retry-After` and the RateLimit fields whatever the site's
   # `rate_limit_fields`: a refused caller needs to know when to come back.
   # Answered as the sign-in refusals are, before any pipeline; logged at
-  # debug only, since a caller over its rate sends many. Recorded as
+  # debug only, since a client over its rate sends many. Recorded as
   # `proxy_refused` / `rate_limited` or `quota_exceeded`.
-  defp serve_caller_limited(state, parsed, reason, fields) do
+  defp serve_client_limited(state, parsed, reason, fields) do
     Logger.debug(
       "[H1PoolForwarder] #{reason} (tenant=#{inspect(state.tenant_id)} " <>
         "site=#{inspect(get_in(state, [:reverse, :site_id]))}) -> 429"
@@ -7426,7 +7426,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
            recv_timeout_ms: state.effective_read_timeout_ms,
            # A Request step's call: the translator's start and waits end at
            # its deadline (`:call_deadline`), so the exchange is answered and
-           # recorded before the caller stops this handler.
+           # recorded before the client stops this handler.
            deadline: call_deadline(state),
            # T103 bridge spy parity. `parsed.spy_info` is populated by
            # `maybe_serve_url_header_mock/2` when a URL/header spy matched
@@ -7452,7 +7452,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
            # A reverse site's `Server-Timing`, written by the translator,
            # which sends the response head on this leg.
            server_timing: bridge_server_timing(state, parsed),
-           caller_limit_fields: Map.get(parsed, :caller_limit_fields, [])
+           client_limit_fields: Map.get(parsed, :client_limit_fields, [])
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -7751,7 +7751,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   def drain_inbound_body_to_translator(state, handle, rec_acc, feed_state, bp) do
     case check_translator_backpressure(handle, bp) do
       {:halt, summary, bp} ->
-        # Translator finalized early — stop draining and let the caller
+        # Translator finalized early — stop draining and let the client
         # finish recording from the summary.
         _ = bp
         {:done_early, state, rec_acc, summary}
@@ -8243,7 +8243,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   # A Request step's call the translator ended at its deadline
-  # (`:call_deadline`): the caller gets type `timeout` with the 504's words,
+  # (`:call_deadline`): the client gets type `timeout` with the 504's words,
   # as on the H1 path, unless an On error step answered in its place (a
   # stop marked `upstream_failure`; a response step's earlier answer is not
   # one, and its body was still cut).
@@ -8582,8 +8582,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      caller: RecordedCaller.fields(state.auth_info),
+      client_id: get_in(state.auth_info || %{}, [:client_id]),
+      client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
@@ -8665,7 +8665,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   #     remaining in `state.recv_buffer` are PIPELINED next-request bytes
   #     (legal HTTP/1.1) and are preserved for the next loop iteration.
   #   * `:incomplete` — the drain budget expired or the socket errored:
-  #     unconsumed body bytes may still be on the wire. A caller that
+  #     unconsumed body bytes may still be on the wire. A client that
   #     keeps the connection alive after `:incomplete` would parse
   #     leftover body bytes as the next request line (request smuggling)
   #     — it MUST close instead.
@@ -8825,7 +8825,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         # Malformed chunked framing — a refusal, not a mere partial drain:
         # the forward path answers 400 for these same bytes, and the mock
         # path must not serve a 200 over them (F10 status parity between
-        # the mocked and unmocked doors). The caller answers 400 and closes,
+        # the mocked and unmocked doors). The client answers 400 and closes,
         # so this log line is the only record of WHICH framing rule the
         # client broke.
         Logger.warning(
@@ -8871,7 +8871,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end,
       checkout_meta: base_meta(state, parsed),
       # A Request step's call's checkouts wait no longer than its deadline:
-      # past it the caller stops this handler, and the exchange its step
+      # past it the client stops this handler, and the exchange its step
       # names is never recorded. Ended there, the wait answers 504 and is
       # recorded (`answer_checkout_past_deadline/3`).
       deadline: call_deadline(state)
@@ -9219,7 +9219,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # A Request step's call dials under its deadline (`call_deadline/1`): a
     # dial the deadline ended answers 504 and is recorded, where its own
     # timeouts (the connect timeout, the TLS connect gate's wait) outlasted
-    # the call and the caller stopped this handler first, with nothing
+    # the call and the client stopped this handler first, with nothing
     # recorded of the exchange its step named.
     conn = H1Connection.put_dial_deadline(conn, call_deadline(state))
 
@@ -9281,7 +9281,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # A Request step's call whose deadline ended the dial (`:dial`) or the
   # wait for a pool worker (`:checkout`): 504 and type `timeout`, as when
   # it ends the wait for a response head, recorded with the exchange's
-  # pipelines before the caller stops this handler.
+  # pipelines before the client stops this handler.
   defp answer_past_call_deadline(state, conn, parsed, acc, wait) do
     {_how, status} = past_call_deadline_answer(state, parsed, acc, wait)
     {:close, {:close, state, status}, conn}
@@ -9300,7 +9300,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         "method=#{parsed.method})"
     )
 
-    # The deadline has passed and the caller stops this handler shortly:
+    # The deadline has passed and the client stops this handler shortly:
     # a body still on the socket is not drained (it could outlast that and
     # lose the recording); only a prebuffered one is kept.
     acc = capture_prebuffered_request_body(parsed, acc)
@@ -9476,7 +9476,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     as: :classify_tls_error
 
   # Send a custom-body error response to the inbound client. Mirrors the
-  # canned `send_error/2` wire format but lets callers supply a status-
+  # canned `send_error/2` wire format but lets clients supply a status-
   # specific body (e.g. TLS handshake details) so the client can
   # discriminate failure modes without parsing the proxy's logs.
   defp send_inbound_status(state, code, body) do
@@ -9921,7 +9921,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     {parsed, status, resp_headers, raw_resp_head} =
       maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
 
-    {resp_headers, raw_resp_head} = add_caller_limit_fields(parsed, resp_headers, raw_resp_head)
+    {resp_headers, raw_resp_head} = add_client_limit_fields(parsed, resp_headers, raw_resp_head)
 
     # The fills and body observers the response steps left are in this
     # exchange, not in the request's that `claim_and_forward/5` abandons,
@@ -10732,7 +10732,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # The outcomes and the body as sent go on the exchange's pipeline meta, as
   # a held body's do (`rewrite_response_body/4`). Returns the body as sent,
-  # for the caller to release once the recording linked it.
+  # for the client to release once the recording linked it.
   defp record_streamed(parsed, {plan, summaries, out_spool}, side, content_type) do
     outcomes = PipelineHook.stream_outcomes(plan.outcomes, summaries)
 
@@ -11644,11 +11644,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # upstream finally responded (test 504 expected → got 200).
   #
   # A Request step's call (`Proxy.ForwardCall`) waits no longer than the
-  # time left to its deadline: past it the caller stops this handler, and
+  # time left to its deadline: past it the client stops this handler, and
   # an exchange still waiting for its upstream is never recorded (its
-  # caller's step names an exchange that does not exist). Ended here, the
+  # client's step names an exchange that does not exist). Ended here, the
   # wait answers 504 like any read timeout, recorded with its execution,
-  # and the handler reports it before the caller gives up.
+  # and the handler reports it before the client gives up.
   defp response_recv_timeout(state) do
     case call_deadline(state) do
       nil ->
@@ -11753,7 +11753,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # pumps used to ask for, i.e. that many more upstream writes per body. The
   # length-0 read is still what lets a slow client show progress, so keep it
   # for the blocking read and then sweep up, without waiting, what has already
-  # arrived behind it. Over-read stays safe: every caller takes only the bytes
+  # arrived behind it. Over-read stays safe: every client takes only the bytes
   # its body still owes from `recv_buffer`.
   @body_read_chunk 64 * 1024
 
@@ -11950,7 +11950,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     # Record the ORIGINAL client-facing identity (pre-rewrite), not the
     # rewritten upstream target. Falls back to live values when no original
-    # was stashed (e.g. callers that didn't go through parse_request_head).
+    # was stashed (e.g. clients that didn't go through parse_request_head).
     rec_scheme = Map.get(parsed, :original_scheme) || to_string(state.upstream_scheme)
     rec_host = Map.get(parsed, :original_host) || parsed.host
     rec_port = Map.get(parsed, :original_port) || parsed.port
@@ -12024,7 +12024,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp forwarded_host_header(_state, parsed, _leg), do: request_header(parsed, "host")
 
   # The exchange id `read_request_head/1` minted for this request. Falls back
-  # to a fresh id for the handful of callers that synthesize a `parsed` map
+  # to a fresh id for the handful of clients that synthesize a `parsed` map
   # without going through the reader (tests, h2c handoff) — those just lose
   # id stability across a pool retry, which is what the old behavior was.
   defp exchange_record_id(parsed) do
@@ -12131,7 +12131,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # forward door's every request line is in absolute form, and its target
   # was parsed this way about seven times on its way through, each time by
   # the two regexes `URI.parse/1` runs; `after_authority/1` cuts the same
-  # text out of the target with two searches. Any other target (the callers
+  # text out of the target with two searches. Any other target (the clients
   # send none) goes to `URI.parse/1`.
   defp uri_path_and_query("http://" <> rest), do: after_authority(rest)
   defp uri_path_and_query("https://" <> rest), do: after_authority(rest)
@@ -12212,7 +12212,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # "Gateway Timeout") and a `content-type` header — operators
     # diagnosing 502/503/504s in the monitor previously saw an empty
     # body and no content-type, which is indistinguishable from a
-    # successful empty response. Callers that send the client a MORE
+    # successful empty response. Clients that send the client a MORE
     # specific body (e.g. handle_tls_failure's certificate reason) pass it
     # as `body_override` so the recorded row matches the wire instead of
     # regressing to the generic status text.
@@ -12305,8 +12305,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      caller: RecordedCaller.fields(state.auth_info),
+      client_id: get_in(state.auth_info || %{}, [:client_id]),
+      client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
@@ -12458,14 +12458,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: conn.outbound_record_id,
       # auth_info shape:
-      #   %{method: :ip | "proxy_user", ip: ..., tenant_id: ...,
-      #     display_name: ..., proxy_user_id: ...,
+      #   %{method: :ip | "client", ip: ..., tenant_id: ...,
+      #     display_name: ..., client_id: ...,
       #     inbound_connection_id: ...}
-      # Threaded so the recorder records `auth_method`/`proxy_user_id`
+      # Threaded so the recorder records `auth_method`/`client_id`
       # for streaming exchanges with parity to the legacy path.
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      caller: RecordedCaller.fields(state.auth_info),
+      client_id: get_in(state.auth_info || %{}, [:client_id]),
+      client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),

@@ -1,7 +1,7 @@
 defmodule Alternera.Accounts.Validations.EnvironmentInTenant do
   @moduledoc """
   Refuses an environment of another tenant, or none at all, in
-  `environment_id` (`ProxyUser`, `Proxy.ReverseSite`): the foreign key
+  `environment_id` (`Client`, `Proxy.ReverseSite`): the foreign key
   alone would let an admin who knew the id point at another tenant's
   environment. Clearing the field is always allowed. A remote environment
   (one that runs on another installation) is refused too: this

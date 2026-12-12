@@ -166,7 +166,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   #
   # The methods and issuers post as checkbox lists after a hidden "". While
   # Open they are hidden fields, kept so going back brings them back; a site
-  # that signs callers in needs a method, and the token method an issuer.
+  # that signs clients in needs a method, and the token method an issuer.
   # Only issuers of this tenant that the form lists are saved, so a deleted
   # one drops out on the next save. Pass the token on is a checkbox under
   # the issuers, and a hidden field whenever they are hidden.
@@ -174,7 +174,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   # The plans follow the same rule: only a plan of this tenant that the form
   # lists is saved. The anonymous plan applies only where sign-in is
   # optional, so any other mode clears it in the same write (the resource
-  # refuses it otherwise); the plan for signed-in callers and the RateLimit
+  # refuses it otherwise); the plan for signed-in clients and the RateLimit
   # fields switch are hidden fields while Open, kept for going back.
   defp sign_in_attrs(params, context) do
     sign_in = params["sign_in"] || "open"
@@ -204,7 +204,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
     cond do
       sign_in != "open" and methods == [] ->
-        {:error, "Pick at least one way callers sign in"}
+        {:error, "Pick at least one way clients sign in"}
 
       sign_in != "open" and "jwt" in methods and issuer_ids == [] ->
         {:error, "Pick at least one trusted issuer for sign-in by token"}
@@ -345,7 +345,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   end
 
   @doc """
-  Starts (`true`) or stops (`false`) serving `site_id`. The caller names
+  Starts (`true`) or stops (`false`) serving `site_id`. The client names
   the state it wants rather than flipping its own copy of the site, which
   another tab may have made stale; the site is read again for the same
   reason as in `update/4`.
@@ -385,7 +385,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
   def format_error(error) when is_binary(error), do: error
 
-  # Any other shape is an internal term: every caller has logged it, so the
+  # Any other shape is an internal term: every client has logged it, so the
   # user is told where to look instead of shown it.
   def format_error(_error), do: "Something went wrong; the details are in the server log"
 

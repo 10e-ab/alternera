@@ -19,7 +19,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Proxy.HttpExchange
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.TrafficQuery
   alias Alternera.Search.QueryBuilder
   alias AlterneraWeb.Components.EnvironmentTag
@@ -572,7 +572,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     executions
     |> Enum.map(&Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
     |> DeletedNames.put_on_executions(socket.assigns.tenant_id)
-    |> RecordedCaller.put_plan_names(socket.assigns.tenant_id)
+    |> RecordedClient.put_plan_names(socket.assigns.tenant_id)
     |> put_environments(socket)
   end
 
@@ -971,11 +971,11 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
         {:ok, executions} ->
           Logger.info("Loaded #{length(executions)} pipeline executions for page #{page}")
           # A pipeline deleted since keeps the name its versions last
-          # recorded; the caller's plan is named for the details.
+          # recorded; the client's plan is named for the details.
           {:ok,
            executions
            |> DeletedNames.put_on_executions(tenant_id)
-           |> RecordedCaller.put_plan_names(tenant_id)
+           |> RecordedClient.put_plan_names(tenant_id)
            |> put_environments(socket)}
 
         {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
@@ -1181,8 +1181,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       :success,
       :error_message,
       :status_code,
-      :caller_key,
-      :caller_name,
+      :client_ref,
+      :client_name,
       :usage_plan_id,
       :environment_id,
       :inserted_at

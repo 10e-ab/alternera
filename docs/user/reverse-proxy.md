@@ -46,10 +46,13 @@ The gates open in this order:
 
 ## Sites
 
-The tenant page's **Reverse proxy** group, with
-[**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites),
-[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
-and [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans).
+The tenant page's **Reverse proxy** group holds
+[**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites); its
+**Clients** group holds
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients),
+[**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
+and [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans);
+clients and usage plans apply at the forward proxy port as well.
 **Sites** starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
 tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
@@ -64,7 +67,7 @@ a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 (pipelines answer)**), **Certificate**
 (**None**, the certificate's name, or **Unknown certificate**) and
 **Enabled**, oldest first, ten per page, with actions to **Disable** or
-**Enable**, **Edit**, **Refused callers** (the callers a
+**Enable**, **Edit**, **Refused clients** (the clients a
 [usage plan](usage-plans.md) refused most there in the last hour) and
 **Delete**, which asks for confirmation. Writes
 need the `tenant_admin` role on the tenant you are switched to.
@@ -110,7 +113,7 @@ with the same fields, under the labels the table uses.
 | **Upstream HTTP/2 connections** | HTTP/2 connections the proxy opens to an upstream that speaks HTTP/2, 1 to 50; empty (the default) means the tenant's **Connections per host**; see [connections to the upstream](#connections-to-the-upstream) |
 | **Client Certificate**  | **Off** (the default), **Optional** or **Required**: whether the TLS listener asks the site's clients for a certificate; see [client certificates](#client-certificates) |
 | **Client CA bundle (PEM)** | The CA certificates a client certificate must chain to; needed unless **Client Certificate** is **Off** |
-| **Environment**         | The environment the site's requests run in: [**Saved**](variables-and-auth-profiles.md#saved-and-live), which runs the pipelines as saved, before a release makes them live, or **None** (the default), what is live; where licensing covers [environments](variables-and-auth-profiles.md#environments), any of the tenant's but those on another installation. A signed-in proxy user's own environment wins over it. The Sites list's **Environment** column shows it |
+| **Environment**         | The environment the site's requests run in: [**Saved**](variables-and-auth-profiles.md#saved-and-live), which runs the pipelines as saved, before a release makes them live, or **None** (the default), what is live; where licensing covers [environments](variables-and-auth-profiles.md#environments), any of the tenant's but those on another installation. A signed-in client's own environment wins over it. The Sites list's **Environment** column shows it |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the
@@ -243,29 +246,29 @@ at all: a partial upstream is refused with "give the upstream's scheme,
 host and port together, or none of them for a site whose pipelines
 answer every request".
 
-### Asking callers to sign in
+### Asking clients to sign in
 
-A site answers anyone who can reach it until it asks its callers to sign
+A site answers anyone who can reach it until it asks its clients to sign
 in. **Sign-in** in the site's form does that:
 
-- **Open**, the default: the site does not sign callers in, and whatever
+- **Open**, the default: the site does not sign clients in, and whatever
   credential a request carries goes to the upstream untouched.
 - **Optional**: a request without a credential goes on anonymous; one
   with a credential is signed in.
 - **Required**: every request needs a credential that signs in.
 
-**How callers sign in**, offered when the mode is not Open, picks one or
+**How clients sign in**, offered when the mode is not Open, picks one or
 more methods; a credential of a method not ticked is not looked at, and
-ticking the token method needs at least one issuer ticked under it. Each caller is one of the site's
-[proxy users](members-and-proxy-users.md#signing-in-at-reverse-sites),
-except a token caller the issuer lets in without one. The site says
-what it accepts; the proxy user says what it signs in with, under
-[its methods](members-and-proxy-users.md#authentication-methods): a key
-of a user without **API key**, for instance, is refused like a revoked
-one, and a user under **All** must prove here every method a reverse
+ticking the token method needs at least one issuer ticked under it. Each client is one of the site's
+[clients](members-and-clients.md#signing-in-at-reverse-sites),
+except a token subject the issuer lets in without one. The site says
+what it accepts; the client says what it signs in with, under
+[its methods](members-and-clients.md#authentication-methods): a key
+of a client without **API key**, for instance, is refused like a revoked
+one, and a client under **All** must prove here every method a reverse
 site checks.
 
-- **API key**: a proxy user's [API key](members-and-proxy-users.md#api-keys),
+- **API key**: a client's [API key](members-and-clients.md#api-keys),
   sent as `Authorization: Bearer <key>`. **Key header** names another
   header to read it from instead, such as `api-key`; the site then reads
   the key from that header only. Only a value that starts with
@@ -279,42 +282,42 @@ site checks.
 - **Token from this tenant's token endpoint**: an access token a client
   got from the tenant's own [token endpoint](#tokens-from-the-tenant) for
   this site, sent as `Authorization: Bearer <token>`.
-- **Client certificate**: a proxy user's
-  [access certificate](members-and-proxy-users.md#access-certificates).
+- **Client certificate**: a client's
+  [access certificate](members-and-clients.md#access-certificates).
   The site then asks for a certificate when a client connects over TLS; a
   client that sends none still connects, and its requests are treated as
   carrying no credential. A request over plain HTTP carries none.
 - **Client address**: the address the connection comes from, when it is
-  one of a proxy user's [reserved IP addresses](members-and-proxy-users.md#allowing-a-client-by-ip-address)
-  and that user signs in by address alone here (**IP address** ticked,
+  one of a client's [reserved IP addresses](members-and-clients.md#allowing-a-client-by-ip-address)
+  and that client signs in by address alone here (**IP address** ticked,
   under **Any**, or the only method a reverse site checks). Its rules
   are listed below.
 
 **Client address** differs from the other methods in what it reads:
 
 - It counts only for a request that carries no `Authorization` header
-  and no key header: a key or token names its caller.
+  and no key header: a key or token names its client.
 - A key or token that fails is refused rather than handed to whoever
   reserved the address.
 - A header this site cannot read (`Bearer wrong`) gets `401` like any
   request without a credential.
-- Under **All** the address is also how a user that needs **IP
+- Under **All** the address is also how a client that needs **IP
   address** proves it next to a key.
 - The site sees the address of the connection itself, never an
-  `X-Forwarded-For` header, so behind a load balancer every caller has
+  `X-Forwarded-For` header, so behind a load balancer every client has
   the balancer's.
-- Tick it only for callers that reach the proxy directly, such as
+- Tick it only for clients that reach the proxy directly, such as
   services on a private network; the form warns when it is ticked.
 
 Under Optional, a bearer token that is neither a key nor a token of a
 trusted issuer or of the tenant is meant for the upstream and goes there as it came. A
 credential that is presented and does not sign in is refused, whatever
 else the request carries, and so are two credentials of different
-callers.
+clients.
 
 A credential signs in when it is valid (a key on and not past its expiry,
 a token unexpired, signed by the issuer and for one of its audiences, a
-certificate registered, on and within its validity), its proxy user is
+certificate registered, on and within its validity), its client is
 active and may sign in at this site, and the tenant is enabled. The
 request then goes on without the header the key or token came in: no
 pipeline, recording or upstream sees it. **Pass the token on to the
@@ -322,38 +325,38 @@ upstream**, under the trusted issuers' token method, keeps a token that signed i
 `Authorization` header, for an upstream that checks the same token
 itself; pipelines and the recording then see it as any `Authorization`
 header, under the tenant's redaction settings. An API key and a token of
-the tenant are never passed on. To tell an upstream who the caller is without passing a credential,
-use an [Assert caller](plugin-assert_caller.md) step. Its pipelines see the caller, so
-a [Caller Group](pipelines.md#conditions) condition matches the caller's
+the tenant are never passed on. To tell an upstream who the client is without passing a credential,
+use an [Pass client identity](plugin-pass_client_identity.md) step. Its pipelines see the client, so
+a [Client Group](pipelines.md#conditions) condition matches the client's
 groups, a pipeline's
-[access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
+[access settings](pipelines.md#who-may-run-a-pipeline) refuse a client
 they do not name or that lacks a scope, and the exchange records **Auth
 Method** (`api_key`, `jwt`, `tenant_token`, `client_certificate` or
-`client_address`) and the proxy user.
-A step's templates read the caller as variables, and a script as
-`req.caller` (nil for an anonymous caller):
+`client_address`) and the client.
+A step's templates read the client as variables, and a script as
+`req.client` (nil for an anonymous client):
 
 | Variable | Value |
 |---|---|
-| `${caller.id}` | The proxy user's id; empty for a token caller mapped to none |
-| `${caller.name}` | The proxy user's name, or the token's subject |
-| `${caller.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, `client_address`, or the forward door's method |
-| `${caller.subject}` | The token's subject, for a caller that signed in with a token |
-| `${caller.issuer}` | The `iss` of that token |
-| `${caller.groups}` | Its groups, joined with a comma |
-| `${caller.scopes}` | The token's scopes, joined with a comma |
-| `${caller.key}` | One name per caller: `user:<id>` for a proxy user, whichever credential it signed in with, or `subject:<issuer id>:<subject>` for a token caller mapped to none |
+| `${client.id}` | The client's id; empty for a token subject mapped to none |
+| `${client.name}` | The client's name, or the token's subject |
+| `${client.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, `client_address`, or the forward door's method |
+| `${client.subject}` | The token's subject, for a client that signed in with a token |
+| `${client.issuer}` | The `iss` of that token |
+| `${client.groups}` | Its groups, joined with a comma |
+| `${client.scopes}` | The token's scopes, joined with a comma |
+| `${client.ref}` | One name per client: `client:<id>` for a client, whichever credential it signed in with, or `subject:<issuer id>:<subject>` for a token subject mapped to none |
 
-A caller signed in with a token of the tenant is its proxy user, so
-`${caller.subject}` and `${caller.issuer}` read empty for it.
-`${caller.key}` is the one to count or cache by: two callers of one issuer
-mapped to no proxy user share no `${caller.id}`, but each has a key of its
+A client signed in with a token of the tenant is its client, so
+`${client.subject}` and `${client.issuer}` read empty for it.
+`${client.ref}` is the one to count or cache by: two clients of one issuer
+mapped to no client share no `${client.id}`, but each has a key of its
 own. A subject longer than 500 bytes is shortened in the key to
 `sha256:` and its digest.
 
-Each reads empty when the caller has no such value, and all of them for
-an anonymous caller. Nothing a client sends in a header can set them. A
-pipeline on the forward door reads its proxy user the same way.
+Each reads empty when the client has no such value, and all of them for
+an anonymous client. Nothing a client sends in a header can set them. A
+pipeline on the forward door reads its client the same way.
 
 A request that does not sign in gets `401 Unauthorized` before any
 pipeline, mock or test sees it, with a `WWW-Authenticate` header naming
@@ -365,7 +368,7 @@ recorded with the termination **Proxy refused** and the reason
 anywhere. Over HTTP/1.1 the connection stays open after a `401` to a
 request without a body, and closes after one with a body, which is never
 read; over HTTP/2 the other streams carry on. Every request is signed in
-on its own, so one connection can carry the requests of several callers;
+on its own, so one connection can carry the requests of several clients;
 a client certificate belongs to its connection, so it signs in each
 request on it.
 
@@ -379,31 +382,31 @@ the meantime; the exchange is recorded as **Proxy refused** with the reason
 neither does one the proxy could not check (its key could not be read, or
 a provider's keys could not be fetched). Whoever runs the installation sets
 both numbers, and each node counts on its own. The address is the one the
-connection comes from, so behind a load balancer every caller shares the
-balancer's, and one caller guessing keys blocks them all.
+connection comes from, so behind a load balancer every client shares the
+balancer's, and one client guessing keys blocks them all.
 
-A proxy user with networks under [**Only from**](members-and-proxy-users.md#limiting-where-a-user-may-call-from)
-signs in only from them. A caller whose credential signs in, by any
+A client with networks under [**Only from**](members-and-clients.md#limiting-where-a-client-may-call-from)
+signs in only from them. A client whose credential signs in, by any
 method, from an address outside them gets `403 Forbidden` before any
 pipeline runs, recorded as **Proxy refused** with the reason
 `source_not_allowed`. The credential was right, so this does not count
-towards the per-address block. A token caller mapped to no proxy user
+towards the per-address block. A token subject mapped to no client
 has no networks to check.
 
-The list shows a site that signs callers in with a **Sign-in: optional**
+The list shows a site that signs clients in with a **Sign-in: optional**
 or **Sign-in: required** badge. Over the MCP tools the fields are `sign_in` (`open`,
 `optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
 `tenant_token`, `client_certificate`, `client_address`), `api_key_header`, `trusted_issuer_ids` and
 `pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
 
-A change to a key, a token subject, a trusted issuer or a proxy user
+A change to a key, a token subject, a trusted issuer or a client
 applies to the next request on the node that made it, and on the other
 nodes within 30 seconds.
 
 #### Trusted issuers
 
 **Trusted issuers**, first on the
-[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+[**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
 page, are the identity providers
 whose tokens your sites may accept. A site accepts the tokens of the
 issuers its form ticks, at most 20 per site. **How tokens are checked** picks one of two
@@ -448,18 +451,18 @@ An issuer has:
   provider calls your API; at least one and at most 20. Never put an application's client id here: a
   provider gives the sign-in token it hands that application (its ID
   token) the client id as its audience, so that token would sign in too.
-- **Subject claim**: the claim that names the caller, `sub` by default.
+- **Subject claim**: the claim that names the client, `sub` by default.
   A token a service gets with its own client credentials often names it
   in `client_id` or `azp` instead.
 - **Scope claim**: the claim the token's scopes are in, `scope` by
   default (a space-separated list); some providers use `scp`.
-- **Groups claim**: the claim the groups of a caller mapped to no proxy
-  user are read from, a list of names. Empty, the default, gives such a
-  caller no groups; a mapped caller has its proxy user's groups.
-- **Sign in subjects mapped to no proxy user**: off by default. A token signs in as
-  the proxy user its subject is [mapped to](members-and-proxy-users.md#token-subjects),
+- **Groups claim**: the claim the groups of a client mapped to no
+  client are read from, a list of names. Empty, the default, gives such a
+  client no groups; a mapped client has its client's groups.
+- **Sign in subjects mapped to no client**: off by default. A token signs in as
+  the client its subject is [mapped to](members-and-clients.md#token-subjects),
   and a token mapped to no one is refused. Turned on, such a token signs
-  in for that request without a proxy user, named by its subject, with
+  in for that request without a client, named by its subject, with
   the groups the **Groups claim** lists in the token.
 
 A token is accepted when it is signed with one of the provider's keys
@@ -499,7 +502,7 @@ also removes its token subjects. Over the MCP tools: `list_trusted_issuers`, `cr
 A client that should not send its API key with every request can trade
 it for a short-lived access token at the tenant's token endpoint, an
 OAuth 2.0 client credentials endpoint. **Token endpoint**, below the
-trusted issuers on **Caller sign-in**, shows its URL, `/oauth/<tenant id>/token` on the
+trusted issuers on **Tokens**, shows its URL, `/oauth/<tenant id>/token` on the
 proxy's web address, which clients must be able to reach. The client
 posts a form:
 
@@ -511,17 +514,17 @@ Authorization: Basic <base64 of client_id:client_secret>
 grant_type=client_credentials&scope=orders:read&resource=https://api.example.com
 ```
 
-- `client_id` is the proxy user's id and `client_secret` one of its
-  [API keys](members-and-proxy-users.md#api-keys), sent with HTTP Basic or
+- `client_id` is the client's id and `client_secret` one of its
+  [API keys](members-and-clients.md#api-keys), sent with HTTP Basic or
   as `client_id` and `client_secret` in the form, not both.
 - `resource` is the URL of the site the token is for; a path on it makes
   no difference. Without it the token is for the only site the client
   may get one for, and the request is refused when there are several.
-  A site qualifies when it is served, asks callers to sign in, ticks
-  **Token from this tenant's token endpoint** and is one of the proxy
-  user's sites.
+  A site qualifies when it is served, asks clients to sign in, ticks
+  **Token from this tenant's token endpoint** and is one of the
+  client's sites.
 - `scope` lists the scopes wanted, separated by spaces. Each must be one
-  of the proxy user's **Token scopes**; without `scope` the token gets
+  of the client's **Token scopes**; without `scope` the token gets
   all of them.
 
 The answer is `{"access_token": …, "token_type": "Bearer",
@@ -529,10 +532,10 @@ The answer is `{"access_token": …, "token_type": "Bearer",
 error: `401` with `invalid_client` for credentials that do not sign in,
 `400` with `invalid_scope`, `invalid_target` (no site fits),
 `unsupported_grant_type` or `invalid_request`, and `403` with
-`access_denied` for a client whose proxy user's
-[**Only from**](members-and-proxy-users.md#limiting-where-a-user-may-call-from)
+`access_denied` for a client whose
+[**Only from**](members-and-clients.md#limiting-where-a-client-may-call-from)
 networks do not hold the address it asks from, and `400` with
-`unauthorized_client` for one whose proxy user does not sign in with
+`unauthorized_client` for one whose client does not sign in with
 **API key**. Failed client authentication
 counts towards the same per-address block as failed proxy sign-ins; an
 address outside the networks does not. A token is checked against the
@@ -540,27 +543,27 @@ networks again wherever it is used, so a token carried to another
 network signs in nowhere.
 
 The token is a JWT signed with the tenant's
-[caller assertion key](plugin-assert_caller.md), so an upstream can
+[signing key](plugin-pass_client_identity.md), so an upstream can
 verify it from the same key set, and names its type as an access token:
-an `Alternera-Caller` assertion is never taken for one. The keys are
-kept under **Caller assertion keys**, the third and last section of the
-[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+an `Alternera-Client` token is never taken for one. The keys are
+kept under **Signing keys**, the third and last section of the
+[**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
 page, below **Token endpoint**. It lives
 **Token lifetime** seconds, 600 by default and between 60 and 3600, set
 in the same section; a client asks again when it runs out. It signs in
 only at the site it was minted for, and only while the API key it was
 minted with still signs in there: turning the key off, deleting it,
-turning the proxy user off or taking the site from its list stops its
-tokens within 30 seconds. Its scopes are those the proxy user still has.
+turning the client off or taking the site from its list stops its
+tokens within 30 seconds. Its scopes are those the client still has.
 Over the MCP tools the lifetime is `access_token_lifetime_s` on
 `update_tenant_reverse_proxy`, and the scopes `token_scopes` on
-`create_proxy_user` and `update_proxy_user`.
+`create_client` and `update_client`.
 
-### Limiting how often each caller calls
+### Limiting how often each client calls
 
-A [usage plan](usage-plans.md) gives the callers of a site a rate and a
-quota of their own: give the site's signed-in or anonymous callers a plan
-in the site's form, under the sign-in settings, and a caller over its plan
+A [usage plan](usage-plans.md) gives the clients of a site a rate and a
+quota of their own: give the site's signed-in or anonymous clients a plan
+in the site's form, under the sign-in settings, and a client over its plan
 is answered `429 Too Many Requests` before any pipeline sees the request.
 The plans themselves are kept on the
 [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) page.
@@ -833,10 +836,10 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
-| `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks callers to sign in](#asking-callers-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no proxy user, a certificate not registered, or a proxy user that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |
-| `429 Too Many Requests`, recorded as **Proxy refused** · `sign_in_blocked` | The address sent [too many credentials that did not sign in](#asking-callers-to-sign-in) and is blocked; `Retry-After` says for how long. Fix the client's key or token and wait it out. When every caller gets it at once, they reach the proxy through one address, such as a load balancer's, and one of them is sending a wrong key. |
-| `429 Too Many Requests`, recorded as **Proxy refused** · `rate_limited` or `quota_exceeded` | The caller is over its [usage plan](usage-plans.md)'s rate or has used its quota; `Retry-After` says when it may call again. Raise the plan, give the caller another, or wait. Anonymous callers behind one load balancer share one count. |
-| `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the caller: anonymous, or a proxy user in none of its groups. Sign the caller in with a key of a proxy user it allows, or add the user or one of its groups. |
+| `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks clients to sign in](#asking-clients-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no client, a certificate not registered, or a client that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |
+| `429 Too Many Requests`, recorded as **Proxy refused** · `sign_in_blocked` | The address sent [too many credentials that did not sign in](#asking-clients-to-sign-in) and is blocked; `Retry-After` says for how long. Fix the client's key or token and wait it out. When every client gets it at once, they reach the proxy through one address, such as a load balancer's, and one of them is sending a wrong key. |
+| `429 Too Many Requests`, recorded as **Proxy refused** · `rate_limited` or `quota_exceeded` | The client is over its [usage plan](usage-plans.md)'s rate or has used its quota; `Retry-After` says when it may call again. Raise the plan, give the client another, or wait. Anonymous clients behind one load balancer share one count. |
+| `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the client: anonymous, or a client in none of its groups. Sign the client in with a key of a client it allows, or add the client or one of its groups. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |

@@ -60,7 +60,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
   end
 
   defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=caller_sign_in")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=tokens")
     view
   end
 

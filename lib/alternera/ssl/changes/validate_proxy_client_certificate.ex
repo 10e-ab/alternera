@@ -4,7 +4,7 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
   (specs/029-secure-forward-proxy/data-model.md §1). A simplified sibling of
   `Alternera.SSL.Changes.ValidateClientCertificate` (028) — there is no
   private key, no password, no chain here: only a single leaf certificate
-  pinning one `Alternera.Accounts.ProxyUser`.
+  pinning one `Alternera.Accounts.Client`.
 
   Validation order:
 
@@ -19,10 +19,10 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
     3. not already expired (else `certificate_expired`). A not-yet-valid
        certificate is deliberately ALLOWED here — only the store refuses it
        at match time (data-model.md §4) — so `notBefore` is not checked.
-    4. `proxy_user_id`, WHEN GIVEN, resolves to a `ProxyUser` in the SAME
-       tenant as this changeset (else `proxy_user_not_found` — identical
+    4. `client_id`, WHEN GIVEN, resolves to a `Client` in the SAME
+       tenant as this changeset (else `client_not_found` — identical
        error for "does not exist" and "belongs to another tenant", so the
-       API cannot be used to probe other tenants' proxy-user ids). Omitting
+       API cannot be used to probe other tenants' client ids). Omitting
        it is allowed: certificates are registered before the user that will
        present them exists, and are bound afterwards.
     5. the derived fingerprint is not known elsewhere: registered in ANOTHER
@@ -45,7 +45,7 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SSL.ProxyClientCertificate
   alias Alternera.SSL.ProxyClientCertificateTombstone
   alias Alternera.SSL.UpstreamClientCertificateValidation, as: Validation
@@ -54,10 +54,10 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
   alias Alternera.SSL.Errors.{
     CertificateExpired,
     CertificateNotRegistrable,
+    ClientNotFound,
     FingerprintAlreadyRegistered,
     InvalidPem,
-    PemRequired,
-    ProxyUserNotFound
+    PemRequired
   }
 
   @impl true
@@ -71,14 +71,14 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
 
   defp validate_and_derive(changeset) do
     cert_pem = Ash.Changeset.get_attribute(changeset, :cert_pem)
-    proxy_user_id = Ash.Changeset.get_attribute(changeset, :proxy_user_id)
+    client_id = Ash.Changeset.get_attribute(changeset, :client_id)
     tenant_id = changeset.tenant
 
     with {:ok, leaf_der} <- parse_leaf(cert_pem),
          {:ok, otp_cert} <- Validation.decode_otp_certificate(leaf_der),
          {:ok, valid_from, valid_until} <- Validation.validity_window(otp_cert),
          :ok <- Validation.ensure_not_expired(valid_until),
-         :ok <- ensure_proxy_user(proxy_user_id, tenant_id),
+         :ok <- ensure_client(client_id, tenant_id),
          fingerprint <- X509.fingerprint(leaf_der),
          :ok <- ensure_fingerprint_available(fingerprint, tenant_id) do
       changeset
@@ -116,15 +116,15 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
   defp parse_leaf(cert_pem) when is_binary(cert_pem), do: Validation.parse_leaf(cert_pem)
   defp parse_leaf(_other), do: {:error, :pem_required}
 
-  # Unbound is legitimate: certificates are registered before the proxy user
-  # that will use them exists (see the resource's :proxy_user relationship).
+  # Unbound is legitimate: certificates are registered before the client
+  # that will use them exists (see the resource's :client relationship).
   # The store refuses an unbound certificate at handshake time.
-  defp ensure_proxy_user(nil, _tenant_id), do: :ok
+  defp ensure_client(nil, _tenant_id), do: :ok
 
-  defp ensure_proxy_user(proxy_user_id, tenant_id) do
-    case Ash.get(ProxyUser, proxy_user_id, tenant: tenant_id, authorize?: false) do
-      {:ok, _proxy_user} -> :ok
-      {:error, _error} -> {:error, :proxy_user_not_found}
+  defp ensure_client(client_id, tenant_id) do
+    case Ash.get(Client, client_id, tenant: tenant_id, authorize?: false) do
+      {:ok, _client} -> :ok
+      {:error, _error} -> {:error, :client_not_found}
     end
   end
 
@@ -154,7 +154,7 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificate do
   defp error_for(:invalid_pem), do: InvalidPem.exception([])
   defp error_for(:certificate_expired), do: CertificateExpired.exception([])
   defp error_for(:certificate_not_registrable), do: CertificateNotRegistrable.exception([])
-  defp error_for(:proxy_user_not_found), do: ProxyUserNotFound.exception([])
+  defp error_for(:client_not_found), do: ClientNotFound.exception([])
 
   defp error_for({:fingerprint_already_registered, fingerprint}),
     do: FingerprintAlreadyRegistered.exception(fingerprint: fingerprint)

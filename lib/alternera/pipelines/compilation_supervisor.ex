@@ -418,7 +418,7 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
       "request_body_index" => pipeline.request_body_index,
       "response_body_index" => pipeline.response_body_index,
       "access_groups" => pipeline.access_groups,
-      "access_proxy_users" => pipeline.access_proxy_users,
+      "access_clients" => pipeline.access_clients,
       "access_scopes" => pipeline.access_scopes
     }
   end

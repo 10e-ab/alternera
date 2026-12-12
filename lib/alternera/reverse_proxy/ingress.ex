@@ -92,7 +92,7 @@ defmodule Alternera.ReverseProxy.Ingress do
         ConnectionTracker.tag_current_site(pinned_entry.site_id)
 
         # `H2HolderCodec` (like every H2 dispatch site) expects the 24-byte
-        # client connection preface to have been consumed by its caller —
+        # client connection preface to have been consumed by its client —
         # its frame router treats leftover preface bytes as a parse error
         # (GOAWAY PROTOCOL_ERROR). Read + verify it here; any surplus bytes
         # that arrived with it ride into the codec as `:prefix_bytes`.
@@ -231,7 +231,7 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   # The tenant's quota first, then the site's own cap. Both doors share the
   # tenant's quota, so a site that anonymous clients can fill would refuse
-  # the tenant's forward-proxy users; a cap on the site below that quota
+  # the tenant's forward-clients; a cap on the site below that quota
   # leaves them room. A connection the site refuses gives its tenant slot
   # back at once rather than when its process ends.
   defp claim_slots(entry) do
@@ -535,7 +535,7 @@ defmodule Alternera.ReverseProxy.Ingress do
             api_key_header: Map.get(entry, :api_key_header),
             trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
             pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
-            # Whether a response carries the caller's RateLimit fields.
+            # Whether a response carries the client's RateLimit fields.
             rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
             # The certificate the client presented in the TLS handshake, DER,
             # asked for only at a site that accepts one (`Listener`).

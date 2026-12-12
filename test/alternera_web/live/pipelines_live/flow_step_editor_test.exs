@@ -177,10 +177,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   test "with the user's editor open, the change goes into that draft",
        %{conn: conn, user: user, tenant: tenant, pipeline: pipeline, key: key} do
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-    {:ok, client_id, _snapshot} = Session.join(session, user)
+    {:ok, participant_id, _snapshot} = Session.join(session, user)
 
     {:ok, _rev} =
-      Session.apply(session, client_id, %{
+      Session.apply(session, participant_id, %{
         "type" => "set_settings",
         "id" => "deny",
         "settings" => %{"type" => "drafted"}
@@ -225,8 +225,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
     session = Sessions.lookup(key)
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
-    {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
-    {:ok, _rev} = Session.apply(session, client_id, %{"type" => "remove_node", "id" => "deny"})
+    {:ok, participant_id, _snapshot} = Session.join(session, user, pid: holder)
+
+    {:ok, _rev} =
+      Session.apply(session, participant_id, %{"type" => "remove_node", "id" => "deny"})
+
     _ = :sys.get_state(view.pid)
 
     typed(view, "denied")
@@ -246,10 +249,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     # Another step goes in before Deny: before/0 is now that one.
     session = Sessions.lookup(key)
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
-    {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
+    {:ok, participant_id, _snapshot} = Session.join(session, user, pid: holder)
 
     {:ok, _rev} =
-      Session.apply(session, client_id, %{
+      Session.apply(session, participant_id, %{
         "type" => "insert_node",
         "list" => "before",
         "index" => 0,
@@ -372,11 +375,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
     render_hook(view, "select_node", %{"path" => "on_error/0"})
     assert "error.message" in message.(view)
-    assert "caller.subject" in message.(view)
+    assert "client.subject" in message.(view)
 
     render_hook(view, "select_node", %{"path" => "before/0"})
     refute "error.message" in message.(view)
-    assert "caller.subject" in message.(view)
+    assert "client.subject" in message.(view)
   end
 
   describe "a redraw while typing" do
@@ -433,10 +436,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
       session = Sessions.lookup(key)
       holder = spawn_link(fn -> Process.sleep(:infinity) end)
-      {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
+      {:ok, participant_id, _snapshot} = Session.join(session, user, pid: holder)
 
       {:ok, _rev} =
-        Session.apply(session, client_id, %{
+        Session.apply(session, participant_id, %{
           "type" => "set_settings",
           "id" => "deny",
           "settings" => %{"type" => "theirs"}
@@ -481,9 +484,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   end
 
   describe "following the draft" do
-    defp insert_step(session, client_id, id) do
+    defp insert_step(session, participant_id, id) do
       {:ok, _rev} =
-        Session.apply(session, client_id, %{
+        Session.apply(session, participant_id, %{
           "type" => "insert_node",
           "list" => "after",
           "node" => %{"id" => id, "plugin" => "fail", "settings" => %{}}
@@ -497,12 +500,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       key: key
     } do
       {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-      {:ok, client_id, _snapshot} = Session.join(session, user)
+      {:ok, participant_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
       refute has_element?(view, "[id='pipeline-flow-node-after/0']")
 
-      insert_step(session, client_id, "added")
+      insert_step(session, participant_id, "added")
       # The session told the page; let it take the message. Under a loaded
       # async phase the redraw can land after `settle/1`'s fixed wait.
       settle(view.pid)
@@ -526,13 +529,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
         })
 
       {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-      {:ok, client_id, _snapshot} = Session.join(session, user)
+      {:ok, participant_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
       assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "failed")
 
       {:ok, _rev} =
-        Session.apply(session, client_id, %{
+        Session.apply(session, participant_id, %{
           "type" => "set_node",
           "id" => "deny",
           "field" => "enabled",
@@ -568,12 +571,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       key: key
     } do
       {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-      {:ok, client_id, _snapshot} = Session.join(session, user)
+      {:ok, participant_id, _snapshot} = Session.join(session, user)
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
       ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
 
-      for id <- ~w(a b c), do: insert_step(session, client_id, id)
+      for id <- ~w(a b c), do: insert_step(session, participant_id, id)
       _ = :sys.get_state(view.pid)
 
       # Not drawn per change: one follow waits for the burst to end.
@@ -621,22 +624,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
         )
         |> Ash.create!(tenant: tenant.id)
 
-      caller_key = Sessions.key(tenant.id, :pipeline, caller.id)
+      client_ref = Sessions.key(tenant.id, :pipeline, caller.id)
 
       on_exit(fn ->
-        if pid = Sessions.lookup(caller_key),
+        if pid = Sessions.lookup(client_ref),
           do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
       end)
 
-      {:ok, session} = Sessions.open(caller_key, idle_ms: 60_000)
-      {:ok, client_id, _snapshot} = Session.join(session, user)
+      {:ok, session} = Sessions.open(client_ref, idle_ms: 60_000)
+      {:ok, participant_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
       view |> element("#pipeline-flow-calls") |> render_click()
       assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].alternera-flow-call")
 
       {:ok, _rev} =
-        Session.apply(session, client_id, %{
+        Session.apply(session, participant_id, %{
           "type" => "insert_node",
           "list" => "implementation",
           "index" => 0,
@@ -669,7 +672,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     } do
       set_feature_flag(:workbench_enabled, true)
       {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-      {:ok, client_id, _snapshot} = Session.join(session, user)
+      {:ok, participant_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} =
         live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
@@ -679,7 +682,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       render_hook(view, "open", %{"item" => tab})
       canvas = AlterneraWeb.Workbench.item_dom_id(tab) <> "-flow"
 
-      insert_step(session, client_id, "added")
+      insert_step(session, participant_id, "added")
       settle(view.pid)
 
       assert_eventually(

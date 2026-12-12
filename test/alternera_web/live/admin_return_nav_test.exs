@@ -77,11 +77,11 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
       render_async(view, 5_000)
 
-      render_click(view, "switch_tab", %{"tab" => "proxy"})
+      render_click(view, "switch_tab", %{"tab" => "clients"})
       assert_patch(view)
 
       assert nav_points_at?(view, "/tenants/#{tenant.id}")
-      assert nav_carries?(view, "tenants_tab=proxy")
+      assert nav_carries?(view, "tenants_tab=clients")
     end
 
     test "'Back to Tenants' forgets the tenant and lands on the tenants list", %{

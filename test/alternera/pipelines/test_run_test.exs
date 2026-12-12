@@ -41,14 +41,14 @@ defmodule Alternera.Pipelines.TestRunTest do
 
     tenant = TestHelpers.create_tenant()
 
-    proxy_user =
-      TestHelpers.create_proxy_user(tenant, %{
+    client =
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
       })
 
-    %{tenant: tenant.id, proxy_user: proxy_user}
+    %{tenant: tenant.id, client: client}
   end
 
   # ── building blocks ────────────────────────────────────────────────────
@@ -78,7 +78,7 @@ defmodule Alternera.Pipelines.TestRunTest do
       "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{name => value}}]}
     }
 
-  defp token_step(proxy_user),
+  defp token_step(client),
     do: %{
       "id" => "token",
       "plugin" => "request",
@@ -86,7 +86,7 @@ defmodule Alternera.Pipelines.TestRunTest do
         "url" => "https://auth.example/token",
         "method" => "POST",
         "target" => %{"in" => "vars", "name" => "token"},
-        "proxy_user_id" => proxy_user.id
+        "as_client_id" => client.id
       }
     }
 
@@ -299,7 +299,7 @@ defmodule Alternera.Pipelines.TestRunTest do
 
   describe "Request steps" do
     test "a call is answered from its stub; nothing is sent",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       endpoint =
         pipeline("endpoint", %{
           before: [
@@ -317,7 +317,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     end
 
     test "a call inside an Async runs in place, answered from its stub; nothing starts",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       async = %{
         "id" => "audit",
         "type" => "async",
@@ -341,7 +341,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     end
 
     test "a call inside an Async with no answer stays under the step; the test passes",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       async = %{
         "id" => "audit",
         "type" => "async",
@@ -366,14 +366,14 @@ defmodule Alternera.Pipelines.TestRunTest do
     # `answer` direction, so the stub replays against the step as it runs,
     # not against bare settings a request step is refused for.
     test "a step whose To rows write the response is answered from its stub",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       file = %{
         "id" => "file",
         "plugin" => "request",
         "settings" => %{
           "url" => "https://files.example/stream",
           "method" => "GET",
-          "proxy_user_id" => user.id,
+          "as_client_id" => user.id,
           "targets" => [
             %{"output" => "body", "to" => %{"in" => "response_body"}},
             %{"output" => "status", "to" => %{"in" => "response_status"}},
@@ -408,7 +408,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     end
 
     test "stubs with a gap in their ordinals are refused, naming the missing call",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       endpoint = pipeline("endpoint", %{before: [token_step(user)]})
 
       test =
@@ -421,7 +421,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     end
 
     test "a call with no stub left fails no_stub, naming the step",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       endpoint = pipeline("endpoint", %{before: [token_step(user)]})
       result = run(test_case(), [endpoint], t)
 
@@ -632,7 +632,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     # The owner's own stubs are read off the owner the run prepared for its
     # caller (`TestRun`'s `call_owner/2`), not off a second preparation.
     test "a Request step of the owner is answered from its stub; nothing is sent",
-         %{tenant: t, proxy_user: user} do
+         %{tenant: t, client: user} do
       pipelines = [helper([token_step(user), returning("${var.token.access_token}")])]
       stub = "token" |> call_stub(0, ~s({"access_token":"t1"})) |> Map.put(:pipeline_id, "helper")
 
@@ -909,7 +909,7 @@ defmodule Alternera.Pipelines.TestRunTest do
     }
 
   test "a run records nothing and leaves the tenant's store as it was (SC-003)",
-       %{tenant: t, proxy_user: user} do
+       %{tenant: t, client: user} do
     :ok = Store.put(t, {:named, "counters"}, "hits", 7)
     {:ok, 7, _meta} = Store.get(t, {:named, "counters"}, "hits")
     stores_before = {Store.list_stores(t), Store.tenant_stats(t)}

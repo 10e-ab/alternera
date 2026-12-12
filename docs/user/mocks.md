@@ -48,7 +48,7 @@ a mock needs the `test_admin` or `tenant_admin` role, see
 
 A mock matches on its **Host** and its conditions: URL Pattern, Path
 Pattern, Method, Protocol, Header, Query Parameters, Port, Client IP,
-Proxy User, Request Body, Request Body JSON and Request Body XML. Every
+Client, Request Body, Request Body JSON and Request Body XML. Every
 enabled condition must hold. Condition values may contain
 [variables](variables-and-auth-profiles.md#variables) written as
 `{{NAME}}`. What each condition compares is in
@@ -538,7 +538,7 @@ To roll back, pick the earlier version in the selector and press
 activating returns that type to the interpreted matcher.
 
 One client can be put on a different version from everyone else — see
-[Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
+[Pinning a version to one client](members-and-clients.md#pinning-a-version-to-one-client).
 
 A version that was active when a licence lapsed keeps serving. Its row
 stays, with a notice and without **Compile Mocks**, **Compile Spies**,

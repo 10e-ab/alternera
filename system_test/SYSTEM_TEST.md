@@ -212,17 +212,17 @@ Reports include:
 | 127.0.0.5 | System Test 2 tenant (local only) |
 | 127.0.0.97 | Companion relay `tls+ip` mode — customer tenant (`dial_bind`) |
 | 127.0.0.98 | Companion relay `tls+ip` mode — System Test tenant |
-| 127.0.0.99 | Unauthorized IP (auth rejection tests) — **must never map to a proxy user** |
+| 127.0.0.99 | Unauthorized IP (auth rejection tests) — **must never map to a client** |
 
 ⚠️ **`127.0.0.99` must stay unmapped.** It is the address
 `proxy_authentication_test.exs` and `security_hardening_test.exs` use as their
-*unauthorized* source. Give it an IP-auth proxy user and those requests
+*unauthorized* source. Give it an IP-auth client and those requests
 authenticate and return the upstream's response — 11 tests then fail asserting
 `407` against a `404` that came from `example.com`, with nothing in the failure
 output pointing at the fixture. Relay/tunnel fixtures belong on `.97`/`.98`.
 
 **Remote Testing** - Set `TEST_AUTH_MODE=basic`: the suite mints per-run basic-auth
-proxy users via the target's test-mode API and authenticates every proxy connection
+clients via the target's test-mode API and authenticates every proxy connection
 with `Proxy-Authorization` — no loopback aliases needed; `requires_ip_auth` and h2c
 tests are excluded automatically. (The previously documented `X-Test-Tenant-ID`
 header mechanism was never implemented server-side.)

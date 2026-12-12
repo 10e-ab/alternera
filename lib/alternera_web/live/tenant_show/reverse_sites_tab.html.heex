@@ -99,7 +99,7 @@
             id={"site-sign-in-#{site.id}"}
             color={if site.sign_in == :required, do: "indigo", else: "sky"}
             variant="small"
-            title={"Callers sign in with: #{sign_in_methods_label(site.sign_in_methods)}"}
+            title={"Clients sign in with: #{sign_in_methods_label(site.sign_in_methods)}"}
           >
             Sign-in: {site.sign_in}
           </.alternera_badge>
@@ -162,7 +162,7 @@
             phx-value-id={site.id}
             phx-target={@myself}
             class="text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-300"
-            title="Refused callers"
+            title="Refused clients"
           >
             <.icon name="hero-no-symbol" class="w-4 h-4" />
           </button>
@@ -193,46 +193,46 @@
     />
   </.alternera_section>
 
-  <%!-- Refused callers: who usage plans refused most at the site in the last
-        hour, read when it opens (`CallerUsage`). --%>
+  <%!-- Refused clients: who usage plans refused most at the site in the last
+        hour, read when it opens (`ClientUsage`). --%>
   <.alternera_modal
     id="site-refused-modal"
     show={@refused_site != nil}
-    title={"Refused callers at #{if @refused_site, do: @refused_site.name, else: ""}"}
+    title={"Refused clients at #{if @refused_site, do: @refused_site.name, else: ""}"}
     on_cancel="hide_refused"
     on_cancel_target={@myself}
   >
     <:body>
       <div :if={@refused_site} id="site-refused" class="space-y-3">
         <p class="text-sm text-gray-600 dark:text-gray-300">
-          The callers a usage plan refused most at this site in the last hour, over every node.
+          The clients a usage plan refused most at this site in the last hour, over every node.
         </p>
         <p
-          :if={@refused_callers == []}
+          :if={@refused_clients == []}
           id="site-refused-empty"
           class="text-sm text-gray-500 dark:text-gray-300"
         >
           No refusals in the last hour.
         </p>
         <table
-          :if={@refused_callers != []}
+          :if={@refused_clients != []}
           id="site-refused-table"
           class="alternera-table alternera-table-compact text-sm"
         >
           <thead>
             <tr>
-              <th>Caller</th>
+              <th>Client</th>
               <th class="text-right">Refusals</th>
             </tr>
           </thead>
           <tbody>
             <tr
-              :for={{row, index} <- Enum.with_index(@refused_callers)}
+              :for={{row, index} <- Enum.with_index(@refused_clients)}
               id={"site-refused-#{index}"}
             >
-              <td class="break-all" title={row.caller_key} data-role="caller">{row.label}</td>
+              <td class="break-all" title={row.client_ref} data-role="client">{row.label}</td>
               <td class="text-right font-mono" data-role="count">
-                {CallerUsage.delimit(row.count)}
+                {ClientUsage.delimit(row.count)}
               </td>
             </tr>
           </tbody>
@@ -474,7 +474,7 @@
           value={@site_form["environment_id"]}
           options={EnvironmentTag.select_options(@environments, @site_form["environment_id"])}
           prompt="None"
-          help="The environment this site's requests run in. A signed-in proxy user's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live. None: what is live."
+          help="The environment this site's requests run in. A signed-in client's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live. None: what is live."
         />
 
         <div id="reverse-site-sign-in" class="space-y-3">
@@ -549,7 +549,7 @@
           <% else %>
             <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 min-w-0">
               <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                How callers sign in
+                How clients sign in
               </legend>
               <label
                 :for={{method, label} <- sign_in_method_options()}
@@ -580,7 +580,7 @@
                 placeholder="Authorization: Bearer"
                 maxlength={100}
                 class="font-mono"
-                help="The request header the caller's API key is read from, in lower case. Leave empty to read Authorization: Bearer <key>."
+                help="The request header the client's API key is read from, in lower case. Leave empty to read Authorization: Bearer <key>."
               />
             <% else %>
               <input
@@ -657,7 +657,7 @@
               size={:sm}
             >
               Clients get the token from the Token endpoint section below, naming this site's
-              URL as resource. Only proxy users who may sign in at this site get one.
+              URL as resource. Only clients who may sign in at this site get one.
             </.callout>
 
             <.callout
@@ -666,8 +666,8 @@
               kind={:info}
               size={:sm}
             >
-              The TLS handshake asks the caller for a certificate. The certificates that sign in
-              are the proxy users' registered client certificates. A plain HTTP request carries none.
+              The TLS handshake asks the client for a certificate. The certificates that sign in
+              are the clients' registered client certificates. A plain HTTP request carries none.
             </.callout>
 
             <.callout
@@ -676,28 +676,28 @@
               kind={:warning}
               size={:sm}
             >
-              <:title>Only for callers that connect directly</:title>
-              A request that presents no other credential signs in as the proxy user that reserved
+              <:title>Only for clients that connect directly</:title>
+              A request that presents no other credential signs in as the client that reserved
               its address and signs in by address. The address is the connection's own: behind a
-              load balancer every caller has the balancer's, so use this only on a private network
-              where callers reach the proxy directly.
+              load balancer every client has the balancer's, so use this only on a private network
+              where clients reach the proxy directly.
             </.callout>
 
             <div id="reverse-site-usage-plans" class="space-y-3">
               <.alternera_select
                 id="reverse-site-default-usage-plan"
-                label="Plan for signed-in callers"
+                label="Plan for signed-in clients"
                 name="site_form[default_usage_plan_id]"
                 value={@site_form["default_usage_plan_id"]}
                 options={UsagePlansTab.plan_options(@usage_plans)}
                 prompt="No plan"
-                help="The usage plan of a caller that signs in here with no plan of its own: a proxy user without one, or an issuer's unmapped caller when the issuer names none. Add plans in the Usage plans section below."
+                help="The usage plan of a client that signs in here with no plan of its own: a client without one, or an issuer's unmapped client when the issuer names none. Add plans in the Usage plans section below."
               />
 
               <%= if @site_form["sign_in"] == "optional" do %>
                 <.alternera_select
                   id="reverse-site-anonymous-usage-plan"
-                  label="Plan for anonymous callers"
+                  label="Plan for anonymous clients"
                   name="site_form[anonymous_usage_plan_id]"
                   value={@site_form["anonymous_usage_plan_id"]}
                   options={UsagePlansTab.plan_options(@usage_plans)}
@@ -723,8 +723,8 @@
                   Send RateLimit fields
                 </.enabled_switch>
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                  Responses to a caller on a plan carry RateLimit-Policy and RateLimit, saying what
-                  it has left. They name no plan and no caller.
+                  Responses to a client on a plan carry RateLimit-Policy and RateLimit, saying what
+                  it has left. They name no plan and no client.
                 </p>
               </div>
             </div>

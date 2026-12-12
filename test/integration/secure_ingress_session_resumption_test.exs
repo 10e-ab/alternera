@@ -8,7 +8,7 @@ defmodule Alternera.Integration.SecureIngressSessionResumptionTest do
   original leaf into the session — so the fingerprint auth path must behave
   exactly as on a full handshake. That covers both directions:
 
-    * a resumed connection is attributed to the cert's proxy user with no
+    * a resumed connection is attributed to the cert's client with no
       credentials presented (proxied 200, the suite's attribution proof);
     * a ticket in the client's hand does NOT outlive revocation (FR-011):
       the store is re-consulted per connection, so a deactivated
@@ -43,10 +43,10 @@ defmodule Alternera.Integration.SecureIngressSessionResumptionTest do
 
     tenant = create_tenant()
 
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:client_cert], auth_match: :any})
 
-    registration = register_cert!(tenant, proxy_user)
+    registration = register_cert!(tenant, client)
     refresh_cert_store!()
 
     %{port: port} = start_forward_proxy!()
@@ -55,7 +55,7 @@ defmodule Alternera.Integration.SecureIngressSessionResumptionTest do
       port: port,
       upstream: upstream,
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       registration: registration
     }
   end

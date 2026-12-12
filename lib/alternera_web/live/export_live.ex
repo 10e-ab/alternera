@@ -8,7 +8,7 @@ defmodule AlterneraWeb.ExportLive do
   Tests trees are by default (`Components.PickTree`); a pipeline a ticked
   one calls comes along (`ExportLive.Selection`). The page lists what the
   pipelines need from the environment, the tenant variables, and offers
-  to leave the plain ones' values out. Secrets never leave, proxy users
+  to leave the plain ones' values out. Secrets never leave, clients
   travel by name only, and auth profiles are not exported.
 
   Download posts the ids to `ExportController.export_selection/2`, which
@@ -102,7 +102,7 @@ defmodule AlterneraWeb.ExportLive do
            ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
       # Each pipeline with its triggers' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
-      # reads no proxy user, so their names are not read (`%{}`).
+      # reads no client, so their names are not read (`%{}`).
       triggers = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id, %{})
 
       pipelines =

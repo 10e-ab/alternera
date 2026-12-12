@@ -25,7 +25,7 @@
 #                     the split-horizon topology needs two resolutions of it),
 #                     plus, on the proxy host: `127.0.0.5 http11probe` in
 #                     /etc/hosts, `http11probe` on the SSRF allowlist, and
-#                     H2SPEC_SOURCE_IP (default 127.0.0.3) bound to a proxy user
+#                     H2SPEC_SOURCE_IP (default 127.0.0.3) bound to a client
 #                     in TEST_TENANT_ID. The preflight names whichever is missing.
 #   autobahn-server   WebSocket (RFC 6455 + RFC 7692), our SERVER role — needs
 #                     the PLAIN reverse listener and docker. Case patterns are
@@ -51,7 +51,7 @@
 #                     did. Needs the prepare script above PLUS, on the proxy
 #                     host: `127.0.0.5 probe` in /etc/hosts, `probe` on the SSRF
 #                     allowlist, and HTTP11PROBE_SOURCE_IP (default 127.0.0.3)
-#                     bound to a proxy user in TEST_TENANT_ID. The preflight
+#                     bound to a client in TEST_TENANT_ID. The preflight
 #                     names whichever is missing.
 #   http-garden-reverse   Differential HTTP/1.1: the same payloads through the
 #                     PLAIN reverse listener and through reference proxies
@@ -65,7 +65,7 @@
 #                     above PLUS, on the proxy host: `172.31.244.10 a` in
 #                     /etc/hosts, `a` on the SSRF allowlist, and
 #                     HTTP_GARDEN_SOURCE_IP (default 127.0.0.3) bound to a
-#                     proxy user in TEST_TENANT_ID. The preflight names
+#                     client in TEST_TENANT_ID. The preflight names
 #                     whichever is missing.
 #
 # --sections is kept as an alias for --cases (h2spec's word for the same thing).

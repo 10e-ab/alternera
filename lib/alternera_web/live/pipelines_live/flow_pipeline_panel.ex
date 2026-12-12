@@ -112,7 +112,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
         editing?: assigns.flow.editing?,
         can_edit?: FlowEditing.can_edit?(assigns.flow),
         access_groups: List.wrap(field(pipeline, "access_groups")),
-        access_proxy_users: List.wrap(field(pipeline, "access_proxy_users")),
+        access_clients: List.wrap(field(pipeline, "access_clients")),
         access_scopes: List.wrap(field(pipeline, "access_scopes")),
         # A new pipeline without a path label is offered its path
         # condition's pattern (`PathLabel`), as in the editor; nothing is
@@ -123,7 +123,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
       )
 
     restricted? =
-      assigns.access_groups != [] or assigns.access_proxy_users != [] or
+      assigns.access_groups != [] or assigns.access_clients != [] or
         assigns.access_scopes != []
 
     assigns =
@@ -314,7 +314,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
               <AccessFields.fields
                 dom_prefix={"#{@id}-"}
                 groups={@access_groups}
-                proxy_users={@access_proxy_users}
+                clients={@access_clients}
                 scopes={@access_scopes}
                 roster={@access_roster}
                 target={@target}
@@ -336,12 +336,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
               <:item :if={@access_scopes != []} label="Scopes">
                 <span class="font-mono">{Enum.join(@access_scopes, " ")}</span>
               </:item>
-              <:item label="Proxy users">
-                {list_text(user_names(@access_proxy_users, @access_roster), "anyone")}
+              <:item label="Clients">
+                {list_text(user_names(@access_clients, @access_roster), "anyone")}
               </:item>
             </.alternera_detail_list>
             <p
-              :if={@access_groups == [] and @access_proxy_users == [] and @access_scopes == []}
+              :if={@access_groups == [] and @access_clients == [] and @access_scopes == []}
               class="mt-1 text-xs text-gray-500 dark:text-gray-400"
             >
               Anyone may run this pipeline.
@@ -732,7 +732,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   defp list_text([], empty), do: empty
   defp list_text(names, _empty), do: Enum.join(names, ", ")
 
-  # A block's proxy users by name, an id the roster does not name as itself.
+  # A block's clients by name, an id the roster does not name as itself.
   defp user_names(ids, roster) do
     by_id = Map.new(roster.users, &{&1.id, &1.label})
     Enum.map(ids, &Map.get(by_id, &1, &1))

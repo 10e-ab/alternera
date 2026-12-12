@@ -38,8 +38,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
   alias Alternera.Plugin.Editor, as: PluginEditor
   alias Alternera.Plugin.Editor.StatusSuggestions
   alias Alternera.Plugin.Editor.TemplateSuggestions
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.ConditionEditor
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.Editor.Draft
   alias AlterneraWeb.PipelinesLive.FlowEditing
@@ -80,7 +80,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
         dom: "#{assigns.id}-container",
         types: ConditionEditor.node_types(Map.get(assigns.node, :side) || "request"),
         steps_before: steps_before(stored, assigns.flow, assigns.node),
-        proxy_users: ProxyUserCondition.options(assigns.flow.tenant_id, assigns.current_user)
+        clients: ClientCondition.options(assigns.flow.tenant_id, assigns.current_user)
       )
 
     ~H"""
@@ -93,7 +93,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
             stored={@stored}
             types={@types}
             target={@target}
-            proxy_users={@proxy_users}
+            clients={@clients}
             steps_before={@steps_before}
             gen={@flow.edit_gen}
           />
@@ -104,7 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
             stored={@stored}
             types={@types}
             target={@target}
-            proxy_users={@proxy_users}
+            clients={@clients}
             steps_before={@steps_before}
             gen={@flow.edit_gen}
           />
@@ -115,7 +115,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
             stored={@stored}
             types={@types}
             target={@target}
-            proxy_users={@proxy_users}
+            clients={@clients}
             steps_before={@steps_before}
             gen={@flow.edit_gen}
             key_suggestions={key_suggestions(@flow, @node, @steps_before, @input_fields)}
@@ -141,7 +141,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
   attr :stored, :map, required: true
   attr :types, :list, required: true
   attr :target, :any, required: true
-  attr :proxy_users, :list, required: true
+  attr :clients, :list, required: true
   attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
 
@@ -215,7 +215,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
         conditions={keyed(branch["when"])}
         types={@types}
         target={@target}
-        proxy_users={@proxy_users}
+        clients={@clients}
         steps_before={@steps_before}
         label="When"
       />
@@ -253,7 +253,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
   attr :stored, :map, required: true
   attr :types, :list, required: true
   attr :target, :any, required: true
-  attr :proxy_users, :list, required: true
+  attr :clients, :list, required: true
   attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
 
@@ -332,7 +332,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
         conditions={keyed(handler["when"])}
         types={@types}
         target={@target}
-        proxy_users={@proxy_users}
+        clients={@clients}
         steps_before={@steps_before}
         label="When"
       />
@@ -356,7 +356,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
   attr :stored, :map, required: true
   attr :types, :list, required: true
   attr :target, :any, required: true
-  attr :proxy_users, :list, required: true
+  attr :clients, :list, required: true
   attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
   attr :key_suggestions, :any, default: nil
@@ -458,7 +458,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
       conditions={cache_keyed(@node.path, "skip_lookup_when", @stored["skip_lookup_when"])}
       types={@types}
       target={@target}
-      proxy_users={@proxy_users}
+      clients={@clients}
       steps_before={@steps_before}
       label="Skip the lookup when"
     />
@@ -468,7 +468,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
       conditions={cache_keyed(@node.path, "store_when", @stored["store_when"])}
       types={@types}
       target={@target}
-      proxy_users={@proxy_users}
+      clients={@clients}
       steps_before={@steps_before}
       label="Keep only when"
     />
@@ -671,7 +671,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
   attr :conditions, :map, required: true
   attr :types, :list, required: true
   attr :target, :any, required: true
-  attr :proxy_users, :list, required: true
+  attr :clients, :list, required: true
   attr :steps_before, :list, required: true
   attr :label, :string, required: true
 
@@ -700,7 +700,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerPanel do
         id_prefix={"#{@dom}-condition-"}
         conditions={@conditions}
         target={@target}
-        proxy_user_options={@proxy_users}
+        client_options={@clients}
         steps_before={@steps_before}
         numbered_labels
       />

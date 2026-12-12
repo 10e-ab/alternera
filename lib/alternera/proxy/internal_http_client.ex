@@ -296,7 +296,7 @@ defmodule Alternera.Proxy.InternalHttpClient do
   ## ── connection ───────────────────────────────────────────────────────────
 
   # A single-use token bound to the tenant + record preference. Minted here so
-  # every caller gets the same attribution semantics.
+  # every client gets the same attribution semantics.
   defp proxy_headers(opts) do
     case Keyword.get(opts, :tenant_id) do
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
@@ -334,7 +334,7 @@ defmodule Alternera.Proxy.InternalHttpClient do
   # `{:proxy, :tunnel_timeout}`. There the target's own opts, which
   # `Negotiate.upgrade` builds the tunnelled connection from, carry
   # `mode: :passive`. Its wait for the `200` is `tunnel_timeout` (30 s unless
-  # given), so the caller's timeout bounds it too.
+  # given), so the client's timeout bounds it too.
   #
   # Public for its test only (`proxy_port` there is a stand-in proxy).
   @doc false

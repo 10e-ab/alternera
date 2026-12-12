@@ -53,7 +53,7 @@ step's `written`. A write the inputs refuse fails the step
 A header or query value is a template of the signature at
 `["rewrites", index, key, name]`, resolved by `Inputs.resolve/2` against
 the view as a Respond's is (`Plugin.Template`: the request facts,
-`${var.…}`, `${context.…}`, `${client_cert.…}`, `${caller.…}`,
+`${var.…}`, `${context.…}`, `${client_cert.…}`, `${client.…}`,
 `${allowed_methods}`, the tenant's variables); its secrecy is
 `:upstream`, so a secret reference resolves on the request and is
 refused on the response, where the value goes to the client. On the

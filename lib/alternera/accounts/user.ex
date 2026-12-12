@@ -170,7 +170,7 @@ defmodule Alternera.Accounts.User do
   # confirm_new_user — only ever mails the account's OWN email). Without a
   # throttle, one valid session plus the account password could trigger two
   # emails (confirmation to the new address, warning to the old) to any
-  # recipient, as often as the caller likes, from the installation's sender
+  # recipient, as often as the client likes, from the installation's sender
   # identity. 60 seconds is long enough to make bulk-sending pointless, and
   # short enough that correcting a typo right after submitting isn't
   # painful.
@@ -180,12 +180,12 @@ defmodule Alternera.Accounts.User do
   # address straight from changeset.params rather than get_attribute/2 —
   # each has its own comment explaining why (the :ci_string case-drop).
   # Reading changeset.params means Ash's argument casting has not run yet,
-  # so the value can be anything a caller managed to submit: not just a
+  # so the value can be anything a client managed to submit: not just a
   # string, but a map or list from a crafted `email_form[email][x]=1`
   # payload. Piping that straight into `to_string/1`, as all three used to,
   # raises `Protocol.UndefinedError` for a map or list — not reachable
   # through the Settings LiveView today, but this action's own moduledoc
-  # advertises JSON:API and MCP as callers too, and neither goes through
+  # advertises JSON:API and MCP as clients too, and neither goes through
   # that form. Centralising the read+normalise here, in the same
   # is_binary/%Ash.CiString{} shape
   # `Preparations.FreeModeAdminSignIn.normalized_identity/1` already uses
@@ -194,7 +194,7 @@ defmodule Alternera.Accounts.User do
   # three.
   #
   # Returns `:not_submitted` when no value was submitted at all (each
-  # caller treats that as nothing to check — email is accepted but not
+  # client treats that as nothing to check — email is accepted but not
   # required to be present in every changeset that reaches these
   # validations), `{:ok, trimmed}` for a usable string, or `{:error, ...}`
   # for anything else.
@@ -225,11 +225,11 @@ defmodule Alternera.Accounts.User do
   # address is handed straight to Swoosh's `to/2` in
   # SendEmailChangeConfirmationEmail (both the confirmation and the
   # warning), and with the SMTP adapter production wires up, an address
-  # like "x@y\r\nBcc: someone@else.com" lets a caller inject extra headers
+  # like "x@y\r\nBcc: someone@else.com" lets a client inject extra headers
   # or recipients into mail this application sends on their behalf. Do not
   # relax this to "just strip CR/LF" — any control character or embedded
   # whitespace is refused outright, not sanitised, since a sanitised
-  # address is not the one the caller asked to send to.
+  # address is not the one the client asked to send to.
   defp contains_control_char_or_whitespace?(string) do
     String.match?(string, ~r/[\x00-\x1F\x7F]/) or String.match?(string, ~r/\s/u)
   end
@@ -457,15 +457,15 @@ defmodule Alternera.Accounts.User do
       # invoking any queued hook once the changeset is already invalid, and
       # that check happens once, after every `validate` on this action —
       # including the `PasswordValidation` below — has run, regardless of
-      # where in this DSL block each one is declared. So a caller who gets
+      # where in this DSL block each one is declared. So a client who gets
       # the current password wrong never reaches this query at all: a
       # wrong-password request for an address that IS taken and one for an
       # address that is free come back with the same error list. Registration
       # is disabled (registration_enabled? false above), and the cooldown
       # validation below still caps this to one accepted request a minute
-      # per caller, capping how fast a correct password could be used to
+      # per client, capping how fast a correct password could be used to
       # probe addresses this way. The residual race is still there:
-      # two callers can request the same free address concurrently, both
+      # two clients can request the same free address concurrently, both
       # pass this check before either commits, and the second to confirm
       # still fails on `unique_email` at that point — that is acceptable,
       # the identity remains the real enforcement, this only improves the
@@ -507,11 +507,11 @@ defmodule Alternera.Accounts.User do
       end
 
       # Store the address the way it will have to be typed back in to sign
-      # in with, not whatever whitespace the caller happened to send.
+      # in with, not whatever whitespace the client happened to send.
       # `accept [:email]` has already put the raw submitted string on the
-      # changeset by the time this runs; the only caller that trims today is
+      # changeset by the time this runs; the only client that trims today is
       # the Settings UI (security_tab.ex), client-side — this action's own
-      # moduledoc advertises JSON:API and MCP as callers too, and neither
+      # moduledoc advertises JSON:API and MCP as clients too, and neither
       # trims. Left alone, a padded address (`"  user@test.com  "`) passes
       # every check above, gets mailed and stored verbatim, and locks the
       # user out the moment they type their address back in without the
@@ -604,7 +604,7 @@ defmodule Alternera.Accounts.User do
       One-shot first-run setup: sets the bootstrap admin's password on the
       first visit to the web UI. Only valid while setup_pending is true —
       the validation below makes a second claim impossible. Invoked with
-      `authorize?: false` from SetupLive (the caller is unauthenticated by
+      `authorize?: false` from SetupLive (the client is unauthenticated by
       design; the flag is the gate). See docs/FREE_MODE.md.
       """
 
@@ -918,7 +918,7 @@ defmodule Alternera.Accounts.User do
       # error, not a guarantee — two concurrent writes can both pass it and
       # the identity is still the real enforcement. `authorize?: false`
       # because this needs a yes/no across the whole installation, and the
-      # caller here is already a super admin with the bypass.
+      # client here is already a super admin with the bypass.
       validate fn changeset, _context ->
         case submitted_email(changeset) do
           :not_submitted ->

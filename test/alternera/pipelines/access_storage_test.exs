@@ -1,6 +1,6 @@
 defmodule Alternera.Pipelines.AccessStorageTest do
   @moduledoc """
-  A pipeline's access block as stored (`access_groups`, `access_proxy_users`):
+  A pipeline's access block as stored (`access_groups`, `access_clients`):
   the MCP tools, and the export and Text layout that write and read it.
   """
   use Alternera.DataCase, async: true
@@ -33,11 +33,11 @@ defmodule Alternera.Pipelines.AccessStorageTest do
   end
 
   test "create and update set the block and return it", ctx do
-    assert {:ok, %{id: id, access_groups: ["partners"], access_proxy_users: []}} =
+    assert {:ok, %{id: id, access_groups: ["partners"], access_clients: []}} =
              create_pipeline(ctx, %{access_groups: ["partners"]})
 
-    assert {:ok, %{access_groups: ["partners"], access_proxy_users: [@user_id]}} =
-             run(:update_pipeline, %{pipeline_id: id, access_proxy_users: [@user_id]}, ctx)
+    assert {:ok, %{access_groups: ["partners"], access_clients: [@user_id]}} =
+             run(:update_pipeline, %{pipeline_id: id, access_clients: [@user_id]}, ctx)
   end
 
   test "a group name in another form, or a scope with a space, is refused", ctx do
@@ -50,21 +50,21 @@ defmodule Alternera.Pipelines.AccessStorageTest do
 
   test "the export and the Text layout write a block, and only one that is set", ctx do
     {:ok, %{id: id}} =
-      create_pipeline(ctx, %{access_groups: ["partners"], access_proxy_users: [@user_id]})
+      create_pipeline(ctx, %{access_groups: ["partners"], access_clients: [@user_id]})
 
     pipeline = Ash.get!(Pipeline, id, authorize?: false, tenant: ctx.tenant.id)
 
     exported = Exporter.export_pipeline(pipeline, %{}, %{})
     assert exported["access_groups"] == ["partners"]
-    assert exported["access_proxy_users"] == [@user_id]
+    assert exported["access_clients"] == [@user_id]
 
     text = PipelineText.render(Map.from_struct(pipeline))
     assert text =~ "access_groups:"
     assert {:ok, fields} = PipelineText.parse(text)
     assert fields["access_groups"] == ["partners"]
-    assert fields["access_proxy_users"] == [@user_id]
+    assert fields["access_clients"] == [@user_id]
 
-    open = %{pipeline | access_groups: [], access_proxy_users: []}
+    open = %{pipeline | access_groups: [], access_clients: []}
     refute Map.has_key?(Exporter.export_pipeline(open, %{}, %{}), "access_groups")
     refute PipelineText.render(Map.from_struct(open)) =~ "access_"
 

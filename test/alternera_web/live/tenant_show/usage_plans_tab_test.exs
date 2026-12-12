@@ -151,12 +151,12 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
       tenant: tenant
     } do
       plan = create_plan(tenant, %{quota_requests: 100, quota_period: :day})
-      create_proxy_user(tenant, %{usage_plan_id: plan.id})
+      create_client(tenant, %{usage_plan_id: plan.id})
       view = open_tab(conn, tenant)
 
       view |> element("#delete-usage-plan-#{plan.id}") |> render_click()
 
-      assert has_element?(view, "#usage-plans-error", "still assigned to 1 proxy user")
+      assert has_element?(view, "#usage-plans-error", "still assigned to 1 client")
       assert has_element?(view, "#edit-usage-plan-#{plan.id}")
       assert [_plan] = stored_plans(tenant)
     end
@@ -168,7 +168,7 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
 
       [plan] = stored_plans(tenant)
 
-      view |> element("#tenant-nav-caller_sign_in") |> render_click()
+      view |> element("#tenant-nav-tokens") |> render_click()
       view |> element("#new-trusted-issuer") |> render_click()
       assert has_element?(view, "#trusted-issuer-unmapped-usage-plan option[value='#{plan.id}']")
 

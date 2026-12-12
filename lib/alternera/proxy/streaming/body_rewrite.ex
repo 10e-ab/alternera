@@ -427,7 +427,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
   steps left as it was comes back as the same handle, unread here; a body
   a step changed comes back inline, or in the file the runner wrote it out
   to when the hold spools and it is over the threshold (`run_opts/2`),
-  which the caller releases as it releases a decoded spool.
+  which the client releases as it releases a decoded spool.
   """
   @spec rewrite(
           binary() | Body.t(),
@@ -881,7 +881,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
   # body out to, which it does only for bytes without a mark
   # (`WireSecrets.may_hold_stamp?/1`, `Runner`'s `settle_body/4`). None
   # holds a reference a step stamped. A
-  # Request step's call may carry its caller's in it: the forward door
+  # Request step's call may carry its client's in it: the forward door
   # resolves those after the steps (`H1PoolForwarder`'s
   # `resolve_after_body_steps/3`).
   defp wire_body(%{status: :cont, body: {:file, _path, _size} = body}, :request), do: {:ok, body}
@@ -1119,7 +1119,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
   def refused_status(:response), do: 502
 
   # `always?`: the phase runs even when no pipeline refuses and no step
-  # must run (`refused/5`, whose callers act on its exchange).
+  # must run (`refused/5`, whose clients act on its exchange).
   #
   # The refusal goes with the phase whenever it runs, its `pipelines` the
   # flows that refuse and hold the body (none, when no flow does): an error
@@ -1626,7 +1626,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
   # (`BodySpool.open_encoded/1`, from the hold's spool options): what is
   # held in memory is a chunk and the compressor's state, never the body
   # or its output, and no claim is taken for it. The output under 64 KiB
-  # comes back inline, a larger one as the file, which the caller holds
+  # comes back inline, a larger one as the file, which the client holds
   # with the exchange's other files. A disk budget with no room or a
   # failed write is `{:unheld, Unheld.spool(cause)}` (`not_held/6`).
   #

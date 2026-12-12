@@ -2,16 +2,16 @@ defmodule Alternera.Plugins.RateLimit do
   @moduledoc """
   Refuses a request at once when its key is over a rate: `requests` per
   `per_seconds` with `burst` at once, counted per key by
-  `Proxy.CallerLimits.Rate`, the counter a usage plan's rate uses.
+  `Proxy.ClientLimits.Rate`, the counter a usage plan's rate uses.
 
-      %{"id" => "per-caller", "plugin" => "rate_limit",
+      %{"id" => "per-client", "plugin" => "rate_limit",
         "settings" => %{"requests" => 10, "per_seconds" => 1, "burst" => 20,
-                        "key" => "${caller.key}"}}
+                        "key" => "${client.ref}"}}
 
-  `key` is a plain template (`${caller.key}` by default; `${client_ip}`,
+  `key` is a plain template (`${client.ref}` by default; `${client_ip}`,
   `${path}`, `${var.<name>}` for a header a Set step read, a plain tenant
   variable), resolved per request; a key that resolves empty is one key
-  that every such request shares, so callers with no caller key (the
+  that every such request shares, so clients with no client reference (the
   anonymous ones) are still counted, together. The counter's bucket is the step's
   own, `step:<pipeline_id>/<step_id>`, so two steps never share counts,
   and a usage plan's counts are apart from every step's.
@@ -25,7 +25,7 @@ defmodule Alternera.Plugins.RateLimit do
   and pass (`previews: :skip`).
 
   It is written as `call/3` and counts through `Plugin.Provisional.Rate`,
-  which the proxy answers with `Proxy.CallerLimits.Rate`. The rate is
+  which the proxy answers with `Proxy.ClientLimits.Rate`. The rate is
   counted per node.
   """
 
@@ -34,7 +34,7 @@ defmodule Alternera.Plugins.RateLimit do
     docs: "rate_limit/docs/user.md",
     name: "Rate limit",
     description:
-      "Refuses a request at once (429, Retry-After) when its key, the caller by default, is over a rate of requests per period.",
+      "Refuses a request at once (429, Retry-After) when its key, the client by default, is over a rate of requests per period.",
     refuses: %{"rate_limited" => 429},
     previews: :skip,
     exchange: true,
@@ -44,7 +44,7 @@ defmodule Alternera.Plugins.RateLimit do
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Provisional.Rate
 
-  @default_key "${caller.key}"
+  @default_key "${client.ref}"
   @max_key_bytes 256
   @max_requests 1_000_000
   @max_per_seconds 3_600
@@ -145,7 +145,7 @@ defmodule Alternera.Plugins.RateLimit do
         required: false,
         max_length: @max_key_bytes,
         description:
-          "What is counted apart, a template (`${caller.key}` by default, `${client_ip}`, `${var.<name>}`; never a secret), at most #{@max_key_bytes} bytes. A key that resolves empty is one key shared by every such request."
+          "What is counted apart, a template (`${client.ref}` by default, `${client_ip}`, `${var.<name>}`; never a secret), at most #{@max_key_bytes} bytes. A key that resolves empty is one key shared by every such request."
       }
     ]
   end

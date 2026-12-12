@@ -1,15 +1,15 @@
 defmodule AlterneraWeb.TenantShow.UsagePlansTab do
   @moduledoc """
   LiveComponent for the tenant's usage plans
-  (`Alternera.Accounts.UsagePlan`): how much one caller may send, as a
+  (`Alternera.Accounts.UsagePlan`): how much one client may send, as a
   rate, a quota or both.
 
   Rendered as a section of the Reverse Sites tab, after the trusted issuers:
-  a plan is assigned to a proxy user, to a trusted issuer for its unmapped
-  callers and to a reverse site for its signed-in and anonymous callers. On
+  a plan is assigned to a client, to a trusted issuer for its unmapped
+  clients and to a reverse site for its signed-in and anonymous clients. On
   every successful write the parent LiveView `send_update`s
   `ReverseSitesTab` and `TrustedIssuersTab`, so their forms offer the new
-  list; the proxy user modals read the plans each time they open.
+  list; the client modals read the plans each time they open.
 
   `load_plans/2`, `plan_options/1` and the summaries are shared with the
   forms that assign a plan.

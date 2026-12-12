@@ -4,7 +4,7 @@ defmodule Alternera.SystemTest.Case do
 
   Provides common setup for system tests including:
   - TestServer mock server per test
-  - Pre-configured system test tenant and proxy user
+  - Pre-configured system test tenant and client
   - Helper functions for making proxy requests
 
   IMPORTANT: System tests must NEVER create random tenants!
@@ -52,11 +52,11 @@ defmodule Alternera.SystemTest.Case do
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 

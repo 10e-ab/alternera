@@ -9,7 +9,7 @@ defmodule Alternera.LicensingEnforcementTest do
 
   Covers the leaks fixed alongside `docs/LICENSED_FEATURES.md`:
   `multi_tenant`, `test_staleness`, `rate_limiting`, `compiled_pipelines`,
-  `compiled_proxy_users`.
+  `compiled_clients`.
 
   Also covers the inverse guarantee: moves BACK to the free-tier default
   (disable rate limiting, clear a version pin, remove a member, deactivate
@@ -346,15 +346,15 @@ defmodule Alternera.LicensingEnforcementTest do
     end
   end
 
-  describe "compiled_proxy_users" do
+  describe "compiled_clients" do
     test "data-layer version pin is forbidden when disabled", %{tenant: tenant} do
       admin = TestHelpers.create_user()
       TestHelpers.create_membership(admin, tenant, "tenant_admin")
-      proxy_user = TestHelpers.create_proxy_user(tenant)
+      client = TestHelpers.create_client(tenant)
 
-      with_feature_disabled(:compiled_proxy_users, fn ->
+      with_feature_disabled(:compiled_clients, fn ->
         assert {:error, %Ash.Error.Forbidden{}} =
-                 proxy_user
+                 client
                  |> Ash.Changeset.for_update(:update, %{mock_version: 1},
                    actor: admin,
                    tenant: tenant.id
@@ -368,13 +368,13 @@ defmodule Alternera.LicensingEnforcementTest do
     } do
       admin = TestHelpers.create_user()
       TestHelpers.create_membership(admin, tenant, "tenant_admin")
-      proxy_user = TestHelpers.create_proxy_user(tenant)
+      client = TestHelpers.create_client(tenant)
 
       # Simulate a licensed install that pinned a version, then downgraded.
       {:ok, pinned} =
-        Ash.update(proxy_user, %{mock_version: 1}, authorize?: false, tenant: tenant.id)
+        Ash.update(client, %{mock_version: 1}, authorize?: false, tenant: tenant.id)
 
-      with_feature_disabled(:compiled_proxy_users, fn ->
+      with_feature_disabled(:compiled_clients, fn ->
         assert {:ok, cleared} =
                  pinned
                  |> Ash.Changeset.for_update(:update, %{mock_version: nil},
@@ -387,54 +387,54 @@ defmodule Alternera.LicensingEnforcementTest do
       end)
     end
 
-    test "MCP update_proxy_user refuses to SET a pin when disabled", %{tenant: tenant} do
-      proxy_user = TestHelpers.create_proxy_user(tenant)
+    test "MCP update_client refuses to SET a pin when disabled", %{tenant: tenant} do
+      client = TestHelpers.create_client(tenant)
 
-      with_feature_disabled(:compiled_proxy_users, fn ->
+      with_feature_disabled(:compiled_clients, fn ->
         assert {:error, _} =
                  run_mcp(
                    AdminTools,
-                   :update_proxy_user,
-                   %{proxy_user_id: proxy_user.id, mock_version: 3},
+                   :update_client,
+                   %{client_id: client.id, mock_version: 3},
                    tenant,
                    :tenant_admin
                  )
 
         {:ok, reloaded} =
-          Ash.get(Alternera.Accounts.ProxyUser, proxy_user.id, authorize?: false)
+          Ash.get(Alternera.Accounts.Client, client.id, authorize?: false)
 
         refute reloaded.mock_version == 3
       end)
     end
 
-    test "MCP update_proxy_user CLEARS a pin when disabled (revert to free tier)", %{
+    test "MCP update_client CLEARS a pin when disabled (revert to free tier)", %{
       tenant: tenant
     } do
-      proxy_user = TestHelpers.create_proxy_user(tenant)
+      client = TestHelpers.create_client(tenant)
 
       {:ok, pinned} =
-        Ash.update(proxy_user, %{spy_version: 2}, authorize?: false, tenant: tenant.id)
+        Ash.update(client, %{spy_version: 2}, authorize?: false, tenant: tenant.id)
 
-      with_feature_disabled(:compiled_proxy_users, fn ->
+      with_feature_disabled(:compiled_clients, fn ->
         assert {:ok, %{spy_version: nil}} =
                  run_mcp(
                    AdminTools,
-                   :update_proxy_user,
-                   %{proxy_user_id: pinned.id, clear_version_pins: [:spy]},
+                   :update_client,
+                   %{client_id: pinned.id, clear_version_pins: [:spy]},
                    tenant,
                    :tenant_admin
                  )
       end)
     end
 
-    test "MCP update_proxy_user sets a pin when licensed", %{tenant: tenant} do
-      proxy_user = TestHelpers.create_proxy_user(tenant)
+    test "MCP update_client sets a pin when licensed", %{tenant: tenant} do
+      client = TestHelpers.create_client(tenant)
 
       assert {:ok, %{mock_version: 5}} =
                run_mcp(
                  AdminTools,
-                 :update_proxy_user,
-                 %{proxy_user_id: proxy_user.id, mock_version: 5},
+                 :update_client,
+                 %{client_id: client.id, mock_version: 5},
                  tenant,
                  :tenant_admin
                )

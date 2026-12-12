@@ -38,16 +38,16 @@ defmodule AlterneraWeb.Tests.TestsListDraftBadgeTest do
 
     key = Sessions.key(tenant.id, :test, rec.id)
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-    {:ok, client, _snap} = Session.join(session, user)
+    {:ok, participant, _snap} = Session.join(session, user)
 
     {:ok, _rev} =
-      Session.apply(session, client, %{
+      Session.apply(session, participant, %{
         "type" => "set_field",
         "field" => "status_code",
         "value" => 404
       })
 
-    :ok = Session.leave(session, client)
+    :ok = Session.leave(session, participant)
 
     on_exit(fn ->
       if pid = Sessions.lookup(key),

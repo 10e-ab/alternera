@@ -87,7 +87,7 @@ defmodule Alternera.Plugins.RequestRunTest do
         "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
         "headers" => [%{"name" => "Accept", "value" => "application/json"}],
         "target" => %{"in" => "vars", "name" => "result"},
-        "proxy_user_id" => @user
+        "as_client_id" => @user
       },
       overrides
     )
@@ -124,14 +124,14 @@ defmodule Alternera.Plugins.RequestRunTest do
       assert outcome(real, "a").summary.fingerprint == fingerprint
     end
 
-    test "it changes with the URL, a header, the body and the proxy user" do
+    test "it changes with the URL, a header, the body and the client" do
       base = outcome(run([step("a", settings())], %{dry_run?: true}), "a").summary.fingerprint
 
       variants = [
         settings(%{"url" => "https://api.example.com/v3/translate?lang=${var.lang}"}),
         settings(%{"headers" => [%{"name" => "Accept", "value" => "text/plain"}]}),
         settings(%{"source" => %{"in" => "vars", "name" => "lang"}}),
-        settings(%{"proxy_user_id" => "0192f0c4-0000-7000-8000-000000000002"}),
+        settings(%{"as_client_id" => "0192f0c4-0000-7000-8000-000000000002"}),
         settings(%{"method" => "PUT"})
       ]
 
@@ -162,7 +162,7 @@ defmodule Alternera.Plugins.RequestRunTest do
     end
 
     defp call_with(body),
-      do: %{method: "POST", url: "https://h/p", headers: [], body: body, proxy_user_id: @user}
+      do: %{method: "POST", url: "https://h/p", headers: [], body: body, as_client_id: @user}
 
     test "is the fingerprint of its bytes, read from the file", %{dir: dir} do
       bytes = :binary.copy("f", 200_000) <> "{{secret.KEY}}"
@@ -384,7 +384,7 @@ defmodule Alternera.Plugins.RequestRunTest do
         )
 
       assert outcome(header_changed, "a").summary.saved_output.changed ==
-               ["headers, body or proxy user"]
+               ["headers, body or client"]
 
       current = run([step("a", settings())], %{dry_run?: true, step_outputs: %{"a" => entry}})
       assert outcome(current, "a").summary.saved_output.changed == []

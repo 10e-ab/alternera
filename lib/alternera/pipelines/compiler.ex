@@ -343,7 +343,7 @@ defmodule Alternera.Pipelines.Compiler do
       response_body_index: body_index(pipeline, "response_body_index"),
       # Its access block, checked as it is entered (`Pipelines.Access`).
       access_groups: pipeline["access_groups"] || [],
-      access_proxy_users: pipeline["access_proxy_users"] || [],
+      access_clients: pipeline["access_clients"] || [],
       access_scopes: pipeline["access_scopes"] || [],
       # Its inner parameters, which the pipelines inside it fill and it
       # reads as `input` after its Continue, and the inner parameters

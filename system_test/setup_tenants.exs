@@ -11,13 +11,13 @@
 #   - "System Test 2" tenant (127.0.0.5) - Secondary tenant for multitenancy tests
 
 require Ash.Query
-alias Alternera.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
+alias Alternera.Accounts.{Client, ProxyIpAddress, Tenant, User, UserTenantMembership}
 # Fixed UUIDs for reproducibility (system tests reference these IDs)
 system_test_user_id = "d4734fc2-6ea1-43ae-9b3d-14b47e4b9285"
 system_test_tenant_id = "b2512db0-3bef-42ec-a13f-02925c297063"
-system_test_proxy_user_id = "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
+system_test_client_id = "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
 system_test_2_tenant_id = "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
-system_test_2_proxy_user_id = "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
+system_test_2_client_id = "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
 
 IO.puts("Setting up system test tenants...")
 IO.puts("=" |> String.duplicate(50))
@@ -91,20 +91,20 @@ defmodule SetupHelper do
     end)
   end
 
-  def get_or_create_proxy_user(id, tenant_id, display_name) do
-    case ProxyUser
+  def get_or_create_client(id, tenant_id, display_name) do
+    case Client
          |> Ash.Query.filter(id == ^id)
          |> Ash.read_one(authorize?: false) do
       {:ok, user} when not is_nil(user) ->
-        IO.puts("  Proxy user '#{display_name}' already exists")
+        IO.puts("  Client '#{display_name}' already exists")
         ensure_test_control_headers(user)
 
       _ ->
-        IO.puts("  Creating proxy user '#{display_name}'")
+        IO.puts("  Creating client '#{display_name}'")
         random_hex = :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
-        username = "proxy_user_#{random_hex}"
+        username = "client_#{random_hex}"
 
-        Ash.Seed.seed!(ProxyUser, %{
+        Ash.Seed.seed!(Client, %{
           id: id,
           username: username,
           display_name: display_name,
@@ -119,20 +119,20 @@ defmodule SetupHelper do
   end
 
   # The system tests drive auto-mock creation with the ALTERNERA-TEST-*
-  # headers, which a proxy user has to be opted in to. A user left over from an
+  # headers, which a client has to be opted in to. A user left over from an
   # earlier setup run is converged, not skipped.
   defp ensure_test_control_headers(%{test_control_headers: true} = user), do: user
 
   defp ensure_test_control_headers(user) do
-    IO.puts("  Enabling test-control headers for proxy user '#{user.display_name}'")
+    IO.puts("  Enabling test-control headers for client '#{user.display_name}'")
     Ash.Seed.update!(user, %{test_control_headers: true})
   end
 
-  def ensure_single_ip(proxy_user_id, tenant_id, ip_address, description) do
-    # Get existing IPs for this proxy user
+  def ensure_single_ip(client_id, tenant_id, ip_address, description) do
+    # Get existing IPs for this client
     existing_ips =
       ProxyIpAddress
-      |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+      |> Ash.Query.filter(client_id == ^client_id)
       |> Ash.read!(authorize?: false)
 
     # Check if the desired IP exists
@@ -159,7 +159,7 @@ defmodule SetupHelper do
 
       Ash.Seed.seed!(ProxyIpAddress, %{
         ip_address: ip_address,
-        proxy_user_id: proxy_user_id,
+        client_id: client_id,
         tenant_id: tenant_id,
         active: true,
         description: description
@@ -354,15 +354,15 @@ tenant1 =
     allowed_outbound_protocols: [:http1, :https1, :h2c, :h2]
   )
 
-proxy_user1 =
-  SetupHelper.get_or_create_proxy_user(
-    system_test_proxy_user_id,
+client1 =
+  SetupHelper.get_or_create_client(
+    system_test_client_id,
     tenant1.id,
     "System Test User"
   )
 
 SetupHelper.ensure_single_ip(
-  proxy_user1.id,
+  client1.id,
   tenant1.id,
   "127.0.0.3",
   "System test loopback IP"
@@ -377,15 +377,15 @@ tenant2 =
     "System Test 2"
   )
 
-proxy_user2 =
-  SetupHelper.get_or_create_proxy_user(
-    system_test_2_proxy_user_id,
+client2 =
+  SetupHelper.get_or_create_client(
+    system_test_2_client_id,
     tenant2.id,
     "System Test 2 User"
   )
 
 SetupHelper.ensure_single_ip(
-  proxy_user2.id,
+  client2.id,
   tenant2.id,
   "127.0.0.5",
   "System test 2 loopback IP"
@@ -487,12 +487,12 @@ User:
 Tenant 1: System Test
   - ID: #{system_test_tenant_id}
   - IP: 127.0.0.3
-  - Proxy User: System Test User
+  - Client: System Test User
 
 Tenant 2: System Test 2
   - ID: #{system_test_2_tenant_id}
   - IP: 127.0.0.5
-  - Proxy User: System Test 2 User
+  - Client: System Test 2 User
 
 API keys created:
   - .system_test_api_key              (role: tenant_admin — general-purpose test key)

@@ -1,7 +1,7 @@
 defmodule Alternera.Testing.AutoMockDispatchTest do
   @moduledoc """
   Who may write tests with the `ALTERNERA-TEST-CREATE`, `-UPDATE` and
-  `-DELETE` headers: a forward-door client whose proxy user has
+  `-DELETE` headers: a forward-door client whose client has
   `test_control_headers` set, and nobody else. For every other client the
   headers are ordinary request headers: the request is not treated as a
   mutation, and nothing is created, updated or deleted.
@@ -24,31 +24,31 @@ defmodule Alternera.Testing.AutoMockDispatchTest do
 
   setup do
     tenant = create_tenant()
-    opted_in = create_proxy_user(tenant, %{test_control_headers: true})
-    plain = create_proxy_user(tenant)
+    opted_in = create_client(tenant, %{test_control_headers: true})
+    plain = create_client(tenant)
 
     %{
       tenant: tenant,
-      opted_in: %{proxy_user_id: opted_in.id, method: "basic"},
-      plain: %{proxy_user_id: plain.id, method: "basic"}
+      opted_in: %{client_id: opted_in.id, method: "basic"},
+      plain: %{client_id: plain.id, method: "basic"}
     }
   end
 
   describe "mutation?/4" do
-    test "holds for a proxy user that is opted in", ctx do
+    test "holds for a client that is opted in", ctx do
       assert AutoMockDispatch.mutation?(@delete_headers, nil, ctx.opted_in, ctx.tenant.id)
     end
 
-    test "does not hold for a proxy user that is not opted in", ctx do
+    test "does not hold for a client that is not opted in", ctx do
       refute AutoMockDispatch.mutation?(@delete_headers, nil, ctx.plain, ctx.tenant.id)
     end
 
-    test "does not hold for a client with no proxy user", ctx do
+    test "does not hold for a client with no client", ctx do
       refute AutoMockDispatch.mutation?(@delete_headers, nil, nil, ctx.tenant.id)
       refute AutoMockDispatch.mutation?(@delete_headers, nil, %{method: "token"}, ctx.tenant.id)
     end
 
-    test "does not hold for a proxy user of another tenant", ctx do
+    test "does not hold for a client of another tenant", ctx do
       other = create_tenant()
       refute AutoMockDispatch.mutation?(@delete_headers, nil, ctx.opted_in, other.id)
     end
@@ -89,7 +89,7 @@ defmodule Alternera.Testing.AutoMockDispatchTest do
       %{mock: mock}
     end
 
-    test "acts on the header of a proxy user that is opted in", ctx do
+    test "acts on the header of a client that is opted in", ctx do
       assert :ok =
                AutoMockDispatch.dispatch(
                  %{},
@@ -103,7 +103,7 @@ defmodule Alternera.Testing.AutoMockDispatchTest do
       assert_eventually(fn -> refute test_exists?(ctx) end)
     end
 
-    test "ignores the header of a proxy user that is not opted in", ctx do
+    test "ignores the header of a client that is not opted in", ctx do
       assert :ok =
                AutoMockDispatch.dispatch(%{}, @delete_headers, ctx.tenant.id, nil, nil, ctx.plain)
 

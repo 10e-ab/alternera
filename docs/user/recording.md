@@ -772,10 +772,10 @@ Masking applies wherever recorded data leaves the server: the monitor
 and search, a body download, the JSON:API and the MCP tools, and a
 test's stored headers and bodies read over the API. It is lifted for
 whoever acts as an Administrator of the tenant
-([roles](members-and-proxy-users.md#roles)), since an Administrator
+([roles](members-and-clients.md#roles)), since an Administrator
 configures the lists and could empty them, and for the members and API
 keys an Administrator has given
-[**May see masked values**](members-and-proxy-users.md#may-see-masked-values).
+[**May see masked values**](members-and-clients.md#may-see-masked-values).
 Below, "an Administrator" includes them:
 
 - **In the web application** an Administrator still sees masked values

@@ -322,7 +322,7 @@ defmodule Alternera.Conformance.Http11ProbeRunnerTest do
       assert message =~ "globally unique"
     end
 
-    test "a 407 points at the IP-bound proxy user and the alias" do
+    test "a 407 points at the IP-bound client and the alias" do
       assert {:error, message} =
                Runner.classify_preflight(opts(listener: :forward), canary(%{"statusCode" => 407}))
 

@@ -23,15 +23,19 @@ defmodule Alternera.Editing.SessionEndedTest do
     {:ok, tenant: tenant, ada: ada, key: Sessions.new_key(tenant.id, :pipeline)}
   end
 
-  defp filled(session, client) do
+  defp filled(session, participant) do
     for {field, value} <- [{"name", "Ended"}, {"host_pattern", "ended.example.com"}] do
       {:ok, _rev} =
-        Session.apply(session, client, %{"type" => "set_meta", "field" => field, "value" => value})
+        Session.apply(session, participant, %{
+          "type" => "set_meta",
+          "field" => field,
+          "value" => value
+        })
     end
 
     # An enabled pipeline is created with a response source (`Kinds.Pipeline`).
     {:ok, _rev} =
-      Session.apply(session, client, %{
+      Session.apply(session, participant, %{
         "type" => "insert_node",
         "list" => "implementation",
         "index" => 0,
@@ -46,16 +50,16 @@ defmodule Alternera.Editing.SessionEndedTest do
 
   test "a Create tells observers who and what, and closes the key", ctx do
     {:ok, session} = Sessions.open(ctx.key)
-    {:ok, client, _snapshot} = Session.join(session, ctx.ada)
-    filled(session, client)
+    {:ok, participant, _snapshot} = Session.join(session, ctx.ada)
+    filled(session, participant)
     Session.observe(session)
 
-    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, client)
+    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, participant)
     id = to_string(id)
     key = ctx.key
 
     assert_receive {:editing_observed_ended, ^key,
-                    %{outcome: {:created, ^id}, by: "Ada", client_id: ^client} = info}
+                    %{outcome: {:created, ^id}, by: "Ada", participant_id: ^participant} = info}
 
     stopped(session)
     assert Sessions.open(key) == {:error, {:draft_ended, info}}
@@ -65,10 +69,10 @@ defmodule Alternera.Editing.SessionEndedTest do
 
   test "a Discard tells observers and closes the key", ctx do
     {:ok, session} = Sessions.open(ctx.key)
-    {:ok, client, _snapshot} = Session.join(session, ctx.ada)
+    {:ok, participant, _snapshot} = Session.join(session, ctx.ada)
     Session.observe(session)
 
-    assert :ok = Session.discard(session, client)
+    assert :ok = Session.discard(session, participant)
     key = ctx.key
     assert_receive {:editing_observed_ended, ^key, %{outcome: :discarded, by: "Ada"}}
     stopped(session)
@@ -84,7 +88,7 @@ defmodule Alternera.Editing.SessionEndedTest do
     assert Sessions.ended(ctx.key) == :error
     assert {:ok, again} = Sessions.open(ctx.key, idle_ms: 60_000)
     assert again != session
-    assert {:ok, _client, _snapshot} = Session.join(again, ctx.ada)
+    assert {:ok, _participant, _snapshot} = Session.join(again, ctx.ada)
   end
 
   test "a saved pipeline's save and discard end nothing", ctx do
@@ -99,18 +103,18 @@ defmodule Alternera.Editing.SessionEndedTest do
 
     key = Sessions.key(ctx.tenant.id, :pipeline, pipeline.id)
     {:ok, session} = Sessions.open(key)
-    {:ok, client, _snapshot} = Session.join(session, ctx.ada)
+    {:ok, participant, _snapshot} = Session.join(session, ctx.ada)
     Session.observe(session)
 
     {:ok, _rev} =
-      Session.apply(session, client, %{
+      Session.apply(session, participant, %{
         "type" => "set_meta",
         "field" => "description",
         "value" => "Changed"
       })
 
-    assert {:ok, %{created: false}} = Session.commit(session, client)
-    assert :ok = Session.discard(session, client)
+    assert {:ok, %{created: false}} = Session.commit(session, participant)
+    assert :ok = Session.discard(session, participant)
     assert Process.alive?(session)
 
     refute_received {:editing_observed_ended, _key, _info}
@@ -121,9 +125,9 @@ defmodule Alternera.Editing.SessionEndedTest do
   test "a new test's key is not closed", ctx do
     key = Sessions.new_key(ctx.tenant.id, :test)
     {:ok, session} = Sessions.open(key)
-    {:ok, client, _snapshot} = Session.join(session, ctx.ada)
+    {:ok, participant, _snapshot} = Session.join(session, ctx.ada)
 
-    assert :ok = Session.discard(session, client)
+    assert :ok = Session.discard(session, participant)
     stopped(session)
     assert Sessions.ended(key) == :error
   end

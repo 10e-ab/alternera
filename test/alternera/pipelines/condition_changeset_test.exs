@@ -42,18 +42,18 @@ defmodule Alternera.Pipelines.ConditionChangesetTest do
     end
   end
 
-  describe "a proxy_user condition" do
-    test "is accepted with a proxy user id" do
-      assert build(%{"type" => "proxy_user", "value" => Ecto.UUID.generate()}).valid?
+  describe "a client condition" do
+    test "is accepted with a client id" do
+      assert build(%{"type" => "client", "value" => Ecto.UUID.generate()}).valid?
     end
 
     # A blank or malformed id can never equal an authenticated user's id.
     test "is refused without a valid id" do
       for value <- [nil, "", "alice"] do
-        cs = build(%{"type" => "proxy_user", "value" => value})
+        cs = build(%{"type" => "client", "value" => value})
         refute cs.valid?, "expected #{inspect(value)} to be refused"
         assert {:value, {message, _}} = Enum.find(cs.errors, &(elem(&1, 0) == :value))
-        assert message =~ "id of a proxy user"
+        assert message =~ "id of a client"
       end
     end
   end

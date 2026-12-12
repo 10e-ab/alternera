@@ -4,18 +4,18 @@ defmodule AlterneraWeb.EditingPostedFields do
   pipeline editor and the tests editor, feature 055). Pure.
 
   A form posts every field on every change and on Save. A field another
-  client changed while it had the focus on this page still holds the old
+  participant changed while it had the focus on this page still holds the old
   text (LiveView never patches a focused input's value), so taking every
   posted field would write that old text back over the other's change.
 
     * A change event takes only the field its `_target` names; one without
       a `_target` (a test helper's) takes them all.
-    * A Save takes every posted field but those another client set after
+    * A Save takes every posted field but those another participant set after
       this page last changed them (`stale`), unless this page's user is in
       that field now (`focus`, `{"meta", field}`): a field typed into
       without a change event of its own is the one with the focus.
 
-  The other half is the page: `EditingFocus` puts another client's value
+  The other half is the page: `EditingFocus` puts another participant's value
   into a focused field its user has not typed in (`editing:field-value`).
   """
 
@@ -81,7 +81,7 @@ defmodule AlterneraWeb.EditingPostedFields do
   end
 
   @doc """
-  `editing:field-value` entries for the conditions another client's
+  `editing:field-value` entries for the conditions another participant's
   operations changed (`set_condition`, `replace_condition`), addressed by
   the input's DOM id (`<prefix><key>-<field>`, `ConditionEditor.rows/1`):
   a condition's inputs differ by its type. `key_of` maps an editing id

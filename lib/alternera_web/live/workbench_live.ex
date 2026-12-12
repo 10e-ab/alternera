@@ -71,7 +71,7 @@ defmodule AlterneraWeb.WorkbenchLive do
   a pane without the focus; a new tab opens in the focused pane, and
   Escape and the frame's cancel minimise the Workbench. A pane left with
   no tab goes, and its sibling takes their split's place. Every pane draws
-  its selected tab, two of a kind too (two pipeline editors, a caller and
+  its selected tab, two of a kind too (two pipeline editors, a client and
   the pipeline it calls): each item is told its pane (`pane`) and puts the
   pane's prefix before its DOM ids (`Workbench.dom_prefix/1`, `"p0-"` in
   the first pane, `"p1-"` and on in the others). A tab is open once, in one
@@ -169,10 +169,10 @@ defmodule AlterneraWeb.WorkbenchLive do
   @save_ms 500
   @save_retry_ms 5_000
 
-  # The pause after a draft or tab change before the callers' previews
+  # The pause after a draft or tab change before the clients' previews
   # follow (`schedule_called_drafts/1`). The field typed in has its own
   # debounce before the change arrives (500 ms in a code editor), so a
-  # caller's preview follows about a second after the last key. Tests set
+  # client's preview follows about a second after the last key. Tests set
   # it long and end the pause themselves (`:workbench_called_drafts_ms`).
   @called_drafts_ms Application.compile_env(:alternera, :workbench_called_drafts_ms, 500)
 
@@ -1260,7 +1260,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     |> schedule_called_drafts()
   end
 
-  # The callers' previews follow a called pipeline's draft, or its tab
+  # The clients' previews follow a called pipeline's draft, or its tab
   # closing, after a pause (`@called_drafts_ms`, restarted by each change),
   # so typing in the called pipeline re-runs them once it pauses rather
   # than on every key. Nothing to settle without a pipeline tab.

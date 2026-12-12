@@ -36,7 +36,7 @@
 // editor's caret goes out as the DOM event "editing:caret" {offset} on the
 // textarea (bubbling), on every selection change while it has the focus,
 // and {offset: null} when it loses it. The others' carets in this source
-// come in as "editing:remote-carets" [{client_id, name, color, offset}] on
+// come in as "editing:remote-carets" [{participant_id, name, color, offset}] on
 // the textarea (the latest also as textarea.editingRemoteCarets, for an
 // editor that opens later) and are drawn by CodeMirror.
 //

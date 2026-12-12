@@ -11,7 +11,7 @@ defmodule AlterneraWeb.EditingTextMarks do
   `push/3` sends `"<events>:marks"` `{id, marks}` to the `YamlText` hook,
   which draws each as a tinted line and a flag at its end. A mark is
   `%{line, kind, name, color, recent, keys, title}`: `kind` `"here"` for a
-  client, `"changed"` for what an agent changed and this page's user has not
+  participant, `"changed"` for what an agent changed and this page's user has not
   seen (`keys`, what its flag's Seen sends as `editing_mark_seen`). A mark's
   title names the place and never its values: Text shows masked values
   masked, and the before and after are the *Changes in this draft* panel's.
@@ -49,7 +49,7 @@ defmodule AlterneraWeb.EditingTextMarks do
   @spec marks(map(), (-> String.t() | nil), (String.t(), tuple() -> pos_integer() | nil)) ::
           [map()]
   def marks(collab, text, line) do
-    others = Enum.filter(collab.clients, &(&1.id != collab.me and is_binary(&1.focus)))
+    others = Enum.filter(collab.participants, &(&1.id != collab.me and is_binary(&1.focus)))
 
     case {others, collab.marks} do
       {[], []} ->
@@ -76,21 +76,21 @@ defmodule AlterneraWeb.EditingTextMarks do
     })
   end
 
-  defp here(client, text, line) do
-    place(line.(text, {client.focus, client[:field]}), %{
+  defp here(participant, text, line) do
+    place(line.(text, {participant.focus, participant[:field]}), %{
       kind: "here",
-      name: client.name,
-      color: EditingPresence.solid_color(client.id),
+      name: participant.name,
+      color: EditingPresence.solid_color(participant.id),
       recent: false,
       keys: [],
-      title: here_title(client)
+      title: here_title(participant)
     })
   end
 
   defp here_title(%{note: note, name: name}) when is_binary(note) and note != "",
     do: "#{name} is working here: #{note}"
 
-  defp here_title(client), do: "#{client.name} is here"
+  defp here_title(participant), do: "#{participant.name} is here"
 
   defp place(nil, _mark), do: []
   defp place(line, mark), do: [Map.put(mark, :line, line)]

@@ -12,8 +12,8 @@ Everything else lives in the two guides:
 | Topic | Where |
 | --- | --- |
 | Configuring a client for TLS to the proxy, pinning the endpoint certificate, the `curl` flags | User guide, [TLS to the proxy](user/connecting-clients.md#tls-to-the-proxy) |
-| Registering, generating, assigning and revoking access certificates | User guide, [Access certificates](user/members-and-proxy-users.md#access-certificates) |
-| How password, IP and certificate methods combine (**Any** / **All**) | User guide, [Authentication methods](user/members-and-proxy-users.md#authentication-methods) |
+| Registering, generating, assigning and revoking access certificates | User guide, [Access certificates](user/members-and-clients.md#access-certificates) |
+| How password, IP and certificate methods combine (**Any** / **All**) | User guide, [Authentication methods](user/members-and-clients.md#authentication-methods) |
 | What is recorded for a TLS connection and where a refused certificate shows up | User guide, [Setting up certificate authentication end to end](user/connecting-clients.md#setting-up-certificate-authentication-end-to-end) |
 | The handshake options, identity resolution, the relay preamble, classification inside the TLS leg, interception | Internals guide, `docs/internals/chapters/inbound-lifecycle.adoc`, "The TLS leg" and "CONNECT" |
 | Endpoint certificate storage and renewal, the client-certificate store, session-ticket machinery | Internals guide, `docs/internals/chapters/tls.adoc` |
@@ -249,7 +249,7 @@ The policy is read at boot.
 The companion relay authenticates on the channel instead of inside the
 relayed bytes: the TLS handshake negotiates ALPN `rpsr/1`, and the relay's
 first bytes inside TLS are a bounded preamble (at most 4096 bytes) carrying
-a proxy-user credential and the real client's address. The mechanism is in
+a client credential and the real client's address. The mechanism is in
 the internals guide, "The relay preamble". What it means in operation:
 
 - **Without the `secure_relay` gate the relay is degraded, not broken.**
@@ -259,7 +259,7 @@ the internals guide, "The relay preamble". What it means in operation:
   its connections attributed to the relay's own address. A client that
   offers only `rpsr/1` gets a `no_application_protocol` TLS alert.
 - **A relay with a username and password but no client certificate
-  works.** The preamble credential names the proxy user and that user's
+  works.** The preamble credential names the client and that user's
   whole policy is then enforced: a user that requires a certificate under
   **All** is refused without one, and an IP method is checked against the
   address the proxy observes, never the one the relay asserts.

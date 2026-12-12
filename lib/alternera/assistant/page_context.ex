@@ -332,7 +332,7 @@ defmodule Alternera.Assistant.PageContext do
   defp id_like?(_value), do: false
 
   # `AlterneraWeb.Workbench`'s keys: a type, then ids joined by `:`
-  # (`"proxy-user:<tenant id>:<user id>"`) or `..`, and Replay's
+  # (`"client:<tenant id>:<user id>"`) or `..`, and Replay's
   # `?pipeline=<id>` (`"replay:copy:<exchange id>?pipeline=<pipeline id>"`).
   defp workbench_key?(value) when is_binary(value),
     do: Regex.match?(~r/\A[a-z][a-z\-]{0,30}:[\w:.\-]{1,120}(\?pipeline=[\w\-]{1,80})?\z/u, value)
@@ -594,7 +594,7 @@ defmodule Alternera.Assistant.PageContext do
     "pipeline-executions" => {"the pipeline executions of exchange ~s", :exchange},
     "test-execution" => {"test execution ~s", nil},
     "release-compare" => {"a comparison of pipeline sets (~s)", nil},
-    "proxy-user" => {"a proxy user's editor (~s)", nil},
+    "client" => {"a client's editor (~s)", nil},
     "api-definition" => {"the editor of API definition ~s", :api_definition},
     "api-docs" => {"the docs of API definition ~s", :api_definition}
   }
@@ -756,7 +756,11 @@ defmodule Alternera.Assistant.PageContext do
   defp draft_hint(_tenant_id, _kind, _id, _session), do: ""
 
   defp open_draft(_tenant_id, _kind, _id, %{} = snapshot) do
-    names = for client <- snapshot[:clients] || [], is_binary(client[:name]), do: client[:name]
+    names =
+      for participant <- snapshot[:participants] || [],
+          is_binary(participant[:name]),
+          do: participant[:name]
+
     if snapshot.dirty, do: {:dirty, Enum.uniq(names)}, else: :clean
   end
 

@@ -307,7 +307,7 @@ defmodule Alternera.Pipelines.SavedStepOutputs do
   kept, the record, and for a stale one what changed: `call_then` (the
   saved call's method and URL, from its record), `call_now` (the dry run's
   `:call`, when the plugin gives one) and `changed`, the parts that differ
-  (`"method"`, `"URL"`), or `["headers, body or proxy user"]` when neither
+  (`"method"`, `"URL"`), or `["headers, body or client"]` when neither
   does.
   """
   @spec shown(entry(), map(), String.t() | nil) :: map()
@@ -346,10 +346,10 @@ defmodule Alternera.Pipelines.SavedStepOutputs do
   defp redact_call(call, _tenant_id), do: call
 
   # The parts of the call that differ; neither method nor URL means the
-  # headers, the body or the proxy user (the fingerprint's other parts).
+  # headers, the body or the client (the fingerprint's other parts).
   defp changed(%{method: m1, url: u1}, %{method: m2, url: u2}) do
     case for({true, part} <- [{m1 != m2, "method"}, {u1 != u2, "URL"}], do: part) do
-      [] -> ["headers, body or proxy user"]
+      [] -> ["headers, body or client"]
       parts -> parts
     end
   end

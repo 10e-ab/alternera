@@ -70,11 +70,11 @@ defmodule Alternera.Mcp.EditingToolsApiDefinitionTest do
 
   test "an agent joins as text, sets it, and the save goes through the session", ctx do
     {:ok, pid} = Sessions.open(ctx.key)
-    {:ok, ada_client, _snap} = Session.join(pid, ctx.ada)
+    {:ok, ada_participant, _snap} = Session.join(pid, ctx.ada)
 
     # Ada has an unsaved change: the agent's save around the draft is refused.
     {:ok, _rev} =
-      Session.apply(pid, ada_client, %{
+      Session.apply(pid, ada_participant, %{
         "type" => "set_field",
         "field" => "description",
         "value" => "Ada's"
@@ -128,7 +128,7 @@ defmodule Alternera.Mcp.EditingToolsApiDefinitionTest do
 
   test "list_editing_sessions names an API definition's draft", ctx do
     {:ok, pid} = Sessions.open(ctx.key)
-    {:ok, _client, _snap} = Session.join(pid, ctx.ada)
+    {:ok, _participant, _snap} = Session.join(pid, ctx.ada)
 
     assert {:ok, %{"sessions" => [session]}} =
              call(:list_editing_sessions, %{kind: "api_definition"}, agent(ctx.bob), ctx.tenant)

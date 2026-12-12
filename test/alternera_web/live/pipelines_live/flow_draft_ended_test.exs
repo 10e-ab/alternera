@@ -31,43 +31,47 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
   # after `:editing_idle_ms` (100 ms in test), which a slow run can pass
   # before this join: `Sessions.open_and_join/4` opens it again (from its
   # stored draft) and joins anew.
-  defp other_client(key, admin, opts) do
+  defp other_participant(key, admin, opts) do
     if Keyword.get(opts, :hidden, false) do
-      {:ok, pid, client, _snapshot} = Sessions.open_and_join(key, admin, mode: :edit)
-      {pid, client}
+      {:ok, pid, participant, _snapshot} = Sessions.open_and_join(key, admin, mode: :edit)
+      {pid, participant}
     else
       pid = Sessions.lookup(key)
       assert is_pid(pid) and Process.alive?(pid)
-      {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
-      {pid, client}
+      {:ok, participant, _snapshot} = Session.join(pid, admin, mode: :edit)
+      {pid, participant}
     end
   end
 
   defp other_creates(key, admin, opts \\ []) do
-    {pid, client} = other_client(key, admin, opts)
+    {pid, participant} = other_participant(key, admin, opts)
 
     for {field, value} <- [{"name", "By B"}, {"host_pattern", "b.example.com"}] do
       {:ok, _rev} =
-        Session.apply(pid, client, %{"type" => "set_meta", "field" => field, "value" => value})
+        Session.apply(pid, participant, %{
+          "type" => "set_meta",
+          "field" => field,
+          "value" => value
+        })
     end
 
     # A new pipeline is created with a response source (`Kinds.Pipeline`).
     {:ok, _rev} =
-      Session.apply(pid, client, %{
+      Session.apply(pid, participant, %{
         "type" => "insert_node",
         "list" => "implementation",
         "index" => 0,
         "node" => %{"type" => "upstream", "id" => "upstream"}
       })
 
-    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(pid, client)
+    assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(pid, participant)
     wait_down(pid)
     to_string(id)
   end
 
   defp other_discards(key, admin, opts \\ []) do
-    {pid, client} = other_client(key, admin, opts)
-    assert :ok = Session.discard(pid, client)
+    {pid, participant} = other_participant(key, admin, opts)
+    assert :ok = Session.discard(pid, participant)
     wait_down(pid)
   end
 
@@ -93,7 +97,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
   end
 
   describe "on the page" do
-    test "the canvas follows another client's Create, keeping its layout",
+    test "the canvas follows another participant's Create, keeping its layout",
          %{conn: conn, tenant: tenant, admin: admin} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=vertical")
       render(view)
@@ -106,7 +110,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert [_one] = pipelines(tenant)
     end
 
-    test "Parallel follows another client's Create, once",
+    test "Parallel follows another participant's Create, once",
          %{conn: conn, admin: admin} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=parallel")
       render(view)
@@ -119,7 +123,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert flash["info"] =~ "created"
     end
 
-    test "another client's Discard leaves for the list, saying so",
+    test "another participant's Discard leaves for the list, saying so",
          %{conn: conn, admin: admin} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
       render(view)
@@ -167,7 +171,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert_no_session(key)
     end
 
-    test "the client's own Create says so once, naming nobody",
+    test "the participant's own Create says so once, naming nobody",
          %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=parallel")
 
@@ -233,7 +237,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
     defp tab_keys(view),
       do: :sys.get_state(view.pid).socket.assigns.tabs.tabs |> Enum.map(& &1.key)
 
-    test "the canvas follows another client's Create and names who",
+    test "the canvas follows another participant's Create and names who",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, _flow} = new_tab(conn)
 
@@ -251,7 +255,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert [_one] = pipelines(tenant)
     end
 
-    test "Parallel follows another client's Create in Parallel, one notice",
+    test "Parallel follows another participant's Create in Parallel, one notice",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, _key, document_id, _flow} =
         new_tab(conn, "http://localhost/pipelines?pipeline_layout=parallel")
@@ -266,7 +270,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       refute_push_event(view, "notification", %{message: _other}, 100)
     end
 
-    test "another client's Discard closes the tab, saying so",
+    test "another participant's Discard closes the tab, saying so",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, flow} = new_tab(conn)
 
@@ -375,7 +379,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       render(view)
       refute key in tab_keys(view)
 
-      info = %{outcome: :discarded, by: admin.name, client_id: "lv:gone"}
+      info = %{outcome: :discarded, by: admin.name, participant_id: "lv:gone"}
       session = session_key(tenant, document_id)
       send(view.pid, {:editing_observed_ended, session, info})
       send(view.pid, {:flow_draft_ended, session, info})

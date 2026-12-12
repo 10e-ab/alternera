@@ -19,7 +19,7 @@ defmodule Alternera.Accounts.HooksTest do
   alias Alternera.LogLevelHelpers
 
   defmodule FailingSteps do
-    def tenant_deleted_steps(_tenant_id, _proxy_user_ids) do
+    def tenant_deleted_steps(_tenant_id, _client_ids) do
       test = self()
 
       [
@@ -31,7 +31,7 @@ defmodule Alternera.Accounts.HooksTest do
   end
 
   defmodule NoSteps do
-    def tenant_deleted_steps(_tenant_id, _proxy_user_ids), do: raise("no steps")
+    def tenant_deleted_steps(_tenant_id, _client_ids), do: raise("no steps")
   end
 
   defp use_hooks(module) do

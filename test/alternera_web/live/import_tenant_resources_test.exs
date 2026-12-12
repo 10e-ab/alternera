@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.ImportTenantResourcesTest do
   @moduledoc """
   The import page with an Export all archive's environments, variables,
-  reverse sites and proxy users: an Include tick for each group the file
+  reverse sites and clients: an Include tick for each group the file
   carries, their counts in the preview's tiles, and a Results card per
   group with what was written and what failed, so a write the tenant's
   licence or the user's role refuses is not only logged.
@@ -25,7 +25,7 @@ defmodule AlterneraWeb.ImportTenantResourcesTest do
   defp archive(tenant) do
     docs = %{
       environments: [%{"name" => "qa"}],
-      proxy_users: [%{"display_name" => "billing", "groups" => ["finance"]}]
+      clients: [%{"display_name" => "billing", "groups" => ["finance"]}]
     }
 
     {:ok, zip} = Archive.create_archive([], [], tenant, tenant_resources: docs)
@@ -60,17 +60,17 @@ defmodule AlterneraWeb.ImportTenantResourcesTest do
     view = preview(conn, tenant, archive(tenant))
 
     assert has_element?(view, "#import-include-environments[checked]")
-    assert has_element?(view, "#import-include-proxy_users[checked]")
+    assert has_element?(view, "#import-include-clients[checked]")
     refute has_element?(view, "#import-include-variables")
     refute has_element?(view, "#import-include-reverse_sites")
-    # New: the environment and the proxy user.
+    # New: the environment and the client.
     assert has_element?(view, "#import-preview-tiles p", ~r/^\s*2\s*$/)
 
     view |> element("button[phx-click='apply_import']") |> render_click()
 
     assert has_element?(view, "#import-results-environments", "Created: 1")
     refute has_element?(view, "#import-results-environments[data-failed]")
-    assert has_element?(view, "#import-results-proxy_users", "Created: 1")
+    assert has_element?(view, "#import-results-clients", "Created: 1")
     refute has_element?(view, "#import-results-variables")
     assert environments(tenant) == ["qa"]
   end
@@ -88,7 +88,7 @@ defmodule AlterneraWeb.ImportTenantResourcesTest do
     view |> element("button[phx-click='apply_import']") |> render_click()
 
     assert has_element?(view, "#import-results-environments[data-failed]", "Failed: 1")
-    refute has_element?(view, "#import-results-proxy_users[data-failed]")
+    refute has_element?(view, "#import-results-clients[data-failed]")
     assert has_element?(view, "#import-results-environments-errors li", "qa")
     assert environments(tenant) == []
   end
@@ -107,7 +107,7 @@ defmodule AlterneraWeb.ImportTenantResourcesTest do
     view |> element("button[phx-click='apply_import']") |> render_click()
 
     refute has_element?(view, "#import-results-environments")
-    assert has_element?(view, "#import-results-proxy_users", "Created: 1")
+    assert has_element?(view, "#import-results-clients", "Created: 1")
     assert environments(tenant) == []
   end
 end

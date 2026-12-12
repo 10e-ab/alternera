@@ -1,7 +1,7 @@
 defmodule Alternera.Accounts.UsagePlanTest do
   @moduledoc """
   `Accounts.UsagePlan`: a rate, a quota or both, the burst's default,
-  deleting a plan in use refused, and the plan fields on a proxy user, a
+  deleting a plan in use refused, and the plan fields on a client, a
   trusted issuer and a reverse site: the same tenant's plans only, an
   anonymous plan only where sign-in is optional, and a broadcast on each
   change.
@@ -10,7 +10,7 @@ defmodule Alternera.Accounts.UsagePlanTest do
 
   import Alternera.JwtTestHelpers, only: [create_issuer!: 2]
 
-  alias Alternera.Accounts.Changes.BroadcastCallerLimitsChanged
+  alias Alternera.Accounts.Changes.BroadcastClientLimitsChanged
   alias Alternera.Accounts.UsagePlan
   alias Alternera.Proxy.ReverseSite
   alias Alternera.ReverseProxyTestHelpers, as: RP
@@ -96,24 +96,24 @@ defmodule Alternera.Accounts.UsagePlanTest do
     end
 
     test "every write is broadcast", ctx do
-      Phoenix.PubSub.subscribe(Alternera.PubSub, BroadcastCallerLimitsChanged.topic())
+      Phoenix.PubSub.subscribe(Alternera.PubSub, BroadcastClientLimitsChanged.topic())
       tenant_id = ctx.tenant.id
 
       plan = new_plan!(ctx, @rate)
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
 
       {:ok, plan} = write(ctx, plan, %{name: "renamed"})
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
 
       assert :ok = remove(ctx, plan)
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
     end
   end
 
   describe "assigned" do
     setup ctx do
       plan = new_plan!(ctx, @rate)
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
+      user = TestHelpers.create_client(ctx.tenant, %{auth_methods: []})
       issuer = create_issuer!(ctx.tenant, %{accept_unmapped_subjects: true})
 
       site =
@@ -125,7 +125,7 @@ defmodule Alternera.Accounts.UsagePlanTest do
       %{plan: plan, user: user, issuer: issuer, site: site}
     end
 
-    test "to a proxy user, an issuer and a site; deleting the plan is then refused", ctx do
+    test "to a client, an issuer and a site; deleting the plan is then refused", ctx do
       assert {:ok, user} = write(ctx, ctx.user, %{usage_plan_id: ctx.plan.id})
       assert user.usage_plan_id == ctx.plan.id
 
@@ -142,7 +142,7 @@ defmodule Alternera.Accounts.UsagePlanTest do
       assert site.rate_limit_fields
 
       assert {:error, %Ash.Error.Invalid{} = error} = remove(ctx, ctx.plan)
-      assert Exception.message(error) =~ "1 proxy user, 1 trusted issuer, 1 reverse site"
+      assert Exception.message(error) =~ "1 client, 1 trusted issuer, 1 reverse site"
 
       {:ok, _} = write(ctx, user, %{usage_plan_id: nil})
       {:ok, _} = write(ctx, issuer, %{unmapped_usage_plan_id: nil})
@@ -192,22 +192,22 @@ defmodule Alternera.Accounts.UsagePlanTest do
     end
 
     test "a change to an assignment is broadcast, another change is not", ctx do
-      Phoenix.PubSub.subscribe(Alternera.PubSub, BroadcastCallerLimitsChanged.topic())
+      Phoenix.PubSub.subscribe(Alternera.PubSub, BroadcastClientLimitsChanged.topic())
       tenant_id = ctx.tenant.id
 
       {:ok, user} = write(ctx, ctx.user, %{usage_plan_id: ctx.plan.id})
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
 
       # The topic is global and async tests in other tenants broadcast on it
       # too: only this tenant's message counts.
       {:ok, _} = write(ctx, user, %{display_name: "renamed"})
-      refute_receive {:caller_limits_changed, ^tenant_id}, 100
+      refute_receive {:client_limits_changed, ^tenant_id}, 100
 
       {:ok, _} = write(ctx, ctx.site, %{default_usage_plan_id: ctx.plan.id})
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
 
       {:ok, _} = write(ctx, ctx.issuer, %{unmapped_usage_plan_id: ctx.plan.id})
-      assert_receive {:caller_limits_changed, ^tenant_id}
+      assert_receive {:client_limits_changed, ^tenant_id}
     end
   end
 
@@ -215,7 +215,7 @@ defmodule Alternera.Accounts.UsagePlanTest do
     plan = new_plan!(ctx, @rate)
 
     {:ok, _} =
-      write(ctx, TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []}), %{
+      write(ctx, TestHelpers.create_client(ctx.tenant, %{auth_methods: []}), %{
         usage_plan_id: plan.id
       })
 

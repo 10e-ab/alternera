@@ -44,7 +44,7 @@ defmodule Alternera.Pipelines.SecretParts do
   # for itself (`Plugin.Provisional.Analysis.writes/2`), or writes every part
   # (fail-safe); `SecretPartsTest` fails for an installed plugin that does
   # neither, until someone decides its parts.
-  @known ~w(rewrite transform script map request respond fail configuration authorize assert_caller call for_each return throttle rate_limit circuit_breaker close continue upstream store)
+  @known ~w(rewrite transform script map request respond fail configuration authorize pass_client_identity call for_each return throttle rate_limit circuit_breaker close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -189,7 +189,7 @@ defmodule Alternera.Pipelines.SecretParts do
   # (`Plugins.Authorize`), never a stamped reference.
   defp secret("authorize", _settings, _direction, _refs, _writes), do: []
   # Its settings resolve no template: the audience is sent as written.
-  defp secret("assert_caller", _settings, _direction, _refs, _writes), do: []
+  defp secret("pass_client_identity", _settings, _direction, _refs, _writes), do: []
 
   # The callee's result may hold what its steps stamped: every part the
   # Call writes it to.
@@ -236,7 +236,7 @@ defmodule Alternera.Pipelines.SecretParts do
 
   # The request's Authorization header (`Plugins.Authorize`).
   defp writes("authorize", _settings, _direction), do: [:request_headers]
-  defp writes("assert_caller", _settings, _direction), do: [:request_headers]
+  defp writes("pass_client_identity", _settings, _direction), do: [:request_headers]
 
   defp writes("rewrite", _settings, "response"), do: [:response_headers]
 

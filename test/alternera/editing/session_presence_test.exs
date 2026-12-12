@@ -1,6 +1,6 @@
 defmodule Alternera.Editing.SessionPresenceTest do
   @moduledoc """
-  Where everyone is in an editing session: the node and field each client
+  Where everyone is in an editing session: the node and field each participant
   is in, who is typing in which field, and that nothing is locked.
   """
 
@@ -31,21 +31,21 @@ defmodule Alternera.Editing.SessionPresenceTest do
     end
   end
 
-  defp client(clients, id), do: Enum.find(clients, &(&1.id == id))
+  defp participant(participants, id), do: Enum.find(participants, &(&1.id == id))
 
-  test "a client's node and field reach everyone", ctx do
+  test "a participant's node and field reach everyone", ctx do
     Session.focus(ctx.session, ctx.a, "tag", "description")
 
-    assert_receive {:b, {:editing, _, {:presence, clients}}}
-    assert %{focus: "tag", field: "description", typing: nil} = client(clients, ctx.a)
+    assert_receive {:b, {:editing, _, {:presence, participants}}}
+    assert %{focus: "tag", field: "description", typing: nil} = participant(participants, ctx.a)
 
     Session.focus(ctx.session, ctx.a, "tag")
-    assert_receive {:b, {:editing, _, {:presence, clients}}}
-    assert %{focus: "tag", field: nil} = client(clients, ctx.a)
+    assert_receive {:b, {:editing, _, {:presence, participants}}}
+    assert %{focus: "tag", field: nil} = participant(participants, ctx.a)
 
     Session.focus(ctx.session, ctx.a, nil)
-    assert_receive {:b, {:editing, _, {:presence, clients}}}
-    assert %{focus: nil, field: nil} = client(clients, ctx.a)
+    assert_receive {:b, {:editing, _, {:presence, participants}}}
+    assert %{focus: nil, field: nil} = participant(participants, ctx.a)
   end
 
   test "the same focus twice is told once", ctx do
@@ -55,14 +55,14 @@ defmodule Alternera.Editing.SessionPresenceTest do
     refute_receive {:b, {:editing, _, {:presence, _}}}, 100
   end
 
-  test "a change to a field shows its client typing there, for typing_ms", ctx do
+  test "a change to a field shows its participant typing there, for typing_ms", ctx do
     {:ok, _rev} = Session.apply(ctx.session, ctx.a, set_tag("description", "ada's"))
 
-    assert_receive {:b, {:editing, _, {:presence, clients}}}
-    assert %{typing: %{node: "tag", field: "description"}} = client(clients, ctx.a)
+    assert_receive {:b, {:editing, _, {:presence, participants}}}
+    assert %{typing: %{node: "tag", field: "description"}} = participant(participants, ctx.a)
 
-    assert_receive {:b, {:editing, _, {:presence, clients}}}, 1_000
-    assert %{typing: nil} = client(clients, ctx.a)
+    assert_receive {:b, {:editing, _, {:presence, participants}}}, 1_000
+    assert %{typing: nil} = participant(participants, ctx.a)
   end
 
   test "a structural change shows no typing", ctx do
@@ -85,7 +85,8 @@ defmodule Alternera.Editing.SessionPresenceTest do
 
     assert_receive {:b,
                     {:editing, _,
-                     {:cursor, %{client_id: a, name: "Ada", kind: :pointer, position: ^pointer}}}}
+                     {:cursor,
+                      %{participant_id: a, name: "Ada", kind: :pointer, position: ^pointer}}}}
 
     assert a == ctx.a
     refute_receive {:a, {:editing, _, {:cursor, _}}}, 100
@@ -98,7 +99,7 @@ defmodule Alternera.Editing.SessionPresenceTest do
     assert_receive {:a, {:editing, _, {:cursor, %{kind: :caret, position: nil}}}}
   end
 
-  test "a cursor from a client not in the session goes nowhere", ctx do
+  test "a cursor from a participant not in the session goes nowhere", ctx do
     Session.cursor(ctx.session, "lv:nobody", :pointer, %{"node" => "tag"})
     refute_receive {_tag, {:editing, _, {:cursor, _}}}, 100
   end

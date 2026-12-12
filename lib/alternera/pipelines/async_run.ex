@@ -20,8 +20,8 @@ defmodule Alternera.Pipelines.AsyncRun do
   signed-in caller and the call depth, so its exchange is a child of that
   one, in its trace, and nests no deeper than calls may.
 
-  The run is made as `proxy_user_id`, a user granted to pipelines, or, with
-  `own_user?`, as the proxy user the starting exchange signed in as, which
+  The run is made as `as_client_id`, a user granted to pipelines, or, with
+  `own_user?`, as the client the starting exchange signed in as, which
   needs no grant (`ForwardCall`'s `:as_own_user`). The step takes that id
   from the exchange's `auth_info`, never from a setting.
 
@@ -54,7 +54,7 @@ defmodule Alternera.Pipelines.AsyncRun do
           required(:callee) => map(),
           required(:values) => map(),
           required(:fields) => map(),
-          required(:proxy_user_id) => String.t(),
+          required(:as_client_id) => String.t(),
           required(:own_user?) => boolean(),
           required(:timeout_ms) => pos_integer(),
           required(:record?) => boolean(),
@@ -105,7 +105,7 @@ defmodule Alternera.Pipelines.AsyncRun do
         headers: [],
         body: nil,
         timeout_ms: spec.timeout_ms,
-        proxy_user_id: spec.proxy_user_id,
+        as_client_id: spec.as_client_id,
         candidates: [harness]
       })
       |> with_own_user(spec.own_user?)

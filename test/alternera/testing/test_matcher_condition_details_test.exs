@@ -619,29 +619,29 @@ defmodule Alternera.Testing.TestMatcherConditionDetailsTest do
     end
   end
 
-  describe "evaluate_condition_with_details/2 - Proxy user conditions" do
+  describe "evaluate_condition_with_details/2 - Client conditions" do
     @user_id "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
 
-    test "matches the authenticated proxy user" do
-      condition = %{"type" => "proxy_user", "value" => @user_id}
-      request = %{method: "GET", path: "/", auth_info: %{proxy_user_id: @user_id}}
+    test "matches the authenticated client" do
+      condition = %{"type" => "client", "value" => @user_id}
+      request = %{method: "GET", path: "/", auth_info: %{client_id: @user_id}}
 
-      assert {:match, %{proxy_user: %{expected: @user_id, actual: @user_id}}} =
+      assert {:match, %{client: %{expected: @user_id, actual: @user_id}}} =
                TestMatcher.evaluate_condition_with_details(condition, request)
     end
 
-    test "reports the actual proxy user on a mismatch, nil when there is none" do
-      condition = %{"type" => "proxy_user", "value" => @user_id}
+    test "reports the actual client on a mismatch, nil when there is none" do
+      condition = %{"type" => "client", "value" => @user_id}
       other = Ecto.UUID.generate()
 
-      assert {:no_match, %{type: "proxy_user", expected: @user_id, actual: ^other}} =
+      assert {:no_match, %{type: "client", expected: @user_id, actual: ^other}} =
                TestMatcher.evaluate_condition_with_details(condition, %{
                  method: "GET",
                  path: "/",
-                 auth_info: %{proxy_user_id: other}
+                 auth_info: %{client_id: other}
                })
 
-      assert {:no_match, %{type: "proxy_user", actual: nil}} =
+      assert {:no_match, %{type: "client", actual: nil}} =
                TestMatcher.evaluate_condition_with_details(condition, %{method: "GET", path: "/"})
     end
   end

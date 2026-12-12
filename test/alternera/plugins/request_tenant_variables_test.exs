@@ -82,7 +82,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
             "url" => "https://api.example.com/{{VERSION}}/orders?key={{secret.TOKEN}}&page=1",
             "headers" => [%{"name" => "X-Api-Key", "value" => "k={{secret.TOKEN}}"}],
             "target" => %{"in" => "vars", "name" => "result"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ]
@@ -228,7 +228,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
               "method" => "GET",
               "url" => "https://{{API_HOST}}/{{VERSION}}/orders",
               "target" => %{"in" => "vars", "name" => "result"},
-              "proxy_user_id" => @user
+              "as_client_id" => @user
             }
           }
         ]
@@ -274,7 +274,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
   end
 
   # The call's body is the value at its source as it is: it carries the
-  # caller's references only when that source does (`SecretParts.of_call/4`).
+  # client's references only when that source does (`SecretParts.of_call/4`).
   test "the call names its body among its parts only when its source holds a reference",
        %{tenant: tenant} do
     sections = %{
@@ -287,7 +287,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
             "url" => "https://api.example.com/orders",
             "source" => %{"in" => "vars", "name" => "payload"},
             "target" => %{"in" => "vars", "name" => "result"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ]
@@ -300,7 +300,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
 
     request = Map.put(request(tenant), :secret_token, WireSecrets.new_token())
 
-    # A reference in the caller's headers only: the body read from a
+    # A reference in the client's headers only: the body read from a
     # variable holds none.
     Runner.run_request(pipeline, Map.put(request, :secrets, [:request_headers]))
     assert_receive {:called, call}

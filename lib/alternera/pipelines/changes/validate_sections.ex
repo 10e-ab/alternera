@@ -33,7 +33,7 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
   refused and a required one the step does not pass is a warning; the
   callee's own side of that is `Changes.ValidateDeclarations`.
 
-  A Request step must name a proxy user of the tenant that is active and
+  A Request step must name a client of the tenant that is active and
   granted to pipelines (FR-045a); a grant removed later fails the step
   with `not_found` when it runs.
 
@@ -60,7 +60,7 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
   alias Alternera.Pipelines.CallAnswers
   alias Alternera.Pipelines.Callers
@@ -860,17 +860,17 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
 
   defp text_call_value(input), do: input
 
-  # Every step that calls as a proxy user (Request, Anypoint MQ:
-  # `PluginRegistry.proxy_user_plugin_ids/0`) names a granted proxy user
+  # Every step that calls as a client (Request, Anypoint MQ:
+  # `PluginRegistry.as_client_plugin_ids/0`) names a granted client
   # of the tenant, and so does an Async step that names one (without, its
   # run is made as the exchange's own user, `Constructs.Async`). An import
   # comes from another installation or tenant, whose users are not these:
   # its steps are kept, and fail `not_found` until edited, unless the export
-  # named a user this tenant has one of (`Importer`, `proxy_user_name`).
+  # named a user this tenant has one of (`Importer`, `as_client_name`).
   defp check_request_users(changeset, _normalized, true), do: changeset
 
   defp check_request_users(changeset, normalized, _import?) do
-    plugins = PluginRegistry.proxy_user_plugin_ids()
+    plugins = PluginRegistry.as_client_plugin_ids()
 
     steps =
       for {name, nodes} <- normalized,
@@ -882,11 +882,11 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
       changeset
     else
       tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
-      granted = MapSet.new(ProxyUser.granted_proxy_users(tenant_id), &to_string(&1.id))
+      granted = MapSet.new(Client.granted_clients(tenant_id), &to_string(&1.id))
 
       Enum.reduce(steps, changeset, fn {name, step}, acc ->
         user =
-          case get_in(step, ["settings", "proxy_user_id"]) do
+          case get_in(step, ["settings", "as_client_id"]) do
             id when is_binary(id) -> String.trim(id)
             other -> other
           end
@@ -897,8 +897,8 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
           Ash.Changeset.add_error(acc,
             field: String.to_existing_atom(name),
             message:
-              "#{name} step #{step["id"]}: the proxy user #{user} is not one of this tenant's " <>
-                "active users that pipelines may act as"
+              "#{name} step #{step["id"]}: the client #{user} is not one of this tenant's " <>
+                "active clients that pipelines may act as"
           )
         end
       end)
@@ -908,7 +908,7 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
   defp names_user?(step, plugins) do
     case Node.step_kind(step) do
       # Empty is none, as `Constructs.Async` reads it.
-      "async" -> Node.settings(step)["proxy_user_id"] not in [nil, ""]
+      "async" -> Node.settings(step)["as_client_id"] not in [nil, ""]
       kind -> kind in plugins
     end
   end

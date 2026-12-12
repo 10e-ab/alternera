@@ -38,7 +38,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
   alias Alternera.Pipelines.ConfiguredBy
   alias Alternera.Pipelines.Constructs
@@ -76,7 +76,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
        step: nil,
        drawn: nil,
        call_targets: nil,
-       proxy_users: nil,
+       clients: nil,
        store_names: nil,
        api_definitions: nil,
        shared_names: nil,
@@ -220,7 +220,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
     socket =
       cond do
         # Unlocked anew, the lists the editor offers (a Call step's
-        # pipelines, a Request step's proxy users) are read again: they
+        # pipelines, a Request step's clients) are read again: they
         # may have changed since the step was drawn.
         socket.assigns.editing? != editing? ->
           socket
@@ -228,7 +228,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
           |> assign(
             editing?: editing?,
             call_targets: nil,
-            proxy_users: nil,
+            clients: nil,
             store_names: nil,
             api_definitions: nil,
             shared_names: nil,
@@ -476,8 +476,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
                 pipelines={@call_targets || []}
                 pipeline_id={@node.pipeline_id}
                 calls_back={MapSet.new()}
-                granted_proxy_users={@proxy_users || []}
-                editing_in={%{node: nil, clients: []}}
+                granted_clients={@clients || []}
+                editing_in={%{node: nil, participants: []}}
                 steps_before={@steps_before}
                 step_id={@node.step_id}
                 cache_ids={[]}
@@ -764,7 +764,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
   # What the step's form lists, read once: the tenant's other pipelines,
   # which the editor contract (`Alternera.Plugin.Editor`) gives every
   # editor (a Call, For each or Async runs one; a WebAssembly module binds
-  # the pipelines it calls), and the proxy users a Request or Async may act
+  # the pipelines it calls), and the clients a Request or Async may act
   # as.
   defp load_plugin_lists(socket) do
     plugin = socket.assigns.node.plugin
@@ -776,12 +776,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
         else: socket
     end)
     |> then(fn socket ->
-      if plugin in ["request", "async"] and is_nil(socket.assigns.proxy_users),
+      if plugin in ["request", "async"] and is_nil(socket.assigns.clients),
         do:
           assign(
             socket,
-            :proxy_users,
-            ProxyUser.granted_proxy_users(socket.assigns.flow.tenant_id)
+            :clients,
+            Client.granted_clients(socket.assigns.flow.tenant_id)
           ),
         else: socket
     end)

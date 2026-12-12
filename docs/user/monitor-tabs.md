@@ -195,13 +195,13 @@ Filters: **Target Host** / **Host**, **Connection ID** (the numeric id
 shown in an inbound row's details, which finds inbound rows only, or a
 full UUID), **Close Reason** (matched against the raw reason), **Status**
 (**Active** / **Closed**) and, on the inbound side, **Type** (with **All
-HTTP** for the three HTTP kinds together) and **Proxy User**; on the
+HTTP** for the three HTTP kinds together) and **Client**; on the
 outbound side, **Pool Type**.
 
 An expanded inbound row shows **Connection Details** (connection id,
 local and client addresses, target, first request after connect, idle
 time at close, close reason, **Closed By**, the HTTP/2 **GOAWAY Code**,
-the **Instance**), **Client Identity** (**Auth Method**, **Proxy User**,
+the **Instance**), **Client Identity** (**Auth Method**, **Client**,
 **To Proxy** and the **Client Cert Fingerprint** when a client
 certificate was presented; the group is omitted when nothing was
 identified), **Traffic** (requests, bytes in each direction, the

@@ -258,24 +258,24 @@ defmodule Alternera.SystemTest.McpToolsTest do
   end
 
   # ============================================================================
-  # Proxy User Tools
+  # Client Tools
   # ============================================================================
 
-  describe "MCP Proxy User Tools" do
-    test "list_proxy_users returns users", %{api_key: api_key} do
-      resp = mcp_call("list_proxy_users", %{}, api_key)
+  describe "MCP Client Tools" do
+    test "list_clients returns users", %{api_key: api_key} do
+      resp = mcp_call("list_clients", %{}, api_key)
       data = assert_mcp_success(resp)
 
       assert is_map(data)
-      assert is_list(data["proxy_users"])
+      assert is_list(data["clients"])
       assert is_integer(data["count"])
     end
 
-    test "CRUD proxy user lifecycle", %{api_key: api_key} do
+    test "CRUD client lifecycle", %{api_key: api_key} do
       # Create
       resp =
         mcp_call(
-          "create_proxy_user",
+          "create_client",
           %{display_name: "MCP System Test User", auth_methods: ["password"], auth_match: "any"},
           api_key
         )
@@ -284,13 +284,13 @@ defmodule Alternera.SystemTest.McpToolsTest do
       assert data["display_name"] == "MCP System Test User"
       assert is_binary(data["username"])
       assert is_binary(data["password"]), "Password should be returned on create"
-      proxy_user_id = data["id"]
+      client_id = data["id"]
 
       # Update
       resp =
         mcp_call(
-          "update_proxy_user",
-          %{proxy_user_id: proxy_user_id, display_name: "Updated MCP User"},
+          "update_client",
+          %{client_id: client_id, display_name: "Updated MCP User"},
           api_key
         )
 
@@ -298,12 +298,12 @@ defmodule Alternera.SystemTest.McpToolsTest do
       assert data["display_name"] == "Updated MCP User"
 
       # Regenerate credentials
-      resp = mcp_call("regenerate_proxy_user", %{proxy_user_id: proxy_user_id}, api_key)
+      resp = mcp_call("regenerate_client", %{client_id: client_id}, api_key)
       data = assert_mcp_success(resp)
       assert is_binary(data["password"]), "New password should be returned on regenerate"
 
       # Delete
-      resp = mcp_call("delete_proxy_user", %{proxy_user_id: proxy_user_id}, api_key)
+      resp = mcp_call("delete_client", %{client_id: client_id}, api_key)
       data = assert_mcp_success(resp)
       assert data["deleted"] == true
     end

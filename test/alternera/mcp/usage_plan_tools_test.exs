@@ -1,6 +1,6 @@
 defmodule Alternera.Mcp.UsagePlanToolsTest do
   @moduledoc """
-  The MCP tools for usage plans and the plan fields on the proxy user,
+  The MCP tools for usage plans and the plan fields on the client,
   trusted issuer and reverse site tools.
   """
   use Alternera.DataCase, async: true
@@ -8,8 +8,8 @@ defmodule Alternera.Mcp.UsagePlanToolsTest do
   alias Alternera.Mcp.AdminTools
   alias Alternera.Mcp.ReverseProxyTools
   alias Alternera.Mcp.UsagePlanTools
-  alias Alternera.Proxy.CallerLimits
-  alias Alternera.Proxy.CallerLimits.Quota
+  alias Alternera.Proxy.ClientLimits
+  alias Alternera.Proxy.ClientLimits.Quota
   alias Alternera.ReverseProxyTestHelpers, as: RP
   alias Alternera.TestHelpers
 
@@ -67,25 +67,25 @@ defmodule Alternera.Mcp.UsagePlanToolsTest do
 
   test "a plan in use is not deleted, and the error says where", ctx do
     %{id: plan_id} = plan!(ctx)
-    user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
+    user = TestHelpers.create_client(ctx.tenant, %{auth_methods: []})
 
     assert {:ok, %{usage_plan_id: ^plan_id}} =
              run(
                AdminTools,
-               :update_proxy_user,
-               %{proxy_user_id: user.id, usage_plan_id: plan_id},
+               :update_client,
+               %{client_id: user.id, usage_plan_id: plan_id},
                ctx
              )
 
     assert {:error, message} =
              run(UsagePlanTools, :delete_usage_plan, %{usage_plan_id: plan_id}, ctx)
 
-    assert inspect(message) =~ "1 proxy user"
+    assert inspect(message) =~ "1 client"
   end
 
   test "assigning a plan; leaving it out keeps it, null clears it", ctx do
     %{id: plan_id} = plan!(ctx)
-    user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
+    user = TestHelpers.create_client(ctx.tenant, %{auth_methods: []})
 
     site =
       RP.create_reverse_site!(ctx.tenant,
@@ -110,7 +110,7 @@ defmodule Alternera.Mcp.UsagePlanToolsTest do
     assert issuer.unmapped_usage_plan_id == plan_id
 
     {:ok, _} =
-      run(AdminTools, :update_proxy_user, %{proxy_user_id: user.id, usage_plan_id: plan_id}, ctx)
+      run(AdminTools, :update_client, %{client_id: user.id, usage_plan_id: plan_id}, ctx)
 
     assert {:ok, %{default_usage_plan_id: ^plan_id, rate_limit_fields: true}} =
              run(
@@ -127,16 +127,16 @@ defmodule Alternera.Mcp.UsagePlanToolsTest do
     assert {:ok, %{usage_plan_id: ^plan_id}} =
              run(
                AdminTools,
-               :update_proxy_user,
-               %{proxy_user_id: user.id, display_name: "kept"},
+               :update_client,
+               %{client_id: user.id, display_name: "kept"},
                ctx
              )
 
     assert {:ok, %{usage_plan_id: nil}} =
              run(
                AdminTools,
-               :update_proxy_user,
-               %{proxy_user_id: user.id, usage_plan_id: nil},
+               :update_client,
+               %{client_id: user.id, usage_plan_id: nil},
                ctx
              )
 
@@ -167,35 +167,35 @@ defmodule Alternera.Mcp.UsagePlanToolsTest do
     }
 
     %{id: foreign} = plan!(other_ctx)
-    user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
+    user = TestHelpers.create_client(ctx.tenant, %{auth_methods: []})
 
     assert {:error, _} =
              run(
                AdminTools,
-               :update_proxy_user,
-               %{proxy_user_id: user.id, usage_plan_id: foreign},
+               :update_client,
+               %{client_id: user.id, usage_plan_id: foreign},
                ctx
              )
   end
 
-  test "a caller's usage is shown and reset", ctx do
-    user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
-    key = {ctx.tenant.id, "forward", "user:" <> user.id}
+  test "a client's usage is shown and reset", ctx do
+    user = TestHelpers.create_client(ctx.tenant, %{auth_methods: []})
+    key = {ctx.tenant.id, "forward", "client:" <> user.id}
     limit = %{requests: 10, period: :day}
-    on_exit(fn -> CallerLimits.forget(ctx.tenant.id, "user:" <> user.id) end)
+    on_exit(fn -> ClientLimits.forget(ctx.tenant.id, "client:" <> user.id) end)
 
     for _ <- 1..3, do: {:ok, _} = Quota.count(Quota.table(), key, limit, DateTime.utc_now())
 
     assert {:ok, %{usage: [%{bucket: "forward", period: :day, used: 3}]}} =
-             run(UsagePlanTools, :get_caller_usage, %{proxy_user_id: user.id}, ctx)
+             run(UsagePlanTools, :get_client_usage, %{client_id: user.id}, ctx)
 
     assert {:ok, %{reset: true}} =
-             run(UsagePlanTools, :reset_caller_usage, %{caller_key: "user:" <> user.id}, ctx)
+             run(UsagePlanTools, :reset_client_usage, %{client_ref: "client:" <> user.id}, ctx)
 
     assert {:ok, %{usage: []}} =
-             run(UsagePlanTools, :get_caller_usage, %{proxy_user_id: user.id}, ctx)
+             run(UsagePlanTools, :get_client_usage, %{client_id: user.id}, ctx)
 
-    assert {:error, message} = run(UsagePlanTools, :get_caller_usage, %{caller_key: "x"}, ctx)
-    assert inspect(message) =~ "caller_key must start"
+    assert {:error, message} = run(UsagePlanTools, :get_client_usage, %{client_ref: "x"}, ctx)
+    assert inspect(message) =~ "client_ref must start"
   end
 end

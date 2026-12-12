@@ -59,7 +59,7 @@ defmodule Alternera.Conformance.HttpGardenRunner do
   A container reaching the host arrives as `127.0.0.1`, which a real
   tenant already owns. `LoopbackRelay` (in this BEAM) re-dials the proxy
   FROM `127.0.0.3` — the address `system_test/setup_tenants.exs` binds to
-  the System Test tenant's IP-authed proxy user — so the run is
+  the System Test tenant's IP-authed client — so the run is
   attributed without creating any auth fixture.
 
   The corpus says `Host: a` and the forward path dials what `Host` says,
@@ -702,7 +702,7 @@ defmodule Alternera.Conformance.HttpGardenRunner do
     with_fixtures(Keyword.fetch!(opts, :listener), api, opts, garden_dir, paths, log)
   end
 
-  # Forward: no site, no flag, no rule, no proxy user. The identity and
+  # Forward: no site, no flag, no rule, no client. The identity and
   # the echo route are PREREQUISITES the preflight verifies with a real
   # request; the only tenant write is the protocol list. Unwinds
   # innermost-first: compose → echo → relay → protocols.
@@ -1004,7 +1004,7 @@ defmodule Alternera.Conformance.HttpGardenRunner do
 
       String.starts_with?(status_line, "HTTP/1.1 407") ->
         {:error,
-         "407: the source address is not bound to a proxy user (run " <>
+         "407: the source address is not bound to a client (run " <>
            "`mix run system_test/setup_tenants.exs`, and on macOS " <>
            "`sudo ifconfig lo0 alias <source ip> up`)"}
 

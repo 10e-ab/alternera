@@ -11,7 +11,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     * `activate_proxy_client_cert` / `deactivate_proxy_client_cert`
       → formatted cert with the flipped `active` flag
 
-  Plus the `update_proxy_user` extension (existing tool in `Mcp.AdminTools`)
+  Plus the `update_client` extension (existing tool in `Mcp.AdminTools`)
   carrying the unified auth model's `auth_methods` / `auth_match` arguments
   (Phase 3.5b amendment — formerly `require_credentials_with_cert`).
 
@@ -27,7 +27,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Licensing
   alias Alternera.Mcp.AdminTools
   alias Alternera.Mcp.CertificateTools
@@ -45,7 +45,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     :valid_from,
     :valid_until,
     :active,
-    :proxy_user_id,
+    :client_id,
     :inserted_at,
     :updated_at
   ]
@@ -58,9 +58,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
 
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
-    proxy_user = TestHelpers.create_proxy_user(tenant)
+    client = TestHelpers.create_client(tenant)
 
-    {:ok, fx: fx, tenant: tenant, proxy_user: proxy_user}
+    {:ok, fx: fx, tenant: tenant, client: client}
   end
 
   defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
@@ -71,12 +71,12 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     |> Ash.run_action()
   end
 
-  defp valid_args(fx, proxy_user, overrides) do
+  defp valid_args(fx, client, overrides) do
     Map.merge(
       %{
         name: "mcp-access-cert",
         cert_pem: fx.client.cert_pem,
-        proxy_user_id: proxy_user.id
+        client_id: client.id
       },
       overrides
     )
@@ -85,9 +85,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   # Registration for tests exercising list/delete/activate — goes through the
   # create tool because that is the only registration surface under test at
   # this layer (the resource is also new in 029).
-  defp create_cert!(tenant, fx, proxy_user, overrides \\ %{}) do
+  defp create_cert!(tenant, fx, client, overrides \\ %{}) do
     {:ok, cert} =
-      run(:create_proxy_client_cert, valid_args(fx, proxy_user, overrides), tenant, :tenant_admin)
+      run(:create_proxy_client_cert, valid_args(fx, client, overrides), tenant, :tenant_admin)
 
     cert
   end
@@ -115,12 +115,12 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "returns formatted certs for the tenant's registrations", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      _a = create_cert!(tenant, fx, proxy_user, %{name: "cert-a"})
+      _a = create_cert!(tenant, fx, client, %{name: "cert-a"})
 
       _b =
-        create_cert!(tenant, fx, proxy_user, %{
+        create_cert!(tenant, fx, client, %{
           name: "cert-b",
           cert_pem: MtlsFixtures.stranger_client().cert_pem
         })
@@ -144,9 +144,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "readable by every authenticated role", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      _cert = create_cert!(tenant, fx, proxy_user)
+      _cert = create_cert!(tenant, fx, client)
 
       for role <- [:tenant_admin, :test_admin, :log_viewer] do
         assert {:ok, %{proxy_client_certificates: [_]}} =
@@ -157,9 +157,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "does not see another tenant's certificates", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      _cert = create_cert!(tenant, fx, proxy_user)
+      _cert = create_cert!(tenant, fx, client)
       other_tenant = TestHelpers.create_tenant()
 
       assert {:ok, %{proxy_client_certificates: []}} =
@@ -171,9 +171,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "returns the formatted cert incl. lowercase-hex fingerprint", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      args = valid_args(fx, proxy_user, %{description: "acme ingest access"})
+      args = valid_args(fx, client, %{description: "acme ingest access"})
 
       assert {:ok, result} = run(:create_proxy_client_cert, args, tenant, :tenant_admin)
 
@@ -182,7 +182,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       assert result.fingerprint_sha256 == fx.client.fingerprint_sha256
       assert result.fingerprint_sha256 == String.downcase(result.fingerprint_sha256)
       assert result.fingerprint_sha256 =~ ~r/\A[0-9a-f]{64}\z/
-      assert result.proxy_user_id == proxy_user.id
+      assert result.client_id == client.id
       assert result.active == true
       assert %DateTime{} = result.valid_from
       assert %DateTime{} = result.valid_until
@@ -198,11 +198,11 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   end
 
   describe "licensing — writes require :secure_ingress" do
-    setup %{tenant: tenant, fx: fx, proxy_user: proxy_user} do
+    setup %{tenant: tenant, fx: fx, client: client} do
       # A cert to aim the delete/activate/deactivate tools at, registered
       # while the feature is still licensed.
       {:ok, cert} =
-        run(:create_proxy_client_cert, valid_args(fx, proxy_user, %{}), tenant, :tenant_admin)
+        run(:create_proxy_client_cert, valid_args(fx, client, %{}), tenant, :tenant_admin)
 
       # Now revoke the license for the rest of the test.
       global = Application.get_env(:alternera, :features, %{})
@@ -217,9 +217,8 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       # surface would happily mint access certificates on an installation
       # where JSON:API answers 403.
       writes = [
-        {:create_proxy_client_cert, valid_args(ctx.fx, ctx.proxy_user, %{})},
-        {:generate_proxy_client_cert,
-         %{name: "unlicensed-gen", proxy_user_id: ctx.proxy_user.id}},
+        {:create_proxy_client_cert, valid_args(ctx.fx, ctx.client, %{})},
+        {:generate_proxy_client_cert, %{name: "unlicensed-gen", client_id: ctx.client.id}},
         {:delete_proxy_client_cert, %{certificate_id: ctx.cert.id}},
         {:activate_proxy_client_cert, %{certificate_id: ctx.cert.id}},
         {:deactivate_proxy_client_cert, %{certificate_id: ctx.cert.id}}
@@ -244,9 +243,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "a bad PEM renders as `invalid_pem: <message>`", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      args = valid_args(fx, proxy_user, %{cert_pem: "not a certificate"})
+      args = valid_args(fx, client, %{cert_pem: "not a certificate"})
 
       assert {:error, error} = run(:create_proxy_client_cert, args, tenant, :tenant_admin)
 
@@ -260,14 +259,14 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   describe "generate_proxy_client_cert" do
     test "returns the formatted cert plus cert_pem and one-time private_key_pem", %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
-      args = %{name: "generated-access", proxy_user_id: proxy_user.id, validity_days: 30}
+      args = %{name: "generated-access", client_id: client.id, validity_days: 30}
 
       assert {:ok, result} = run(:generate_proxy_client_cert, args, tenant, :tenant_admin)
 
       assert result.name == "generated-access"
-      assert result.proxy_user_id == proxy_user.id
+      assert result.client_id == client.id
       assert result.active == true
       assert result.fingerprint_sha256 =~ ~r/\A[0-9a-f]{64}\z/
 
@@ -289,13 +288,13 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
 
     test "write-role only; invalid validity_days is refused", %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       for role <- [:test_admin, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :generate_proxy_client_cert,
-                   %{name: "nope", proxy_user_id: proxy_user.id},
+                   %{name: "nope", client_id: client.id},
                    tenant,
                    role
                  )
@@ -304,7 +303,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       assert {:error, _} =
                run(
                  :generate_proxy_client_cert,
-                 %{name: "bad-days", proxy_user_id: proxy_user.id, validity_days: 0},
+                 %{name: "bad-days", client_id: client.id, validity_days: 0},
                  tenant,
                  :tenant_admin
                )
@@ -318,9 +317,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "tenant_admin deletes; the certificate is gone from the list", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = create_cert!(tenant, fx, proxy_user)
+      cert = create_cert!(tenant, fx, client)
 
       assert {:ok, %{deleted: true}} =
                run(:delete_proxy_client_cert, %{certificate_id: cert.id}, tenant, :tenant_admin)
@@ -344,9 +343,9 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "deactivate then activate flips the active flag", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = create_cert!(tenant, fx, proxy_user)
+      cert = create_cert!(tenant, fx, client)
       assert cert.active == true
 
       assert {:ok, deactivated} =
@@ -379,15 +378,15 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     test "write tools are denied for test_admin and log_viewer", %{
       tenant: tenant,
       fx: fx,
-      proxy_user: proxy_user
+      client: client
     } do
-      cert = create_cert!(tenant, fx, proxy_user)
+      cert = create_cert!(tenant, fx, client)
 
       for role <- [:test_admin, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :create_proxy_client_cert,
-                   valid_args(fx, proxy_user, %{
+                   valid_args(fx, client, %{
                      name: "nope-#{role}",
                      cert_pem: MtlsFixtures.stranger_client().cert_pem
                    }),
@@ -411,16 +410,16 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     end
   end
 
-  describe "update_proxy_user carries auth_methods / auth_match" do
+  describe "update_client carries auth_methods / auth_match" do
     test "tenant_admin sets cert+password require-all and it is persisted", %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     } do
       assert {:ok, result} =
                run(
-                 :update_proxy_user,
+                 :update_client,
                  %{
-                   proxy_user_id: proxy_user.id,
+                   client_id: client.id,
                    auth_methods: [:password, :client_cert],
                    auth_match: :all
                  },
@@ -432,21 +431,21 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       assert Enum.sort(result.auth_methods) == ["client_cert", "password"]
       assert result.auth_match == "all"
 
-      reloaded = Ash.get!(ProxyUser, proxy_user.id, tenant: tenant.id, authorize?: false)
+      reloaded = Ash.get!(Client, client.id, tenant: tenant.id, authorize?: false)
       assert Enum.sort(reloaded.auth_methods) == [:client_cert, :password]
       assert reloaded.auth_match == :all
 
       # And back to the default password-only OR policy.
       assert {:ok, %{auth_methods: ["password"], auth_match: "any"}} =
                run(
-                 :update_proxy_user,
-                 %{proxy_user_id: proxy_user.id, auth_methods: [:password], auth_match: :any},
+                 :update_client,
+                 %{client_id: client.id, auth_methods: [:password], auth_match: :any},
                  tenant,
                  :tenant_admin,
                  AdminTools
                )
 
-      reloaded = Ash.get!(ProxyUser, proxy_user.id, tenant: tenant.id, authorize?: false)
+      reloaded = Ash.get!(Client, client.id, tenant: tenant.id, authorize?: false)
       assert reloaded.auth_methods == [:password]
       assert reloaded.auth_match == :any
     end
@@ -455,15 +454,15 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       tenant: tenant
     } do
       ip_user =
-        Alternera.TestHelpers.create_proxy_user(tenant, %{
+        Alternera.TestHelpers.create_client(tenant, %{
           auth_methods: [:ip],
           auth_match: :any
         })
 
       assert {:ok, result} =
                run(
-                 :update_proxy_user,
-                 %{proxy_user_id: ip_user.id, auth_methods: [:password, :ip], auth_match: :any},
+                 :update_client,
+                 %{client_id: ip_user.id, auth_methods: [:password, :ip], auth_match: :any},
                  tenant,
                  :tenant_admin,
                  AdminTools
@@ -475,8 +474,8 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       # re-surface the password.
       assert {:ok, result2} =
                run(
-                 :update_proxy_user,
-                 %{proxy_user_id: ip_user.id, display_name: "still password"},
+                 :update_client,
+                 %{client_id: ip_user.id, display_name: "still password"},
                  tenant,
                  :tenant_admin,
                  AdminTools

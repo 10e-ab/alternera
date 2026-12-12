@@ -654,7 +654,7 @@ defmodule Alternera.Pipelines.ReleasesTest do
       turn_on!(ctx)
       updated = update!(ctx.pipeline, %{access_groups: ["partners"]}, ctx) |> reread(ctx)
 
-      assert {:revision, 1, %{access_groups: [], access_proxy_users: [], access_scopes: []}} =
+      assert {:revision, 1, %{access_groups: [], access_clients: [], access_scopes: []}} =
                Releases.live_access(updated)
 
       {:ok, _release} = release(ctx)

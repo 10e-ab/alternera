@@ -2,7 +2,7 @@ defmodule AlterneraWeb.TokenController do
   @moduledoc """
   A tenant's token endpoint (`POST /oauth/:tenant_id/token`): OAuth 2.0
   client credentials (RFC 6749 §4.4), minting the access tokens a reverse
-  site that accepts `tenant_token` signs callers in with
+  site that accepts `tenant_token` signs clients in with
   (`Proxy.AccessToken`).
 
   The body is `application/x-www-form-urlencoded` with
@@ -15,7 +15,7 @@ defmodule AlterneraWeb.TokenController do
   The answer is RFC 6749 §5.1 JSON (`access_token`, `token_type: Bearer`,
   `expires_in`, `scope` when any) or a §5.2 error: 401 with
   `WWW-Authenticate` for `invalid_client`, 403 `access_denied` for a client
-  outside its proxy user's allowed networks (`Proxy.CallerNetworks`; the
+  outside its client's allowed networks (`Proxy.ClientNetworks`; the
   address is the one `AlterneraWeb.Plugs.ClientIp` resolved), 400 for
   the others, 429 for an address refused too often. Every answer carries `Cache-Control: no-store`.
 

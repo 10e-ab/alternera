@@ -1695,11 +1695,11 @@
       ]
     },
     {
-      "name": "JSON:API - Proxy Users",
-      "description": "JSON:API endpoints for proxy user management",
+      "name": "JSON:API - Clients",
+      "description": "JSON:API endpoints for client management",
       "item": [
         {
-          "name": "List Proxy Users",
+          "name": "List Clients",
           "request": {
             "method": "GET",
             "header": [
@@ -1713,7 +1713,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/api/json/tenants/{{tenant_id}}/proxy-users",
+              "raw": "{{base_url}}/api/json/tenants/{{tenant_id}}/clients",
               "host": [
                 "{{base_url}}"
               ],
@@ -1722,10 +1722,10 @@
                 "json",
                 "tenants",
                 "{{tenant_id}}",
-                "proxy-users"
+                "clients"
               ]
             },
-            "description": "List proxy users"
+            "description": "List clients"
           },
           "response": []
         }

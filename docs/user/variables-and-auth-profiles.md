@@ -61,9 +61,9 @@ comes first in the order of the environments, runs on this installation
 and cannot be deleted. A tenant that already had an environment named
 Saved when the built-in one arrived has it as **Saved (built-in)**.
 
-A proxy user's **Environment** set to **Saved** sends its requests there
-on either door; a reverse site's sends the requests of a proxy user that
-names none, and of a caller that does not sign in. A
+A client's **Environment** set to **Saved** sends its requests there
+on either door; a reverse site's sends the requests of a client that
+names none, and of a client that does not sign in. A
 [replay's](replay.md#replaying-from-a-pipeline) **Environment** and the
 **Run in** of [Try it out](api-definitions.md#docs) pick it for one
 request. Each exchange and pipeline execution records the environment it
@@ -87,7 +87,7 @@ trigger's runs and counts there. An environment that follows saves,
 Saved among them, is marked **saves** in the picker.
 
 Without licensing for environments, Saved is the only environment a
-request runs in: a proxy user, reverse site, replay or Try it out offers
+request runs in: a client, reverse site, replay or Try it out offers
 it and **None**, and nothing else. It then has no variables or settings
 of its own, so its requests read the global variables and the tenant's
 settings, and no trigger runs in it. With the licence, Saved is listed
@@ -101,13 +101,13 @@ not. Without it:
 - Environment variables are not substituted anywhere (a test that names
   an environment gets the global variables only), and no environment's
   settings apply, Saved's included.
-- Requests run only in Saved or in Live: a proxy user's choice of
+- Requests run only in Saved or in Live: a client's choice of
   another environment counts as none, so its requests run in the site's,
   and a site's in Live.
-- No environment is created or changed, none but Saved is set on a proxy
-  user or site, and triggers run in Live alone; deleting one, or
-  clearing a proxy user's or site's, still works.
-- A proxy user's or site's dialog shows a stored choice it no longer
+- No environment is created or changed, none but Saved is set on a
+  client or site, and triggers run in Live alone; deleting one, or
+  clearing a client's or site's, still works.
+- A client's or site's dialog shows a stored choice it no longer
   offers as "Another environment (needs the environments licence)", so a
   save that leaves the field alone keeps it.
 - The environments and their variables are kept and come back with the
@@ -166,16 +166,16 @@ the error answer detail. How they apply:
   tenant's [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
   setting for every environment.
 
-A request can run in an environment. A proxy user's **Environment**
+A request can run in an environment. A client's **Environment**
 applies to every request it signs in for, on either door; a reverse
-site's applies to its requests otherwise. When both name one, the proxy
-user's wins, so a tester's account reaches QA through any of the
+site's applies to its requests otherwise. When both name one, the
+client's wins, so a tester's account reaches QA through any of the
 tenant's hostnames. The environment is recorded with each exchange and
 its pipeline executions, shown in the exchange's details, and the
 **Environment** filter in
 [**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's
-executions narrows to it. Deleting an environment takes it off the proxy
-users and sites that named it; exchanges already recorded keep it.
+executions narrows to it. Deleting an environment takes it off the
+clients and sites that named it; exchanges already recorded keep it.
 
 A pipeline reads the tenant's variables in the environment its request
 runs in: an environment's value of a key wins over the global one, and a
@@ -183,10 +183,10 @@ key the environment does not set falls back to the global value. That
 holds for step settings, match conditions, secrets (the value written to
 the upstream is the environment's) and the auth-profile token a step
 asks for. A Request step's call runs in the environment of the request
-that made it, whichever proxy user it is made as. A run from a
+that made it, whichever client it is made as. A run from a
 [trigger](pipeline-triggers.md#where-a-trigger-runs) runs in the place
 it was started for, Live or an environment the trigger lists, whatever
-its proxy user's environment; a run in Live, like a request in no
+its client's environment; a run in Live, like a request in no
 environment, reads the global variables and is recorded with no
 environment. An auth
 profile's token request runs in the environment whose token it fetches,
@@ -283,9 +283,9 @@ Each environment's dialog has three **Git** fields:
   needs a branch.
 
 An environment on another installation runs no requests here: a
-proxy user's or reverse site's **Environment**, a trigger's **Runs in**
+client's or reverse site's **Environment**, a trigger's **Runs in**
 and a replay's **Environment** do not offer it, and an environment
-cannot be moved there while a proxy user, reverse site or trigger still
+cannot be moved there while a client, reverse site or trigger still
 names it.
 Making a release live in it does not check its variables here; its own
 installation checks them when it makes the release live.

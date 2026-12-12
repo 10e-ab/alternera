@@ -174,7 +174,7 @@ defmodule Alternera.LicensingTest do
         Application.put_env(:alternera, :pro, true)
 
         for feature <- ~w(
-          super_admin_bypass multi_tenant compiled_pipelines compiled_tests compiled_proxy_users
+          super_admin_bypass multi_tenant compiled_pipelines compiled_tests compiled_clients
           rate_limiting test_staleness metrics resources
         )a do
           assert Licensing.feature_enabled?(feature),

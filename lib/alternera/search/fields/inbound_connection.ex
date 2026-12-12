@@ -109,10 +109,10 @@ defmodule Alternera.Search.Fields.InboundConnection do
       operators: [:eq, :not_eq, :contains, :not_contains],
       label: "Auth Method"
     },
-    "proxy_user_id" => %{
+    "client_id" => %{
       type: :string,
       operators: [:eq, :not_eq, :contains, :not_contains],
-      label: "Proxy User ID"
+      label: "Client ID"
     },
     "tls_to_proxy" => %{
       type: :enum,
@@ -192,7 +192,7 @@ defmodule Alternera.Search.Fields.InboundConnection do
 
   @impl true
   def apply_condition(query, field, operator, value, negate)
-      when field in ["id", "proxy_user_id"],
+      when field in ["id", "client_id"],
       do:
         FieldOps.apply_uuid_field(query, String.to_existing_atom(field), operator, value, negate)
 

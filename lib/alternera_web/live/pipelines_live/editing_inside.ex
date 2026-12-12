@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingInside do
   What goes on inside a folded part of the pipeline editor: a section
   (Before, Implementation, After, On error), a node's card or a branch or
   catch of one that is collapsed hides its nodes, so its header shows who
-  else is in them and, for a few seconds, what another client just did
+  else is in them and, for a few seconds, what another participant just did
   there. Pure.
 
   `places/1` indexes the editor's tree (`EditorTree`) by the ids the
@@ -11,7 +11,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingInside do
   and condition by its `"_eid"`, each with its section, the keys of the
   cards it lies in, outermost first (a node's own card last), and the
   keys of the branches and catches it lies in, outermost first (a branch's
-  or catch's own key last, for it and its conditions). A client's `focus`
+  or catch's own key last, for it and its conditions). A participant's `focus`
   is one of those ids (or `"meta"` / `"labels"`, in no section).
 
   A region is `{:section, name}`, `{:card, node_key}` or
@@ -92,20 +92,20 @@ defmodule AlterneraWeb.PipelinesLive.EditingInside do
   defp put(acc, _id, _place), do: acc
 
   @doc """
-  The others (`collab`: `me`, `clients`) inside `region`: for a section,
+  The others (`collab`: `me`, `participants`) inside `region`: for a section,
   everyone whose focus is in it; for a card, everyone whose focus is
   inside the card but not on its node itself (the card's own chips show
   those); for a branch or catch, everyone whose focus is on it, on one of
   its conditions or on a node inside it.
   """
-  @spec clients_inside(map() | nil, %{String.t() => place()}, region()) :: [map()]
-  def clients_inside(%{clients: clients, me: me}, places, region) do
-    Enum.filter(clients, fn client ->
-      client.id != me and inside?(Map.get(places, client.focus), region)
+  @spec participants_inside(map() | nil, %{String.t() => place()}, region()) :: [map()]
+  def participants_inside(%{participants: participants, me: me}, places, region) do
+    Enum.filter(participants, fn participant ->
+      participant.id != me and inside?(Map.get(places, participant.focus), region)
     end)
   end
 
-  def clients_inside(_collab, _places, _region), do: []
+  def participants_inside(_collab, _places, _region), do: []
 
   defp inside?(nil, _region), do: false
   defp inside?(%{section: section}, {:section, section}), do: true
@@ -137,7 +137,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingInside do
   def subject(op), do: op["id"] || op["owner"]
 
   @doc """
-  The note a header shows for another client's operation, as
+  The note a header shows for another participant's operation, as
   `{text, code}`: "Bob added a step", or "Anna changed" with `tag` set
   apart.
   """

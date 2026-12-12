@@ -543,8 +543,18 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
       render(view)
     end
 
-    assert has_element?(ada_view, "#pipeline-test-review-presence [data-editing-client]", "Bob")
-    assert has_element?(bob_view, "#pipeline-test-review-presence [data-editing-client]", "Ada")
+    assert has_element?(
+             ada_view,
+             "#pipeline-test-review-presence [data-editing-participant]",
+             "Bob"
+           )
+
+    assert has_element?(
+             bob_view,
+             "#pipeline-test-review-presence [data-editing-participant]",
+             "Ada"
+           )
+
     assert has_element?(ada_view, "#pipeline-test-review-presence [data-editing-place]", "2")
 
     render_async(ada_view, @async_ms)

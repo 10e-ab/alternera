@@ -454,7 +454,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
       user: user
     } do
       bot =
-        create_proxy_user(tenant, %{
+        create_client(tenant, %{
           display_name: "Lookup bot",
           auth_methods: [:password],
           auth_match: :any,
@@ -469,7 +469,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
           "method" => "GET",
           "url" => "https://api.example.test/lookup",
           "target" => %{"in" => "vars", "name" => "result"},
-          "proxy_user_id" => bot.id
+          "as_client_id" => bot.id
         }
       }
 

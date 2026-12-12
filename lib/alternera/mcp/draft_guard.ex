@@ -56,12 +56,12 @@ defmodule Alternera.Mcp.DraftGuard do
     end
   end
 
-  defp own_clean_draft?(_key, nil, _client_ids), do: false
+  defp own_clean_draft?(_key, nil, _participant_ids), do: false
 
-  defp own_clean_draft?(key, actor, client_ids) do
+  defp own_clean_draft?(key, actor, participant_ids) do
     case Sessions.lookup(key) do
       nil -> false
-      pid -> Session.only_user_clean?(pid, actor, client_ids)
+      pid -> Session.only_user_clean?(pid, actor, participant_ids)
     end
   catch
     :exit, reason ->
@@ -72,7 +72,7 @@ defmodule Alternera.Mcp.DraftGuard do
   defp refuse(kind, id, people) do
     names =
       Enum.map_join(people, ", ", fn person ->
-        "#{person.name || "someone"} (#{person.client_kind}, #{person.mode})"
+        "#{person.name || "someone"} (#{person.participant_kind}, #{person.mode})"
       end)
 
     Logger.warning("update_#{kind} #{id} refused: its draft is open (#{names})")

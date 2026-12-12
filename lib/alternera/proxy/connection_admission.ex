@@ -1405,7 +1405,7 @@ defmodule Alternera.Proxy.ConnectionAdmission do
   # taken back from an address over its share: its connections end at the
   # request-head deadline, and it reconnects under the smaller share.
   #
-  # An address a proxy user is registered for is not held back: its
+  # An address a client is registered for is not held back: its
   # connections are identified by the address alone, a moment later.
   defp unauthenticated_share_exceeded?(ip_key, budget) do
     if unauthenticated_count(:total) < budget do

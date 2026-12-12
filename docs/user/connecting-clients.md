@@ -35,11 +35,11 @@ export no_proxy=127.0.0.1,localhost
 curl -x http://localhost:8888 --cacert Acme-CA.pem https://example.com/
 
 # with proxy credentials
-curl -x http://localhost:8888 --proxy-user 'proxy_user_0123456789abcdef:secret' \
+curl -x http://localhost:8888 --client 'client_0123456789abcdef:secret' \
   --cacert Acme-CA.pem https://example.com/
 ```
 
-`--proxy-user` sends `Proxy-Authorization: Basic …`; `--cacert` trusts
+`--client` sends `Proxy-Authorization: Basic …`; `--cacert` trusts
 the tenant CA for the certificates the proxy mints per host.
 
 ### A browser or the operating system
@@ -71,7 +71,7 @@ keytool -importcert -trustcacerts -keystore "$JAVA_HOME/lib/security/cacerts" \
 
 Maven reads `~/.m2/settings.xml` instead of the system properties: add a
 `<proxy>` entry with `<host>localhost</host>` and `<port>8888</port>`
-(and `<username>` / `<password>` when the proxy user authenticates by
+(and `<username>` / `<password>` when the client authenticates by
 password). The trust-store import above covers Maven too.
 
 ### Python
@@ -149,28 +149,28 @@ nothing; see [tenant CA](certificates.md#tenant-ca).
 
 ## Authentication methods
 
-A **proxy user** is what a connection authenticates as. It belongs to
+A **client** is what a connection authenticates as. It belongs to
 one tenant, which is how the proxy attributes traffic. The forward proxy
-port checks three of a proxy user's methods (API keys and tokens from a
+port checks three of a client's methods (API keys and tokens from a
 trusted issuer sign in at [reverse sites](reverse-proxy.md) only):
 
 | Method          | What the proxy checks                                                       |
 |-----------------|-----------------------------------------------------------------------------|
-| `password`      | `Proxy-Authorization: Basic` with the user's generated username (`proxy_user_` and sixteen hex digits) and password |
-| `ip`            | The connection's source address against the addresses listed for the user  |
+| `password`      | `Proxy-Authorization: Basic` with the client's generated username (`client_` and sixteen hex digits) and password |
+| `ip`            | The connection's source address against the addresses listed for the client  |
 | `client_cert`   | A registered certificate presented on the [TLS leg](#tls-to-the-proxy)      |
 
 With **Any method**, one matching method authenticates the
 connection: a listed address needs no header, and a matched certificate
 needs neither header nor address. A header that is sent is always
-checked and decides which proxy user the request belongs to: a password
-for one user sent from an address listed for another is the first user,
+checked and decides which client the request belongs to: a password
+for one client sent from an address listed for another is the first client,
 and a password that does not verify gets a 407 even from a listed
 address. With **All methods**, every selected method must
-pass and resolve to the same proxy user: the address is checked when the
+pass and resolve to the same client: the address is checked when the
 connection opens, the certificate at the handshake, and the password on
 the connection's first request. Selecting the certificate method under
-**All** is how to require TLS to the proxy for a user.
+**All** is how to require TLS to the proxy for a client.
 
 A request no method admits gets `407 Proxy Authentication Required` with
 `Proxy-Authenticate: Basic realm="Alternera"`, and the connection
@@ -182,7 +182,7 @@ counts as a failure. A request the proxy could not check, because its
 database did not answer, gets the same 407 but does not count, so a
 database outage does not block clients once it is over.
 
-A proxy user given a [usage plan](usage-plans.md) is limited here
+A client given a [usage plan](usage-plans.md) is limited here
 too: a request over the plan's rate or quota gets `429 Too Many Requests`
 with `Retry-After` and never reaches the origin. Requests the proxy
 decrypts inside a `CONNECT` tunnel count; a tunnel passed through
@@ -197,7 +197,7 @@ they are missing or wrong closes the connection with `GOAWAY`
 connection.
 
 Verified credentials are cached for five minutes per node, with the
-user's active flag re-checked on every hit; a change to a proxy user or
+user's active flag re-checked on every hit; a change to a client or
 its addresses drops the cache at once. A connection that authenticated
 by certificate is refused, never downgraded to anonymous, when the
 certificate is unknown, deactivated, expired, not yet valid or
@@ -209,9 +209,9 @@ Identity** in the expanded connection row) and on every exchange as
 under **All**, `cert`, `cert+basic`, `cert+ip` or `cert+basic+ip`, and
 `internal` for the proxy's own replay and token requests.
 
-A tenant admin manages proxy users, their addresses and passwords on the
-tenant's [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page;
-see [proxy users](members-and-proxy-users.md#proxy-users).
+A tenant admin manages clients, their addresses and passwords on the
+tenant's [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page;
+see [clients](members-and-clients.md#clients).
 
 ## TLS to the proxy
 
@@ -238,7 +238,7 @@ that trusts the certificate file, as below, has to download it again.
 
 ```bash
 curl -x https://localhost:8888 --proxy-cacert alternera-endpoint.pem \
-  --proxy-user 'proxy_user_0123456789abcdef:secret' \
+  --client 'client_0123456789abcdef:secret' \
   --cacert Acme-CA.pem https://example.com/
 ```
 
@@ -256,8 +256,8 @@ and a client may open cleartext HTTP/2 with prior knowledge. With the
 channel (`rpsr/1`); without it a relay still connects, as an ordinary
 HTTP/1.1 client, but loses its channel identity and real-client
 attribution. The relay's client address is recorded as the client's only
-when the proxy user the relay connects as has **Relay client address**
-switched on ([proxy users](members-and-proxy-users.md#proxy-users));
+when the client the relay connects as has **Relay client address**
+switched on ([clients](members-and-clients.md#clients));
 otherwise the relay's own address is recorded.
 
 An installation can refuse plain connections with
@@ -271,28 +271,28 @@ reply. The default, `allow`, keeps both. Both settings are read at boot.
 Instead of credentials, a client can present a certificate during the
 TLS handshake. A tenant admin registers **access certificates** (the
 public certificate only) under the
-[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page. A
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page. A
 registration is matched by the certificate's SHA-256 fingerprint, so the
 issuer does not matter and self-signed certificates work. A certificate
 can be uploaded (the client keeps its own key) or generated by the
 server, which shows the private key exactly once, as a PEM file and,
 where `openssl` is available, as a passphrase-protected PKCS#12 for
 Java, .NET and OS keystores. A certificate authenticates nobody until it
-is attached to a proxy user with the client-certificate method enabled.
-See [access certificates](members-and-proxy-users.md#access-certificates).
+is attached to a client with the client-certificate method enabled.
+See [access certificates](members-and-clients.md#access-certificates).
 
 ### Setting up certificate authentication end to end
 
 1. On the tenant's
-   [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page press
+   [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page press
    **Generate Certificate** under **Access Certificates** and save the
    certificate and key from the dialog; the key is shown only then
-   ([registering or generating a certificate](members-and-proxy-users.md#registering-or-generating-a-certificate)).
+   ([registering or generating a certificate](members-and-clients.md#registering-or-generating-a-certificate)).
    A client that made its own key pair uses **Register Certificate**
    instead.
-2. Create the proxy user, or edit it: switch on **Client certificate**
+2. Create the client, or edit it: switch on **Client certificate**
    and pick the certificate. Choose **All methods** to require
-   the certificate, in which case the user can only connect over TLS.
+   the certificate, in which case the client can only connect over TLS.
 3. Download the endpoint certificate from
    `/api/certificates/endpoint/download` for `--proxy-cacert`.
 4. Run the command below.

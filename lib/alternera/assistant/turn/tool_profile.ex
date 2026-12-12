@@ -100,7 +100,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
       list_upstream_client_certs list_proxy_client_certs
     ),
     authorization: ~w(
-      list_proxy_users create_proxy_user update_proxy_user list_trusted_issuers
+      list_clients create_client update_client list_trusted_issuers
       list_usage_plans list_auth_profiles
     ),
     variables: ~w(get_variable delete_variable list_stores),
@@ -111,7 +111,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
   # The tenant page's tabs and the area each belongs to.
   @tenant_tabs %{
     "reverse_sites" => :reverse_sites,
-    "caller_sign_in" => :authorization,
+    "tokens" => :authorization,
     "usage_plans" => :authorization,
     "certificates" => :certificates,
     "client_certificates" => :certificates,
@@ -126,7 +126,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
     "automock" => :tenant_settings,
     "performance" => :tenant_settings,
     "display" => :tenant_settings,
-    "proxy" => :tenant_settings,
+    "clients" => :tenant_settings,
     "storage" => :tenant_settings,
     "api" => :tenant_settings,
     "notifications" => :tenant_settings,

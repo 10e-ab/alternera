@@ -23,7 +23,7 @@ about the patterns the pages share, not a tour of each page.
 | Pipeline flow (`/pipelines/:id/flow`) | `PipelinesLive.Flow`, one pipeline's flow as a page: the diagram `PipelinesLive.FlowState` holds and `PipelinesLive.FlowComponents` draws, with edit mode (`FlowEditing`) for a member who may write pipelines and the Tests, Executions and History tabs (`?pipeline_tab=`). `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/4`, seeded by `?from_exchange=`), `?revision=<n>` draws an earlier revision (`FlowState.read_revision/5`), and `?pipeline_layout=` picks the canvas or the editor's Parallel and Text layouts. It is the shareable address of the Workbench's `PipelineFlowItem`, and what the Flow links reach with the Workbench off. Only the connected mount builds the flow (`flow: nil` before): the dead render makes the reads that decide whether the page may be shown and what it is called (the pipeline without its step outputs; for a new pipeline the tenant, an ended draft and `PipelineWriteAccess.check/3`; at a revision `FlowState.revision_name/4`), refuses with the connected mount's flash, log and redirect, and otherwise draws the heading and a loading line (`#pipeline-flow-loading`).
 | API docs (`/pipelines/apis/:id/docs`) | `PipelinesLive.ApiDocsLive`, an API definition's docs (`Components.ApiDocsPanel`) without its editor, for everyone who may read the definition (<<web-api-docs-tab>>); with the Workbench on, its links open `Workbench.ApiDocsItem` instead.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The ids `user` and `security`, which older links carry, open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
-| Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
+| Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, member API keys, history, reverse sites, the Clients group (clients, tokens, usage plans), certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
 | Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the system pages (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
 | User (`/users/:id`) | `UserShowLive`, one user's details and tenant memberships edited in place: confirmation, password reset and set, super admin, disable, delete and each membership's disable. It mounts only for a super admin with `super_admin_bypass` licensed and redirects anyone else to `/`, although the read policy would also admit a tenant admin who shares a tenant, because every action on the page is a super-admin one.
 | Resources (`/resources`, `/resources/:resource`, `/resources/:package/pages/:page`) | `ResourcesLive`, the records of the resources the build's resource packages define, for the current tenant (<<resource-packages>>): the index lists the hosted resources (`Resources.Registry`) by package, `:show` draws a resource's records as a table (`ResourcesLive.Grid`, a `Search.TableLayouts` layout) or a tree (`ResourcesLive.Tree`) with a simple or advanced search (`ResourcesLive.Search`), or the resource's own `screen` LiveComponent, and `:page` a page a package declares. Every read and write goes through `Resources.Records` with `%{tenant_id, actor}`; the write controls show only to `can_write?/2` (the system actor or the tenant administrator role) and every write event checks it and the licence again; an action run on every matching record refuses a search matching more than 5000. On a node that does not serve resources the page reads nothing and refuses every event.
@@ -163,7 +163,7 @@ else is accepted. The list pages pass their own pid on every write they
 make (their toggles, deletes, the node bulk actions, whose Task gets the
 page's pid, review verdicts through `Testing.Review`'s `context:` option,
 `VersionHistory` restores), and `Editing.Session` adds the saving
-client's pid, so a save from the editor over the list is the list's own.
+participant's pid, so a save from the editor over the list is the list's own.
 A failed broadcast is logged and never fails the write.
 
 *Gathering.* `AlterneraWeb.ListChanges` holds the page's state in its
@@ -252,7 +252,7 @@ finds the session in `Editing.SessionRegistry` or starts it under
 children of the application supervisor next to `LiveViewRegistry`, outside
 the proxy and recording supervisors, and so is `Editing.EndedDrafts`, which
 keeps how a new pipeline's draft ended. A session stops
-`:editing_idle_ms` after its last client left (ten minutes; 100 ms in the
+`:editing_idle_ms` after its last participant left (ten minutes; 100 ms in the
 test environment, where every editor test starts one). A stopped session
 loses nothing: the working copy is in its draft row, except on a `new:` key,
 whose row goes with it.
@@ -260,7 +260,7 @@ whose row goes with it.
 Sessions, editing and review alike, are `:temporary`: one that crashed is
 not restarted. A restart would recover nothing, since every applied
 operation is in the draft row before it is broadcast and a restarted
-session starts with no clients, and it put every session on the instance
+session starts with no participants, and it put every session on the instance
 at risk. The supervisor has the default restart intensity, three restarts
 in five seconds, and a `DynamicSupervisor` retries a restart whose `init`
 fails at once, counting each try: a session whose load failed again (the
@@ -271,16 +271,16 @@ counts, so a crash ends only its own session. A first start whose `init`
 fails is not a restart either: the error goes back to `Sessions.open/2`,
 which logs it.
 
-A session's clients hold its pid and are told when it goes down by
-`Editing.SessionWatch`: when a client joins (or the flow view observes),
-it starts a watcher under `Alternera.TaskSupervisor`, one per client
+A session's participants hold its pid and are told when it goes down by
+`Editing.SessionWatch`: when a participant joins (or the flow view observes),
+it starts a watcher under `Alternera.TaskSupervisor`, one per participant
 process, session and tag (`Editing.SessionWatchRegistry`), that monitors
 both and, when the session exits with any reason but `:normal`, sends the
-client `{tag, id, {:session_down, pid, reason}}`. It monitors before it
+participant `{tag, id, {:session_down, pid, reason}}`. It monitors before it
 registers; a session already gone by then exits `:noproc`, whose real
 reason is unknown (it may have stopped `:normal`), and is not told: the
-client finds out on its next call. The envelope is the one
-the client already routes the session's messages by, so the hosts pass it
+participant finds out on its next call. The envelope is the one
+the participant already routes the session's messages by, so the hosts pass it
 on unchanged: `{:editing, key, _}` reaches the pipeline editor
 (`SessionBridge`), the tests editor and the Workbench's API definition tab
 (`ApiDefinitionDraft.rejoin/3`, which also sends the new session the
@@ -288,13 +288,13 @@ changes the tab had not sent yet, such as text held back by its
 one-second throttle), which join the same key again;
 `{:editing_observed_down, key, _}` reaches the flow view
 (`FlowEditing.session_down/4`), which joins again when it had its own
-client in edit mode and otherwise reads the draft again once a client has
+participant in edit mode and otherwise reads the draft again once a participant has
 (`FlowState.follow_draft/2` observes the new session); and
 `{:review, tenant_id, _}` reaches the review pages, which join again and
-claim their item. A message about a pid the client no longer holds is
+claim their item. A message about a pid the participant no longer holds is
 ignored. A `:normal` exit is an idle stop or the end of a new document's
 draft, which the session announced itself (`{:committed, _}`,
-`:discarded`). An MCP agent, a lease client without a process, learns of
+`:discarded`). An MCP agent, a lease participant without a process, learns of
 it on its next call (`editing_session_gone`) and joins again. What a crash
 loses is what only the process held: who is in the draft, the agents'
 leases, the operations history behind `changes_since/3`, and the call in
@@ -309,7 +309,7 @@ than `:normal`, `:noproc` or a shutdown against its key in an ETS table;
 both opens refuse a key that crashed three times within a minute
 (`:editing_session_crash_limit`, `{limit, window_ms}`, default
 `{3, 60_000}`; a review session's key is `{:review, tenant_id}`) with
-`{:error, :crash_loop}`, logged as an error. The clients already handle a
+`{:error, :crash_loop}`, logged as an error. The participants already handle a
 session they cannot open: the editors edit without one, a review page
 reviews alone, the flow says it could not open the draft, and the MCP
 tools answer `crash_loop`. Once the window has passed, the next open
@@ -328,15 +328,15 @@ because the session it called had stopped (`:normal`, `:noproc`,
 joins again, up to five attempts 10 ms apart, after which it logs an error and
 returns `{:error, :stopped}`. Any other exit, a timeout included, goes to
 the caller unchanged. Only the join is retried: once joined, the session
-has a client and its idle timer is off. Every open-then-join goes through it:
+has a participant and its idle timer is off. Every open-then-join goes through it:
 `Sessions.open_and_join/4` for a plain join (the MCP editing tools),
 `Sessions.with_session/3` for a join of several calls (the pipeline and
 test editors, which watch when editing is refused, the flow view, which
-reuses a client it has, and the API definition draft), and
+reuses a participant it has, and the API definition draft), and
 `Sessions.discard/2`, which looks the session up instead of opening it and
 discards the draft row when the session is gone by the second look. The
 editors' *Start editing* calls `Session.join/3` directly: the watcher
-asking is already a client, so the session cannot idle out under it. A
+asking is already a participant, so the session cannot idle out under it. A
 `new:` key that idled out in the gap opens again on the options it was
 first opened with (`FlowState.draft_open_opts/1` for the flow view,
 `SessionBridge`'s for the editor): the seed, and for a seeded draft the
@@ -345,7 +345,7 @@ blank pipeline as `base_seed`, so the seeded fields stay unsaved.
 The working copy is an `Editing.Document`: the pipeline in its stored
 shape, string keys, the fields the `:update` action accepts. Steps and
 containers are addressed by their stored ids; branches, catches and
-conditions, which have none a client could address, get an editing id
+conditions, which have none a participant could address, get an editing id
 under `"_eid"` (`b-<n>`, `c-<n>`, `cond-<n>`) for the life of the draft,
 stripped by `Document.to_stored/1` before anything is saved. Every change
 is an operation (`insert_node`, `move_node`, `set_node`, `set_settings`,
@@ -410,7 +410,7 @@ goes through the session meets them twice: `Document.apply/2` stamps the
 node of an `insert_node` with the document's defaults, and
 `Diff.diff/2` stamps the nodes of the wanted document whose ids the
 current one lacks (`StepDefaults.stamp_new/2`) before it diffs, or its
-field pass would send a `set_node` back to the client's value. The
+field pass would send a `set_node` back to the participant's value. The
 Parallel editor's tree holds the step as it built it, so
 `SessionBridge.sync_session/1` shows the copy again after an insert of a
 plugin that has defaults. The Text layout's text is the browser's, so
@@ -609,7 +609,7 @@ otherwise. `Changes.CarryRename` then writes, compare-and-set on the
 `rev` the plan read, the renamed document, a log entry of type
 `rename_input`, `rename_inner`, `rename_context` or `rename_store` for
 the one kind its draft uses (`rename` for more) by the saving person
-with `client_kind` `"refactoring"`, and the base moved to the version
+with `participant_kind` `"refactoring"`, and the base moved to the version
 just written when the row's base was the version the plan read. The
 session runs its own update and the writes in one
 `Ash.transact/3` over the resource and `Draft`; a refused write rolls
@@ -633,7 +633,7 @@ see the new declarations.
 A caller's live session learns of its carried row through the stored
 write's `pipeline_changed`: `follow_stored` finds the draft row ahead of
 its own `rev` with its base equal to the stored `updated_at` and takes
-the row (`follow_moved/2`, a resync to its clients and a revalidation)
+the row (`follow_moved/2`, a resync to its participants and a revalidation)
 instead of marking the draft diverged. The MCP save
 (`commit_editing_session`) builds the same plan: without `update` it
 answers `committed: false` with `renamed` and the `affected` pipelines,
@@ -655,7 +655,7 @@ sequenceDiagram
     E->>E: EditorSync.assign_ids, Editing.Diff.diff
     E->>S: Session.apply(op) per operation
     S->>D: apply_op, rev = base_rev + 1 (filter rev == base_rev)
-    S-->>E: {:editing, key, {:ops, rev, ops}} to every client
+    S-->>E: {:editing, key, {:ops, rev, ops}} to every participant
     E->>S: Session.commit (Update)
     S->>P: for_update(:update, to_stored, expected_updated_at) as the saver
     S->>D: rebase, rev + 1, dirty = false
@@ -672,7 +672,7 @@ every operation to the row before it broadcasts it. `apply_op` carries
 `Ash.Changeset.filter(rev == ^base_rev)`, so a row another instance's
 session moved updates nothing and AshPostgres raises
 `Ash.Error.Changes.StaleRecord`; the session reloads the row, applies the
-operation again on it and sends its clients `{:resync, snapshot}`. That
+operation again on it and sends its participants `{:resync, snapshot}`. That
 compare-and-set is what keeps two instances apart without a cluster
 (<<multi-instance>>): their sessions lag, they never diverge. `rev` only
 grows; a save and *Take theirs* advance it with `rebase`. Nothing deletes
@@ -708,7 +708,7 @@ the saving user with `expected_updated_at` set, so every change of a
 save runs as before (validation, `ClearCacheAfterChange`, the paper
 trail) and a write that slipped in between the check and the update is
 refused the same way (`Pipelines.Errors.StalePipeline`). The save's
-changeset context carries the saving client's pid as `:change_origin`
+changeset context carries the saving participant's pid as `:change_origin`
 (<<live-lists>>). Its reply carries the save's warnings (`warnings`, from
 the record's metadata, `Pipelines.Changes.ValidateDeclarations`): the
 editor lists them in a warning callout above its Save buttons until the
@@ -737,7 +737,7 @@ divergence read back from the draft row (`diverged_by`) has no id.
 `resolve_divergence/3` is *Take theirs* (rebase on
 the stored pipeline) or *Overwrite* (commit with the base check skipped).
 
-*The editor as a client.* `PipelinesLive.Editor` keeps its own state for
+*The editor as a participant.* `PipelinesLive.Editor` keeps its own state for
 the page and edits it as before; every event goes through one
 `handle_event/3` that runs the handler and then
 `Editor.SessionBridge.sync_session/1`.
@@ -768,7 +768,7 @@ joined, saved, discarded, the preview's choice) through
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
 
-*Seeing another client on the layouts without cards.* The flow's canvas
+*Seeing another participant on the layouts without cards.* The flow's canvas
 joins no session messages, so the session also tells its observers
 `{:editing_observed_presence, key}` on a `:presence` or a `:changes`, and
 `FlowState.follow_presence/1` reads who is in the draft and what it changed
@@ -784,12 +784,12 @@ the text as the browser last sent it, and pushes `"<events>:marks"` when they
 change; the `YamlText` hook has CodeMirror tint the line and draw a flag, and
 a "changed" flag's click is its *Seen*. A mark's title names the place, never
 its values: Text keeps masked values masked. The canvas and Text report no
-position of this client, and neither raises the toasts or `editing:flash`,
+position of this participant, and neither raises the toasts or `editing:flash`,
 whose targets are cards.
 
-*Seeing another client's change.* `AlterneraWeb.EditingFeedback`, in
-both editors: after another client's operations (`{:ops, rev, entries}`
-carries each entry's `client_id` and `client_kind`) the page pushes
+*Seeing another participant's change.* `AlterneraWeb.EditingFeedback`, in
+both editors: after another participant's operations (`{:ops, rev, entries}`
+carries each entry's `participant_id` and `participant_kind`) the page pushes
 `editing:flash` `{targets, name, color}`, and `EditingFocus` rings each
 target (the `editing-flash` animation in `app.css`, an outline, so
 nothing moves) and labels it "<name> changed this" in the cursors
@@ -805,7 +805,7 @@ moves its focus to where it landed (`Editing.Fields.place/1`) and clears
 the note, and the page then sends `notification-dismiss` `{id}`.
 What an agent changed stays marked until the page's user has seen it:
 each change item (`DraftDiff`, `TestDraftDiff`) carries `agent`, the
-agent whose log entry touched it last (the entry's `"client_kind"`), and
+agent whose log entry touched it last (the entry's `"participant_kind"`), and
 `EditingFeedback.collab/6` (what both editors hand their chips) turns the
 agent items this page has not seen into `marks`, one per place (`{node,
 field}`), `recent` for one under 15 seconds old. `EditingPresence` draws
@@ -822,24 +822,24 @@ marks the place again), which `EditingFocus` also keeps in local storage
 and sends again when an editor opens. The marks come from the draft's
 changes, so a save clears them. The heading's presence row sits in the
 pipeline editor's sticky heading, and a subsection line shows a dot per
-client (`chips/1`, `size: :sm`). `EditingFocus` animates the heading's
-chips without a server round trip: a client's dot pings (`animate-ping`
+participant (`chips/1`, `size: :sm`). `EditingFocus` animates the heading's
+chips without a server round trip: a participant's dot pings (`animate-ping`
 on its `data-editing-ping` layer) for 8 seconds after its pointer, caret,
-typing (the `typing` ids of `editing:clients`) or a change of its (the
-`client_id` of `editing:flash`), and a client new in `editing:clients`
+typing (the `typing` ids of `editing:participants`) or a change of its (the
+`participant_id` of `editing:flash`), and a participant new in `editing:participants`
 makes its chip pulse (`editing-join-pulse`); the classes go on through
 the hook's `js()`, so patches keep them.
 
-*A field another client changed while it had the focus here.* LiveView
+*A field another participant changed while it had the focus here.* LiveView
 never patches the value of a focused input, and the form posts every
 field on every change and on Save, so such a field would keep the old
 text and write it back over the other's change at the next keystroke
 anywhere in the form. Both editors therefore take from a change event
 only the field its `_target` names, and from a Save every posted field
-but those another client set after this page last changed them
+but those another participant set after this page last changed them
 (`editing_stale`), unless this page's user is in that field now
 (`AlterneraWeb.EditingPostedFields`). And they push the values
-another client changed in text and number fields as
+another participant changed in text and number fields as
 `editing:field-value` (`{node, field, input, from, to}`, `from` and `to`
 as this viewer sees them; `EditorSync.field_values/3` in either editor,
 also after a resync, from a diff against what the page showed);
@@ -851,7 +851,7 @@ are not pushed.
 
 *Keeping the view still.* The pipeline editor's columns share one
 scroller, the modal body, and the browser's own scroll anchoring picks
-its anchor from the details column on the left, so a step another client
+its anchor from the details column on the left, so a step another participant
 adds or makes taller above the cards in view pushed them down. The
 `StepsScrollAnchor` hook (a hidden element inside `#pipeline-editor`)
 remembers the first step card (`[data-node-key]`, document order) whose
@@ -860,26 +860,26 @@ scrolls by however far that card moved. Within 800 ms of this user's own
 pointer, key or input event in the editor it only re-reads the anchor,
 so a field growing as it is typed in still pushes what is below it.
 
-*Who is in it.* The session knows its own clients (each joined pid,
-monitored) and sends `{:presence, clients}` when one joins or leaves,
+*Who is in it.* The session knows its own participants (each joined pid,
+monitored) and sends `{:presence, participants}` when one joins or leaves,
 when one moves (`Session.focus/4`: the node it is in, `"meta"` for the
 pipeline's own fields or `"labels"` for a label, and the field in it,
 or nil), and when one starts or stops typing. A change to a field
-(`Editing.Fields.keys_of/1`) marks its client as typing in that field
+(`Editing.Fields.keys_of/1`) marks its participant as typing in that field
 for `:editing_typing_ms` (3 seconds), renewed by each further change. A
-client entry is `%{id, name, client_kind, mode, focus, field, typing,
+participant entry is `%{id, name, participant_kind, mode, focus, field, typing,
 remote}`; an agent is named by its API key (`ApiKey.from_actor/1`),
 never by the user behind it. None of this is persisted or logged.
-`Session.cursor/4` is lighter still: a client's mouse pointer
+`Session.cursor/4` is lighter still: a participant's mouse pointer
 (`%{"node", "field", "rx", "ry"}`, fractions of the box of the field or
 node under it, so it lands on the same spot on a screen of another size)
 or text caret (`%{"node", "field", "input", "offset"}`, `input` the
 index of the text control within the field, since a step's settings are
 one field with several), at most every 100 ms, is
-sent straight on to the other clients as `{:cursor, info}` and not kept
+sent straight on to the other participants as `{:cursor, info}` and not kept
 at all.
 
-*Nothing is locked.* Two clients may change the same field; the later
+*Nothing is locked.* Two participants may change the same field; the later
 change wins, as between any two operations. A field is never held for
 the one typing in it: the signal of who is in a field and who is typing
 in it is what keeps two people from typing over each other. A step's
@@ -892,21 +892,21 @@ lands in the same row.
 *One editor without the licence.* Without the `:collaborative_editing`
 gate (`Licensing`), a join to edit is refused with
 `{:editor_cap, names}` while another user edits, counting editors of
-other instances by their live `editing_clients` rows, read at the join.
-The same user may edit from a second tab. The refused client may join to
+other instances by their live `editing_participants` rows, read at the join.
+The same user may edit from a second tab. The refused participant may join to
 watch. The gate is read at every join and never cached, so a licence
 that lapses throws nobody out; it only stops the next editor.
 
 *Other instances.* Every `:editing_heartbeat_ms` (15 seconds, the
-instance heartbeat's cadence) a session with clients upserts their
-`Editing.Client` rows (`editing_clients`: client id, `InstanceIdentity`
+instance heartbeat's cadence) a session with participants upserts their
+`Editing.Participant` rows (`editing_participants`: participant id, `InstanceIdentity`
 id, name, kind, mode, focus, `last_seen`), deletes the tenant's rows not
 seen for 90 seconds, and reads the other instances' live rows of its
-document. Those clients appear in `{:presence, _}` with `remote: true`,
+document. Those participants appear in `{:presence, _}` with `remote: true`,
 up to about 30 seconds late, with the node they are in but not the field
 or whether they type. A join writes its row at once and a leave
 deletes it; a session that dies leaves rows the 90-second rule ignores.
-While another instance has clients, the session reads its draft row
+While another instance has participants, the session reads its draft row
 every `:editing_poll_ms` (5 seconds); a higher `rev` means another
 instance's session wrote it, and the session takes the row, adds a
 `"resynced"` entry to its activity and sends `{:resync, snapshot}`.
@@ -933,7 +933,7 @@ step, on each subsection heading of a card (*Id & description*,
 in a field under it, and, on a field, who is in it and who is typing.
 `PipelinesLive.EditingInside` works out what a node, branch or catch sits
 in, for the signals on collapsed sections, cards and parts. A chip row
-shows the first client by name and the rest as `+N`, gives way to the
+shows the first participant by name and the rest as `+N`, gives way to the
 title on a narrow header, and never changes its line's height, so
 presence never moves the page. A sync goes on
 past an operation refused as `:gone`, shows it on its node, and puts the
@@ -943,16 +943,16 @@ again to watch; the editor is then read-only and tells the page
 *Start editing* rejoins it as an editor once no other editor is left.
 
 *Agents.* An MCP agent has no process to send to, so it joins as a lease
-client (`join(…, lease: true)`, client id `mcp:<uuid>`): it receives
+participant (`join(…, lease: true)`, participant id `mcp:<uuid>`): it receives
 nothing and asks instead. A lease join of an agent that already holds a
-lease client in the session takes that one again (`lease_of/2`: the
+lease participant in the session takes that one again (`lease_of/2`: the
 same assistant conversation, whichever key it now holds, else the same
 user and API key as `identity/1` has it), renewed, in the mode asked for
 and keeping its place in the list, so an agent that joins again each
 turn is one participant; another conversation or key is another. Each of its calls renews a five-minute lease
 (`:editing_lease_ms`) and counts against 20 calls a second
 (`:editing_rate_per_s`); the heartbeat drops a lease not renewed, as a
-`:DOWN` drops a process client. To answer "what changed since revision
+`:DOWN` drops a process participant. To answer "what changed since revision
 N" the session keeps the last 500 applied operations, with their values,
 in memory (`:editing_ops_history`): `changes_since/3` returns those after
 N, and `apply_many/4` applies up to 100 operations each on its own and
@@ -961,32 +961,32 @@ theirs*, a discard or a resync starts the history over, and a revision
 older than it gets the whole snapshot. An agent is named by its API key
 and is left out of the one-editor licence limit, which counts people.
 `Mcp.EditingTools` puts the nine MCP tools on top: the token is the
-session key and client id, URL-safe Base64, with no secret. Every call
+session key and participant id, URL-safe Base64, with no secret. Every call
 checks it against the caller's tenant and asks the session
-(`Session.held_by?/3`) whether the caller joined as that client: the
-same user with the same API key. Client ids are listed to every
+(`Session.held_by?/3`) whether the caller joined as that participant: the
+same user with the same API key. Participant ids are listed to every
 participant, watchers included, so a token built from another agent's
 id is refused as `editing_session_gone`. The flow view
 (`PipelinesLive.FlowState`) asks the other way round,
-`Session.client_of/2`: the client the signed-in user joined to edit, if
+`Session.participant_of/2`: the participant the signed-in user joined to edit, if
 any; it then draws that draft's document and applies a step's
-`set_settings` as that client, so the change reaches the open editor as
+`set_settings` as that participant, so the change reaches the open editor as
 the user's own edit. The flow's edit mode (`PipelinesLive.FlowEditing`,
 events in `FlowEvents` shared by the page and the Workbench tab), which
 `FlowEditing.settle/2` starts on Configuration for whoever may write the
 pipeline, writes
 the pipeline's own fields and labels the same way and saves or discards
 the draft (`Session.commit/3`, `Session.discard/2`). With no editor
-client of the user's in the session it joins one itself, `quiet: true`
-(`Session.join/3`): a quiet client applies, commits and shows in the
+participant of the user's in the session it joins one itself, `quiet: true`
+(`Session.join/3`): a quiet participant applies, commits and shows in the
 presence but is sent no `{:editing, key, _}` messages, since the
 Workbench process that hosts the flow tab may host the pipeline's editor
-too, and the routing would hand that editor the flow client's messages
+too, and the routing would hand that editor the flow participant's messages
 as well. On the page `settle/2` runs from a message sent to itself on
 mount, after the first render, so a busy session does not hold the flow up.
 Another tab stands down and stays joined (`FlowEditing.stand_down/1`), so
 the draft stays drawn and closing still asks about it. The flow leaves its
-client when its Workbench tab is
+participant when its Workbench tab is
 no longer drawn (`rejoin/2` joins again when it is shown), and with its
 process. Its add, move and remove name a
 place as the flow draws it (`FlowGraph`'s `list` on each section and
@@ -1174,17 +1174,17 @@ starts over only for another pipeline. The editor's own Create answers
 `created` and a `:created` action; a discarded draft leaves nothing to
 draw, `{:gone, level, text}`, and the page goes to the list and the tab
 closes.
-Another client can end the draft (Parallel on the same `new:<uuid>`, the
+Another participant can end the draft (Parallel on the same `new:<uuid>`, the
 assistant through its `document_id`). The session records how in
 `Editing.EndedDrafts` and then tells its observers
 `{:editing_observed_ended, key, info}`, `info` being `%{outcome:
-{:created, id} | :discarded, by: name, client_id: id}`; only a `:pipeline`
+{:created, id} | :discarded, by: name, participant_id: id}`; only a `:pipeline`
 draft does, and a saved pipeline's save or discard does not. Both flow hosts
 send themselves `{:flow_draft_ended, key, info}` first, so that it runs
 behind anything their own Create or Discard already queued: a host whose
 `created` is set by then, or whose tab was re-keyed or closed, drops it.
 Otherwise `FlowParallel.ended/2` answers `:created` or `{:gone, :info, text}`,
-the same actions as the editor's own, naming `by` unless the client was the
+the same actions as the editor's own, naming `by` unless the participant was the
 flow's. A Workbench tab observes only while drawn, so `update/2` asks
 `FlowState.ended_draft/1` when it is shown again. `Sessions.open/2` refuses
 an ended key with `{:error, {:draft_ended, info}}`, which is what keeps it
@@ -1348,7 +1348,7 @@ held, each part, and `us`, the microseconds the gate took evaluated as
 the proxy evaluates it (host, then all conditions in one
 `Matcher.conditions_match?/2`, stopping at the first that fails); the
 per-condition results are evaluated one by one and are not timed.
-A draft with unsaved changes that has no editing client of the user's
+A draft with unsaved changes that has no editing participant of the user's
 is not drawn; `FlowState`'s `unseen_draft?` says it exists, and Edit
 joins it. The flow's Tests mode (`PipelinesLive.FlowTests`) keeps the
 whole list in memory and pages only the rows drawn (`tests_page`,
@@ -1574,7 +1574,7 @@ the browser alone, so `text_unreadable` draws the `UnsavedGuard` hook in
 `YamlTextEditor` until a change reads or the text is replaced; the test
 editor and the flow's test text do the same. The hook asks once for a
 click when two are drawn. Closing a Workbench tab does not leave the
-page, so this guard does not cover it. Another client's operations
+page, so this guard does not cover it. Another participant's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with `pipeline_text:set`.
 Completion and hover read the text's indentation for where the cursor is
 (`assets/js/lua_editor/yaml_text.js`, the core both Text layouts share,
@@ -1616,7 +1616,7 @@ browser's address in every layout (`data-sync-tab="browser"`)
 `PipelineFlowItem.load/2` opens the tab from `ctx.page_url`, unless its
 key names an exchange or a revision. A flow without Parallel or Text (an
 earlier revision) leaves the address alone. The session's echo of this
-client's own change does not rewrite the text
+participant's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
 after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/5` (kind
 `:pipeline`) under `start_async(:text_suggestion, …)`, by
@@ -1862,10 +1862,10 @@ instead. A flow opened at an earlier revision (`?revision=` on the page,
 `FlowState.read_revision/5`) draws the version that holds it and neither
 reads nor observes a draft (`observe_draft/2` answers `:none`,
 `follow_draft/2` keeps the state). `Sessions.list/1` finds the drafts
-people are in from the live `editing_clients` rows (any instance) and
+people are in from the live `editing_participants` rows (any instance) and
 the local sessions, and `Sessions.participants/3` is what makes
 `update_pipeline` (and `update_test`) refuse with `editing_session_open`
-unless `force: true`, or unless every participant is a client of the
+unless `force: true`, or unless every participant is one of the
 local session that the caller's own user joined and the draft has no
 unsaved changes (`Session.only_user_clean?/3`): that draft takes the
 saved document as its new base without asking. `apply_editing_text`
@@ -1954,7 +1954,7 @@ Workbench's own state, so a change handed to the tab as it opened is
 kept): a writer edits, a reader watches, and a draft with unsaved changes
 becomes the tab's working copy (a clean one takes the tab's). Every state
 the tab pushes is diffed against the draft's copy and sent as operations;
-another client's operations come back through `editing_key/1` and are
+another participant's operations come back through `editing_key/1` and are
 applied in order, a gap read again from the snapshot, and a snapshot no
 newer than what the tab sent is ignored. Save is `Session.commit/3`;
 Discard is `Session.discard/2`; Save of inferred text and Re-import,
@@ -1974,7 +1974,7 @@ API definition in focus has a draft with unsaved changes, and who is in
 it (`PageContext`, from the running session or the draft row); the
 system prompt then has it join that draft and work there.
 
-`TestsLive.Editor` is a client the way the pipeline editor is: it joins
+`TestsLive.Editor` is a participant the way the pipeline editor is: it joins
 on its connected render, keeps its own working copy, and after every
 event sends the difference (`TestDiff`) to the session. What it compares
 is the test as its viewer may see it. The draft holds real values, and a
@@ -1985,7 +1985,7 @@ viewer did not touch is never sent, and a mask token reaches the draft
 only where the viewer edited that field (`RestoreMaskedWrites` restores
 or refuses it at Save; a rename of a masked header, entry or condition
 key sends the token with it, `EditorSync.guard_masked_renames/3`). Another
-client's operations refresh only the places they touched (`follow/3`),
+participant's operations refresh only the places they touched (`follow/3`),
 and *Changes in this draft* is masked the same way (`mask_items/2`). A
 condition keeps its editor key by `"_eid"` and a response header row by
 its `"id"`, so an input nobody else touched keeps its DOM id; the
@@ -2141,7 +2141,7 @@ last execution since their last save failed), are a work queue rather than
 a document: every verdict is written to the real rows at once, and there
 is no draft to commit. They are therefore not an `Editing.Kind`; a sibling
 process, `Review.Session`, reuses what is generic in the editing sessions
-(the supervisor, the client rows, the lease clients, `Editing.Access`, the
+(the supervisor, the participant rows, the lease participants, `Editing.Access`, the
 licence count) and owns no document.
 
 *Guarded writes.* `Testing.Review` holds every write the reviews make, for
@@ -2168,7 +2168,7 @@ successful write calls `Review.notify/2`, which broadcasts
 `"tenant:<tenant_id>:tests"`; `item` is `"candidate:<id>"` or
 `"failure:<test_id>"`. `origin` is the caller's `origin:` option (`nil`
 without one): the Tests list's review and the Pipelines page's review pass
-their review session client id (their LiveView process when they review
+their review session participant id (their LiveView process when they review
 alone) and skip only events of their own origin, so the same person's
 verdict in another tab reloads the item; `by` is a display name and cannot
 tell two tabs apart.
@@ -2178,30 +2178,30 @@ tenant id in `Review.SessionRegistry` and started under
 `Editing.SessionSupervisor` (sharing its 200 children, and `:temporary`
 like the editing sessions, <<web-editing-sessions>>) by
 `Review.Sessions.open/2`; it stops `:review_idle_ms` (ten minutes) after
-its last client left. `Review.Sessions.open_and_join/4` opens and joins it
+its last participant left. `Review.Sessions.open_and_join/4` opens and joins it
 through `Editing.Rejoin`, as the editing sessions above do, for the MCP
 review tools and both review pages. Each person keeps their own queue, built from their
 page or group as before; the session is the layer over the items. A
-client's `focus` is the item it is on, its claim. The session keeps the
+participant's `focus` is the item it is on, its claim. The session keeps the
 proposals (one per item, from `propose/6`, cleared when a decision
 settles that candidate or a person declines it) and, for the agents, the
 last 500 events (`"proposed"`, `"declined"`, `"decided"`, the last heard on
 the tests topic) behind a `seq` that `changes_since/3` reads. It sends its
-process clients `{:review, tenant_id, {:presence, clients}}` and
+process participants `{:review, tenant_id, {:presence, participants}}` and
 `{:review, tenant_id, {:proposals, map}}`; decisions they hear from the
-tests topic directly. A client joins to review (`:edit`) with the role
+tests topic directly. A participant joins to review (`:edit`) with the role
 that may write tests (`Editing.Access.edit(:test, …)`), else to watch.
 
-*The page's side.* `TestsListTab` joins as a process client when either
+*The page's side.* `TestsListTab` joins as a process participant when either
 review opens and leaves when both are closed; every event goes through
 `sync_review_session/1`, which keeps the focus on the shown item. An exit
 from a session call is logged and the review carries on without one.
 `TestsLive` forwards `{:review, _, _}` and `{:review_decided, _}` to the
 active list tab with `send_update`. `open_ahead`/`open_behind` and
-`step_failure_index/2` do not pick from the tab's copy of the client list:
+`step_failure_index/2` do not pick from the tab's copy of the participant list:
 each step hands the items in that direction to `Session.claim_first/3`,
-which picks the first one no other client (on any instance) is on and
-makes it this client's focus in the same call, so two pages that open the
+which picks the first one no other participant (on any instance) is on and
+makes it this participant's focus in the same call, so two pages that open the
 same queue at once land on different items. Held items are passed over,
 neither opened nor pruned; when every one in that direction is held the
 session hands back the nearest anyway, as someone being on an item is a
@@ -2218,7 +2218,7 @@ on settled entries (one settled unannounced counts as settled once a walk
 opens it), and Next ends the review once nothing is left. A walk prunes
 only an entry that is gone or that resolves the moment it opens (ignore
 rules cover it). The heading's chips (`review_places/2`, through
-`EditingPresence.header/1`'s `places`) give each other client's item as
+`EditingPresence.header/1`'s `places`) give each other participant's item as
 its position in this tab's queue, `here` or `elsewhere`; a click sends
 `review_jump`, which opens that slot. `sync_review_session/1` also sends
 `TestsLive` the item on screen (`{:assistant_review_item, item}`) for the
@@ -2242,8 +2242,8 @@ card for the assistant). Both answer with `Review.dismissed_view/1`, which
 carries no recorded value, so neither masks. The same pair is on the
 JSON:API as the `list_dismissed` and `restore` generic actions of
 `TestUpdateCandidate`, the only routes that resource has. The token is URL-safe Base64 of
-`tenant_id|review|client_id`, checked like the editing token
-(`Session.held_by?/3`). Lease clients renew a five-minute lease with every
+`tenant_id|review|participant_id`, checked like the editing token
+(`Session.held_by?/3`). Lease participants renew a five-minute lease with every
 call and count against 20 calls a second, as in an editing session.
 
 *The licence.* Without `:collaborative_editing` a person's join is refused
@@ -2252,10 +2252,10 @@ row of another instance; agents are never counted. The refused page reviews
 alone, outside the session, with a
 callout naming who reviews; the guarded writes protect both.
 
-*Other instances.* A session with clients upserts their `Editing.Client`
+*Other instances.* A session with participants upserts their `Editing.Participant`
 rows (`kind: :review`, `document_id: "tenant"`, `focus` the item) every
 `:editing_heartbeat_ms` and reads the other instances' live rows into its
-client list, so presence and claims cross instances within about thirty
+participant list, so presence and claims cross instances within about thirty
 seconds. `Editing.Sessions.list/1` leaves these rows out. Decisions travel
 on PubSub, so they reach another instance's pages only when the nodes are
 clustered; otherwise that instance's queue prunes the item when it gets
@@ -2342,7 +2342,7 @@ the relative ranges in `DatetimeHelpers` and Search, and the passthrough
 tab's "does the window contain now" check all read the id clock.
 
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
-memoisation that render paths need, such as resolving a proxy user's or
+memoisation that render paths need, such as resolving a client's or
 pipeline's name for an expanded row. It is shared and expires its entries
 because a process-dictionary cache grows for the life of a LiveView and is
 never invalidated, so a renamed tenant would keep its old name on screen.
@@ -2603,7 +2603,7 @@ match `[data-pipeline-editor]`, `[data-editor-fields]` and
 `[data-editor-with-preview]` instead of the ids. A hook hears every event
 its LiveView pushes, so the editing session's events to `EditingFocus`
 (`editing:cursor`, `editing:field-value`, `editing:flash`,
-`editing:clients`) carry the editor's form id as `scope`
+`editing:participants`) carry the editor's form id as `scope`
 (`EditingFeedback.push/3`, from the socket's `:editing_scope`) and the
 hook takes only its own; the ids in `editing:field-value` are prefixed
 (`EditingPostedFields.prefix_ids/2`), and an agent toast's *Show*
@@ -2721,31 +2721,31 @@ differs is `:added`, `:changed` or `:removed`, drawn above the schemas as
 "3.0.0 → 3.1.0"; a release with nil `api_versions` is flagged
 `unrecorded` and lists none.
 
-A proxy user's editor is a tab (`Workbench.ProxyUserItem`), keyed
-`proxy-user:<tenant id>:<user id>`, or `proxy-user:<tenant id>:new` for a
+A client's editor is a tab (`Workbench.ClientItem`), keyed
+`client:<tenant id>:<user id>`, or `client:<tenant id>:new` for a
 user not created yet, which takes the saved user's key (`:rekey`). The
 tenant is in the key because the tenant admin page (`/tenants/<id>`)
 shows a tenant that need not be the Workbench's, and a Workbench asked to
-open in another tenant clears itself (`switch_tenant`): the Proxy Users
+open in another tenant clears itself (`switch_tenant`): the Clients
 tab opens the tab with `Workbench.open_or_queue/3` and `tenant: :key`,
 which sends no tenant, and `load/2` reads the user as the signed-in user
 in the key's tenant, so the resource policies decide what it shows. The
 reads and writes it shares with the tab's dialogs, which stay for a
-Workbench switched off, are `TenantShow.ProxyUserForm`'s. The tab's state
+Workbench switched off, are `TenantShow.ClientForm`'s. The tab's state
 is the form, the stored form it is compared with for unsaved changes,
 the user's credentials and what licensing and roles offer; the component
-sends each change as `{:proxy_user_item, key, state, effects}`, which
+sends each change as `{:client_item, key, state, effects}`, which
 `handle_info/3` hands back. The form is several HEEx forms, one per
 section and one per sign-in method, each posting to one `change` event
 that merges its fields (LiveView's `_unused_` markers dropped, list
 fields without the empty partner and sorted, so an unchanged form
 compares equal); credentials (API keys, token subjects, IP addresses)
 are written at once, the rest by Save, version pins through
-`ProxyUserForm.pin_version/5`. `deactivate/1` drops a password or key
-shown once. Every write broadcasts `{:proxy_users_changed, tenant_id}`
-on `"proxy_users:<tenant_id>"` (`ProxyUserForm.broadcast_changed/1`),
-and `TenantShowLive` reloads the Proxy Users and Access Certificates
-sections of its Proxy users page on it.
+`ClientForm.pin_version/5`. `deactivate/1` drops a password or key
+shown once. Every write broadcasts `{:clients_changed, tenant_id}`
+on `"clients:<tenant_id>"` (`ClientForm.broadcast_changed/1`),
+and `TenantShowLive` reloads the Clients and Access Certificates
+sections of its Clients page on it.
 
 A reverse site's editor (`Workbench.ReverseSiteItem`) follows the same
 pattern under `reverse-site:<tenant id>:<site id>` and
@@ -2775,7 +2775,7 @@ trigger not created yet, which takes the saved trigger's key
 pipeline already picked, as the flow's Triggers sheet opens it
 (`FlowComponents`). The Pipelines page's Triggers tab
 (`PipelinesLive.TriggersTab`) opens it with `tenant: :key`, and `load/2`
-reads the trigger, the tenant's pipelines and its proxy users as the
+reads the trigger, the tenant's pipelines and its clients as the
 signed-in user. A trigger's kind is fixed (`Trigger.kind/1`): a
 schedule's tab offers its modes, a source trigger's the message source,
 its settings drawn from `Triggers.Source.schema/1`. The tab's state is
@@ -3272,7 +3272,7 @@ the second tab the frame is pinned at the top it had then
 (`alternera_modal`'s `pin`). While a tab that pins the frame
 (`Item.pins_frame?/0`: the flow, which is edited in place and whose
 canvas needs the height, and every editor: a test's, a pipeline
-test's, a trigger's, a proxy user's, a reverse site's, a schema's, an
+test's, a trigger's, a client's, a reverse site's, a schema's, an
 API definition's and an example's) is
 open, from its first, the frame sits at the top of the window instead
 (`data-pin-at-top`, `Tabs.at_top?/1`). The hook writes the top to
@@ -3495,7 +3495,7 @@ page holds 20). The built-in columns leave them out, and the dialog's
 Available list has them among the others. The fields they read are added to
 the type's selected fields; a test checks that each one is selected or
 loaded. Values masking could hide are not offered, and a URL is cut at its
-query string. An extra that reads a field (all but HTTP's Proxy User,
+query string. An extra that reads a field (all but HTTP's Client,
 which is computed from a relationship) is sortable: its field joins the
 type's `sort_fields/0` through `ExtraColumns.sort_fields/1`, so the query
 orders by the attribute and the scan's in-memory sort reads it off the

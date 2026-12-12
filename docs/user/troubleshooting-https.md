@@ -31,7 +31,7 @@ filter and the **HTTPS Fallback** card above the list say why:
 The menu entries change tenant settings and need the tenant admin role.
 A host missing from the Passthrough tab too never reached this tenant:
 check the client's proxy setting and which
-[proxy user](members-and-proxy-users.md#proxy-users), and so which
+[client](members-and-clients.md#clients), and so which
 tenant, it authenticates as
 ([how the proxy knows the tenant](getting-started.md#how-the-proxy-knows-the-tenant)),
 and look for the client's address on the

@@ -1,8 +1,8 @@
 defmodule Alternera.Mcp.EditingToolsTest do
   @moduledoc """
   The MCP editing tools: an agent (a user with an API key) joins a
-  pipeline's draft as a lease client, reads what a human did through a
-  process client, applies operations the human receives, saves, leaves.
+  pipeline's draft as a lease participant, reads what a human did through a
+  process participant, applies operations the human receives, saves, leaves.
   """
 
   # Each test's sessions are keyed by its own tenants, so the application's
@@ -50,7 +50,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
 
       new_draft = join!(ctx, nil, %{document_id: nil})
       on_exit(fn -> stop_new(ctx.tenant.id, new_draft["document"]) end)
-      assert "mcp:" <> _ = decode_client(new_draft["token"])
+      assert "mcp:" <> _ = decode_participant(new_draft["token"])
 
       assert {:ok, %{"sessions" => sessions, "count" => 2}} =
                call(:list_editing_sessions, %{}, agent(ctx.bob), ctx.tenant)
@@ -58,7 +58,9 @@ defmodule Alternera.Mcp.EditingToolsTest do
       existing = Enum.find(sessions, &(&1["document_id"] == ctx.pipeline.id))
       assert existing["name"] == ctx.pipeline.name
       assert existing["diverged"] == false
-      assert [%{"name" => "Ada", "client_kind" => "user", "mode" => "edit"}] = existing["clients"]
+
+      assert [%{"name" => "Ada", "participant_kind" => "user", "mode" => "edit"}] =
+               existing["participants"]
 
       assert Enum.any?(sessions, &(&1["name"] == "New pipeline" and "dev-agent" in names(&1)))
       refute Enum.any?(sessions, &(&1["document_id"] == other.pipeline.id))
@@ -91,7 +93,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
       assert result["mode"] == "edit"
       assert result["rev"] == 0
       assert result["document"]["name"] == ctx.pipeline.name
-      assert Map.has_key?(result, "clients")
+      assert Map.has_key?(result, "participants")
       assert Map.has_key?(result, "changes")
       assert Map.has_key?(result, "activity")
     end
@@ -131,10 +133,10 @@ defmodule Alternera.Mcp.EditingToolsTest do
 
     test "joining again gives the same place and token, not a second participant", ctx do
       %{"token" => token} = join!(ctx)
-      %{"token" => again, "clients" => clients} = join!(ctx)
+      %{"token" => again, "participants" => participants} = join!(ctx)
 
       assert again == token
-      assert Enum.count(clients, &(&1["client_kind"] == "agent")) == 1
+      assert Enum.count(participants, &(&1["participant_kind"] == "agent")) == 1
     end
 
     test "an agent joins to edit while a person edits", ctx do
@@ -194,7 +196,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
       {a_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
       %{"token" => token} = join!(ctx)
       {:ok, 1} = Session.apply(ctx.session, a, set_tag("timeout_ms", 500))
-      flush_client(ctx.session, a_pid, :a)
+      flush_participant(ctx.session, a_pid, :a)
 
       ops = [
         %{
@@ -439,7 +441,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
       ctx = setup_session()
       {a_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
       %{"token" => token, "text" => text} = join!(ctx, nil, %{text: true})
-      flush_client(ctx.session, a_pid, :a)
+      flush_participant(ctx.session, a_pid, :a)
 
       changed =
         text
@@ -588,7 +590,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
   end
 
   describe "a token belongs to whoever joined with it" do
-    # Client ids are listed to every participant: a watcher can read an
+    # Participant ids are listed to every participant: a watcher can read an
     # editor's id and build its token.
     test "a watcher presenting an editor's token is refused" do
       ctx = setup_session()
@@ -596,8 +598,8 @@ defmodule Alternera.Mcp.EditingToolsTest do
       viewer = with_key_id(agent(ctx.vic, "viewer", :log_viewer), "key-vic")
 
       %{"token" => token} = join!(ctx, bob)
-      %{"clients" => clients} = join!(ctx, viewer, %{watch: true})
-      assert Enum.any?(clients, &(&1["id"] == decode_client(token)))
+      %{"participants" => participants} = join!(ctx, viewer, %{watch: true})
+      assert Enum.any?(participants, &(&1["id"] == decode_participant(token)))
 
       warnings(fn ->
         assert {:error, message} =
@@ -685,11 +687,11 @@ defmodule Alternera.Mcp.EditingToolsTest do
     test "a lease that ran out is gone" do
       ctx = setup_session(lease_ms: 50, heartbeat_ms: 20)
       %{"token" => token} = join!(ctx)
-      id = decode_client(token)
+      id = decode_participant(token)
 
       # The heartbeat drops the lease nobody renewed.
       assert_eventually(fn ->
-        refute Enum.any?(Session.snapshot(ctx.session).clients, &(&1.id == id))
+        refute Enum.any?(Session.snapshot(ctx.session).participants, &(&1.id == id))
       end)
 
       assert {:error, message} =
@@ -724,7 +726,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
     end
   end
 
-  defp names(session), do: Enum.map(session["clients"], & &1["name"])
+  defp names(session), do: Enum.map(session["participants"], & &1["name"])
 
   describe "preview_editing_draft" do
     setup do
@@ -834,7 +836,7 @@ defmodule Alternera.Mcp.EditingToolsTest do
   defp with_key_id(actor, id),
     do: %{actor | __metadata__: update_in(actor.__metadata__, [:api_key], &Map.put(&1, :id, id))}
 
-  defp decode_client(token) do
+  defp decode_participant(token) do
     {:ok, raw} = Base.url_decode64(token, padding: false)
     raw |> String.split("|") |> List.last()
   end

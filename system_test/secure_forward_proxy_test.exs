@@ -22,7 +22,7 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
   the `:no_tls` test asserts quickstart §8 instead (plain unchanged, TLS
   refused). §1 runs either way.
 
-  Registrations and proxy users go through the live MCP endpoint on
+  Registrations and clients go through the live MCP endpoint on
   purpose: the write hooks then run in the PROXY's BEAM, so its
   ProxyClientCertStore refreshes synchronously (028 precedent). The §9
   expiry check runs `CertificateExpiryChecker.perform/1` in THIS node —
@@ -129,19 +129,19 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
       auth_match: Keyword.get(opts, :auth_match, "any")
     }
 
-    user = assert_mcp_success(mcp_call("create_proxy_user", args, api_key))
-    on_exit(fn -> mcp_call("delete_proxy_user", %{proxy_user_id: user["id"]}, api_key) end)
+    user = assert_mcp_success(mcp_call("create_client", args, api_key))
+    on_exit(fn -> mcp_call("delete_client", %{client_id: user["id"]}, api_key) end)
     user
   end
 
-  defp register_cert!(api_key, cert_pem, proxy_user_id) do
+  defp register_cert!(api_key, cert_pem, client_id) do
     assert_mcp_success(
       mcp_call(
         "create_proxy_client_cert",
         %{
           name: "#{@suite_cert_prefix}access-#{System.unique_integer([:positive])}",
           cert_pem: cert_pem,
-          proxy_user_id: proxy_user_id
+          client_id: client_id
         },
         api_key
       )
@@ -498,7 +498,7 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
   } do
     user = create_cert_user!(api_key)
     password = user["password"]
-    assert is_binary(password), "create_proxy_user must return the minted password"
+    assert is_binary(password), "create_client must return the minted password"
 
     register_cert!(api_key, fx.client.cert_pem, user["id"])
 
@@ -511,9 +511,9 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
     updated =
       assert_mcp_success(
         mcp_call(
-          "update_proxy_user",
+          "update_client",
           %{
-            proxy_user_id: user["id"],
+            client_id: user["id"],
             auth_methods: ["password", "client_cert"],
             auth_match: "all"
           },
@@ -554,9 +554,9 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
     # Back to :any — cert alone suffices again.
     assert_mcp_success(
       mcp_call(
-        "update_proxy_user",
+        "update_client",
         %{
-          proxy_user_id: user["id"],
+          client_id: user["id"],
           auth_methods: ["password", "client_cert"],
           auth_match: "any"
         },
@@ -585,7 +585,7 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
           "generate_proxy_client_cert",
           %{
             name: "#{@suite_cert_prefix}expiring",
-            proxy_user_id: user["id"],
+            client_id: user["id"],
             validity_days: 10
           },
           api_key
