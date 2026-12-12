@@ -597,7 +597,7 @@ defmodule Alternera.Assistant.ToolScope do
       :update_tenant_tree_views
     ],
     # Trust, access and routing: which certificates and CAs are trusted or
-    # presented, which callers get in and how far, which hostnames the
+    # presented, which clients get in and how far, which hostnames the
     # proxy answers, which compiled version serves traffic, which token an
     # auth profile sends upstream.
     trust: [
@@ -605,7 +605,7 @@ defmodule Alternera.Assistant.ToolScope do
       :set_pipeline_release_control,
       :update_client_api_key,
       # A new issuer's tokens, or a subject mapped to a client, sign
-      # callers in; a new plan sets their limits
+      # clients in; a new plan sets their limits
       :create_trusted_issuer,
       :update_trusted_issuer,
       :create_usage_plan,

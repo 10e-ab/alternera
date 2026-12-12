@@ -35,7 +35,7 @@ test-mode flag, rather than by resource policies.
 | Tenant token endpoint
 | `POST /oauth/:tenant_id/token`
 | OAuth 2.0 client credentials (`TokenController`), minting the access
-  tokens a reverse site that accepts `tenant_token` signs callers in with
+  tokens a reverse site that accepts `tenant_token` signs clients in with
   (<<tenant-tokens>>). Unauthenticated by session or key and outside every
   router pipeline; the client authenticates with its client id and secret.
 
