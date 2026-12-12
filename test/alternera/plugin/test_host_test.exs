@@ -232,7 +232,7 @@ defmodule Alternera.Plugin.TestHostTest do
     assert {:ok, %{"sub" => "user-1", "aud" => "orders"} = claims} =
              Host.client_claims(%{}, "orders", 60)
 
-    assert {:ok, "test-assertion." <> text} = Host.sign_client_identity(%{}, claims)
+    assert {:ok, "test-token." <> text} = Host.sign_client_identity(%{}, claims)
     assert text =~ "sub=user-1"
 
     Plugin.Test.sign_in(nil)

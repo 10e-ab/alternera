@@ -1274,7 +1274,7 @@ calls (without one a call fails `unavailable`), the stub
 apply), the stores `Plugin.Test.secret_store/2` marked secret, a cache
 target to invalidate as `%{store: name, key: key}` (nothing resolved on
 the exchange), and the client `Plugin.Test.sign_in/1` signed in (anonymous
-without one; a signature is `test-assertion.` and the claims as
+without one; a signature is `test-token.` and the claims as
 `key=value` pairs), the resource records `Plugin.Test.stub_resources/1`
 set (a name it did not set is an unknown resource), the resource actions
 `Plugin.Test.stub_resource_actions/1` set (each a function of the input),
