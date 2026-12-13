@@ -117,6 +117,31 @@ defmodule Alternera.ExportImport.PreClientNamesRefusalTest do
     end
   end
 
+  describe "an archive without a proxy_users/ entry" do
+    defp archive(step) do
+      zip([
+        {~c"meta.yaml", "format_version: 19\n"},
+        {~c"pipelines/old.yaml", pipeline(19, step)}
+      ])
+    end
+
+    test "whose pipeline names a step's proxy user is refused", ctx do
+      zip =
+        archive(%{
+          "plugin" => "request",
+          "configuration" => %{"url" => "https://x.test/", "proxy_user_name" => "Partner"}
+        })
+
+      assert refused?(zip, ctx.tenant)
+    end
+
+    test "whose pipeline holds none of the old names is not refused", ctx do
+      zip = archive(%{"plugin" => "set", "configuration" => %{"to" => "header:X-Who"}})
+
+      refute refused?(zip, ctx.tenant)
+    end
+  end
+
   test "pre_client_names?/1 finds whole words only" do
     assert Format.pre_client_names?(%{"proxy_user_id" => "x"})
     assert Format.pre_client_names?([%{"type" => "caller_group"}])

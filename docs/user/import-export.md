@@ -973,4 +973,5 @@ of them is refused with "Proxy users and callers were renamed to
 clients; this export predates that change and cannot be imported.
 Export it again from an upgraded server.", since it would otherwise
 import without its clients. Upgrade the server the file came from and
-export again.
+export again, or replace the old names in the file by hand: a file that
+no longer holds one imports.
