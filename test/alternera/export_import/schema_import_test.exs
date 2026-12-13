@@ -114,7 +114,7 @@ defmodule Alternera.ExportImport.SchemaImportTest do
              source: "{}"
            })[
              "format_version"
-           ] == 19
+           ] == 20
   end
 
   test "an uploaded YAML file whose aliases expand past the limit is refused", ctx do

@@ -352,6 +352,7 @@ defmodule Alternera.ExportImport.Archive do
     resource_records: [map | {:unreadable, filename, message}],
                                # format 18, `ResourceRecords`, one per resource file
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
+    proxy_users?: boolean     # present when the archive has a `proxy_users/` entry (before format 20)
     bodies: %{hash => binary}
   }
   ```
@@ -644,6 +645,11 @@ defmodule Alternera.ExportImport.Archive do
       # importer refuses it; its entries are not read.
       ["rules", _rest] ->
         Map.put(acc, :routing_rules?, true)
+
+      # An archive written before proxy users became clients (format 20).
+      # The importer refuses it; its entries are not read.
+      ["proxy_users", _rest] ->
+        Map.put(acc, :proxy_users?, true)
 
       [dir, _rest] when is_map_key(@listed_dirs, dir) ->
         if String.ends_with?(filename, ".yaml"),
