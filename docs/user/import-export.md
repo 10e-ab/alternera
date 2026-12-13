@@ -974,4 +974,6 @@ clients; this export predates that change and cannot be imported.
 Export it again from an upgraded server.", since it would otherwise
 import without its clients. Upgrade the server the file came from and
 export again, or replace the old names in the file by hand: a file that
-no longer holds one imports.
+no longer holds one imports. The names are looked for in all of the
+file's text, so an older file whose description or recorded body merely
+mentions one, `proxy_user_id` say, is refused too.
