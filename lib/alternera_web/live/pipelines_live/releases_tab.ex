@@ -19,6 +19,16 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   default one, "Live", last), each release says where it is live, Promote
   makes it live in the next environment, and Roll back in… goes back to it
   in one it was live in before.
+
+  Alert rules are not part of a release (`Alerts.OwnRule` works at once in
+  the environment it watches), so a ready release is checked against the
+  rules of each environment it can go live in (`Alerts.ReleaseCheck`): one
+  that touches rules there says "Touches N alert rules", and its Activate…,
+  Make live in… or Promote opens a section under the list with each rule,
+  what it watches now and with the release, and Also watch, Leave it for
+  now and Open the rule. Nothing there stops the action; its button reads
+  "… anyway" while a rule is not looked after. Afterwards a callout names
+  the rules that match no call there now.
   """
   use AlterneraWeb, :live_component
 
@@ -33,6 +43,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Alerts.ReleaseCheck
+  alias Alternera.Alerts.Settings, as: AlertSettings
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.ReleaseDirectory
@@ -52,6 +64,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias AlterneraWeb.Components.VariableManifestForm
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReleaseCompareItem
 
@@ -79,7 +92,12 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
      |> assign(:draft_links, %{})
      |> assign(:draft_links_of, nil)
      |> assign(:api_overview, [])
-     |> assign(:api_names, %{})}
+     |> assign(:api_names, %{})
+     |> assign(:alert_checks, %{})
+     |> assign(:alert_panel, nil)
+     |> assign(:alert_left, MapSet.new())
+     |> assign(:alert_after, nil)
+     |> assign(:can_admin_alerts, false)}
   end
 
   @impl true
@@ -563,6 +581,16 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         </ol>
       </.alternera_section>
 
+      <.callout
+        :if={@alert_after}
+        kind={:warning}
+        id="release-alerts-after"
+      >
+        <:title>These alert rules match no call in {@alert_after.where} now</:title>
+        {Enum.join(@alert_after.names, ", ")}. Configure alerts says so beside each; a rule is changed there, never by a release.
+        <.link navigate={~p"/alerts/rules"} class="alternera-link ml-1">Configure alerts</.link>
+      </.callout>
+
       <.alternera_section :if={@releases != []} title="Releases">
         <div class="overflow-x-auto">
           <table class="alternera-table alternera-table-plain text-sm min-w-[40rem]">
@@ -627,6 +655,15 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   >
                     {needs_text(missing_count(@variable_checks, release))}
                   </.alternera_badge>
+                  <% touches = touches(@alert_checks, release.id, "live") %>
+                  <.alternera_badge
+                    :if={status(release, @current_id) == :ready and touches > 0}
+                    id={"release-touches-alerts-#{release.id}"}
+                    color="orange"
+                    title="Rules in Live watch something the release changes. Nothing stops Activate."
+                  >
+                    {touches_text(touches)}
+                  </.alternera_badge>
                   <.alternera_badge :if={status(release, @current_id) == :active} color="green">
                     Active
                   </.alternera_badge>
@@ -659,11 +696,11 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       Compare
                     </button>
                     <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
-                         missing_count(@variable_checks, release) > 0 do %>
+                         (missing_count(@variable_checks, release) > 0 or touches(@alert_checks, release.id, "live") > 0) do %>
                       <button
                         type="button"
                         id={"release-variables-#{release.id}"}
-                        phx-click="open_variables"
+                        phx-click="open_activate"
                         phx-value-id={release.id}
                         phx-target={@myself}
                         class="alternera-btn alternera-btn-primary alternera-btn-xs"
@@ -672,7 +709,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       </button>
                     <% end %>
                     <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
-                         missing_count(@variable_checks, release) == 0 do %>
+                         missing_count(@variable_checks, release) == 0 and touches(@alert_checks, release.id, "live") == 0 do %>
                       <button
                         type="button"
                         id={"release-activate-#{release.id}"}
@@ -686,8 +723,10 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       </button>
                     <% end %>
                     <% target = promote_target(@overview, release, @tenant) %>
+                    <% promote_touches =
+                      target && touches(@alert_checks, release.id, column_key(target)) %>
                     <button
-                      :if={@can_write and target}
+                      :if={@can_write and target != nil and promote_touches == 0}
                       type="button"
                       id={"release-promote-#{release.id}"}
                       phx-click="promote"
@@ -697,6 +736,20 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                     >
                       Promote to {target.name}
+                    </button>
+                    <button
+                      :if={@can_write and target != nil and promote_touches > 0}
+                      type="button"
+                      id={"release-promote-#{release.id}"}
+                      phx-click="open_alert_check"
+                      phx-value-id={release.id}
+                      phx-value-key={column_key(target)}
+                      phx-value-action="promote"
+                      phx-target={@myself}
+                      title={touches_text(promote_touches) <> " in #{target.name}"}
+                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                    >
+                      Promote to {target.name}…
                     </button>
                     <% back_in = roll_back_environments(@overview, @been_live, release) %>
                     <.actions_menu
@@ -736,19 +789,36 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                     >
                       <:trigger>Make live in…</:trigger>
                       <:group>
-                        <button
-                          :for={environment <- @environments}
-                          type="button"
-                          id={"release-make-live-#{release.id}-#{environment.id}"}
-                          phx-click="make_live_in"
-                          phx-value-id={release.id}
-                          phx-value-environment={environment.id}
-                          phx-target={@myself}
-                          data-confirm={make_live_confirm(environment, release, @git_writes?)}
-                          class="alternera-menu-item"
-                        >
-                          {environment.name}
-                        </button>
+                        <%= for environment <- @environments do %>
+                          <button
+                            :if={touches(@alert_checks, release.id, environment.id) == 0}
+                            type="button"
+                            id={"release-make-live-#{release.id}-#{environment.id}"}
+                            phx-click="make_live_in"
+                            phx-value-id={release.id}
+                            phx-value-environment={environment.id}
+                            phx-target={@myself}
+                            data-confirm={make_live_confirm(environment, release, @git_writes?)}
+                            class="alternera-menu-item"
+                          >
+                            {environment.name}
+                          </button>
+                          <button
+                            :if={touches(@alert_checks, release.id, environment.id) > 0}
+                            type="button"
+                            id={"release-make-live-#{release.id}-#{environment.id}"}
+                            phx-click="open_alert_check"
+                            phx-value-id={release.id}
+                            phx-value-key={environment.id}
+                            phx-value-action="make_live"
+                            phx-target={@myself}
+                            class="alternera-menu-item"
+                          >
+                            {environment.name}… ({touches_text(
+                              touches(@alert_checks, release.id, environment.id)
+                            )})
+                          </button>
+                        <% end %>
                       </:group>
                     </.actions_menu>
                     <.actions_menu
@@ -874,6 +944,129 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
               </button>
             </:actions>
           </VariableManifestForm.variables_form>
+        </.alternera_section>
+      </div>
+
+      <% alerts = alert_panel(assigns) %>
+      <div
+        :if={alerts}
+        id={"release-alerts-panel-#{alerts.release.id}"}
+        class="scroll-mt-20"
+        phx-mounted={JS.dispatch("alternera:scroll-into-view")}
+      >
+        <.alternera_section
+          title={"#{Releases.label(alerts.release)} and the alert rules in #{alerts.where}"}
+          description="These rules watch something the release changes. A release never changes a rule: change them here, or go ahead and look after them later. Nothing here stops it."
+        >
+          <div class="overflow-x-auto">
+            <table class="alternera-table alternera-table-plain text-sm" id="release-alerts-table">
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>Watches now</th>
+                  <th>With {ref(alerts.release)}</th>
+                  <th><span class="sr-only">What to do</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={finding <- alerts.check.findings} id={"release-alert-#{finding.id}"}>
+                  <td>
+                    <b>{finding.name}</b>
+                    <small class="block text-gray-500 dark:text-gray-300">
+                      {if finding.kind == :own, do: "Your rule", else: "A step in the flow"} · in {finding.pipeline_name}
+                    </small>
+                  </td>
+                  <td>{finding.now}</td>
+                  <td>
+                    <.alternera_badge color={mark_colour(finding.mark)}>
+                      {mark_text(finding.mark)}
+                    </.alternera_badge>
+                    <span class="block text-xs text-gray-600 dark:text-gray-300 mt-0.5">{finding.after}</span>
+                  </td>
+                  <td>
+                    <div class="flex flex-wrap items-center justify-end gap-1">
+                      <span
+                        :if={finding.kind == :step}
+                        class="text-xs text-gray-500 dark:text-gray-300"
+                      >
+                        Part of the release. Nothing to do.
+                      </span>
+                      <%= if finding.kind == :own and finding.mark in [:no_call, :cannot_tell] and
+                             not MapSet.member?(@alert_left, finding.id) do %>
+                        <button
+                          :if={finding.also_watch && @can_admin_alerts}
+                          type="button"
+                          id={"release-alert-also-#{finding.id}"}
+                          phx-click="alert_also_watch"
+                          phx-value-rule={finding.id}
+                          phx-target={@myself}
+                          class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                        >
+                          {finding.also_watch.label}
+                        </button>
+                        <button
+                          type="button"
+                          id={"release-alert-leave-#{finding.id}"}
+                          phx-click="alert_leave"
+                          phx-value-rule={finding.id}
+                          phx-target={@myself}
+                          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                        >
+                          Leave it for now
+                        </button>
+                      <% end %>
+                      <span
+                        :if={MapSet.member?(@alert_left, finding.id) and finding.mark != :keeps}
+                        class="text-xs text-gray-500 dark:text-gray-300"
+                      >
+                        Left for now
+                      </span>
+                      <.link
+                        :if={finding.kind == :own}
+                        id={"release-alert-open-#{finding.id}"}
+                        navigate={~p"/alerts/rules?#{[rule: finding.id]}"}
+                        class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                      >
+                        Open the rule
+                      </.link>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p
+            :if={alerts.check.untouched > 0}
+            id="release-alerts-untouched"
+            class="mt-3 text-xs text-gray-500 dark:text-gray-300"
+          >
+            {untouched_text(alerts.check.untouched)}
+          </p>
+          <div class="mt-4 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              id="release-alerts-cancel"
+              phx-click="close_alert_check"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-outline mr-auto"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              id="release-alerts-go"
+              phx-click={alerts.event}
+              phx-value-id={alerts.release.id}
+              phx-value-environment={alerts.key}
+              phx-target={@myself}
+              disabled={alerts.blocked != nil}
+              title={alerts.blocked}
+              data-confirm={alerts.confirm}
+              class="alternera-btn alternera-btn-primary"
+            >
+              {alerts.verb}{if unhandled?(alerts.check, @alert_left), do: " anyway"}
+            </button>
+          </div>
         </.alternera_section>
       </div>
     </div>
@@ -1032,6 +1225,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         {:ok, release} ->
           socket
           |> assign(:variables_for, nil)
+          |> after_alerts(id, "live", "Live")
           |> notify_success("#{Releases.label(release)} is live")
           |> load()
 
@@ -1058,6 +1252,61 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
           notify_error(socket, "The release could not be activated")
       end
     end)
+  end
+
+  # Activate… opens what Activate needs a look at: the variables the
+  # release needs, the alert rules in Live it touches, or both.
+  def handle_event("open_activate", %{"id" => id}, socket) do
+    release = Enum.find(socket.assigns.ready, &(&1.id == id))
+    missing? = release && missing_count(socket.assigns.variable_checks, release) > 0
+    touches? = touches(socket.assigns.alert_checks, id, "live") > 0
+
+    {:noreply,
+     socket
+     |> assign(:variables_for, if(missing?, do: id))
+     |> assign(:alert_panel, if(touches?, do: %{id: id, key: "live", action: "activate"}))
+     |> assign(:alert_left, MapSet.new())
+     |> refresh_check(id)}
+  end
+
+  def handle_event("open_alert_check", %{"id" => id, "key" => key, "action" => action}, socket)
+      when action in ["make_live", "promote"] do
+    {:noreply,
+     socket
+     |> assign(:alert_panel, %{id: id, key: key, action: action})
+     |> assign(:alert_left, MapSet.new())}
+  end
+
+  def handle_event("close_alert_check", _params, socket),
+    do: {:noreply, socket |> assign(:alert_panel, nil) |> assign(:alert_left, MapSet.new())}
+
+  def handle_event("alert_leave", %{"rule" => id}, socket),
+    do: {:noreply, assign(socket, :alert_left, MapSet.put(socket.assigns.alert_left, id))}
+
+  # Also watch changes the rule at once, as a tenant admin changes it on
+  # Configure alerts, so that it matches before and after the release.
+  def handle_event("alert_also_watch", %{"rule" => id}, socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with %{} = finding <- open_finding(socket.assigns, id),
+         %{conditions: conditions} <- finding.also_watch,
+         {:ok, _rule} <-
+           AlertSettings.update_own_rule(finding.rule, user, %{conditions: conditions}) do
+      {:noreply,
+       socket
+       |> assign_alert_checks(tenant_id)
+       |> notify_success("\"#{finding.name}\" now also watches the call the release makes")}
+    else
+      {:error, error} ->
+        Logger.error(
+          "Release check: Also watch on rule #{id} of tenant #{tenant_id} failed: #{inspect(error)}"
+        )
+
+        {:noreply, notify_error(socket, "The rule was not changed: #{ErrorMessage.human(error)}")}
+
+      _gone ->
+        {:noreply, notify_error(socket, "The rule is no longer one the release touches")}
+    end
   end
 
   def handle_event("open_variables", %{"id" => id}, socket),
@@ -1170,7 +1419,10 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
       case EnvironmentReleases.promote(tenant, id, user) do
         {:ok, column} ->
-          socket |> notify_success("The release is live in #{column.name}") |> load()
+          socket
+          |> after_alerts(id, column_key(column), column.name)
+          |> notify_success("The release is live in #{column.name}")
+          |> load()
 
         {:error, reason} ->
           Logger.warning("Release #{id} of tenant #{tenant.id} not promoted: #{inspect(reason)}")
@@ -1270,6 +1522,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     |> assign(:environments, release_environments(tenant_id, user))
     |> assign(:git_writes?, EnvironmentGit.writes?(tenant_id))
     |> assign_overview(tenant_id)
+    |> assign_alert_checks(tenant_id)
     |> assign(:workbench?, Workbench.enabled?())
     |> assign_api_overview(tenant_id)
     |> assign_draft_links(tenant, unreleased)
@@ -1411,6 +1664,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     case EnvironmentReleases.activate(tenant_id, id, environment_id, user) do
       {:ok, _activation} ->
         socket
+        |> after_alerts(id, environment_id, name)
         |> notify_success(made_live_text(socket.assigns, environment_id, name))
         |> load()
 
@@ -1854,6 +2108,143 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
   # The environments a ready release can be made live in: those that take
   # releases, with the `environments` licence (`EnvironmentReleases`).
+  # ── alert rules ─────────────────────────────────────────────────────
+
+  # Each ready release against the alert rules of Live and of every
+  # environment it can be made live in, as each runs now.
+  defp assign_alert_checks(socket, tenant_id) do
+    %{ready: ready, environments: environments, overview: overview} = socket.assigns
+
+    targets =
+      [{"live", nil, :live}] ++
+        for environment <- environments,
+            do: {environment.id, environment.id, before_side(overview, environment.id)}
+
+    socket
+    |> assign(:alert_checks, ReleaseCheck.for_releases(tenant_id, ready, targets))
+    |> assign(
+      :can_admin_alerts,
+      SystemsComponents.can_admin?(socket.assigns.current_user, tenant_id, nil)
+    )
+  end
+
+  # What an environment serves now: its own release when it runs one,
+  # else what is live.
+  defp before_side(overview, environment_id) do
+    case Enum.find(overview, &(&1.key == environment_id)) do
+      %{release: %{activated_at: %DateTime{}} = release, follows_default: false} -> release
+      _none -> :live
+    end
+  end
+
+  defp column_key(%{key: :default}), do: "live"
+  defp column_key(%{key: key}), do: key
+
+  defp touches(checks, release_id, key) do
+    case Map.get(checks, {release_id, key}) do
+      nil -> 0
+      check -> ReleaseCheck.needing_a_look(check)
+    end
+  end
+
+  defp touches_text(1), do: "Touches 1 alert rule"
+  defp touches_text(n), do: "Touches #{n} alert rules"
+
+  defp untouched_text(1), do: "1 other rule about these pipelines is not touched."
+  defp untouched_text(n), do: "#{n} other rules about these pipelines are not touched."
+
+  defp mark_text(:no_call), do: "Will match no call"
+  defp mark_text(:cannot_tell), do: "Cannot tell"
+  defp mark_text(:keeps), do: "Keeps matching"
+  defp mark_text(:raises_differently), do: "Raises differently"
+
+  defp mark_colour(:no_call), do: "orange"
+  defp mark_colour(:keeps), do: "sky"
+  defp mark_colour(_other), do: "gray"
+
+  defp unhandled?(check, left) do
+    Enum.any?(
+      check.findings,
+      &(&1.kind == :own and &1.mark in [:no_call, :cannot_tell] and
+          not MapSet.member?(left, &1.id))
+    )
+  end
+
+  defp open_finding(%{alert_panel: %{id: id, key: key}, alert_checks: checks}, rule_id) do
+    with %{findings: findings} <- Map.get(checks, {id, key}),
+         do: Enum.find(findings, &(&1.kind == :own and &1.id == rule_id))
+  end
+
+  defp open_finding(_assigns, _rule_id), do: nil
+
+  # The open section: the release, the check and the action's button.
+  defp alert_panel(%{alert_panel: nil}), do: nil
+
+  defp alert_panel(%{alert_panel: %{id: id, key: key, action: action}} = assigns) do
+    with %{} = release <- Enum.find(assigns.ready, &(&1.id == id)),
+         %{} = check <- Map.get(assigns.alert_checks, {id, key}) do
+      where = where_name(assigns, key)
+
+      Map.merge(
+        %{release: release, check: check, key: key, where: where},
+        action_button(action, release, where, assigns)
+      )
+    end
+  end
+
+  defp action_button("activate", release, _where, assigns) do
+    missing? = missing_count(assigns.variable_checks, release) > 0
+
+    %{
+      event: "activate",
+      verb: "Activate",
+      confirm: "Everyone gets #{ref(release)}'s pipelines. Activate?",
+      blocked: if(missing?, do: "Fill in the missing variables first")
+    }
+  end
+
+  defp action_button("make_live", release, where, assigns) do
+    environment = Enum.find(assigns.environments, &(&1.name == where))
+
+    %{
+      event: "make_live_in",
+      verb: "Make live in #{where}",
+      confirm: environment && make_live_confirm(environment, release, assigns.git_writes?),
+      blocked: nil
+    }
+  end
+
+  defp action_button("promote", release, where, assigns) do
+    target = promote_target(assigns.overview, release, assigns.tenant)
+
+    %{
+      event: "promote",
+      verb: "Promote to #{where}",
+      confirm: target && promote_confirm(release, target, assigns.variable_checks),
+      blocked: nil
+    }
+  end
+
+  defp where_name(_assigns, "live"), do: "Live"
+
+  defp where_name(assigns, key) do
+    Enum.find_value(assigns.environments, key, &(&1.id == key && &1.name))
+  end
+
+  # After an action, the rules the check found would match no call there.
+  defp after_alerts(socket, release_id, key, where) do
+    names =
+      case Map.get(socket.assigns.alert_checks, {release_id, key}) do
+        nil -> []
+        check -> for f <- check.findings, f.kind == :own and f.mark == :no_call, do: f.name
+      end
+
+    socket
+    |> assign(:alert_panel, nil)
+    |> assign(:alert_left, MapSet.new())
+    |> assign(:alert_after, if(names != [], do: %{where: where, names: names}))
+  end
+
   defp release_environments(tenant_id, user) do
     if Licensing.feature_enabled?(:environments) do
       case Environment.by_tenant(tenant_id, actor: user, tenant: tenant_id) do

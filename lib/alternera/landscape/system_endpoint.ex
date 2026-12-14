@@ -24,7 +24,8 @@ defmodule Alternera.Landscape.SystemEndpoint do
     domain: Alternera.Landscape,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshPaperTrail.Resource],
+    notifiers: [Alternera.Landscape.ChangedNotifier]
 
   postgres do
     table "external_system_endpoints"

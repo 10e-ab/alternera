@@ -30,7 +30,8 @@ defmodule AlterneraWeb.ImportLive do
     {:reverse_sites, :include_reverse_sites, "reverse_sites", "Reverse sites"},
     {:clients, :include_clients, "clients", "Clients"},
     {:systems, :include_systems, "systems", "Systems"},
-    {:dismissed_hosts, :include_dismissed_hosts, "dismissed_hosts", "Dismissed hosts"}
+    {:dismissed_hosts, :include_dismissed_hosts, "dismissed_hosts", "Dismissed hosts"},
+    {:people, :include_people, "people", "People"}
   ]
   @tenant_resource_values Enum.map(@tenant_resource_groups, &elem(&1, 2))
 
@@ -60,6 +61,7 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_clients, true)
       |> assign(:include_systems, true)
       |> assign(:include_dismissed_hosts, true)
+      |> assign(:include_people, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -226,6 +228,7 @@ defmodule AlterneraWeb.ImportLive do
       environment_picker={assigns[:environment_picker]}
       default_tenant_id={@default_tenant_id}
       static_changed?={@static_changed?}
+      alerts_count={assigns[:alerts_count]}
       current_uri="/import"
     >
       <div class="w-full">
@@ -529,7 +532,8 @@ defmodule AlterneraWeb.ImportLive do
               include_reverse_sites: @include_reverse_sites,
               include_clients: @include_clients,
               include_systems: @include_systems,
-              include_dismissed_hosts: @include_dismissed_hosts
+              include_dismissed_hosts: @include_dismissed_hosts,
+              include_people: @include_people
             } %>
             <%= if tenant_groups != [] or Enum.any?([
                      has_tests,

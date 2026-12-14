@@ -323,6 +323,15 @@ reverse_sites/<name>.yaml      Export all only
 clients/<name>.yaml            Export all only
 systems/<key>.yaml             Export all only
 dismissed_hosts/<host>.yaml    Export all only
+people/<name>.yaml             Export all only
+intake_types/<key>.yaml        Export all only, with every version
+intakes/<id>.yaml              Export all with intakes=true only
+conversation_messages/<id>.yaml  Export all with intakes=true only
+conversation_files/<id>.yaml   Export all with intakes=true only; a file's bytes as base64
+work_tasks/<id>.yaml           Export all with intakes=true only; a task with its recorded minutes
+alerts/<id>.yaml               Export all with intakes=true only; an alert with its timeline
+alert_entries/<id>.yaml        Export all with intakes=true only; a Solved before entry
+alert_rules/<rule>.yaml        Export all only; a watched rule's setting
 resources/<package>.<resource>.json  Export all only, one per resource, JSON
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
@@ -806,9 +815,36 @@ the name of its environment (none for every environment), and an update
 makes the target system's endpoints those of the file: it removes the
 ones the file does not list and adds the ones it lacks. An endpoint
 that another system of the target already holds is refused, as it is
-when saved by hand. The summary counts them as `systems` and
+when saved by hand. A system's clients and sites travel by name and are
+found by name in the target, including those the same file brings; one
+the target has not got is left out with a warning, and a file without
+them leaves the target system's as they are. The summary counts them as `systems` and
 `dismissed_hosts`; `include_systems` and `include_dismissed_hosts` leave
 a group out.
+
+A [person](people.md) is matched by name. The part they play in a
+system names the system by its key, and one the target does not have
+is left out; who stands in for them names another person, in the file
+or already in the target. An update makes the target person's parts
+those of the file. The summary counts them as `people`;
+`include_people` leaves them out.
+
+A [request](requests.md) type is matched by its key, then by the shipped
+form it is a copy of, so a target that already has its own copy of a
+shipped form gets that copy updated whatever its key there. Every version
+the file lists keeps its number: one the target lacks is added, and one
+the target holds with other fields refuses the type, since a version is
+never changed. The type then takes the file's current version and
+archived state. A request keeps the version number it was filled in
+against, its answers, status, submission time and history; its requester,
+assignee and the people in its history are named by email, and one who
+is not a member of the target is left out. An answer or a link that names
+a pipeline, API definition, system, environment, site or client names
+the target's record of that name, or keeps its name and shows as
+removed. A request the target already has (the same id, or the same
+type, title and submission time) is left as it is. The summary counts
+them as `intake_types` and `intakes`; `include_intake_types` and
+`include_intakes` leave a group out.
 
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
@@ -863,9 +899,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 20`. A file without the field is read as
+A file carries `format_version: 25`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 20. Please upgrade." An older file
+N. This system supports up to version 25. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -940,6 +976,46 @@ is brought up to date as it is read, one version at a time:
   none and needs no change.
 - Version 20 names proxy users and callers clients. Nothing is
   converted: see [exports from before clients](#exports-from-before-clients).
+- Version 21 adds the tenant's [people](people.md), with the part each
+  plays in each system, to the **Export all** ZIP, under `people/`. A
+  file of an older version carries none and needs no change.
+- Version 22 adds the [request](requests.md) types, with every version, to
+  the **Export all** ZIP under `intake_types/`, and the requests under
+  `intakes/` when the export asks for them, with their description, the
+  text they were started from, their systems by key, their flows and the
+  data that moves. A file of an older version
+  carries none and needs no change.
+- Version 23 adds, with the requests, the
+  [conversation and files](conversation.md) of requests, systems and
+  people under `conversation_messages/` and `conversation_files/`. Each
+  lands on the request, system or person it names; one whose subject is
+  in neither the tenant nor the file is left out with a warning. A file
+  of an older version carries none and needs no change.
+- Version 24 adds, with the requests, the [tasks](work.md) under
+  `work_tasks/`, each with where it comes from (a request, or a system by
+  key), who does it (a user by email, a person by name, or the
+  assistant) and the minutes people recorded; and each request carries
+  the builder's review, estimate, what was decided and the owners' yeses
+  by system key. The assistant's time is not carried: it is read from
+  its conversation, which an export does not hold. A file of an older
+  version carries none and needs no change.
+- Version 25 adds the settings of the watched rules under
+  `alert_rules/` (whether each is on and its threshold) and, with the
+  requests, the [alerts](alerts.md) under `alerts/`, each with its timeline, its
+  system by key and who has it (a user by email). An alert keeps its
+  number unless the tenant already has one with it; then it takes the
+  next. One whose system is in neither the tenant nor the file is left
+  out with a warning. With the alerts come the Solved before entries
+  under `alert_entries/`, each with its sections, state, uses and
+  history, its system by key and the alert it was drafted from. An entry
+  keeps its number unless taken, as an alert does; one the tenant
+  already has (the same system and title) is left as it is, and one
+  whose system is nowhere comes in with no system and a warning. A file
+  of an older version carries none and needs no change. Your own alert
+  rules come under `alert_rules/` too, each with the environment it
+  watches by name (none for Live): one whose environment the tenant does
+  not have is refused, and a rule of the same name is the same rule only
+  when it watches the same environment.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

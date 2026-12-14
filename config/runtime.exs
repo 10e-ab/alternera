@@ -252,6 +252,20 @@ if env = System.get_env("ALTERNERA_PRO") do
   config :alternera, pro_edition: env == "true"
 end
 
+# Mail forwarded to Alternera (plan 072 phase 8). ALTERNERA_MAIL_DOMAIN is the
+# domain of the addresses a system and a request receive mail at
+# (`<key>.<tenant slug>@<domain>`); the mail server for that domain hands each
+# message on to POST /api/mail/inbound with the header Alternera-Mail-Secret
+# set to ALTERNERA_MAIL_INBOUND_SECRET. Without the domain no address is shown;
+# without the secret the endpoint refuses every mail.
+if domain = System.get_env("ALTERNERA_MAIL_DOMAIN") do
+  config :alternera, Alternera.MailAddresses, domain: domain
+end
+
+if secret = System.get_env("ALTERNERA_MAIL_INBOUND_SECRET") do
+  config :alternera, AlterneraWeb.MailInboundController, secret: secret
+end
+
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
 # on upstream/CONNECT dials. Empty by default in a release (config.exs), which
 # blocks loopback upstreams. An entry is `host[:port][@forward|@reverse|@both]`

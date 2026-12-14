@@ -85,8 +85,66 @@ defmodule AlterneraWeb.SystemsLive.Components do
   # ── labels and colours ──────────────────────────────────────────────
 
   def kind_label(kind), do: Map.get(@kind_labels, kind, humanize(kind))
+  def lifecycle_label(:retiring), do: "Being replaced"
   def lifecycle_label(lifecycle), do: humanize(lifecycle)
+  def criticality_label(:medium), do: "Normal"
   def criticality_label(criticality), do: humanize(criticality)
+
+  @doc "A count as a person reads it on a card: 940, 8.6k, 41k, 1.2M."
+  def compact(nil), do: "-"
+  def compact(value) when value < 1000, do: to_string(value)
+
+  def compact(value) when value < 10_000,
+    do: "#{:erlang.float_to_binary(value / 1000, decimals: 1) |> String.trim_trailing(".0")}k"
+
+  def compact(value) when value < 1_000_000, do: "#{round(value / 1000)}k"
+
+  def compact(value),
+    do:
+      "#{:erlang.float_to_binary(value / 1_000_000, decimals: 1) |> String.trim_trailing(".0")}M"
+
+  @doc "A failure rate as a percentage with one decimal, or a dash."
+  def percent(nil), do: "-"
+  def percent(rate) when rate == 0, do: "0%"
+  def percent(rate) when rate < 0.001, do: "<0.1%"
+
+  def percent(rate),
+    do: "#{:erlang.float_to_binary(rate * 100, decimals: 1) |> String.trim_trailing(".0")}%"
+
+  @doc "Milliseconds as a person reads them: 180 ms, 4.2 s."
+  def duration_ms(nil), do: "-"
+  def duration_ms(ms) when ms < 1000, do: "#{round(ms)} ms"
+  def duration_ms(ms), do: "#{:erlang.float_to_binary(ms / 1000, decimals: 1)} s"
+
+  @doc "The two letters on a system's square: its initials, or the first two letters."
+  def badge(name) do
+    words = String.split(name || "", ~r/[\s_-]+/, trim: true)
+
+    case words do
+      [one] -> one |> String.slice(0, 2) |> String.upcase()
+      [a, b | _] -> String.upcase(String.first(a) <> String.first(b))
+      [] -> "?"
+    end
+  end
+
+  @doc "How long ago a moment was, in words: just now, 2 minutes ago, 3 days ago."
+  def ago(nil), do: "never"
+
+  def ago(%NaiveDateTime{} = at), do: ago(DateTime.from_naive!(at, "Etc/UTC"))
+
+  def ago(%DateTime{} = at) do
+    seconds = DateTime.diff(DateTime.utc_now(), at)
+
+    cond do
+      seconds < 60 -> "just now"
+      seconds < 3600 -> plural(div(seconds, 60), "minute") <> " ago"
+      seconds < 86_400 -> plural(div(seconds, 3600), "hour") <> " ago"
+      true -> plural(div(seconds, 86_400), "day") <> " ago"
+    end
+  end
+
+  defp plural(1, noun), do: "1 #{noun}"
+  defp plural(n, noun), do: "#{n} #{noun}s"
 
   def lifecycle_color(:planned), do: "indigo"
   def lifecycle_color(:active), do: "sky"

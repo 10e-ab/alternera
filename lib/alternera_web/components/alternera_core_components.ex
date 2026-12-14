@@ -585,8 +585,11 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
 
   attr :size, :string,
     default: "md",
-    values: ~w(md sm),
-    doc: "`sm` is a compact sub-tab bar inside a panel: small text, tight tabs, no bottom margin"
+    values: ~w(md sm page),
+    doc:
+      "`sm` is a compact sub-tab bar inside a panel: small text, tight tabs, no bottom margin; " <>
+        "`page` is a record page's bar (a system, a person, a request): wider tabs, each with an " <>
+        "optional count"
 
   attr :nav_label, :string,
     default: "Tabs",
@@ -595,6 +598,11 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
   slot :tab, required: true do
     attr :id, :string, required: true
     attr :label, :string, required: true
+    attr :count, :any, doc: "a number shown beside the label (`nil` shows none)"
+
+    attr :mark, :atom,
+      doc:
+        "a dot before the label: `:done` (sky, nothing missing) or `:missing` (orange); nil shows none"
   end
 
   def alternera_tabs(assigns) do
@@ -607,9 +615,25 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
       assigns
       |> assign(
         :tab_states,
-        Enum.map(assigns.tab, &%{id: &1.id, label: &1.label, active?: &1.id == assigns.active})
+        Enum.map(
+          assigns.tab,
+          &%{
+            id: &1.id,
+            label: &1.label,
+            count: &1[:count],
+            mark: &1[:mark],
+            active?: &1.id == assigns.active
+          }
+        )
       )
-      |> assign(:tab_class, if(assigns.size == "sm", do: "alternera-tab-sm px-3", else: "px-1"))
+      |> assign(
+        :tab_class,
+        case assigns.size do
+          "sm" -> "alternera-tab-sm px-3 py-2"
+          "page" -> "px-3.5 py-2.5 inline-flex items-center gap-2"
+          _ -> "px-1 py-2"
+        end
+      )
 
     ~H"""
     <div
@@ -617,7 +641,7 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
       phx-hook="OverflowTabs"
       class={[
         "relative border-b border-gray-200 dark:border-gray-700",
-        @size == "md" && "mb-6",
+        @size in ["md", "page"] && "mb-6",
         @class
       ]}
     >
@@ -626,7 +650,11 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
         aria-label={@nav_label}
         class={[
           "-mb-px flex items-center",
-          if(@size == "sm", do: "gap-x-0.5", else: "gap-x-3 sm:gap-x-6")
+          case @size do
+            "sm" -> "gap-x-0.5"
+            "page" -> "gap-x-1"
+            _ -> "gap-x-3 sm:gap-x-6"
+          end
         ]}
       >
         <%!-- All tabs (JS will hide overflow ones) --%>
@@ -641,15 +669,24 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
           phx-value-tab={tab.id}
           phx-target={@target}
           class={[
-            "alternera-tab py-2 phx-click-loading:cursor-wait",
+            "alternera-tab phx-click-loading:cursor-wait",
             @tab_class,
             tab.active? && "alternera-tab-active"
           ]}
         >
+          <span
+            :if={tab.mark}
+            class="alternera-tab-mark"
+            data-mark={tab.mark}
+            title={
+              if tab.mark == :missing, do: "Something required is missing", else: "Nothing missing"
+            }
+          ></span>
           <span class="relative inline-block">
             <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
-            {tab.label}
+            {tab.label}<span :if={tab.mark == :missing} class="sr-only">, something missing</span>
           </span>
+          <span :if={tab.count} class="alternera-count">{tab.count}</span>
         </button>
 
         <%!-- More dropdown (hidden by default, JS shows when needed) --%>
@@ -657,7 +694,7 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
           <button
             type="button"
             phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
-            class={["alternera-tab py-2 inline-flex items-center gap-1", @tab_class]}
+            class={["alternera-tab inline-flex items-center gap-1", @tab_class]}
           >
             <span data-more-label class="hidden sm:inline">More</span>
             <.icon name="hero-chevron-down" class="w-4 h-4" />

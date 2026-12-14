@@ -31,7 +31,16 @@ defmodule Alternera.ExportImport.SystemsImportTest do
       Systems.create(
         source.id,
         admin,
-        %{key: "erp", name: "ERP", kind: :erp, criticality: :high, description: "Orders"},
+        %{
+          key: "erp",
+          name: "ERP",
+          kind: :erp,
+          criticality: :high,
+          description: "Orders",
+          what_it_is: "The ledger.",
+          run_by: "Finance IT",
+          requires_yes: true
+        },
         [
           %{host_pattern: "api.erp.example"},
           %{host_pattern: "*.erp-test.example", environment_id: staging.id}
@@ -67,6 +76,9 @@ defmodule Alternera.ExportImport.SystemsImportTest do
                "criticality" => "high",
                "lifecycle" => "active",
                "description" => "Orders",
+               "what_it_is" => "The ledger.",
+               "run_by" => "Finance IT",
+               "requires_yes" => true,
                "endpoints" => [
                  %{"host_pattern" => "*.erp-test.example", "environment" => "staging"},
                  %{"host_pattern" => "api.erp.example"} = every
@@ -94,6 +106,9 @@ defmodule Alternera.ExportImport.SystemsImportTest do
     {:ok, erp} = Systems.get(ctx.target.id, ctx.target_admin, "erp")
     assert erp.kind == :erp
     assert erp.criticality == :high
+    assert erp.what_it_is == "The ledger."
+    assert erp.run_by == "Finance IT"
+    assert erp.requires_yes
 
     [staging] =
       Environment
@@ -136,6 +151,43 @@ defmodule Alternera.ExportImport.SystemsImportTest do
     assert results.systems.created == 1
     assert results.systems.failed == 1
     assert Enum.any?(results.systems.errors, &(&1 =~ "Legacy (legacy)"))
+  end
+
+  test "a system's clients and sites travel by name and are found here", ctx do
+    client = TestHelpers.create_client(ctx.source, %{display_name: "Shop backend"})
+    {:ok, crm} = Systems.get(ctx.source.id, admin(ctx.source), "crm")
+    {:ok, _crm} = Systems.set_callers(crm, admin(ctx.source), ["client:#{client.id}"])
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+
+    assert %{"callers" => [%{"client" => "Shop backend"}]} =
+             Enum.find(docs.systems, &(&1["key"] == "crm"))
+
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+    assert results.systems.created == 2, inspect(results.systems)
+
+    [here] =
+      Alternera.Accounts.Client
+      |> Ash.Query.filter(display_name == "Shop backend")
+      |> Ash.read!(tenant: ctx.target.id, authorize?: false)
+
+    {:ok, crm} = Systems.get(ctx.target.id, ctx.target_admin, "crm")
+    assert crm.callers == ["client:#{here.id}"]
+  end
+
+  test "a client the target has not got is left out of the system's", ctx do
+    client = TestHelpers.create_client(ctx.source, %{display_name: "Shop backend"})
+    {:ok, crm} = Systems.get(ctx.source.id, admin(ctx.source), "crm")
+    {:ok, _crm} = Systems.set_callers(crm, admin(ctx.source), ["client:#{client.id}"])
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+        include_clients: false
+      )
+
+    assert results.systems.created == 2, inspect(results.systems)
+    {:ok, crm} = Systems.get(ctx.target.id, ctx.target_admin, "crm")
+    assert crm.callers == []
   end
 
   test "the include toggles leave the groups out", ctx do

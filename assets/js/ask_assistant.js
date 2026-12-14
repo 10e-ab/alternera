@@ -16,6 +16,7 @@ import { readDraft, writeDraft } from "./hooks/assistant_input.js";
 
 const INPUT = "#assistant-input";
 const TOGGLE = "#assistant-toggle";
+const NEW_CONVERSATION = "#assistant-new-conversation";
 const WAIT_MS = 5000;
 
 // The box's text with `text` after it, a blank line between.
@@ -25,7 +26,8 @@ export function mergeDraft(existing, text) {
 }
 
 function fill(input, text) {
-  input.value = mergeDraft(input.value, text);
+  // Asked twice (a page reloaded before the first was sent), it is there once.
+  if (!input.value.includes(text)) input.value = mergeDraft(input.value, text);
   // The hook keeps the draft and fits the box on input.
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.focus();
@@ -53,6 +55,28 @@ function whenInput(callback) {
 }
 
 export function initAskAssistant() {
+  // The server asks the same way (`push_event(socket, "alternera:ask-assistant-now", %{text})`),
+  // for a page that opens with a question ready: a request started with
+  // Draft the request. Without an assistant on the page nothing happens.
+  // `fresh: true` starts a new conversation for it first, so the question
+  // is not added to whatever conversation the sidebar last showed.
+  window.addEventListener("phx:alternera:ask-assistant-now", (event) => {
+    const { text, fresh } = event.detail || {};
+    if (typeof text !== "string" || text.trim() === "") return;
+    if (!document.querySelector(TOGGLE) && !document.querySelector(INPUT)) return;
+    if (!fresh) {
+      window.dispatchEvent(new CustomEvent("alternera:ask-assistant", { detail: { text } }));
+      return;
+    }
+    if (!document.querySelector(INPUT)) document.querySelector(TOGGLE).click();
+    whenInput(() => {
+      const button = document.querySelector(NEW_CONVERSATION);
+      if (button) button.click();
+      // The new conversation redraws the sidebar; fill the box after it.
+      setTimeout(() => whenInput((box) => fill(box, text)), 400);
+    });
+  });
+
   window.addEventListener("alternera:ask-assistant", (event) => {
     const text = event.detail && event.detail.text;
     if (typeof text !== "string" || text.trim() === "") return;

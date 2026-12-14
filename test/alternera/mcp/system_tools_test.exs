@@ -69,6 +69,34 @@ defmodule Alternera.Mcp.SystemToolsTest do
     assert inspect(message) =~ "System not found"
   end
 
+  test "the page's prose, run by and the yes rule are written and read; calls are counted",
+       ctx do
+    assert {:ok, %{id: id, what_it_is: "The ledger.", run_by: "Finance IT", requires_yes: true}} =
+             run(
+               :create_system,
+               %{
+                 name: "ERP",
+                 endpoints: ["api.erp.example"],
+                 what_it_is: "The ledger.",
+                 run_by: "Finance IT",
+                 requires_yes: true
+               },
+               ctx
+             )
+
+    assert {:ok, %{used_for: "Invoices", what_it_is: "The ledger."}} =
+             run(:update_system, %{system: id, used_for: "Invoices"}, ctx)
+
+    assert {:ok, %{run_by: nil, good_to_know: "Slow on Mondays"}} =
+             run(:update_system, %{system: id, run_by: "", good_to_know: "Slow on Mondays"}, ctx)
+
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/a", status_code: 502})
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/b"})
+
+    assert {:ok, %{calls_7_days: %{calls: 2, failed: 1}}} =
+             run(:get_system, %{system: "erp"}, ctx)
+  end
+
   test "the screen and the tools see the same system", ctx do
     {:ok, _} = run(:create_system, %{name: "CRM", endpoints: ["*.crm.example"]}, ctx)
     {:ok, [system]} = Systems.list(ctx.tenant.id, ctx.actor)

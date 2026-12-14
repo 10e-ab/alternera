@@ -33,5 +33,8 @@ defmodule Alternera.Landscape do
     resource Alternera.Landscape.ExternalSystem
     resource Alternera.Landscape.SystemEndpoint
     resource Alternera.Landscape.DismissedHost
+    resource Alternera.Landscape.Person
+    resource Alternera.Landscape.SystemRole
+    resource Alternera.Landscape.ClientPart
   end
 end

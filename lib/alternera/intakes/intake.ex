@@ -1,0 +1,494 @@
+defmodule Alternera.Intakes.Intake do
+  @moduledoc """
+  One intake (spec 071): a request filled in against a version of an intake
+  type, its status in `Intakes.Flow`, who asked (`requester`) and who builds
+  it (`assignee`).
+
+  `answers` is the document (`Intakes.Answers`): field key to value, pinned
+  to `intake_type_version`, which never changes, so a later version of the
+  form neither alters nor invalidates it. `search_text` and `system_ids`
+  are derived from the title and answers on every write
+  (`Changes.DeriveAnswers`): the list searches the first through a trigram
+  index and filters by referenced system through a GIN index on the second.
+
+  ## Who may do what (FR-010)
+
+  Every member of the tenant (tenant admin, test admin, log viewer) reads
+  every intake, starts one (`:start`, as its requester), and edits and
+  submits their own (`:edit`, `:submit`), including answering a "needs
+  information" note. A tenant admin also edits anyone's, moves an intake
+  along the flow (`:transition`), assigns a builder (`:assign`) and deletes.
+  A requester may delete their own draft.
+
+  An API key is held to its own role: a key below tenant admin acts as its
+  holder only for their own intakes, even when the holder is a tenant admin
+  (`Checks.ViaApiKey` stops the session-membership path for keys).
+
+  Every action but `:start` and `:edit` on a draft adds to the intake's
+  history (`IntakeEvent`); `expected_updated_at` refuses a stale `:edit`
+  or `:submit` ("the intake changed since you opened it").
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera,
+    domain: Alternera.Intakes,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  alias Alternera.Intakes.Changes
+  alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.Validations
+
+  postgres do
+    table "intakes"
+    repo Alternera.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :intake_type, on_delete: :delete
+      reference :intake_type_version, on_delete: :delete
+      reference :requester, on_delete: :nilify
+      reference :assignee, on_delete: :nilify
+    end
+
+    custom_indexes do
+      index [:tenant_id, :status]
+      index [:system_ids], using: "GIN", all_tenants?: true
+    end
+
+    custom_statements do
+      # `search_text` is lower case; the list searches it with LIKE '%…%',
+      # which a trigram index serves (pg_trgm is installed by
+      # 20250817091545_add_full_text_search_support).
+      statement :intakes_search_text_trgm do
+        up "CREATE INDEX IF NOT EXISTS intakes_search_text_trgm_idx ON intakes USING gin (search_text gin_trgm_ops)"
+        down "DROP INDEX IF EXISTS intakes_search_text_trgm_idx"
+      end
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    create :start do
+      description "Start an intake of an active type, as its requester; it starts as a draft."
+      primary? true
+      accept [:title, :intake_type_id, :answers, :description, :source_text]
+
+      change Changes.StartIntake
+      change {Changes.SetActorUser, attribute: :requester_id}
+      change Changes.DeriveAnswers
+      change {Changes.RecordEvent, kind: :created}
+    end
+
+    create :ask do
+      description "A guest's request (plan 072 phase 9), in their own words, sent straight to the team: submitted, with the text kept, the requester set and the systems it is about listed. The system actor only: `AlterneraWeb.GuestLive.Scope` checks the guest first."
+
+      accept [:title, :intake_type_id, :source_text, :requester_id, :systems]
+
+      change Changes.StartIntake
+      change Changes.DeriveAnswers
+      change set_attribute(:status, :submitted)
+      change set_attribute(:submitted_at, &DateTime.utc_now/0)
+      change {Changes.RecordEvent, kind: :created}
+    end
+
+    create :import do
+      description "An intake from an export, as it was (the system actor only)."
+
+      accept [
+        :title,
+        :description,
+        :source_text,
+        :systems,
+        :flows,
+        :data_rows,
+        :intake_type_id,
+        :intake_type_version_id,
+        :answers,
+        :status,
+        :requester_id,
+        :assignee_id,
+        :submitted_at,
+        :review,
+        :estimate,
+        :decisions,
+        :yeses,
+        :yes_waived
+      ]
+
+      change Changes.DeriveAnswers
+    end
+
+    update :edit do
+      description "Change the title and answers of a draft or of an intake that needs information."
+      accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
+      require_atomic? false
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The intake's updated_at as last read; the save is refused if it changed since."
+      end
+
+      validate Validations.Editable
+      validate Validations.ExpectedUpdatedAt
+      change {Alternera.Editing.RecheckUpdatedAt, validation: Validations.ExpectedUpdatedAt}
+      change Changes.NormalizeRows
+      change Changes.DeriveAnswers
+      change Changes.MarkDrafted
+      change Changes.KeepSources
+      change {Changes.RecordEvent, kind: :answers_changed}
+    end
+
+    update :submit do
+      description "Submit a draft, or resubmit after \"needs information\": every required field answered."
+      accept [:title, :answers]
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+
+      argument :expected_updated_at, :utc_datetime_usec, allow_nil?: true
+      argument :note, :string, allow_nil?: true, constraints: [max_length: 4000]
+
+      validate Validations.Submittable
+      validate Validations.ExpectedUpdatedAt
+      change {Alternera.Editing.RecheckUpdatedAt, validation: Validations.ExpectedUpdatedAt}
+      change Changes.DeriveAnswers
+      change Changes.ValidateSubmission
+      change set_attribute(:status, :submitted)
+      change set_attribute(:submitted_at, &DateTime.utc_now/0)
+      change {Changes.RecordEvent, kind: :status}
+    end
+
+    update :transition do
+      description "Move an intake along the flow (a tenant admin), with an optional note."
+      accept []
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+
+      argument :to, :atom do
+        allow_nil? false
+        constraints one_of: Flow.statuses()
+      end
+
+      argument :note, :string, allow_nil?: true, constraints: [max_length: 4000]
+
+      validate Alternera.Intakes.Validations.OwnersSaidYes
+      change Changes.Transition
+      change {Changes.RecordEvent, kind: :status}
+    end
+
+    update :plan do
+      description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses and a reason to go on without one. A tenant admin or the request's builder."
+      accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows]
+      require_atomic? false
+    end
+
+    update :assign do
+      description "Assign the builder (a tenant admin); nil unassigns."
+      accept [:assignee_id]
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+
+      change {Changes.RecordEvent, kind: :assigned}
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {Alternera.Policies.SuperAdminCheck, []} do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    # Any member starts one: the log viewer's first write in the product.
+    policy action(:start) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
+                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if {Alternera.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([:import, :ask]) do
+      forbid_if always()
+    end
+
+    # Their own, any member; anyone's, a tenant admin.
+    policy action([:edit, :submit]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
+                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if expr(
+                     requester_id == ^actor(:id) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
+
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if Alternera.Intakes.Checks.ViaApiKey
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+
+      # The builder plans the request they were given.
+      authorize_if expr(
+                     assignee_id == ^actor(:id) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
+    end
+
+    # A requester deletes their own draft; a tenant admin any intake.
+    policy action_type(:destroy) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
+                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if expr(
+                     status == :draft and requester_id == ^actor(:id) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
+
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if Alternera.Intakes.Checks.ViaApiKey
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+
+    policy action(:plan) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if Alternera.Intakes.Checks.ViaApiKey
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+
+    policy action([:transition, :assign]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+  end
+
+  validations do
+    validate string_length(:title, min: 1, max: 200)
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :title, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 200
+    end
+
+    attribute :status, :atom do
+      allow_nil? false
+      default :draft
+      public? true
+      constraints one_of: Flow.statuses()
+
+      description "draft, submitted, needs_information, approved, in_progress, done or declined."
+    end
+
+    attribute :answers, :map do
+      allow_nil? false
+      default %{}
+      public? true
+      description "Field key to answer, against the intake's type version."
+    end
+
+    attribute :description, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 1000
+      description "One sentence under the title: what the request is for."
+    end
+
+    attribute :source_text, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 50_000
+
+      description "The text the request was started from (a paragraph or a pasted mail), as the requester gave it."
+    end
+
+    attribute :review, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description ~s[The builder's review: section key (request, systems, technical, example) to %{"state" => "checked" | "asked", "by", "at"}.]
+    end
+
+    attribute :estimate, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description "The builder's estimate: agent_hours, builder_hours and days until it runs in production, each a number."
+    end
+
+    attribute :decisions, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000
+
+      description "What was decided while scoping, as prose."
+    end
+
+    attribute :yeses, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description ~s[System id to the yes its decider gave: %{"by" => name, "at" => time, "note"}.]
+    end
+
+    attribute :yes_waived, :map do
+      allow_nil? true
+      public? true
+
+      description ~s[Approved without an owner's yes: %{"reason", "by", "at"}; the owner is told.]
+    end
+
+    attribute :answer_sources, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description "Answer key to the id of the message an answer was taken from (an applied suggestion); dropped when the answer is changed otherwise."
+    end
+
+    attribute :drafted_fields, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "What the assistant wrote and no person has changed since: answer keys and description, systems, flows, data_rows."
+    end
+
+    attribute :systems, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s[The systems in the request by registry id, each with its role: %{"id", "role"}, role sends, receives, looked_up or other.]
+    end
+
+    attribute :flows, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s[What happens, flow by flow: %{"starts_when", "name", "does", "pipeline_id"}.]
+    end
+
+    attribute :data_rows, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s[The data that moves: %{"what", "from", "to", "sensitivity", "note"}.]
+    end
+
+    attribute :search_text, :string do
+      allow_nil? false
+      default ""
+      description "The title and answers as lower-case text, for the list's search."
+    end
+
+    attribute :system_ids, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "The systems the answers name in system fields, for the filter and a system's page."
+    end
+
+    attribute :submitted_at, :utc_datetime_usec do
+      allow_nil? true
+      public? true
+      description "When the intake was last submitted."
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, Alternera.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :intake_type, Alternera.Intakes.IntakeType do
+      attribute_writable? true
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :intake_type_version, Alternera.Intakes.IntakeTypeVersion do
+      attribute_writable? true
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :requester, Alternera.Accounts.User do
+      attribute_writable? true
+      allow_nil? true
+      public? true
+    end
+
+    belongs_to :assignee, Alternera.Accounts.User do
+      attribute_writable? true
+      allow_nil? true
+      public? true
+    end
+
+    has_many :events, Alternera.Intakes.IntakeEvent do
+      public? true
+      sort inserted_at: :asc
+    end
+
+    has_many :links, Alternera.Intakes.IntakeLink do
+      public? true
+      sort inserted_at: :asc
+    end
+  end
+end

@@ -13,6 +13,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
     Client,
     ClientApiKey,
     ClientJwtSubject,
+    ClientKeys,
     ProxyIpAddress
   }
 
@@ -82,6 +83,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
       |> assign(:ip_error, nil)
       |> assign(:managing_keys_user, nil)
       |> assign(:managing_api_keys, [])
+      |> assign(:managing_key_log, [])
       |> assign(:new_api_key, nil)
       |> assign(:api_key_error, nil)
       |> assign(:api_key_form, default_api_key_form())
@@ -797,6 +799,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
            :managing_api_keys,
            ClientForm.load_api_keys(client.id, tenant_id, current_user)
          )
+         |> assign(:managing_key_log, key_log(client.id, tenant_id, current_user))
          |> assign(:new_api_key, nil)
          |> assign(:api_key_error, nil)
          |> assign(:api_key_form, default_api_key_form())
@@ -825,6 +828,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
      socket
      |> assign(:managing_keys_user, nil)
      |> assign(:managing_api_keys, [])
+     |> assign(:managing_key_log, [])
      |> assign(:new_api_key, nil)
      |> assign(:api_key_error, nil)
      |> assign(:api_key_form, default_api_key_form())
@@ -1114,8 +1118,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
         socket
 
       user ->
-        assign(
-          socket,
+        socket
+        |> assign(
           :managing_api_keys,
           ClientForm.load_api_keys(
             user.id,
@@ -1123,6 +1127,19 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
             socket.assigns.current_user
           )
         )
+        |> assign(
+          :managing_key_log,
+          key_log(user.id, socket.assigns.tenant.id, socket.assigns.current_user)
+        )
+    end
+  end
+
+  # What happened with the client's keys, as the person who handles them
+  # sees it (`Accounts.ClientKeys.log/4`); empty when it cannot be read.
+  defp key_log(client_id, tenant_id, actor) do
+    case ClientKeys.log(tenant_id, client_id, actor, 20) do
+      {:ok, log} -> log
+      {:error, _error} -> []
     end
   end
 

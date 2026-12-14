@@ -1,0 +1,255 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+  active_section={:systems}
+>
+  <div class="alternera-page" id="people-page">
+    <div class="alternera-page-titlebar">
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="alternera-page-title">People</h1>
+          <.help_link topic={:people} />
+        </div>
+        <p class="alternera-page-lede">
+          Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in.
+        </p>
+      </div>
+      <div class="alternera-page-actions">
+        <button
+          :if={@can_admin}
+          id="new-person"
+          type="button"
+          class="alternera-btn alternera-btn-primary"
+          phx-click="new_person"
+        >
+          Add a person
+        </button>
+      </div>
+    </div>
+
+    <div class="alternera-page-toolbar">
+      <div class="alternera-segmented" role="group" aria-label="Systems or people">
+        <.link
+          id="people-to-systems"
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")}
+          aria-pressed="false"
+        >
+          Systems <span class="alternera-count">{@system_count}</span>
+        </.link>
+        <.link
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+          aria-pressed="true"
+        >
+          People <span class="alternera-count">{length(@people)}</span>
+        </.link>
+      </div>
+      <div class="alternera-segmented" role="group" aria-label="Which people">
+        <button
+          :for={
+            {value, label} <- [{"all", "Everyone"}, {"in", "In the company"}, {"out", "Outside"}]
+          }
+          id={"people-who-#{value}"}
+          class="alternera-segment px-3"
+          type="button"
+          aria-pressed={to_string(@who == value)}
+          phx-click="who"
+          phx-value-who={value}
+        >
+          {label}
+        </button>
+      </div>
+      <form id="people-find" phx-change="find" phx-submit="find">
+        <input
+          class="alternera-input-sm"
+          style="width:200px"
+          type="search"
+          name="find"
+          value={@find}
+          placeholder="Find a person or team"
+          aria-label="Find a person or team"
+          phx-debounce="150"
+        />
+      </form>
+      <span class="grow"></span>
+      <button
+        type="button"
+        id="people-who-login"
+        class="alternera-link-btn"
+        style="color:var(--alternera-page-muted)"
+        aria-pressed={to_string(@who == "login")}
+        phx-click="who"
+        phx-value-who={if @who == "login", do: "all", else: "login"}
+      >
+        {can_log_in(@people, @access)} can log in
+      </button>
+    </div>
+
+    <.callout :if={@list_error} kind={:error} id="people-list-error">{@list_error}</.callout>
+
+    <% rows = rows(@people, @access, @who, @find) %>
+    <div :if={is_nil(@list_error)} class="alternera-card" style="overflow:hidden">
+      <table class="alternera-table" id="people-list">
+        <thead>
+          <tr>
+            <th>Name</th><th>Has a say about</th><th>Waiting on them</th><th>Last heard from</th><th>
+              Access
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :if={rows == []}>
+            <td colspan="5" class="alternera-page-note" id="people-empty">
+              <%= cond do %>
+                <% @people == [] and @can_admin -> %>
+                  Nobody yet. Add the people who ask for integrations and decide about the systems.
+                <% @people == [] -> %>
+                  Nobody yet. A tenant admin adds them.
+                <% true -> %>
+                  Nobody matches.
+              <% end %>
+            </td>
+          </tr>
+          <tr :for={person <- rows} id={"person-row-#{person.id}"}>
+            <td>
+              <div class="alternera-person-name">
+                <span class="alternera-avatar" aria-hidden="true">{initials(person.name)}</span>
+                <div>
+                  <.link
+                    class="alternera-row-link"
+                    navigate={
+                      AlterneraWeb.SystemsLive.Components.href(
+                        @tenant_query,
+                        "/people/#{person.id}"
+                      )
+                    }
+                  >
+                    {person.name}
+                  </.link>
+                  <small>{sub_line(person)}</small>
+                </div>
+              </div>
+            </td>
+            <td>{says(person, Map.get(@access, person.id, :none))}</td>
+            <td>Nothing</td>
+            <td><span class="alternera-page-note">-</span></td>
+            <td>
+              <% {colour, words} = access_pill(Map.get(@access, person.id, :none), person) %>
+              <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <section :if={@seen != []} id="people-seen" class="mt-8">
+      <div class="flex items-center gap-2">
+        <h2 class="alternera-section-title">Seen in mail, not added yet</h2>
+        <.help_link topic={:seen_in_mail} />
+      </div>
+      <p class="alternera-page-note mb-3">
+        These addresses wrote or were copied on mail forwarded to Alternera, and nobody here has that address. Add them, or say they do not matter.
+      </p>
+      <div class="alternera-card" style="overflow-x:auto">
+        <table class="alternera-table" id="people-seen-list">
+          <thead>
+            <tr>
+              <th>Address</th><th>Seen on</th><th>Looks like</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={seen <- @seen} id={"seen-#{seen.id}"}>
+              <td><code>{seen.address}</code></td>
+              <td>
+                {seen.count} {if seen.count == 1, do: "mail", else: "mails"}{if seen.subjects !=
+                                                                                  [],
+                                                                                do:
+                                                                                  " on \"#{hd(seen.subjects)}\""}
+              </td>
+              <td>
+                {cond do
+                  seen.automatic -> "An automatic sender, not a person"
+                  seen.name -> seen.name
+                  true -> "Someone not named in the mail"
+                end}
+              </td>
+              <td class="text-right whitespace-nowrap">
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id={"seen-add-#{seen.id}"}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  phx-click="add_seen"
+                  phx-value-id={seen.id}
+                >Add</button>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id={"seen-ignore-#{seen.id}"}
+                  class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                  phx-click="ignore_seen"
+                  phx-value-id={seen.id}
+                >Ignore</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <.alternera_modal
+    id="person-modal"
+    show={@modal == :new_person}
+    title="Add a person"
+    on_cancel="close_modal"
+    size="lg"
+  >
+    <:body>
+      <.form
+        for={@person_form}
+        id="person-form"
+        phx-change="change_person"
+        phx-submit="save_person"
+      >
+        <.callout :if={@form_error} id="person-form-error" kind={:error} class="mb-4">
+          {@form_error}
+        </.callout>
+        <div class="grid grid-cols-2 gap-x-4">
+          <.input field={@person_form[:name]} label="Name" required />
+          <.input field={@person_form[:kind]} type="select" label="This is" options={kinds()} />
+          <.input
+            field={@person_form[:title]}
+            label="What they do"
+            placeholder="Head of finance systems"
+          />
+          <.input
+            field={@person_form[:organisation]}
+            label="Where"
+            placeholder="Finance, or the supplier"
+          />
+          <.input field={@person_form[:email]} type="email" label="Mail" />
+          <div class="pt-8">
+            <.input field={@person_form[:outside]} type="checkbox" label="Outside the company" />
+          </div>
+        </div>
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button id="save-person" type="submit" variant="primary" form="person-form">
+        Add
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</Layouts.app>

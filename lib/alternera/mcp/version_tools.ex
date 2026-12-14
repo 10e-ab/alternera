@@ -11,6 +11,7 @@ defmodule Alternera.Mcp.VersionTools do
     Archive,
     Exporter,
     Importer,
+    IntakeRecords,
     ResourceRecords,
     StepFiles,
     TenantResources,
@@ -297,9 +298,14 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types (requests with include_intakes) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
-      run fn _input, context ->
+      argument :include_intakes, :boolean do
+        default false
+        description "Also the requests, with their answers, history and links."
+      end
+
+      run fn input, context ->
         tenant_id = context.tenant
 
         with {:ok, tenant} <-
@@ -318,7 +324,9 @@ defmodule Alternera.Mcp.VersionTools do
                TenantResources.export(tenant_id,
                  clients: reads_clients?(Map.get(context, :actor), tenant_id)
                ),
-             {:ok, records} <- ResourceRecords.export(tenant_id) do
+             {:ok, records} <- ResourceRecords.export(tenant_id),
+             {:ok, intake_records} <-
+               IntakeRecords.export(tenant_id, intakes: input.arguments.include_intakes) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant,
@@ -327,7 +335,8 @@ defmodule Alternera.Mcp.VersionTools do
                  schemas: schemas,
                  api_definitions: definitions,
                  tenant_resources: resources,
-                 resource_records: records
+                 resource_records: records,
+                 intake_records: intake_records
                ) do
             {:ok, zip_binary} ->
               {:ok,
@@ -340,7 +349,9 @@ defmodule Alternera.Mcp.VersionTools do
                  api_definitions: length(definitions),
                  tenant_resources:
                    Map.new(resources, fn {group, docs} -> {group, length(docs)} end),
-                 resource_records: records |> Enum.map(&length(&1["records"])) |> Enum.sum()
+                 resource_records: records |> Enum.map(&length(&1["records"])) |> Enum.sum(),
+                 intake_types: length(intake_records.intake_types),
+                 intakes: length(intake_records.intakes)
                }}
 
             {:error, reason} ->

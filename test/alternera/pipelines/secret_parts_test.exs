@@ -222,6 +222,8 @@ defmodule Alternera.Pipelines.SecretPartsTest do
       "circuit_breaker" => %{},
       "response_cache" => %{},
       "close" => %{"of" => "t"},
+      # Its title and summary become an alert's text, never a secret's place.
+      "raise_alert" => %{"system" => "erp", "title" => "Orders are not reaching the ERP"},
       "continue" => %{},
       "upstream" => %{},
       # Its templates are plain: the broker's token comes from an auth

@@ -167,6 +167,11 @@ defmodule AlterneraWeb.PipelinesLive.ReleaseCompareView do
 
   attr :edit, :map, default: nil, doc: "a ready release's revision picker and Remove button"
   attr :canvas, :boolean, default: true
+
+  attr :watchers, :map,
+    default: %{},
+    doc: "step id => how many alert rules watch it (`Alerts.ReleaseCheck.watchers/2`)"
+
   attr :target, :any, default: nil
 
   def pipeline(assigns) do
@@ -361,6 +366,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleaseCompareView do
               <span :if={step.summary} class="truncate text-xs text-gray-500 dark:text-gray-400">
                 {step.summary}
               </span>
+              <.watched_by :if={step.mark == :changed} count={Map.get(@watchers, step.step_id, 0)} />
             </li>
             <li
               :for={step <- @entry.removed_steps}
@@ -380,6 +386,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleaseCompareView do
               <FlowHistoryPanel.diff_badge mark={:removed} />
               <span class="font-mono text-xs line-through">{step.id}</span>
               <span class="text-xs text-gray-600 dark:text-gray-300">{step.name}</span>
+              <.watched_by count={Map.get(@watchers, to_string(step.id), 0)} />
             </li>
           </ul>
 
@@ -425,6 +432,17 @@ defmodule AlterneraWeb.PipelinesLive.ReleaseCompareView do
         </div>
       </div>
     </div>
+    """
+  end
+
+  attr :count, :integer, required: true
+
+  # How many alert rules watch a changed or removed step.
+  defp watched_by(assigns) do
+    ~H"""
+    <.alternera_badge :if={@count > 0} color="orange">
+      {if @count == 1, do: "1 rule watches this", else: "#{@count} rules watch this"}
+    </.alternera_badge>
     """
   end
 

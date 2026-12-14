@@ -117,7 +117,8 @@ defmodule AlterneraWeb.ImportController do
   `include_clients` (format 17) do the same for those groups,
   `include_resources` (format 18) for the resource packages' records, and
   `include_systems` and `include_dismissed_hosts` (format 19) for the
-  systems and the dismissed hosts.
+  systems and the dismissed hosts, and `include_intake_types` and
+  `include_intakes` (format 20) for the intake types and intakes.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
@@ -229,6 +230,9 @@ defmodule AlterneraWeb.ImportController do
     {"include_clients", :include_clients},
     {"include_systems", :include_systems},
     {"include_dismissed_hosts", :include_dismissed_hosts},
+    {"include_people", :include_people},
+    {"include_intake_types", :include_intake_types},
+    {"include_intakes", :include_intakes},
     {"include_resources", :include_resources}
   ]
 

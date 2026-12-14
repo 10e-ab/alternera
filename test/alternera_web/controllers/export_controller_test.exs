@@ -106,6 +106,7 @@ defmodule AlterneraWeb.ExportControllerTest do
                "clients" => 0,
                "systems" => 0,
                "dismissed_hosts" => 0,
+               "people" => 0,
                # Format 18: the finance package's records, none here.
                "resource_records" => 0
              }

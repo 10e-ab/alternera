@@ -32,6 +32,14 @@ defmodule AlterneraWeb.RouteProtectionTest do
                             end)
 
   @sign_in_routes [
+                    # A guest's pages (plan 072 phase 9), behind GuestAuth
+                    # :guest_required
+                    {:get, "/guest"},
+                    {:get, "/guest/systems/:key"},
+                    {:get, "/guest/clients/:id"},
+                    {:get, "/guest/requests"},
+                    {:get, "/guest/requests/new"},
+                    {:get, "/guest/requests/:id"},
                     # LiveViews behind LiveUserAuth :live_user_required
                     {:get, "/"},
                     {:get, "/monitor"},
@@ -48,6 +56,21 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/resources/:package/pages/:page"},
                     {:get, "/systems"},
                     {:get, "/systems/:id"},
+                    {:get, "/people"},
+                    {:get, "/home"},
+                    {:get, "/people/:id"},
+                    {:get, "/work"},
+                    {:get, "/alerts"},
+                    {:get, "/alerts/rules"},
+                    {:get, "/alerts/kb"},
+                    {:get, "/alerts/kb/new"},
+                    {:get, "/alerts/kb/:id"},
+                    {:get, "/alerts/:id"},
+                    {:get, "/requests/new"},
+                    {:get, "/requests/types"},
+                    {:get, "/requests/types/:id"},
+                    {:get, "/requests/:id"},
+                    {:get, "/documents/:id"},
                     {:get, "/import"},
                     {:get, "/export"},
                     {:get, "/tests"},
@@ -75,6 +98,8 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/tests/:id/response-body"},
                     # A resource's records as CSV (spec 069)
                     {:get, "/resources/:resource/export.csv"},
+                    {:get, "/requests/:id/markdown"},
+                    {:get, "/documents/:id/download"},
                     {:get, "/assistant/attachments/:id"},
                     {:post, "/switch-tenant/:tenant_id"},
                     # Moved page: redirects to its new address (MovedPageController)
@@ -177,6 +202,10 @@ defmodule AlterneraWeb.RouteProtectionTest do
     {:get, "/password-reset/:token"},
     {:get, "/confirm_new_user/:token"},
     {:get, "/confirm_change/:token"},
+    # A guest's invitation and the sign-in link's one-button page: the token
+    # in the path is the proof, and a bad one gets a page that says so
+    {:get, "/welcome/:token"},
+    {:get, "/sign-in/link/:token"},
     {:get, "/sign-out"},
     {:delete, "/sign-out"},
     # Load-balancer readiness probe: no pipeline, no DB, no session
@@ -201,6 +230,9 @@ defmodule AlterneraWeb.RouteProtectionTest do
     # credentials are in the form (TokenController). An empty anonymous
     # request is answered 400 invalid_request, never 401 or 403.
     {:post, "/oauth/:tenant_id/token"},
+    # Mail handed on by a mail server: the shared secret is a header, not a
+    # session (MailInboundController); without it the answer is 400.
+    {:post, "/api/mail/inbound"},
     # The command-line client's sign-in: an email and password for an API
     # key (ApiKeySignInController). An empty anonymous request is answered
     # 400, a wrong password 401 — the credentials are the payload.

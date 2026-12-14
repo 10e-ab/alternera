@@ -415,6 +415,61 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_system_endpoint,
     :dismiss_hosts,
     :restore_hosts,
+    # People and their parts in systems (plan 072 phase 2).
+    :list_people,
+    :get_person,
+    :create_person,
+    :update_person,
+    :delete_person,
+    :set_person_part,
+    # Requests (spec 071, plan 072 phase 3): types and the requests filed
+    # against them, read and written at the user's role (the resources'
+    # policies). Nothing of it reaches live traffic, and none of them deletes.
+    :list_intake_types,
+    :get_intake_type,
+    :save_intake_type,
+    :archive_intake_type,
+    :copy_intake_type,
+    :list_intakes,
+    :get_intake,
+    :start_intake,
+    :update_intake,
+    :submit_intake,
+    :change_intake_status,
+    :assign_intake,
+    :link_intake,
+    :unlink_intake,
+    # Conversation and files of requests, systems and people (plan 072
+    # phase 4): any member reads and adds; suggestions wait for a person.
+    :list_messages,
+    :add_message,
+    :suggest_answers,
+    :list_files,
+    :read_file,
+    :write_page,
+    # Tasks and the builder's plan (plan 072 phase 5): any member keeps the
+    # task list; plan_request is the request's builder's or an admin's.
+    :list_tasks,
+    :add_task,
+    :update_task,
+    :start_task,
+    :finish_task,
+    :plan_request,
+    # Alerts (plan 072 phase 6): any member reads, raises and works on
+    # them; alert_rules, own_alert_rules and save_own_alert_rule change
+    # what raises alerts only for a tenant admin.
+    :list_alerts,
+    :get_alert,
+    :raise_alert,
+    :update_alert,
+    :alert_rules,
+    :own_alert_rules,
+    :save_own_alert_rule,
+    # Solved before (plan 072 phase 7): the assistant searches and drafts;
+    # what it drafts waits for a person's check.
+    :search_solved_before,
+    :get_solved_before,
+    :draft_solved_before,
     :get_client_usage,
     :reset_client_usage,
     :list_client_jwt_subjects,
@@ -562,6 +617,7 @@ defmodule Alternera.Assistant.ToolScope do
       :delete_usage_plan,
       :delete_system,
       :delete_system_endpoint,
+      :delete_person,
       :delete_client_jwt_subject,
       :delete_tenant_certificate,
       :delete_proxy_client_cert,

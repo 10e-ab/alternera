@@ -12,11 +12,15 @@ defmodule Alternera.ExportImport.Archive do
   alias Alternera.ExportImport.ApiDefinitionImport
 
   alias Alternera.ExportImport.{
+    AlertRecords,
+    ConversationRecords,
     Exporter,
     Format,
+    IntakeRecords,
     ResourceRecords,
     StepFiles,
-    TenantResources
+    TenantResources,
+    WorkRecords
   }
 
   alias Alternera.Pipelines.ApiExamples
@@ -78,6 +82,20 @@ defmodule Alternera.ExportImport.Archive do
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
   them.
 
+  `intake_records:` (default none) is `%{intake_types: [document],
+  intakes: [document]}` from `IntakeRecords.export/2` (format version 22),
+  each written to `intake_types/<key>.yaml` and `intakes/<id>.yaml`.
+  Export All passes the types, and the intakes when asked for them. With
+  the intakes it also passes `conversation_messages:` and
+  `conversation_files:` from `ConversationRecords.export/1` (format
+  version 23), written to `conversation_messages/<id>.yaml` and
+  `conversation_files/<id>.yaml`, and `work_tasks:` from
+  `WorkRecords.export/1` (format 24), written to `work_tasks/<id>.yaml`,
+  and `alerts:` from `AlertRecords.export/2` (format 25), written to
+  `alerts/<id>.yaml`, and with them `alert_entries:`, the Solved before
+  entries, written to `alert_entries/<id>.yaml`. Export All passes
+  `alert_rules:` from it in any case, written to `alert_rules/<rule>.yaml`.
+
   `resource_records:` (default none) are the documents
   `ResourceRecords.export/1` writes (format version 18), one per hosted
   resource, each written as JSON to `resources/<package>.<resource>.json`.
@@ -120,6 +138,7 @@ defmodule Alternera.ExportImport.Archive do
     api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
     tenant_resources = Keyword.get(opts, :tenant_resources, %{})
     resource_records = Keyword.get(opts, :resource_records, [])
+    intake_records = Keyword.get(opts, :intake_records, %{})
 
     # Each pipeline as its file holds it, with its triggers: the
     # manifest in `meta.yaml` reads their variables too.
@@ -148,6 +167,7 @@ defmodule Alternera.ExportImport.Archive do
           }
           |> Map.merge(resource_counts(tenant_resources))
           |> Map.merge(record_counts(resource_records))
+          |> Map.merge(intake_counts(intake_records))
       }
       |> mark_masked(scope)
       |> Exporter.with_requires(
@@ -235,6 +255,9 @@ defmodule Alternera.ExportImport.Archive do
         {[{filename, Jason.encode!(doc, pretty: true)} | acc_files], MapSet.put(used, filename)}
       end)
 
+    # Intake types and intakes (`IntakeRecords`).
+    {files, used} = add_intake_files(intake_records, {files, used})
+
     # Tests (organized by type)
     {files, bodies, _used} =
       Enum.reduce(tests, {files, %{}, used}, &add_test_entry(&1, &2, scope))
@@ -277,6 +300,35 @@ defmodule Alternera.ExportImport.Archive do
 
   defp record_counts(docs),
     do: %{"resource_records" => docs |> Enum.map(&length(&1["records"] || [])) |> Enum.sum()}
+
+  defp add_intake_files(intake_records, acc) do
+    for {module, group} <- intake_groups(),
+        doc <- Map.get(intake_records, group, []),
+        reduce: acc do
+      {files, used} ->
+        entry = group |> module.entry_name(doc) |> sanitize_filename()
+        filename = unique_filename("#{group}/#{entry}.yaml", used)
+        {[{filename, Exporter.to_yaml(doc)} | files], MapSet.put(used, filename)}
+    end
+  end
+
+  # Counted only when the archive carries any (Export All, format 22).
+  defp intake_counts(records) do
+    for {_module, group} <- intake_groups(),
+        (docs = Map.get(records, group, [])) != [],
+        into: %{},
+        do: {to_string(group), length(docs)}
+  end
+
+  # Requests, their conversations (format 23), tasks (format 24) and
+  # alerts and Solved before entries (format 25) travel together; the alert
+  # rules' settings with them.
+  defp intake_groups do
+    Enum.map(IntakeRecords.groups(), &{IntakeRecords, &1}) ++
+      Enum.map(ConversationRecords.groups(), &{ConversationRecords, &1}) ++
+      Enum.map(WorkRecords.groups(), &{WorkRecords, &1}) ++
+      Enum.map(AlertRecords.groups(), &{AlertRecords, &1})
+  end
 
   defp only_sections(settings, nil), do: settings
 
@@ -351,6 +403,14 @@ defmodule Alternera.ExportImport.Archive do
     tenant_resources: %{group => [map]},   # format 17, `TenantResources`
     resource_records: [map | {:unreadable, filename, message}],
                                # format 18, `ResourceRecords`, one per resource file
+    intake_types: [map],       # format 22, `IntakeRecords`
+    intakes: [map],
+    conversation_messages: [map], # format 23, `ConversationRecords`
+    conversation_files: [map],
+    work_tasks: [map], # format 24, `WorkRecords`
+    alerts: [map],     # format 25, `AlertRecords`
+    alert_rules: [map],
+    alert_entries: [map],
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     proxy_users?: boolean     # present when the archive has a `proxy_users/` entry (before format 20)
     bodies: %{hash => binary}
@@ -470,6 +530,8 @@ defmodule Alternera.ExportImport.Archive do
     (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
        String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/") or
        String.starts_with?(filename, "api_definitions/") or
+       String.starts_with?(filename, "intake_types/") or
+       String.starts_with?(filename, "intakes/") or
        Enum.any?(TenantResources.groups(), &String.starts_with?(filename, "#{&1}/"))) and
       String.ends_with?(filename, ".yaml")
   end
@@ -576,6 +638,14 @@ defmodule Alternera.ExportImport.Archive do
       api_definitions: [],
       tenant_resources: %{},
       resource_records: [],
+      intake_types: [],
+      intakes: [],
+      conversation_messages: [],
+      conversation_files: [],
+      work_tasks: [],
+      alerts: [],
+      alert_rules: [],
+      alert_entries: [],
       bodies: %{},
       files: %{}
     }
@@ -636,7 +706,16 @@ defmodule Alternera.ExportImport.Archive do
     "reverse_sites" => {:tenant_resources, :reverse_sites},
     "clients" => {:tenant_resources, :clients},
     "systems" => {:tenant_resources, :systems},
-    "dismissed_hosts" => {:tenant_resources, :dismissed_hosts}
+    "dismissed_hosts" => {:tenant_resources, :dismissed_hosts},
+    "people" => {:tenant_resources, :people},
+    "intake_types" => :intake_types,
+    "intakes" => :intakes,
+    "conversation_messages" => :conversation_messages,
+    "conversation_files" => :conversation_files,
+    "work_tasks" => :work_tasks,
+    "alerts" => :alerts,
+    "alert_rules" => :alert_rules,
+    "alert_entries" => :alert_entries
   }
 
   defp classify_and_parse(filename, content, acc) do

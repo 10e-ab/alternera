@@ -38,6 +38,7 @@ defmodule Alternera.Mcp.PipelineChangeSet do
 
   require Logger
 
+  alias Alternera.Assistant.IntakeLinks
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.DraftGuard
@@ -631,11 +632,7 @@ defmodule Alternera.Mcp.PipelineChangeSet do
       |> case do
         {:ok, {written, also_value}} ->
           written = Enum.reverse(written)
-
-          Enum.each(written, fn {_entry, record, changeset} ->
-            Pipelines.announce_committed(changeset, record, actor)
-          end)
-
+          Enum.each(written, &committed(&1, actor))
           {:ok, Enum.map(written, &saved_row/1), also_value}
 
         {:error, {:also, message}} ->
@@ -651,6 +648,14 @@ defmodule Alternera.Mcp.PipelineChangeSet do
           {:error, "The changes could not be saved: #{ErrorMessage.detailed(error)}"}
       end
     end
+  end
+
+  defp committed({entry, record, changeset}, actor) do
+    Pipelines.announce_committed(changeset, record, actor)
+
+    # A pipeline the assistant created joins the Result of the intake its
+    # conversation works on (`Assistant.IntakeLinks`).
+    if entry.op == :create, do: IntakeLinks.link_created(actor, :pipeline, record.id)
   end
 
   defp run_changeset(:create, changeset), do: Ash.create(changeset)

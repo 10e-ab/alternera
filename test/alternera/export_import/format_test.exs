@@ -9,9 +9,10 @@ defmodule Alternera.ExportImport.FormatTest do
     # registry schemas, version 14 its API definitions, version 17 its
     # environments, variables, reverse sites and clients, version 18
     # the records of the resource packages, version 19 the systems and
-    # dismissed hosts, version 20 the rename of proxy users to clients.
-    test "returns 20" do
-      assert Format.current_version() == 20
+    # dismissed hosts, version 20 the rename of proxy users to clients,
+    # versions 21 to 25 the context module.
+    test "returns 25" do
+      assert Format.current_version() == 25
     end
   end
 
@@ -38,7 +39,9 @@ defmodule Alternera.ExportImport.FormatTest do
       assert Format.supported?(18)
       assert Format.supported?(19)
       assert Format.supported?(20)
-      refute Format.supported?(21)
+      assert Format.supported?(21)
+      assert Format.supported?(25)
+      refute Format.supported?(26)
     end
 
     test "returns false for version 0" do
@@ -92,7 +95,7 @@ defmodule Alternera.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 20"
+      assert message =~ "This system supports up to version 25"
       assert message =~ "Please upgrade"
     end
 

@@ -1750,7 +1750,13 @@ defmodule Alternera.Accounts.Tenant do
   end
 
   relationships do
-    has_many :memberships, Alternera.Accounts.UserTenantMembership
+    # Members only: a guest's membership (role `:guest`) is left out, so
+    # every policy that asks `exists(tenant.memberships, ...)` refuses a guest
+    # (`Preparations.LeaveOutGuests`).
+    has_many :memberships, Alternera.Accounts.UserTenantMembership do
+      filter expr(role != :guest)
+    end
+
     has_many :clients, Alternera.Accounts.Client
     has_many :http_exchanges, Alternera.Proxy.HttpExchange
     has_many :api_keys, Alternera.Accounts.ApiKey

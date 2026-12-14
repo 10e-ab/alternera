@@ -40,6 +40,9 @@ defmodule Alternera.Pipelines.OutboundCall do
     %{
       tenant_id: Map.get(context, :tenant_id),
       parent_exchange_id: exchange_id(request),
+      # The pipeline whose step makes the call: an alert rule on the calls
+      # a pipeline made counts it (`CallCounts.made_by?/2`).
+      made_by: Map.get(context, :pipeline_id),
       # The exchange's own id unless it is in another trace, with the flags
       # and `tracestate` that trace arrived with (`Proxy.TraceContext`).
       trace_id: Map.get(context, :trace_id) || trace_id(request),

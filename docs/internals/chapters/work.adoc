@@ -1,0 +1,129 @@
+[[work]]
+== Work: tasks and the builder's plan
+
+Plan 072 phase 5 adds what happens to a request after it is submitted:
+the builder's plan of it, the owners' yes before it is approved, and one
+task list for people and the assistant. The plan lives on the request;
+tasks are their own domain, `Alternera.Work`.
+
+=== The builder's plan on the request
+
+`Intakes.Intake` carries five fields for it, written through the
+`:plan` update action (`Submissions.plan/3`):
+
+* `review`: a map from section (`request`, `systems`, `technical`,
+  `files`) to `%{"state" => "checked" | "asked", "by", "at", "question"}`.
+* `estimate`: `%{"agent", "people"}` in minutes and `"until"` as words.
+* `decisions`: prose, at most 20,000 characters.
+* `yeses`: a map from system id to `%{"by", "at", "note"}`, a yes the
+  builder recorded.
+* `yes_waived`: `%{"reason", "by", "at"}` when the builder approved
+  without a yes.
+
+`:plan` also accepts `flows`, so the builder writes flows after
+submission, when `:edit` no longer accepts the requester's changes. Its
+policy lets a tenant admin or the request's builder (`assignee_id` is the
+actor and the actor is an enabled member) write it; a key is held to
+`tenant_admin`.
+
+The facts beside each section of the Review tab are computed when the
+page renders, in `AlterneraWeb.RequestLive.Builder.facts/5`, from the
+request, the registry the page already loads (`Systems.list/2`,
+`People.deciders/2`), the conversation counts and the messages answers
+were taken from. Nothing about them is stored.
+
+=== The owner's yes
+
+`Intakes.Owners` reads, as the system actor, every system the request
+names that has a person with the part `:decides` (`asks/1`). The
+`:transition` action runs `Validations.OwnersSaidYes` when moving to
+`:approved`, which calls `Owners.approvable/1`:
+
+* a system with `requires_yes` and no entry in `yeses` refuses;
+* any other system without a yes refuses unless `yes_waived` holds a
+  non-blank reason;
+* otherwise approval goes through.
+
+The validation holds for every path to `:approved`: the page's
+**Approve**, the actions menu, `change_intake_status` over MCP. The
+page's **Approve** button is further disabled until the whole checklist
+of `Builder.checklist/2` holds (sections checked, no section asked,
+flows, an estimate, every yes); that part is the page's, not the
+action's.
+
+Approving without a yes writes `yes_waived`, posts a note into the
+conversation of each decider whose yes is missing, then transitions with
+the reason as the event note. **Ask** and the reminder of a task post
+into the person's conversation (`Threads.add_message/4` on
+`{:person, id}`), since a message has exactly one subject.
+
+=== Tasks
+
+`Work.Task` (table `work_tasks`) has a title, notes, `due_on`, a state
+(`:not_started`, `:working`, `:waiting`, `:done`), where it comes from
+(`intake_id`, `system_id`, both deleted with their record) and who does
+it: `assignee_user_id`, `assignee_person_id` or `for_assistant`.
+`Changes.OneAssignee` keeps those three exclusive: setting one clears the
+others. `Changes.StampState` sets `started_at` the first time a task
+leaves `:not_started` and `done_at` when it becomes `:done`, clearing
+`done_at` when it is opened again.
+
+Every member reads the tenant's tasks and adds one. `:edit`,
+`:set_state`, `:attach_conversation` and the destroy are allowed to a
+tenant admin, the task's user, its creator, and anyone on a task given to
+the assistant (the assistant acts as the user whose key it holds). A key
+is held to its own role.
+
+`Work.TimeEntry` (table `work_time_entries`) records minutes a person
+spent; `Tasks.finish/3` writes it and the `:done` state in one
+transaction.
+
+=== The assistant's tasks and its time
+
+**Give to the assistant** pushes `alternera:ask-assistant-now` with
+`fresh: true` and `Tasks.brief/1` as the text, which opens a new
+assistant conversation. The assistant calls `start_task`;
+`Tasks.start_by_assistant/2` reads the conversation id from the actor's
+key (`ApiKey.from_actor/1`) and refuses an actor without one, then
+`:attach_conversation` stores it and sets `:working`. `finish_task`
+writes `result` and `:done` or `:waiting`.
+
+The assistant's time is not stored on the task. `Tasks.agent_minutes/2`
+sums `stats->>'duration_ms'` of the `kind = 'result'` rows of each
+task's conversation in `assistant_messages`, in one SQL query, and
+rounds up to whole minutes. It reads the table directly because `Work`
+sits below `Assistant` in the boundaries: `ExportImport` depends on
+`Work`, and `Assistant` on `ExportImport`.
+
+`Tasks.suggest_estimate/3` lists up to five finished (`:done`) requests
+naming any of the same systems that recorded time, with their agent and
+people minutes; the Scope tab shows them under the estimate.
+
+=== Where it shows
+
+`Live.Components.TasksPanel` is the one list: the Work page's **Tasks**
+(scope `:all`, grouped Yours, The assistant's, Other people's), a
+request's **Work** tab (`{:intake, id}`, with a Time column), a system's
+**Tasks** (`{:system, id}`) and a person's (`{:person, id, user_id}`,
+which `Tasks.list/3` reads as the tasks given to the person or to their
+login). After a change it sends its LiveView `{:tasks_changed, scope}`.
+
+The request page shows **Review**, **Scope**, **Work** and **Hand over**
+to `Builder.builder?/3`: a tenant admin or the request's builder, on any
+request past draft. A builder lands on Review while the request is
+submitted or needs information, and on Work once it is approved or in
+progress. **Hand over and mark as done** posts the message as a note in
+the request's conversation and transitions to `:done` with it as the
+note.
+
+=== MCP and export
+
+`Mcp.WorkTools` offers `list_tasks`, `add_task`, `update_task`,
+`start_task`, `finish_task` and `plan_request`, in the assistant's scope
+(`ToolScope`) and the router's tool list. Format version 24
+(`ExportImport.WorkRecords`) writes `work_tasks/<id>.yaml` with the
+intakes, a task's origin by request id and title or system key, who does
+it by email, person name or `assistant`, and its time entries; the
+intake documents carry the plan fields, the yeses by system key. The
+assistant's time does not travel: an imported task keeps its result and
+counts no agent time.

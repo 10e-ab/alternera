@@ -25,6 +25,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
 
   require Logger
 
+  alias Alternera.Assistant.IntakeLinks
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.DriftFixes
@@ -238,6 +239,14 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
 
           with {:ok, target} <- target,
                {:ok, result} <- Import.run(tenant_id, opts[:actor], args.text, target) do
+            with {:new, _attrs} <- target,
+                 do:
+                   IntakeLinks.link_created(
+                     opts[:actor],
+                     :api_definition,
+                     result.definition.id
+                   )
+
             {:ok,
              %{
                api_definition: summary(result.definition),
@@ -982,6 +991,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
 
     case ApiDefinition.create(attrs, opts) do
       {:ok, definition} ->
+        IntakeLinks.link_created(opts[:actor], :api_definition, definition.id)
         {:ok, definition |> summary() |> Map.put(:created, true)}
 
       {:error, error} ->

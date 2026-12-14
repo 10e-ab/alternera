@@ -78,7 +78,7 @@ defmodule AlterneraWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
-    :resources, :systems, :observatory, :docs, :settings or :admin; nil highlights none.
+    :resources, :systems, :work, :alerts, :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -148,6 +148,10 @@ defmodule AlterneraWeb.Layouts do
     when set. Like `user_tenants`, it arrives only when the page writes
     `environment_picker={@environment_picker}` on its `<Layouts.app>` tag.
     """
+
+  attr :alerts_count, :integer,
+    default: nil,
+    doc: "Open alerts nobody has, beside Alerts in the header (`AlterneraWeb.AlertsCount`)."
 
   attr :static_changed?, :boolean,
     default: false,
@@ -399,6 +403,24 @@ defmodule AlterneraWeb.Layouts do
             label="Systems"
             label_class="hidden 2xl:inline"
             shortcut="G Y"
+          />
+          <.nav_link
+            navigate={"/work" <> nav_query(@current_uri)}
+            active={@active_section == :work}
+            icon="hero-inbox-stack"
+            label="Work"
+            label_class="hidden 2xl:inline"
+            shortcut="G W"
+          />
+          <.nav_link
+            navigate={"/alerts" <> nav_query(@current_uri)}
+            active={@active_section == :alerts}
+            icon="hero-bell-alert"
+            label="Alerts"
+            label_class="hidden 2xl:inline"
+            shortcut="G E"
+            count={@alerts_count}
+            count_label="open, nobody has it"
           />
           <%= if Alternera.Features.observatory_enabled?() do %>
             <.nav_link
@@ -794,6 +816,100 @@ defmodule AlterneraWeb.Layouts do
     |> Enum.frequencies_by(& &1.title)
     |> Enum.flat_map(fn {title, count} -> if(count > 1, do: [title], else: []) end)
     |> MapSet.new()
+  end
+
+  @doc """
+  The frame of a guest's pages (plan 072 phase 9): the name, the guest's
+  own sections, and their menu. A guest has no tenant switcher, no search
+  and none of the member sections; what each page shows comes from the
+  person's parts.
+  """
+  attr :flash, :map, required: true
+  attr :person, :map, default: nil, doc: "the guest's person in People"
+  attr :active, :atom, default: :home
+  attr :tenants, :list, default: [], doc: "the tenants the user is a guest in"
+  attr :tenant_id, :string, default: nil, doc: "the one shown"
+  attr :clients, :list, default: [], doc: "the clients whose keys the guest handles"
+  slot :inner_block, required: true
+
+  def guest(assigns) do
+    ~H"""
+    <header class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+      <.link navigate="/guest" class="flex items-center gap-2 shrink-0" aria-label="Alternera">
+        <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" />
+        <span class="font-semibold text-gray-900 dark:text-white">Alternera</span>
+      </.link>
+      <nav class="flex items-center gap-1" aria-label="Your view">
+        <.link
+          navigate="/guest"
+          class={["alternera-tab px-3 py-2", @active == :home && "alternera-tab-active"]}
+          aria-current={@active == :home && "page"}
+        >
+          Home
+        </.link>
+        <.link
+          :if={@clients != []}
+          navigate={clients_href(@clients)}
+          id="guest-nav-clients"
+          class={["alternera-tab px-3 py-2", @active == :clients && "alternera-tab-active"]}
+          aria-current={@active == :clients && "page"}
+        >
+          Clients
+        </.link>
+        <.link
+          navigate="/guest/requests"
+          id="guest-nav-requests"
+          class={["alternera-tab px-3 py-2", @active == :requests && "alternera-tab-active"]}
+          aria-current={@active == :requests && "page"}
+        >
+          Requests
+        </.link>
+      </nav>
+      <span class="grow"></span>
+      <.actions_menu
+        :if={@person}
+        id="guest-menu"
+        palette_scope="You"
+        trigger_class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100"
+      >
+        <:trigger>
+          <span class="alternera-avatar" aria-hidden="true">{guest_initials(@person.name)}</span>
+          {@person.name}
+          <.icon name="hero-chevron-down" class="w-3.5 h-3.5" />
+        </:trigger>
+        <:group :if={length(@tenants) > 1}>
+          <.link
+            :for={tenant <- @tenants}
+            navigate={"/guest?tenant=#{tenant.id}"}
+            class="alternera-menu-item"
+            id={"guest-tenant-#{tenant.id}"}
+            aria-current={tenant.id == @tenant_id && "true"}
+          >
+            {if tenant.id == @tenant_id, do: "✓ ", else: ""}{tenant.name}
+          </.link>
+        </:group>
+        <:group>
+          <.link href="/sign-out" method="delete" class="alternera-menu-item" id="guest-sign-out">
+            Sign out
+          </.link>
+        </:group>
+      </.actions_menu>
+    </header>
+    <main class="px-4 sm:px-6 lg:px-8 py-6 max-w-5xl mx-auto">
+      {render_slot(@inner_block)}
+    </main>
+    <.flash_group flash={@flash} />
+    """
+  end
+
+  defp clients_href([client]), do: "/guest/clients/#{client.id}"
+  defp clients_href(_clients), do: "/guest#guest-clients"
+
+  defp guest_initials(name) do
+    case String.split(name) do
+      [one] -> one |> String.slice(0, 2) |> String.upcase()
+      words -> words |> Enum.take(2) |> Enum.map_join(&String.first/1) |> String.upcase()
+    end
   end
 
   @doc """
@@ -1250,6 +1366,8 @@ defmodule AlterneraWeb.Layouts do
   attr :label, :string, required: true
   attr :label_class, :string, default: "hidden xl:inline"
   attr :shortcut, :string, default: nil
+  attr :count, :integer, default: nil, doc: "A count shown after the label when above 0."
+  attr :count_label, :string, default: nil
 
   # The anchor is written out rather than routed through `<.link navigate=>` on
   # purpose. `link/1` declares everything except href as `attr :rest, :global`
@@ -1284,6 +1402,14 @@ defmodule AlterneraWeb.Layouts do
       <%!-- Below lg the link is a row of the folded menu, which always
            shows its name. --%>
       <span class={[@label_class, "max-lg:inline ml-1"]}>{@label}</span>
+      <span
+        :if={@count && @count > 0}
+        class="alternera-count ml-1"
+        title={"#{@count} #{@count_label}"}
+        aria-label={"#{@count} #{@count_label}"}
+      >
+        {@count}
+      </span>
     </a>
     """
   end

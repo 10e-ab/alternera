@@ -1,50 +1,49 @@
 defmodule AlterneraWeb.SystemsLive do
   @moduledoc """
-  The Systems page (spec 070), `/systems`: the external systems the
-  tenant's integrations connect (`Landscape.ExternalSystem`), each with its
-  endpoints and its traffic over a window, and the hosts traffic reached
-  that no system claims.
+  The Systems page, `/systems` (the context module, `system-page.html`):
+  the systems the tenant's integrations connect, as cards or as a map, and
+  the hosts traffic reached that no system claims yet.
 
-    * **Systems**: name, key, kind, lifecycle, criticality, endpoints, and
-      the hosts, connections and bytes of the window per system
-      (`Landscape.Traffic.by_system/2`).
-    * **Unassigned hosts**: `Traffic.unassigned/3`, the hosts no endpoint
-      claims and nobody dismissed. A tenant admin ticks hosts and creates a
-      system from them, adds them to a system (`Systems.add_hosts/3`, all
-      or none) or dismisses them (`Systems.dismiss/3`).
-    * **Dismissed hosts**: every dismissed host, with its traffic of the
-      window when it had any, and Restore (`Systems.restore/3`).
+    * **Cards**: each system's kind, one sentence, its calls per day over
+      the last seven days, how it is doing and its calls. "1 thing to look
+      at" when at least 5% of at least 20 calls failed.
+    * **Map**: the generated picture of the landscape
+      (`AlterneraWeb.Components.Picture.landscape/1`): who calls through
+      Alternera on the left, the flows (pipelines) in the middle, the systems
+      they call on the right, all from the recorded calls. Its filters
+      (find, kind, owner, pipeline) keep only the calls that match.
+    * **Seen in traffic, not named yet**: the hosts no system claims and
+      nobody ignored, with a guess (`Landscape.Guess`) and the action that
+      goes with it: add it to the system it probably belongs to, name it as
+      a new system, or ignore it.
 
-  The window (24 hours, 7 days, 30 days) is `?days=` in the URL. The
-  traffic is read with `start_async/3`, so the page renders at once; a
-  failed read is logged and shown as such, with no figures (see
-  `SystemsLive.Components`). A write rereads the systems and the dismissed
-  hosts and re-derives the views from the traffic already read: what a
-  host's traffic was does not change, only whose it is.
-
-  Every read and write runs through `Landscape.Systems` as the signed-in
-  user, so the resources' policies decide (tenant admins write, every
-  member reads). The page shows the write controls only to a tenant admin
-  or super admin (`Components.can_admin?/3`), and each write event checks
-  that again.
-
-  A system's own page is `SystemsLive.Show`.
+  The figures are read once connected, off the process
+  (`Landscape.Overview`); a failed read says so and shows no figures. A
+  tenant admin writes; everyone else reads.
   """
 
   use AlterneraWeb, :live_view
 
   require Logger
 
-  import AlterneraWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
+  import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.SystemsLive.Components
 
   alias Alternera.ErrorMessage
+  alias Alternera.Landscape.Calls
+  alias Alternera.Landscape.Guess
+  alias Alternera.Landscape.Overview
+  alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Landscape.Traffic
+  alias AlterneraWeb.Components.Picture
+  alias AlterneraWeb.SystemsLive.Filter
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @write_events ~w(new_system save_system open_add_to_system add_to_system dismiss restore)
+  @days 7
+  @cards_up_to 12
+  @write_events ~w(new_system save_system add_host ignore_host restore_host)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -61,105 +60,117 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
      |> assign(:can_admin, can_admin?(user, tenant_id, socket.assigns[:mount_memberships]))
-     |> assign(:days, nil)
-     |> assign(:traffic, :loading)
      |> assign(:systems, [])
      |> assign(:dismissed_hosts, [])
+     |> assign(:people_count, 0)
      |> assign(:list_error, nil)
-     |> assign(:system_stats, %{})
-     |> assign(:unassigned, [])
-     |> assign(:dismissed_traffic, %{})
-     |> assign(:selected, MapSet.new())
-     |> assign(:dismissed_open, false)
+     |> assign(:overview, :loading)
+     |> assign(:show_as, "cards")
+     |> assign(:detailed, true)
+     |> assign(:filters, Filter.empty())
+     |> assign(:filters_collapsed, false)
+     |> assign(:open_groups, MapSet.new())
+     |> assign(:ignored_open, false)
+     |> assign(:all_unnamed, false)
      |> assign(:modal, nil)
      |> assign(:system_form, new_system_form())
      |> assign(:key_edited, false)
      |> assign(:form_error, nil)
-     |> assign(:add_form, to_form(%{"system_id" => ""}, as: :add))
-     |> load_registry()}
+     |> load_registry()
+     |> read_overview()}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
-    days = parse_days(params)
+    show_as = if params["as"] == "map", do: "map", else: "cards"
+    {:noreply, assign(socket, :show_as, show_as)}
+  end
 
-    if days == socket.assigns.days do
-      {:noreply, socket}
+  defp read_overview(%{assigns: %{tenant_id: nil}} = socket), do: socket
+
+  defp read_overview(socket) do
+    if connected?(socket) do
+      tenant_id = socket.assigns.tenant_id
+      matcher = Systems.matcher_of(socket.assigns.systems)
+      {from, to} = Overview.window(@days)
+
+      socket
+      |> assign(:overview, :loading)
+      |> start_async(:overview, fn -> Overview.read(tenant_id, matcher, from, to) end)
     else
-      {:noreply, socket |> assign(:days, days) |> read_traffic()}
+      socket
     end
   end
 
-  # The traffic of the window, off the LiveView process (only once
-  # connected: `start_async/3` runs nothing on the static render).
-  defp read_traffic(socket) do
-    tenant_id = socket.assigns.tenant_id
-    {from, to} = window(socket.assigns.days)
-
-    socket = assign(socket, :traffic, :loading) |> derive()
-
-    if tenant_id,
-      do: start_async(socket, :traffic, fn -> Traffic.read(tenant_id, from, to) end),
-      else: socket
-  end
-
   @impl true
-  def handle_async(:traffic, {:ok, {:ok, rows}}, socket),
-    do: {:noreply, socket |> assign(:traffic, {:ok, rows}) |> derive()}
+  def handle_async(:overview, {:ok, {:ok, overview}}, socket),
+    do: {:noreply, assign(socket, :overview, {:ok, overview})}
 
-  def handle_async(:traffic, {:ok, {:error, error}}, socket) do
+  def handle_async(:overview, {:ok, {:error, error}}, socket) do
     Logger.error(
-      "Systems: failed to read the traffic of tenant #{socket.assigns.tenant_id}: " <>
-        inspect(error)
+      "Systems: failed to read the traffic of #{socket.assigns.tenant_id}: #{inspect(error)}"
     )
 
-    {:noreply, socket |> assign(:traffic, :failed) |> derive()}
+    {:noreply, assign(socket, :overview, :failed)}
   end
 
-  def handle_async(:traffic, {:exit, reason}, socket) do
+  def handle_async(:overview, {:exit, reason}, socket) do
     Logger.error(
-      "Systems: the traffic read of tenant #{socket.assigns.tenant_id} exited: " <>
-        inspect(reason)
+      "Systems: the traffic read of #{socket.assigns.tenant_id} exited: #{inspect(reason)}"
     )
 
-    {:noreply, socket |> assign(:traffic, :failed) |> derive()}
+    {:noreply, assign(socket, :overview, :failed)}
   end
 
   # ── events ──────────────────────────────────────────────────────────
 
   @impl true
-  def handle_event("window", %{"days" => days}, socket) do
-    query = Map.put(socket.assigns.tenant_query, "days", days)
-    {:noreply, push_patch(socket, to: href(query, "/systems"))}
+
+  def handle_event("show_as", %{"as" => as}, socket) do
+    query = if as == "map", do: %{"as" => "map"}, else: %{}
+    {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/systems", query))}
   end
 
-  def handle_event("toggle_dismissed", _params, socket),
-    do: {:noreply, update(socket, :dismissed_open, &(!&1))}
+  def handle_event("filters", %{"filters" => filters}, socket),
+    do:
+      {:noreply, assign(socket, filters: Filter.from_params(filters), open_groups: MapSet.new())}
 
-  def handle_event("toggle_host", %{"host" => host}, socket) do
-    selected = socket.assigns.selected
+  def handle_event("clear_filters", _params, socket),
+    do: {:noreply, assign(socket, filters: Filter.empty(), open_groups: MapSet.new())}
 
-    selected =
-      if MapSet.member?(selected, host),
-        do: MapSet.delete(selected, host),
-        else: MapSet.put(selected, host)
+  def handle_event("toggle_filters", _params, socket),
+    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
 
-    {:noreply, assign(socket, :selected, selected)}
-  end
+  def handle_event("refresh", _params, socket), do: {:noreply, read_overview(socket)}
 
-  def handle_event("toggle_all_hosts", _params, socket) do
-    hosts = MapSet.new(socket.assigns.unassigned, & &1.host)
+  def handle_event("open_group", %{"group" => key}, socket),
+    do: {:noreply, update(socket, :open_groups, &MapSet.put(&1, key))}
 
-    selected =
-      if hosts != MapSet.new() and MapSet.subset?(hosts, socket.assigns.selected),
-        do: MapSet.new(),
-        else: hosts
+  def handle_event("group_again", _params, socket),
+    do: {:noreply, assign(socket, :open_groups, MapSet.new())}
 
-    {:noreply, assign(socket, :selected, selected)}
-  end
+  def handle_event("detail", %{"detail" => detail}, socket),
+    do: {:noreply, assign(socket, :detailed, detail == "detailed")}
+
+  def handle_event("toggle_all_unnamed", _params, socket),
+    do: {:noreply, update(socket, :all_unnamed, &(!&1))}
+
+  def handle_event("toggle_ignored", _params, socket),
+    do: {:noreply, update(socket, :ignored_open, &(!&1))}
 
   def handle_event("close_modal", _params, socket),
     do: {:noreply, assign(socket, modal: nil, form_error: nil)}
+
+  def handle_event("change_system", %{"system" => params} = all, socket) do
+    key_edited = socket.assigns.key_edited or all["_target"] == ["system", "key"]
+
+    params =
+      if key_edited,
+        do: params,
+        else: Map.put(params, "key", suggested_key(params["name"]))
+
+    {:noreply, assign(socket, system_form: to_form(params, as: :system), key_edited: key_edited)}
+  end
 
   def handle_event(event, params, socket) when event in @write_events do
     if socket.assigns.can_admin do
@@ -173,22 +184,8 @@ defmodule AlterneraWeb.SystemsLive do
     end
   end
 
-  def handle_event("change_system", %{"system" => params} = all, socket) do
-    key_edited = socket.assigns.key_edited or all["_target"] == ["system", "key"]
-
-    params =
-      if key_edited,
-        do: params,
-        else: Map.put(params, "key", suggested_key(params["name"]))
-
-    {:noreply, assign(socket, system_form: to_form(params, as: :system), key_edited: key_edited)}
-  end
-
   defp write_event("new_system", params, socket) do
-    hosts =
-      if params["from"] == "selection",
-        do: selected_hosts(socket),
-        else: []
+    hosts = if params["host"], do: [params["host"]], else: []
 
     {:noreply,
      assign(socket,
@@ -201,16 +198,18 @@ defmodule AlterneraWeb.SystemsLive do
 
   defp write_event("save_system", %{"system" => params}, socket) do
     %{tenant_id: tenant_id, current_user: actor} = socket.assigns
-    attrs = system_attrs(params)
 
-    case Systems.create(tenant_id, actor, attrs, endpoint_lines(params["endpoints"])) do
+    case Systems.create(
+           tenant_id,
+           actor,
+           system_attrs(params),
+           endpoint_lines(params["endpoints"])
+         ) do
       {:ok, system} ->
         {:noreply,
          socket
-         |> assign(modal: nil, form_error: nil, selected: MapSet.new())
-         |> put_flash(:info, "System #{system.name} created.")
-         |> load_registry()
-         |> derive()}
+         |> assign(modal: nil, form_error: nil)
+         |> push_navigate(to: href(socket.assigns.tenant_query, "/systems/#{system.key}"))}
 
       {:error, error} ->
         Logger.error("Systems: failed to create a system in #{tenant_id}: #{inspect(error)}")
@@ -223,93 +222,77 @@ defmodule AlterneraWeb.SystemsLive do
     end
   end
 
-  defp write_event("open_add_to_system", _params, socket) do
-    {:noreply,
-     assign(socket,
-       modal: :add_to_system,
-       add_form: to_form(%{"system_id" => ""}, as: :add),
-       form_error: nil
-     )}
-  end
-
-  defp write_event("add_to_system", %{"add" => %{"system_id" => id}}, socket) do
-    hosts = selected_hosts(socket)
-
+  defp write_event("add_host", %{"host" => host, "system" => id}, socket) do
     case Enum.find(socket.assigns.systems, &(&1.id == id)) do
       nil ->
-        Logger.error("Systems: add_to_system named no system of the list: #{inspect(id)}")
-        {:noreply, assign(socket, :form_error, "Choose a system.")}
+        Logger.error("Systems: add_host named no system of the list: #{inspect(id)}")
+        {:noreply, put_flash(socket, :error, "That system is not there any more.")}
 
       system ->
-        case Systems.add_hosts(system, socket.assigns.current_user, hosts) do
-          {:ok, endpoints} ->
+        case Systems.add_hosts(system, socket.assigns.current_user, [host]) do
+          {:ok, _system} ->
             {:noreply,
              socket
-             |> assign(modal: nil, form_error: nil, selected: MapSet.new())
-             |> put_flash(:info, "Added #{plural(length(endpoints), "host")} to #{system.name}.")
+             |> put_flash(:info, "#{host} is now part of #{system.name}.")
              |> load_registry()
-             |> derive()}
+             |> read_overview()}
 
           {:error, error} ->
-            Logger.error(
-              "Systems: failed to add #{inspect(hosts)} to system #{system.id}: #{inspect(error)}"
-            )
+            Logger.error("Systems: failed to add #{host} to #{system.id}: #{inspect(error)}")
 
-            {:noreply, assign(socket, :form_error, ErrorMessage.human(error))}
+            {:noreply,
+             put_flash(socket, :error, "Could not add #{host}: " <> ErrorMessage.human(error))}
         end
     end
   end
 
-  defp write_event("dismiss", _params, socket) do
-    hosts = selected_hosts(socket)
+  defp write_event("ignore_host", %{"host" => host}, socket) do
     %{tenant_id: tenant_id, current_user: actor} = socket.assigns
 
-    case Systems.dismiss(tenant_id, actor, hosts) do
-      {:ok, count} ->
-        {:noreply,
-         socket
-         |> assign(:selected, MapSet.new())
-         |> put_flash(:info, "Dismissed #{plural(count, "host")}.")
-         |> load_registry()
-         |> derive()}
+    case Systems.dismiss(tenant_id, actor, [host]) do
+      {:ok, _} ->
+        {:noreply, load_registry(socket)}
 
       {:error, error} ->
-        Logger.error(
-          "Systems: failed to dismiss #{inspect(hosts)} in #{tenant_id}: #{inspect(error)}"
-        )
+        Logger.error("Systems: failed to ignore #{host} in #{tenant_id}: #{inspect(error)}")
 
-        {:noreply, put_flash(socket, :error, "Could not dismiss: " <> ErrorMessage.human(error))}
+        {:noreply,
+         put_flash(socket, :error, "Could not ignore #{host}: " <> ErrorMessage.human(error))}
     end
   end
 
-  defp write_event("restore", %{"host" => host}, socket) do
+  defp write_event("restore_host", %{"host" => host}, socket) do
     %{tenant_id: tenant_id, current_user: actor} = socket.assigns
 
     case Systems.restore(tenant_id, actor, [host]) do
-      {:ok, _count} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "#{host} is back among the unassigned hosts.")
-         |> load_registry()
-         |> derive()}
+      {:ok, _} ->
+        {:noreply, load_registry(socket)}
 
       {:error, error} ->
         Logger.error("Systems: failed to restore #{host} in #{tenant_id}: #{inspect(error)}")
-        {:noreply, put_flash(socket, :error, "Could not restore: " <> ErrorMessage.human(error))}
+
+        {:noreply,
+         put_flash(socket, :error, "Could not restore #{host}: " <> ErrorMessage.human(error))}
     end
   end
 
   # ── data ────────────────────────────────────────────────────────────
 
   defp load_registry(%{assigns: %{tenant_id: nil}} = socket),
-    do: assign(socket, :list_error, "Choose a tenant to see its systems.")
+    do: assign(socket, list_error: "Pick a tenant to see its systems.")
 
   defp load_registry(socket) do
     %{tenant_id: tenant_id, current_user: actor} = socket.assigns
 
     with {:ok, systems} <- Systems.list(tenant_id, actor),
-         {:ok, dismissed} <- Systems.dismissed_hosts(tenant_id, actor) do
-      assign(socket, systems: systems, dismissed_hosts: dismissed, list_error: nil)
+         {:ok, dismissed} <- Systems.dismissed_hosts(tenant_id, actor),
+         {:ok, people} <- People.list(tenant_id, actor) do
+      assign(socket,
+        systems: systems,
+        dismissed_hosts: dismissed,
+        people_count: length(people),
+        list_error: nil
+      )
     else
       {:error, error} ->
         Logger.error("Systems: failed to read the systems of #{tenant_id}: #{inspect(error)}")
@@ -317,63 +300,91 @@ defmodule AlterneraWeb.SystemsLive do
         assign(socket,
           systems: [],
           dismissed_hosts: [],
-          list_error: "The systems could not be read: " <> ErrorMessage.human(error)
+          list_error: "The systems could not be read."
         )
     end
   end
-
-  # The views of the traffic: per system, unassigned, dismissed. Hosts
-  # selected that left the unassigned list leave the selection.
-  defp derive(socket) do
-    case socket.assigns.traffic do
-      {:ok, rows} ->
-        matcher = Systems.matcher_of(socket.assigns.systems)
-        dismissed = MapSet.new(socket.assigns.dismissed_hosts, & &1.host)
-        by_system = Traffic.by_system(rows, matcher)
-        unassigned = Traffic.unassigned(rows, matcher, dismissed)
-        hosts = MapSet.new(unassigned, & &1.host)
-
-        assign(socket,
-          system_stats: Map.new(by_system, fn {id, hosts} -> {id, Traffic.totals(hosts)} end),
-          unassigned: unassigned,
-          dismissed_traffic: Map.new(Traffic.dismissed(rows, matcher, dismissed), &{&1.host, &1}),
-          selected: MapSet.intersection(socket.assigns.selected, hosts)
-        )
-
-      _loading_or_failed ->
-        assign(socket,
-          system_stats: %{},
-          unassigned: [],
-          dismissed_traffic: %{},
-          selected: MapSet.new()
-        )
-    end
-  end
-
-  defp selected_hosts(socket),
-    do: selected_hosts(socket.assigns.unassigned, socket.assigns.selected)
-
-  @doc false
-  # The selected hosts in the order of the list, busiest first.
-  def selected_hosts(unassigned, selected),
-    do: for(row <- unassigned, MapSet.member?(selected, row.host), do: row.host)
 
   defp suggested_key(name) do
     if String.trim(name || "") == "", do: "", else: Systems.suggest_key(name)
   end
 
-  defp plural(1, noun), do: "1 #{noun}"
-  defp plural(count, noun), do: "#{count} #{noun}s"
+  # ── what the template shows ─────────────────────────────────────────
+
+  @doc "Above this many systems the list is a table rather than cards."
+  def cards_up_to, do: @cards_up_to
 
   @doc false
-  # The figures of a system for the window: totals, or nil when there is
-  # no traffic to show (loading or failed).
-  def stats({:ok, _rows}, stats, system_id),
-    do: Map.get(stats, system_id, %{hosts: 0, connections: 0, bytes_total: 0})
+  def cards(entries, overview) do
+    Enum.map(entries, fn entry ->
+      summary = summary(overview, entry.system.id)
+      %{system: entry.system, summary: summary, health: health(summary)}
+    end)
+  end
 
-  def stats(_loading_or_failed, _stats, _system_id), do: nil
+  @doc "A share of failed calls as a person reads it: 2.4%, or - with no calls."
+  def failed_share(%{calls: 0}), do: "-"
+
+  def failed_share(%{calls: calls, failed: failed}),
+    do: "#{Float.round(failed * 100 / calls, 1)}%"
+
+  defp summary({:ok, %{calls: calls}}, id), do: Calls.for_system(calls, id)
+  defp summary(_overview, _id), do: nil
 
   @doc false
-  def endpoint_patterns(system),
-    do: system.endpoints |> Enum.map(& &1.host_pattern) |> Enum.uniq()
+  def health(nil), do: {"none", "No figures"}
+  def health(%{calls: 0}), do: {"none", "No calls in #{@days} days"}
+
+  def health(%{calls: calls, failed: failed}) when calls >= 20 and failed / calls >= 0.05,
+    do: {"warn", "1 thing to look at"}
+
+  def health(_summary), do: {"ok", "Working normally"}
+
+  @doc false
+  def owner_name(system) do
+    case Enum.find(system.roles || [], &(&1.part == :decides)) do
+      nil -> "No owner yet"
+      role -> role.person.name
+    end
+  end
+
+  @doc false
+  def sub_line(system) do
+    kind = kind_label(system.kind)
+    if system.criticality == :critical, do: kind <> " · critical", else: kind
+  end
+
+  @doc false
+  def unnamed(systems, dismissed, {:ok, overview}) do
+    matcher = Systems.matcher_of(systems)
+    ignored = MapSet.new(dismissed, & &1.host)
+
+    overview.rows
+    |> Traffic.unassigned(matcher, ignored)
+    |> Enum.map(fn row ->
+      {calls, _failed} = Calls.host_calls(overview.calls, row.host)
+      flows = Map.get(overview.calls.host_flows, row.host, [])
+
+      %{
+        host: row.host,
+        calls: calls,
+        connections: row.connections,
+        guess: Guess.for_host(row.host, systems, flows),
+        pipeline_names: Enum.map(flows, &Map.get(overview.pipeline_names, &1, "a pipeline"))
+      }
+    end)
+    |> Enum.sort_by(&{-&1.calls, -&1.connections, &1.host})
+  end
+
+  def unnamed(_systems, _dismissed, _overview), do: []
+
+  @doc false
+  def host_count({:ok, overview}),
+    do: overview.rows |> Enum.map(& &1.host) |> Enum.uniq() |> length()
+
+  def host_count(_overview), do: nil
+
+  @doc false
+  def landscape_mermaid(%{left: left, right: right, flows: flows}),
+    do: Picture.mermaid(Enum.map(left ++ right, &{&1.id, &1.name}), flows)
 end

@@ -23,12 +23,25 @@ defmodule Alternera.Landscape.ExternalSystem do
     domain: Alternera.Landscape,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshPaperTrail.Resource],
+    notifiers: [Alternera.Landscape.ChangedNotifier]
 
   @kinds [:saas, :erp, :database, :partner_api, :internal_service, :other]
   @lifecycles [:planned, :active, :retiring, :retired]
   @criticalities [:low, :medium, :high, :critical]
-  @fields [:key, :name, :kind, :description, :lifecycle, :criticality]
+  @prose [:what_it_is, :used_for, :good_to_know]
+  @fields [
+            :key,
+            :name,
+            :kind,
+            :description,
+            :lifecycle,
+            :criticality,
+            :run_by,
+            :requires_yes,
+            :callers
+          ] ++
+            @prose
 
   @doc "The kinds of system, in the order a picker offers them."
   def kinds, do: @kinds
@@ -38,6 +51,9 @@ defmodule Alternera.Landscape.ExternalSystem do
 
   @doc "The criticalities, lowest first."
   def criticalities, do: @criticalities
+
+  @doc "The prose sections of a system's About tab, in the order the page shows them."
+  def prose_fields, do: @prose
 
   @doc "The attributes a create or an update takes."
   def fields, do: @fields
@@ -98,6 +114,7 @@ defmodule Alternera.Landscape.ExternalSystem do
       primary? true
       require_atomic? false
 
+      change {Alternera.Landscape.Changes.DestroyRoles, key: :external_system_id}
       change {Alternera.Landscape.Changes.DestroyEndpoints, []}
     end
   end
@@ -137,6 +154,8 @@ defmodule Alternera.Landscape.ExternalSystem do
 
   validations do
     validate string_length(:name, min: 1, max: 120)
+
+    validate {Alternera.Landscape.Validations.Callers, []}
 
     validate match(:key, ~r/\A[a-z0-9][a-z0-9_-]{0,63}\z/) do
       message "is 1 to 64 lower-case letters, digits, - or _, starting with a letter or digit"
@@ -197,6 +216,53 @@ defmodule Alternera.Landscape.ExternalSystem do
       description "low, medium, high or critical."
     end
 
+    attribute :what_it_is, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000, trim?: false, allow_empty?: true
+      description "Prose: what the system is, who runs it and how it is reached."
+    end
+
+    attribute :used_for, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000, trim?: false, allow_empty?: true
+      description "Prose: what the tenant's integrations use it for through Alternera."
+    end
+
+    attribute :good_to_know, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000, trim?: false, allow_empty?: true
+      description "Prose: maintenance windows, quirks, anything a builder should know."
+    end
+
+    attribute :run_by, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 200
+      description "Who runs the system (the supplier, an internal team)."
+    end
+
+    attribute :requires_yes, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "When true, nothing is built against the system without its owner's yes: " <>
+                    "a request that names it cannot be approved without one."
+    end
+
+    attribute :callers, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "The clients and reverse sites that are this system calling Alternera: " <>
+                    "`client:<client id>` or `site:<reverse site id>`. Their calls count " <>
+                    "as the system's calls to Alternera."
+    end
+
     timestamps()
   end
 
@@ -207,6 +273,11 @@ defmodule Alternera.Landscape.ExternalSystem do
     end
 
     has_many :endpoints, Alternera.Landscape.SystemEndpoint do
+      public? true
+      sort inserted_at: :asc
+    end
+
+    has_many :roles, Alternera.Landscape.SystemRole do
       public? true
       sort inserted_at: :asc
     end

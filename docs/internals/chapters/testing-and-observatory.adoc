@@ -282,11 +282,19 @@ on Admin → Allowed addresses allows the requested host at that door and port
 (<<ssrf-allowlist-entries>>). The match is on the name as written, ignoring
 case, before any resolution. `config/dev.exs` and `config/test.exs` list
 `localhost@both` and `127.0.0.1@both`, since the suites reach their
-upstreams through both doors; `config/config.exs` leaves the list empty, so
+upstreams through both doors. `config/dev.exs` also lists
+`api.system-registry.localhost@forward` and
+`billing.system-registry.localhost@forward`: `system_registry_test.exs`
+needs two hosts under one domain, and an entry names a host exactly, so it
+cannot use `localhost` itself. `config/config.exs` leaves the list empty, so
 a release target, the local target of a release included, needs
 `SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both`, read at boot by
-`config/runtime.exs`. Nothing checks this before a system or load run:
-the requests come back as 502 "request blocked by SSRF protection", or
+`config/runtime.exs`, plus
+`api.system-registry.localhost@forward,billing.system-registry.localhost@forward`
+for that test, which asks the proxy before it runs and is skipped, naming
+the entries, when the guard refuses either name. Nothing else checks this
+before a system or load run: the requests come back as 502 "request
+blocked by SSRF protection", or
 as a 403 on a blind tunnel (<<inbound-lifecycle>>), and the tests fail one
 by one. The conformance runners that depend on a name being listed name it in
 their preflight, and a download run dials Maven Central and needs no

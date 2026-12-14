@@ -1,0 +1,219 @@
+---
+title: People
+section: Tenant administration
+order: 38
+summary: Keep a record of who asks for integrations, who decides about and looks after each system, and who has to be told.
+verified: "0.9.0"
+---
+
+**People** keeps the people and teams your integrations concern: who asks
+for them, who decides about each system, who looks after one, who has to be
+told, and the contacts at your suppliers. Most of them never log in to
+Alternera. It is the second view under [**Systems**](app:/systems): the
+**Systems** and **People** switch at the top of either list moves between
+them, or open [**People**](app:/people) directly.
+
+## The four parts
+
+What a person is to a system is one of four parts:
+
+- **Decides**: says yes or no to changes that touch the system, and gets
+  its alerts. One person decides about each system.
+- **Looks after it**: does the daily work in the system, and gets its
+  alerts and tasks.
+- **Is told**: kept informed, never asked, never given tasks.
+- **Outside contact**: someone at a supplier or a partner, reached by mail
+  only.
+
+A person has at most one part in a system. The part decides who is asked
+for a yes, who is told, and what the person would see with a login; there is
+no separate permission screen.
+
+## The list
+
+The list shows each person or team with what they do (or, for a team or an
+outside contact, what kind of contact they are), what they have a say about
+(their parts, or **Builds for every system** for a tenant admin), and their
+access:
+
+- **No login**: they hear from Alternera by mail only;
+- **Invited**: sent an invitation they have not opened yet;
+- **Logs in · sees N systems**: a member of the tenant, or a guest, who
+  sees the systems they have a part in;
+- **Admin**: a tenant admin.
+
+**Everyone**, **In the company** and **Outside** narrow the list, and so
+does the find box (name, what they do, where, mail). **N can log in** shows
+only those with a login.
+
+**Add a person** asks for the name, whether it is a person or a team, what
+they do, where they work, a mail address and whether they are outside the
+company, and opens the new page. Names are unique in the tenant.
+
+## A person's page
+
+The name and the line under it are edited in place: click, type, and the
+page saves when you leave the field and shows **Saved**. Under them, the
+access, where they work, the systems they decide about, and an absence that
+is under way or ahead.
+
+**About** holds three short texts written in place: what the person
+decides, how to work with them, and anything good to know.
+
+**Systems and roles** lists the person's part in each system with what it
+means and since when. Click the part to change it, or **No part** to take
+the person off the system. Choosing **Decides** for a system someone else
+decides about is refused, naming that rule. The form under the table adds a
+system.
+
+**Requests** lists the requests the person asked for or is building, and
+those on a system they have a part in. **Conversation** shows the messages
+on their page and what they said elsewhere, and **Files** their documents;
+see [Conversation and files](conversation.md). **Tasks** lists what is
+given to them, wherever it comes from; see
+[Building a request and tasks](work.md).
+
+**What … sees and is sent** shows what a login would show the person,
+worked out from their parts: deciding about or looking after a system shows
+its page, traffic, alerts and history, the requests that name it and the
+tasks about it; being told shows its page and its open alerts. It never
+shows other systems, pipelines, recorded traffic, secrets or other people's
+requests. A person who already logs in to the tenant can be linked to that
+login here; anyone else is invited as a guest (see
+[Guests](#guests)). The checkboxes say what the person is sent by mail;
+sending mail to anyone but you is part of licensing as well.
+
+The panel on the right shows how to reach the person (mail, phone and
+when), edited in place, and the details: where they work, what they do, who
+stands in while they are away, the absence itself, when they were added and
+who changed the record last.
+
+A system's page shows its people under **Who to talk to**, and the person
+who decides about it as its **Owner**.
+
+## Home
+
+**Home** (`/home`) is the page a person starts from. It is built from the
+person in People whose login you are, and their part in each system:
+
+- **Waiting for you**: each request in review that names a system you
+  decide about and has no yes from you yet, with **Read and answer**, which
+  opens the request.
+- **Your systems**: each system you have a part in, with your part, its
+  calls, failed share and typical answer over the last seven days, and its
+  open alerts.
+- **Lately on your systems**: the newest things said about them, and on the
+  requests that name them, in the last two weeks.
+
+If your login is not a person in People yet, Home says so; pick your login
+on your entry's **What they see and are sent** tab. A tenant admin sees any
+person's Home from that same tab with **See their Home**, to check what a
+login would show them.
+
+## Guests
+
+A guest is a person you invite to log in with the role Guest instead of
+a member's role. What a guest sees always follows from their parts, as
+the **What … sees and is sent** tab shows: there is nothing to tick, and
+the role is given only by the invitation, never by hand, so guests are
+not listed on the Users tab. A login for someone other than the admin is
+part of licensing, and the invitation goes by mail, so the installation
+must send mail.
+
+**Invite …** on that tab opens the invitation: the address it goes to,
+what the person will and will not see, how they sign in, and the text of
+the invitation, drafted from their parts, which you can change. They sign
+in with:
+
+- **A link by mail each time**: nothing to remember; each link works once
+  and for 15 minutes;
+- **A password they choose**: set the first time; you never see it.
+
+**Send the invitation** mails it. Until it is opened the tab shows
+**Invited**, with **See the mail**, **Send again** (with a new link) and
+**Withdraw**. The link in the invitation works for seven days and only
+once; sending it again or withdrawing it ends the link sent before.
+Opening the link uses nothing up, so a mail program that checks links
+first does not spend it: the person's own click on **Go to my view** does.
+
+Opening it, the person checks the name others see, how they sign in from
+now on and what they are told by mail, and comes in to their own Home. A
+guest who opens a member page is sent there; a guest has no API, MCP or
+assistant either. Someone invited as a guest into two tenants switches
+between them in the menu under their name. A guest's pages copy the
+member ones, cut to what their parts allow:
+
+- **Home**: a "This is your view" card until they close it, the requests
+  waiting for their yes, their systems with the last seven days and open
+  alerts, and what was said lately on what they see.
+- **A system**: what it is, its alerts and who has a part in it; for a
+  system they decide about or look after, also the requests that name it
+  and its last seven days. A system they are only told about says so.
+- **Requests**: those that name a system they decide about or look after,
+  and those they asked for. A request shows what it means for their
+  systems, the whole request and its conversation, where they can write.
+  While it waits for their yes, **Your answer** offers **Yes, go ahead**
+  (the yes goes on the request with their note, as when the builder
+  records one), **Ask a question first** and **No**, which needs a reason;
+  both go into the conversation.
+- **Ask for something**: the need in their own words, the kind of
+  request and which of their systems it is about. It reaches the team as
+  a submitted request, with their words as its first message.
+- **A client** whose keys they handle (see below): its plan, what it has
+  used today, the APIs it may call, its keys and what happened with them.
+
+Later they sign in on the sign-in page, with their password or
+with **Send me a link**; the page says the same whether or not the address
+has a login, and a link that has run out has a page of its own that offers
+a new one.
+
+Afterwards the tab shows when they were last here, how they sign in and on
+how many devices, with **Sign … out everywhere**, which ends every
+session, and **Take the login away**: they are signed out at once, keep
+their parts and what they wrote, and hear by mail as before. Under it,
+**What … has done here** lists the invitation, its opening, their
+sign-ins and who signed them out. Under Admin, Users a guest has the
+badge **Guest**.
+
+### Handling a client's keys
+
+On the **Systems and roles** tab, under **Clients**, you can give a
+person the part **Handles its keys** in one of the tenant's clients
+([**Clients**](app:/tenants/{tenant}?tenants_tab=clients)). It is the only part given there alone: it is
+about a secret, so no part in a system brings it along. With a login,
+the person then finds the client on their Home and under **Clients** in
+the header, and on its page:
+
+- **Make a key**, named for where it is used. The key is shown once,
+  with a copy button; only a hash of it is stored, so nobody can look it
+  up later, an admin included.
+- **Replace** makes a new key of the same name and keeps the old one
+  working for seven more days, so the caller can move over without a
+  stop; the old one then offers **End it now**.
+- **End it now** and **Remove** stop a key at once, after a second click
+  to be sure.
+- **What happened with the keys** lists who made, replaced, ended and
+  removed which key. You see the same list in the client's API keys
+  window.
+
+They cannot change which APIs the client may call or its plan; **Ask
+for more** opens a request to the team. Someone invited with only this
+part sees the client and nothing else.
+
+## Seen in mail
+
+Under the list, **Seen in mail, not added yet** lists the addresses that
+wrote or were copied on [mail forwarded to Alternera](conversation.md#mail-forwarded-to-alternera)
+and that nobody here has: the address, how many mails and the subject of
+the last one, and what it looks like (the name the mail gave, or an
+automatic sender such as a no-reply address). **Add** makes a person with
+that name and address and opens their page; **Ignore** says the address
+does not matter, and it is not listed again. A tenant admin adds and
+ignores.
+
+## Who can do what
+
+Every member who can read the tenant's systems can read its people.
+Adding, changing and deleting people and their parts needs the
+`tenant_admin` role. The same rules hold over [MCP](mcp.md). People and
+their parts are part of a tenant's [export and import](import-export.md).

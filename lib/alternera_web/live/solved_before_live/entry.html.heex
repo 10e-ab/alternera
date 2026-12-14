@@ -1,0 +1,369 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={href(@tenant_query, "/alerts/kb")}
+  active_section={:alerts}
+>
+  <%!-- A NEW ENTRY: created by the first thing written into it --%>
+  <div :if={@live_action == :new} class="alternera-page" id="kb-new-page">
+    <.page_crumbs items={[
+      {"Alerts", href(@tenant_query, "/alerts")},
+      {"Solved before", href(@tenant_query, "/alerts/kb")},
+      {"New entry", nil}
+    ]} />
+    <.page_titlebar
+      id="kb-new"
+      title=""
+      title_placeholder="Untitled entry"
+      lede=""
+      editable={true}
+      title_field="title"
+      lede_field="summary"
+      lede_placeholder="Say in one sentence what goes wrong."
+    >
+      <:help><.help_link topic={:solved_before_entry} /></:help>
+      <:actions>
+        <span class="alternera-pill alternera-pill-gray">Not published</span>
+      </:actions>
+    </.page_titlebar>
+
+    <div class="alternera-page-meta">
+      <span>
+        System
+        <.inline_pick
+          id="kb-new-system"
+          field="system"
+          value=""
+          label="Pick one"
+          options={system_options(@systems)}
+          strong={true}
+        />
+      </span>
+      <span>Written by <strong>you</strong></span>
+    </div>
+
+    <div class="alternera-card p-4 mb-4" id="kb-start-from">
+      <p class="text-sm mb-3">Start from something, or write straight into the sections below.</p>
+      <div class="grid gap-3 sm:grid-cols-3">
+        <div class="alternera-card p-3">
+          <b class="text-sm">From an alert that is over</b>
+          <p class="alternera-page-note mb-2">
+            The assistant drafts it from what happened and what was written.
+          </p>
+          <p :if={@alerts == []} class="alternera-page-note">
+            No alert has ended in the last 90 days.
+          </p>
+          <div :for={alert <- @alerts} class="mb-1">
+            <AlterneraWeb.Components.AskAssistant.button
+              id={"kb-from-alert-#{alert.id}"}
+              label={"#{Book.label(alert)}: #{alert.title}"}
+              variant="secondary"
+              size="small"
+              icon={false}
+              text={new_prompt(:alert, alert)}
+            />
+          </div>
+        </div>
+        <div class="alternera-card p-3">
+          <b class="text-sm">From text you paste</b>
+          <p class="alternera-page-note mb-2">
+            A mail, a chat, notes from a call: the assistant sorts it into the sections.
+          </p>
+          <AlterneraWeb.Components.AskAssistant.button
+            id="kb-from-text"
+            label="Paste it to the assistant"
+            variant="secondary"
+            size="small"
+            icon={false}
+            text={new_prompt(:paste)}
+          />
+        </div>
+        <div class="alternera-card p-3">
+          <b class="text-sm">From a page you already have</b>
+          <p class="alternera-page-note mb-2">A runbook in a system's files becomes an entry.</p>
+          <AlterneraWeb.Components.AskAssistant.button
+            id="kb-from-page"
+            label="Point the assistant at it"
+            variant="secondary"
+            size="small"
+            icon={false}
+            text={new_prompt(:page)}
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="alternera-card alternera-prose-card" id="kb-new-sections">
+      <div :for={{section, name} <- SolvedBefore.sections()} class="alternera-kb-section">
+        <.prose_section
+          id={"kb-new-#{section}"}
+          heading={name}
+          field={to_string(section)}
+          editable={true}
+          empty={if section == :todo, do: "One step a line.", else: "Nothing written yet."}
+        />
+      </div>
+    </div>
+  </div>
+
+  <%!-- AN ENTRY --%>
+  <div :if={@entry} class="alternera-page" id="kb-entry-page">
+    <.page_crumbs items={[
+      {"Alerts", href(@tenant_query, "/alerts")},
+      {"Solved before", href(@tenant_query, "/alerts/kb")},
+      {SolvedBefore.label(@entry), nil}
+    ]} />
+    <.page_titlebar
+      id="kb-entry"
+      title={@entry.title}
+      lede={@entry.summary}
+      editable={true}
+      title_field="title"
+      lede_field="summary"
+      lede_placeholder="Say in one sentence what goes wrong."
+    >
+      <:help><.help_link topic={:solved_before_entry} /></:help>
+    </.page_titlebar>
+
+    <div class="alternera-page-meta" id="kb-entry-meta">
+      <span
+        :if={@entry.state == :published}
+        class="alternera-pill alternera-pill-sky"
+        id="kb-entry-state"
+      >Checked</span>
+      <span
+        :if={@entry.state == :draft}
+        class="alternera-pill alternera-pill-amber"
+        id="kb-entry-state"
+      >Draft</span>
+      <span>
+        System
+        <.inline_pick
+          id="kb-entry-system"
+          field="system"
+          value={@entry.system_id || ""}
+          label={(@entry.system && @entry.system.name) || "Pick one"}
+          options={system_options(@systems)}
+          strong={true}
+        />
+      </span>
+      <span :if={@entry.checked_at}>
+        Checked by <strong>{if @entry.checked_by, do: to_string(@entry.checked_by.email), else: "someone"}</strong>, {Calendar.strftime(
+          @entry.checked_at,
+          "%-d %b"
+        )}
+      </span>
+      <% {used, helped} = SolvedBefore.worked(@entry) %>
+      <span>Used <strong>{used} {if used == 1, do: "time", else: "times"}</strong>
+      <%= if used > 0 do %>
+        · worked <strong>{helped} of {used}</strong>
+      <% end %></span>
+    </div>
+
+    <div :if={@entry.state == :draft or @entry.additions != []} class="mb-4" id="kb-draft-callout">
+      <.callout kind={:info}>
+        <:title>{drafted_note(@entry)}</:title>
+        <p :if={@entry.state == :draft}>
+          Read it, change what is wrong in place, then publish. Until then it shows on no alert.
+        </p>
+        <p :if={@entry.state == :published}>
+          The rest of the entry is as it was. Take or leave each addition, then publish.
+        </p>
+        <div class="flex gap-2 mt-3">
+          <button
+            type="button"
+            id="kb-publish"
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            phx-click="publish"
+          >Publish</button>
+          <button
+            type="button"
+            id="kb-discard"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+            phx-click="discard"
+          >Discard the draft</button>
+        </div>
+      </.callout>
+    </div>
+
+    <.alternera_tabs
+      id="kb-entry-tabs"
+      active={@tab}
+      on_change="tab"
+      size="page"
+      nav_label="Sections of this entry"
+    >
+      <:tab id="entry" label="The entry" />
+      <:tab id="used" label="Used on" count={length(@entry.uses)} />
+      <:tab id="changed" label="How it changed" count={length(@entry.history)} />
+    </.alternera_tabs>
+
+    <div class="alternera-page-grid">
+      <div>
+        <section :if={@tab == "entry"} id="kb-entry-sections" class="alternera-card">
+          <div
+            :for={{section, name} <- SolvedBefore.sections()}
+            class="alternera-kb-section"
+            id={"kb-section-#{section}"}
+          >
+            <.prose_section
+              id={"kb-entry-#{section}-#{:erlang.phash2(Map.get(@entry, section))}"}
+              heading={name}
+              field={to_string(section)}
+              value={Map.get(@entry, section)}
+              editable={true}
+              drafted={
+                @entry.drafted and @entry.state == :draft and
+                  Map.get(@entry, section) not in [nil, ""]
+              }
+              empty={if section == :todo, do: "One step a line.", else: "Nothing written yet."}
+            />
+            <div
+              :for={addition <- additions_for(@entry, section)}
+              class="alternera-kb-addition"
+              id={"kb-addition-#{addition["id"]}"}
+            >
+              <small>Addition drafted by the assistant{if addition["source"],
+                do: " · #{addition["source"]}"}</small>
+              <p>{addition["text"]}</p>
+              <div class="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                  phx-click="take"
+                  phx-value-id={addition["id"]}
+                  id={"kb-take-#{addition["id"]}"}
+                >Take it</button>
+                <button
+                  type="button"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  phx-click="leave"
+                  phx-value-id={addition["id"]}
+                  id={"kb-leave-#{addition["id"]}"}
+                >Leave it out</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section :if={@tab == "used"} id="kb-entry-used">
+          <p class="alternera-page-note mb-3">
+            Each time this entry was shown on an alert, and whether it helped.
+          </p>
+          <div class="alternera-card" style="overflow-x:auto">
+            <table class="alternera-table">
+              <thead>
+                <tr>
+                  <th>Alert</th><th>When</th><th>Lasted</th><th>Did it help</th><th>Who said</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@entry.uses == []}>
+                  <td colspan="5" class="alternera-page-note">Not used on an alert yet.</td>
+                </tr>
+                <tr :for={use <- Enum.reverse(@entry.uses)}>
+                  <% alert = use_alert(@alerts, use) %>
+                  <td>
+                    <.link
+                      navigate={href(@tenant_query, "/alerts/#{use["label"]}")}
+                      class="alternera-row-link"
+                    ><b>{use["title"]}</b></.link>
+                  </td>
+                  <td class="whitespace-nowrap">{say_day(use["opened_at"])}</td>
+                  <td class="whitespace-nowrap">
+                    {if alert && alert.ended_at,
+                      do: Book.say_duration(Book.lasted(alert)),
+                      else: "Still open"}
+                  </td>
+                  <td>{helped_words(use["helped"])}</td>
+                  <td>{use["who"]}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section :if={@tab == "changed"} id="kb-entry-changed">
+          <div class="alternera-card">
+            <ol class="alternera-timeline">
+              <li :for={change <- Enum.reverse(@entry.history)}>
+                <time>{say_day(change["at"])}</time>
+                <div>{change["text"]}<small>{change["how"]}</small></div>
+              </li>
+            </ol>
+          </div>
+        </section>
+      </div>
+
+      <aside class="alternera-rail" aria-label="About this entry">
+        <.rail_card title="Shows on" id="kb-shows-on">
+          <ul class="text-sm space-y-1 mb-2">
+            <li :if={@entry.shows_on == []} class="alternera-page-note">No alert yet.</li>
+            <li :for={key <- @entry.shows_on} class="flex items-start justify-between gap-2">
+              <span>"{SolvedBefore.key_words(key)}"{if @entry.system,
+                do: " on #{@entry.system.name}"}</span>
+              <button
+                type="button"
+                class="alternera-icon-btn"
+                phx-click="unshow"
+                phx-value-key={key}
+                aria-label={"Stop showing on #{SolvedBefore.key_words(key)}"}
+              >
+                <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+              </button>
+            </li>
+          </ul>
+          <form id="kb-show-on-form" phx-submit="show_on" class="flex gap-1 mb-2">
+            <input
+              type="text"
+              name="key"
+              class="alternera-input-xs grow"
+              placeholder="An alert's sentence"
+              aria-label="Show on alerts with this sentence"
+            />
+            <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">Add</button>
+          </form>
+          <p class="alternera-page-note">
+            It is also found by its words, so it can show on an alert nobody linked it to.
+          </p>
+        </.rail_card>
+
+        <.rail_card title="How it has done" id="kb-done">
+          <% {used, helped} = SolvedBefore.worked(@entry) %>
+          <dl class="alternera-rail-props">
+            <dt>Shown</dt><dd>{used} {if used == 1, do: "time", else: "times"}</dd>
+            <dt>Helped</dt><dd>{helped} {if helped == 1, do: "time", else: "times"}</dd>
+            <dt>Until over</dt><dd>
+              {until_over(@entry, @alerts) || "-"}{if until_over(@entry, @alerts),
+                do: " when it helped"}
+            </dd>
+          </dl>
+        </.rail_card>
+
+        <.rail_card :if={@roles != []} title="People" id="kb-people">
+          <dl class="alternera-rail-props">
+            <%= for {part, label} <- [decides: "Decides", looks_after: "Looks after", outside_contact: "Outside"] do %>
+              <%= for person <- parts(@roles, part) do %>
+                <dt>{label}</dt>
+                <dd>
+                  <.link
+                    navigate={href(@tenant_query, "/people/#{person.id}")}
+                    class="alternera-row-link"
+                  >
+                    <span class="alternera-avatar" aria-hidden="true">{initials(person.name)}</span>{person.name}
+                  </.link>
+                </dd>
+              <% end %>
+            <% end %>
+          </dl>
+        </.rail_card>
+      </aside>
+    </div>
+  </div>
+</Layouts.app>

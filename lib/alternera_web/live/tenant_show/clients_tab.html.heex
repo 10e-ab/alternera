@@ -1184,6 +1184,25 @@
             <% end %>
           </div>
 
+          <div
+            :if={@managing_key_log != []}
+            id={"client-key-log-#{@managing_keys_user.id}"}
+            class="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-4"
+          >
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              What happened with the keys
+            </h3>
+            <ul class="text-sm space-y-1">
+              <li :for={entry <- @managing_key_log}>
+                <span class="text-gray-500 dark:text-gray-400">{Calendar.strftime(
+                  entry.at,
+                  "%-d %b %H:%M"
+                )}</span>
+                {AlterneraWeb.GuestLive.Client.log_line(entry, @current_user)}
+              </li>
+            </ul>
+          </div>
+
           <%!-- Token subjects: a JWT from a trusted issuer whose subject claim
                is the subject signs in as this client. --%>
           <div

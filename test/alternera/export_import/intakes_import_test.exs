@@ -1,0 +1,194 @@
+defmodule Alternera.ExportImport.IntakesImportTest do
+  @moduledoc """
+  Intake types, with every version, and intakes, only when asked for,
+  travel in an archive (format version 22, spec 071 FR-018): a type
+  matched by key or by its shipped type, versions kept by number, an
+  intake still pinned to the version it was filled in against, users by
+  email.
+  """
+  use Alternera.DataCase, async: true
+
+  alias Alternera.ExportImport.{Archive, Importer, IntakeRecords}
+  alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
+  alias Alternera.PipelineFactory
+  alias Alternera.TestHelpers
+
+  @fields [
+    %{"key" => "purpose", "label" => "Purpose", "type" => "long_text", "required" => true},
+    %{"key" => "flow", "label" => "Flow", "type" => "pipeline"},
+    %{"key" => "urgent", "label" => "Urgent", "type" => "yes_no"}
+  ]
+
+  setup do
+    source = TestHelpers.create_tenant()
+    target = TestHelpers.create_tenant()
+    source_admin = admin(source)
+    target_admin = admin(target)
+
+    # A requester who is a member of both tenants: named by email.
+    requester = TestHelpers.create_user(%{})
+    TestHelpers.create_membership(requester, source, "log_viewer")
+    TestHelpers.create_membership(requester, target, "log_viewer")
+    requester = %{requester | current_tenant_id: source.id}
+
+    {:ok, type} =
+      Types.create(source.id, source_admin, %{key: "request", name: "Request"}, @fields)
+
+    PipelineFactory.insert_pipeline(%{tenant_id: source.id, name: "Orders"})
+    target_pipeline = PipelineFactory.insert_pipeline(%{tenant_id: target.id, name: "Orders"})
+
+    {:ok, intake} =
+      Submissions.start(source.id, requester, type.id, "Orders to ERP", %{
+        "purpose" => "Sync",
+        "flow" => "Orders" |> pipeline_answer(source),
+        "urgent" => true
+      })
+
+    {:ok, intake} = Submissions.submit(intake, requester, %{})
+    {:ok, intake} = Submissions.transition(intake, source_admin, :approved, "Go")
+    {:ok, intake} = Submissions.assign(intake, source_admin, source_admin.id)
+
+    {:ok, _link} =
+      Submissions.link(intake, source_admin, :pipeline, pipeline_id(source, "Orders"))
+
+    # A second version after the intake was filled in.
+    {:ok, type, %{number: 2}} =
+      Types.save(
+        type,
+        source_admin,
+        %{},
+        @fields ++ [%{"key" => "volume", "label" => "Volume", "type" => "number"}]
+      )
+
+    %{
+      source: source,
+      target: target,
+      source_admin: source_admin,
+      target_admin: target_admin,
+      requester: requester,
+      type: type,
+      target_pipeline: target_pipeline
+    }
+  end
+
+  defp admin(tenant) do
+    user = TestHelpers.create_user(%{})
+    TestHelpers.create_membership(user, tenant, "tenant_admin")
+    %{user | current_tenant_id: tenant.id}
+  end
+
+  defp pipeline_id(tenant, name) do
+    {:ok, [{^name, id}]} = Links.options(tenant.id, :pipeline)
+    id
+  end
+
+  defp pipeline_answer(name, tenant), do: %{"id" => pipeline_id(tenant, name), "name" => name}
+
+  defp export!(tenant, opts \\ []) do
+    {:ok, records} = IntakeRecords.export(tenant.id, opts)
+    {:ok, zip} = Archive.create_archive([], [], tenant, intake_records: records)
+    zip
+  end
+
+  test "the export carries every version of a type; the intakes only when asked", ctx do
+    {:ok, %{intake_types: [type], intakes: []}} = IntakeRecords.export(ctx.source.id)
+    assert %{"key" => "request", "current_version" => 2, "versions" => [v1, v2]} = type
+
+    assert {v1["number"], length(v1["fields"]), v2["number"], length(v2["fields"])} ==
+             {1, 3, 2, 4}
+
+    {:ok, %{intakes: [intake]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+
+    assert %{"type" => "request", "version" => 1, "status" => "approved", "links" => [link]} =
+             intake
+
+    assert intake["requester"] == String.downcase(to_string(ctx.requester.email))
+    assert link["name"] == "Orders"
+    assert Enum.map(intake["events"], & &1["kind"]) == ~w(created status status assigned linked)
+  end
+
+  test "types with their versions and intakes land in another tenant, pinned to their version",
+       ctx do
+    zip = export!(ctx.source, intakes: true)
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :create_only)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.intake_types.create == 1
+    assert preview.summary.intakes.create == 1
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+    assert results.intake_types.created == 1, inspect(results.intake_types)
+    assert results.intakes.created == 1, inspect(results.intakes)
+
+    {:ok, type} = Types.get(ctx.target.id, ctx.target_admin, "request")
+    assert type.current_version == 2
+    {:ok, versions} = Types.versions(type, ctx.target_admin)
+    assert versions |> Enum.map(& &1.number) |> Enum.sort() == [1, 2]
+
+    {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, intake} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
+
+    assert intake.intake_type_version.number == 1
+    assert intake.status == :approved
+    assert intake.requester_id == ctx.requester.id
+    # The assignee is no member of the target: left unassigned.
+    assert intake.assignee_id == nil
+    assert intake.answers["urgent"] == true
+    # The pipeline answer and link name the target's pipeline of that name.
+    assert intake.answers["flow"]["id"] == ctx.target_pipeline.id
+    assert [%{kind: :pipeline, target_id: target_id}] = intake.links
+    assert target_id == ctx.target_pipeline.id
+    # The history as it was: no extra entry for the link.
+    assert Enum.map(intake.events, & &1.kind) == [:created, :status, :status, :assigned, :linked]
+
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert again.intake_types.unchanged == 1, inspect(again.intake_types)
+    assert again.intakes.unchanged == 1, inspect(again.intakes)
+  end
+
+  test "intakes are left out unless the export asks, or when the import leaves them out", ctx do
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+    assert results.intake_types.created == 1
+    assert results.intakes.created == 0
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only,
+        include_intakes: false
+      )
+
+    assert results.intakes.created == 0
+    assert {:ok, []} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+  end
+
+  test "a shipped type updates the target's copy of it; a changed version refuses", ctx do
+    {:ok, source_types} = Types.list(ctx.source.id, ctx.source_admin)
+    change = Enum.find(source_types, &(&1.default_key == "flow_change"))
+    {:ok, current} = Types.current_version(change, ctx.source_admin)
+    fields = current.fields ++ [%{"key" => "ticket", "label" => "Ticket", "type" => "short_text"}]
+    {:ok, _, %{number: 2}} = Types.save(change, ctx.source_admin, %{key: "changes"}, fields)
+
+    # The target has its own copy, under the shipped key, and a request
+    # type of its own whose version 1 is not the file's.
+    {:ok, target_types} = Types.list(ctx.target.id, ctx.target_admin)
+    copy = Enum.find(target_types, &(&1.default_key == "flow_change"))
+
+    {:ok, _} =
+      Types.create(ctx.target.id, ctx.target_admin, %{key: "request", name: "Request"}, [
+        %{"key" => "other", "label" => "Other", "type" => "short_text"}
+      ])
+
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+    assert results.intake_types.updated == 1, inspect(results.intake_types)
+    assert [error] = results.intake_types.errors
+    assert error =~ "request: version 1 differs"
+
+    {:ok, updated} = Types.get(ctx.target.id, ctx.target_admin, copy.id)
+    assert updated.current_version == 2
+    assert updated.key == copy.key
+
+    {:ok, target_types} = Types.list(ctx.target.id, ctx.target_admin)
+    assert Enum.count(target_types, &(&1.default_key == "flow_change")) == 1
+  end
+end

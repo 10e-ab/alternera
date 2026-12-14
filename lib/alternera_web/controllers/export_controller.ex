@@ -5,15 +5,20 @@ defmodule AlterneraWeb.ExportController do
 
   require Ash.Query
 
+  alias Alternera.Accounts.EffectiveRole
+
   alias Alternera.ExportImport.{
+    AlertRecords,
     Archive,
+    ConversationRecords,
     Exporter,
+    IntakeRecords,
     ResourceRecords,
     StepFiles,
-    TenantResources
+    TenantResources,
+    WorkRecords
   }
 
-  alias Alternera.Accounts.EffectiveRole
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Pipeline
@@ -139,9 +144,12 @@ defmodule AlterneraWeb.ExportController do
   the clients' own read policy admits), by name
   (`ExportImport.TenantResources`),
   and the resource packages' records, read with the system actor, none
-  without the resources licence (`ExportImport.ResourceRecords`).
+  without the resources licence (`ExportImport.ResourceRecords`). The
+  intake types travel with every version of their fields, and the intakes,
+  with their answers, history and links, only with `intakes=true`
+  (`ExportImport.IntakeRecords`).
   """
-  def export_all(conn, %{"tenant_id" => tenant_id}) do
+  def export_all(conn, %{"tenant_id" => tenant_id} = params) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
@@ -153,7 +161,13 @@ defmodule AlterneraWeb.ExportController do
            ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
          {:ok, resources} <-
            TenantResources.export(tenant_id, clients: reads_clients?(actor, tenant_id)),
-         {:ok, records} <- ResourceRecords.export(tenant_id) do
+         {:ok, records} <- ResourceRecords.export(tenant_id),
+         with_requests = params["intakes"] in ["true", true],
+         {:ok, intake_records} <- IntakeRecords.export(tenant_id, intakes: with_requests),
+         {:ok, conversations} <- conversations(tenant_id, with_requests),
+         # The rules' settings always, the alerts with the requests (format 24).
+         {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: with_requests) do
+      intake_records = intake_records |> Map.merge(conversations) |> Map.merge(alerts)
       scope = MaskingAccess.scope(actor, tenant_id)
 
       tests
@@ -163,7 +177,8 @@ defmodule AlterneraWeb.ExportController do
         schemas: schemas,
         api_definitions: definitions,
         tenant_resources: resources,
-        resource_records: records
+        resource_records: records,
+        intake_records: intake_records
       )
       |> send_archive(conn, tenant)
     else
@@ -241,8 +256,8 @@ defmodule AlterneraWeb.ExportController do
     export_selection(conn, Map.put(params, "tenant_id", get_tenant_id(conn)))
   end
 
-  def export_all_browser(conn, _params) do
-    export_all(conn, %{"tenant_id" => get_tenant_id(conn)})
+  def export_all_browser(conn, params) do
+    export_all(conn, Map.put(params, "tenant_id", get_tenant_id(conn)))
   end
 
   def export_tests_browser(conn, _params) do
@@ -279,6 +294,17 @@ defmodule AlterneraWeb.ExportController do
     |> put_resp_content_type("application/x-yaml")
     |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
     |> send_resp(200, yaml)
+  end
+
+  # A request's conversation and files go with the requests (format 22).
+  defp conversations(_tenant_id, false), do: {:ok, %{}}
+
+  defp conversations(tenant_id, true) do
+    # Tasks (format 23) go with them too.
+    with {:ok, conversations} <- ConversationRecords.export(tenant_id),
+         {:ok, tasks} <- WorkRecords.export(tenant_id) do
+      {:ok, Map.merge(conversations, tasks)}
+    end
   end
 
   defp send_archive({:ok, zip}, conn, tenant),

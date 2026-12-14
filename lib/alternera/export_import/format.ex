@@ -127,11 +127,41 @@ defmodule Alternera.ExportImport.Format do
       (`pre_client_names?/1`, `pre_client_names_refusal/0`), since it
       would otherwise import without its clients and with steps that name
       none. An older document without them imports as before.
+    * 21 — an archive carries the tenant's people under `people/`, each
+      with the person who stands in by name and their parts in systems by
+      system key (`ExportImport.TenantResources`, plan 072). A version 20
+      document has none: the group is empty, nothing to convert.
+    * 22 — an archive carries the tenant's request types under
+      `intake_types/`, each with every version of its fields, and, when
+      the export asked for them, its requests under `intakes/`, each with
+      its answers, history and links, users by email
+      (`ExportImport.IntakeRecords`, spec 071). A version 21 document has
+      none: nothing to convert.
+    * 23 — with the requests, an archive carries the conversation and
+      files of requests, systems and people under `conversation_messages/`
+      and `conversation_files/`, each naming what it is on by request id
+      and title, system key or person name
+      (`ExportImport.ConversationRecords`, plan 072). A version 22
+      document has none: nothing to convert.
+    * 24 — with the requests, an archive carries the task list under
+      `work_tasks/`, each task with the time people recorded on it, and
+      each request carries the builder's plan (review, estimate,
+      decisions, owners' yeses by system key)
+      (`ExportImport.WorkRecords`, plan 072 phase 5). A version 23
+      document has none: nothing to convert.
+    * 25 — an archive carries the tenant's settings of the watched rules
+      under `alert_rules/`, and, with the requests, its alerts under
+      `alerts/`, each with its timeline, its system by key and who has
+      it by email, and with them the Solved before entries under
+      `alert_entries/`, each with its sections, uses and history, its
+      system by key and the alert it came from by id
+      (`ExportImport.AlertRecords`, plan 072 phases 6 and 7). A version
+      24 document has none: nothing to convert.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 20
+  @current_version 25
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -224,6 +254,26 @@ defmodule Alternera.ExportImport.Format do
       do: {:error, @pre_client_names_refusal},
       else: migrate(data, 20)
   end
+
+  # A version 20 document has no people: nothing to convert (see version
+  # 21 above).
+  def migrate(data, 20), do: migrate(data, 21)
+
+  # A version 21 document has no request types nor requests: nothing to
+  # convert (see version 22 above).
+  def migrate(data, 21), do: migrate(data, 22)
+
+  # A version 22 document has no conversations: nothing to convert (see
+  # version 23 above).
+  def migrate(data, 22), do: migrate(data, 23)
+
+  # A version 23 document has no tasks and no request plans: nothing to
+  # convert (see the moduledoc).
+  def migrate(data, 23), do: migrate(data, 24)
+
+  # A version 24 document has no alerts and no rule settings: nothing to
+  # convert (see the moduledoc).
+  def migrate(data, 24), do: migrate(data, 25)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

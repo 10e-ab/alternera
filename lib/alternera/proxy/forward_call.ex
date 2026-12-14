@@ -45,6 +45,8 @@ defmodule Alternera.Proxy.ForwardCall do
       here so the step can link to it (FR-050);
     * `parent_exchange_id` — the exchange whose pipeline made the call,
       written to the call's row;
+    * `made_by` — that pipeline's id, which the call is counted under for
+      alert rules on the calls a pipeline made (`CallCounts`);
     * `trace_id`, `trace_flags`, `tracestate` — the trace the call joins
       (`Proxy.TraceContext`): its parent's, at every depth. The handler takes
       it ahead of a `traceparent` in the call's own headers. With
@@ -113,6 +115,7 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:headers) => [{String.t(), String.t()}],
           optional(:body) => binary() | Body.t(),
           optional(:parent_exchange_id) => String.t() | nil,
+          optional(:made_by) => String.t() | nil,
           optional(:trace_id) => String.t() | nil,
           optional(:trace_flags) => 0..255 | nil,
           optional(:tracestate) => String.t() | nil,
@@ -536,6 +539,7 @@ defmodule Alternera.Proxy.ForwardCall do
       forward_call: %{
         exchange_id: exchange_id,
         parent_exchange_id: Map.get(call, :parent_exchange_id),
+        made_by: Map.get(call, :made_by),
         trace_id: Map.get(call, :trace_id),
         trace_flags: Map.get(call, :trace_flags),
         tracestate: Map.get(call, :tracestate),

@@ -2682,6 +2682,7 @@ defmodule AlterneraWeb.ObservatoryLive do
       environment_picker={assigns[:environment_picker]}
       default_tenant_id={@default_tenant_id}
       static_changed?={@static_changed?}
+      alerts_count={assigns[:alerts_count]}
       current_uri={@current_uri}
       active_section={:observatory}
     >

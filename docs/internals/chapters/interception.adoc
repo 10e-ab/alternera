@@ -3989,7 +3989,7 @@ mocks and spies, body steps, outbound protocols, the SSRF guard at the
 dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
-parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
+parent_exchange_id, made_by, trace_id, trace_flags, tracestate, secret_token,
 secrets, reserved, report: {pid, ref}, deadline, candidates, no_bypass}`,
 nil on every client connection:
 
@@ -3998,6 +3998,11 @@ nil on every client connection:
   (`exchange_id_for/1`), so the step's summary links to the row.
 * `parent_exchange_id` is stamped on every recording ctx the handler
   emits (`put_reverse_recording_ctx/3`) and written to the row.
+* `made_by` is the id of the pipeline whose step made the call
+  (`OutboundCall`'s context `:pipeline_id`), stamped on the same ctx as
+  `:made_by` and not written to the row: the live call counts add it to
+  the call's `pipeline_ids`, so an own alert rule with `made_by` counts
+  the call (<<alerts>>).
 * `trace_id`, with the `trace_flags` and `tracestate` it arrived with, is
   the caller's trace (its own id unless it is in another), set by the
   Request step from the exchange's pipeline request. The handler takes it

@@ -1,0 +1,856 @@
+defmodule Alternera.ExportImport.IntakeRecords do
+  @moduledoc """
+  Intake (spec 071, FR-018) in an export, format version 22: the tenant's
+  intake types, each with every version of its fields, under
+  `intake_types/<key>.yaml`, and, only when the export asks for them
+  (`intakes: true`), its intakes under `intakes/<id>.yaml`.
+
+  A user travels by email, since ids mean nothing in another tenant or
+  install: a version's `author`, an intake's `requester` and `assignee`,
+  a history entry's `actor` and an assignment's `assignee`. The import
+  names a user only when a member of the target tenant has that email;
+  otherwise the field is left empty.
+
+  ## Intake types
+
+  A type is matched by its `key`, then by its `default_key` (a tenant that
+  already has its copy of a shipped type gets that copy updated, whatever
+  its key there). Created when the tenant has neither, skipped under
+  Create only when it has one, Unchanged when it holds every version the
+  file lists and the same name, description, current version and archived
+  state; updated otherwise. Versions are never changed: each one the type
+  lacks is created with the file's number, and one whose number the type
+  holds with other fields refuses the type ("version 2 differs"). The
+  file's current version and archived state are then set. Every write
+  runs as the system actor through the resources' actions
+  (`IntakeTypeVersion`'s create, `IntakeType`'s `:set_current_version`,
+  `:archive`, `:restore`), so a version's author is not kept.
+
+  ## Intakes
+
+  An intake is written through `Intake`'s `:import` action as it was:
+  title, answers, status, requester, assignee and submission time, pinned
+  to its type (by key) and version (by number), with its history entries
+  at their times and its links. An answer or a link that names a record
+  (a system, environment, pipeline, API definition, site, client) names
+  the tenant's record of that name when it has one, or keeps the name it
+  had, shown as removed; a link to another intake of the file follows it.
+  An intake the tenant already has (the same id, or the same type, title
+  and submission time) is left as it is: an intake is a record of what
+  happened, so an import never changes one. One whose type or version is
+  neither in the tenant nor in the file is refused with that reason.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias Alternera.Accounts.User
+  alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.Form
+  alias Alternera.Intakes.Intake
+  alias Alternera.Intakes.IntakeEvent
+  alias Alternera.Intakes.IntakeLink
+  alias Alternera.Intakes.IntakeType
+  alias Alternera.Intakes.IntakeTypeVersion
+  alias Alternera.Intakes.Links
+  alias Alternera.Repo
+
+  @groups [:intake_types, :intakes]
+  @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
+  @reference_kinds %{
+    "system" => :system,
+    "environment" => :environment,
+    "pipeline" => :pipeline,
+    "api_definition" => :api_definition
+  }
+
+  @doc "The groups, in the order an import writes them; each is its archive directory."
+  @spec groups() :: [atom()]
+  def groups, do: @groups
+
+  @doc "The archive entry name of a document, without directory or extension."
+  @spec entry_name(atom(), map()) :: String.t()
+  def entry_name(:intake_types, doc), do: to_string(doc["key"])
+  def entry_name(:intakes, doc), do: to_string(doc["id"])
+
+  @doc "The results an apply starts from."
+  @spec empty_results() :: map()
+  def empty_results, do: Map.new(@groups, &{&1, @empty_group})
+
+  # ---- Export ------------------------------------------------------------------
+
+  @doc """
+  `{:ok, %{intake_types: [doc], intakes: [doc]}}` of the tenant, read as
+  the system actor (every member reads intake), or `{:error, message}`
+  (logged). The intakes only with `intakes: true`.
+  """
+  @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def export(tenant_id, opts \\ []) do
+    with {:ok, types} <- read(IntakeType, tenant_id, load: [:versions]),
+         {:ok, intakes} <- read_intakes(tenant_id, Keyword.get(opts, :intakes, false)),
+         {:ok, systems} <- read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
+      emails = emails(types, intakes)
+      keys = Map.new(systems, &{&1.id, &1.key})
+
+      {:ok,
+       %{
+         intake_types: types |> Enum.map(&type_doc(&1, emails)) |> Enum.sort_by(& &1["key"]),
+         intakes: intakes |> Enum.map(&intake_doc(&1, emails, keys)) |> Enum.sort_by(& &1["id"])
+       }}
+    end
+  end
+
+  defp read_intakes(_tenant_id, false), do: {:ok, []}
+
+  defp read_intakes(tenant_id, true),
+    do: read(Intake, tenant_id, load: [:intake_type, :intake_type_version, :events, :links])
+
+  defp read(resource, tenant_id, opts) do
+    resource
+    |> Ash.Query.load(Keyword.get(opts, :load, []))
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, records} ->
+        {:ok, records}
+
+      {:error, error} ->
+        Logger.error(
+          "Export: failed to read #{inspect(resource)} of #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the intake records could not be read"}
+    end
+  end
+
+  # Every user the documents name, by id: their email.
+  defp emails(types, intakes) do
+    ids =
+      Enum.flat_map(types, fn type -> Enum.map(type.versions, & &1.author_id) end) ++
+        Enum.flat_map(intakes, fn intake ->
+          [intake.requester_id, intake.assignee_id] ++
+            Enum.flat_map(intake.events, &[&1.actor_id, &1.details["assignee_id"]])
+        end)
+
+    case ids |> Enum.filter(&is_binary/1) |> Enum.uniq() do
+      [] ->
+        %{}
+
+      ids ->
+        User
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.read(authorize?: false)
+        |> case do
+          {:ok, users} ->
+            Map.new(users, &{&1.id, to_string(&1.email)})
+
+          {:error, error} ->
+            Logger.error("Export: failed to read the users intakes name: #{inspect(error)}")
+            %{}
+        end
+    end
+  end
+
+  defp type_doc(type, emails) do
+    compact(%{
+      "key" => type.key,
+      "name" => type.name,
+      "description" => type.description,
+      "default_key" => type.default_key,
+      "archived" => if(type.archived_at, do: true),
+      "current_version" => type.current_version,
+      "versions" =>
+        type.versions
+        |> Enum.sort_by(& &1.number)
+        |> Enum.map(fn version ->
+          compact(%{
+            "number" => version.number,
+            "fields" => version.fields,
+            "note" => version.note,
+            "author" => Map.get(emails, version.author_id),
+            "created_at" => time(version.inserted_at)
+          })
+        end)
+    })
+  end
+
+  # A request's systems travel by key, its flows without their pipeline id.
+  defp intake_doc(intake, emails, keys) do
+    compact(%{
+      "id" => intake.id,
+      "title" => intake.title,
+      "description" => intake.description,
+      "source_text" => intake.source_text,
+      "systems" =>
+        for(
+          %{"id" => id} = system <- intake.systems,
+          key = Map.get(keys, id),
+          do: %{"system" => key, "role" => system["role"]}
+        ),
+      "flows" => Enum.map(intake.flows, &Map.delete(&1, "pipeline_id")),
+      "data_rows" => intake.data_rows,
+      # The builder's plan (format 24): the owners' yeses by system key.
+      "review" => empty_map(intake.review),
+      "estimate" => empty_map(intake.estimate),
+      "decisions" => intake.decisions,
+      "yeses" =>
+        empty_map(
+          for {id, yes} <- intake.yeses || %{}, key = Map.get(keys, id), into: %{}, do: {key, yes}
+        ),
+      "yes_waived" => intake.yes_waived,
+      "type" => intake.intake_type.key,
+      "version" => intake.intake_type_version.number,
+      "status" => to_string(intake.status),
+      "answers" => intake.answers,
+      "requester" => Map.get(emails, intake.requester_id),
+      "assignee" => Map.get(emails, intake.assignee_id),
+      "submitted_at" => time(intake.submitted_at),
+      "created_at" => time(intake.inserted_at),
+      "events" =>
+        intake.events
+        |> Enum.sort_by(& &1.inserted_at, DateTime)
+        |> Enum.map(&event_doc(&1, emails)),
+      "links" =>
+        Enum.map(intake.links, fn link ->
+          %{
+            "kind" => to_string(link.kind),
+            "target_id" => link.target_id,
+            "name" => link.target_name,
+            "via" => to_string(link.via)
+          }
+        end)
+    })
+  end
+
+  defp event_doc(event, emails) do
+    details =
+      case Map.pop(event.details || %{}, "assignee_id") do
+        {nil, details} -> details
+        {id, details} -> Map.put(details, "assignee", Map.get(emails, id))
+      end
+
+    compact(%{
+      "kind" => to_string(event.kind),
+      "from_status" => event.from_status && to_string(event.from_status),
+      "to_status" => event.to_status && to_string(event.to_status),
+      "note" => event.note,
+      "details" => if(details == %{}, do: nil, else: details),
+      "actor" => Map.get(emails, event.actor_id),
+      "at" => time(event.inserted_at)
+    })
+  end
+
+  defp time(nil), do: nil
+  defp time(%DateTime{} = at), do: DateTime.to_iso8601(at)
+
+  defp compact(doc), do: doc |> Enum.reject(fn {_k, v} -> v in [nil, []] end) |> Map.new()
+
+  # ---- Preview -----------------------------------------------------------------
+
+  @doc """
+  What importing `types` and `intakes` under `mode` would do: `{summary,
+  changes, errors, warnings}`, the summary `%{intake_types: %{create,
+  update, skip}, intakes: %{create, update, skip}}`.
+  """
+  @spec preview([map()], [map()], String.t(), atom()) ::
+          {map(), [map()], [String.t()], [String.t()]}
+  def preview([], [], _tenant_id, _mode), do: {%{}, [], [], []}
+
+  def preview(types, intakes, tenant_id, mode) do
+    with {:ok, stored_types} <- stored_types(tenant_id),
+         {:ok, stored_intakes} <- stored_intakes(tenant_id) do
+      type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode)})
+      known = known_versions(stored_types, types)
+      intake_plan = Enum.map(intakes, &{&1, plan_intake(&1, known, stored_intakes)})
+
+      summary = %{
+        intake_types: count(type_plan),
+        intakes: count(intake_plan)
+      }
+
+      changes =
+        for {doc, {action, _}} <- type_plan, action in [:create, :update] do
+          %{
+            resource_type: "intake_type",
+            name: to_string(doc["key"]),
+            action: action,
+            diff: %{},
+            errors: []
+          }
+        end ++
+          for {doc, {:create, _}} <- intake_plan do
+            %{
+              resource_type: "intake",
+              name: to_string(doc["title"]),
+              action: :create,
+              diff: %{},
+              errors: []
+            }
+          end
+
+      errors =
+        for({doc, {:refused, reason}} <- type_plan, do: "intake type #{doc["key"]}: #{reason}") ++
+          for {doc, {:refused, reason}} <- intake_plan, do: "intake #{doc["title"]}: #{reason}"
+
+      {summary, changes, errors, []}
+    else
+      {:error, message} -> {%{}, [], [message], []}
+    end
+  end
+
+  defp count(plan) do
+    %{
+      create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
+      update: Enum.count(plan, &match?({_, {:update, _}}, &1)),
+      skip: Enum.count(plan, &match?({_, {action, _}} when action in [:skip, :unchanged], &1))
+    }
+  end
+
+  # ---- Apply -------------------------------------------------------------------
+
+  @doc """
+  Writes the file's intake types, then its intakes, into `tenant_id`
+  under `mode`, counting into `results` under `:intake_types` and
+  `:intakes`. Runs as the system actor.
+  """
+  @spec apply(map(), [map()], [map()], String.t(), atom()) :: map()
+  def apply(results, types, intakes, tenant_id, mode) do
+    results = Map.merge(empty_results(), results)
+
+    results
+    |> apply_types(types, tenant_id, mode)
+    |> apply_intakes(intakes, tenant_id)
+  end
+
+  defp apply_types(results, [], _tenant_id, _mode), do: results
+
+  defp apply_types(results, types, tenant_id, mode) do
+    case stored_types(tenant_id) do
+      {:ok, stored} ->
+        Enum.reduce(types, results, fn doc, acc ->
+          name = to_string(doc["key"])
+
+          case plan_type(doc, stored, mode) do
+            {:create, _} ->
+              written(acc, :intake_types, :created, name, create_type(doc, tenant_id))
+
+            {:update, type} ->
+              written(acc, :intake_types, :updated, name, update_type(type, doc))
+
+            {:unchanged, _} ->
+              bump(acc, :intake_types, :unchanged)
+
+            {:skip, _} ->
+              bump(acc, :intake_types, :skipped)
+
+            {:refused, reason} ->
+              refused(acc, :intake_types, name, reason)
+          end
+        end)
+
+      {:error, message} ->
+        failed_all(results, :intake_types, types, message)
+    end
+  end
+
+  defp apply_intakes(results, [], _tenant_id), do: results
+
+  defp apply_intakes(results, intakes, tenant_id) do
+    with {:ok, stored_types} <- stored_types(tenant_id),
+         {:ok, stored_intakes} <- stored_intakes(tenant_id) do
+      known = known_versions(stored_types, [])
+      users = member_ids(tenant_id)
+
+      {results, made} =
+        Enum.reduce(intakes, {results, %{}}, fn doc, {acc, made} ->
+          name = to_string(doc["title"])
+
+          case plan_intake(doc, known, stored_intakes) do
+            {:create, version_id} ->
+              case create_intake(doc, version_id, tenant_id, users) do
+                {:ok, intake} ->
+                  {bump(acc, :intakes, :created), Map.put(made, doc["id"], {intake, doc})}
+
+                {:error, error} ->
+                  {written(acc, :intakes, :created, name, {:error, error}), made}
+              end
+
+            {:unchanged, _} ->
+              {bump(acc, :intakes, :unchanged), made}
+
+            {:refused, reason} ->
+              {refused(acc, :intakes, name, reason), made}
+          end
+        end)
+
+      ids = Map.new(made, fn {source_id, {intake, _doc}} -> {source_id, intake.id} end)
+
+      Enum.reduce(made, results, fn {_source_id, {intake, doc}}, acc ->
+        case create_links(intake, doc["links"] || [], ids, tenant_id) do
+          :ok -> acc
+          {:error, error} -> refused(acc, :intakes, intake.title, "its links: #{message(error)}")
+        end
+      end)
+    else
+      {:error, message} -> failed_all(results, :intakes, intakes, message)
+    end
+  end
+
+  defp written(results, group, _count, name, {:error, error}) do
+    Logger.error("Import: could not write #{group} #{name}: #{inspect(error)}")
+    refused(results, group, name, message(error))
+  end
+
+  defp written(results, group, count, _name, {:ok, _record}), do: bump(results, group, count)
+
+  defp bump(results, group, count), do: update_in(results, [group, count], &(&1 + 1))
+
+  defp refused(results, group, name, reason) do
+    Logger.warning("Import: #{group} #{name} refused: #{reason}")
+
+    update_in(results, [group], fn g ->
+      %{g | failed: g.failed + 1, errors: g.errors ++ ["#{name}: #{reason}"]}
+    end)
+  end
+
+  defp failed_all(results, group, docs, message) do
+    update_in(results, [group], fn g ->
+      %{g | failed: g.failed + length(docs), errors: g.errors ++ [message]}
+    end)
+  end
+
+  defp message(error) when is_binary(error), do: error
+  defp message(error), do: ErrorMessage.human(error)
+
+  # ---- Types -------------------------------------------------------------------
+
+  defp stored_types(tenant_id) do
+    with {:ok, types} <- read(IntakeType, tenant_id, load: [:versions]) do
+      {:ok,
+       %{
+         by_key: Map.new(types, &{&1.key, &1}),
+         by_default: types |> Enum.filter(& &1.default_key) |> Map.new(&{&1.default_key, &1})
+       }}
+    end
+  end
+
+  defp plan_type(doc, stored, mode) do
+    with {:ok, versions} <- file_versions(doc) do
+      case Map.get(stored.by_key, doc["key"]) || Map.get(stored.by_default, doc["default_key"]) do
+        nil -> {:create, versions}
+        _type when mode == :create_only -> {:skip, nil}
+        type -> compare_type(type, doc, versions)
+      end
+    end
+  end
+
+  defp file_versions(%{"key" => key, "versions" => [_ | _] = versions}) when is_binary(key) do
+    Enum.reduce_while(versions, {:ok, []}, fn
+      %{"number" => number, "fields" => fields} = version, {:ok, acc}
+      when is_integer(number) and number > 0 ->
+        case Form.normalize(fields) do
+          {:ok, cleaned} ->
+            {:cont, {:ok, acc ++ [%{number: number, fields: cleaned, note: version["note"]}]}}
+
+          {:error, messages} ->
+            {:halt, {:refused, "version #{number}: #{Enum.join(messages, " ")}"}}
+        end
+
+      other, _acc ->
+        {:halt, {:refused, "a version is not a number with fields: #{inspect(other, limit: 3)}"}}
+    end)
+  end
+
+  defp file_versions(_doc), do: {:refused, "it has no key or no versions"}
+
+  defp compare_type(type, doc, versions) do
+    have = Map.new(type.versions, &{&1.number, &1.fields})
+
+    case Enum.find(versions, &(Map.has_key?(have, &1.number) and have[&1.number] != &1.fields)) do
+      %{number: number} ->
+        {:refused, "version #{number} differs from the tenant's, and a version is never changed"}
+
+      nil ->
+        missing = Enum.reject(versions, &Map.has_key?(have, &1.number))
+
+        same? =
+          missing == [] and type.name == doc["name"] and type.description == doc["description"] and
+            type.current_version == current_version(doc, versions) and
+            not is_nil(type.archived_at) == (doc["archived"] == true)
+
+        if same?, do: {:unchanged, type}, else: {:update, type}
+    end
+  end
+
+  defp current_version(doc, versions),
+    do: doc["current_version"] || versions |> Enum.map(& &1.number) |> Enum.max()
+
+  defp create_type(doc, tenant_id) do
+    {:ok, versions} = file_versions(doc)
+    opts = system(tenant_id)
+
+    attrs = %{
+      key: doc["key"],
+      name: doc["name"],
+      description: doc["description"],
+      default_key: doc["default_key"]
+    }
+
+    transaction(fn ->
+      with {:ok, type} <- Ash.create(IntakeType, attrs, opts),
+           {:ok, type} <- finish_type(type, doc, versions, %{}) do
+        type
+      end
+    end)
+  end
+
+  defp update_type(type, doc) do
+    {:ok, versions} = file_versions(doc)
+    have = Map.new(type.versions, &{&1.number, &1})
+    attrs = %{name: doc["name"], description: doc["description"]}
+
+    transaction(fn ->
+      with {:ok, updated} <- Ash.update(type, attrs, system(type.tenant_id)),
+           {:ok, updated} <- finish_type(updated, doc, versions, have) do
+        updated
+      end
+    end)
+  end
+
+  # The versions the type lacks, then its current version and archived state.
+  defp finish_type(type, doc, versions, have) do
+    opts = system(type.tenant_id)
+
+    created =
+      versions
+      |> Enum.reject(&Map.has_key?(have, &1.number))
+      |> Enum.reduce_while(:ok, fn version, :ok ->
+        attrs = Map.put(version, :intake_type_id, type.id)
+
+        case Ash.create(IntakeTypeVersion, attrs, opts) do
+          {:ok, _version} -> {:cont, :ok}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
+
+    with :ok <- created,
+         {:ok, type} <-
+           Ash.update(
+             type,
+             %{current_version: current_version(doc, versions)},
+             Keyword.put(opts, :action, :set_current_version)
+           ) do
+      cond do
+        doc["archived"] == true and is_nil(type.archived_at) ->
+          Ash.update(type, %{}, Keyword.put(opts, :action, :archive))
+
+        doc["archived"] != true and type.archived_at ->
+          Ash.update(type, %{}, Keyword.put(opts, :action, :restore))
+
+        true ->
+          {:ok, type}
+      end
+    end
+  end
+
+  # `{type key, version number}` to the version's id, `:in_file` for one the
+  # file brings.
+  defp known_versions(stored, file_types) do
+    stored_versions =
+      for type <- Map.values(stored.by_key), version <- type.versions, into: %{} do
+        {{type.key, version.number}, version.id}
+      end
+
+    in_file =
+      for %{"key" => key, "versions" => versions} <- file_types,
+          is_list(versions),
+          %{"number" => number} <- versions,
+          into: %{},
+          do: {{key, number}, :in_file}
+
+    Map.merge(in_file, stored_versions)
+  end
+
+  # ---- Intakes -----------------------------------------------------------------
+
+  defp stored_intakes(tenant_id) do
+    Intake
+    |> Ash.Query.select([:id, :title, :submitted_at, :intake_type_id])
+    |> Ash.Query.load(intake_type: [:key])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, intakes} ->
+        {:ok,
+         %{
+           ids: MapSet.new(intakes, & &1.id),
+           keys: MapSet.new(intakes, &{&1.intake_type.key, &1.title, time(&1.submitted_at)})
+         }}
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the intakes of #{tenant_id}: #{inspect(error)}")
+        {:error, "the tenant's intakes could not be read"}
+    end
+  end
+
+  defp plan_intake(%{"title" => title, "type" => type, "version" => number} = doc, known, stored)
+       when is_binary(title) and is_binary(type) and is_integer(number) do
+    cond do
+      MapSet.member?(stored.ids, doc["id"]) or
+          MapSet.member?(stored.keys, {type, title, doc["submitted_at"]}) ->
+        {:unchanged, nil}
+
+      not Map.has_key?(known, {type, number}) ->
+        {:refused, "intake type #{type} version #{number} is neither here nor in the file"}
+
+      true ->
+        {:create, Map.fetch!(known, {type, number})}
+    end
+  end
+
+  defp plan_intake(_doc, _known, _stored),
+    do: {:refused, "it has no title, type or version number"}
+
+  defp create_intake(doc, version_id, tenant_id, users) do
+    opts = system(tenant_id)
+
+    transaction(fn ->
+      with {:ok, version} <- Ash.get(IntakeTypeVersion, version_id, opts),
+           {:ok, status} <- status(doc["status"]),
+           {:ok, intake} <-
+             Ash.create(
+               Intake,
+               %{
+                 title: doc["title"],
+                 description: doc["description"],
+                 source_text: doc["source_text"],
+                 systems: request_systems(doc["systems"], tenant_id),
+                 flows: List.wrap(doc["flows"]),
+                 data_rows: List.wrap(doc["data_rows"]),
+                 review: doc["review"] || %{},
+                 estimate: doc["estimate"] || %{},
+                 decisions: doc["decisions"],
+                 yeses: request_yeses(doc["yeses"], tenant_id),
+                 yes_waived: doc["yes_waived"],
+                 intake_type_id: version.intake_type_id,
+                 intake_type_version_id: version.id,
+                 answers: answers(version.fields, doc["answers"] || %{}, tenant_id),
+                 status: status,
+                 requester_id: Map.get(users, email(doc["requester"])),
+                 assignee_id: Map.get(users, email(doc["assignee"])),
+                 submitted_at: parse_time(doc["submitted_at"])
+               },
+               Keyword.put(opts, :action, :import)
+             ),
+           :ok <- create_events(intake, doc["events"] || [], users, opts) do
+        intake
+      end
+    end)
+  end
+
+  defp status(nil), do: {:ok, :draft}
+
+  defp status(text) do
+    case Flow.parse(text) do
+      nil -> {:error, "#{inspect(text)} is not a status"}
+      status -> {:ok, status}
+    end
+  end
+
+  # A reference answer names the tenant's record of that name when it has one.
+  defp answers(fields, answers, tenant_id) when is_map(answers) do
+    Enum.reduce(fields, answers, fn
+      %{"type" => type, "key" => key}, acc when is_map_key(@reference_kinds, type) ->
+        case Map.get(acc, key) do
+          %{"name" => name} = answer when is_binary(name) ->
+            case by_name(tenant_id, @reference_kinds[type], name) do
+              nil -> acc
+              id -> Map.put(acc, key, Map.put(answer, "id", id))
+            end
+
+          _other ->
+            acc
+        end
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  defp answers(_fields, _answers, _tenant_id), do: %{}
+
+  defp create_events(intake, events, users, opts) do
+    Enum.reduce_while(events, :ok, fn event, :ok ->
+      with {:ok, kind} <- one_of(event["kind"], IntakeEvent.kinds()),
+           attrs = %{
+             intake_id: intake.id,
+             kind: kind,
+             from_status: Flow.parse(event["from_status"]),
+             to_status: Flow.parse(event["to_status"]),
+             note: event["note"],
+             details: event_details(event["details"], users),
+             actor_id: Map.get(users, email(event["actor"])),
+             inserted_at: parse_time(event["at"]) || DateTime.utc_now()
+           },
+           {:ok, _event} <- Ash.create(IntakeEvent, attrs, opts) do
+        {:cont, :ok}
+      else
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp event_details(details, users) when is_map(details) do
+    case Map.pop(details, "assignee") do
+      {nil, details} -> details
+      {email, details} -> Map.put(details, "assignee_id", Map.get(users, email(email)))
+    end
+  end
+
+  defp event_details(_details, _users), do: %{}
+
+  defp create_links(intake, links, ids, tenant_id) do
+    opts = system(tenant_id) |> Keyword.put(:context, %{import: true})
+
+    Enum.reduce_while(links, :ok, fn link, :ok ->
+      with {:ok, kind} <- one_of(link["kind"], IntakeLink.kinds()),
+           target_id when is_binary(target_id) <- link_target(kind, link, ids, tenant_id),
+           {:ok, _link} <-
+             Ash.create(
+               IntakeLink,
+               %{
+                 intake_id: intake.id,
+                 kind: kind,
+                 target_id: target_id,
+                 target_name: link["name"] || target_id,
+                 via: if(link["via"] == "assistant", do: :assistant, else: :manual)
+               },
+               opts
+             ) do
+        {:cont, :ok}
+      else
+        nil -> {:halt, {:error, "a link has no target"}}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  # Another intake of the file, else the tenant's record of that name, else
+  # the id it had (the link then shows the object as removed).
+  defp link_target(:intake, link, ids, tenant_id),
+    do:
+      Map.get(ids, link["target_id"]) || by_name(tenant_id, :intake, link["name"]) ||
+        link["target_id"]
+
+  defp link_target(kind, link, _ids, tenant_id),
+    do: by_name(tenant_id, kind, link["name"]) || link["target_id"]
+
+  defp by_name(_tenant_id, _kind, name) when not is_binary(name), do: nil
+
+  defp by_name(tenant_id, kind, name) do
+    {resource, field} = Links.source(kind)
+
+    resource
+    |> Ash.Query.do_filter(%{field => name})
+    |> Ash.Query.select([:id])
+    |> Ash.Query.limit(2)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, [record]} ->
+        record.id
+
+      {:ok, _none_or_many} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Import: failed to look up #{kind} #{inspect(name)} in #{tenant_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp one_of(text, values) do
+    case Enum.find(values, &(Atom.to_string(&1) == text)) do
+      nil -> {:error, "#{inspect(text)} is not one of #{Enum.join(values, ", ")}"}
+      value -> {:ok, value}
+    end
+  end
+
+  # The target tenant's members by lower-cased email.
+  defp member_ids(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.load(:user)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        for %{user: %{id: id, email: email}} <- memberships, into: %{}, do: {email(email), id}
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the members of #{tenant_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp email(nil), do: nil
+  defp email(email), do: email |> to_string() |> String.trim() |> String.downcase()
+
+  defp parse_time(nil), do: nil
+  defp parse_time(%DateTime{} = at), do: at
+
+  defp parse_time(text) when is_binary(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, at, _offset} -> at
+      {:error, _} -> nil
+    end
+  end
+
+  defp parse_time(_other), do: nil
+
+  # A system the target tenant has not got (by key) is left out.
+  defp request_systems(systems, tenant_id) when is_list(systems) and systems != [] do
+    case read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
+      {:ok, records} ->
+        ids = Map.new(records, &{&1.key, &1.id})
+
+        for %{"system" => key} = system <- systems,
+            id = Map.get(ids, key),
+            do: %{"id" => id, "role" => system["role"]}
+
+      {:error, _message} ->
+        []
+    end
+  end
+
+  defp request_systems(_systems, _tenant_id), do: []
+
+  # The owners' yeses travel by system key; one whose system is not here is dropped.
+  defp request_yeses(yeses, tenant_id) when is_map(yeses) and map_size(yeses) > 0 do
+    case read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
+      {:ok, records} ->
+        ids = Map.new(records, &{&1.key, &1.id})
+        for {key, yes} <- yeses, id = Map.get(ids, key), into: %{}, do: {id, yes}
+
+      {:error, _message} ->
+        %{}
+    end
+  end
+
+  defp request_yeses(_yeses, _tenant_id), do: %{}
+
+  defp empty_map(map) when map == %{}, do: nil
+  defp empty_map(map), do: map
+
+  defp system(tenant_id), do: [actor: Alternera.SystemActor.new(), tenant: tenant_id]
+
+  defp transaction(fun) do
+    Repo.transaction(fn ->
+      case fun.() do
+        {:error, error} -> Repo.rollback(error)
+        result -> result
+      end
+    end)
+  end
+end

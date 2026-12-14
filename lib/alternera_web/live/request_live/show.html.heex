@@ -1,0 +1,1246 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
+  active_section={:work}
+>
+  <div :if={@request} class="alternera-page" id="request-page">
+    <% editable = can_edit?(@request, @current_user, @can_admin) %>
+    <% missing = missing(@request) %>
+    <% submittable =
+      Alternera.Intakes.Flow.submittable?(@request.status) and
+        (@can_admin or requester?(@request, @current_user)) %>
+    <% systems = request_systems(@request, @registry, @deciders) %>
+    <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
+    <% builder = Builder.builder?(@request, @current_user, @can_admin) %>
+    <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
+    <.page_crumbs items={[
+      {"Work", href.("/work")},
+      {"Requests", href.("/work")},
+      {@request.intake_type.name, nil},
+      {@request.title, nil}
+    ]} />
+
+    <div
+      :if={@banner}
+      class="alternera-card alternera-request-banner"
+      id="request-drafted"
+    >
+      <span>
+        <b>Drafted from your text.</b>
+        Click anything to change it<%= if missing != [] do %>
+          , answer the {length(missing)} missing {if length(missing) == 1,
+            do: "question",
+            else: "questions"}
+        <% end %>, then submit.
+      </span>
+      <button
+        type="button"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        phx-click="dismiss_banner"
+      >
+        Got it
+      </button>
+    </div>
+
+    <.page_titlebar
+      id="request"
+      title={@request.title}
+      lede={@request.description}
+      editable={editable}
+      title_field="title"
+      lede_field="description"
+      lede_placeholder="Say in one sentence what this request is for."
+    >
+      <:help><.help_link topic={:request_page} /></:help>
+      <:actions>
+        <AlterneraWeb.Components.AskAssistant.button
+          id="request-open-assistant"
+          label="Open in assistant"
+          variant="secondary"
+          size="medium"
+          icon={false}
+          text={"About the request #{@request.title} (intake #{@request.id}): "}
+        />
+        <button
+          :if={builder and @can_admin and @request.status in [:submitted, :needs_information]}
+          type="button"
+          id="request-decline"
+          class="alternera-btn alternera-btn-danger-outline"
+          phx-click="move"
+          phx-value-to="declined"
+          data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
+        >
+          Decline
+        </button>
+        <button
+          :if={builder and @can_admin and @request.status == :submitted}
+          type="button"
+          id="request-approve"
+          class="alternera-btn alternera-btn-primary"
+          phx-click="approve"
+          disabled={approvable != :ok or not Builder.ready?(@request, @asks)}
+          title={
+            cond do
+              match?({:error, _}, approvable) -> elem(approvable, 1)
+              not Builder.ready?(@request, @asks) -> "Work through Before you approve first"
+              true -> nil
+            end
+          }
+        >
+          Approve
+        </button>
+        <button
+          :if={builder and @can_admin and @request.status == :approved}
+          type="button"
+          id="request-start-building"
+          class="alternera-btn alternera-btn-primary"
+          phx-click="start_building"
+        >
+          Start building
+        </button>
+        <button
+          :if={submittable}
+          type="button"
+          id="submit-request"
+          class="alternera-btn alternera-btn-primary"
+          phx-click="submit"
+          disabled={missing != []}
+        >
+          {if missing == [], do: "Submit", else: "Submit (#{length(missing)} missing)"}
+        </button>
+        <.actions_menu id="request-actions" palette_scope="Request">
+          <:group>
+            <a
+              id="request-markdown"
+              class="alternera-menu-item"
+              href={href.("/requests/#{@request.id}/markdown")}
+              download
+            >
+              Download as Markdown
+            </a>
+          </:group>
+          <:group :if={@can_admin and Alternera.Intakes.Flow.next(@request.status) != []}>
+            <.link
+              :if={:needs_information in Alternera.Intakes.Flow.next(@request.status)}
+              id="request-move-needs_information"
+              class="alternera-menu-item"
+              patch={
+                AlterneraWeb.SystemsLive.Components.href(
+                  @tenant_query,
+                  "/requests/#{@request.id}",
+                  %{"tab" => "technical"}
+                )
+              }
+            >
+              Send back for more information
+            </.link>
+            <button
+              :for={
+                to <-
+                  Alternera.Intakes.Flow.next(@request.status) -- [:submitted, :needs_information]
+              }
+              type="button"
+              id={"request-move-#{to}"}
+              class="alternera-menu-item"
+              phx-click="move"
+              phx-value-to={to}
+            >
+              Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
+            </button>
+          </:group>
+          <:group :if={@can_admin}>
+            <button
+              type="button"
+              id="delete-request"
+              class="alternera-menu-item alternera-menu-item-danger"
+              phx-click="delete_request"
+              data-confirm={"Delete #{@request.title}? Its history goes with it."}
+            >
+              Delete
+            </button>
+          </:group>
+        </.actions_menu>
+      </:actions>
+    </.page_titlebar>
+
+    <div class="alternera-page-meta" id="request-meta">
+      <% {colour, words} = status_pill(@request.status) %>
+      <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
+      <span class="inline-flex items-center gap-1.5">
+        <span class="alternera-avatar" aria-hidden="true">{initials(
+          person_name(@request.requester, "?")
+        )}</span>
+        <span>Requested by <strong>{person_name(@request.requester, "Unknown")}</strong>, {day(
+          @request.inserted_at
+        )}</span>
+      </span>
+      <span class="inline-flex items-center gap-1.5" id="request-builder">
+        Builder
+        <%= if @can_admin do %>
+          <.inline_pick
+            id="request-assignee"
+            field="assignee"
+            event="assign"
+            value={@request.assignee_id || "none"}
+            label={person_name(@request.assignee, "Nobody yet")}
+            strong
+            options={[{"none", "Nobody yet"} | Enum.map(@members, &{&1.id, &1.name})]}
+          />
+        <% else %>
+          <strong>{person_name(@request.assignee, "Nobody yet")}</strong>
+        <% end %>
+      </span>
+      <span :if={answer_text(@request, "desired_date")}>Wanted by
+      <strong>{day(answer_text(@request, "desired_date"))}</strong></span>
+      <span :if={answer_text(@request, "priority")}>Priority
+      <strong>{answer_text(@request, "priority")}</strong></span>
+    </div>
+
+    <.alternera_tabs
+      id="request-tabs"
+      active={@tab}
+      on_change="tab"
+      size="page"
+      nav_label="Sections of this request"
+    >
+      <:tab
+        :if={builder}
+        id="review"
+        label="Review"
+        count={"#{Builder.checked_count(@request)} of 4"}
+      />
+      <:tab :if={builder} id="scope" label="Scope" />
+      <:tab
+        :if={builder}
+        id="work"
+        label="Work"
+        count={"#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"}
+      />
+      <:tab :if={builder} id="handover" label="Hand over" />
+      <:tab id="request" label="The request" mark={tab_mark(@request, "request")} />
+      <:tab id="systems" label="Systems and data" mark={tab_mark(@request, "systems")} />
+      <:tab id="technical" label="Technical details" mark={tab_mark(@request, "technical")} />
+      <:tab id="conversation" label="Conversation" count={@counts.messages} />
+      <:tab id="files" label="Files" count={@counts.documents} />
+      <:tab id="result" label="Result and history" />
+      <:tab id="brief" label="What the assistant reads" />
+    </.alternera_tabs>
+
+    <.callout :if={@error} kind={:error} id="request-error" class="mb-4">{@error}</.callout>
+
+    <div class="alternera-page-grid">
+      <div>
+        <%!-- REVIEW (the builder) --%>
+        <section :if={@tab == "review"} id="request-review">
+          <p class="alternera-section-sub">
+            Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
+            <.help_link topic={:building} />
+          </p>
+          <div
+            :for={{key, title} <- Builder.sections()}
+            class="alternera-card alternera-review-card"
+            id={"review-#{key}"}
+          >
+            <% review = Builder.review(@request, key) %>
+            <header>
+              <b>{title}</b>
+              <button type="button" class="alternera-link-btn" phx-click="tab" phx-value-tab={key}>Read it</button>
+              <% {colour, words} = Builder.review_pill(review) %>
+              <span class={"alternera-pill alternera-pill-#{colour}"} id={"review-#{key}-state"}>{words}</span>
+            </header>
+            <Builder.facts_list
+              id={"review-#{key}-facts"}
+              facts={Builder.facts(key, @request, systems, @counts, @sources)}
+            />
+            <p :if={review && review["question"]} class="alternera-page-note mt-2">
+              {review["by"]} asked: “{review["question"]}” · the answer comes in the Conversation
+            </p>
+            <div class="alternera-card-foot">
+              <span :if={review}>{if review["state"] == "checked", do: "Checked", else: "Asked"} by {review[
+                "by"
+              ]}, {day(review["at"])}</span>
+              <span class="grow"></span>
+              <%= if @asking == key do %>
+                <form
+                  id={"review-#{key}-ask"}
+                  phx-submit="review_ask"
+                  class="flex items-center gap-2 grow"
+                >
+                  <input type="hidden" name="section" value={key} />
+                  <input
+                    name="question"
+                    class="alternera-input-sm grow"
+                    placeholder={"Your question to #{person_name(@request.requester, "the requester")}"}
+                    aria-label="Your question"
+                    autofocus
+                  />
+                  <button
+                    type="submit"
+                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                  >Send</button>
+                  <button type="button" class="alternera-link-btn" phx-click="close_ask">Cancel</button>
+                </form>
+              <% else %>
+                <button
+                  :if={not match?(%{"state" => "checked"}, review)}
+                  type="button"
+                  id={"review-#{key}-ok"}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  phx-click="review_mark"
+                  phx-value-section={key}
+                >
+                  Looks right
+                </button>
+                <button
+                  type="button"
+                  id={"review-#{key}-ask-open"}
+                  class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                  phx-click="open_ask"
+                  phx-value-section={key}
+                >
+                  Ask
+                </button>
+              <% end %>
+            </div>
+          </div>
+        </section>
+
+        <%!-- SCOPE (the builder) --%>
+        <section :if={@tab == "scope"} id="request-scope">
+          <p class="alternera-section-sub">
+            Turn what was asked into what will be built. The requester sees the picture and the estimate; the flow table is yours.
+            <.help_link topic={:request_scope} />
+          </p>
+          <% picture = picture(systems, @request.flows, &href.("/systems/#{&1}")) %>
+          <Picture.picture_card
+            id="scope-picture"
+            name={"scope-#{@request.id}"}
+            title="What will be built"
+          >
+            <Picture.landscape
+              left={picture.left}
+              right={picture.right}
+              flows={picture.flows}
+              label="What will be built: the systems and the flows between them"
+            />
+            <:legend><span><i data-planned></i>To be built</span></:legend>
+          </Picture.picture_card>
+
+          <h2 class="alternera-page-h2">Flows</h2>
+          <div class="alternera-card" style="overflow-x:auto">
+            <table class="alternera-table" id="scope-flows">
+              <thead>
+                <tr>
+                  <th>Starts when</th><th>Flow</th><th>What it does and calls</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@request.flows == []}>
+                  <td colspan="4" class="alternera-page-note">
+                    No flows yet. Add one per thing Alternera does.
+                  </td>
+                </tr>
+                <tr
+                  :for={{flow, index} <- Enum.with_index(@request.flows)}
+                  id={"scope-flow-#{index}"}
+                >
+                  <td>{flow["starts_when"]}</td>
+                  <td>
+                    <strong>{flow["name"]}</strong>
+                    <span class="alternera-pill alternera-pill-blue">New</span>
+                  </td>
+                  <td>{flow["does"]}</td>
+                  <td class="text-right">
+                    <button
+                      type="button"
+                      class="alternera-icon-btn"
+                      aria-label={"Remove the flow #{flow["name"]}"}
+                      phx-click="plan_remove_flow"
+                      phx-value-index={index}
+                    >
+                      <.icon name="hero-x-mark" class="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <form
+            id="scope-add-flow"
+            phx-submit="plan_add_flow"
+            class="alternera-page-add flex flex-wrap items-center gap-2"
+          >
+            <input
+              name="flow[starts_when]"
+              class="alternera-input-sm w-56"
+              placeholder="Starts when…"
+              aria-label="Starts when"
+            />
+            <input
+              name="flow[name]"
+              class="alternera-input-sm w-40"
+              placeholder="Flow name"
+              aria-label="Flow name"
+            />
+            <input
+              name="flow[does]"
+              class="alternera-input-sm grow"
+              placeholder="What it does and calls"
+              aria-label="What it does"
+            />
+            <button
+              type="submit"
+              id="scope-add-flow-button"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >Add a flow</button>
+          </form>
+
+          <h2 class="alternera-page-h2">Estimate</h2>
+          <div class="alternera-card alternera-review-card" id="scope-estimate">
+            <% estimate = @request.estimate || %{} %>
+            <div class="alternera-estimate">
+              <div>
+                <b class="text-xl">
+                  <.inline_pick
+                    id="estimate-agent"
+                    field="agent"
+                    event="estimate"
+                    value={estimate["agent"]}
+                    label={Builder.estimate_label(estimate["agent"], Builder.agent_choices())}
+                    options={Builder.agent_choices()}
+                    strong
+                  />
+                </b>
+                <label>agent time</label>
+              </div>
+              <div>
+                <b class="text-xl">
+                  <.inline_pick
+                    id="estimate-people"
+                    field="people"
+                    event="estimate"
+                    value={estimate["people"]}
+                    label={Builder.estimate_label(estimate["people"], Builder.people_choices())}
+                    options={Builder.people_choices()}
+                    strong
+                  />
+                </b>
+                <label>your time: review, decisions, release</label>
+              </div>
+              <div>
+                <b class="text-xl">
+                  <.inline_pick
+                    id="estimate-until"
+                    field="until"
+                    event="estimate"
+                    value={estimate["until"]}
+                    label={estimate["until"] || "Not set"}
+                    options={Builder.until_choices()}
+                    strong
+                  />
+                </b>
+                <label>until it runs in production</label>
+              </div>
+            </div>
+            <div class="alternera-card-foot" id="scope-estimate-from">
+              <span>{Builder.suggestion_line(@estimate_from)}</span>
+            </div>
+          </div>
+
+          <section class="alternera-prose mt-4" id="scope-decisions-section">
+            <.prose_section
+              id="scope-decisions"
+              heading="What was decided"
+              field="decisions"
+              value={@request.decisions}
+              editable={true}
+              empty="Nothing decided yet. Write down what you settled with the requester and the owners while scoping."
+            />
+          </section>
+        </section>
+
+        <%!-- WORK (the builder) --%>
+        <section :if={@tab == "work"} id="request-work">
+          <p class="alternera-section-sub">
+            One list for people and for the assistant. A task for the assistant starts from this request: the flows, the answers, the example and the files.
+            <.help_link topic={:request_work} />
+          </p>
+          <.live_component
+            module={AlterneraWeb.Live.Components.TasksPanel}
+            id="request-tasks"
+            scope={{:intake, @request.id}}
+            layout={:request}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+          />
+        </section>
+
+        <%!-- HAND OVER (the builder) --%>
+        <section :if={@tab == "handover"} id="request-handover">
+          <p class="alternera-section-sub">
+            What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result.
+            <.help_link topic={:request_handover} />
+          </p>
+          <div class="alternera-card alternera-review-card" id="handover-asked">
+            <header><b>What was asked</b></header>
+            <%= case Builder.what_should_happen(@request) do %>
+              <% {label, text} -> %>
+                <p class="alternera-page-note">{label}</p>
+                <p class="whitespace-pre-line">{text}</p>
+              <% nil -> %>
+                <p class="alternera-page-note">
+                  The request says nothing under "What should happen".
+                </p>
+            <% end %>
+          </div>
+          <div class="alternera-card alternera-review-card" id="handover-built">
+            <header><b>What was built</b></header>
+            <ul class="alternera-facts">
+              <li :for={flow <- @request.flows} data-kind="note">
+                <div><b>{flow["name"]}</b> <span>· {flow["starts_when"]}</span></div>
+              </li>
+              <li :for={task <- @tasks} data-kind={if task.state == :done, do: "ok", else: "warn"}>
+                <div>
+                  {task.title}
+                  <span>· {if task.state == :done, do: "done", else: "not done yet"}{if task.result,
+                    do: ": " <> task.result}</span>
+                </div>
+              </li>
+              <li :if={@tasks == [] and @request.flows == []} data-kind="warn">
+                <div>No flows and no tasks on this request yet</div>
+              </li>
+            </ul>
+          </div>
+          <%= if @request.status == :done do %>
+            <.callout kind={:success} id="handover-done">
+              Handed over. This page stays as the record of what was asked and what was built.
+            </.callout>
+          <% else %>
+            <form
+              class="alternera-card alternera-review-card"
+              id="handover-form"
+              phx-submit="handover"
+              phx-change="handover_draft"
+            >
+              <header>
+                <b>The message to {person_name(@request.requester, "the requester")}</b>
+                <AlterneraWeb.Components.AskAssistant.button
+                  id="handover-draft"
+                  label="Draft it with the assistant"
+                  variant="secondary"
+                  size="small"
+                  text={Builder.handover_prompt(@request)}
+                />
+              </header>
+              <textarea
+                name="message"
+                id="handover-message"
+                rows="6"
+                class="alternera-input w-full"
+                placeholder="Say what now runs, how it answers what was asked, and what they should know."
+                phx-debounce="400"
+              >{@handover_text}</textarea>
+              <div class="alternera-card-foot">
+                <span>Sent as a message on the request.</span>
+                <span class="grow"></span>
+                <button
+                  type="submit"
+                  id="handover-send"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm"
+                  disabled={not @can_admin or @request.status not in [:approved, :in_progress]}
+                >
+                  Hand over and mark as done
+                </button>
+              </div>
+            </form>
+          <% end %>
+        </section>
+        <%!-- THE REQUEST --%>
+        <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
+          <.answers_locked
+            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
+            id={"#{@tab}-answers-locked"}
+            request={@request}
+            can_admin={@can_admin}
+            missing={length(missing)}
+          />
+          <% written =
+            Enum.filter(
+              prose_fields(@request),
+              &(Map.get(@request.answers, &1["key"]) not in [nil, ""])
+            ) %>
+          <% drafted = Enum.filter(written, &(&1["key"] in @request.drafted_fields)) %>
+          <%!-- One mark when the assistant wrote every paragraph there is; a mark on each
+               of its paragraphs once a person has written some of the others. --%>
+          <p
+            :if={drafted != [] and drafted == written}
+            class="alternera-drafted mb-4"
+            id="request-drafted-note"
+          >
+            Drafted by the assistant from your text · click any paragraph to edit it
+          </p>
+          <.prose_section
+            :for={field <- prose_fields(@request)}
+            id={"request-answer-#{field["key"]}"}
+            heading={field["label"]}
+            field={"answer:" <> field["key"]}
+            value={Map.get(@request.answers, field["key"])}
+            editable={editable}
+            drafted={field["key"] in @request.drafted_fields and drafted != written}
+            source={source_line(@request, field["key"], @sources)}
+            empty={field["help"] || "Nothing written yet."}
+          />
+          <p :if={prose_fields(@request) == []} class="alternera-page-note">
+            This type of request asks no questions in words; its answers are under Technical details.
+          </p>
+          <div class="alternera-page-next">
+            <button
+              type="button"
+              class="alternera-btn alternera-btn-secondary"
+              phx-click="tab"
+              phx-value-tab="systems"
+            >
+              Next: Systems and data
+            </button>
+          </div>
+        </section>
+
+        <%!-- SYSTEMS AND DATA --%>
+        <section :if={@tab == "systems"} id="request-systems">
+          <.answers_locked
+            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
+            id={"#{@tab}-answers-locked"}
+            request={@request}
+            can_admin={@can_admin}
+            missing={length(missing)}
+          />
+          <% picture = picture(systems, @request.flows, &href.("/systems/#{&1}")) %>
+          <Picture.picture_card
+            id="request-picture"
+            name={"request-#{@request.id}"}
+            title="The picture"
+            sub="Drawn from the systems and flows on this page. Change them and it follows; nobody draws it by hand."
+          >
+            <Picture.landscape
+              left={picture.left}
+              right={picture.right}
+              flows={picture.flows}
+              label="The systems of this request and how data moves between them"
+            />
+            <:legend><span><i data-planned></i>This request</span></:legend>
+          </Picture.picture_card>
+
+          <h2 class="alternera-page-h2">Systems in this request</h2>
+          <p class="alternera-page-sub">
+            Pick from the systems you already have. The part each one plays decides where it sits in the picture.
+          </p>
+          <div class="alternera-system-cards" id="request-system-cards">
+            <div
+              :for={system <- systems}
+              class="alternera-card alternera-system-card"
+              id={"request-system-#{system.id}"}
+            >
+              <div class="flex items-start gap-2">
+                <span class="alternera-avatar" aria-hidden="true">{initials(system.name)}</span>
+                <div class="min-w-0 grow">
+                  <.link
+                    :if={system.system}
+                    class="alternera-row-link"
+                    navigate={href.("/systems/#{system.id}")}
+                  >
+                    {system.name}
+                  </.link>
+                  <span :if={is_nil(system.system)}>{system.name}</span>
+                  <small :if={system.system} class="block alternera-page-note">
+                    {AlterneraWeb.SystemsLive.Components.kind_label(system.system.kind)} · {AlterneraWeb.SystemsLive.Components.lifecycle_label(
+                      system.system.lifecycle
+                    )}
+                  </small>
+                </div>
+                <.inline_pick
+                  id={"request-role-#{system.id}"}
+                  field={system.id}
+                  event="pick_role"
+                  value={system.role}
+                  label={role_label(system.role)}
+                  editable={editable}
+                  options={role_options()}
+                />
+              </div>
+              <p
+                :if={system.system && system.system.endpoints != []}
+                class="alternera-page-note mt-2"
+              >
+                Reached at <code>{Enum.map_join(Enum.take(system.system.endpoints, 2), ", ", & &1.host_pattern)}</code>{if length(
+                                                                                                                             system.system.endpoints
+                                                                                                                           ) >
+                                                                                                                             2,
+                                                                                                                           do:
+                                                                                                                             " and #{length(system.system.endpoints) - 2} more"}
+              </p>
+              <p class="alternera-page-note">
+                Owner {if system.owner, do: system.owner.name, else: "not set"}
+              </p>
+              <button
+                :if={editable}
+                type="button"
+                class="alternera-link-btn mt-1"
+                phx-click="remove_system"
+                phx-value-id={system.id}
+                id={"remove-system-#{system.id}"}
+              >
+                Remove
+              </button>
+            </div>
+            <p :if={systems == []} class="alternera-page-note" id="request-no-systems">
+              No systems yet. Add the ones the data comes from and goes to.
+            </p>
+          </div>
+          <% free =
+            Enum.reject(@registry, fn s -> Enum.any?(@request.systems, &(&1["id"] == s.id)) end) %>
+          <form
+            :if={editable and free != []}
+            id="request-add-system"
+            phx-submit="add_system"
+            class="alternera-page-add flex items-center gap-2"
+          >
+            <select name="system[id]" class="alternera-input-sm w-56" aria-label="System">
+              <option value="">Add a system…</option>
+              <option :for={system <- free} value={system.id}>{system.name}</option>
+            </select>
+            <select name="system[role]" class="alternera-input-sm w-40" aria-label="Its part">
+              <option :for={{value, label, _hint} <- role_options()} value={value}>
+                {label}
+              </option>
+            </select>
+            <button
+              type="submit"
+              id="add-system"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >Add</button>
+          </form>
+
+          <h2 class="alternera-page-h2">What happens, flow by flow</h2>
+          <p class="alternera-page-sub">
+            One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows.
+          </p>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="request-flows">
+              <thead>
+                <tr>
+                  <th>Starts when</th><th>Flow</th><th>What it does and calls</th><th :if={
+                    editable
+                  }>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@request.flows == []}>
+                  <td colspan="4" class="alternera-page-note">No flows yet.</td>
+                </tr>
+                <tr
+                  :for={{flow, index} <- Enum.with_index(@request.flows)}
+                  id={"request-flow-#{index}"}
+                >
+                  <td>{flow["starts_when"]}</td>
+                  <td><strong>{flow["name"]}</strong></td>
+                  <td>{flow["does"]}</td>
+                  <td :if={editable} class="text-right">
+                    <button
+                      type="button"
+                      class="alternera-icon-btn"
+                      aria-label="Remove this flow"
+                      phx-click="remove_flow"
+                      phx-value-index={index}
+                    >
+                      <.icon name="hero-x-mark" class="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <form
+            :if={editable}
+            id="request-add-flow"
+            phx-submit="add_flow"
+            class="alternera-page-add flex flex-wrap items-center gap-2"
+          >
+            <input
+              name="flow[starts_when]"
+              class="alternera-input-sm w-56"
+              placeholder="Starts when…"
+              aria-label="Starts when"
+            />
+            <input
+              name="flow[name]"
+              class="alternera-input-sm w-40"
+              placeholder="Flow name"
+              aria-label="Flow name"
+            />
+            <input
+              name="flow[does]"
+              class="alternera-input-sm grow"
+              placeholder="What it does and calls"
+              aria-label="What it does"
+            />
+            <button
+              type="submit"
+              id="add-flow"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >Add a flow</button>
+          </form>
+
+          <h2 class="alternera-page-h2">Data that moves</h2>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="request-data">
+              <thead>
+                <tr>
+                  <th>What</th><th>From</th><th>To</th><th>Sensitivity</th><th>Note</th><th :if={
+                    editable
+                  }>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@request.data_rows == []}>
+                  <td colspan="6" class="alternera-page-note">Nothing listed yet.</td>
+                </tr>
+                <tr
+                  :for={{row, index} <- Enum.with_index(@request.data_rows)}
+                  id={"request-data-#{index}"}
+                >
+                  <td><strong>{row["what"]}</strong></td>
+                  <td>{row["from"]}</td>
+                  <td>{row["to"]}</td>
+                  <td>{row["sensitivity"]}</td>
+                  <td>{row["note"]}</td>
+                  <td :if={editable} class="text-right">
+                    <button
+                      type="button"
+                      class="alternera-icon-btn"
+                      aria-label="Remove this row"
+                      phx-click="remove_data"
+                      phx-value-index={index}
+                    >
+                      <.icon name="hero-x-mark" class="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <form
+            :if={editable}
+            id="request-add-data"
+            phx-submit="add_data"
+            class="alternera-page-add flex flex-wrap items-center gap-2"
+          >
+            <input
+              name="data[what]"
+              class="alternera-input-sm w-36"
+              placeholder="What"
+              aria-label="What"
+            />
+            <input
+              name="data[from]"
+              class="alternera-input-sm w-36"
+              placeholder="From"
+              aria-label="From"
+            />
+            <input
+              name="data[to]"
+              class="alternera-input-sm w-36"
+              placeholder="To"
+              aria-label="To"
+            />
+            <select
+              name="data[sensitivity]"
+              class="alternera-input-sm w-36"
+              aria-label="Sensitivity"
+            >
+              <option value="Business">Business</option>
+              <option value="Personal data">Personal data</option>
+              <option value="Confidential">Confidential</option>
+              <option value="Public">Public</option>
+            </select>
+            <input
+              name="data[note]"
+              class="alternera-input-sm grow"
+              placeholder="Note"
+              aria-label="Note"
+            />
+            <button
+              type="submit"
+              id="add-data"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >Add a row</button>
+          </form>
+        </section>
+
+        <%!-- TECHNICAL DETAILS --%>
+        <section :if={@tab == "technical"} id="request-technical">
+          <.answers_locked
+            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
+            id={"#{@tab}-answers-locked"}
+            request={@request}
+            can_admin={@can_admin}
+            missing={length(missing)}
+          />
+          <% question = question(@request) %>
+          <div
+            :if={question}
+            class="alternera-card alternera-request-question"
+            id="request-question"
+          >
+            <% {who, at, note} = question %>
+            <p class="alternera-page-note"><b>{who}</b> asked, {day(at)}</p>
+            <p class="whitespace-pre-line">{note || "They need more information."}</p>
+            <form
+              :if={@can_admin or requester?(@request, @current_user)}
+              id="request-answer-form"
+              phx-submit="answer_question"
+              class="mt-3"
+            >
+              <textarea
+                name="answer"
+                rows="3"
+                class="alternera-input w-full"
+                aria-label="Your answer"
+                placeholder="Answer"
+              ></textarea>
+              <button
+                type="submit"
+                id="send-answer"
+                class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
+              >
+                Send answer
+              </button>
+            </form>
+          </div>
+
+          <form id="request-answers" phx-change="save_answers" phx-submit="save_answers">
+            <%= for {section, fields} <- Alternera.Intakes.Form.sections(detail_fields(@request)) do %>
+              <div class="alternera-page-group">{section || "Details"}</div>
+              <div class="alternera-card alternera-answers">
+                <div
+                  :for={field <- fields}
+                  class="alternera-answer-row"
+                  id={"request-field-#{field["key"]}"}
+                  data-missing={field in missing}
+                >
+                  <div class="alternera-answer-label">
+                    {field["label"]}
+                    <span :if={field in missing} class="alternera-needed">· {if submittable,
+                      do: "needed before you can submit",
+                      else: "not answered yet"}</span>
+                    <span :if={field["required"] and field not in missing}>· required</span>
+                    <small :if={field["help"]} class="block alternera-page-note">{field["help"]}</small>
+                  </div>
+                  <div class="alternera-answer-value">
+                    <.answer_control
+                      field={field}
+                      value={Map.get(@request.answers, field["key"])}
+                      options={Map.get(@options, field["type"], [])}
+                      editable={editable}
+                    />
+                    <span
+                      :if={field["key"] in @request.drafted_fields}
+                      class="alternera-drafted-tag"
+                    >drafted</span>
+                    <span
+                      :if={source_line(@request, field["key"], @sources)}
+                      class="alternera-source"
+                    >
+                      {source_line(@request, field["key"], @sources)}
+                    </span>
+                    <span :if={@submit_errors[field["key"]]} class="alternera-field-error">{@submit_errors[
+                      field["key"]
+                    ]}</span>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+          </form>
+          <p :if={detail_fields(@request) == []} class="alternera-page-note">
+            This type of request asks nothing here.
+          </p>
+        </section>
+
+        <%!-- CONVERSATION --%>
+        <section :if={@tab == "conversation"} id="request-conversation">
+          <.live_component
+            module={AlterneraWeb.Live.Components.ConversationPanel}
+            id="request-messages"
+            subject={{:intake, @request.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+            request={@request}
+            label="this request"
+          />
+        </section>
+
+        <%!-- FILES --%>
+        <section :if={@tab == "files"} id="request-files">
+          <.live_component
+            module={AlterneraWeb.Live.Components.FilesPanel}
+            id="request-documents"
+            subject={{:intake, @request.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+            request={@request}
+            system_names={Enum.map(systems, & &1.name)}
+          />
+        </section>
+
+        <%!-- RESULT AND HISTORY --%>
+        <section :if={@tab == "result"} id="request-result">
+          <div class="alternera-page-group">What came of it</div>
+          <div class="alternera-card p-4" id="request-links">
+            <p :if={@links == []} class="alternera-page-note">
+              Nothing yet. The pipelines and APIs built from this request will be listed here.
+            </p>
+            <ul :if={@links != []} class="space-y-1">
+              <li :for={%{link: link, name: name, exists?: exists?} <- @links}>
+                {Alternera.Intakes.Links.kind_label(link.kind)}:
+                <.link
+                  :if={exists?}
+                  class="alternera-row-link"
+                  navigate={Alternera.Intakes.Links.href(link.kind, link.target_id, @tenant_id)}
+                >{name}</.link>
+                <span :if={not exists?}>{name} (removed)</span>
+              </li>
+            </ul>
+          </div>
+          <div class="alternera-page-group">History</div>
+          <div class="alternera-card p-4" id="request-history">
+            <% labels = Map.new(fields(@request), &{&1["key"], &1["label"]}) %>
+            <ul class="alternera-history">
+              <li :for={
+                event <- Enum.sort_by(@request.events, & &1.inserted_at, {:desc, DateTime})
+              }>
+                <span class="alternera-page-note">{day(event.inserted_at)}</span>
+                <b>{person_name(event.actor, "The system")}</b>
+                {Alternera.Intakes.Markdown.describe(event, labels, %{})}
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <%!-- WHAT THE ASSISTANT READS --%>
+        <section :if={@tab == "brief"} id="request-brief" class="alternera-brief">
+          <p class="alternera-page-sub">
+            The same request, as an agent gets it over MCP (<code>get_intake</code>
+            with <code>format: brief</code>) or as the Markdown download. It is built from what is on the other tabs right now: change an answer there and this changes.
+          </p>
+          <.code_block id="request-brief-text" phx-no-format>{brief(@request, @links)}</.code_block>
+        </section>
+      </div>
+
+      <aside class="alternera-rail" id="request-rail">
+        <div
+          :if={builder and @request.status in [:submitted, :needs_information]}
+          class="alternera-card"
+          id="request-before-approve"
+        >
+          <h4>Before you approve</h4>
+          <ul class="alternera-checklist" id="request-checklist">
+            <li
+              :for={{id, ok, text} <- Builder.checklist(@request, @asks)}
+              id={"check-#{id}"}
+              data-ok={ok}
+            >
+              <span class="sr-only">{if ok, do: "Done:", else: "Not yet:"}</span>{text}
+            </li>
+          </ul>
+          <% missing_yes = Enum.filter(@asks, &is_nil(&1.yes)) %>
+          <div
+            :for={ask <- missing_yes}
+            class="alternera-card-foot"
+            style="display:block"
+            id={"owner-#{ask.system_id}"}
+          >
+            <div>
+              {ask.system} needs {ask.decider}'s yes before anything is built against it{if ask.required,
+                do: ": this system takes no approval without it",
+                else: ""}.
+            </div>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
+              <button
+                type="button"
+                id={"ask-yes-#{ask.system_id}"}
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                phx-click="ask_yes"
+                phx-value-system={ask.system_id}
+              >
+                Ask {ask.decider}
+              </button>
+              <form
+                id={"record-yes-#{ask.system_id}"}
+                phx-submit="record_yes"
+                class="inline-flex items-center gap-1"
+              >
+                <input type="hidden" name="system" value={ask.system_id} />
+                <input
+                  name="note"
+                  class="alternera-input-xs w-32"
+                  placeholder="Where they said it"
+                  aria-label={"Where #{ask.decider} said yes"}
+                />
+                <button type="submit" class="alternera-link-btn">Record their yes</button>
+              </form>
+            </div>
+          </div>
+          <%= if @can_admin and missing_yes != [] and not Enum.any?(missing_yes, & &1.required) do %>
+            <div class="alternera-card-foot" style="display:block">
+              <button
+                :if={not @waiving}
+                type="button"
+                id="open-waive"
+                class="alternera-link-btn"
+                phx-click="open_waive"
+              >
+                Approve without the yes…
+              </button>
+              <form :if={@waiving} id="waive-yes" phx-submit="waive_yes">
+                <label for="waive-reason" class="block text-sm mb-1">Why it goes on without the yes</label>
+                <textarea
+                  id="waive-reason"
+                  name="reason"
+                  rows="2"
+                  class="alternera-input-sm w-full"
+                  required
+                ></textarea>
+                <div class="flex items-center gap-2 mt-2">
+                  <button
+                    type="submit"
+                    class="alternera-btn alternera-btn-warning alternera-btn-xs"
+                  >Approve; tell the owner</button>
+                  <button type="button" class="alternera-link-btn" phx-click="close_waive">Cancel</button>
+                </div>
+              </form>
+            </div>
+          <% end %>
+          <p
+            :for={{system_id, yes} <- @request.yeses || %{}}
+            class="alternera-page-note mt-2"
+            id={"yes-#{system_id}"}
+          >
+            Yes for {Enum.find_value(@asks, "a system", &(&1.system_id == system_id && &1.system))}, recorded by {yes[
+              "by"
+            ]}{if yes["note"], do: " · " <> yes["note"]}
+          </p>
+        </div>
+
+        <div
+          :if={builder and @request.status in [:approved, :in_progress, :done]}
+          class="alternera-card"
+          id="request-time"
+        >
+          <h4>Time</h4>
+          <% estimate = @request.estimate || %{} %>
+          <% of = estimate["agent"] %>
+          <div class="text-sm">
+            <b>{Alternera.Work.Tasks.say_minutes(@time.agent)}</b>
+            {if is_integer(of), do: "of #{Alternera.Work.Tasks.say_minutes(of)}", else: ""} agent time
+          </div>
+          <div
+            :if={is_integer(of)}
+            class="alternera-time-bar"
+            data-over={@time.agent > of}
+            role="progressbar"
+            aria-label="Agent time used"
+            aria-valuemin="0"
+            aria-valuemax={of}
+            aria-valuenow={@time.agent}
+          >
+            <i style={"width:#{min(100, round(@time.agent * 100 / max(of, 1)))}%"}></i>
+          </div>
+          <p class="alternera-page-note">
+            People's time: {Alternera.Work.Tasks.say_minutes(@time.people)}{if is_integer(
+                                                                                 estimate[
+                                                                                   "people"
+                                                                                 ]
+                                                                               ),
+                                                                               do:
+                                                                                 " of #{Alternera.Work.Tasks.say_minutes(estimate["people"])}",
+                                                                               else: ""} · recorded when a task is done
+          </p>
+        </div>
+        <div
+          :if={not (builder and @tab in ~w(review scope work handover))}
+          class="alternera-card"
+          id="request-missing"
+        >
+          <h4>Still missing</h4>
+          <% {done, of} = answered(@request) %>
+          <p class="text-sm"><b>{done} of {of}</b> answered</p>
+          <div
+            class="alternera-progress"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax={of}
+            aria-valuenow={done}
+          >
+            <span style={"width:#{if of == 0, do: 100, else: round(done * 100 / of)}%"}></span>
+          </div>
+          <ul :if={missing != []} class="alternera-missing">
+            <li :for={field <- missing}>
+              {field["label"]}, in
+              <button
+                type="button"
+                class="alternera-link-btn"
+                phx-click="tab"
+                phx-value-tab={tab_of(field)}
+              >
+                {if tab_of(field) == "request", do: "The request", else: "Technical details"}
+              </button>
+            </li>
+          </ul>
+          <p :if={missing == []} class="alternera-page-note mt-2">Every required answer is in.</p>
+        </div>
+
+        <.rail_card title="Details" id="request-details">
+          <dl class="alternera-rail-props">
+            <dt>Type</dt><dd>{@request.intake_type.name}</dd>
+            <dt>Systems</dt><dd>
+              {if systems == [], do: "None yet", else: Enum.map_join(systems, ", ", & &1.name)}
+            </dd>
+            <dt :if={answer_text(@request, "environments")}>Environment</dt>
+            <dd :if={answer_text(@request, "environments")}>
+              {answer_text(@request, "environments")}
+            </dd>
+            <dt>Started</dt><dd>{day(@request.inserted_at)}</dd>
+            <dt>Submitted</dt><dd>{day(@request.submitted_at) || "Not yet"}</dd>
+          </dl>
+        </.rail_card>
+
+        <.rail_card title="People" id="request-people">
+          <dl class="alternera-rail-props">
+            <dt>Requester</dt><dd>{person_name(@request.requester, "Unknown")}</dd>
+            <dt>Builder</dt><dd>{person_name(@request.assignee, "Nobody yet")}</dd>
+            <%= for system <- systems, system.owner do %>
+              <dt>{system.name} owner</dt>
+              <dd>
+                <.link class="alternera-row-link" navigate={href.("/people/#{system.owner.id}")}>{system.owner.name}</.link>
+              </dd>
+            <% end %>
+          </dl>
+        </.rail_card>
+      </aside>
+    </div>
+  </div>
+</Layouts.app>

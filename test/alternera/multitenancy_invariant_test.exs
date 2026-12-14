@@ -102,7 +102,11 @@ defmodule Alternera.MultitenancyInvariantTest do
     Alternera.Search,
     Alternera.Editing,
     Alternera.Assistant,
-    Alternera.Landscape
+    Alternera.Landscape,
+    Alternera.Intakes,
+    Alternera.Conversations,
+    Alternera.Work,
+    Alternera.Alerts
   ]
 
   test "every Ash resource with a tenant_id attribute uses attribute multitenancy on tenant_id" do

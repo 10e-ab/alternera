@@ -17,7 +17,7 @@ back to them.
 
 | `Landscape.ExternalSystem`
 | `external_systems`
-| `key` (`\A[a-z0-9][a-z0-9_-]{0,63}\z`, unique per tenant), `name`, `kind`, `description`, `lifecycle`, `criticality`; `has_many :endpoints`
+| `key` (`\A[a-z0-9][a-z0-9_-]{0,63}\z`, unique per tenant), `name`, `kind`, `description`, `lifecycle`, `criticality`; the page's prose `what_it_is`, `used_for` and `good_to_know` (up to 20,000 characters, kept as written), `run_by` (up to 200), `requires_yes` (default `false`), `callers` (the clients and reverse sites that are the system calling Alternera, each `client:<id>` or `site:<id>`, checked by `Validations.Callers`, which also refuses one another system of the tenant has; `Systems.set_callers/3` checks that first to name the other system; an export carries them by client and site name); `has_many :endpoints`
 
 | `Landscape.SystemEndpoint`
 | `external_system_endpoints`
@@ -37,6 +37,13 @@ of its endpoints so each writes its version; the foreign key's cascade
 would remove them without one. `Landscape.Systems` is the facade the web
 pages, the MCP tools and the importer call, as the actor, under the
 policies.
+
+`Systems.get/3` takes a key or an id. Only a text of 36 bytes is cast as
+an id: `Ecto.UUID.cast/1` also accepts any 16-byte binary as a raw id, and
+a key of 16 characters (`browser-services`) is one. `Systems.last_change/1`
+reads the newest `ExternalSystem.Version` with its user, as the system
+(`authorize?: false`), for the page's "Checked" line; a failed read is
+logged and shows nothing.
 
 A system stores no list of the objects that belong to it. Its
 configuration and traffic are derived from its endpoints each time they
@@ -132,14 +139,125 @@ of them in the window, to 800 hosts, about 90 ms for 30 days and 41 ms for
 one day (the window's `disconnected_at` disjunction scans the tenant's
 rows). The pages read it asynchronously, and no rollup table is kept.
 
-Which pipeline made an outbound call to a system is not shown. The route
-exists, from `outbound_connections` through
-`http_exchanges.outbound_connection_id` to the exchange's
-`applied_pipeline_ids`, or for a call a pipeline made, through
-`parent_exchange_id` to the parent exchange's, but it fans out per
-exchange rather than per host, and the partitioned exchange index on
-`outbound_connection_id` does not lead with the tenant, so it is not a
-cheap indexed read.
+Which pipeline made an outbound connection is not read from the
+connection rows: the route from `outbound_connections` through
+`http_exchanges.outbound_connection_id` fans out per exchange rather than
+per host, and the partitioned exchange index on `outbound_connection_id`
+does not lead with the tenant. The flows come from the recorded calls
+instead (<<landscape-calls>>).
+
+[[landscape-calls]]
+=== Calls
+
+`Landscape.Calls.read/5` counts the HTTP calls the tenant recorded in
+`http_exchanges` over a window, which is what the pages mean by "calls"
+and "failed"; `Traffic` counts connections and bytes. A call's host and
+port come from `coalesce(forwarded_url, url)` with a regular expression in
+SQL (`forwarded_host` is not filled), so a reverse site's call counts for
+its upstream. Three grouped queries run over the tenant's partition,
+bounded by the UUIDv7 `id` (`Partition.UUIDv7.from_datetime/1` and
+`upper_bound/1`), since the primary key leads with the tenant and the id:
+
+. per host and port: calls, failed, the median `response_time_us`, the
+  last `requested_at`;
+. per host and step (`date_trunc` by `:hour` or `:day`): calls and failed;
+. per host, port, pipeline, `client_name`, `reverse_site_id` and
+  `client_ref`: calls and failed, with `applied_pipeline_ids` unnested and
+  a call no pipeline ran on counted under `nil`.
+
+The rows are given to systems by the matcher, as connections are. A call
+failed when it has no status or a status of 500 or more. A system's
+typical answer is the median of its hosts' medians weighted by their
+calls, which avoids reading every call. Each summary's `series` has every
+step of the window, zero when quiet. `host_flows` keeps the pipelines per
+host for the guesses below. A failed query is logged and returned as an
+error.
+
+`Landscape.Overview.read/5` is what the pages read off the LiveView
+process in one `start_async`: the calls, the connection rows
+(`Traffic.read/3`) and the pipeline and site names
+(`Links.read_objects/1`) the picture and the flows table label. It runs
+only after the caller's own read of the systems succeeded, since the
+objects are read as the system.
+
+`Landscape.Guess.for_host/3` says what a host no system claims probably
+is, in this order: `{:part_of, system}` when it shares its domain with a
+system's endpoint (the last two labels, or three when the top label has
+two letters and the second at most three, as in `example.co.uk`);
+`{:new_system, pipeline_ids}` when pipelines ran on calls to it; `:noise`
+when the name matches a list of telemetry, update and content-network
+words; else `:unknown`. It is only shown beside the person's choice.
+
+The Systems list marks a system **1 thing to look at** when it had at
+least 20 calls in 7 days and 5 % or more failed
+(`SystemsLive.health/1`).
+
+`SystemsLive.Filter` is the page's one filter for the list and the map.
+It makes an entry per system: the calls to it (the rows the matcher gave
+it), the calls its `callers` made (a row whose `client_ref`, or `site:`
+with its `reverse_site_id`, is one of them), the pipelines of both, and a
+state: `"warn"` when either way had at least 20 calls with 5 % or more
+failed, `"quiet"` with no calls, else `"ok"`. The map keeps a row when
+its pipeline passes and either end is a system the filter keeps (a caller
+no system owns is kept by the search alone); a caller with a system is
+drawn as that system. A side with more than 8 nodes groups its systems
+into one node per kind and the plain clients and sites into one, except
+the groups opened (`open_groups`). Above 12 systems the list is a table.
+
+[[landscape-people]]
+=== People and their parts
+
+`Landscape.Person` (table `people`) is a person or a team (`kind`), with
+`title`, a one-sentence `description`, `outside` and `organisation` (the
+department, or the outside company), how to reach them (`email`, `phone`,
+`hours`, and for a team `team_size` and `shared_mailbox`), an absence
+(`away_from`, `away_until`, refused when the end is before the start) with
+the person who `stands_in` for them, the three prose sections
+`what_they_decide`, `how_to_work_with` and `good_to_know`, the four mail
+choices `sent_alerts`, `sent_requests`, `sent_tasks` (true by default) and
+`sent_summary` (false), and an optional `user_id`: the login that is this
+person. A name is unique in the tenant (identity `unique_name`).
+
+`Landscape.SystemRole` (table `system_roles`) gives a person one `part`
+in a system: `decides`, `looks_after`, `is_told` or `outside_contact`.
+Identity `one_part` allows one part per person and system; `one_decider`,
+a partial unique index on `part = 'decides'`, allows one decider per
+system. Both records keep AshPaperTrail versions with their actor, as a
+system does. Destroying a person or a system first destroys their roles
+with `Changes.DestroyRoles` (a bulk destroy that writes the versions; a
+failure is logged and fails the destroy), and the foreign keys cascade
+for what a bulk path misses.
+
+`Landscape.People` is the facade the pages and tools call: `list/2`
+loads the login, the stand-in and the roles with their systems, `get/3`
+takes an id (36 bytes) or the exact name, `set_part/4` creates, changes or
+with `nil` removes the person's part in a system, `deciders/2` maps each
+system to its decider, and `access/2` reads the tenant memberships of the
+linked logins (without policies: a member may not read others'
+memberships) to say `:admin`, `:member` or `:none`. Nothing is sent to
+anyone yet: the mail choices are stored for the later mail step, and a
+person without a login sees nothing.
+
+The system page reads the system's roles with it (`Systems.get/3` loads
+`roles: [person: [:user]]`): the decider is the Owner in the property
+strip, and "Who to talk to" lists the roles followed by the tenant admins
+as "Builds the integrations".
+
+=== Home
+
+`AlterneraWeb.HomeLive` (`/home`) is one person's page, read with the
+signed-in user's own authority like every page under the user session: the
+person is the one whose `user_id` is that login, or, for a tenant admin,
+`?person=<id>`, which marks the page as a preview. "Waiting for you" lists
+the requests in `:submitted` or `:needs_information` for which
+`Intakes.Owners.asks/1` names that person as decider and finds no yes. "Your
+systems" is the person's `roles`, decides first, each with
+`Calls.for_system/2` over a seven-day `Overview.read/4` (started async, as
+on the system page) and the open alerts of `Alerts.Book.list/3`. "Lately"
+is up to eight messages from `Threads.messages/3` on those systems over
+fourteen days, a request's messages included. Nothing on the page narrows
+what the login may read elsewhere: there is no role that sees only its own
+systems yet.
 
 === Surfaces
 
@@ -148,7 +266,19 @@ The Systems pages (`AlterneraWeb.SystemsLive`, `/systems` and
 `get_system`, `get_system_traffic`, `list_unassigned_hosts`,
 `create_system`, `update_system`, `delete_system`, `add_system_endpoint`,
 `update_system_endpoint`, `delete_system_endpoint`, `dismiss_hosts`,
-`restore_hosts`) call the same facade. The tools' policies are the
+`restore_hosts`) call the same facade. `create_system` and
+`update_system` take the page's fields as well, and an empty text clears
+one of `description`, `what_it_is`, `used_for`, `good_to_know` and
+`run_by`; `get_system` adds `calls_7_days` from `Calls.read/5`.
+
+The pages are built from `AlterneraWeb.Components.RecordPage` (the
+titlebar and prose sections edited in place on the `InlineEdit` hook,
+which pushes `inline_save` on blur and shows `SavedMark` on the server's
+`record-saved` event) and `AlterneraWeb.Components.Picture` (the SVG
+landscape and near-picture drawn from the calls, with the `PictureExport`
+hook for SVG and PNG and a Mermaid text). Every write event is checked
+against the tenant admin role in the LiveView before the facade's
+policies run, and a refusal is logged. The tools' policies are the
 resources': reads for the three tenant roles, writes for `tenant_admin`.
 `Systems.add_hosts/3` and `dismiss/3` run in one transaction, so a
 selection of hosts is added or dismissed whole or not at all.
@@ -164,3 +294,20 @@ pattern that moves from one system of the file to another can tie when
 the receiving system is written first; such an import is refused for
 that system and can be applied again. `include_systems` and
 `include_dismissed_hosts` leave a group out.
+
+Version 21 adds `people/<name>.yaml`: a person is matched by name and
+carries their fields, `stands_in` by name and `parts`, each a system key
+and a part. An update makes the person's parts the file's, in one
+transaction with the person. A part in a system that is neither in the
+tenant nor in the file refuses the person. A stand-in the file adds is
+set after every person of the group is written, since it may come later
+in the file; one that is nowhere is left unset with a warning. A login
+does not travel. `include_people` leaves the group out.
+
+The People pages (`AlterneraWeb.PeopleLive`, `/people`, and
+`PeopleLive.Show`, `/people/:id` with the tabs `about`, `roles` and
+`access`) and the MCP tools in `Mcp.PeopleTools` (`list_people`,
+`get_person`, `create_person`, `update_person`, `delete_person`,
+`set_person_part`, the part `none` removing one) call `Landscape.People`
+under the same rules as the system pages; `get_system` lists the system's
+`people` with their parts.

@@ -133,7 +133,11 @@ config :alternera,
     Alternera.Observatory,
     Alternera.Editing,
     Alternera.Assistant,
-    Alternera.Landscape
+    Alternera.Landscape,
+    Alternera.Intakes,
+    Alternera.Conversations,
+    Alternera.Work,
+    Alternera.Alerts
   ],
   # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
   # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding

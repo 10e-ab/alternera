@@ -2,7 +2,7 @@
 title: Systems
 section: Tenant administration
 order: 37
-summary: Name the systems your integrations talk to, by their hosts, and see the configuration and traffic that belong to each.
+summary: Name the systems your integrations talk to, by their hosts, describe each one, and see its calls, the flows that use it and the configuration that points at it.
 verified: "0.9.0"
 ---
 
@@ -59,52 +59,139 @@ endpoints.
 
 ## The Systems page
 
-The window above the page, **24 hours**, **7 days** or **30 days**, sets the
-period the traffic figures cover.
+The page shows the tenant's systems as a **List** or as a **Map**, and
+under them the hosts the traffic reached that no system has named yet. The
+figures cover the last 7 days.
 
-**Systems** lists each system with its kind, lifecycle, criticality and
-endpoints, and the hosts, connections and bytes the proxy saw for it in the
-window. Traffic counts the proxy's outbound connections, passthrough
-connections and WebSocket sessions, per host and port, and gives each host
-to the system whose endpoint matches it as described above. Open a system
-to see its page.
+One filter above the list and the map narrows both:
 
-**Unassigned hosts** lists the hosts that carried traffic in the window and
-that no system claims, largest first. Tick one or several and:
+- **Search**: name, key, description, a host or the owner;
+- **Kind** and **Owner** (or **Nobody yet**);
+- **State**: **Something to look at** (of 20 or more calls either way,
+  5 % or more failed), **Working normally**, or **No calls in 7 days**;
+- **Direction**: **Calls Alternera** (the system has clients or sites,
+  see below) or **Is called through Alternera** (it has hosts, or calls
+  reached it);
+- **Pipeline**: the pipeline the calls went through, or **No pipeline**.
 
-- **Create system** opens the new-system form with those hosts as its
-  endpoints;
-- **Add to system** adds them as exact endpoints of a system you choose; if
-  one of them cannot be added, none is;
-- **Dismiss** takes them off the list, for hosts that are not systems of
-  their own (a CDN, a time server). **Dismissed hosts** below the list shows
-  them, and **Restore** puts them back.
+It says how many systems it shows of all of them; **Clear** empties it,
+**Refresh** reads the figures again, and it folds on its header.
+
+**List** shows a card per system when there are 12 or fewer: its kind and
+whether it is critical, its one-line description, a small chart of its
+calls per day and how many calls it had. The line at the bottom says how
+it is doing:
+
+- **Working normally**: it answered;
+- **1 thing to look at**: of 20 or more calls, 5 % or more failed;
+- **No calls in 7 days**.
+
+With more than 12 systems the list is a table instead: the system, its
+kind, owner, calls in 7 days, the share that failed, and its state.
+
+A **call** is a request the proxy recorded on its way to one of the
+system's hosts (see [Recording and the monitor](recording.md)); traffic the
+tenant does not record is not counted. A call **failed** when it got no
+answer or an answer of 500 or more; a 4xx is the system's answer to a bad
+request, not a failure of the system.
+
+**Map** draws who calls what: on the left what called Alternera (a system,
+through the clients and sites it owns, or else the client or site
+itself), on the right the systems called, and between them the pipelines
+the calls went through (**No pipeline** for calls no pipeline touched).
+It draws what the filter leaves. A side with more than 8 systems shows one
+box per kind with how many there are and their calls; clicking a box opens
+it, and **Group them again** closes them. An orange dot marks a system, or
+a box, with something to look at. **Simple** and **Detailed** switch the
+labels on the lines; the picture can be saved as SVG or PNG, or copied as
+Mermaid text.
+
+**Seen in traffic, not named yet** lists the hosts that carried traffic
+and that no system claims, busiest first, with what each one looks like:
+
+- **Part of** a system: it shares its domain with that system's hosts;
+  **Add to** it makes it one of that system's endpoints;
+- **A new system**: pipelines call it; **Name it** opens the new-system
+  form with the host as its endpoint;
+- **Probably not a business system**: the name looks like telemetry,
+  updates or a content network;
+- otherwise nothing to go by, and **Name it** as well.
+
+**Ignore** takes a host off the list, for hosts that are not systems of
+their own. The link under the list shows the ignored hosts, and **Show it
+again** puts one back. The list shows the busiest 8 hosts; the link below
+it shows them all.
+
+**Add a system** opens the form for a new one: name, key, kind, stage,
+importance, a description and its endpoints, one per line.
 
 The traffic is read when the page opens. If it cannot be read, the page
 says so and shows no figures rather than zeros.
 
 ## A system's page
 
-A system's page shows its details, its endpoints and two derived parts.
+The name and the line under it are edited in place: click, type, and the
+page saves when you leave the field and shows **Saved**. Under the tabs, on
+every tab, a card shows its **Stage**, **Importance**, **Kind** (click it
+to change it), **Owner** and **Last call**.
 
-**Configuration** lists, by kind, the objects whose hosts match the
-system's endpoints: sites (by their upstream), pipelines (by their host
-pattern), API definitions (by their hosts), auth profiles, upstream client
-certificates and CA certificates pinned to a host. Each name opens the
-screen where the object is edited. **Full match** means the object's hosts
-lie entirely within this system; **Partial match** means they overlap it
-but also reach further, for example a pipeline for `*.example.com` on a
-system that owns only `api.example.com`. An object that names a host
-another system owns is listed under that system, not this one.
+**About** holds three short texts, **What it is**, **What we use it for**
+and **Good to know**, each edited in place the same way, and **How it is
+connected**: a picture of the clients and pipelines that called the system
+in the last 7 days. **Open in assistant** asks the assistant about the
+system, for instance to draft these texts.
 
-**Traffic** lists the system's hosts with their ports, protocols,
-connections and bytes sent and received in the window, and the total.
+**Connections** lists:
+
+- **Flows that call it**: the pipelines that ran on calls to it in the
+  last 7 days, with their calls and failures, and the pipelines whose host
+  pattern lies entirely within its endpoints;
+- **How Alternera signs in to it**: the auth profiles, upstream client
+  certificates and CA certificates pinned to its hosts;
+- **Other things on its hosts**: sites (by their upstream), API
+  definitions, and pipelines that reach further than this system. **Wider**
+  names the hosts of an object that overlaps the system but does not lie
+  within it, for example a pipeline for `*.example.com` on a system that
+  owns only `api.example.com`.
+
+An object that names a host another system owns is listed under that
+system, not this one. Each name opens the screen where the object is
+edited.
+
+**Traffic** charts the calls for the last **24 hours**, **7 days** or
+**30 days**, and lists the system's hosts with their connections, bytes
+sent and received and protocols over the last 7 days.
+
+**Requests** lists the requests that name the system, with their status.
+**Conversation** and **Files** hold what was said and handed over about the
+system, and what is on those requests; see
+[Conversation and files](conversation.md). **Tasks** holds work on the
+system that is not part of a request; see
+[Building a request and tasks](work.md). **Alerts** lists the system's
+alerts of the last 90 days; see [Alerts](alerts.md).
+
+The panel on the right shows the last 7 days (calls, the share that
+failed, the typical answer time, the number of flows), the hosts the
+system is **reached at**, with hosts seen in the traffic on the same
+domain that you can **Add**, and its details: stage, importance, who runs
+it, its key, and who changed it last.
+
+**Nothing is built without a yes** marks a system whose owner must agree
+before anyone builds against it.
+
+**Actions** changes its hosts (add one, with an environment, or remove
+one), changes its clients and sites, and deletes the system. Its
+**clients and sites** are the [clients](connecting-clients.md) and sites
+that are this system calling Alternera: their calls count as its calls on
+the map and under **Direction**. One client or site belongs to one system;
+picking one another system has says which.
 
 ## Who can do what
 
 Every member who can read the tenant's pipelines can read its systems.
 Creating, changing and deleting systems and endpoints, and dismissing and
-restoring hosts, needs the `tenant_admin` role. The same rules hold over
+restoring hosts, needs the `tenant_admin` role; other members see the pages without the
+controls that change them. The same rules hold over
 [MCP](mcp.md), whose system tools do what this page does. Systems, their
 endpoints and the dismissed hosts are part of a tenant's
 [export and import](import-export.md).

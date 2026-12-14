@@ -29,18 +29,21 @@ defmodule AlterneraWeb.Components.AskAssistant do
   attr :text, :string, required: true, doc: "The question, as the user will send it"
   attr :label, :string, default: "Ask the assistant"
   attr :class, :string, default: nil
+  attr :variant, :string, default: "outline"
+  attr :size, :string, default: "xs"
+  attr :icon, :boolean, default: true
 
   def button(assigns) do
     ~H"""
     <.alternera_button
       id={@id}
-      variant="outline"
-      size="xs"
+      variant={@variant}
+      size={@size}
       phx-click={JS.dispatch("alternera:ask-assistant", detail: %{text: @text})}
       title="Put this question in the assistant's message box"
       class={Enum.join(["alternera-ask-assistant", @class || ""], " ")}
     >
-      <.icon name="hero-sparkles" class="h-3.5 w-3.5" />
+      <.icon :if={@icon} name="hero-sparkles" class="h-3.5 w-3.5" />
       {@label}
     </.alternera_button>
     """

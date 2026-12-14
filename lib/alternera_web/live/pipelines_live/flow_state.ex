@@ -50,6 +50,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraWeb.PipelinesLive.EditorTree
+  alias AlterneraWeb.PipelinesLive.FlowAlerts
   alias AlterneraWeb.PipelinesLive.FlowCallInputs
   alias AlterneraWeb.PipelinesLive.FlowContextValues
   alias AlterneraWeb.PipelinesLive.FlowEditing
@@ -182,7 +183,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           typed_host: String.t() | nil,
           unseen_draft?: boolean(),
           view_only?: boolean(),
-          details_tab: :configuration | :tests | :executions | :history,
+          details_tab: :configuration | :tests | :alerts | :executions | :history,
+          alerts: AlterneraWeb.PipelinesLive.FlowAlerts.t(),
           pipeline_panel: :selection | :pipeline,
           tests: FlowTests.t() | nil,
           executions: FlowExecutions.t() | nil,
@@ -622,6 +624,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       draft: draft && Map.delete(draft, :document),
       unseen_draft?: not historical? and unseen_draft?(read, pipeline),
       details_tab: :configuration,
+      # Alerts (`FlowAlerts`): the open count the view's button shows.
+      alerts: FlowAlerts.initial(pipeline, tenant_id, user, new_or_historical?),
       # Configuration with a step picked: its details or the pipeline's
       # (`show_pipeline_panel/3`).
       pipeline_panel: :selection,
@@ -1531,6 +1535,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       |> Map.merge(%{details_tab: :tests, selected: nil})
     end
   end
+
+  # Alerts (`FlowAlerts`): the pipeline's alerts and the rules about it
+  # beside the diagram; not for a new pipeline, nor at an earlier revision.
+  def show_details_tab(state, "alerts", user), do: FlowAlerts.enter(state, user)
 
   # Executions (`FlowExecutionsPanel`): the pipeline's newest executions,
   # read each time; not for a new pipeline, nor at an earlier revision. The
@@ -3280,7 +3288,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   `"request"`, `"answer"`, `"response"` or `"on_error"`).
   """
   @spec select(t(), String.t(), term()) :: t()
-  def select(state, path, user \\ nil),
+  # In Alerts a step clicked is a call to watch, not a selection.
+  def select(state, path, user \\ nil)
+  def select(%{details_tab: :alerts} = state, path, _user), do: FlowAlerts.pick(state, path)
+
+  def select(state, path, user),
     do:
       state
       |> select_again(path, user)

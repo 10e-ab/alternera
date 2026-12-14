@@ -29,6 +29,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PreviewInputs
+  alias AlterneraWeb.AlertsHere
   alias AlterneraWeb.Components.DivergenceChoice
   alias AlterneraWeb.Components.HostPatternField
   alias AlterneraWeb.Components.HttpExchangeComponents
@@ -40,6 +41,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
   alias AlterneraWeb.PipelinesLive.ExchangePairs
   alias AlterneraWeb.PipelinesLive.FlowAddPanel
+  alias AlterneraWeb.PipelinesLive.FlowAlerts
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
@@ -258,7 +260,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         # step's own details, even with no test to show.
         selection?:
           selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state) and
-            assigns.state.details_tab != :tests,
+            assigns.state.details_tab not in [:tests, :alerts],
         revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
@@ -282,6 +284,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           call_params: call_params(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
+          # Alerts (`FlowAlerts`): each watched step's mark, and the steps lit.
+          alert_marks: FlowAlerts.marks(assigns.state),
+          alert_lit: FlowAlerts.lit_steps(assigns.state),
           # A preview in Executions runs this pipeline alone: its wrappers
           # show what they recorded, and say so (`FlowExecutionMode`).
           recorded_wrappers?: FlowExecutionMode.preview?(assigns.state),
@@ -407,6 +412,34 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 class={["alternera-pill ml-1.5", TestsPanel.outcome_pill(:failed)]}
               >
                 {failing} failing
+              </span>
+            </button>
+            <%!-- The pipeline's alerts and what raises them (`FlowAlerts`,
+               `AlertsHere`); not for a new pipeline, nor at an earlier
+               revision: rules are not part of a revision. --%>
+            <button
+              type="button"
+              role="radio"
+              id={"#{@id}-mode-alerts"}
+              aria-checked={to_string(@state.details_tab == :alerts)}
+              phx-click="details_tab"
+              phx-value-tab="alerts"
+              phx-target={@target}
+              disabled={not FlowAlerts.available?(@state)}
+              title={
+                if FlowAlerts.available?(@state),
+                  do: "The pipeline's alerts, and the rules and steps that raise them",
+                  else: "Not for a new pipeline, nor at an earlier revision"
+              }
+              class="alternera-segment px-3"
+            >
+              Alerts
+              <span
+                :if={@state.alerts.open > 0}
+                id={"#{@id}-mode-alerts-open"}
+                class="alternera-pill alternera-pill-orange ml-1.5"
+              >
+                {@state.alerts.open} open
               </span>
             </button>
             <%!-- The pipeline's newest executions (`FlowExecutions`), each
@@ -596,7 +629,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           />
           <PreviewPanel.selector
             :if={
-              @state.details_tab not in [:tests, :history, :executions] and
+              @state.details_tab not in [:tests, :alerts, :history, :executions] and
                 @state.preview not in [nil, :none]
             }
             dom_prefix={"#{@id}-"}
@@ -609,7 +642,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           <%!-- The way to what the dry run takes, wherever the selection is. --%>
           <.alternera_button
             :if={
-              @state.details_tab not in [:tests, :history] and
+              @state.details_tab not in [:tests, :alerts, :history] and
                 @state.preview not in [nil, :none] and not FlowState.recorded_view?(@state)
             }
             id={"#{@id}-inputs-button"}
@@ -633,7 +666,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
              entries (it never writes one); the switch runs it as if none
              were stored, Clear empties the saved pipeline's on this
              instance (`FlowState.clear_response_caches/1`). --%>
-          <%= if @state.details_tab not in [:tests, :history] and
+          <%= if @state.details_tab not in [:tests, :alerts, :history] and
                  @state.preview not in [nil, :none] and FlowState.response_caches?(@state) and
                  not FlowState.recorded_view?(@state) do %>
             <label
@@ -750,7 +783,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
            steps (`FlowState.preview_revision_gap/1`). --%>
         <.revision_gap_note
           :if={
-            not @parallel? and @state.details_tab not in [:tests, :history] and
+            not @parallel? and @state.details_tab not in [:tests, :alerts, :history] and
               not FlowState.recorded_view?(@state)
           }
           id={@id}
@@ -785,7 +818,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           <button
             :if={
               FlowEditing.can_edit?(@state) and
-                @state.details_tab not in [:history, :executions, :tests]
+                @state.details_tab not in [:history, :executions, :tests, :alerts]
             }
             type="button"
             id={"#{@id}-unseen-draft-edit"}
@@ -850,6 +883,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
             flow={@state}
             target={@target}
             current_user={@current_user}
+          />
+          <%!-- Alerts (`FlowAlerts`): the pipeline's alerts and the rules
+             about it left of the diagram, a mark on each step watched. --%>
+          <.live_component
+            :if={@state.details_tab == :alerts}
+            module={AlertsHere}
+            id={"#{@id}-alerts"}
+            thing={%{kind: :pipeline, id: to_string(@state.pipeline.id), name: @state.pipeline.name}}
+            pipeline={@state.pipeline}
+            tenant_id={@state.tenant_id}
+            current_user={@current_user}
+            host={@target}
+            host_lit={@state.alerts.lit}
+            pick={@state.alerts.pick}
           />
           <.resize_handle />
           <FlowHistoryPanel.text_diff
@@ -1271,10 +1318,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   # The preview runs on something typed in (`FlowInputs`): said on the
   # Request end, which in Tests and History is not the preview's.
-  defp preview_edited?(%{details_tab: tab}) when tab in [:tests, :history], do: false
+  defp preview_edited?(%{details_tab: tab}) when tab in [:tests, :alerts, :history], do: false
   defp preview_edited?(state), do: FlowInputs.edited?(state.preview)
 
-  defp preview_method(%{details_tab: tab}) when tab in [:tests, :history], do: nil
+  defp preview_method(%{details_tab: tab}) when tab in [:tests, :alerts, :history], do: nil
   defp preview_method(state), do: FlowRequest.method(state.preview)
 
   # The ends' names: a request and its response, or for a private
@@ -1896,7 +1943,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   end
 
   defp pipeline_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
-  defp pipeline_actions?(%{details_tab: tab}) when tab in [:history, :executions], do: false
+
+  defp pipeline_actions?(%{details_tab: tab}) when tab in [:history, :executions, :alerts],
+    do: false
+
   defp pipeline_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
 
   attr :id, :string, required: true
@@ -1992,8 +2042,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       >
         <span class="font-medium text-gray-900 dark:text-white">Revision {@saved.revision}</span><span :if={
           @saved.at
-        }> · saved {LastMatch.absolute_time(@saved.at, @current_user)}</span><span :if={@saved.by}> by {@saved.by}</span>
+        }> · saved {LastMatch.absolute_time(@saved.at, @current_user)}</span><span :if={@saved.by}> by {@saved.by}</span><span
+          :if={@state.details_tab == :alerts}
+          id={"#{@id}-saved-alerts-note"}
+        > · alert rules are not part of a revision: they take effect when saved</span>
       </span>
+      <.link
+        :if={@state.details_tab == :alerts}
+        navigate={~p"/alerts/rules"}
+        id={"#{@id}-configure-alerts"}
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-auto"
+      >
+        Configure alerts
+      </.link>
       <%!-- Leaving the page with changes asks the browser first
            (`UnsavedGuard`); the draft itself stays. --%>
       <div
@@ -2965,8 +3026,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         @play? && "pr-7"
       ]}
       data-diff={diff_mark(@node, @ctx)}
+      data-alert-lit={MapSet.member?(@ctx.alert_lit, @node.id) && "true"}
       title={@node.description || @node.summary}
     >
+      <span
+        :if={mark = Map.get(@ctx.alert_marks, @node.id)}
+        id={"#{@ctx.id}-node-#{@node.path}-alert-mark"}
+        class="alternera-flow-alert-mark"
+        data-open={mark == "Open" && "true"}
+      >
+        {mark}
+      </span>
       <.editing_badges node={@node} ctx={@ctx} />
       <.save_errors_pill node={@node} ctx={@ctx} />
       <FlowHistoryPanel.diff_badge

@@ -1,0 +1,589 @@
+defmodule Alternera.Conversations.Inbound do
+  @moduledoc """
+  Mail forwarded to Alternera (plan 072 phase 8). `receive_mail/1` takes a
+  raw message (RFC 5322, as a mail server hands it on), finds the systems
+  and requests its recipients name (`Alternera.MailAddresses`), and for
+  each one adds the mail to that subject's conversation as a message of
+  kind `:mail` and its attachments to its files, tied to the message.
+
+  The author is the sender. When the sender is a member of the tenant and
+  the text holds a forwarded mail (a `From:` line after a "Forwarded" or
+  "Original Message" marker), the author is that mail's sender and the
+  member is `forwarded_by`. The author is matched to a person in People by
+  address. Every address on the mail that nobody in People has, and that
+  is not a member's or Alternera's own, is counted as seen
+  (`SeenAddress`), unless it was ignored.
+
+  A mail whose recipients name nothing here is refused with
+  `{:error, :no_recipient}`; one that cannot be read with
+  `{:error, :unreadable}`.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias Alternera.Conversations.{SeenAddress, Threads}
+  alias Alternera.Landscape.{People, Systems}
+  alias Alternera.MailAddresses
+  alias Alternera.SystemActor
+
+  @max_subjects 5
+  @automatic ~r/^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?|alerts?|system)[@+._-]/i
+
+  @doc """
+  Receives one mail. Answers `{:ok, [%{tenant_id, subject, message}]}`, one
+  for each system or request it was added to.
+  """
+  def receive_mail(raw) when is_binary(raw) do
+    with {:ok, mail} <- read(raw),
+         [_ | _] = targets <- targets(mail) do
+      {:ok, Enum.flat_map(targets, &deliver(&1, mail))}
+    else
+      [] ->
+        Logger.warning(
+          "Inbound mail: no recipient names a system or request here (#{inspect(recipients_of(raw))})"
+        )
+
+        {:error, :no_recipient}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp recipients_of(raw) do
+    case read(raw) do
+      {:ok, mail} -> mail.recipients
+      _ -> []
+    end
+  end
+
+  # --- Reading the mail ---------------------------------------------
+
+  @doc false
+  def read(raw) do
+    # No charset conversion (it needs iconv); text that is not UTF-8 is
+    # read as Latin-1 instead (`utf8/1`).
+    {type, subtype, headers, params, body} = :mimemail.decode(raw, encoding: :none)
+
+    headers =
+      Enum.map(headers, fn {name, value} -> {String.downcase(name), decode_words(value)} end)
+
+    {text, html, attachments} = parts({type, subtype, headers, params, body})
+
+    {:ok,
+     %{
+       from: header(headers, "from") |> addresses() |> List.first(),
+       to: addresses(header(headers, "to")),
+       cc: addresses(header(headers, "cc")),
+       recipients:
+         ["to", "cc", "delivered-to", "x-original-to", "envelope-to"]
+         |> Enum.flat_map(
+           &(headers
+             |> all_headers(&1)
+             |> Enum.flat_map(fn value -> addresses(value) end))
+         )
+         |> Enum.map(& &1.address)
+         |> Enum.uniq(),
+       subject: header(headers, "subject"),
+       date: parse_date(header(headers, "date")),
+       text: text || html_to_text(html) || "",
+       attachments: attachments
+     }}
+  rescue
+    error ->
+      Logger.error("Inbound mail could not be read: #{Exception.message(error)}")
+      {:error, :unreadable}
+  catch
+    kind, reason ->
+      Logger.error("Inbound mail could not be read: #{inspect({kind, reason})}")
+      {:error, :unreadable}
+  end
+
+  defp header(headers, name) do
+    case List.keyfind(headers, name, 0) do
+      {_, value} -> value
+      nil -> nil
+    end
+  end
+
+  defp all_headers(headers, name), do: for({^name, value} <- headers, do: value)
+
+  # {text, html, attachments} of a part and the parts in it.
+  defp parts({"multipart", _sub, _headers, _params, children}) when is_list(children) do
+    Enum.reduce(children, {nil, nil, []}, fn child, {text, html, files} ->
+      {t, h, f} = parts(normalise(child))
+      {text || t, html || h, files ++ f}
+    end)
+  end
+
+  defp parts({"message", "rfc822", _headers, _params, inner}) when is_tuple(inner),
+    do: parts(normalise(inner))
+
+  defp parts({type, subtype, headers, params, body}) when is_binary(body) do
+    disposition =
+      header(Enum.map(headers, fn {n, v} -> {String.downcase(n), v} end), "content-disposition") ||
+        ""
+
+    name = filename(params) || disposition_filename(disposition)
+
+    if attachment?(name, disposition) do
+      {nil, nil, [%{name: name || "attachment", media_type: "#{type}/#{subtype}", data: body}]}
+    else
+      text_part(type, subtype, body)
+    end
+  end
+
+  defp parts(_other), do: {nil, nil, []}
+
+  defp attachment?(name, disposition),
+    do: name != nil or String.starts_with?(String.downcase(disposition), "attachment")
+
+  defp text_part("text", "plain", body), do: {utf8(body), nil, []}
+  defp text_part("text", "html", body), do: {nil, utf8(body), []}
+  defp text_part(_type, _subtype, _body), do: {nil, nil, []}
+
+  # RFC 2047 encoded words (=?charset?B|Q?text?=) in a header.
+  @doc false
+  def decode_words(value) when is_binary(value) do
+    value
+    |> String.replace(~r/\?=\s+=\?/, "?==?")
+    |> then(fn joined ->
+      Regex.replace(~r/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/, joined, fn _all,
+                                                                     charset,
+                                                                     encoding,
+                                                                     text ->
+        bytes =
+          case String.upcase(encoding) do
+            "B" -> Base.decode64(text, padding: false) |> elem_or(text)
+            "Q" -> text |> String.replace("_", " ") |> q_decode()
+          end
+
+        if String.downcase(charset) in ["utf-8", "utf8", "us-ascii"],
+          do: utf8(bytes),
+          else: :unicode.characters_to_binary(bytes, :latin1)
+      end)
+    end)
+  end
+
+  def decode_words(value), do: value
+
+  defp elem_or({:ok, bytes}, _text), do: bytes
+  defp elem_or(:error, text), do: text
+
+  defp q_decode(text),
+    do:
+      Regex.replace(~r/=([0-9A-Fa-f]{2})/, text, fn _all, hex ->
+        <<String.to_integer(hex, 16)>>
+      end)
+
+  defp utf8(text) do
+    if String.valid?(text), do: text, else: :unicode.characters_to_binary(text, :latin1)
+  end
+
+  defp normalise({type, subtype, headers, params, body}),
+    do: {type, subtype, headers, params, body}
+
+  defp filename(params) when is_map(params) do
+    disposition_params = Map.get(params, :disposition_params, [])
+    content_params = Map.get(params, :content_type_params, [])
+
+    Enum.find_value(disposition_params ++ content_params, fn
+      {key, value} when key in ["filename", "name"] -> value
+      _ -> nil
+    end)
+  end
+
+  defp filename(_params), do: nil
+
+  defp disposition_filename(disposition) do
+    case Regex.run(~r/filename="?([^";]+)"?/i, disposition) do
+      [_, name] -> name
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def addresses(nil), do: []
+
+  def addresses(value) when is_binary(value) do
+    value
+    |> split_list()
+    |> Enum.flat_map(fn part ->
+      case Regex.run(~r/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/, part) do
+        [_, name, address] ->
+          [
+            %{
+              name: blank_to_nil(String.trim(name)),
+              address: String.downcase(String.trim(address))
+            }
+          ]
+
+        _ ->
+          trimmed = String.trim(part)
+
+          if String.contains?(trimmed, "@"),
+            do: [%{name: nil, address: String.downcase(trimmed)}],
+            else: []
+      end
+    end)
+  end
+
+  # A comma inside quotes is part of a name.
+  defp split_list(value) do
+    {parts, current, _quoted} =
+      value
+      |> String.graphemes()
+      |> Enum.reduce({[], "", false}, fn
+        "\"", {parts, current, quoted} -> {parts, current <> "\"", not quoted}
+        ",", {parts, current, false} -> {[current | parts], "", false}
+        char, {parts, current, quoted} -> {parts, current <> char, quoted}
+      end)
+
+    Enum.reverse([current | parts])
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
+
+  @months ~w(jan feb mar apr may jun jul aug sep oct nov dec)
+
+  @doc false
+  def parse_date(nil), do: nil
+
+  def parse_date(value) do
+    with [_, day, month, year, hour, minute, second, zone] <-
+           Regex.run(
+             ~r/(\d{1,2})\s+(\w{3})\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([+-]\d{4}|UT|GMT|Z)?/i,
+             value
+           ),
+         index when is_integer(index) <- Enum.find_index(@months, &(&1 == String.downcase(month))),
+         {:ok, naive} <-
+           NaiveDateTime.new(
+             String.to_integer(year),
+             index + 1,
+             String.to_integer(day),
+             String.to_integer(hour),
+             String.to_integer(minute),
+             if(second == "", do: 0, else: String.to_integer(second))
+           ) do
+      naive |> DateTime.from_naive!("Etc/UTC") |> DateTime.add(-offset_seconds(zone), :second)
+    else
+      _ -> nil
+    end
+  end
+
+  defp offset_seconds(<<sign, hours::binary-size(2), minutes::binary-size(2)>>)
+       when sign in [?+, ?-] do
+    seconds = String.to_integer(hours) * 3600 + String.to_integer(minutes) * 60
+    if sign == ?-, do: -seconds, else: seconds
+  end
+
+  defp offset_seconds(_zone), do: 0
+
+  defp html_to_text(nil), do: nil
+
+  defp html_to_text(html) do
+    html
+    |> String.replace(~r/<(br|\/p|\/div|\/li)[^>]*>/i, "\n")
+    |> String.replace(~r/<style.*?<\/style>/is, "")
+    |> String.replace(~r/<[^>]+>/, "")
+    |> String.replace("&nbsp;", " ")
+    |> String.replace("&amp;", "&")
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace(~r/\n{3,}/, "\n\n")
+    |> String.trim()
+  end
+
+  # --- Where it goes -------------------------------------------------
+
+  defp targets(mail) do
+    mail.recipients
+    |> Enum.map(&MailAddresses.parse/1)
+    |> Enum.flat_map(fn
+      {:ok, slug, subject} -> resolve(slug, subject)
+      :error -> []
+    end)
+    |> Enum.uniq()
+  end
+
+  defp resolve(slug, subject) do
+    case Ash.read_one(Ash.Query.filter(Alternera.Accounts.Tenant, slug == ^slug),
+           authorize?: false
+         ) do
+      {:ok, %{id: tenant_id}} ->
+        case find(tenant_id, subject) do
+          {:ok, found} -> [{tenant_id, found}]
+          :none -> []
+        end
+
+      {:ok, nil} ->
+        []
+
+      {:error, error} ->
+        Logger.error("Inbound mail: reading the tenant #{slug} failed: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp find(tenant_id, {:system, key}) do
+    case Systems.get(tenant_id, SystemActor.new(), key) do
+      {:ok, %{id: id}} -> {:ok, {:system, id}}
+      _ -> :none
+    end
+  end
+
+  defp find(tenant_id, {:request, suffix}) do
+    %{rows: rows} =
+      Alternera.Repo.query!(
+        "SELECT id FROM intakes WHERE tenant_id = $1 AND right(replace(id::text, '-', ''), 8) = $2",
+        [Ecto.UUID.dump!(tenant_id), suffix]
+      )
+
+    case rows do
+      [[id]] -> {:ok, {:intake, Ecto.UUID.load!(id)}}
+      _ -> :none
+    end
+  end
+
+  # --- Adding it -----------------------------------------------------
+
+  defp deliver({tenant_id, subject}, mail) do
+    actor = SystemActor.new()
+    members = member_addresses(tenant_id)
+    people = people_by_address(tenant_id)
+    {author, forwarded_by} = author(mail, members)
+
+    attrs = %{
+      kind: :mail,
+      subject: mail.subject && String.slice(mail.subject, 0, 300),
+      body: String.slice(mail.text, 0, 100_000),
+      author_name: author_name(author),
+      author_person_id: people |> Map.get(author && author.address) |> then(&(&1 && &1.id)),
+      said_at: mail.date || DateTime.utc_now(),
+      forwarded_by: forwarded_by
+    }
+
+    case Threads.add_message(tenant_id, actor, subject, attrs) do
+      {:ok, message} ->
+        Enum.each(mail.attachments, &attach(tenant_id, actor, subject, message, &1))
+        see(tenant_id, mail, members, people, author)
+        [%{tenant_id: tenant_id, subject: subject, message: message}]
+
+      {:error, error} ->
+        Logger.error(
+          "Inbound mail: adding it to #{inspect(subject)} in #{tenant_id} failed: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp attach(tenant_id, actor, subject, message, file) do
+    attrs = %{
+      name: String.slice(file.name, 0, 255),
+      media_type: file.media_type,
+      data: file.data,
+      message_id: message.id
+    }
+
+    case Threads.upload(tenant_id, actor, subject, attrs) do
+      {:ok, _document} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Inbound mail: keeping the attachment #{file.name} failed: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  defp author(%{from: nil}, _members), do: {nil, nil}
+
+  defp author(%{from: from} = mail, members) do
+    case {MapSet.member?(members, from.address), forwarded_from(mail.text)} do
+      {true, %{} = original} -> {original, from.name || from.address}
+      _ -> {from, nil}
+    end
+  end
+
+  @doc false
+  def forwarded_from(text) do
+    with [_, after_marker] <-
+           Regex.split(
+             ~r/(-{2,}\s*Forwarded message\s*-{2,}|-{2,}\s*Original Message\s*-{2,}|Begin forwarded message:)/i,
+             text,
+             parts: 2
+           ),
+         [_, value] <- Regex.run(~r/^\s*From:\s*(.+)$/mi, after_marker),
+         [address | _] <- addresses(value) do
+      address
+    else
+      _ -> nil
+    end
+  end
+
+  defp author_name(nil), do: "Someone"
+  defp author_name(%{name: name}) when is_binary(name), do: name
+  defp author_name(%{address: address}), do: address
+
+  defp member_addresses(tenant_id) do
+    %{rows: rows} =
+      Alternera.Repo.query!(
+        "SELECT lower(u.email::text) FROM users u JOIN user_tenant_memberships m ON m.user_id = u.id WHERE m.tenant_id = $1 AND m.role <> 'guest'",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    MapSet.new(rows, fn [email] -> email end)
+  rescue
+    error ->
+      Logger.error(
+        "Inbound mail: reading the members of #{tenant_id} failed: #{Exception.message(error)}"
+      )
+
+      MapSet.new()
+  end
+
+  defp people_by_address(tenant_id) do
+    case People.list(tenant_id, SystemActor.new()) do
+      {:ok, people} ->
+        for person <- people,
+            is_binary(person.email),
+            into: %{},
+            do: {String.downcase(person.email), person}
+
+      {:error, error} ->
+        Logger.error("Inbound mail: reading the people of #{tenant_id} failed: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  # Every address on the mail nobody here has, except Alternera's own.
+  defp see(tenant_id, mail, members, people, author) do
+    domain = MailAddresses.domain()
+
+    [author, mail.from | mail.to ++ mail.cc]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq_by(& &1.address)
+    |> Enum.reject(fn %{address: address} ->
+      MapSet.member?(members, address) or Map.has_key?(people, address) or
+        (domain && String.ends_with?(address, "@" <> domain))
+    end)
+    |> Enum.each(&count_seen(tenant_id, &1, mail))
+  end
+
+  defp count_seen(tenant_id, %{address: address, name: name}, mail) do
+    actor = SystemActor.new()
+
+    existing =
+      SeenAddress
+      |> Ash.Query.filter(address == ^address)
+      |> Ash.read_one(actor: actor, tenant: tenant_id)
+
+    case existing do
+      {:ok, %{ignored: true}} ->
+        :ok
+
+      {:ok, seen} ->
+        record_seen(tenant_id, actor, seen, %{address: address, name: name}, mail)
+
+      {:error, error} ->
+        Logger.error(
+          "Inbound mail: reading the seen address #{address} failed: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp record_seen(tenant_id, actor, seen, %{address: address, name: name}, mail) do
+    SeenAddress
+    |> Ash.Changeset.for_create(
+      :see,
+      %{
+        address: address,
+        name: name || (seen && seen.name),
+        count: ((seen && seen.count) || 0) + 1,
+        subjects: seen_subjects(seen, mail.subject),
+        last_seen_at: DateTime.utc_now(),
+        automatic: Regex.match?(@automatic, address)
+      },
+      actor: actor,
+      tenant: tenant_id
+    )
+    |> Ash.create()
+    |> case do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Inbound mail: counting #{address} as seen failed: #{inspect(error)}")
+    end
+  end
+
+  defp seen_subjects(seen, subject) do
+    ((seen && seen.subjects) || [])
+    |> then(
+      &if(subject in [nil, ""] or subject in &1,
+        do: &1,
+        else: [subject | &1]
+      )
+    )
+    |> Enum.take(@max_subjects)
+  end
+
+  # --- Seen in mail, for the People page ------------------------------
+
+  @doc "The addresses seen in mail and not ignored, most mails first."
+  def seen(tenant_id, actor) do
+    SeenAddress
+    |> Ash.Query.filter(ignored == false)
+    |> Ash.Query.sort(count: :desc, last_seen_at: :desc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, list} ->
+        {:ok, list}
+
+      {:error, error} ->
+        Logger.error(
+          "Seen in mail: reading the addresses of #{tenant_id} failed: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc "Says an address does not matter."
+  def ignore(%SeenAddress{} = seen, actor) do
+    seen
+    |> Ash.Changeset.for_update(:ignore, %{}, actor: actor, tenant: seen.tenant_id)
+    |> Ash.update()
+    |> case do
+      {:ok, seen} ->
+        {:ok, seen}
+
+      {:error, error} ->
+        Logger.error("Seen in mail: ignoring #{seen.address} failed: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc "Adds the address as a person and forgets it as seen."
+  def add_person(%SeenAddress{} = seen, actor) do
+    name = seen.name || seen.address |> to_string() |> String.split("@") |> hd()
+
+    with {:ok, person} <-
+           People.create(seen.tenant_id, actor, %{
+             name: name,
+             email: to_string(seen.address)
+           }),
+         :ok <- Ash.destroy(seen, actor: actor, tenant: seen.tenant_id) do
+      {:ok, person}
+    else
+      {:error, error} ->
+        Logger.error("Seen in mail: adding #{seen.address} as a person failed: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+end

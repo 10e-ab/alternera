@@ -11,6 +11,7 @@ defmodule Alternera.Application do
       Alternera,
       AlterneraWeb,
       Alternera.{
+        Alerts,
         Assistant,
         ExportImport,
         Mcp,
@@ -31,6 +32,7 @@ defmodule Alternera.Application do
   require Logger
 
   alias Alternera.Accounts.SigningSecretCheck
+  alias Alternera.Alerts.Watcher
   alias Alternera.Assistant.Availability
   alias Alternera.Logging.FileLogFormat
   alias Alternera.Mcp.SessionStore
@@ -184,6 +186,7 @@ defmodule Alternera.Application do
     # Per-request metrics table that every emitting process writes to and
     # PerformanceMetrics drains — owned here so it outlives that process.
     MetricsAccumulator.init()
+    Alternera.CallCounts.init()
 
     # In-flight counter for the unlinked processes recording writes run on, so
     # RecordingDrainBarrier can wait for them at shutdown. Owned here for the
@@ -382,6 +385,9 @@ defmodule Alternera.Application do
       )
 
     children = children ++ Alternera.ReverseProxy.Supervisor.child_spec_if_enabled()
+
+    # Alternera's own watching of systems (plan 072 phase 6), off in test.
+    children = children ++ Watcher.child_spec_if_enabled()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options

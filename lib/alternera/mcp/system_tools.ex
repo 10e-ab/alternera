@@ -16,6 +16,7 @@ defmodule Alternera.Mcp.SystemTools do
   require Logger
 
   alias Alternera.ErrorMessage
+  alias Alternera.Landscape.Calls
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Links
   alias Alternera.Landscape.Systems
@@ -24,6 +25,8 @@ defmodule Alternera.Mcp.SystemTools do
   alias Alternera.Partition.UUIDv7
 
   @max_days 90
+
+  @clearable [:description, :what_it_is, :used_for, :good_to_know, :run_by]
 
   @kinds_doc "saas, erp, database, partner_api, internal_service or other"
   @endpoint_doc "an exact host or *.domain, optional :port"
@@ -49,9 +52,9 @@ defmodule Alternera.Mcp.SystemTools do
 
     action :get_system, :map do
       description """
-      A system, its endpoints and the configuration matching its hosts
-      (sites, pipelines, API definitions, auth profiles, certificates),
-      each full or partial.
+      A system, its endpoints, its prose, the configuration matching its
+      hosts (sites, pipelines, API definitions, auth profiles, certificates),
+      each full or partial, and its recorded calls over 7 days.
       """
 
       argument :system, :string do
@@ -66,7 +69,19 @@ defmodule Alternera.Mcp.SystemTools do
             # The system was read as the key's user above (`Links`' Access).
             links = tenant_id |> Links.read_objects() |> Links.for_system(matcher, system.id)
 
-            {:ok, system |> format() |> Map.put(:configuration, format_links(links))}
+            {from, to} = window(7)
+
+            calls =
+              case Calls.read(tenant_id, matcher, from, to) do
+                {:ok, calls} -> format_calls(Calls.for_system(calls, system.id))
+                {:error, _logged} -> "could not be read"
+              end
+
+            {:ok,
+             system
+             |> format()
+             |> Map.put(:configuration, format_links(links))
+             |> Map.put(:calls_7_days, calls)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("read the system", error)
@@ -193,6 +208,12 @@ defmodule Alternera.Mcp.SystemTools do
         default []
       end
 
+      argument :what_it_is, :string, description: "Prose: what it is"
+      argument :used_for, :string, description: "Prose: what it is used for"
+      argument :good_to_know, :string, description: "Prose: good to know"
+      argument :run_by, :string, description: "Who runs it"
+      argument :requires_yes, :boolean, description: "Nothing is built without the owner's yes"
+
       run fn input, context ->
         with_context(context, "create_system", fn tenant_id, actor ->
           args = input.arguments
@@ -241,17 +262,23 @@ defmodule Alternera.Mcp.SystemTools do
         constraints one_of: ExternalSystem.criticalities()
       end
 
+      argument :what_it_is, :string, description: "Prose: what it is (empty clears)"
+      argument :used_for, :string, description: "Prose: what it is used for (empty clears)"
+      argument :good_to_know, :string, description: "Prose: good to know (empty clears)"
+      argument :run_by, :string, description: "Who runs it (empty clears)"
+      argument :requires_yes, :boolean, description: "Nothing is built without the owner's yes"
+
       run fn input, context ->
         with_context(context, "update_system", fn tenant_id, actor ->
           attrs =
             input.arguments
             |> Map.take(ExternalSystem.fields())
-            |> Map.reject(fn {key, value} -> is_nil(value) and key != :description end)
-            |> Map.update(:description, nil, &blank_to_nil/1)
-            |> then(fn attrs ->
-              if Map.has_key?(input.arguments, :description),
-                do: attrs,
-                else: Map.delete(attrs, :description)
+            |> Map.reject(fn {key, value} -> is_nil(value) and key not in @clearable end)
+            |> Map.new(fn {key, value} ->
+              if key in @clearable, do: {key, blank_to_nil(value)}, else: {key, value}
+            end)
+            |> Map.filter(fn {key, _} ->
+              key not in @clearable or Map.has_key?(input.arguments, key)
             end)
 
           with {:ok, system} <- fetch(tenant_id, actor, input.arguments.system),
@@ -526,10 +553,34 @@ defmodule Alternera.Mcp.SystemTools do
       :description,
       :lifecycle,
       :criticality,
+      :what_it_is,
+      :used_for,
+      :good_to_know,
+      :run_by,
+      :requires_yes,
       :inserted_at,
       :updated_at
     ])
     |> Map.put(:endpoints, Enum.map(system.endpoints, &format_endpoint/1))
+    |> Map.put(:people, format_people(system))
+  end
+
+  # Who decides about, looks after, is told about and is the outside
+  # contact for the system (plan 072 phase 2).
+  defp format_people(%{roles: roles}) when is_list(roles) do
+    Enum.map(roles, &%{person: &1.person.name, person_id: &1.person_id, part: &1.part})
+  end
+
+  defp format_people(_system), do: []
+
+  defp format_calls(summary) do
+    %{
+      calls: summary.calls,
+      failed: summary.failed,
+      typical_answer_ms: summary.typical_ms,
+      last_call: summary.last_at,
+      flows: Enum.map(summary.flows, &Map.take(&1, [:pipeline_id, :calls, :failed]))
+    }
   end
 
   defp format_endpoint(endpoint) do

@@ -1,0 +1,147 @@
+[[conversations]]
+== Conversations and files
+
+`Alternera.Conversations` is the Ash domain that keeps what was said and
+handed over about a request, a system or a person: messages and documents.
+It is a core domain in `config/config.exs`'s `ash_domains`, a top-level
+boundary that uses the Kernel, `Intakes` and `Landscape`, with no licensing
+gate. `ExportImport`, `Mcp` and the web layer use it.
+
+=== Records
+
+`Message` (table `conversation_messages`) and `Document` (table
+`conversation_documents`) are tenant resources (attribute multitenancy).
+Each is on exactly one subject: one of `intake_id`, `system_id` and
+`person_id` is set, which the `OneSubject` validation checks; the foreign
+keys delete a record with its subject.
+
+A message has a `kind` (`:note`, `:question`, `:mail`, `:chat`, `:pasted`,
+`:assistant`), an `author_name`, the person in People who said it
+(`author_person_id`, optional) and the user who added it
+(`author_user_id`, set from the actor), a `subject`, a `body` of at most
+100,000 characters, `said_at` (when it was said, which defaults to now and
+can be earlier for a pasted mail), `forwarded_by`, and `suggestions`.
+
+A document has a `kind` (`:file`, `:page`, `:generated`), a `name`, a
+`media_type` and:
+
+* a file's bytes in `data` (`select_by_default?: false`, so a list never
+  reads them) with their `size`, at most `Document.max_bytes/0`, 10 MB;
+* a page's Markdown in `body`, and `drafted` while the assistant's text is
+  untouched;
+* a generated document's source in `generated_from` (only `"brief"`,
+  a request's brief, today).
+
+`message_id` ties a file to the message it came with; deleting the message
+leaves the file (`on_delete: :nilify`).
+
+=== Who writes
+
+Every member of the tenant reads and adds; a member deletes what they
+added, a tenant admin deletes anything. `DefaultAuthor` (messages) and
+`DocumentAuthor` (documents) name the author: a key of an assistant
+conversation (`ApiKey.from_actor/1` carries a `conversation_id`) writes
+kind `:assistant` and author "Assistant", and `MarkPageDrafted` marks its
+page drafted; anyone else writes under their name. `:edit_page` clears
+`drafted`. `:import` is the system actor's only.
+
+=== What a page shows
+
+`Conversations.Threads` is what the pages and tools call. A subject is
+`{:intake | :system | :person, id}`:
+
+* a request shows its own;
+* a system shows its own and those of every request that names it
+  (`Submissions.for_system/3`), each marked with the request it is on;
+* a person shows their own and every message whose `author_person_id` is
+  theirs.
+
+Messages come oldest first, documents newest first. `text/2` gives a page
+its body and a generated brief `Intakes.Markdown.render/2` of its request
+as it is now, so the brief follows the request.
+
+=== Suggestions and answer sources
+
+`Threads.suggest/3` attaches the assistant's suggested answers to a
+message on a request (`:suggest`, `AddSuggestions`). Each is a map with
+`id`, `answer` (a field key of the request's version, checked), `value`,
+`reason` and `state` (`open`, `applied`, `dismissed`); a new suggestion
+for the same answer replaces an open one. `apply_suggestion/3` saves the
+answer through `Submissions.save/3` with `answer_sources[key]` set to the
+message's id and marks it applied; `dismiss_suggestion/3` marks it
+dismissed. Nothing changes the request until a person applies it.
+
+`Intake.answer_sources` maps an answer key to the message it came from.
+The `KeepSources` change on `Intake`'s `:edit` drops the source of an
+answer that changed without a new source, so a source never outlives the
+answer it explains.
+
+=== The screens
+
+`AlterneraWeb.Live.Components.ConversationPanel` and `FilesPanel` are the
+Conversation and Files tabs of the request, system and person pages. After
+a change each sends its LiveView `{:conversation_changed, subject}`, which
+reloads the tab counts (and, on a request, the answers and their sources).
+A file is uploaded as soon as it is picked (`auto_upload`, five at a time).
+`AlterneraWeb.DocumentLive` (`/documents/:id`) shows one document and
+edits a page in place; `DocumentController` (`/documents/:id/download`)
+sends a file as an attachment with `x-content-type-options: nosniff`, read
+under the document's policy, so a document of another tenant is a 404.
+
+=== Tools and exports
+
+`Mcp.ConversationTools` offers `list_messages`, `add_message`,
+`suggest_answers`, `list_files`, `read_file` (a text file up to 200 KB) and
+`write_page`, every role, through `Threads`. Format version 23 carries
+messages and documents with the requests, under `conversation_messages/`
+and `conversation_files/` (`ExportImport.ConversationRecords`): a subject
+travels as a request's id, type, title and submission time, a system's key
+or a person's name, a file's bytes as base64. The import runs after the
+requests, finds an imported request by type, title and submission time,
+leaves a record it already has, and refuses one whose subject is nowhere,
+as a warning.
+
+=== Mail
+
+`Alternera.MailAddresses` builds and reads the addresses mail is received
+at, under the domain `config :alternera, Alternera.MailAddresses, domain:`
+(`ALTERNERA_MAIL_DOMAIN`; `mail.localhost` in dev, `mail.test` in test):
+`<system key>.<tenant slug>@<domain>` for a system and
+`req-<last eight hex digits of the id>.<tenant slug>@<domain>` for a
+request. `parse/1` splits the local part on its last dot, so a key may hold
+dots; without a domain no address is built and the panels show none.
+
+`POST /api/mail/inbound` (`AlterneraWeb.MailInboundController`) takes one
+raw message as the body, up to 25 MB, and checks the
+`Alternera-Mail-Secret` header against
+`config :alternera, AlterneraWeb.MailInboundController, secret:`
+(`ALTERNERA_MAIL_INBOUND_SECRET`) with `Plug.Crypto.secure_compare/2`:
+400 without the header, 401 on a wrong one, 503 when none is set. It is
+outside every pipeline, so no session or key is asked for.
+
+`Conversations.Inbound.receive_mail/1` decodes the message with
+gen_smtp's `:mimemail.decode/2` and `encoding: :none` (charset conversion
+needs iconv, which is not built): a text part that is not valid UTF-8 is
+read as Latin-1, and RFC 2047 encoded words in headers are decoded by
+`decode_words/1`. The recipients are To, Cc, Delivered-To, X-Original-To
+and Envelope-To; each that parses names a tenant by slug and a system by
+key or a request by the id suffix (a SQL `right(replace(id::text, '-',
+''), 8)`). For each subject found it adds a `:mail` message as the system
+actor, through `Threads.add_message/4`, and each attachment through
+`Threads.upload/4` with the message's id. The author is the sender, matched
+to a person by address; when the sender is a member of the tenant and the
+text holds a forwarded mail (a `From:` line after a "Forwarded message",
+"Original Message" or "Begin forwarded message:" marker), the author is
+that mail's sender and `forwarded_by` the member's name.
+
+Every address on the mail that is no member's, no person's and not under
+the mail domain is counted in `Conversations.SeenAddress`
+(`conversation_seen_addresses`, unique per tenant): the name the mail gave,
+a count, the last five subjects, and `automatic` for a local part like
+`noreply`, `notifications` or `mailer-daemon`. An ignored address is no
+longer counted. The People page lists the rest under "Seen in mail";
+`Inbound.add_person/2` creates the person and deletes the row,
+`Inbound.ignore/2` sets `ignored`. Only the system actor creates rows.
+
+Mail going out is `Alerts.Mail` (<<alerts>>): the told without a login,
+under the `people_mail` gate, with the system's address as Reply-To.

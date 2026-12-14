@@ -19,6 +19,11 @@ defmodule Alternera.Assistant.Conversation do
   is its reasoning level the same way (nil: the installation's default;
   `:set_effort`, checked against `Assistant.Backends.efforts/1`).
 
+  `intake_id` is the intake the conversation was opened on, when it was
+  (spec 071): a real reference, set at start, so what the conversation
+  creates is linked to that intake and its turns can later be summed per
+  intake. Deleting the intake clears it.
+
   `last_used_at` is the retention key: `read :stale` lists conversations
   untouched for longer than the installation's retention.
   """
@@ -36,6 +41,7 @@ defmodule Alternera.Assistant.Conversation do
     references do
       reference :user, on_delete: :delete
       reference :tenant, on_delete: :delete
+      reference :intake, on_delete: :nilify
     end
 
     custom_indexes do
@@ -52,6 +58,7 @@ defmodule Alternera.Assistant.Conversation do
     define :set_model
     define :set_effort
     define :set_permission_mode
+    define :attach_intake
     define :switch_tenant
     define :count_turn
     define :mine
@@ -65,7 +72,7 @@ defmodule Alternera.Assistant.Conversation do
     create :start do
       description "Start a conversation working in a tenant, for the acting user."
       primary? true
-      accept [:tenant_id, :backend]
+      accept [:tenant_id, :backend, :intake_id]
 
       change relate_actor(:user)
       validate one_of(:backend, ["claude_code", "anthropic_api", "openai_api"])
@@ -106,6 +113,12 @@ defmodule Alternera.Assistant.Conversation do
       description "Choose the permission mode the conversation's coding agent runs in from the next turn; nil means the default, which asks."
       require_atomic? false
       accept [:permission_mode]
+    end
+
+    update :attach_intake do
+      description "Remember the intake the conversation is working on, when it had none: what it creates from then on is linked to that intake."
+      require_atomic? false
+      accept [:intake_id]
     end
 
     update :switch_tenant do
@@ -224,6 +237,15 @@ defmodule Alternera.Assistant.Conversation do
     belongs_to :tenant, Alternera.Accounts.Tenant do
       allow_nil? false
       public? true
+    end
+
+    # The intake the conversation was opened on (spec 071, FR-017): what it
+    # creates is linked to the intake, and its turns' time and cost
+    # (`Message.stats`) can be summed per intake and per intake type.
+    belongs_to :intake, Alternera.Intakes.Intake do
+      allow_nil? true
+      public? true
+      attribute_writable? true
     end
 
     has_many :messages, Alternera.Assistant.Message do

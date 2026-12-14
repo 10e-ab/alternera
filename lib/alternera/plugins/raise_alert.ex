@@ -1,0 +1,278 @@
+defmodule Alternera.Plugins.RaiseAlert do
+  @moduledoc """
+  Raises an alert from a pipeline (plan 072 phase 6), where the pipeline
+  knows something Alternera's own watching cannot:
+
+      %{"title" => "Orders are not reaching the ERP",
+        "summary" => "Order ${var.order_id} failed three times."}
+      %{"title" => "Orders are not reaching the ERP", "action" => "end"}
+
+  The alert is about the pipeline and the system the exchange calls (its
+  upstream's host, as `Landscape.Matcher` gives it to a system, or the
+  host itself when nobody has named it), with nothing to fill in.
+  `also_about` adds systems by key and `leave_out` leaves out systems by
+  key or hosts, both comma separated. `title` is a plain template: the
+  alert's sentence, and what makes it the same alert (`key`, unless one is
+  given): raising it while the pipeline's alert with that key is open adds
+  an event instead of a second alert (`Alerts.Book.raise_alert/4`).
+  `summary` is a plain template too. `action` `end` closes the open alert
+  with that title, which is how a pipeline's alert "closes by itself": a
+  later run that succeeds ends it. `closes_when` says so in words on the
+  alert.
+
+  It writes nothing and never fails the exchange: an alert that cannot be
+  raised is logged and the step passes. A dry run, a preview and a
+  pipeline test raise nothing (`previews: :skip`).
+  """
+
+  use Alternera.Plugin,
+    id: "raise_alert",
+    docs: "raise_alert/docs/user.md",
+    name: "Raise an alert",
+    description:
+      "Raises an alert about the pipeline and the system it calls, in a sentence, or ends the open one with the same sentence; the people with a part in them are told.",
+    previews: :skip,
+    any_phase: true,
+    exchange: true,
+    settings: :cast
+
+  require Logger
+
+  alias Alternera.Alerts.{About, Book}
+  alias Alternera.CallCounts
+  alias Alternera.Landscape.Systems
+  alias Alternera.Plugin.Inputs
+  alias Alternera.SystemActor
+
+  @target %{in: :upstream, name: "url"}
+
+  @impl true
+  def settings_opts(%{values: values}) do
+    # An empty title is accepted: a Configuration step may fill it, and
+    # the runner runs no step that lacks a required field.
+    if values["action"] in [nil, "raise", "end"],
+      do: {:ok, opts(values)},
+      else: {:error, ["action must be raise or end"]}
+  end
+
+  defp opts(values) do
+    %{
+      also_about: list(values["also_about"]),
+      leave_out: list(values["leave_out"]),
+      action: values["action"] || "raise",
+      key: values["key"],
+      closes_when: values["closes_when"],
+      summary?: is_binary(values["summary"])
+    }
+  end
+
+  defp list(text) when is_binary(text),
+    do:
+      text
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+  defp list(_value), do: []
+
+  # It reads where the exchange goes, to know which system it calls.
+  @impl true
+  def signature(_settings, derived),
+    do: %{derived | reads: derived.reads ++ [%{location: @target, at: []}]}
+
+  @impl true
+  def call(inputs, opts, context) do
+    title = Inputs.resolve(inputs, ["title"])
+    summary = if opts.summary?, do: Inputs.resolve(inputs, ["summary"])
+    tenant_id = context[:tenant_id]
+
+    target =
+      case Inputs.read(inputs, @target) do
+        {:ok, url} when is_binary(url) -> url
+        _missing -> nil
+      end
+
+    with true <- is_binary(tenant_id) || {:error, "no tenant"},
+         [_ | _] = about <- about(tenant_id, context, target, opts) do
+      act(opts.action, tenant_id, about, context, %{
+        "title" => title,
+        "summary" => summary,
+        "key" => opts.key || title,
+        "closes_when" => opts.closes_when,
+        "raised_by_kind" => :pipeline,
+        "raised_by" => context[:pipeline_name] || "a pipeline"
+      })
+    else
+      [] ->
+        Logger.error(
+          "Raise an alert: the alert \"#{title}\" is about nothing: no pipeline and no system"
+        )
+
+      error ->
+        Logger.error("Raise an alert: #{inspect(error)}")
+    end
+
+    {:ok, []}
+  end
+
+  @doc """
+  What the alert is about: the pipeline first, then the system the
+  exchange calls (or its host, when nobody has named it), then the
+  systems `also_about` names, less what `leave_out` names.
+  """
+  def about(tenant_id, context, target, opts) do
+    actor = SystemActor.new()
+
+    pipeline =
+      if is_binary(context[:pipeline_id]),
+        do: [About.pipeline(context[:pipeline_id], context[:pipeline_name] || "a pipeline")],
+        else: []
+
+    added =
+      Enum.flat_map(opts.also_about, fn key ->
+        case Systems.get(tenant_id, actor, key) do
+          {:ok, %{} = system} ->
+            [Map.put(About.system(system), "key", system.key)]
+
+          other ->
+            Logger.error(
+              "Raise an alert: system #{inspect(key)} in also_about not found: #{inspect(other)}"
+            )
+
+            []
+        end
+      end)
+
+    leave_out = MapSet.new(opts.leave_out)
+
+    (pipeline ++ called(tenant_id, target) ++ added)
+    |> Enum.reject(
+      &(&1["kind"] in ["system", "host"] and
+          (MapSet.member?(leave_out, &1["key"] || "") or MapSet.member?(leave_out, &1["name"]) or
+             MapSet.member?(leave_out, &1["ref"])))
+    )
+    |> Enum.map(&Map.delete(&1, "key"))
+    |> About.distinct()
+  end
+
+  # The system the exchange calls, by its upstream's host.
+  defp called(_tenant_id, nil), do: []
+
+  defp called(tenant_id, target) do
+    {host, port} = CallCounts.host_port(target)
+
+    case {host, CallCounts.live(tenant_id)} do
+      {nil, _live} ->
+        []
+
+      {host, %{index: index}} ->
+        case CallCounts.system_for(index, host, port) do
+          nil -> [About.host(host)]
+          id -> system_thing(tenant_id, id, host)
+        end
+
+      {host, nil} ->
+        [About.host(host)]
+    end
+  end
+
+  defp system_thing(tenant_id, id, host) do
+    case Systems.get(tenant_id, SystemActor.new(), id) do
+      {:ok, %{} = system} -> [Map.put(About.system(system), "key", system.key)]
+      _other -> [About.host(host)]
+    end
+  end
+
+  defp act("end", tenant_id, about, context, attrs) do
+    how = "Closed by its pipeline #{context[:pipeline_name] || ""}" |> String.trim()
+
+    case Book.end_by_key(tenant_id, about, attrs["key"], how) do
+      {:ok, _} -> :ok
+      {:error, error} -> Logger.error("Raise an alert: ending failed: #{inspect(error)}")
+    end
+  end
+
+  defp act(_raise, tenant_id, about, _context, attrs) do
+    case Book.raise_alert(tenant_id, about, SystemActor.new(), attrs) do
+      {:ok, _alert, _how} -> :ok
+      {:error, error} -> Logger.error("Raise an alert: raising failed: #{inspect(error)}")
+    end
+  end
+
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "also_about",
+        type: :string,
+        required: false,
+        trim: true,
+        max_length: 500,
+        description:
+          "Systems the alert is also about, by key, comma separated. It is always about the pipeline and the system the exchange calls."
+      },
+      %{
+        key: "leave_out",
+        type: :string,
+        required: false,
+        trim: true,
+        max_length: 500,
+        description:
+          "Systems (by key) or hosts the alert is not about, comma separated: for a system the exchange calls that is not the trouble."
+      },
+      %{
+        key: "title",
+        type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "sentence",
+        required: true,
+        max_length: 300,
+        description:
+          "What is happening, in a sentence (a template; never a secret). The same sentence from the same pipeline is the same alert."
+      },
+      %{
+        key: "summary",
+        type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "summary",
+        required: false,
+        max_length: 2000,
+        description:
+          "The detail: what is affected, the error, the order (a template; never a secret)."
+      },
+      %{
+        key: "action",
+        type: :enum,
+        required: false,
+        values: ["raise", "end"],
+        description:
+          "`raise` (the default) raises the alert; `end` closes the open one with the same sentence."
+      },
+      %{
+        key: "key",
+        type: :string,
+        required: false,
+        trim: true,
+        max_length: 200,
+        description: "What makes it the same alert, when it is not the sentence."
+      },
+      %{
+        key: "closes_when",
+        type: :string,
+        required: false,
+        max_length: 300,
+        description:
+          "When it is over, in words, shown on the alert (\"Closes when an order goes through\")."
+      }
+    ]
+  end
+
+  @impl true
+  def describe(%{"action" => "end", "title" => title}) when is_binary(title),
+    do: "Ends the alert \"#{title}\""
+
+  def describe(%{"title" => title}) when is_binary(title), do: "Raises the alert \"#{title}\""
+  def describe(_settings), do: "Raises an alert"
+end

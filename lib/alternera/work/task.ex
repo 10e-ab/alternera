@@ -1,0 +1,232 @@
+defmodule Alternera.Work.Task do
+  @moduledoc """
+  One task (plan 072 phase 5). It comes from a request (`intake_id`), a
+  system (`system_id`) or nothing, and is given to one of: a user
+  (`assignee_user_id`), someone in People without a login
+  (`assignee_person_id`), or the assistant (`for_assistant`); or nobody yet.
+
+  `state` is `:not_started`, `:working`, `:waiting` (on someone's answer)
+  or `:done`. A task for the assistant keeps the assistant conversation
+  that works on it (`conversation_id`, set by `start_task`), and its
+  `result`, the assistant's short account of what it did.
+
+  Every member of the tenant reads the tasks and adds one; a tenant admin,
+  the task's user or the task's creator changes or deletes it. A key is
+  held to its own role.
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera,
+    domain: Alternera.Work,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  @states [:not_started, :working, :waiting, :done]
+  @members [:tenant_admin, :test_admin, :log_viewer]
+  @fields [
+    :title,
+    :notes,
+    :intake_id,
+    :system_id,
+    :alert_id,
+    :assignee_user_id,
+    :assignee_person_id,
+    :for_assistant,
+    :due_on
+  ]
+
+  postgres do
+    table "work_tasks"
+    repo Alternera.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :intake, on_delete: :delete
+      reference :system, on_delete: :delete
+      reference :alert, on_delete: :nilify
+      reference :assignee_user, on_delete: :nilify
+      reference :assignee_person, on_delete: :nilify
+      reference :created_by, on_delete: :nilify
+    end
+
+    custom_indexes do
+      index [:tenant_id, :intake_id]
+      index [:tenant_id, :system_id]
+      index [:tenant_id, :assignee_user_id]
+      index [:tenant_id, :state]
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    create :add do
+      primary? true
+      description "Add a task."
+      accept @fields
+      change relate_actor(:created_by, allow_nil?: true)
+      change Alternera.Work.Changes.OneAssignee
+    end
+
+    create :import do
+      description "Recreate a task from an export, as it was."
+      accept @fields ++ [:state, :result, :started_at, :done_at, :inserted_at]
+      change Alternera.Work.Changes.OneAssignee
+    end
+
+    update :edit do
+      primary? true
+      description "Change a task's title, notes, due date or who it is given to."
+      accept @fields -- [:intake_id, :system_id, :alert_id]
+      require_atomic? false
+      change Alternera.Work.Changes.OneAssignee
+    end
+
+    update :set_state do
+      description "Move a task to another state; done stamps when, and starting stamps when it started."
+      accept [:state, :result]
+      require_atomic? false
+      change Alternera.Work.Changes.StampState
+    end
+
+    update :attach_conversation do
+      description "Keep the assistant conversation that works on the task, and mark it working."
+      accept [:conversation_id]
+      require_atomic? false
+      change set_attribute(:state, :working)
+      change Alternera.Work.Changes.StampState
+    end
+
+    destroy :delete do
+      primary? true
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {Alternera.Policies.SuperAdminCheck, []} do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: @members}
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    policy action(:add) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: @members}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
+    end
+
+    policy action(:import) do
+      forbid_if always()
+    end
+
+    # A task for the assistant is the assistant's to start and finish.
+    policy action([:edit, :set_state, :attach_conversation, :delete]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: @members}
+
+      authorize_if expr(
+                     (assignee_user_id == ^actor(:id) or created_by_id == ^actor(:id) or
+                        for_assistant == true) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
+
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :title, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 300, trim?: true, allow_empty?: false
+      description "What to do, in a line."
+    end
+
+    attribute :notes, :string do
+      public? true
+      constraints max_length: 20_000
+      description "More about it, as prose."
+    end
+
+    attribute :for_assistant, :boolean do
+      allow_nil? false
+      public? true
+      default false
+      description "Given to the assistant."
+    end
+
+    attribute :state, :atom do
+      allow_nil? false
+      public? true
+      default :not_started
+      constraints one_of: @states
+      description "not_started, working, waiting (on someone's answer) or done."
+    end
+
+    attribute :due_on, :date do
+      public? true
+      description "When it is due."
+    end
+
+    attribute :result, :string do
+      public? true
+      constraints max_length: 20_000
+      description "What came of it: the assistant's account when it finished."
+    end
+
+    attribute :conversation_id, :uuid do
+      public? true
+      description "The assistant conversation that works on the task."
+    end
+
+    attribute :started_at, :utc_datetime_usec do
+      public? true
+      description "When work on it started."
+    end
+
+    attribute :done_at, :utc_datetime_usec do
+      public? true
+      description "When it was done."
+    end
+
+    create_timestamp :inserted_at, writable?: true, public?: true
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, Alternera.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+
+    belongs_to :intake, Alternera.Intakes.Intake, public?: true
+    belongs_to :system, Alternera.Landscape.ExternalSystem, public?: true
+    belongs_to :alert, Alternera.Alerts.Alert, public?: true
+    belongs_to :assignee_user, Alternera.Accounts.User, public?: true
+    belongs_to :assignee_person, Alternera.Landscape.Person, public?: true
+    belongs_to :created_by, Alternera.Accounts.User, public?: true
+
+    has_many :time_entries, Alternera.Work.TimeEntry do
+      public? true
+    end
+  end
+
+  @doc "A task's states, in order."
+  def states, do: @states
+
+  @doc "The fields a task is added with."
+  def fields, do: @fields
+end

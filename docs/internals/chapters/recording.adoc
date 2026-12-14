@@ -107,6 +107,12 @@ an External step's call to a plugin host over HTTP among them, is recorded
 the same way, with no client; its upstream headers are not on the row:
 `H1PoolForwarder` writes them into the head after the recording took it.
 
+`Streaming.Recording.emit/2`, where every exchange ends, first counts the
+call for alerts with `CallCounts.count/5` (<<alerts>>), before the
+recording gate: a call the rate limit or a pause keeps out is still
+counted (a replay with `record_exchange: false` is not), and a tenant
+with no system pays one `:persistent_term` read.
+
 Every row also belongs to a trace (`Proxy.TraceContext`), a 16-byte W3C
 trace-id. An exchange that starts a trace uses its own id, a UUIDv7
 being 16 bytes and never zero, and stores nothing: `trace_id` is NULL and

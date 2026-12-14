@@ -53,6 +53,9 @@ defmodule Alternera.Accounts.UserTenantMembership do
       primary? true
       accept [:user_id, :tenant_id, :role, :view_unmasked, :assistant_allowed]
 
+      validate attribute_does_not_equal(:role, :guest),
+        message: "is given only by an invitation"
+
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
       end
@@ -62,6 +65,9 @@ defmodule Alternera.Accounts.UserTenantMembership do
       primary? true
       require_atomic? false
       accept [:role, :disabled, :view_unmasked, :assistant_allowed]
+
+      validate attribute_does_not_equal(:role, :guest),
+        message: "is given only by an invitation"
 
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
@@ -74,6 +80,17 @@ defmodule Alternera.Accounts.UserTenantMembership do
         validate_not_self_demotion(changeset, context.actor)
       end
     end
+
+    # A guest's membership, made when they open their invitation
+    # (`Accounts.GuestLogins.accept/2`). The system actor only.
+    create :add_guest do
+      accept [:user_id, :tenant_id]
+      change set_attribute(:role, :guest)
+    end
+
+    # Every membership, guests included: the read behind
+    # `User.guest_memberships` (`Preparations.LeaveOutGuests` lets it through).
+    read :with_guests
 
     read :api_read do
       argument :tenant_id, :uuid, allow_nil?: false
@@ -157,6 +174,10 @@ defmodule Alternera.Accounts.UserTenantMembership do
     # user to a tenant), so the whole action is gated, not just specific
     # fields. The system-actor bypass above exempts seeding (default admin
     # membership creation) and background jobs.
+    policy action(:add_guest) do
+      forbid_if always()
+    end
+
     policy action_type(:create) do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :multi_tenant}
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
@@ -204,6 +225,10 @@ defmodule Alternera.Accounts.UserTenantMembership do
     end
   end
 
+  preparations do
+    prepare Alternera.Accounts.Preparations.LeaveOutGuests
+  end
+
   # A role, disable, unmask or removal reloads the member's open pages: each
   # read the membership when it mounted and would not ask again.
   changes do
@@ -220,8 +245,9 @@ defmodule Alternera.Accounts.UserTenantMembership do
     attribute :role, :atom do
       allow_nil? false
       public? true
-      constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
-      description "The user's role within this tenant"
+      constraints one_of: [:tenant_admin, :test_admin, :log_viewer, :guest]
+
+      description "The user's role within this tenant. `:guest` (plan 072 phase 9) is given only by an accepted invitation (`add_guest`) and is left out of every read unless asked for (`Preparations.LeaveOutGuests`)."
     end
 
     attribute :disabled, :boolean do

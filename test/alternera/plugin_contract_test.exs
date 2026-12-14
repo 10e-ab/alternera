@@ -19,6 +19,15 @@ defmodule Alternera.PluginContractTest do
   # answer goes, a Rate limit its rate, a Camel step the host and route it
   # calls, a Command step the host and operation.
   @fixtures %{
+    "raise_alert" => [
+      %{"system" => "erp", "title" => "Orders are not reaching the ERP"},
+      %{
+        "system" => "erp",
+        "title" => "Orders are not reaching the ERP",
+        "summary" => "Order ${var.id} failed.",
+        "action" => "end"
+      }
+    ],
     "camel" => [
       %{"direction" => "request", "host" => "erp", "route" => "customer.lookup"},
       %{
