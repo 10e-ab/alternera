@@ -63,6 +63,9 @@ defmodule Alternera.PluginDispatchSitesTest do
     # `validate:*` profiles' Validate step, and the `javascript:full` and
     # `wasm:full` profiles' JavaScript and WebAssembly module steps among them).
     "lib/alternera/testing/pipeline_profiles.ex" => 13,
+    # Which calls a pipeline makes and which alerts it raises, for the
+    # alerts a system and a flow show (Call and Raise alert steps).
+    "lib/alternera_web/alerts_here.ex" => 2,
     "lib/alternera_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_web/live/pipelines_live/editor_tree.ex" => 2,
@@ -71,6 +74,7 @@ defmodule Alternera.PluginDispatchSitesTest do
     # the verb on a card that names its callee, "Starts" for an Async (the
     # pipeline runs on its own) and "Calls" for the rest; a `call_verb/0`
     # callback would replace it.
+    "lib/alternera_web/live/pipelines_live/flow_alerts.ex" => 2,
     "lib/alternera_web/live/pipelines_live/flow_components.ex" => 3,
     "lib/alternera_web/live/pipelines_live/flow_graph.ex" => 1,
     # In the cache now and The answer it gave: a Response cache step is one
