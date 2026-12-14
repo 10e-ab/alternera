@@ -55,6 +55,10 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPair do
   def error_code({:header_list_too_large, _limit}), do: @enhance_your_calm
   def error_code(_reason), do: @compression_error
 
+  # Ceiling on our encoder's dynamic table, whatever size the peer's decoder
+  # offers to keep. Sixteen times the protocol default of 4096.
+  @max_encoder_table_size 65_536
+
   defstruct [:decoder, :encoder]
 
   @type t :: %__MODULE__{
@@ -68,8 +72,19 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPair do
              is_integer(encoder_table_size) and encoder_table_size > 0 do
     %__MODULE__{
       decoder: HPAX.new(decoder_table_size),
-      encoder: HPAX.new(encoder_table_size)
+      encoder: new_encoder(encoder_table_size)
     }
+  end
+
+  # hpax (1.1.1, CVE-2026-139970) never grows an encoding table past the size
+  # `HPAX.new/2` gave it, so the encoder is created at our ceiling and resized
+  # down to what the peer allows now; `apply_settings/2` can then grow it up
+  # to the ceiling when the peer's SETTINGS allow more.
+  defp new_encoder(encoder_table_size) do
+    @max_encoder_table_size
+    |> max(encoder_table_size)
+    |> HPAX.new()
+    |> HPAX.resize(encoder_table_size)
   end
 
   @spec decode(t(), binary()) ::
@@ -178,10 +193,6 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPair do
   defp to_binary(v) when is_binary(v), do: v
   defp to_binary(nil), do: ""
   defp to_binary(v), do: to_string(v)
-
-  # Ceiling on our encoder's dynamic table, whatever size the peer's decoder
-  # offers to keep. Sixteen times the protocol default of 4096.
-  @max_encoder_table_size 65_536
 
   @doc """
   Apply a peer SETTINGS frame's `SETTINGS_HEADER_TABLE_SIZE`.
