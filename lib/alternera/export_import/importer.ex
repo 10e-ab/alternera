@@ -2072,6 +2072,11 @@ defmodule Alternera.ExportImport.Importer do
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
 
+    old_client_errors =
+      if Map.get(archive, :proxy_users?, false),
+        do: [Format.pre_client_names_refusal()],
+        else: []
+
     {settings, settings_errors} = settings_document(settings)
 
     # Resolve body_ref references in tests using the bodies map from the archive
@@ -2091,6 +2096,7 @@ defmodule Alternera.ExportImport.Importer do
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
+          old_client_errors ++
           test_errors ++
           pipeline_errors ++
           recipe_errors ++

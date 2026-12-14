@@ -116,11 +116,32 @@ defmodule Alternera.ExportImport.Format do
       dismissed hosts under `dismissed_hosts/`
       (`ExportImport.TenantResources`, spec 070). A version 18 document
       has none: the groups are empty, nothing to convert.
+    * 20 — "proxy user" and "caller" are "client": an archive's
+      `proxy_users/` folder is `clients/`, a step's `proxy_user_id` and
+      `proxy_user_name` are `as_client_id` and `as_client_name`, an access
+      block's `proxy_users` is `clients`, the `assert_caller` step is
+      `pass_client_identity`, the `caller_group` and `caller_scope`
+      conditions are `client_group` and `client_scope`, and a template or
+      script reads `${client.…}` and `req.client`. Nothing is converted:
+      an older document that holds one of the old names is refused
+      (`pre_client_names?/1`, `pre_client_names_refusal/0`), since it
+      would otherwise import without its clients and with steps that name
+      none. An older document without them imports as before.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 19
+  @current_version 20
+
+  # The names a document from before version 20 gives the client, whole
+  # words, wherever they stand: a key, a plugin id, a condition type, a
+  # template or a script's text.
+  @pre_client_names ~r/\b(?:access_proxy_users|access_proxy_user_names|proxy_users|proxy_user|proxy_user_id|proxy_user_name|no_proxy_user|assert_caller|caller_group|caller_scope)\b|\$\{caller\.|\breq\.caller\b/
+
+  @pre_client_names_refusal "Proxy users and callers were renamed to clients; this export predates that change and cannot be imported. Export it again from an upgraded server."
+
+  # The parts of the importer's parsed document that can name a client.
+  @client_parts [:settings, :pipelines, :tests, :recipes, :tenant_resources]
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -196,6 +217,14 @@ defmodule Alternera.ExportImport.Format do
   # convert (see version 19 above).
   def migrate(data, 18), do: migrate(data, 19)
 
+  # A version 19 document that names a proxy user or a caller is refused,
+  # not converted (see version 20 above).
+  def migrate(data, 19) do
+    if pre_client_names?(data),
+      do: {:error, @pre_client_names_refusal},
+      else: migrate(data, 20)
+  end
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -204,6 +233,36 @@ defmodule Alternera.ExportImport.Format do
     {:error,
      "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
   end
+
+  @doc "What an import is refused with when it holds the names from before version 20."
+  @spec pre_client_names_refusal() :: String.t()
+  def pre_client_names_refusal, do: @pre_client_names_refusal
+
+  @doc """
+  Whether a document holds a name from before "proxy user" and "caller"
+  became "client" (version 20): on the importer's parsed document, the
+  parts that can name a client; on any other term, all of it.
+  """
+  @spec pre_client_names?(term()) :: boolean()
+  def pre_client_names?(%{format_version: _} = parsed),
+    do: parsed |> Map.take(@client_parts) |> Map.values() |> old_name?()
+
+  def pre_client_names?(term), do: old_name?(term)
+
+  defp old_name?(text) when is_binary(text),
+    do: String.valid?(text) and Regex.match?(@pre_client_names, text)
+
+  defp old_name?(atom) when is_atom(atom) and atom not in [nil, true, false],
+    do: Regex.match?(@pre_client_names, Atom.to_string(atom))
+
+  defp old_name?(list) when is_list(list), do: Enum.any?(list, &old_name?/1)
+  defp old_name?(%_{}), do: false
+
+  defp old_name?(map) when is_map(map),
+    do: Enum.any?(map, fn {key, value} -> old_name?(key) or old_name?(value) end)
+
+  defp old_name?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> old_name?()
+  defp old_name?(_other), do: false
 
   # Version 7 → 8, on the importer's parsed document (the one map here
   # with `:recipes`): a version 7 document has no recipes. Any other map

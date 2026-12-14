@@ -863,9 +863,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 18`. A file without the field is read as
+A file carries `format_version: 20`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 18. Please upgrade." An older file
+N. This system supports up to version 20. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -938,6 +938,8 @@ is brought up to date as it is read, one version at a time:
   endpoints, and its dismissed hosts to the **Export all** ZIP, under
   `systems/` and `dismissed_hosts/`. A file of an older version carries
   none and needs no change.
+- Version 20 names proxy users and callers clients. Nothing is
+  converted: see [exports from before clients](#exports-from-before-clients).
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test
@@ -958,3 +960,20 @@ entry, is refused with "Routing rules were replaced by pipelines; this
 export predates that change and cannot be imported." Recreate those
 pipelines by hand, or import such a ZIP's tests and settings from a
 copy with its `rules/` folder removed.
+
+### Exports from before clients
+
+Version 20 renamed proxy users and callers to clients, in the ZIP's
+folder (`clients/`, once `proxy_users/`) and in what a pipeline or test
+says: a step's client, an access block's clients, the **Pass client
+identity** step, the client group and scope conditions, and
+`${client.…}` and `req.client` in templates and scripts. An older file
+that holds none of the old names imports as before. One that holds any
+of them is refused with "Proxy users and callers were renamed to
+clients; this export predates that change and cannot be imported.
+Export it again from an upgraded server.", since it would otherwise
+import without its clients. Upgrade the server the file came from and
+export again, or replace the old names in the file by hand: a file that
+no longer holds one imports. The names are looked for in all of the
+file's text, so an older file whose description or recorded body merely
+mentions one, `proxy_user_id` say, is refused too.
