@@ -43,7 +43,7 @@ defmodule AlterneraWeb.DocumentController do
   defp content(%{kind: :file} = document, tenant_id, user) do
     case Threads.get_document_data(tenant_id, user, document.id) do
       {:ok, %{data: data}} when is_binary(data) ->
-        {:ok, document.name, document.media_type || "application/octet-stream", data}
+        {:ok, document.name, media_type(document.media_type), data}
 
       {:ok, _none} ->
         {:error, :no_data}
@@ -66,4 +66,13 @@ defmodule AlterneraWeb.DocumentController do
 
   defp present(""), do: nil
   defp present(value), do: value
+
+  # The uploader's media type, only when it is a plain `type/subtype`;
+  # anything else is served as bytes.
+  defp media_type(type) when is_binary(type) do
+    plain = ~r/\A[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\z/i
+    if Regex.match?(plain, type), do: type, else: "application/octet-stream"
+  end
+
+  defp media_type(_type), do: "application/octet-stream"
 end

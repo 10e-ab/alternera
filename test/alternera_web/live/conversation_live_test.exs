@@ -152,6 +152,26 @@ defmodule AlterneraWeb.ConversationLiveTest do
     assert has_element?(brief_page, "#document-generated", "Orders to the ERP")
   end
 
+  test "a download names the uploader's type only when it is a plain type/subtype", ctx do
+    for {given, served} <- [
+          {"text/csv", "text/csv"},
+          {"text/html\r\nX-Injected: 1", "application/octet-stream"},
+          {"text/html; charset=utf-8", "application/octet-stream"},
+          {nil, "application/octet-stream"}
+        ] do
+      {:ok, file} =
+        Threads.upload(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+          name: "x.txt",
+          data: "x",
+          media_type: given
+        })
+
+      conn = get(ctx.conn, "/documents/#{file.id}/download")
+      assert response(conn, 200) == "x"
+      assert get_resp_header(conn, "content-type") == [served]
+    end
+  end
+
   test "someone outside the tenant cannot download a file", ctx do
     {:ok, file} =
       Threads.upload(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
