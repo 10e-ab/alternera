@@ -78,13 +78,8 @@ defmodule Alternera.Pipelines.EngineListCacheTest do
     assert Engine.cached_pipelines(tenant_id) == :miss
   end
 
-  test "a clear of every tenant erases the list too", %{tenant_id: tenant_id} do
-    _ = Engine.tenant_pipelines(tenant_id)
-
-    Pipelines.Cache.clear(:all)
-
-    assert terms(tenant_id) == []
-  end
+  # A clear of every tenant is in `CacheClearTest`, which runs alone: it
+  # empties `:pipelines_cache` under every test running beside it.
 
   test "a rebuilt list replaces the one before", %{tenant_id: tenant_id} do
     _ = Engine.tenant_pipelines(tenant_id)

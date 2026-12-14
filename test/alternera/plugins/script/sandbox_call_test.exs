@@ -34,6 +34,23 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
     for {:process, monitored} <- monitors, do: monitored
   end
 
+  # The call process of a caller inside `Sandbox.run/4`, once it stands in
+  # the reaper's table. A fixed sleep is not enough: a caller that is still
+  # loading a module monitors the code server and has no call process yet.
+  defp await_call(caller, table, tries \\ 500) do
+    case for(pid <- monitored(caller), is_pid(pid), :ets.member(table, pid), do: pid) do
+      [worker] ->
+        worker
+
+      [] when tries > 0 ->
+        Process.sleep(10)
+        await_call(caller, table, tries - 1)
+
+      [] ->
+        flunk("no call process registered: the caller monitors #{inspect(monitored(caller))}")
+    end
+  end
+
   # A crash of the call process outside the Lua run is the proxy's bug; its
   # message may quote what the process held (a value read from a secret
   # store), so the step's error names the exception only.
@@ -182,8 +199,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
           send(test_pid, :returned)
         end)
 
-      Process.sleep(50)
-      [worker] = monitored(caller)
+      worker = await_call(caller, table)
       assert [{^worker, ^caller, _deadline}] = :ets.lookup(table, worker)
 
       worker_ref = Process.monitor(worker)
@@ -245,9 +261,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
         end)
 
       assert_receive :started
-      # Let the call process start and enter the loop.
-      Process.sleep(50)
-      [worker] = monitored(caller)
+      worker = await_call(caller, table)
       worker_ref = Process.monitor(worker)
 
       Process.exit(caller, :kill)
