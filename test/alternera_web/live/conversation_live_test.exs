@@ -172,6 +172,19 @@ defmodule AlterneraWeb.ConversationLiveTest do
     end
   end
 
+  test "a download's file name is safe in the header and kept in UTF-8", ctx do
+    {:ok, file} =
+      Threads.upload(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+        name: "Räk\"na\r\n\u0007.csv",
+        data: "x"
+      })
+
+    conn = get(ctx.conn, "/documents/#{file.id}/download")
+
+    assert get_resp_header(conn, "content-disposition") ==
+             [~s(attachment; filename="R_k_na.csv"; filename*=UTF-8''R%C3%A4k%22na.csv)]
+  end
+
   test "someone outside the tenant cannot download a file", ctx do
     {:ok, file} =
       Threads.upload(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{

@@ -27,7 +27,7 @@ defmodule AlterneraWeb.DocumentController do
       conn
       |> put_resp_content_type(type, nil)
       |> put_resp_header("x-content-type-options", "nosniff")
-      |> put_resp_header("content-disposition", ~s(attachment; filename="#{safe(filename)}"))
+      |> put_resp_header("content-disposition", disposition(filename))
       |> send_resp(200, body)
     else
       {:error, error} ->
@@ -61,8 +61,15 @@ defmodule AlterneraWeb.DocumentController do
 
   defp ensure_md(name), do: if(String.ends_with?(name, ".md"), do: name, else: name <> ".md")
 
-  # A file name for a header: no quotes, backslashes or line breaks.
-  defp safe(name), do: String.replace(name, ~r/["\\\r\n]/, "_")
+  # An ASCII name for old clients, with quotes, backslashes, control
+  # characters and anything outside ASCII replaced, and the name as it is
+  # in RFC 5987's `filename*` form, which a browser prefers.
+  defp disposition(name) do
+    name = String.replace(name, ~r/[\x00-\x1f\x7f]/u, "")
+    ascii = String.replace(name, ~r/["\\]|[^\x20-\x7e]/u, "_")
+    encoded = URI.encode(name, &URI.char_unreserved?/1)
+    ~s(attachment; filename="#{ascii}"; filename*=UTF-8''#{encoded})
+  end
 
   defp present(""), do: nil
   defp present(value), do: value
