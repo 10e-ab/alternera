@@ -501,27 +501,14 @@ defmodule Alternera.Proxy.AuthRateLimiter do
       # Clean up entries that are expired (blocked_until has passed or never blocked but old)
       max_age = block_duration * 2
 
-      entries = :ets.tab2list(@failed_auth_table)
-
-      Enum.each(entries, fn {ip_key, _count, first_failure, blocked_until, _window, _counted_in} ->
-        should_delete =
-          cond do
-            # Blocked entry whose block has expired
-            is_integer(blocked_until) and now > blocked_until + max_age ->
-              true
-
-            # Entry that was never blocked but is old
-            is_nil(blocked_until) and now - first_failure > max_age ->
-              true
-
-            true ->
-              false
-          end
-
-        if should_delete do
-          :ets.delete(@failed_auth_table, ip_key)
-        end
-      end)
+      # In ETS, without copying the table out: a row whose block ended
+      # `max_age` ago, and a row never blocked whose window started longer
+      # ago than that.
+      :ets.select_delete(@failed_auth_table, [
+        {{:_, :_, :_, :"$1", :_, :_}, [{:is_integer, :"$1"}, {:>, now, {:+, :"$1", max_age}}],
+         [true]},
+        {{:_, :_, :"$2", nil, :_, :_}, [{:>, {:-, now, :"$2"}, max_age}], [true]}
+      ])
     end
   end
 

@@ -154,6 +154,26 @@ defmodule Alternera.Proxy.AuthRateLimiterTest do
     end
   end
 
+  test "cleanup deletes rows past their age and keeps the rest" do
+    now = System.monotonic_time(:millisecond)
+    long_ago = now - 1_000_000_000
+    [ended, stale, fresh] = for name <- ~w(ended stale fresh), do: "cleanup-#{name}-#{unique()}"
+
+    :ets.insert(:auth_rate_limiter_failures, [
+      {ended, 10, long_ago, long_ago, 1, nil},
+      {stale, 3, long_ago, nil, 2, nil},
+      {fresh, 3, now, nil, 3, nil}
+    ])
+
+    send(AuthRateLimiter, :cleanup)
+    :sys.get_state(AuthRateLimiter)
+
+    assert AuthRateLimiter.get_failure_count(ended) == 0
+    assert AuthRateLimiter.get_failure_count(stale) == 0
+    assert AuthRateLimiter.get_failure_count(fresh) == 3
+    AuthRateLimiter.clear(fresh)
+  end
+
   test "IpBlock.client_prefix/1" do
     assert IpBlock.client_prefix("2001:db8:1:2:3:4:5:6") == {0x2001, 0xDB8, 1, 2, 0, 0, 0, 0}
     assert IpBlock.client_prefix("::ffff:192.0.2.1") == {192, 0, 2, 1}
