@@ -290,6 +290,28 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
   end
 
   describe ":generate — server-side certificate generation" do
+    # The RSA key pair is generated after authorization: building the
+    # changeset (which runs the action's changes) generates nothing, and a
+    # caller the policies refuse gets 403 with no key made for it.
+    test "the key pair is generated only after authorization", ctx do
+      other_admin =
+        TestHelpers.create_user(%{current_tenant_id: TestHelpers.create_tenant().id})
+
+      changeset =
+        Ash.Changeset.for_create(
+          ProxyClientCertificate,
+          :generate,
+          %{name: "refused-laptop"},
+          actor: other_admin,
+          tenant: ctx.tenant.id,
+          authorize?: true
+        )
+
+      assert Ash.Changeset.get_attribute(changeset, :cert_pem) == nil
+      assert changeset.context[:generated_private_key_pem] == nil
+      assert {:error, %Ash.Error.Forbidden{}} = Ash.create(changeset)
+    end
+
     test "happy path: derives subject/serial/fingerprint/validity from the generated cert, and returns the private key exactly once",
          ctx do
       cert =

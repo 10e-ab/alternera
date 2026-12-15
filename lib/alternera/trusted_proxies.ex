@@ -34,6 +34,11 @@ defmodule Alternera.TrustedProxies do
   inner one rather than the client. The first untrusted address found that way
   is the closest thing to the caller that anyone in the path vouched for.
 
+  The walk stops at the first entry it cannot read: everything to its left
+  may be the client's own writing, so the peer is used instead. An IPv4
+  entry with a port (`203.0.113.7:51234`, as some balancers write it) is
+  read as its address, and a bracketed IPv6 one (`[2001:db8::1]:443`) too.
+
   ## Configuration
 
   `WEB_TRUSTED_PROXIES` is a comma-separated list of addresses or CIDR blocks
@@ -84,15 +89,19 @@ defmodule Alternera.TrustedProxies do
 
   # Every `X-Forwarded-For` header, in order, is one chain: values are appended
   # left to right, so the nearest hop is last.
+  # Right to left: past trusted hops, to the first untrusted address. An
+  # entry that does not read as an address ends the walk with nil (the peer
+  # is used): skipping it would go on into what the client wrote.
   defp client_from_forwarded(forwarded, trusted) do
     forwarded
     |> Enum.flat_map(&String.split(&1, ","))
     |> Enum.map(&String.trim/1)
-    |> Enum.map(&parse_address/1)
     |> Enum.reverse()
-    |> Enum.find(fn
-      nil -> false
-      ip -> not trusted?(ip, trusted)
+    |> Enum.reduce_while(nil, fn entry, nil ->
+      case parse_address(entry) do
+        nil -> {:halt, nil}
+        ip -> if trusted?(ip, trusted), do: {:cont, nil}, else: {:halt, ip}
+      end
     end)
   end
 
@@ -123,7 +132,24 @@ defmodule Alternera.TrustedProxies do
     end
   end
 
-  defp parse_address(value), do: IpBlock.parse_address(value)
+  # `IpBlock.parse_address/1` reads an address and a bracketed IPv6 entry;
+  # an IPv4 entry with a port is read here, as the address before the port.
+  defp parse_address(value) do
+    case IpBlock.parse_address(value) do
+      nil -> parse_ipv4_with_port(value)
+      ip -> ip
+    end
+  end
+
+  defp parse_ipv4_with_port(value) do
+    with [address, port] <- String.split(value, ":"),
+         true <- port != "" and String.match?(port, ~r/\A[0-9]{1,5}\z/),
+         {:ok, {_, _, _, _} = ip} <- :inet.parse_ipv4strict_address(String.to_charlist(address)) do
+      ip
+    else
+      _ -> nil
+    end
+  end
 
   defp trusted?(ip, trusted) when is_tuple(ip), do: IpBlock.member?(ip, trusted)
   defp trusted?(_ip, _trusted), do: false

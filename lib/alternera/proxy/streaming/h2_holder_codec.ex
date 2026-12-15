@@ -131,6 +131,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
                          "this tenant refuses traffic until it returns, retry shortly"
 
   @rfc_default_window 65_535
+  # Queues a connection WINDOW_UPDATE may pass over (each waiting on its own
+  # stream window) per frame it is charged to the control-frame allowance
+  # (`charge_futile_window_update/2`).
+  @futile_window_walk 256
+  # RFC 9113 §6.9.1: the largest a flow-control window may be.
+  @max_flow_window 2_147_483_647
   @h2_protocol_error 0x1
   @h2_internal_error 0x2
   @h2_cancel 0x8
@@ -432,6 +438,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   def test_resolve_forward_target(state, decoded), do: resolve_forward_target(state, decoded)
 
   @doc false
+  def test_reverse_authority_admission(state, decoded, match \\ &SiteCache.match/1),
+    do: reverse_authority_admission(state, decoded, match)
+
+  @doc false
   def test_apply_stream_budget_update(state, per_connection),
     do: apply_stream_budget_update(state, per_connection)
 
@@ -612,6 +622,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       pending_send: %{},
       # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
       pending_send_bytes: %{},
+      # The sum of `pending_send_bytes`, kept in step with it, so the
+      # connection cap's check is not a walk over every queue.
+      pending_send_total: 0,
       # %{sid => {monotonic ms, bytes}} — when `pending_send[sid]` last made
       # progress (or became non-empty), and what it has sent since. An entry
       # means a `{:send_stall_check, sid}` timer is armed for the stream; see
@@ -1124,6 +1137,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         stream_by_ref: %{},
         pending_send: %{},
         pending_send_bytes: %{},
+        pending_send_total: 0,
         pending_send_progress: %{},
         pending_meta: %{},
         pending_trailers: %{},
@@ -1240,32 +1254,94 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Consecutive DATA frames of one stream in one read become one frame: a
-  # client sends at most 16 KiB a frame, and each frame handled costs its
-  # accounting, a cast to the holder, a write there and a `{:data_sent, _}`
-  # back, apart from its size. The sum is what the windows, the declared
-  # length and the holder see either way. A padded frame (`flow_size` past
-  # the payload) and an empty one are left as they are: padding is credited
-  # on its own and an empty DATA frame is charged to the control-frame
-  # allowance. A frame that ends the stream closes the run.
+  # The DATA frames of one stream in one read become one frame: a client
+  # sends at most 16 KiB a frame, and each frame handled costs its
+  # accounting, a cast to the holder (or a message to the bridge translator,
+  # or an entry in a pending decision's queue), a write there and a
+  # `{:data_sent, _}` back, apart from its size. The sum is what the windows,
+  # the declared length and the holder see either way.
+  #
+  # The frames of a stream are gathered across the read, not only when they
+  # are adjacent, and padded frames with the rest (the payloads are joined,
+  # the flow sizes, padding included, are added). Merging only adjacent,
+  # unpadded frames let a client that alternated one-byte frames between two
+  # streams, or padded each one, make every frame a message or queue entry
+  # of its own: the receive windows bound the bytes, not the items, and a
+  # 4 MiB window held about four million of them while the upstream did not
+  # read.
+  #
+  # A stream's run is closed by a frame that ends it, by any other frame for
+  # it (its trailers, a RST_STREAM) and by any frame for the connection, so
+  # what a merged frame moves ahead of is only DATA and frames of other
+  # streams. An empty DATA frame is left as it is, since it is charged to
+  # the control-frame allowance, and so is a run that would pass
+  # `@merged_data_bytes`.
   defp merge_data_frames(frames, false), do: frames
   defp merge_data_frames([_one] = frames, true), do: frames
-  defp merge_data_frames(frames, true), do: do_merge_data_frames(frames, [])
 
-  defp do_merge_data_frames(
-         [{:data, sid, false, a, size_a}, {:data, sid, end_stream?, b, size_b} | rest],
-         acc
-       )
-       when byte_size(a) == size_a and byte_size(b) == size_b and size_a > 0 and size_b > 0 and
-              size_a + size_b <= @merged_data_bytes do
-    do_merge_data_frames(
-      [{:data, sid, end_stream?, a <> b, size_a + size_b} | rest],
-      acc
-    )
+  defp merge_data_frames(frames, true) do
+    {slots, runs, _open, _next} = Enum.reduce(frames, {[], %{}, %{}, 0}, &merge_frame/2)
+
+    Enum.reduce(slots, [], fn
+      {:run, n}, acc -> [finish_run(Map.fetch!(runs, n)) | acc]
+      frame, acc -> [frame | acc]
+    end)
   end
 
-  defp do_merge_data_frames([frame | rest], acc), do: do_merge_data_frames(rest, [frame | acc])
-  defp do_merge_data_frames([], acc), do: Enum.reverse(acc)
+  defp merge_frame(
+         {:data, sid, end_stream?, payload, flow_size} = frame,
+         {slots, runs, open, next}
+       )
+       when byte_size(payload) > 0 do
+    with {:ok, n} <- Map.fetch(open, sid),
+         %{payload_size: size} = run when size + byte_size(payload) <= @merged_data_bytes <-
+           Map.fetch!(runs, n) do
+      run = %{
+        run
+        | end_stream?: end_stream?,
+          payload: [run.payload, payload],
+          payload_size: size + byte_size(payload),
+          flow_size: run.flow_size + flow_size,
+          frames: run.frames + 1
+      }
+
+      open = if end_stream?, do: Map.delete(open, sid), else: open
+      {slots, Map.put(runs, n, run), open, next}
+    else
+      _no_open_run ->
+        run = %{
+          first: frame,
+          sid: sid,
+          end_stream?: end_stream?,
+          payload: payload,
+          payload_size: byte_size(payload),
+          flow_size: flow_size,
+          frames: 1
+        }
+
+        open = if end_stream?, do: Map.delete(open, sid), else: Map.put(open, sid, next)
+        {[{:run, next} | slots], Map.put(runs, next, run), open, next + 1}
+    end
+  end
+
+  defp merge_frame(frame, {slots, runs, open, next}) do
+    open =
+      case frame do
+        {:data, sid, _end_stream?, _payload, _flow_size} -> Map.delete(open, sid)
+        {:headers, sid, _end_stream?, _end_headers?, _block} -> Map.delete(open, sid)
+        {:rst_stream, sid, _code} -> Map.delete(open, sid)
+        {:window_update, sid, _increment} when sid > 0 -> Map.delete(open, sid)
+        {:priority, sid, _dependency} -> Map.delete(open, sid)
+        _connection_frame -> %{}
+      end
+
+    {[frame | slots], runs, open, next}
+  end
+
+  defp finish_run(%{frames: 1, first: frame}), do: frame
+
+  defp finish_run(run),
+    do: {:data, run.sid, run.end_stream?, IO.iodata_to_binary(run.payload), run.flow_size}
 
   defp charge_and_handle_inbound_frame(frame, %{open?: true} = state) do
     state =
@@ -1436,35 +1512,47 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # pending meta (`stream_auth_info/2`), and goes on without the credential.
   #
   # A credential that is presented and fails counts against the client
-  # address in `AuthRateLimiter`, and an address blocked for too many is
-  # answered 429 before its credential is looked at, as at the HTTP/1.1 door.
+  # address in the site's own bucket of `AuthRateLimiter`
+  # (`AuthRateLimiter.site_key/2`), and a stream from an address blocked for
+  # too many is answered 429 unless its credential signs in
+  # (`ReverseSignIn.check_blocked/3`), as at the HTTP/1.1 door.
   defp sign_in_stream(state, sid, decoded, end_stream?, arrival) do
     client_ip = sign_in_address(state)
+    limiter_key = sign_in_limiter_key(state.reverse, client_ip)
 
-    if ReverseSignIn.signs_in?(state.reverse) and AuthRateLimiter.blocked?(client_ip) do
-      refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, client_ip)
-    else
-      case ReverseSignIn.check(state.reverse, decoded, state.tenant_id) do
-        result when result in [:open, :anonymous] ->
-          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
+    result =
+      if ReverseSignIn.signs_in?(state.reverse) and AuthRateLimiter.blocked?(limiter_key),
+        do: ReverseSignIn.check_blocked(state.reverse, decoded, state.tenant_id, limiter_key),
+        else: ReverseSignIn.check(state.reverse, decoded, state.tenant_id)
 
-        {:signed_in, identity, drop} ->
-          arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
-          decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
-          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
+    case result do
+      :blocked ->
+        refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, limiter_key)
 
-        {:failed, detail} ->
-          AuthRateLimiter.record_failure(client_ip)
-          refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+      result when result in [:open, :anonymous] ->
+        limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
-        {:forbidden, detail} ->
-          refuse_source_not_allowed(state, sid, decoded, end_stream?, arrival, detail)
+      {:signed_in, identity, drop} ->
+        arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
+        decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
+        limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
-        {:refuse, detail} ->
-          refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
-      end
+      {:failed, detail} ->
+        AuthRateLimiter.record_failure(limiter_key)
+        refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+
+      {:forbidden, detail} ->
+        refuse_source_not_allowed(state, sid, decoded, end_stream?, arrival, detail)
+
+      {:refuse, detail} ->
+        refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
     end
   end
+
+  defp sign_in_limiter_key(%{site_id: site_id}, client_ip) when is_binary(site_id),
+    do: AuthRateLimiter.site_key(site_id, client_ip)
+
+  defp sign_in_limiter_key(_reverse, client_ip), do: client_ip
 
   defp reverse_site_id(%{reverse: %{site_id: site_id}}), do: site_id
   defp reverse_site_id(_state), do: nil
@@ -1609,12 +1697,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     })
   end
 
-  # 429 on the stream of an address `AuthRateLimiter` blocked after too many
-  # credentials that did not sign in, with Retry-After until the block ends,
-  # before the credential is looked at. Not logged per stream: the limiter
-  # logs the block once. Recorded as `proxy_refused` / `sign_in_blocked`.
-  defp refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, client_ip) do
-    retry_after_s = max(div(AuthRateLimiter.blocked_for_ms(client_ip) + 999, 1000), 1)
+  # 429 on the stream of an address `AuthRateLimiter` blocked at the site
+  # after too many credentials that did not sign in, with Retry-After until
+  # the block ends, when the stream's own credential does not sign in either.
+  # Not logged per stream: the limiter logs the block once. Recorded as
+  # `proxy_refused` / `sign_in_blocked`.
+  defp refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, limiter_key) do
+    retry_after_s = max(div(AuthRateLimiter.blocked_for_ms(limiter_key) + 999, 1000), 1)
     headers = [{"retry-after", Integer.to_string(retry_after_s)}]
 
     refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
@@ -2246,8 +2335,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       # queues on for the other, its window credit still owed.
       {:ok, %{pending_decision: %{queue: queue, bytes: bytes} = waiting} = entry} ->
         waiting = %{waiting | queue: queue ++ pending.queue, bytes: bytes + pending.bytes}
-        entry = %{entry | pending_decision: waiting}
-        %{state | streams: Map.put(state.streams, sid, entry)}
+        credit = Map.get(pending, :window_credit, 0)
+
+        if credit > 0 do
+          queue_pending_window(state, sid, %{entry | pending_decision: waiting}, credit)
+        else
+          %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: waiting})}
+        end
 
       _other ->
         replay_queue(state, sid, pending)
@@ -2256,6 +2350,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   defp replay_queue(state, sid, pending) do
     state = credit_pending_bytes(state, sid, pending.bytes)
+
+    # The send window first, as one frame: the increments the client sent
+    # while the decision ran (`queue_pending_window/4`).
+    state =
+      case Map.get(pending, :window_credit, 0) do
+        0 ->
+          state
+
+        credit ->
+          if Map.has_key?(state.streams, sid),
+            do: handle_inbound_frame({:window_update, sid, credit}, state),
+            else: state
+      end
 
     Enum.reduce_while(Enum.reverse(pending.queue), state, fn item, state ->
       if state.open? and Map.has_key?(state.streams, sid),
@@ -2269,9 +2376,6 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     |> dispatch_inbound_data(sid, end_stream?, payload)
     |> mark_inbound_done(sid, end_stream?)
   end
-
-  defp replay_item(state, sid, {:window_update, increment}),
-    do: handle_inbound_frame({:window_update, sid, increment}, state)
 
   defp replay_item(state, sid, {:trailers, decoded}) do
     case Map.fetch(state.streams, sid) do
@@ -2343,10 +2447,30 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
   end
 
+  # A WINDOW_UPDATE for a stream whose decision is pending: its increment is
+  # added to the one credit the stream is given when the decision promotes
+  # it (`replay_queue/3`). Each frame used to queue an entry of its own, and
+  # nothing counted them: a client sending WINDOW_UPDATE(+1) without end on
+  # a stream whose decision took its time grew the queue by one cell a frame.
+  # A credit that could never fit a window (RFC 9113 §6.9.1) is the
+  # stream's FLOW_CONTROL_ERROR now, as it would be when applied.
   defp queue_pending_window(state, sid, entry, increment) do
     pending = entry.pending_decision
-    pending = %{pending | queue: [{:window_update, increment} | pending.queue]}
-    %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
+    credit = Map.get(pending, :window_credit, 0) + increment
+
+    if credit > @max_flow_window do
+      Logger.warning(
+        "[H2HolderCodec] stream #{sid} WINDOW_UPDATE credit #{credit} past 2^31-1 while its " <>
+          "decision is pending; RST_STREAM(FLOW_CONTROL_ERROR)"
+      )
+
+      state
+      |> send_inbound_rst(sid, @h2_flow_control_error)
+      |> release_stream(sid, termination: {:proxy_refused, :protocol_error})
+    else
+      pending = Map.put(pending, :window_credit, credit)
+      %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
+    end
   end
 
   defp queue_pending_trailers(state, sid, entry, decoded) do
@@ -3731,22 +3855,47 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # matching the pinned site — or absent (valid in H2; the connection is
   # already routed by the pinned site) — is admitted. Anything else
   # (different site, or no known site) is refused per-stream.
-  defp reverse_authority_admission(%{reverse: %{site_id: pinned_site_id}}, decoded) do
-    case find_pseudo(decoded, ":authority") do
-      authority when is_binary(authority) and authority != "" ->
-        case SiteCache.match(authority_host_only(authority)) do
+  defp reverse_authority_admission(state, decoded, match \\ &SiteCache.match/1)
+
+  defp reverse_authority_admission(%{reverse: %{site_id: pinned_site_id}}, decoded, match) do
+    case reverse_stream_authority(decoded) do
+      authority when is_binary(authority) ->
+        case match.(authority_host_only(authority)) do
           {:ok, %{site_id: ^pinned_site_id}} -> :ok
           {:ok, %{site_id: other_site_id}} -> {:refuse, authority, {:other_site, other_site_id}}
           :no_match -> {:refuse, authority, :no_site_match}
         end
 
-      _ ->
-        # Absent `:authority` — routed by the connection's pinned site.
-        :ok
+      nil ->
+        # Neither `:authority` nor `host`: the stream names no site at all.
+        # It used to be admitted as the pinned site's, and matched no
+        # host-scoped pipeline of the tenant (its host was empty); the
+        # HTTP/1.1 door refuses a request without Host.
+        {:refuse, nil, :no_authority}
     end
   end
 
-  defp reverse_authority_admission(_state, _decoded), do: :ok
+  defp reverse_authority_admission(_state, _decoded, _match), do: :ok
+
+  # The name a reverse stream is admitted under: its `:authority`, or, when
+  # it has none, its `host` field (RFC 9113 §8.3.1 lets a client that
+  # converts from HTTP/1.1 leave `:authority` out, and an HTTP/2 upstream
+  # then routes on `host`). A stream without `:authority` used to be admitted
+  # unseen, and its `host`, whatever it named, travelled to an HTTP/2
+  # upstream of a `:preserve` site. `resolve_forward_target/2` then writes
+  # the admitted name as `:authority`.
+  defp reverse_stream_authority(decoded) do
+    case find_pseudo(decoded, ":authority") do
+      authority when is_binary(authority) and authority != "" ->
+        authority
+
+      _ ->
+        case List.keyfind(decoded, "host", 0) do
+          {"host", host} when is_binary(host) and host != "" -> host
+          _ -> nil
+        end
+    end
+  end
 
   # Strip the port from an `:authority` value before vhost matching
   # (`SiteCache.match/1` normalizes case/trailing dot itself). Bracketed
@@ -7464,12 +7613,53 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp answer_served(state, sid, %{paced?: true} = plan, inbound_end_stream?) do
-    state = if inbound_end_stream?, do: mark_inbound_done(state, sid), else: state
-    pace_answer(state, sid, plan.body, plan.trailers)
+    if local_answers_over_limit?(state) do
+      shed_local_answer(state, sid, @h2_enhance_your_calm)
+    else
+      state = if inbound_end_stream?, do: mark_inbound_done(state, sid), else: state
+      pace_answer(state, sid, plan.body, plan.trailers)
+    end
   end
 
   defp answer_served(state, sid, _plan, true), do: release_stream(state, sid)
-  defp answer_served(state, _sid, _plan, false), do: state
+
+  # The answer is out whole and the request is still open: RST_STREAM(NO_ERROR)
+  # is what RFC 9113 §8.1 has a server send to stop the upload.
+  defp answer_served(state, sid, _plan, false) do
+    if local_answers_over_limit?(state),
+      do: shed_local_answer(state, sid, @h2_no_error),
+      else: state
+  end
+
+  # A stream answered here holds no `StreamBudget` slot (nothing upstream is
+  # allocated for it), and its entry stays until the client ends its request
+  # (bounded only by the body floor, the tenant's read timeout) or, for a
+  # paced answer, until the client's window lets the body out. Since
+  # MAX_CONCURRENT_STREAMS is advertised and not enforced (N5, the note above
+  # `open_upstream_stream/4`), nothing else counts these entries: a client
+  # that opens streams to a mocked path and never ends them would hold as
+  # many as it cares to send, each with its recording. So they are held to
+  # the tenant's ceiling, the most the connection ever advertises. Such an
+  # entry lives only while the client itself counts the stream open (from
+  # after its HEADERS until both sides ended it or one reset it), so a
+  # client that keeps to any value we advertised is never over. The stream
+  # that is over is reset and released at once, and charged to the reset
+  # allowance, which ends the connection of a client that keeps at it.
+  defp local_answers_over_limit?(state) do
+    Enum.count(state.streams, fn {_sid, entry} -> Map.get(entry, :mock_served?, false) end) >
+      state.inbound_max_streams
+  end
+
+  defp shed_local_answer(state, sid, code) do
+    Logger.warning(
+      "[H2HolderCodec] client #{state.client_ip} holds more than #{state.inbound_max_streams} " <>
+        "locally answered streams open (stream #{sid}) — RST_STREAM, stream released"
+    )
+
+    %{state | resets_owed: state.resets_owed + 1}
+    |> send_inbound_rst(sid, code)
+    |> release_stream(sid)
+  end
 
   # How an answer goes out: its body (none for a HEAD, 1xx, 204, 304), its
   # trailers, the files it holds (a response cache's pinned body, a spool
@@ -8016,8 +8206,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         }
 
         # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
-        # streams with queued pending bytes; try draining everything.
-        drain_all_pending(state)
+        # streams with queued pending bytes; try draining everything. The
+        # SETTINGS frame itself is charged to the control-frame allowance.
+        {state, _skipped} = drain_all_pending(state)
+        state
 
       {:error, code, reason} ->
         # RFC 9113 §6.5.2: out-of-range SETTINGS values are connection errors.
@@ -8032,7 +8224,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame({:window_update, 0, increment}, state) do
     case H2FlowControl.apply_window_update(state.flow, 0, increment) do
       {:ok, new_flow} ->
-        drain_all_pending(%{state | flow: new_flow})
+        {state, skipped} = drain_all_pending(%{state | flow: new_flow})
+        charge_futile_window_update(state, skipped)
 
       {:error, reason} ->
         # A bad connection-level WINDOW_UPDATE is a CONNECTION error — GOAWAY +
@@ -11256,8 +11449,24 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # `host` field is treated the same way, so that an HTTP/2 upstream of a
   # site with the `:preserve` policy is not handed a `host` the stream was
   # never admitted, routed or matched by.
-  defp resolve_forward_target(%{reverse: reverse}, decoded) when not is_nil(reverse),
-    do: align_host_field(decoded)
+  #
+  # A reverse stream that left `:authority` out was admitted under its `host`
+  # field (`reverse_stream_authority/1`), and gets that as its `:authority`:
+  # the rules, the recording, `x-forwarded-host` and the upstream then read
+  # the one name the stream was admitted under. Only its first `host` field
+  # was looked at, so any further one is given that name too.
+  defp resolve_forward_target(%{reverse: reverse}, decoded) when not is_nil(reverse) do
+    case {find_pseudo(decoded, ":authority"), reverse_stream_authority(decoded)} do
+      {authority, admitted} when authority in [nil, ""] and is_binary(admitted) ->
+        decoded
+        |> List.keydelete(":authority", 0)
+        |> put_authority(admitted)
+        |> align_host_field()
+
+      _ ->
+        align_host_field(decoded)
+    end
+  end
 
   defp resolve_forward_target(state, decoded) do
     path = find_pseudo(decoded, ":path")
@@ -11642,8 +11851,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
 
+    # With their `_` and `.` twins (`ReverseHeaders.forwarded_twin?/1`).
     headers =
-      Enum.reject(headers, fn {k, _v} -> HeaderUtils.lower_in?(k, @client_forwarded_fields) end)
+      Enum.reject(headers, fn {k, _v} ->
+        HeaderUtils.lower_in?(k, @client_forwarded_fields) or ReverseHeaders.forwarded_twin?(k)
+      end)
 
     forwarded =
       [{"x-forwarded-proto", proto}] ++
@@ -13494,10 +13706,17 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp enqueue_pending(state, sid, bytes, end_stream?) do
     already_queued = Map.get(state.pending_send_bytes, sid, 0)
     bytes_queued = already_queued + byte_size(bytes)
-    connection_queued = pending_send_total(state) + byte_size(bytes)
+    connection_queued = state.pending_send_total + byte_size(bytes)
 
     weighed = queued_input(state, sid, bytes_queued)
-    connection_weighed = queued_input_total(state, sid, bytes_queued)
+
+    # What a queue weighs is at most its bytes, so the walk over every queue
+    # that weighs them is needed only once the bytes alone pass the cap. It
+    # used to run at every enqueue, which made filling N queues cost N².
+    connection_weighed =
+      if connection_queued > state.max_pending_send_per_connection,
+        do: queued_input_total(state, sid, bytes_queued),
+        else: connection_queued
 
     if weighed > state.max_pending_send_per_stream or
          connection_weighed > state.max_pending_send_per_connection do
@@ -13532,17 +13751,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       %{
         state
         | pending_send: Map.put(state.pending_send, sid, queue),
-          pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued)
+          pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued),
+          pending_send_total: connection_queued
       }
       |> watch_send_stall(sid, already_queued)
       |> maybe_signal_bridge_flow(sid, bytes_queued)
     end
   end
-
-  # A handful of integers per stream that has something queued; cheaper to add
-  # up than to keep a second counter in step at every place a queue changes.
-  defp pending_send_total(state),
-    do: Enum.reduce(state.pending_send_bytes, 0, fn {_sid, n}, acc -> acc + n end)
 
   # What the caps weigh: the queued bytes, except that a streamed response
   # counts only the upstream input behind them (`credit_upstream_sent/3`).
@@ -13656,11 +13871,53 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # Every queue that can send now drains; a queue whose next chunk has no
+  # window to go into (its stream's, or the connection's once that is spent)
+  # is passed over without being touched, and the walk stops once the
+  # connection window is spent. It used to pop and re-queue every queue, so
+  # one WINDOW_UPDATE(0, 1) cost work in proportion to every response
+  # waiting behind a closed stream window. Returns how many queues it passed
+  # over, which the caller charges (`charge_futile_window_update/2`).
   defp drain_all_pending(state) do
-    state.pending_send
-    |> Map.keys()
-    |> Enum.reduce(state, fn sid, st -> drain_pending_for_stream(st, sid) end)
+    walk_pending(state, :maps.iterator(state.pending_send), 0)
   end
+
+  defp walk_pending(state, iterator, skipped) do
+    case :maps.next(iterator) do
+      :none ->
+        {state, skipped}
+
+      {sid, _snapshot, next} ->
+        case :queue.peek(Map.get(state.pending_send, sid, :queue.new())) do
+          {:value, {bytes, _end_stream?}} when byte_size(bytes) > 0 ->
+            cond do
+              state.flow.connection_send <= 0 ->
+                {state, skipped}
+
+              H2FlowControl.available_send(state.flow, sid) == 0 ->
+                walk_pending(state, next, skipped + 1)
+
+              true ->
+                state |> drain_pending_for_stream(sid) |> walk_pending(next, skipped)
+            end
+
+          _empty_or_end_only ->
+            state |> drain_pending_for_stream(sid) |> walk_pending(next, skipped)
+        end
+    end
+  end
+
+  # A connection WINDOW_UPDATE costs the queues it passed over, one frame of
+  # the control-frame allowance per `@futile_window_walk` of them. A client
+  # with a page's worth of streams waiting on their own windows is never
+  # charged, while one that keeps thousands of responses behind closed
+  # stream windows and sends WINDOW_UPDATE(0, 1) without end (with a
+  # one-byte credit on some stream or not) spends the allowance in a few
+  # frames.
+  defp charge_futile_window_update(state, skipped) when skipped >= @futile_window_walk,
+    do: charge_control_frames(state, div(skipped, @futile_window_walk))
+
+  defp charge_futile_window_update(state, _skipped), do: state
 
   # Emit a trailers / final-HEADERS block carrying END_STREAM, honoring the
   # `pending_send` drain contract: when response DATA is still window-queued
@@ -13758,12 +14015,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # `delta`. Keeps `pending_send` and `pending_send_bytes` in lockstep so the
   # cap check stays O(1) and accurate.
   defp put_pending_queue(state, sid, queue, delta) do
-    new_count = max(Map.get(state.pending_send_bytes, sid, 0) + delta, 0)
+    old_count = Map.get(state.pending_send_bytes, sid, 0)
+    new_count = max(old_count + delta, 0)
 
     %{
       state
       | pending_send: Map.put(state.pending_send, sid, queue),
-        pending_send_bytes: Map.put(state.pending_send_bytes, sid, new_count)
+        pending_send_bytes: Map.put(state.pending_send_bytes, sid, new_count),
+        pending_send_total: state.pending_send_total + new_count - old_count
     }
     |> maybe_signal_bridge_flow(sid, new_count)
   end
@@ -13974,6 +14233,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             flow: flow,
             pending_send: Map.delete(state.pending_send, sid),
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
+            pending_send_total:
+              state.pending_send_total - Map.get(state.pending_send_bytes, sid, 0),
             pending_send_progress: Map.delete(state.pending_send_progress, sid),
             pending_meta: Map.delete(state.pending_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),

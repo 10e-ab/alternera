@@ -202,7 +202,13 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   site with a server certificate is still served in cleartext on 8080 with
   no redirect, because the certificate governs only the TLS door's
   handshake. An installation that must not answer in cleartext keeps the
-  plain port unreachable rather than configuring it per site.
+  plain port unreachable rather than configuring it per site. The one
+  exception is a site whose `client_certificate` is `:required`: the plain
+  listener has no handshake to ask for a certificate in, so it refuses that
+  site with the same 421 as an unknown name (reason
+  `:client_certificate_required`, attributed to the site). An `:optional`
+  site is served there with no `client_cert`, as a TLS client that sends
+  none.
 
 Before any of that, the head has to be well formed, and the reverse door
 refuses what it cannot forward faithfully: it hands the client's header
@@ -368,7 +374,15 @@ pipelines left as `:authority`.
 A client's `X-Forwarded-For` chain is therefore not kept. Appended to, its
 leftmost entries, the ones an origin reads as the client, were whatever the
 client wrote. `Forwarded` and `X-Real-IP` are dropped for the same reason:
-the proxy writes neither, so a copy that arrives is the client's. These
+the proxy writes neither, so a copy that arrives is the client's. So are
+the twins of the four hyphenated names, the same name with `_` or `.`
+for `-` in any case (`X_Forwarded_For`, `X.Real.IP`:
+`ReverseHeaders.forwarded_twin?/1`), on every protocol and on the
+WebSocket handshake: both bytes are legal in a field name, and an upstream
+that hands headers to its application as CGI variables
+(`HTTP_X_FORWARDED_FOR`) reads a twin and the proxy's header as one. Other
+`X-Forwarded-*` names (`-Port`, `-Prefix`), `X-Original-URL` and the
+underscore twins of other headers pass as they arrived. These
 run after the pipelines, so a pipeline cannot set any of the five names
 on such a site. The proxy has no notion of a trusted hop in front of the reverse
 door: a site that sits behind another proxy and needs that proxy's chain
@@ -461,9 +475,12 @@ reloaded (<<The site cache>>). On HTTP/2
 `H2HolderCodec` checks every stream's `:authority` against the pinned site
 before doing any work for it: a foreign or unknown authority gets a 421 on
 that stream (plus `RST_STREAM(NO_ERROR)` if the client is still uploading)
-and the connection stays open for the rest; an absent `:authority` is
-admitted, since the connection is already routed. A refused stream never
-becomes an exchange row.
+and the connection stays open for the rest. A stream that leaves
+`:authority` out is checked by its `host` field instead, and
+`resolve_forward_target/2` writes that name as the stream's `:authority`,
+so the pipelines, the recording and an HTTP/2 upstream of a `:preserve`
+site read the name the stream was admitted under; a stream with neither
+gets the same 421. A refused stream never becomes an exchange row.
 
 Every refusal is logged with client and host context, and counted. The
 listener emits an accept event before admission, so accepts and refusals
@@ -543,10 +560,14 @@ and then deletes the keys that are no longer among them, so a lookup never
 meets an empty table.
 
 A connection is pinned to its site when the ingress admits it, and it is
-tagged with the site id in `ConnectionTracker` at the same point
-(`tag_current_site/1`). After every reload the cache hands the tracker the
-ids of the sites in the table, and `close_sites_not_in/2` closes the
-connections tagged with any other: `GOAWAY` on HTTP/2, Close(1001) on a
+tagged with the site id and the entry's `security_policy` in
+`ConnectionTracker` at the same point (`tag_current_site/2`). The policy
+is a hash of the site's `sign_in`, `sign_in_methods`, `api_key_header`,
+`trusted_issuer_ids`, `pass_token_upstream`, `client_certificate` and
+client CA bundle. After every reload the cache hands the tracker the
+`{site_id, security_policy}` pairs of the sites in the table, and
+`close_sites_not_in/2` closes the connections tagged with any other site,
+or with the same site under another policy: `GOAWAY` on HTTP/2, Close(1001) on a
 WebSocket, the socket shut down on HTTP/1.1, and a kill for what is still
 alive five seconds later, the signals a disabled tenant's connections get
 (<<tenancy-and-auth>>). Without it a relayed WebSocket, which asks nothing
@@ -558,7 +579,11 @@ off. Because it rides the reload, it reaches the node that
 made the write before the write returns and every other node within the
 refresh interval. A site that is still in the table keeps its connections,
 and they keep the configuration they resolved when they were admitted: an
-edited upstream or header policy applies to new connections. The
+edited upstream or header policy applies to new connections. An edit to
+the sign-in or client-certificate settings closes them instead, so a
+tightened site does not go on serving a client that stays connected (the
+client certificate is asked for in the handshake, so a new connection is
+the only way to apply that one). The
 certificate table is not part of that swap: a certificate's options are
 decoded on the first handshake that needs them and cached until the
 write hook invalidates that certificate, dropping its row
@@ -647,8 +672,10 @@ access token of the tenant's own token endpoint, <<tenant-tokens>>),
 (a client's registered certificate, `SSL.ProxyClientCertificate`) and
 `:client_address` (a client's reserved address, <<reverse-client-address>>).
 `SiteCache` keeps them in the entry and `Ingress` puts them in the codec's
-`reverse` context, so an edit applies to the next connection, like the
-other site settings. `Proxy.ReverseSignIn.check/3` decides, once per
+`reverse` context, so an edit applies to the next connection; the reload
+closes the connections admitted under the old settings
+(the entry's `security_policy`, see the site cache above).
+`Proxy.ReverseSignIn.check/3` decides, once per
 request: a connection carries the requests of different clients (a load
 balancer in front, HTTP/2 streams), so the identity is never the
 connection's. A client certificate is the connection's, so it is the same
@@ -713,11 +740,33 @@ the codec's; both are the socket's peer, as the reverse ports read no PROXY
 header, so behind a balancer every client shares its address), the limiter the
 forward door counts wrong passwords in, with the same
 `failed_auth_max_attempts` (10) and `failed_auth_block_duration_ms`
-(60,000). At a site that signs clients in (`ReverseSignIn.signs_in?/1`), a
-blocked address is answered 429 with `Retry-After` until the block ends
-(`AuthRateLimiter.blocked_for_ms/1`, rounded up to whole seconds, at least
-one) before its credential is looked at, so a client guessing keys pays for
-each wrong one. A proxy that cannot check credentials blocks nobody, and an
+(60,000), but in a bucket of the site's own
+(`AuthRateLimiter.site_key/2`): failures at one site block the address at
+that site only, not at another site, another tenant's, the forward door,
+the token endpoint or the proxy's own loopback calls. An address is counted
+as the forward door counts it: itself, and an IPv6 address also at its
+/64, which is blocked once `failed_auth_max_attempts` of its addresses
+have failed. At a site that
+signs clients in (`ReverseSignIn.signs_in?/1`), a request from a blocked
+address goes to `ReverseSignIn.check_blocked/4`: a credential that signs in
+goes on, since every client behind a balancer shares the address and a key
+(minted with 192 random bits) or a signed token is no guess. A key not in
+`ApiKeySignIn`'s cache costs a database read and an unknown key is never
+cached, so a blocked bucket may read at most five such keys a second
+(`AuthRateLimiter.blocked_lookup_allowed?/1`, counted under the coarsest
+key, an IPv6 address's /64); past that a key never seen counts as
+unknown. A key that signed in before is not held to the budget: its
+cache row stays after its 30-second TTL until a write drops it
+(`TtlCache.member?/2`), so it is read again without asking, and the read
+still sees a revocation another node made. An attacker who spends the
+budget on unknown keys therefore cannot lock out a client whose entry has
+just expired.
+Anything else is answered 429 with
+`Retry-After` until the block ends (`AuthRateLimiter.blocked_for_ms/1`,
+rounded up to whole seconds, at least one), counting nothing more. At a
+site with an introspection issuer a blocked address is answered 429 before
+its credential is read, because an unknown opaque token costs a call to
+the provider. A proxy that cannot check credentials blocks nobody, and an
 `:open` site never consults the limiter. The limiter counts per node.
 
 [[reverse-user-methods]]
@@ -1149,8 +1198,8 @@ header, under the tenant's redaction. An API key is always removed.
   request without a body keeps the connection open; one with a body is
   answered `Connection: close` with its body unread, so a client that has
   not signed in cannot make the proxy read an upload. A WebSocket
-  handshake takes the same path. A blocked address gets
-  `serve_sign_in_blocked/3` instead, through the same
+  handshake takes the same path. A blocked address whose credential does
+  not sign in gets `serve_sign_in_blocked/3` instead, through the same
   `serve_sign_in_refusal/6`: 429 with `Retry-After`, body `Too Many
   Requests`, recorded as `{:proxy_refused, :sign_in_blocked}`; it is not
   logged per request, since the limiter logs the block once.
@@ -1162,8 +1211,8 @@ header, under the tenant's redaction. An API key is always removed.
   `refuse_unauthenticated/6`: 401 on the stream through
   `send_bridge_refused/5`, recorded through `emit_bridge_refusal_recording/3`,
   and `RST_STREAM(NO_ERROR)` after it while the client is still sending.
-  A blocked address gets `refuse_sign_in_blocked/6`, the 429 the HTTP/1.1
-  door sends, the same way. The connection carries on.
+  A blocked address whose credential does not sign in gets
+  `refuse_sign_in_blocked/6`, the 429 the HTTP/1.1 door sends, the same way. The connection carries on.
 
 [[usage-plans]]
 === Usage plans

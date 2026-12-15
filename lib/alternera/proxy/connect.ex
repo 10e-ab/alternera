@@ -1864,7 +1864,7 @@ defmodule Alternera.Proxy.Connect do
           port,
           client_ip,
           auth_info,
-          %{headers: Map.get(request_data, :headers) || %{}}
+          %{headers: Map.get(request_data, :headers) || %{}, method: request_data.method}
         )
 
       {:error, :closed} ->
@@ -1919,7 +1919,7 @@ defmodule Alternera.Proxy.Connect do
         )
 
         # Send the test response through SSL socket
-        send_ssl_response_to_client(ssl_socket, response)
+        send_ssl_response_to_client(ssl_socket, response, Map.get(request, :method))
 
         # Continue handling more requests on this SSL connection
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
@@ -1930,7 +1930,7 @@ defmodule Alternera.Proxy.Connect do
         error_response =
           TestHook.create_error_response(404, "Test is disabled", test_id)
 
-        send_ssl_response_to_client(ssl_socket, error_response)
+        send_ssl_response_to_client(ssl_socket, error_response, Map.get(request, :method))
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
@@ -1941,7 +1941,7 @@ defmodule Alternera.Proxy.Connect do
         error_response =
           TestHook.create_error_response(404, "Test is not a mock type", test_id)
 
-        send_ssl_response_to_client(ssl_socket, error_response)
+        send_ssl_response_to_client(ssl_socket, error_response, Map.get(request, :method))
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
@@ -1952,7 +1952,7 @@ defmodule Alternera.Proxy.Connect do
         error_response =
           TestHook.create_error_response(404, "Test not found", test_id)
 
-        send_ssl_response_to_client(ssl_socket, error_response)
+        send_ssl_response_to_client(ssl_socket, error_response, Map.get(request, :method))
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
@@ -2742,7 +2742,10 @@ defmodule Alternera.Proxy.Connect do
     end
   end
 
-  defp send_ssl_response_to_client(ssl_socket, %Response{} = response) do
+  # A HEAD gets the head its GET would have and no body (RFC 9110 §9.3.2):
+  # the connection is kept alive, and a client that sent HEAD reads the
+  # bytes after the head as its next response.
+  defp send_ssl_response_to_client(ssl_socket, %Response{} = response, method) do
     # Handle nil status (connection closed without response)
     if response.status == nil do
       Logger.error("Received response with nil status from upstream, returning 502 Bad Gateway")
@@ -2761,50 +2764,8 @@ defmodule Alternera.Proxy.Connect do
       :ssl.send(ssl_socket, status_line)
 
       # Prepare body - handles both inline binary and streaming file indicator
-      {body_binary, stream_file_path} =
-        case response.body do
-          nil ->
-            {"", nil}
-
-          "" ->
-            {"", nil}
-
-          {:stream_file, file_path, _size} ->
-            # File-backed body - will use chunked transfer encoding
-            {"", file_path}
-
-          binary when is_binary(binary) ->
-            {binary, nil}
-
-          other ->
-            {Jason.encode!(other), nil}
-        end
-
-      # Filter headers - remove hop-by-hop headers and headers we'll set ourselves
-      filtered_headers =
-        response.headers
-        |> Enum.reject(fn {key, _values} ->
-          HeaderUtils.lower_in?(key, [
-            "transfer-encoding",
-            "content-length",
-            "connection",
-            "keep-alive",
-            "proxy-authenticate",
-            "proxy-authorization",
-            "te",
-            "trailer",
-            "upgrade",
-            "proxy-connection"
-          ])
-        end)
-
-      # Send filtered headers
-      Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
-        Enum.each(values, fn value ->
-          header_line = "#{key}: #{value}\r\n"
-          :ssl.send(ssl_socket, header_line)
-        end)
-      end)
+      {body_binary, stream_file_path} = ssl_response_body(response.body, method)
+      send_filtered_headers(ssl_socket, response.headers)
 
       # Status 101 means protocol switch - connection cannot be reused for HTTP
       connection_header =
@@ -2812,25 +2773,104 @@ defmodule Alternera.Proxy.Connect do
 
       # For streamed files, use chunked transfer encoding
       # For inline bodies, use Content-Length
-      if stream_file_path do
-        :ssl.send(ssl_socket, "Transfer-Encoding: chunked\r\n")
-        :ssl.send(ssl_socket, connection_header)
-        :ssl.send(ssl_socket, "\r\n")
-        stream_file_chunked(ssl_socket, stream_file_path, &:ssl.send/2)
-      else
-        content_length = byte_size(body_binary)
-        :ssl.send(ssl_socket, "Content-Length: #{content_length}\r\n")
-        :ssl.send(ssl_socket, connection_header)
-        :ssl.send(ssl_socket, "\r\n")
+      case ssl_response_framing(response.status, method, body_binary, stream_file_path) do
+        :no_body ->
+          :ssl.send(ssl_socket, connection_header)
+          :ssl.send(ssl_socket, "\r\n")
 
-        if content_length > 0 do
-          :ssl.send(ssl_socket, body_binary)
-        end
+        {:length_only, content_length} ->
+          :ssl.send(ssl_socket, "Content-Length: #{content_length}\r\n")
+          :ssl.send(ssl_socket, connection_header)
+          :ssl.send(ssl_socket, "\r\n")
+
+        {:chunked, path} ->
+          :ssl.send(ssl_socket, "Transfer-Encoding: chunked\r\n")
+          :ssl.send(ssl_socket, connection_header)
+          :ssl.send(ssl_socket, "\r\n")
+          stream_file_chunked(ssl_socket, path, &:ssl.send/2)
+
+        {:body, body} ->
+          :ssl.send(ssl_socket, "Content-Length: #{byte_size(body)}\r\n")
+          :ssl.send(ssl_socket, connection_header)
+          :ssl.send(ssl_socket, "\r\n")
+          if body != "", do: :ssl.send(ssl_socket, body)
       end
 
       # Reset socket to HTTP packet mode for next request
       :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
     end
+  end
+
+  # How the answer is framed on the kept-alive connection. A 1xx or 204
+  # has neither body nor Content-Length (RFC 9110 §8.6); a 304 and the
+  # answer to a HEAD state the length the body would have and send none
+  # (§9.3.2, §15.4.5); a 205 has no content (§15.3.6) but is framed like
+  # any answer (RFC 9112 §6.3), so it says Content-Length 0: a client reads
+  # what follows the head as its next response.
+  defp ssl_response_framing(status, _method, _body, _file)
+       when status in 100..199 or status == 204,
+       do: :no_body
+
+  defp ssl_response_framing(205, _method, _body, _file), do: {:length_only, 0}
+
+  defp ssl_response_framing(status, method, body, file) when status == 304 or method == "HEAD" do
+    case file do
+      {:head_length, size} -> {:length_only, size}
+      nil -> {:length_only, byte_size(body)}
+      path -> {:length_only, file_size(path)}
+    end
+  end
+
+  defp ssl_response_framing(_status, _method, _body, path) when is_binary(path),
+    do: {:chunked, path}
+
+  defp ssl_response_framing(_status, _method, body, nil), do: {:body, body}
+
+  defp file_size(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{size: size}} ->
+        size
+
+      {:error, reason} ->
+        Logger.warning(
+          "Could not read the size of #{path} for a bodiless answer: #{inspect(reason)}"
+        )
+
+        0
+    end
+  end
+
+  # The body to send and, for a file-backed body, the file to stream
+  # chunked (or, for a HEAD, `{:head_length, size}`: its length alone).
+  defp ssl_response_body(nil, _method), do: {"", nil}
+  defp ssl_response_body("", _method), do: {"", nil}
+  defp ssl_response_body({:stream_file, _path, size}, "HEAD"), do: {"", {:head_length, size}}
+  defp ssl_response_body({:stream_file, path, _size}, _method), do: {"", path}
+  defp ssl_response_body(binary, _method) when is_binary(binary), do: {binary, nil}
+  defp ssl_response_body(other, _method), do: {Jason.encode!(other), nil}
+
+  # Hop-by-hop headers and the ones this answer sets itself are left out.
+  @ssl_response_dropped_headers [
+    "transfer-encoding",
+    "content-length",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-connection"
+  ]
+
+  defp send_filtered_headers(ssl_socket, headers) do
+    headers
+    |> Enum.reject(fn {key, _values} ->
+      HeaderUtils.lower_in?(key, @ssl_response_dropped_headers)
+    end)
+    |> Enum.each(fn {key, values} when is_list(values) ->
+      Enum.each(values, fn value -> :ssl.send(ssl_socket, "#{key}: #{value}\r\n") end)
+    end)
   end
 
   # Every call site sends a bodyless status line: the detailed-body arities

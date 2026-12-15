@@ -40,10 +40,24 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   tenant past the bound loses is the reuse of its coldest connection. The
   count and the spawn are not atomic, so concurrent spawns can pass the
   bound by the number of callers racing.
+
+  ## Connection-bound authentication
+
+  Nothing in the key names the inbound client, so a pooled connection serves
+  whichever client checks it out next. Some origins authenticate the
+  connection rather than the request: NTLM always, Negotiate (Kerberos) when
+  the server keeps the authentication (`Persistent-Auth: true`). A
+  connection such an exchange signed in is retired, never pooled
+  (`retire_if_connection_bound/4`), or the next client's request on it would
+  run as the user who signed in. A challenge leg (a 401) is not signed in
+  and stays pooled. The cost is a new connection per authenticated
+  exchange; pinning such a connection to its inbound connection is not
+  done.
   """
 
   require Logger
 
+  alias Alternera.HeaderUtils
   alias Alternera.Proxy.PoolManager
   alias Alternera.Settings.Defaults
 
@@ -88,6 +102,58 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
           | {:error, term(), H1Connection.t()}
 
   ## ── public API ─────────────────────────────────────────────────────────
+
+  @doc """
+  `conn` marked to be retired rather than pooled when its exchange may have
+  authenticated the connection itself (see "Connection-bound
+  authentication"): the request carried `Authorization: NTLM …` or
+  `Negotiate …` and was not answered 401, or the response says
+  `Persistent-Auth: true`. `request_headers` and `response_headers` are
+  lower-cased names, as parsed.
+  """
+  @spec retire_if_connection_bound(H1Connection.t(), list(), integer(), list()) ::
+          H1Connection.t()
+  def retire_if_connection_bound(
+        %H1Connection{} = conn,
+        request_headers,
+        status,
+        response_headers
+      ) do
+    if connection_bound?(request_headers, status, response_headers) do
+      Logger.debug(
+        "[H1ConnectionPool] #{conn.host}:#{conn.port} answered a connection-bound " <>
+          "authentication (NTLM/Negotiate) — retiring the connection instead of pooling it"
+      )
+
+      %{conn | discard?: true}
+    else
+      conn
+    end
+  end
+
+  @doc false
+  @spec connection_bound?(list(), integer(), list()) :: boolean()
+  def connection_bound?(request_headers, status, response_headers) do
+    (status != 401 and Enum.any?(request_headers, &connection_auth_header?/1)) or
+      Enum.any?(response_headers, &persistent_auth?/1)
+  end
+
+  defp connection_auth_header?({"authorization", value}) when is_binary(value),
+    do: connection_scheme?(value)
+
+  defp connection_auth_header?(_header), do: false
+
+  defp connection_scheme?(value) do
+    case value |> String.trim_leading() |> :binary.split(" ") do
+      [scheme | _] -> HeaderUtils.lower_in?(scheme, ["ntlm", "negotiate"])
+      _ -> false
+    end
+  end
+
+  defp persistent_auth?({"persistent-auth", value}) when is_binary(value),
+    do: HeaderUtils.lower?(String.trim(value), "true")
+
+  defp persistent_auth?(_header), do: false
 
   @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}

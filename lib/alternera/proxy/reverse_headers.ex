@@ -49,6 +49,44 @@ defmodule Alternera.Proxy.ReverseHeaders do
   def request_start(%DateTime{} = arrived_at),
     do: "t=" <> Integer.to_string(DateTime.to_unix(arrived_at, :microsecond))
 
+  # The names a site with `forward_headers` on states or drops itself, and
+  # the sizes a twin of one can have.
+  @forwarded_fields ~w(x-forwarded-for x-forwarded-proto x-forwarded-host x-real-ip)
+  @forwarded_field_sizes @forwarded_fields |> Enum.map(&byte_size/1) |> Enum.uniq()
+
+  @doc """
+  Whether `name` is a twin of `X-Forwarded-For`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host` or `X-Real-IP`: the same name with `_` or `.` where
+  the name has `-`, in any case (`X_Forwarded_For`, `x.real.ip`).
+
+  A field name may hold both bytes, so a twin is another header to the
+  proxy and to most servers, and passed beside the proxy's own. An upstream
+  that hands headers to its application as CGI variables
+  (`HTTP_X_FORWARDED_FOR`) maps `-`, and often `.`, to `_`: there the
+  client's twin and the proxy's header are one variable, and which line
+  wins is the server's choice. On a site that states the forwarded headers
+  the codecs drop the twins with the client's own copies.
+
+  A name with neither byte is not a twin (the names themselves are matched
+  where they are replaced), so the common header costs one scan.
+  """
+  @spec forwarded_twin?(String.t()) :: boolean()
+  def forwarded_twin?(name) when is_binary(name) and byte_size(name) in @forwarded_field_sizes do
+    :binary.match(name, ["_", "."]) != :nomatch and fold_twin(name) in @forwarded_fields
+  end
+
+  def forwarded_twin?(_name), do: false
+
+  defp fold_twin(name) do
+    for <<c <- name>>, into: "" do
+      cond do
+        c in [?_, ?.] -> "-"
+        c in ?A..?Z -> <<c + 32>>
+        true -> <<c>>
+      end
+    end
+  end
+
   @doc """
   Whether an exchange's response carries the proxy's `Server-Timing`: a
   matched Configuration step's `send_server_timing`, else the site's flag.

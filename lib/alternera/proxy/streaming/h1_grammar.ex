@@ -250,18 +250,60 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   200, not refused, and the first version of the F9 fix missed it entirely.
 
   Bracketed IPv6 literals (`[::1]:8080`) contain none of these bytes and pass.
+
+  A byte outside US-ASCII is refused too: `uri-host` has none (an
+  internationalised name arrives in its `xn--` form), and the dial converts
+  the host with `String.to_charlist/1`, which raises on bytes that are not
+  valid UTF-8. So is a port that is not a port (`valid_authority_port?/1`):
+  the door dials the number it reads while the next hop is sent the text.
   """
   @spec valid_host_field?(term) :: boolean
   def valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
     not String.contains?(host, Enum.map(@invalid_host_chars, &<<&1>>)) and
-      not control_char?(host)
+      not control_or_non_ascii?(host) and valid_authority_port?(host)
   end
 
   def valid_host_field?(_), do: false
 
-  defp control_char?(<<>>), do: false
-  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
-  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+  defp control_or_non_ascii?(<<>>), do: false
+  defp control_or_non_ascii?(<<c, _rest::binary>>) when c < 0x20 or c >= 0x7F, do: true
+  defp control_or_non_ascii?(<<_c, rest::binary>>), do: control_or_non_ascii?(rest)
+
+  @doc """
+  True when the port of an authority (`host`, `host:8080`, `[::1]:8080`) is
+  one every hop reads alike: absent, empty (`host:`, RFC 3986 §3.2.3), or
+  digits alone naming a port from 1 to 65535.
+
+  The doors took the port with `Integer.parse/1`, which keeps the digits it
+  finds and drops the rest: `Host: internal.example:80abc` and `a:80:x` were
+  dialed on port 80 while the value was forwarded and recorded as written,
+  for a next hop or a rule comparing the text to read another authority.
+  An address with colons outside brackets (`::1`) fails here as well; it was
+  split at its first colon.
+  """
+  @spec valid_authority_port?(binary) :: boolean
+  def valid_authority_port?("[" <> _ = authority) do
+    case :binary.split(authority, "]") do
+      [_address, ""] -> true
+      [_address, ":" <> port] -> port?(port)
+      _ -> false
+    end
+  end
+
+  def valid_authority_port?(authority) when is_binary(authority) do
+    case :binary.split(authority, ":") do
+      [_host] -> true
+      [_host, port] -> port?(port)
+    end
+  end
+
+  defp port?(""), do: true
+
+  defp port?(port) when byte_size(port) <= 5 do
+    digits_only?(port) and String.to_integer(port) in 1..65_535
+  end
+
+  defp port?(_), do: false
 
   # RFC 1035 §2.3.4: a name is at most 253 octets on the wire form clients
   # write (255 with the length octets).
@@ -368,8 +410,9 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   it can see: it would be routed, matched and recorded by `Host` and reach
   the upstream verbatim, naming whatever host the client chose. On the
   reverse door that is also what the pinned-site check would miss.
-  `CONNECT`'s authority-form is not judged here: the reverse door refuses
-  the method first, and the forward door takes a `CONNECT` elsewhere.
+  `CONNECT`'s authority-form is not judged here: both doors refuse the
+  method first (the forward door serves the `CONNECT` that opens a
+  connection elsewhere, in `Proxy.Connect`, and refuses a later one).
   """
   @spec served_request_target?(term) :: boolean
   def served_request_target?("/" <> _), do: true

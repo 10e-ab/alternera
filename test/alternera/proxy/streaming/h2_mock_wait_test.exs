@@ -19,6 +19,8 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
 
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache
   alias Alternera.Testing.{MockConcurrency, Test, TestMatcher}
 
@@ -145,6 +147,75 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   end
 
   defp elapsed_ms(started), do: System.monotonic_time(:millisecond) - started
+
+  # A locally answered stream claims no StreamBudget slot, and the advertised
+  # stream limit is not enforced: nothing else bounds the entries a client
+  # leaves open by never ending its requests.
+  test "answered streams a client never ends are held to the stream ceiling", ctx do
+    mock!(ctx.tenant, "/fast")
+    ceiling = Defaults.inbound_http2_max_concurrent_streams()
+    over = 5
+
+    conn = connect(ctx.tenant.id)
+    sids = for n <- 0..(ceiling + over - 1), do: 2 * n + 1
+
+    conn =
+      Enum.reduce(sids, conn, fn sid, conn ->
+        {:ok, block, hpack} =
+          H2HpackCodecPair.encode(
+            conn.hpack,
+            post_headers(ctx.authority, "/fast")
+          )
+
+        :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, 0x4, sid, block))
+        %{conn | hpack: hpack}
+      end)
+
+    # Every stream is answered; the ones past the ceiling are then reset
+    # with NO_ERROR and let go, the others wait for their request to end.
+    {conn, resets} =
+      Enum.reduce(1..(ceiling + 2 * over), {conn, []}, fn _, {conn, resets} ->
+        case recv_content_frame(conn) do
+          {{:headers, _sid, false, true, block}, conn} ->
+            {:ok, _decoded, hpack} =
+              H2HpackCodecPair.decode(conn.hpack, block)
+
+            {%{conn | hpack: hpack}, resets}
+
+          {{:data, _sid, true, "stored", _size}, conn} ->
+            {conn, resets}
+
+          {{:rst_stream, sid, 0x0}, conn} ->
+            {conn, [sid | resets]}
+        end
+      end)
+      |> then(fn {conn, resets} -> drain_resets(conn, resets, over) end)
+
+    assert Enum.sort(resets) == Enum.take(sids, -over)
+
+    # A stream inside the ceiling is still there to be ended.
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "late body"))
+    conn = send_request(conn, 2 * (ceiling + over) + 1, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "stored", _headers} = read_response(conn, 2 * (ceiling + over) + 1)
+  end
+
+  defp drain_resets(conn, resets, want) when length(resets) >= want, do: {conn, resets}
+
+  defp drain_resets(conn, resets, want) do
+    case recv_content_frame(conn) do
+      {{:rst_stream, sid, 0x0}, conn} ->
+        drain_resets(conn, [sid | resets], want)
+
+      {{:headers, _sid, false, true, block}, conn} ->
+        {:ok, _decoded, hpack} =
+          H2HpackCodecPair.decode(conn.hpack, block)
+
+        drain_resets(%{conn | hpack: hpack}, resets, want)
+
+      {_frame, conn} ->
+        drain_resets(conn, resets, want)
+    end
+  end
 
   test "a stream that sends a body queues it behind the delay", ctx do
     mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})

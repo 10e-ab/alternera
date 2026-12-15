@@ -160,7 +160,8 @@ defmodule Alternera.SSL.UpstreamCaCertificate do
 
       description "The host this certificate is accepted for when it is the upstream's own " <>
                     "certificate rather than a CA; empty means it is accepted as a peer " <>
-                    "certificate only for a host its own names cover."
+                    "certificate only for a host its own names cover. A CA stored with a " <>
+                    "host signs for that host only."
     end
 
     attribute :cert_pem, :string do

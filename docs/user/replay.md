@@ -249,7 +249,9 @@ every reference as text.
 **Through the reverse site** sends a reverse site's exchange back in by
 the reverse listener, as an ordinary client of the site, so the site's
 pipelines run on it as on the original. The listener must be on; the
-replay says so when it is not.
+replay says so when it is not. The URL's host, and a `Host` header if
+the replay has one, must name one of this tenant's sites: a replay
+edited to another name is refused.
 
 **Direct to upstream** sends straight to the origin: no pipelines,
 mocks, spies or recording. The connection is verified with the tenant's

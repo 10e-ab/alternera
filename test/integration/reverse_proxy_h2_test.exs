@@ -276,6 +276,39 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       :ssl.close(sock)
     end
 
+    # An upstream that maps headers to CGI variables reads `x_forwarded_for`
+    # as `x-forwarded-for`: the twins leave with the client's own copies.
+    test "the `_` and `.` twins of the forwarded headers never reach the upstream", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-fwd-twins"},
+          {"x_forwarded_for", "10.0.0.1"},
+          {"x.forwarded.proto", "http"},
+          {"x_real_ip", "10.0.0.1"},
+          {"x_kept", "1"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+      names = for line <- String.split(head, "\r\n"), do: line |> String.split(":") |> hd()
+
+      refute "x_forwarded_for" in names
+      refute "x.forwarded.proto" in names
+      refute "x_real_ip" in names
+      assert "x_kept" in names
+      assert raw_head_value(head, "x-forwarded-for") == "127.0.0.1"
+
+      :ssl.close(sock)
+    end
+
     test "injects the forwarded trio when the client sent none", ctx do
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
@@ -988,7 +1021,8 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       end)
     end
 
-    test "ten streams with keys that do not sign in block the address: 429", ctx do
+    test "ten streams with keys that do not sign in block the address: 429, not a good key",
+         ctx do
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
 
@@ -1021,11 +1055,24 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
           {ps, pair}
         end)
 
-      pair = request.(pair, 23, "/h2-blocked", [{"authorization", "Bearer " <> ctx.key}])
-      assert {"429", headers, _ps, _pair} = read_response_head(sock, ps, pair, 23)
+      pair =
+        request.(pair, 23, "/h2-blocked", [{"authorization", "Bearer " <> ctx.key <> "x"}])
+
+      assert {"429", headers, ps, pair} = read_response_head(sock, ps, pair, 23)
       assert String.to_integer(header_value(headers, "retry-after")) in 1..60
       refute_receive {:upstream_h1_head, _}, 200
+
+      # F47: every client behind a balancer shares its address; a good key
+      # is no guess and still signs in while the address is blocked.
+      pair =
+        request.(pair, 25, "/h2-good-while-blocked", [{"authorization", "Bearer " <> ctx.key}])
+
+      assert {"200", "bridged-h1-body-a", _ps, _pair} = read_response(sock, ps, pair, 25)
       :ssl.close(sock)
+
+      key = AuthRateLimiter.site_key(ctx.site_a.id, "127.0.0.1")
+      assert AuthRateLimiter.blocked?(key)
+      refute AuthRateLimiter.blocked?("127.0.0.1")
 
       assert_eventually(fn ->
         assert [[429, "proxy_refused", "sign_in_blocked", "not_called", headers]] =

@@ -11,6 +11,11 @@ defmodule Alternera.SSL.ClientKeyDecryptor do
     * traditional encrypted PEM (`Proc-Type: 4,ENCRYPTED` / DEK-Info)
     * PKCS#8 PBES2 with PBKDF2 (`openssl pkcs8 -topk8 -v2 aes256`)
 
+  A PBKDF2 (or PBES1) iteration count above 1,000,000 or a derived key length above
+  64 bytes is refused as `unsupported_key_encryption` before the password
+  is used (`kdf_within_bounds/1`): OTP derives the key in an Erlang loop
+  whose length the upload chooses.
+
   NOT supported by OTP (and therefore rejected with conversion
   guidance): PKCS#8 PBES2 with the scrypt KDF (OID 1.3.6.1.4.1.11591.4.11
   — `openssl pkcs8 -scrypt` output).
@@ -77,11 +82,69 @@ defmodule Alternera.SSL.ClientKeyDecryptor do
   defp decrypt_entry(_encrypted_entry, nil), do: {:error, :password_required}
   defp decrypt_entry(_encrypted_entry, ""), do: {:error, :password_required}
 
-  defp decrypt_entry(entry, password) when is_binary(password) do
+  defp decrypt_entry({_type, _der, cipher_info} = entry, password) when is_binary(password) do
+    case kdf_within_bounds(cipher_info) do
+      :ok -> decrypt_bounded(entry, password)
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp decrypt_bounded(entry, password) do
     decoded = :public_key.pem_entry_decode(entry, String.to_charlist(password))
     {:ok, decoded |> unwrap_pkcs8() |> encode_plain()}
   rescue
     error -> {:error, classify_decrypt_failure(error)}
+  end
+
+  # The key derivation's cost comes from the upload: PKCS#8 carries its own
+  # PBKDF2 iteration count and derived key length, and OTP derives the key
+  # in an Erlang loop that runs as many rounds and builds as many bytes as
+  # those say (about 3 s per million rounds), with nothing to stop it. An
+  # iteration count of 2^62 never returns, a key length of 2^31 builds a
+  # 2 GB binary. So both are bounded before the password is used: at most
+  # `@max_kdf_iterations` rounds (OpenSSL writes 2048 by default, and
+  # current guidance asks for some hundreds of thousands) and a key no
+  # longer than `@max_kdf_key_length` bytes (the longest cipher key is 32).
+  # A traditional encrypted PEM derives its key in one MD5 round and has
+  # nothing to bound; a KDF OTP cannot parse is left to the decode, which
+  # refuses it as before.
+  @max_kdf_iterations 1_000_000
+  @max_kdf_key_length 64
+
+  defp kdf_within_bounds(
+         {_cipher,
+          {:"PBES2-params", {:"PBES2-params_keyDerivationFunc", _oid, kdf_params}, _scheme}}
+       ) do
+    case kdf_params do
+      {:"PBKDF2-params", _salt, iterations, key_length, _prf} ->
+        check_kdf(iterations, key_length)
+
+      _other ->
+        :ok
+    end
+  end
+
+  # PBES1 (`pbeWithSHA1AndDES-CBC` and its kin): OTP hands the parameters
+  # with the digest beside them, `{cipher, {PBEParameter, hash}}`, and
+  # derives with PBKDF1, a loop of `iterationCount` hashes run before the
+  # cipher is ever looked at.
+  defp kdf_within_bounds({_cipher, {{:PBEParameter, _salt, iterations}, _hash}}),
+    do: check_kdf(iterations, :asn1_NOVALUE)
+
+  defp kdf_within_bounds(_cipher_info), do: :ok
+
+  defp check_kdf(iterations, key_length) do
+    cond do
+      not is_integer(iterations) or iterations < 1 or iterations > @max_kdf_iterations ->
+        {:error, :unsupported_key_encryption}
+
+      key_length != :asn1_NOVALUE and
+          (not is_integer(key_length) or key_length < 1 or key_length > @max_kdf_key_length) ->
+        {:error, :unsupported_key_encryption}
+
+      true ->
+        :ok
+    end
   end
 
   # PKCS#8 decode can hand back the PrivateKeyInfo wrapper; unwrap to the

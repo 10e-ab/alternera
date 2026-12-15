@@ -1890,6 +1890,14 @@ refused with `RST_STREAM(REFUSED_STREAM)` on exhaustion; H1 claims against the
 same budget, so a tenant cannot dodge its H2 cap by switching protocol. The
 advertised number is the warning; the budget is the wall.
 
+A stream the codec answers itself (a mock, a pipeline's answer, a cache hit)
+claims no slot, so the budget is no wall for those. Since 2026-12-14 the
+codec holds the locally answered streams a client leaves open to the tenant's
+ceiling per connection (`local_answers_over_limit?/1` in `H2HolderCodec`):
+the stream over it is answered, reset and charged to the reset allowance.
+That is not the enforcement this case measures: forwarded streams are still
+counted by the budget alone.
+
 **What stays open.** A client spreading one connection's worth of promised
 streams across many sockets stays inside the per-tenant budget while exceeding
 the per-connection value we advertised — the promise-sum bypass.
@@ -3242,6 +3250,32 @@ Regression tests: the "HTTP/1.0 client, chunked upstream (F38)" cases in
 The B-26 system test asserts the over-the-hold case end to end.
 
 ---
+
+## Head rules added by the 2026-12 security review
+
+Not suite findings: these came from a review of the HTTP/1.1 request path,
+and are recorded here because they change what the shared head grammar
+refuses at both doors (400 and close, in
+`H1PoolForwarder.validate_request_head_framing/3` and
+`validate_request_line_syntax/3`). None was run against the suites when it
+landed; each is a refusal of a head two hops read differently, which the
+normative suites score as a pass, so a red after them is new.
+
+* **HTTP/1.0 with `Transfer-Encoding`** (RFC 9112 §6.1: faulty framing).
+  The request line goes upstream as the client wrote it, so the chunks were
+  relayed on an HTTP/1.0 request an upstream may read as bodiless. The
+  response direction is [F38](#f38).
+* **A port that is not a port**, in `Host` or an absolute-form target:
+  digits alone, 1 to 65535, or empty (`H1Grammar.valid_authority_port?/1`).
+  `Integer.parse/1` read `a:80abc` as port 80 and the text was forwarded.
+  A `Host` byte outside US-ASCII is refused with the other forbidden bytes.
+* **More than one `Upgrade` line.** The WebSocket handoff read one and sent
+  them all, offering `h2c` beside the handshake. A protocol list in one
+  line is still accepted.
+* **A `CONNECT` the forwarder reads** (a later request of a forward
+  connection, or one inside an intercepted tunnel) is answered 405, as on
+  the reverse door: [N4](#n4) is about the `CONNECT` that opens a
+  connection, which `Proxy.Connect` serves.
 
 ## Still open from the other suites
 

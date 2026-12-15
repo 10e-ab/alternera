@@ -36,11 +36,14 @@ defmodule Alternera.Proxy.ConnectionTracker do
   ## Site tags
 
   A reverse connection is pinned to one site for its life. The site lives in
-  a second companion table of the same shape, `{conn_id, pid, site_id}`,
-  written by `set_site/2` where the reverse ingress admits the connection.
-  It exists for `close_sites_not_in/2`: a site that is disabled or deleted
-  drops out of the vhost table, which refuses new connections, and this is
-  what reaches the ones already pinned to it.
+  a second companion table of the same shape, `{conn_id, pid, {site_id,
+  policy}}`, written by `set_site/3` where the reverse ingress admits the
+  connection. `policy` is the site's `security_policy` (a hash of its sign-in
+  and client-certificate settings, `Proxy.SiteCache`) as the connection
+  resolved it. It exists for `close_sites_not_in/2`: a site that is disabled
+  or deleted drops out of the vhost table, which refuses new connections,
+  and a site whose sign-in settings changed has a new policy; this is what
+  reaches the connections already pinned to the old one.
   """
 
   require Logger
@@ -338,18 +341,21 @@ defmodule Alternera.Proxy.ConnectionTracker do
   end
 
   @doc """
-  Tags a connection with the reverse site it is pinned to. Called where the
-  reverse ingress admits the connection. A `nil` site, an unknown connection
-  or a missing table is a no-op.
+  Tags a connection with the reverse site it is pinned to and the site's
+  security policy as the connection resolved it. Called where the reverse
+  ingress admits the connection. A `nil` site, an unknown connection or a
+  missing table is a no-op.
   """
-  @spec set_site(term(), String.t() | nil) :: true
-  def set_site(_conn_id, nil), do: true
+  @spec set_site(term(), String.t() | nil, term()) :: true
+  def set_site(conn_id, site_id, policy \\ nil)
 
-  def set_site(conn_id, site_id) when is_binary(site_id) do
+  def set_site(_conn_id, nil, _policy), do: true
+
+  def set_site(conn_id, site_id, policy) when is_binary(site_id) do
     if tag_table_exists?(@site_table) do
       case :ets.lookup(@table, conn_id) do
         [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
-          :ets.insert(@site_table, {conn_id, pid, site_id})
+          :ets.insert(@site_table, {conn_id, pid, {site_id, policy}})
 
         [] ->
           Logger.debug(
@@ -368,8 +374,8 @@ defmodule Alternera.Proxy.ConnectionTracker do
   `set_site/2` for the calling handler, whose connection id every door
   stamps into Logger metadata as `:con_id`.
   """
-  @spec tag_current_site(String.t() | nil) :: true
-  def tag_current_site(site_id) do
+  @spec tag_current_site(String.t() | nil, term()) :: true
+  def tag_current_site(site_id, policy \\ nil) do
     case Logger.metadata()[:con_id] do
       nil when is_binary(site_id) ->
         Logger.warning(
@@ -383,7 +389,7 @@ defmodule Alternera.Proxy.ConnectionTracker do
         true
 
       conn_id ->
-        set_site(conn_id, site_id)
+        set_site(conn_id, site_id, policy)
     end
   end
 
@@ -392,7 +398,7 @@ defmodule Alternera.Proxy.ConnectionTracker do
   def site_of(conn_id) do
     if tag_table_exists?(@site_table) do
       case :ets.lookup(@site_table, conn_id) do
-        [{^conn_id, _pid, site_id}] -> site_id
+        [{^conn_id, _pid, {site_id, _policy}}] -> site_id
         [] -> nil
       end
     end
@@ -400,9 +406,15 @@ defmodule Alternera.Proxy.ConnectionTracker do
 
   @doc """
   Closes every connection on this node whose site tag is not in
-  `served_site_ids`, with the signals `close_tenant/2` gives: GOAWAY for
+  `served_sites`, with the signals `close_tenant/2` gives: GOAWAY for
   HTTP/2, Close(1001) for a WebSocket, the socket shut down at once for
   HTTP/1.1, and a kill for whatever is still alive after `grace_ms`.
+
+  An entry of `served_sites` is a site id, which keeps every connection of
+  that site, or `{site_id, policy}`, which keeps only the connections that
+  were admitted under that security policy: a site whose sign-in or
+  client-certificate settings were tightened would otherwise go on serving
+  a connection admitted under the old ones for as long as it stays busy.
 
   `Proxy.SiteCache` calls it with the sites of the vhost table each
   time it has reloaded that table, on the node where a site was written and,
@@ -413,21 +425,32 @@ defmodule Alternera.Proxy.ConnectionTracker do
   never touched. Returns the number of connections signalled.
   """
   @spec close_sites_not_in(Enumerable.t(), non_neg_integer()) :: non_neg_integer()
-  def close_sites_not_in(served_site_ids, grace_ms \\ @tenant_close_grace_ms) do
+  def close_sites_not_in(served_sites, grace_ms \\ @tenant_close_grace_ms) do
     if tag_table_exists?(@site_table) do
-      served = MapSet.new(served_site_ids)
+      served =
+        Map.new(served_sites, fn
+          {site_id, policy} -> {site_id, {:policy, policy}}
+          site_id -> {site_id, :any}
+        end)
 
       rows =
         @site_table
         |> :ets.select([{{:_, :_, :"$1"}, [], [:"$1"]}])
         |> Enum.uniq()
-        |> Enum.reject(&MapSet.member?(served, &1))
-        |> Enum.flat_map(fn site_id ->
-          rows = tagged_rows(@site_table, site_id)
+        |> Enum.flat_map(fn {site_id, policy} = tag ->
+          why =
+            case Map.fetch(served, site_id) do
+              :error -> "is no longer served"
+              {:ok, :any} -> nil
+              {:ok, {:policy, ^policy}} -> nil
+              {:ok, {:policy, _other}} -> "changed its sign-in or client-certificate settings"
+            end
+
+          rows = if why, do: tagged_rows(@site_table, tag), else: []
 
           if rows != [] do
             Logger.warning(
-              "[ConnectionTracker] reverse site #{site_id} is no longer served — " <>
+              "[ConnectionTracker] reverse site #{site_id} #{why} — " <>
                 "closing #{length(rows)} established connection(s)"
             )
           end

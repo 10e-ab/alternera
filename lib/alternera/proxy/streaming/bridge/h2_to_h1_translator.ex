@@ -468,6 +468,15 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
          {:ok, status, h1_response_headers, conn} <-
            step_recv_response_head(owner_pid, ref, conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
+         # A connection an NTLM/Negotiate exchange signed in would serve the
+         # next client as that user: it is retired, not pooled.
+         conn =
+           H1ConnectionPool.retire_if_connection_bound(
+             conn,
+             h1_headers,
+             status,
+             h1_response_headers
+           ),
          :pass <-
            hold_for_renewal(
              {owner_pid, ref},

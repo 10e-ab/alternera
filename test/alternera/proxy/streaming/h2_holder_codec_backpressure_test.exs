@@ -239,7 +239,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
              ]
     end
 
-    test "leaves padded and empty frames, other streams and other frames where they are" do
+    test "joins padded frames, adding their flow sizes; an empty frame or another frame of the stream closes the run" do
       frames = [
         {:data, 1, false, "ab", 2},
         # Padded: flow size past the payload.
@@ -251,7 +251,56 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
         {:data, 3, false, "ij", 2}
       ]
 
-      assert H2HolderCodec.test_merge_data_frames(frames) == frames
+      assert H2HolderCodec.test_merge_data_frames(frames) == [
+               {:data, 1, false, "abcd", 12},
+               {:data, 1, false, "", 0},
+               {:data, 1, false, "ef", 2},
+               {:window_update, 1, 100},
+               {:data, 1, false, "gh", 2},
+               {:data, 3, false, "ij", 2}
+             ]
+    end
+
+    # One-byte frames alternated between two streams used to stay one frame
+    # each: every one a message to the bridge translator, a cast to the
+    # holder or an entry in a pending decision's queue.
+    test "joins a stream's frames across a read when other streams' frames come between" do
+      frames =
+        for n <- 1..2_000 do
+          if rem(n, 2) == 1,
+            do: {:data, 1, false, "a", 1},
+            else: {:data, 3, false, "b", 2}
+        end
+
+      frames = frames ++ [{:data, 3, true, "c", 1}]
+
+      assert H2HolderCodec.test_merge_data_frames(frames) == [
+               {:data, 1, false, :binary.copy("a", 1_000), 1_000},
+               {:data, 3, true, :binary.copy("b", 1_000) <> "c", 2_001}
+             ]
+    end
+
+    test "a frame for the connection, or the stream's own HEADERS, closes the runs" do
+      frames = [
+        {:data, 1, false, "a", 1},
+        {:data, 3, false, "b", 1},
+        {:ping, false, <<0::64>>},
+        {:data, 1, false, "c", 1},
+        {:data, 3, false, "d", 1},
+        {:headers, 3, true, true, <<>>},
+        {:data, 1, false, "e", 1},
+        {:data, 3, false, "f", 1}
+      ]
+
+      assert H2HolderCodec.test_merge_data_frames(frames) == [
+               {:data, 1, false, "a", 1},
+               {:data, 3, false, "b", 1},
+               {:ping, false, <<0::64>>},
+               {:data, 1, false, "ce", 2},
+               {:data, 3, false, "d", 1},
+               {:headers, 3, true, true, <<>>},
+               {:data, 3, false, "f", 1}
+             ]
     end
 
     test "stops a joined frame at 64 KiB" do
@@ -262,6 +311,49 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
                H2HolderCodec.test_merge_data_frames(frames)
 
       assert byte_size(first) == 65_536 and byte_size(second) == 32_768
+    end
+  end
+
+  # Each WINDOW_UPDATE for a stream whose decision ran used to be queued as
+  # an entry of its own, with no count and no sum: a client could grow the
+  # queue by one cell a frame for as long as the decision took.
+  describe "WINDOW_UPDATE while a stream's decision is pending" do
+    setup %{state: state} do
+      task = spawn(fn -> Process.sleep(:infinity) end)
+
+      pending = %{
+        pid: task,
+        token: make_ref(),
+        timer: Process.send_after(self(), :never, 60_000),
+        monitor: Process.monitor(task),
+        queue: [],
+        bytes: 0
+      }
+
+      entry = Map.put(state.streams[1], :pending_decision, pending)
+      %{state: %{state | streams: Map.put(state.streams, 1, entry)}}
+    end
+
+    test "the increments add up to one credit, and the queue does not grow", %{state: state} do
+      state =
+        Enum.reduce(1..10_000, state, fn _, state ->
+          H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 1, 1})
+        end)
+
+      pending = state.streams[1].pending_decision
+      assert pending.queue == []
+      assert pending.window_credit == 10_000
+    end
+
+    test "a credit past 2^31-1 resets the stream with FLOW_CONTROL_ERROR",
+         %{state: state, client: client} do
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 1, 2_000_000_000})
+      assert Map.has_key?(state.streams, 1)
+
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 1, 200_000_000})
+      refute Map.has_key?(state.streams, 1)
+      assert state.open?
+      assert {0x3, 1} in drain_frames(client)
     end
   end
 

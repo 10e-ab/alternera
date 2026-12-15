@@ -200,7 +200,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       end
     end
 
-    test "ten keys that do not sign in block the address: 429, even for a good key", ctx do
+    test "ten keys that do not sign in block the address: 429, but not for a good key", ctx do
       for n <- 1..10 do
         assert {:ok, %{status: 401}} =
                  h1_request(ctx.http_port, "GET", "/guess-#{n}", [
@@ -212,13 +212,25 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       assert {:ok, blocked} =
                h1_request(ctx.http_port, "GET", "/blocked", [
                  {"Host", ctx.host},
-                 {"Authorization", "Bearer " <> ctx.key}
+                 {"Authorization", "Bearer " <> ctx.key <> "x"}
                ])
 
       assert blocked.status == 429
       assert blocked.body == "Too Many Requests"
       assert String.to_integer(header_value(blocked.headers, "retry-after")) in 1..60
+
+      assert {:ok, %{status: 429}} =
+               h1_request(ctx.http_port, "GET", "/blocked-no-key", [{"Host", ctx.host}])
+
       assert upstream_request_count(ctx.upstream) == 0
+
+      # F47: every client behind a balancer shares its address; a good key is
+      # no guess and still signs in while the address is blocked.
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/good-while-blocked", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> ctx.key}
+               ])
 
       assert_eventually(fn ->
         assert [[429, "proxy_refused", "sign_in_blocked", "not_called", headers]] =
@@ -268,6 +280,40 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
                h1_request(ctx.http_port, "GET", "/inside", headers)
     end
 
+    # F47: one site's failures, which a balancer in front relays from one
+    # address for every client, block neither another site nor the address
+    # anywhere else (the forward door, the token endpoint, loopback calls).
+    test "failures at one site block the address there only", ctx do
+      other_host = unique_hostname("sign-in-other")
+
+      other =
+        create_reverse_site!(ctx.tenant, hostname: other_host, upstream_port: ctx.upstream.port)
+
+      update_reverse_site!(other, %{sign_in: :required})
+
+      for _ <- 1..10 do
+        assert {:ok, %{status: 401}} =
+                 h1_request(ctx.http_port, "GET", "/site-guess", [
+                   {"Host", ctx.host},
+                   {"Authorization", "Bearer " <> ctx.key <> "x"}
+                 ])
+      end
+
+      assert {:ok, %{status: 429}} =
+               h1_request(ctx.http_port, "GET", "/site-blocked", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> ctx.key <> "x"}
+               ])
+
+      assert {:ok, %{status: 401}} =
+               h1_request(ctx.http_port, "GET", "/other-site", [
+                 {"Host", other_host},
+                 {"Authorization", "Bearer " <> ctx.key <> "x"}
+               ])
+
+      refute AuthRateLimiter.blocked?("127.0.0.1")
+    end
+
     test "a request without a key is refused but not counted", ctx do
       for _ <- 1..12 do
         assert {:ok, %{status: 401}} =
@@ -294,15 +340,15 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
                  ])
       end
 
-      signed_in = fn ->
+      guess = fn ->
         h1_request(ctx.http_port, "GET", "/lapsed", [
           {"Host", ctx.host},
-          {"Authorization", "Bearer " <> ctx.key}
+          {"Authorization", "Bearer " <> ctx.key <> "x"}
         ])
       end
 
-      assert {:ok, %{status: 429}} = signed_in.()
-      assert_eventually(fn -> assert {:ok, %{status: 200}} = signed_in.() end)
+      assert {:ok, %{status: 429}} = guess.()
+      assert_eventually(fn -> assert {:ok, %{status: 401}} = guess.() end)
     end
 
     test "the client's groups are matched by a pipeline", ctx do

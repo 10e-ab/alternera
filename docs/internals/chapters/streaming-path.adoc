@@ -175,22 +175,32 @@ answers 400 to a request whose target is neither that, origin-form nor `*`
 (`H1Grammar.served_request_target?/1`), on the forward door as on the
 reverse one. A target such as `HTTP://a/x`, `ws://a/x` or `a:80` would
 otherwise be routed, matched and recorded by `Host` and sent to that origin
-as it stands, naming another host. `CONNECT` is not judged by it.
+as it stands, naming another host. `CONNECT` is not judged by it: the
+reverse door answers it 405, and so does the forward door when the
+forwarder reads one, which is a later request of a keep-alive connection
+or one inside an intercepted tunnel (the `CONNECT` that opens a connection
+goes to `Proxy.Connect`). Forwarded as a plain request, an upstream proxy's
+`200` with `Content-Length: 0` left a tunnel in the tenant's pool.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
-their sole consumer. `Connection`, `Keep-Alive` and every field
-`Connection` names are dropped at the upstream write
-(`strip_hop_lines/1`, RFC 9110 §7.6.1), with the upgrade offer
-(`Upgrade`, `HTTP2-Settings`) in the same pass over the head's lines,
-before the reverse
-`Host` and forwarded-headers policies run, so a client naming
-`X-Forwarded-For` drops its own copy and never the proxy's. They are
-dropped late, not at parse: the parsed list keeps them, so the client's
-keep-alive decision, dispatch, pipeline matching and the recording still
-see what the client sent. A named `Host`, `Content-Length` or
-`Transfer-Encoding` is sent all the same, because the upstream frames and
-routes the request by them. Without the strip, a client's
-`Connection: close` reached the upstream and closed a connection the pool
-meant to reuse. And `Expect: 100-continue` is answered at the proxy
+their sole consumer. RFC 9110 §7.6.1 has an intermediary drop
+`Connection`, `Keep-Alive` and every field `Connection` names, and that
+happens at two moments. The fields `Connection` names leave at parse
+(`strip_connection_nominated/3`), from the parsed list and the block,
+before any pipeline step runs: they are the client's lines, and removed at
+the send they also took a header a step had written under the same name
+since, so `Connection: X-Authenticated-Client` deleted the identity header
+a pipeline set for the upstream. The names are kept on the request
+(`:connection_nominated`) for the H1→H2 bridge, which reads `Connection`
+again. `Connection` and `Keep-Alive` themselves, `TE` when `Connection`
+names it, and the upgrade offer (`Upgrade`, `HTTP2-Settings`) are dropped
+late, at the upstream write (`strip_hop_lines/1`), in one pass over the
+head's lines: the parsed list keeps them, so the client's keep-alive
+decision, dispatch, pipeline matching and the recording still see what the
+client sent. A named `Host`, `Content-Length` or `Transfer-Encoding` is
+sent all the same, because the upstream frames and routes the request by
+them. Without the strip, a client's `Connection: close` reached the
+upstream and closed a connection the pool meant to reuse. And
+`Expect: 100-continue` is answered at the proxy
 boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself
 and strips the header, so the upstream never has to participate in the
 continuation handshake; an HTTP/1.0 client gets no interim response but
@@ -208,6 +218,23 @@ refuses before dispatch. The principle for what is refused is to refuse
 what cannot be represented faithfully (a line
 that would be dropped but forwarded, a byte that cannot be recorded, a
 field two hops read differently) and forward everything else untouched.
+Among the framing checks (`validate_request_head_framing/3`), each a 400
+and close: an HTTP/1.0 request with `Transfer-Encoding` (RFC 9112 §6.1;
+the request line goes upstream as written, so an upstream that does not
+read the field on HTTP/1.0 took the chunks as the next request), more
+than one `Upgrade` line, and a port in `Host` or in an absolute-form
+target that is not digits alone from 1 to 65535
+(`H1Grammar.valid_authority_port?/1`; `Integer.parse/1` had read
+`a:80abc` as port 80 while the text was forwarded). A `Host` byte outside
+US-ASCII is refused with the field's other forbidden bytes
+(`H1Grammar.valid_host_field?/1`). The HTTP/2 doors hold a stream's
+`:authority`, and a `host` field beside or instead of it, to the same
+grammar (`Bridge.HeaderTranslator.validate_request/1`, before anything
+reads the head): a stream that breaks it gets
+`RST_STREAM(PROTOCOL_ERROR)`. HTTP/2 used to refuse only an empty value,
+CR, LF, NUL and `@`, while the site lookup and the rules read the part
+before the first colon, so `site.example:1, evil.example` was admitted as
+`site.example` and a `:preserve` upstream was sent the whole text.
 The conformance findings register records every case and its decision
 (<<testing-and-observatory>>).
 
@@ -414,7 +441,14 @@ a bodyless response (`HEAD`, 204 or 304) that the upstream nevertheless
 followed with bytes on the socket, which the next request on this worker
 would parse as its own response head, or an upstream dripping eight
 interim 1xx heads (seven are tolerated ahead of the final response).
-`confirm_drain/1`
+A connection the exchange may have authenticated is retired too
+(`H1ConnectionPool.retire_if_connection_bound/4`, called by
+`H1PoolForwarder.finalize_exchange/6` and `Bridge.H2ToH1Translator`): a
+request carrying `Authorization: NTLM` or `Negotiate` that is not answered
+401, or a response with `Persistent-Auth: true`. Nothing in the pool key
+names the inbound client, so such a connection would serve the next
+client as the user who signed in; a 401 challenge leg is not signed in
+and stays pooled. `confirm_drain/1`
 reports any of these to the codec, which drops the worker from the pool
 rather than race the upstream's `FIN` into a 502 on the next request.
 
@@ -1004,7 +1038,8 @@ One oversized frame is a connection error on the receiving side, which
 would let an upstream end a client's connection, and every other stream
 on it, by answering with large headers. `H2HpackCodecPair` preserves header
 order and wire byte forms at the field layer; the HPACK layer itself may
-choose Huffman and table encodings freely. `H2FlowControl` keeps
+choose Huffman and table encodings freely, except for credentials
+(<<hpack-credentials>>). `H2FlowControl` keeps
 connection-level and per-stream windows per side, with receive-side
 *credit-on-ack*: bytes received from the upstream shrink the window
 immediately but only count as drained, and so only earn a `WINDOW_UPDATE`,
@@ -1055,11 +1090,21 @@ checked against the receive windows and recorded as unacknowledged one by
 one, as before, and their payloads are kept until the read is worked
 through, or until another event for the stream (its trailers, a reset, the
 frame that carries `END_STREAM`, which goes on its own) has to follow them.
-Nothing waits for a later read. And the codec joins consecutive `DATA`
-frames of one stream in one read from the client into a single frame of at
-most 64 KiB before it handles them (`merge_data_frames/2`); a padded frame
-and an empty one are left as they are, since padding is credited apart and
-an empty `DATA` frame is charged to the control-frame allowance. In the
+Nothing waits for a later read. And the codec joins the `DATA` frames of
+one stream in one read from the client into a single frame of at most
+64 KiB before it handles them (`merge_data_frames/2`), whether or not
+frames of other streams come between them and whether or not they are
+padded: the payloads are joined and the flow sizes, padding included,
+added. A frame that ends the stream, any other frame for the stream (its
+trailers, a `RST_STREAM`) and any frame for the connection close the
+stream's run, so a joined frame moves ahead of nothing but `DATA` and
+frames of other streams. An empty `DATA` frame is left as it is, since it
+is charged to the control-frame allowance. Joining only adjacent,
+unpadded frames let a client that alternated one-byte frames between two
+streams make each one a message to the bridge translator, a cast to the
+holder or an entry in a pending decision's queue: the receive windows
+bound the bytes, not the items. The join is part of read batching
+(`:h2_read_batching`, on by default). In the
 other direction each side cuts a piece into frames of the peer's
 `SETTINGS_MAX_FRAME_SIZE` within the send windows and writes them 64 KiB
 of payload to a socket write (`H2FlowControl.max_write_bytes/0`), and the
@@ -1182,10 +1227,19 @@ filled, and the 30-second send timeout took the connection down with
 every stream on it. The mailbox does not grow without bound: the upstream
 can send no more `DATA` than the receive windows the holder grants allow
 (at most 4 MiB a stream and 16 MiB the connection), and the holder widens them only
-for bytes its callers acknowledge. The other frames an upstream sends are
-bounded by the holder's control-frame allowance: past it the connection
-ends (<<control-frames>>). A send that does time out is logged as an
-error, with the number of streams it closed.
+for bytes its callers acknowledge. The other frames an upstream sends that
+carry no progress are bounded by the holder's control-frame allowance: past
+it the connection ends (<<control-frames>>). Both bounds are enforced when
+a frame is handled, which is after it has waited in the mailbox, and a
+`WINDOW_UPDATE` for the connection or an open stream falls under neither.
+The holder therefore also bounds the mailbox itself. At each socket read it
+handles it reads its own queue length; at 256 messages or more it sums the
+socket data among them (at most once a second, or sooner when the queue has
+doubled since the last sum), and past 32 MiB, twice the largest connection
+window, it logs an error, sends `GOAWAY(ENHANCE_YOUR_CALM)` and ends the
+connection, every stream on it getting
+`{:closed, {:protocol_error, :mailbox_flood}}`. A send that does time out
+is logged as an error, with the number of streams it closed.
 
 A client can also stop a response without blocking any write, by keeping
 its HTTP/2 flow-control window closed. The response bytes then wait in the
@@ -1281,6 +1335,21 @@ name a fault of the client's, and the debt is charged to the same allowance
 once the frame that caused it has been handled. A refusal, a cancel and an
 upstream failure are not charged.
 
+A stream the codec answers itself (a mock, a pipeline's answer, a response
+cache's hit) claims no `StreamBudget` slot, and its entry stays until the
+client ends its request or, for a paced answer, until the client's window
+lets the body out. The advertised `MAX_CONCURRENT_STREAMS` is not enforced,
+so a client that opens such streams and never ends them would hold as many
+entries, each with its recording, as it cared to send for as long as the
+body floor allows. The codec therefore holds them to the tenant's ceiling
+(`inbound_http2_max_concurrent_streams`, the most a connection ever
+advertises): when an answer leaves more of them open than that, the stream
+just answered is reset (`NO_ERROR` when its answer is out whole,
+`ENHANCE_YOUR_CALM` when it was still to be paced), released and charged to
+the reset allowance. Such an entry exists only while the client itself
+counts the stream open, so a client that keeps to any limit it was
+advertised is never over.
+
 [[control-frames]]
 ==== Control frames
 
@@ -1304,8 +1373,40 @@ finds the allowance empty is not handled. The connection ends with
 `GOAWAY(ENHANCE_YOUR_CALM)` and an error in the log. At the codec, that
 connection is the client's. At the holder, it is the upstream connection,
 and every stream on it gets `{:closed, {:protocol_error, :control_frame_flood}}`.
-The `PING` and `SETTINGS` ACKs, `WINDOW_UPDATE` on the connection or on a
-tracked stream, and `DATA` with a payload are not counted. Nor is a
+
+The holder counts more than the codec, because it reads its socket with
+`active: true` and a frame nothing counts is one the upstream may send
+without end (`H2ControlFrameAllowance.upstream_counts?/2` and the holder's
+`counts_frame/2`): `PUSH_PROMISE` (every push is refused, at the cost of an
+HPACK decode and a `RST_STREAM`), `SETTINGS` and `PING` with the ACK flag,
+`ALTSVC`, `ORIGIN`, a `RST_STREAM` for a stream never opened, and every
+`GOAWAY` after the first. `HEADERS` count when no stream has a use for
+them: on an open stream, each one without `END_STREAM` past the ninth
+(eight interim heads, as many as the HTTP/1.1 client takes, and the final
+head); on a stream the holder does not hold, all of them, except the first
+four for a stream the holder closed itself before the upstream ended it,
+which are frames that crossed its `RST_STREAM` (it remembers the last 512
+such streams). They are decoded all the same, to keep the HPACK table in
+step. A `RST_STREAM` for a stream already closed is not counted: a server
+that answers before it has read the request body follows its `END_STREAM`
+with `RST_STREAM(NO_ERROR)` as a matter of course.
+
+At the codec the `PING` and `SETTINGS` ACKs are not counted. At both ends
+`WINDOW_UPDATE` on the connection or on a
+tracked stream, and `DATA` with a payload are not counted, with one
+exception at the codec: a connection `WINDOW_UPDATE` walks the queues of
+responses waiting for window (`drain_all_pending/1`), and is charged one
+frame for every 256 queues it passed over because their own stream
+window was closed (`charge_futile_window_update/2`). The walk passes over
+such a queue without touching it and stops once the connection window is
+spent; it used to pop and re-queue every queue, so a client holding
+thousands of responses behind closed stream windows made each
+`WINDOW_UPDATE(0, 1)` cost work in proportion to all of them. A client
+with fewer than 256 queues waiting on their own windows is never charged.
+The connection's queued total is kept as a running sum
+(`pending_send_total`), and an enqueue weighs every queue against the
+per-connection cap only once the bytes alone pass it; it used to add them
+all up at every enqueue. Nor is a
 `WINDOW_UPDATE` for a stream already closed: a peer still credits what it
 read as a stream ends, and a browser's last one for a response often
 arrives after our `END_STREAM`, so on a busy connection those alone would
@@ -1349,6 +1450,25 @@ table is memory on our side of every connection and a peer may offer up to
 or to 64 KiB, whichever is smaller. HPAX opens the next block with the
 dynamic table size update RFC 7541 §4.2 asks for, so the peer's decoder
 follows.
+
+[[hpack-credentials]]
+==== Credentials are never indexed
+
+`H2HpackCodecPair.encode/2` sends a credential as a literal "never
+indexed" (RFC 7541 §6.2.3) and keeps it out of the encoder's dynamic
+table (`never_index?/1`): `authorization`, `proxy-authorization`,
+`cookie`, `set-cookie`, and any other name that carries `auth`, `token`,
+`secret`, `password`, `passwd`, `api-key`, `apikey`, `api_key`,
+`session`, `jwt` or `credential`. Pseudo-headers and every other header
+are stored as before. A holder's upstream connection is shared by every
+client of a tenant that reaches the same origin, so a stored
+`authorization` was sent as a one-byte index the next time any client
+sent the same value, and a client that could see the sizes of the
+proxy's frames to the origin could tell whether its guess equalled what
+another client had sent (RFC 7541 §7.1). A value never stored can match
+only the static table, whose credential entries are empty, so HPAX's
+habit of emitting a full table match as an index whatever the action
+does not reach them.
 
 === Bridging
 
@@ -1449,11 +1569,18 @@ and bridge streams both pass through.
 
 === WebSocket
 
-A request with `Connection: upgrade`, `Upgrade: websocket` and the two
+A `GET` with `Connection: upgrade`, `Upgrade: websocket` and the two
 `Sec-WebSocket-*` handshake headers goes through the pipelines and the mock
 match like any request (<<interception>>) and, if no mock answered it,
-leaves the pool path. `WebSocketUpgrade` re-validates the four RFC 6455
-preconditions and refuses a handshake that declares a body (a
+leaves the pool path. Another method with the same headers is the plain
+request it also is and stays on the pool path, where the upgrade offer is
+stripped at the send (RFC 6455 §4.1: the handshake is a `GET`); handed to
+the WebSocket path it reached the upstream under its own method, was
+recorded as a `GET` and its answer skipped the response steps. A head
+with more than one `Upgrade` line was refused at parse.
+`WebSocketUpgrade` re-validates the method, the four RFC 6455
+preconditions (one `Upgrade` line, whose value is `websocket` and nothing
+else) and refuses a handshake that declares a body (a
 `Transfer-Encoding`, or a `Content-Length` other than 0: the body would
 never be drained and its bytes would be relayed as frames), answering 400
 before touching the upstream, then runs two protocol
@@ -1466,9 +1593,19 @@ closed if the settings lookup does.
 
 It then opens a *dedicated* upstream socket and forwards the request
 head: every header line byte-for-byte, including `Sec-WebSocket-Key`,
-`-Version`, `-Protocol` and `-Extensions`, with only the request line
+`-Version`, `-Protocol` and `-Extensions`, with the request line
 rewritten from absolute to origin form, which a strict origin server
-requires. If the upstream answers 101 the head is written verbatim to the
+requires, and the hop's own fields put right (`handshake_hop_lines/1`):
+one `Connection: Upgrade` under the name as the client spelled it, and no
+`HTTP2-Settings`, `Keep-Alive` or `TE`, so the upstream is offered
+WebSocket and nothing else. A 101 is taken only when it is the WebSocket
+answer to this handshake (`expect_websocket_answer/4`): `Upgrade:
+websocket` and the `Sec-WebSocket-Accept` the key that was sent calls for
+(RFC 6455 §4.2.2). Past the 101 the sockets are relayed raw, so a 101 to
+another protocol (`h2c`, a `tcp` hijack endpoint) gave the client a
+connection to the upstream that no rule, usage plan or recording sees;
+such an answer closes the upstream and the client gets a 502. If the
+upstream answers with a valid 101 the head is written verbatim to the
 inbound and the relay takes over; any other status (a `426` naming the
 versions the upstream accepts, an auth challenge) is forwarded to the
 client verbatim instead and the connection closed, so the client can

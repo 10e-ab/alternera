@@ -142,6 +142,26 @@ defmodule Alternera.SSL.ServerCertificateGenerateTest do
       assert Exception.message(invalid) =~ "at least one certificate subject is required"
     end
 
+    # The CA key is decrypted and the leaf minted after authorization:
+    # building the changeset (which runs the action's changes) mints
+    # nothing, and a caller the policies refuse gets 403 with no work done.
+    test "mints only after authorization", %{tenant: tenant} do
+      outsider = create_user(%{current_tenant_id: create_tenant().id})
+
+      changeset =
+        Ash.Changeset.for_create(
+          ServerCertificate,
+          :generate_from_tenant_ca,
+          %{name: "Refused Cert", subjects: ["refused.acme.example"]},
+          actor: outsider,
+          tenant: tenant.id,
+          authorize?: true
+        )
+
+      assert Ash.Changeset.get_attribute(changeset, :cert_pem) == nil
+      assert {:error, %Ash.Error.Forbidden{}} = Ash.create(changeset)
+    end
+
     test "refuses with TenantCaUnavailable when the tenant has no active CA", %{
       tenant: tenant,
       ca: ca

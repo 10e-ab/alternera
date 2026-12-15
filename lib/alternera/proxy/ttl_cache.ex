@@ -64,6 +64,13 @@ defmodule Alternera.Proxy.TtlCache do
     end
   end
 
+  @doc """
+  Whether `key` has a row, expired or not: a value `fetch/4` stored once
+  and no drop has removed since.
+  """
+  @spec member?(atom(), term()) :: boolean()
+  def member?(table, key), do: lookup(table, key) != []
+
   @doc "Drops the entry under `key`."
   @spec delete(atom(), term()) :: :ok
   def delete(table, key), do: drop(table, &:ets.delete(&1, key))

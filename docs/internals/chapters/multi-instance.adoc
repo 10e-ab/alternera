@@ -328,7 +328,11 @@ when `PROXY_PROTOCOL_ENABLED` is set. The web port terminates HTTP at the
 balancer, so `conn.remote_ip` is the balancer for every request:
 `WEB_TRUSTED_PROXIES` names its addresses or CIDR blocks, and
 `Plugs.ClientIp` then takes the client from `X-Forwarded-For` before
-anything reads or logs it. Both are off by default, and for the same
+anything reads or logs it: walking the chain from the right past trusted
+hops to the first untrusted address, and stopping at the peer when it meets
+an entry it cannot read (an IPv4 entry with a port is read as its address),
+since what lies left of that entry may be the client's own writing. Both
+are off by default, and for the same
 reason: an address is only worth believing when the operator says a
 forwarding hop is really in front, since nothing in a request can
 establish that. What it costs to leave unset behind a balancer is a shared

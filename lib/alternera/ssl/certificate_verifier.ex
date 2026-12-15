@@ -22,6 +22,7 @@ defmodule Alternera.SSL.CertificateVerifier do
 
   require Logger
   require Ash.Query
+  require Alternera.SSL.X509
 
   alias Alternera.Accounts.Tenant
   alias Alternera.ReservedUpstreams
@@ -351,16 +352,22 @@ defmodule Alternera.SSL.CertificateVerifier do
         []
 
       pinned ->
-        cacerts = Enum.map(pinned, fn {der, _pinned_host} -> der end)
-        Logger.info("Using #{length(cacerts)} custom CA certificates for tenant #{tenant_id}")
+        trusted = Enum.map(pinned, fn {der, _pinned_host, _ca?} -> der end)
+        Logger.info("Using #{length(trusted)} custom CA certificates for tenant #{tenant_id}")
         peer = Map.put(peer, :pinned_hosts, pinned_hosts(pinned))
+
+        # Only the certificates that may sign for this host go to OTP as
+        # anchors (`issuer_anchors/2`): OTP checks neither `basicConstraints`
+        # nor a host on an anchor, so any certificate in `cacerts` signs for
+        # every host.
+        issuers = issuer_anchors(pinned, peer)
 
         # Add both partial_chain and verify_fun to accept leaf certificates as trust anchors
         # This mimics Java truststore behavior where leaf certs can be trust anchors
         [
-          cacerts: cacerts,
-          partial_chain: &partial_chain_anchor(cacerts, peer, &1),
-          verify_fun: {&verify_peer_custom/3, %{trusted_certs: cacerts, peer: peer}}
+          cacerts: issuers,
+          partial_chain: &partial_chain_anchor(trusted, issuers, peer, &1),
+          verify_fun: {&verify_peer_custom/3, %{trusted_certs: trusted, peer: peer}}
         ]
     end
   end
@@ -370,17 +377,75 @@ defmodule Alternera.SSL.CertificateVerifier do
     system_cas = TrustStore.anchors(tenant_id)
 
     pinned = drop_distrusted(load_custom_ca_certs(tenant_id), tenant_id)
-    custom_cas = Enum.map(pinned, fn {der, _pinned_host} -> der end)
-    all_cacerts = system_cas ++ custom_cas
+    custom_certs = Enum.map(pinned, fn {der, _pinned_host, _ca?} -> der end)
     peer = Map.put(peer, :pinned_hosts, pinned_hosts(pinned))
+    issuers = issuer_anchors(pinned, peer)
 
     # Add partial_chain and verify_fun callbacks for custom certificates in combined mode
     [
-      cacerts: all_cacerts,
-      partial_chain: &partial_chain_anchor(custom_cas, peer, &1),
-      verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_cas, peer: peer}}
+      cacerts: system_cas ++ issuers,
+      partial_chain: &partial_chain_anchor(custom_certs, issuers, peer, &1),
+      verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_certs, peer: peer}}
     ]
   end
+
+  # The tenant's own certificates that may sign the certificate of the host
+  # being dialed: the CAs among them. One stored for a host (a self-signed
+  # certificate extracted from it carries `CA:TRUE` more often than not)
+  # signs for that host only, unless the tenant has hostname verification
+  # off. Every other certificate of the list is trusted only as the peer's
+  # own (`peer_anchor_allowed?/2`), so the key of one trusted server cannot
+  # issue a certificate for another upstream.
+  defp issuer_anchors(pinned, peer) do
+    any_host? = Map.get(peer, :verify_hostname?) == false
+    host = peer |> Map.get(:hostname) |> to_string() |> normalize_host()
+
+    pinned
+    |> Enum.filter(fn {_der, pinned_host, ca?} ->
+      ca? and (any_host? or is_nil(pinned_host) or normalize_host(pinned_host) == host)
+    end)
+    |> Enum.map(fn {der, _pinned_host, _ca?} -> der end)
+    |> Enum.uniq()
+  end
+
+  # Whether a certificate may sign others: `basicConstraints` says `CA:TRUE`
+  # and `keyUsage`, where present, allows `keyCertSign` (RFC 5280 4.2.1.9,
+  # 4.2.1.3). A certificate with no `basicConstraints` (version 1 included)
+  # is not a CA.
+  @basic_constraints_oid {2, 5, 29, 19}
+  @key_usage_oid {2, 5, 29, 15}
+
+  defp ca_certificate?(der) do
+    case X509.decode_otp_certificate(der) do
+      {:ok, otp_cert} ->
+        extensions =
+          otp_cert
+          |> X509.otp_certificate(:tbsCertificate)
+          |> X509.otp_tbs_certificate(:extensions)
+
+        extensions = if is_list(extensions), do: extensions, else: []
+
+        match?(
+          {:BasicConstraints, true, _path_len},
+          extension_value(extensions, @basic_constraints_oid)
+        ) and
+          key_usage_allows_signing?(extension_value(extensions, @key_usage_oid))
+
+      :error ->
+        Logger.warning("Could not decode a custom CA certificate; it is not taken as a CA")
+        false
+    end
+  end
+
+  defp extension_value(extensions, oid) do
+    Enum.find_value(extensions, fn ext ->
+      if X509.extension(ext, :extnID) == oid, do: X509.extension(ext, :extnValue)
+    end)
+  end
+
+  defp key_usage_allows_signing?(nil), do: true
+  defp key_usage_allows_signing?(usages) when is_list(usages), do: :keyCertSign in usages
+  defp key_usage_allows_signing?(_other), do: false
 
   # A tenant's custom CAs without the ones the installation or the tenant
   # distrusts: a blocked certificate is never an anchor.
@@ -390,7 +455,9 @@ defmodule Alternera.SSL.CertificateVerifier do
     if MapSet.size(distrusted) == 0 do
       pinned
     else
-      Enum.reject(pinned, fn {der, _host} -> MapSet.member?(distrusted, X509.fingerprint(der)) end)
+      Enum.reject(pinned, fn {der, _host, _ca?} ->
+        MapSet.member?(distrusted, X509.fingerprint(der))
+      end)
     end
   end
 
@@ -469,15 +536,21 @@ defmodule Alternera.SSL.CertificateVerifier do
   # The hosts each trusted certificate is pinned to, by certificate.
   defp pinned_hosts(pinned) do
     Enum.reduce(pinned, %{}, fn
-      {_der, nil}, acc -> acc
-      {der, host}, acc -> Map.update(acc, der, [host], &[host | &1])
+      {_der, nil, _ca?}, acc ->
+        acc
+
+      {der, host, _ca?}, acc ->
+        host = normalize_host(host)
+        Map.update(acc, der, [host], &[host | &1])
     end)
   end
 
   # Load custom CA certificates from database
   # The tenant's custom CA certificates, decoded, from a cache that every
   # upstream TLS dial read the database for before 2026-11-02 (one read per
-  # dial, none during an outage). A row is `{tenant_id, certs, expiry}`:
+  # dial, none during an outage). A row is `{tenant_id, certs, expiry}`,
+  # each certificate `{der, pinned_host, ca?}` (`ca_certificate?/1`, decided
+  # once here rather than per dial):
   # fresh for `@ca_cache_ttl_ms`, then read again; a read that fails
   # answers with the stale row, re-armed for `@ca_failed_read_ttl_ms`, or
   # with no certificates when there is none. A write to the tenant's
@@ -590,12 +663,16 @@ defmodule Alternera.SSL.CertificateVerifier do
                 )
 
                 # Every certificate of the row carries the row's pinned host
-                # (see `peer_anchor_allowed?/2`).
+                # (see `peer_anchor_allowed?/2`), and whether it is a CA
+                # (see `issuer_anchors/2`).
                 pinned_host = Map.get(ca_cert, :pinned_host)
 
                 Enum.map(pem_entries, fn
-                  {:Certificate, der_cert, :not_encrypted} -> {der_cert, pinned_host}
-                  _ -> nil
+                  {:Certificate, der_cert, :not_encrypted} ->
+                    {der_cert, pinned_host, ca_certificate?(der_cert)}
+
+                  _ ->
+                    nil
                 end)
                 |> Enum.reject(&is_nil/1)
             end
@@ -692,9 +769,12 @@ defmodule Alternera.SSL.CertificateVerifier do
   # the match is that certificate, OTP validates an empty path under it and
   # the hostname check, which runs for a validated peer, never does. So the
   # peer's own certificate is taken as an anchor only for a host it is
-  # trusted for (`peer_anchor_allowed?/2`); a CA above it is taken as before,
-  # and the path below it is validated, hostname included.
-  defp partial_chain_anchor(trusted_certs, peer, chain) do
+  # trusted for (`peer_anchor_allowed?/2`). A certificate above it is taken
+  # only when it may sign for this host (`issuers`, see `issuer_anchors/2`),
+  # and the path below it is validated, hostname included: a trusted
+  # certificate that is not a CA, or a CA stored for another host, anchors
+  # nothing it signed.
+  defp partial_chain_anchor(trusted_certs, issuers, peer, chain) do
     Logger.info(
       "partial_chain_anchor called with #{length(chain)} certificates in chain, #{length(trusted_certs)} trusted certificates"
     )
@@ -704,34 +784,44 @@ defmodule Alternera.SSL.CertificateVerifier do
       Logger.debug("Chain cert #{idx}: #{byte_size(cert)} bytes")
     end)
 
-    # Convert trusted_certs to MapSet for O(1) lookups instead of O(n) with Enum.member?
+    # Convert to MapSets for O(1) lookups instead of O(n) with Enum.member?
     trusted_set = MapSet.new(trusted_certs)
+    issuer_set = MapSet.new(issuers)
+    peer_idx = length(chain) - 1
 
-    # Check if any certificate in the chain matches our trusted certificates
+    # The first certificate of the chain that may anchor it: one that may
+    # sign for this host, at any place, or a trusted one that is the peer's
+    # own and stands for this host.
     match_result =
-      Enum.find_index(chain, fn cert ->
-        MapSet.member?(trusted_set, cert)
+      chain
+      |> Enum.with_index()
+      |> Enum.find(fn {cert, idx} ->
+        MapSet.member?(issuer_set, cert) or
+          (idx == peer_idx and MapSet.member?(trusted_set, cert) and
+             peer_anchor_allowed?(cert, peer))
       end)
 
     case match_result do
       nil ->
         # No match found, continue normal validation
-        Logger.warning("No matching certificate found in chain")
+        if Enum.any?(chain, &MapSet.member?(trusted_set, &1)) do
+          Logger.warning(
+            "A trusted certificate in the chain is not a CA trusted to sign for this host, " <>
+              "or not the peer's own for it; not taken as the trust anchor"
+          )
+        else
+          Logger.warning("No matching certificate found in chain")
+        end
+
         :unknown_ca
 
-      idx ->
-        anchor = Enum.at(chain, idx)
+      {anchor, idx} ->
+        # Found a matching certificate, use it as trust anchor
+        Logger.info(
+          "Found matching certificate at index #{idx} in chain, accepting as trust anchor"
+        )
 
-        if idx == length(chain) - 1 and not peer_anchor_allowed?(anchor, peer) do
-          :unknown_ca
-        else
-          # Found a matching certificate, use it as trust anchor
-          Logger.info(
-            "Found matching certificate at index #{idx} in chain, accepting as trust anchor"
-          )
-
-          {:trusted_ca, anchor}
-        end
+        {:trusted_ca, anchor}
     end
   end
 

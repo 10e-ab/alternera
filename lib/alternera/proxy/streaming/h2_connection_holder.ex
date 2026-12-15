@@ -96,6 +96,28 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
   # dispatched-but-unacked receive bytes.
   @max_conn_window_target @stream_window_target * @conn_window_stream_multiple
+  # The upstream socket is `active: true` (see `set_active/2`), so what the
+  # upstream sends faster than this process handles waits in its mailbox. An
+  # upstream that keeps to its windows cannot have more than the connection
+  # window there, plus the few frames the control-frame allowance lets
+  # through. Twice the window is therefore an upstream that sends frames
+  # nothing bounds (WINDOW_UPDATE, or DATA past its window) faster than they
+  # are handled: the connection ends (`check_mailbox/1`). The bytes are
+  # counted only when the mailbox holds `@mailbox_check_len` messages, and
+  # then at most once a second unless it has doubled since.
+  @mailbox_bytes_limit 2 * @max_conn_window_target
+  @mailbox_check_len 256
+  @mailbox_check_interval_ms 1_000
+  # HEADERS without END_STREAM one stream may bring before each further one
+  # is charged to the control-frame allowance: interim (1xx) heads, as many
+  # as the HTTP/1.1 client takes (`H1Connection`'s `@max_interim_responses`),
+  # and the final head.
+  @max_stream_heads 9
+  # HEADERS a stream this holder closed may still bring uncounted (a head,
+  # an interim head or two, trailers: frames that crossed our RST_STREAM),
+  # and how many such streams are remembered.
+  @late_headers_per_stream 4
+  @max_locally_closed 512
   # Upper bound on outbound DATA bytes buffered per stream when the upstream's
   # flow-control window is exhausted. Without this, a stalled upstream that
   # stops sending WINDOW_UPDATE lets `pending` grow unbounded (the send_data
@@ -1219,6 +1241,15 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           # along (PING, SETTINGS, empty DATA, PRIORITY, …); see
           # `charge_control_frames/2`. Tests lower it through `opts`.
           control_frames: H2ControlFrameAllowance.new(opts),
+          # Streams this holder closed before the upstream ended them, and how
+          # many HEADERS still in flight each may yet bring uncounted (see
+          # `late_headers/2`).
+          locally_closed: %{},
+          # The socket data waiting in the mailbox, measured when the mailbox
+          # is long (see `check_mailbox/1`). Tests lower the two limits.
+          mailbox_bytes_limit: Keyword.get(opts, :mailbox_bytes_limit, @mailbox_bytes_limit),
+          mailbox_check_len: Keyword.get(opts, :mailbox_check_len, @mailbox_check_len),
+          mailbox_checked: {0, System.monotonic_time(:millisecond)},
           peer_max_concurrent_streams: peer_max_concurrent_streams,
           load: load,
           peer_max_frame_size:
@@ -1638,7 +1669,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   @impl true
   def handle_info({tag, sock, data}, %{upstream_socket: sock} = state)
       when tag in [:tcp, :ssl] do
-    case H2FrameRouter.feed(state.router, data) do
+    state = check_mailbox(state)
+
+    case feed_unless_closing(state, data) do
+      :closing ->
+        {:stop, :normal, state}
+
       {:ok, frames, new_router} ->
         {empty_continuations, new_router} = H2FrameRouter.take_empty_continuations(new_router)
 
@@ -1839,12 +1875,137 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # connection. Frames replayed at init are the connector's handshake batch
   # and go straight to `handle_frame/2`.
   defp handle_upstream_frame(frame, state) do
-    state =
-      if H2ControlFrameAllowance.counts?(frame, &never_opened?(state, &1)),
-        do: charge_control_frames(state, 1),
-        else: state
+    {counts?, state} = counts_frame(frame, state)
+    state = if counts?, do: charge_control_frames(state, 1), else: state
 
     if Map.get(state, :closing?, false), do: state, else: handle_frame(frame, state)
+  end
+
+  # Whether the allowance counts `frame`. Beyond what the allowance knows by
+  # the frame alone, the holder counts what its own state shows to carry no
+  # progress: a GOAWAY after the first (each is a log line, a telemetry event
+  # and a message to every stream owner), and HEADERS a stream has no use for
+  # (each is an HPACK decode, and on an open stream a message to its owner
+  # that the owner relays to its client).
+  defp counts_frame({:goaway, _last_id, _code, _debug}, %{draining?: true} = state),
+    do: {true, state}
+
+  defp counts_frame({:headers, sid, end_stream?, _end_headers?, _block}, state) do
+    case state.streams do
+      %{^sid => _stream} when end_stream? ->
+        {false, state}
+
+      %{^sid => stream} ->
+        heads = Map.get(stream, :heads, 0) + 1
+        state = %{state | streams: Map.put(state.streams, sid, Map.put(stream, :heads, heads))}
+        {heads > @max_stream_heads, state}
+
+      _ ->
+        late_headers(state, sid)
+    end
+  end
+
+  defp counts_frame(frame, state) do
+    never_opened? = &never_opened?(state, &1)
+
+    {H2ControlFrameAllowance.counts?(frame, never_opened?) or
+       H2ControlFrameAllowance.upstream_counts?(frame, never_opened?), state}
+  end
+
+  # HEADERS for a stream this holder does not hold. Those that crossed our
+  # own RST_STREAM are the upstream's right to send, so a stream the holder
+  # closed first takes a few uncounted (`release_stream/3` remembers it);
+  # any other is counted. All of them are still decoded, to keep the HPACK
+  # table in step.
+  defp late_headers(state, sid) do
+    case state.locally_closed do
+      %{^sid => 1} ->
+        {false, %{state | locally_closed: Map.delete(state.locally_closed, sid)}}
+
+      %{^sid => left} ->
+        {false, %{state | locally_closed: Map.put(state.locally_closed, sid, left - 1)}}
+
+      _ ->
+        {true, state}
+    end
+  end
+
+  # The upstream ended these streams itself: it has nothing more to send on
+  # them.
+  defp remember_locally_closed(state, _sid, :end_stream), do: state
+  defp remember_locally_closed(state, _sid, {:peer_rst, _code}), do: state
+
+  defp remember_locally_closed(state, sid, _reason) do
+    closed = Map.put(state.locally_closed, sid, @late_headers_per_stream)
+
+    closed =
+      if map_size(closed) > @max_locally_closed,
+        do: Map.delete(closed, closed |> Map.keys() |> Enum.min()),
+        else: closed
+
+    %{state | locally_closed: closed}
+  end
+
+  # A read is not fed to the router once the mailbox check has ended the
+  # connection.
+  defp feed_unless_closing(%{closing?: true}, _data), do: :closing
+  defp feed_unless_closing(state, data), do: H2FrameRouter.feed(state.router, data)
+
+  # The socket is `active: true`, so nothing stops the upstream sending
+  # faster than this process handles. DATA is held to the receive windows and
+  # most other frames to the control-frame allowance, but both are enforced
+  # when a frame is handled, which is after it has waited here: and
+  # WINDOW_UPDATE for the connection or an open stream is counted by neither.
+  # So the mailbox itself is bounded. A length says little (a message is one
+  # socket read, a few bytes or 64 KiB, and callers' casts wait here too), so
+  # past `mailbox_check_len` messages the socket data among them is summed,
+  # and past `mailbox_bytes_limit` the connection ends. Timers, `:DOWN`s and
+  # callers' resets wait behind that data, so nothing else would end it.
+  defp check_mailbox(state) do
+    {:message_queue_len, len} = Process.info(self(), :message_queue_len)
+    {last_len, last_at} = state.mailbox_checked
+
+    if len >= state.mailbox_check_len do
+      now = System.monotonic_time(:millisecond)
+
+      if len >= 2 * last_len or now - last_at >= @mailbox_check_interval_ms do
+        measure_mailbox(%{state | mailbox_checked: {len, now}}, len)
+      else
+        state
+      end
+    else
+      if last_len == 0, do: state, else: %{state | mailbox_checked: {0, last_at}}
+    end
+  end
+
+  defp measure_mailbox(%{upstream_socket: sock} = state, len) do
+    {:messages, messages} = Process.info(self(), :messages)
+
+    bytes =
+      Enum.reduce(messages, 0, fn
+        {tag, ^sock, data}, sum when tag in [:tcp, :ssl] and is_binary(data) ->
+          sum + byte_size(data)
+
+        _other, sum ->
+          sum
+      end)
+
+    if bytes > state.mailbox_bytes_limit do
+      Logger.error(
+        "[H2ConnectionHolder] upstream #{inspect(state.host)}:#{inspect(state.port)} sent " <>
+          "#{bytes} bytes (#{len} messages waiting) faster than they are handled, past the " <>
+          "#{state.mailbox_bytes_limit} its receive windows allow — " <>
+          "GOAWAY(ENHANCE_YOUR_CALM), closing #{map_size(state.streams)} stream(s)"
+      )
+
+      send_frame(state, encode_goaway(0, @h2_enhance_your_calm))
+
+      state
+      |> broadcast_close({:protocol_error, :mailbox_flood})
+      |> Map.put(:closing?, true)
+    else
+      state
+    end
   end
 
   # A stream id this holder has not opened: ours are odd and allocated in
@@ -1855,7 +2016,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # Nothing else bounds these frames: DATA is held to the receive windows we
   # grant, but every PING and SETTINGS makes us write an ACK, and an empty
   # DATA, a PRIORITY or a WINDOW_UPDATE for a stream never opened costs a parse
-  # and a dispatch for nothing. The forward door dials arbitrary origins, so
+  # and a dispatch for nothing, as do the frames `counts_frame/2` adds (a
+  # PUSH_PROMISE, an ACK, a repeated GOAWAY, HEADERS no stream has a use
+  # for). The forward door dials arbitrary origins, so
   # past the allowance the upstream is told GOAWAY(ENHANCE_YOUR_CALM) and the
   # connection ends with every stream on it.
   defp charge_control_frames(state, count) do
@@ -1866,7 +2029,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       :spent ->
         Logger.error(
           "[H2ConnectionHolder] upstream #{inspect(state.host)}:#{inspect(state.port)} sent more " <>
-            "PING/SETTINGS/empty frames than the allowance of " <>
+            "PING/SETTINGS/PUSH_PROMISE/GOAWAY/empty or unwanted frames than the allowance of " <>
             "#{H2ControlFrameAllowance.describe(state.control_frames)} — " <>
             "GOAWAY(ENHANCE_YOUR_CALM), closing #{map_size(state.streams)} stream(s)"
         )
@@ -3100,6 +3263,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
       {%{monitor_ref: mref, caller: caller, ref: ref, pending_size: pending_size}, streams} ->
         Process.demonitor(mref, [:flush])
+        state = remember_locally_closed(state, sid, reason)
 
         # W5.4: the released stream's window-blocked backlog leaves the
         # holder-aggregate pending accounting with it.
@@ -3271,8 +3435,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # this holder grants (at most 4 MiB a stream, 16 MiB the connection): the credit is
   # the backpressure, not the socket (see the RECEIVE-SIDE BACKPRESSURE
   # INVARIANT above), and DATA past a window is refused when it is handled.
-  # Frames that are not DATA (PING, SETTINGS, PRIORITY, empty frames) are
-  # bounded by the control-frame allowance instead (`charge_control_frames/2`).
+  # Frames that are not DATA and carry no progress (PING, SETTINGS, PRIORITY,
+  # PUSH_PROMISE, a repeated GOAWAY, empty frames) are bounded by the
+  # control-frame allowance instead (`counts_frame/2`). Both are enforced
+  # when a frame is handled, and WINDOW_UPDATE by neither, so the socket data
+  # waiting in the mailbox is itself held to twice the connection window
+  # (`check_mailbox/1`).
   defp set_active(socket, :tls), do: :ssl.setopts(socket, active: true)
   defp set_active(socket, :tcp), do: :inet.setopts(socket, active: true)
 

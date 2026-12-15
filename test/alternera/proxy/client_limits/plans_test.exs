@@ -151,6 +151,29 @@ defmodule Alternera.Proxy.ClientLimits.PlansTest do
     assert {:ok, _} = ClientLimits.check(tenant.id, at, auth, "10.0.0.1", opts)
   end
 
+  # F49: an IPv6 subscriber is routed a whole /64; counting each address
+  # would hand an anonymous client a fresh bucket per address.
+  test "an anonymous client is counted by its IPv6 /64", ctx do
+    %{tenant: tenant, site: site, tables: tables} = ctx
+    anonymous = plan!(tenant, %{rate_requests: 1, rate_per_seconds: 60})
+    set!(site, tenant, %{sign_in: :optional, anonymous_usage_plan_id: anonymous.id})
+    :ok = Plans.load(tables[:plans], tenant.id)
+
+    opts = Keyword.merge(tables, now_us: 0, now: ~U[2026-11-04 12:00:00Z])
+    at = scope(site, :optional)
+
+    assert {:ok, _} = ClientLimits.check(tenant.id, at, nil, "2001:db8:1:2::1", opts)
+
+    assert {:refuse, :rate_limited, _ms, _fields} =
+             ClientLimits.check(tenant.id, at, nil, {0x2001, 0xDB8, 1, 2, 9, 9, 9, 9}, opts)
+
+    assert {:ok, _} = ClientLimits.check(tenant.id, at, nil, "2001:db8:1:3::1", opts)
+    assert {:ok, _} = ClientLimits.check(tenant.id, at, nil, "10.0.0.1", opts)
+
+    assert {:refuse, :rate_limited, _, _} =
+             ClientLimits.check(tenant.id, at, nil, "10.0.0.1", opts)
+  end
+
   test "check_with_plan names the plan counted against, a refusal's too", ctx do
     %{tenant: tenant, site: site, tables: tables} = ctx
     plan = plan!(tenant, %{rate_requests: 1, rate_per_seconds: 60})

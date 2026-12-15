@@ -201,7 +201,12 @@ a trust anchor, the way a Java trust store does, which is why
 extracting a server's own certificate is enough. A server's own
 certificate is trusted for one host: the one it was extracted from or
 imported for, which is stored with it, or a host its own names cover.
-Presented by any other host it is refused, so the key of one internal
+Presented by any other host it is refused, and it does not sign for
+another host either: a certificate in the list is taken as an issuer
+only when it is a CA (`CA:TRUE` in its basic constraints, and
+certificate signing in its key usage where that is present), and a CA
+stored with a host, such as an extracted self-signed certificate,
+signs for that host alone. So the key of one internal
 server cannot answer for the tenant's other upstreams. A certificate
 uploaded as a file has no host stored with it, so as a server's own
 certificate it works only where its names match; extract it from the
@@ -230,8 +235,8 @@ ten per page.
 **Upload Certificate** takes a **Name**, an optional description, the
 **Certificate (PEM)**, an optional **Intermediate Chain (PEM,
 optional)**, the **Private Key (PEM)** — plaintext, traditional
-encrypted PEM or PKCS#8 with PBES2 — a **Key Password** when the key is
-encrypted, and **Host Patterns**, one per line: an exact hostname or IP
+encrypted PEM or PKCS#8 with PBES2 (at most 1,000,000 PBKDF2
+iterations) — a **Key Password** when the key is encrypted, and **Host Patterns**, one per line: an exact hostname or IP
 address, or a wildcard such as `*.partner.example.com`, which matches
 every host below `partner.example.com` at any depth
 (`api.partner.example.com`, `a.b.partner.example.com`) but never

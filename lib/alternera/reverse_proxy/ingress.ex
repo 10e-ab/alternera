@@ -89,7 +89,11 @@ defmodule Alternera.ReverseProxy.Ingress do
     case claim_slots(pinned_entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(pinned_entry.tenant_id)
-        ConnectionTracker.tag_current_site(pinned_entry.site_id)
+
+        ConnectionTracker.tag_current_site(
+          pinned_entry.site_id,
+          Map.get(pinned_entry, :security_policy)
+        )
 
         # `H2HolderCodec` (like every H2 dispatch site) expects the 24-byte
         # client connection preface to have been consumed by its caller —
@@ -202,7 +206,7 @@ defmodule Alternera.ReverseProxy.Ingress do
     case claim_slots(entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(entry.tenant_id)
-        ConnectionTracker.tag_current_site(entry.site_id)
+        ConnectionTracker.tag_current_site(entry.site_id, Map.get(entry, :security_policy))
         connection_type = if meta.transport == :tls, do: :https, else: :http
         inbound_id = record_inbound(socket, entry, meta, connection_type)
         dispatch(socket, entry, meta, :h1, client_ip, inbound_id, initial_data: initial_data)
@@ -410,12 +414,23 @@ defmodule Alternera.ReverseProxy.Ingress do
     if valid_host_field?(parsed.host) do
       case SiteCache.match(host) do
         {:ok, host_site} ->
-          if pinned_entry != nil and host_site.site_id != pinned_entry.site_id do
-            {:refuse, 421, :sni_host_mismatch,
-             "SNI/Host cross-site mismatch (client=#{client_ip} " <>
-               "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
-          else
-            check_absolute_form(parsed, host_site, client_ip)
+          cond do
+            pinned_entry != nil and host_site.site_id != pinned_entry.site_id ->
+              {:refuse, 421, :sni_host_mismatch,
+               "SNI/Host cross-site mismatch (client=#{client_ip} " <>
+                 "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
+
+            pinned_entry == nil and client_certificate_required?(host_site) ->
+              # The plain listener has no handshake to ask for a certificate
+              # in, so a site that requires one is not served on it at all:
+              # the same 421 an unknown Host gets, attributed to the site.
+              {:refuse, 421, :client_certificate_required,
+               "site #{host_site.hostname} requires a client certificate and is " <>
+                 "served only over TLS (client=#{client_ip}) — refused on the plain listener",
+               host_site}
+
+            true ->
+              check_absolute_form(parsed, host_site, client_ip)
           end
 
         :no_match ->
@@ -438,6 +453,9 @@ defmodule Alternera.ReverseProxy.Ingress do
   # `:` (the port separator) and `[`/`]` (IPv6 literals) must stay legal —
   # this runs on the raw field value, before `strip_port/1`.
   defdelegate valid_host_field?(host), to: H1Grammar
+
+  defp client_certificate_required?(entry),
+    do: Map.get(entry, :client_certificate) == :required
 
   # Absolute-form request lines are routed by THEIR authority: forwarded
   # only when it names the already-matched site, else 421 — the reverse

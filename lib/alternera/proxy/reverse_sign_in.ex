@@ -43,9 +43,10 @@ defmodule Alternera.Proxy.ReverseSignIn do
   presented a credential that does not sign in (an unknown or revoked key, a
   bad signature, an expired token, a certificate of no client), what a
   client guessing keys produces; the codecs count it against the client
-  address in `Proxy.AuthRateLimiter`, as the forward door counts a wrong
-  password, and refuse an address that is blocked with 429 before they ask
-  this module. `{:refuse, detail}`: nothing was presented where the site
+  address in the site's bucket of `Proxy.AuthRateLimiter`
+  (`AuthRateLimiter.site_key/2`), as the forward door counts a wrong
+  password, and answer a request from an address that is blocked through
+  `check_blocked/3`: 429 unless its credential signs in. `{:refuse, detail}`: nothing was presented where the site
   requires it, two credentials name different clients, or the proxy could
   not check what was presented (a lookup failed, an issuer's key set
   cannot be fetched: `{:unavailable, detail}` from the method), none of
@@ -58,6 +59,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   alias Alternera.Proxy.AccessToken
   alias Alternera.Proxy.ApiKeySignIn
   alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.SSL.ProxyClientCertStore
@@ -92,6 +94,46 @@ defmodule Alternera.Proxy.ReverseSignIn do
   @spec signs_in?(map() | nil) :: boolean()
   def signs_in?(nil), do: false
   def signs_in?(reverse), do: Map.get(reverse, :sign_in, :open) in [:optional, :required]
+
+  @doc """
+  The answer for a request from an address `AuthRateLimiter` has blocked at
+  this site: `check/3`'s when it signs the request in, else `:blocked`
+  (429), and nothing more is counted.
+
+  A blocked address is shared by every client behind it (a balancer in
+  front, a NAT), so refusing before the credential is read would lock out
+  the clients whose keys and tokens are good. Those credentials cannot be
+  guessed and are cheap to check (a key by its hash, a token by its
+  signature against a cached key set), so checking them gives a guesser
+  nothing. A site with an introspection issuer is the exception: an
+  unknown opaque token costs a call to the provider, so a blocked address
+  is refused there before anything is read.
+
+  An API key that is not in `ApiKeySignIn`'s cache costs a database read,
+  and an unknown key is never cached, so a blocked address may cause such
+  reads only within `AuthRateLimiter.blocked_lookup_allowed?/1`'s budget
+  for `limiter_key`; past it, a key never seen is not read and the request
+  is answered 429. A key that signed in before is read again past its TTL
+  without asking (`ApiKeySignIn`'s `cached/2`), so spending the budget on
+  unknown keys locks no good client out.
+
+  No sign-in method takes a secret its client chose: keys are minted with
+  192 random bits (`Accounts.ClientApiKey`), tokens are signed.
+  """
+  @spec check_blocked(map(), [{String.t(), String.t()}], String.t() | nil, term()) ::
+          {:signed_in, map(), [String.t()]} | :blocked
+  def check_blocked(reverse, headers, tenant_id, limiter_key) do
+    if :jwt in accepted(reverse) and JwtSignIn.introspects?(reverse) do
+      :blocked
+    else
+      gate = fn -> AuthRateLimiter.blocked_lookup_allowed?(limiter_key) end
+
+      case check(Map.put(reverse, :key_lookup_gate, gate), headers, tenant_id) do
+        {:signed_in, _identity, _drop} = signed_in -> signed_in
+        _other -> :blocked
+      end
+    end
+  end
 
   @doc "The sign-in methods a site may accept."
   @spec methods() :: [atom()]

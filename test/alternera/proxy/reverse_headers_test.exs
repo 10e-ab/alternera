@@ -74,4 +74,20 @@ defmodule Alternera.Proxy.ReverseHeadersTest do
       assert ReverseHeaders.server_timing(%{}) == nil
     end
   end
+
+  describe "forwarded_twin?/1" do
+    test "a forwarded header spelled with `_` or `.` for `-`, in any case" do
+      for name <- ~w(X_Forwarded_For x_forwarded_for X-Forwarded_For X.Forwarded.Proto
+                     x_forwarded_host X_Real_IP x.real-ip) do
+        assert ReverseHeaders.forwarded_twin?(name), name
+      end
+    end
+
+    test "not the names themselves, nor any other header" do
+      for name <- ~w(X-Forwarded-For x-real-ip Forwarded X_Forwarded_Port X_Forwarded_Fo
+                     X_Client_IP Content_Length x_kept_header_x) do
+        refute ReverseHeaders.forwarded_twin?(name), name
+      end
+    end
+  end
 end

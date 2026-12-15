@@ -14,6 +14,7 @@ defmodule Alternera.Integration.ReplayReverseSiteTest do
   import Alternera.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
   import Alternera.TestHelpers, only: [assert_eventually: 1]
 
+  alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ReplayExecutor
   alias Alternera.TrafficRepo
   alias AlterneraWeb.PipelinesLive.ReplayRequest
@@ -28,7 +29,7 @@ defmodule Alternera.Integration.ReplayReverseSiteTest do
     listeners = start_reverse_listeners!()
     tenant = create_reverse_tenant!()
     host = unique_hostname("replay")
-    create_reverse_site!(tenant, hostname: host, answer_only: true)
+    site = create_reverse_site!(tenant, hostname: host, answer_only: true)
     refresh_site_cache()
 
     insert_pipeline(%{
@@ -46,7 +47,7 @@ defmodule Alternera.Integration.ReplayReverseSiteTest do
       ]
     })
 
-    %{tenant: tenant, host: host, http_port: listeners.http_port}
+    %{tenant: tenant, site: site, host: host, http_port: listeners.http_port}
   end
 
   defp replay(ctx, overrides \\ %{}) do
@@ -127,6 +128,66 @@ defmodule Alternera.Integration.ReplayReverseSiteTest do
 
       assert request.url == "https://#{host}/"
     end
+  end
+
+  # F53: the host picks the site, and with it the tenant the request runs
+  # and is recorded in, from loopback; another tenant's site, or a name no
+  # site of this tenant has, never reaches the reverse door.
+  @tag capture_log: true
+  test "a host that is another tenant's site is refused, not dialled", ctx do
+    other_tenant = create_reverse_tenant!()
+    other_host = unique_hostname("replay-other")
+    create_reverse_site!(other_tenant, hostname: other_host, answer_only: true)
+    refresh_site_cache()
+
+    {result, trace_id} =
+      replay(ctx, %{url: "http://#{other_host}/parts/1", headers: [{"Host", other_host}]})
+
+    assert {:error, message} = result
+    assert message =~ "not a reverse site of this tenant"
+
+    {unknown, _} = replay(ctx, %{url: "http://nowhere.invalid/", headers: []})
+    assert {:error, _} = unknown
+
+    Process.sleep(200)
+    assert recorded(trace_id) == []
+  end
+
+  # The plain listener routes by the `Host` row the user's headers keep, so
+  # a URL of this tenant's site with another tenant's name in `Host` would
+  # reach that site.
+  @tag capture_log: true
+  test "a Host row naming another tenant's site is refused, not dialled", ctx do
+    other_tenant = create_reverse_tenant!()
+    other_host = unique_hostname("replay-other")
+    create_reverse_site!(other_tenant, hostname: other_host, answer_only: true)
+    refresh_site_cache()
+
+    {result, trace_id} = replay(ctx, %{headers: [{"host", "#{other_host}:80"}]})
+
+    assert {:error, message} = result
+    assert message =~ "#{other_host} is not a reverse site of this tenant"
+
+    Process.sleep(200)
+    assert recorded(trace_id) == []
+  end
+
+  # F91: a replay reaches the reverse door from 127.0.0.1, so its failed
+  # sign-ins counted against the address every loopback flow of the proxy
+  # (forward-door replays, token fetches, key-set fetches) comes from.
+  test "failed sign-ins of replays block loopback at that site only", ctx do
+    update_reverse_site!(ctx.site, %{sign_in: :required})
+
+    for _ <- 1..10 do
+      {result, _} =
+        replay(ctx, %{headers: [{"Host", ctx.host}, {"Authorization", "Bearer alternera_ck_x"}]})
+
+      assert {:ok, %{status: 401}} = result
+    end
+
+    assert AuthRateLimiter.blocked?(AuthRateLimiter.site_key(ctx.site.id, "127.0.0.1"))
+
+    refute AuthRateLimiter.blocked?("127.0.0.1")
   end
 
   test "with the listener off it says so", ctx do

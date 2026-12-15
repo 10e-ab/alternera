@@ -323,7 +323,17 @@ connection is definitively unauthenticated: an IP already over the failure
 threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
 failure recorded against their IP. `AuthRateLimiter` blocks a source after
 `failed_auth_max_attempts` failures (default 10) for
-`failed_auth_block_duration_ms` (default one minute). Failures are counted
+`failed_auth_block_duration_ms` (default one minute). A source is its
+address (an IPv4-mapped one in its IPv4 form). An IPv6 address is counted
+twice: as itself, blocked at the same threshold, and by its /64
+(`IpBlock.client_prefix/1`), which counts addresses, not failures. An
+address counts at its /64 once, when its own row starts (until cleanup
+removes the row), and the /64 is blocked once
+`failed_auth_max_attempts` of its addresses have failed. A client with a
+stale password that retries after every block stays one address, so it
+never blocks the rest of its LAN, while a client rotating through the
+addresses of its /64 gets fewer than ten tries from each before the /64
+is blocked. A blocked source counts no further. Failures are counted
 with `:ets.update_counter/4`, so a burst that arrives together over many
 connections is counted in full. Without the
 `blocked?/1` check here, the front door could only ever answer 407 and a
@@ -582,7 +592,10 @@ satisfied, while a missing credential is a refusal only when the
 registration's `:all` policy owes `:password`. A credential with no
 certificate selects the identity on its own (evaluated credential-first
 by the channel itself, with its own refusals, so an ambient IP allowlist
-hit cannot override it). Neither certificate nor credential leaves the
+hit cannot override it), and its client's allowed networks are then
+checked against the observed peer address as for a per-request password
+(`SecureIngress.within_client_networks/2`: `:source_not_allowed` outside
+them, `:networks_unavailable` when the list could not be read). Neither certificate nor credential leaves the
 connection anonymous, with the asserted client address dropped as a spoof
 guard. The asserted address is attribution only: it
 never satisfies the `:ip` method, and the observed peer address feeds the
@@ -611,14 +624,16 @@ existed on neither side. And it becomes the `:ip` of the connection's
 it every relayed connection would be attributed to the relay's address.
 
 Not every refusal feeds `AuthRateLimiter`. A malformed or oversized
-preamble, an invalid credential and a credential naming a different user
-than the certificate count as failed authentications against the observed
+preamble, an invalid credential, a credential naming a different user
+than the certificate and a credential from outside its client's allowed
+networks count as failed authentications against the observed
 address, and once that address is blocked a credential-bearing channel
 from it is refused before its credential is evaluated. A preamble that
 never arrived (read error, timeout) does not count, and neither do two
 configuration faults that repeat on every connection: a preamble without
 a credential for a user whose `:all` policy owes `:password`, and an
-`:all` policy selecting a method the channel path cannot evaluate. Counting
+`:all` policy selecting a method the channel path cannot evaluate (an
+allowed-networks list that could not be read is not counted either). Counting
 those would block the relay's shared address within seconds and take
 every other user behind it down with it; they are logged instead.
 

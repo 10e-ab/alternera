@@ -251,7 +251,8 @@ defmodule Alternera.Mcp.CertificateTools do
 
       argument :pinned_host, :string do
         description "Optional host to accept this certificate for when it is the upstream's " <>
-                      "own certificate rather than a CA. Leave it empty for a CA, or for a " <>
+                      "own certificate rather than a CA. Leave it empty for a CA (a CA " <>
+                      "stored with a host signs for that host only), or for a " <>
                       "certificate that is accepted only for a host its own names cover."
       end
 

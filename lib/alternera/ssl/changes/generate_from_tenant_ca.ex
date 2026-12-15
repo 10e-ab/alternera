@@ -38,6 +38,16 @@ defmodule Alternera.SSL.Changes.GenerateFromTenantCa do
 
   @impl true
   def change(changeset, _opts, context) do
+    # All of it runs in before_action, i.e. AFTER policy authorization:
+    # decrypting the tenant CA key and minting a leaf (three `openssl`
+    # processes) is expensive, and `change/3` runs when the changeset is
+    # built, before `authorize`, so a caller the policies refuse would have
+    # the node do that work, with the CA key of the tenant it named, for
+    # nothing.
+    Ash.Changeset.before_action(changeset, &generate(&1, context))
+  end
+
+  defp generate(changeset, context) do
     subjects = Ash.Changeset.get_argument(changeset, :subjects) || []
     validity_days = Ash.Changeset.get_argument(changeset, :validity_days)
     tenant_id = tenant_id(changeset, context)

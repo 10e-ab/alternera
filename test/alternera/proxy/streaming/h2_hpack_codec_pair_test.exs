@@ -89,6 +89,60 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPairTest do
     end
   end
 
+  # The holder's upstream encoder is shared by every client of a tenant that
+  # reaches one origin: a stored credential was sent as one index byte the
+  # next time anyone sent the same value, which the frame size gives away.
+  describe "encode/2 — credentials are never indexed" do
+    test "a repeated credential is sent as a literal each time and stays out of the table" do
+      headers = [
+        {":method", "GET"},
+        {":authority", "api.example"},
+        {"authorization", "Bearer s3cret-value"},
+        {"cookie", "sid=abc123"},
+        {"x-api-key", "k-123456"},
+        {"x-session-id", "sess-1"},
+        {"accept", "application/json"}
+      ]
+
+      {:ok, first, enc} = H2HpackCodecPair.encode(pair(), headers)
+      {:ok, second, enc} = H2HpackCodecPair.encode(enc, headers)
+
+      stored = for {name, value} <- enc.encoder.entries, do: name <> ": " <> value
+      assert "accept: application/json" in stored
+      assert ":authority: api.example" in stored
+
+      for name <- ~w(authorization cookie x-api-key x-session-id) do
+        refute Enum.any?(stored, &String.starts_with?(&1, name <> ":")), "#{name} was stored"
+      end
+
+      # What was stored is an index byte the second time; the credentials are
+      # their whole value again.
+      assert byte_size(second) < byte_size(first)
+
+      credentials = Enum.filter(headers, fn {name, _} -> H2HpackCodecPair.never_index?(name) end)
+      # The first block also carries the encoder's table size update
+      # (`new_encoder/1` resizes it), so the second and third are compared.
+      {:ok, _alone_first, alone_enc} = H2HpackCodecPair.encode(pair(), credentials)
+      {:ok, alone_second, alone_enc} = H2HpackCodecPair.encode(alone_enc, credentials)
+      {:ok, alone_third, _} = H2HpackCodecPair.encode(alone_enc, credentials)
+      assert byte_size(alone_third) == byte_size(alone_second)
+
+      # A peer's decoder sees the "never indexed" representation (RFC 7541
+      # §6.2.3) and reads the list unchanged.
+      {:ok, decoded, _} = H2HpackCodecPair.decode(pair(), first)
+      assert decoded == headers
+    end
+
+    test "pseudo-headers and ordinary headers are indexed" do
+      refute H2HpackCodecPair.never_index?(":authority")
+      refute H2HpackCodecPair.never_index?("accept")
+      refute H2HpackCodecPair.never_index?("content-type")
+      assert H2HpackCodecPair.never_index?("proxy-authorization")
+      assert H2HpackCodecPair.never_index?("set-cookie")
+      assert H2HpackCodecPair.never_index?("x-auth-token")
+    end
+  end
+
   describe "encode/2 — list, not map" do
     test "encode preserves header list ORDER end-to-end" do
       headers = [

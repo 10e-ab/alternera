@@ -383,6 +383,69 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       assert {@rst_stream, 5, <<@cancel::32>>} in frames_written(client, codec_sock)
     end
 
+    # Each connection WINDOW_UPDATE used to pop and re-queue every queue, so
+    # a client that held thousands of responses behind closed stream windows
+    # made one 13-byte frame cost work in proportion to all of them, and
+    # nothing counted the frame.
+    test "a connection WINDOW_UPDATE passes over queues behind closed stream windows, and is charged for them",
+         %{codec_sock: codec_sock} do
+      sids = for n <- 0..599, do: 2 * n + 1
+
+      state =
+        state_with_streams(codec_sock, sids,
+          control_frame_burst: 4,
+          control_frame_refill_per_second: 0
+        )
+
+      state = Enum.reduce(sids, state, &upstream_data(&2, &1, "response"))
+      queued = state.pending_send
+      assert state.pending_send_total == 600 * byte_size("response")
+
+      # 600 queues passed over are two frames of the allowance: the first
+      # update spends two of four, the second the rest.
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 0, 1})
+      assert state.open?
+      assert state.pending_send == queued
+
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 0, 1})
+      assert state.open?
+
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 0, 1})
+      refute state.open?
+    end
+
+    test "a page's worth of queues behind their windows is never charged, and an open one drains",
+         %{client: client, codec_sock: codec_sock} do
+      sids = [1, 3, 5]
+
+      state =
+        state_with_streams(codec_sock, sids,
+          control_frame_burst: 1,
+          control_frame_refill_per_second: 0
+        )
+
+      state = Enum.reduce(sids, state, &upstream_data(&2, &1, "response"))
+
+      state =
+        Enum.reduce(1..50, state, fn _, state ->
+          H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 0, 1})
+        end)
+
+      assert state.open?
+
+      # Stream 3's own window opens while the connection's is spent: nothing
+      # goes; the connection's update lets it out.
+      flow = state.flow
+      state = %{state | flow: %{flow | connection_send: 0}}
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 3, 100})
+      assert state.pending_send_bytes[3] == byte_size("response")
+
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 0, 100})
+      assert state.pending_send_bytes[3] == 0
+      assert state.pending_send_total == 2 * byte_size("response")
+      assert {0x0, 3, "response"} in frames_written(client, codec_sock)
+    end
+
     test "the connection cap is four times the stream cap" do
       assert H2HolderCodec.pending_send_caps() == %{
                per_stream: 16 * 1024 * 1024,

@@ -46,7 +46,10 @@ defmodule Alternera.Proxy.SiteCache do
   a connection is pinned to its site when it is admitted, and would
   otherwise go on being served after the site was disabled or deleted. A
   site that is still served keeps its connections, with the configuration
-  they resolved when they were admitted.
+  they resolved when they were admitted, unless its sign-in or
+  client-certificate settings changed: those connections are closed too
+  (the entry's `security_policy`), so a tightened site reaches clients that
+  stay connected.
   """
 
   use GenServer
@@ -84,7 +87,8 @@ defmodule Alternera.Proxy.SiteCache do
           sign_in: :open | :optional | :required,
           api_key_header: String.t() | nil,
           cert_id: String.t() | nil,
-          hostname: String.t()
+          hostname: String.t(),
+          security_policy: non_neg_integer()
         }
 
   # ────────────────────────────────────────────────────────────────────
@@ -395,11 +399,12 @@ defmodule Alternera.Proxy.SiteCache do
   # A connection is pinned to its site when the ingress admits it, and a
   # WebSocket or an idle keep-alive connection asks nothing of this table
   # again. A site that has left the table (disabled, deleted, or absent
-  # because a gating layer went off) therefore has its connections closed
+  # because a gating layer went off), or whose security policy changed
+  # since a connection was admitted, therefore has those connections closed
   # here, on every reload: the one a write on this node triggers, and the
   # periodic one that brings in a write made on another node.
   defp close_unserved_connections(rows) do
-    served = for {_key, entry} <- rows, do: entry.site_id
+    served = for {_key, entry} <- rows, do: {entry.site_id, entry.security_policy}
     _closed = ConnectionTracker.close_sites_not_in(served)
     :ok
   end
@@ -527,6 +532,24 @@ defmodule Alternera.Proxy.SiteCache do
       client_cas: client_cas(site),
       hostname: hostname_row.hostname
     }
+    |> put_security_policy()
+  end
+
+  # A connection resolves the sign-in and client-certificate settings once,
+  # when it is admitted (`Ingress.dispatch/7` copies them into the codec's
+  # `reverse` context, and the client certificate is asked for in the
+  # handshake). The hash of those settings tags the connection
+  # (`ConnectionTracker.set_site/3`), and a reload that finds a different
+  # hash closes it (`close_unserved_connections/1`), so tightening a site
+  # reaches clients that stay connected.
+  defp put_security_policy(entry) do
+    policy =
+      :erlang.phash2(
+        {entry.sign_in, entry.sign_in_methods, entry.api_key_header, entry.trusted_issuer_ids,
+         entry.pass_token_upstream, entry.client_certificate, entry.client_cas}
+      )
+
+    Map.put(entry, :security_policy, policy)
   end
 
   defp client_cas(%{client_certificate: :off}), do: []

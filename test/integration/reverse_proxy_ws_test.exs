@@ -132,6 +132,24 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
       assert head_values(head, "x-forwarded-host") == [ctx.host]
     end
 
+    # An upstream that maps headers to CGI variables reads `X_Forwarded_For`
+    # as `X-Forwarded-For`: the twins leave with the client's own copies.
+    test "the `_` and `.` twins of the forwarded headers never reach the upstream", ctx do
+      head =
+        ws_upgrade_head(ctx, [
+          {"X_Forwarded_For", "10.0.0.1"},
+          {"X.Forwarded.Proto", "https"},
+          {"X_Real_IP", "10.0.0.1"},
+          {"X_Kept", "1"}
+        ])
+
+      assert head_values(head, "x_forwarded_for") == []
+      assert head_values(head, "x.forwarded.proto") == []
+      assert head_values(head, "x_real_ip") == []
+      assert head_values(head, "x_kept") == ["1"]
+      assert head_values(head, "x-forwarded-for") == ["127.0.0.1"]
+    end
+
     test "injects the forwarded trio when the client sent none", ctx do
       head = ws_upgrade_head(ctx, [])
 

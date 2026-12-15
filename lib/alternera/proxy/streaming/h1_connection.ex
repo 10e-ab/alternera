@@ -35,6 +35,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   alias Alternera.Proxy.Streaming.H1ChunkedDecoder
   alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.Proxy.Streaming.Http1Head
+  alias Alternera.Proxy.Streaming.UpstreamTlsResumption
   alias Alternera.Proxy.TlsInfoExtractor
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
@@ -1184,9 +1185,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
       {:packet, :raw},
       {:alpn_advertised_protocols, ["http/1.1"]},
       {:server_name_indication, String.to_charlist(host)},
-      {:versions, [:"tlsv1.3", :"tlsv1.2"]},
-      {:session_tickets, :auto},
-      {:reuse_sessions, true}
+      {:versions, [:"tlsv1.3", :"tlsv1.2"]}
     ]
 
     case tenant_tls_opts(tenant_id, host) do
@@ -1205,7 +1204,10 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         {:error, {:client_identity_changed, expected_fp, actual_fp}}
 
       {:ok, tenant_opts, _actual_fp} ->
-        opts = base_opts ++ tenant_opts ++ explicit_tls_opts
+        # No session is resumed, whatever the options say: OTP's ticket
+        # store and session cache are shared by every tenant and client
+        # identity on the node (see `UpstreamTlsResumption`).
+        opts = UpstreamTlsResumption.enforce(base_opts ++ tenant_opts ++ explicit_tls_opts)
 
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
         # is measured separately from TLS negotiation for the outbound row's

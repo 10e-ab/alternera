@@ -794,7 +794,10 @@ defmodule Alternera.Proxy.SecureIngress do
            "proxy-authorization" => "Basic " <> credential
          }) do
       {:ok, resolved} ->
-        enforce_certless_policy(resolved, client_ip)
+        with {:ok, _auth_info} = ok <- enforce_certless_policy(resolved, client_ip),
+             :ok <- within_client_networks(resolved.client_id, client_ip) do
+          ok
+        end
 
       {:error, _reason} ->
         # Never fall back to "the IP matched some other user" — that silent
@@ -835,6 +838,35 @@ defmodule Alternera.Proxy.SecureIngress do
       true ->
         # :all over [:password] alone.
         {:ok, channel_auth_info(resolved, client_ip)}
+    end
+  end
+
+  # The client's allowed networks (`Proxy.ClientNetworks`), the second layer
+  # over every sign-in method, checked against the OBSERVED peer address as
+  # `Authenticator.authenticate/2` checks a per-request password and
+  # `resolve_identity/3` a certificate: a channel credential is a password,
+  # and without this a password the admin confined to some networks would
+  # open a channel from anywhere. An asserted client-ip never stands in for
+  # the observed one (Q2). A list that could not be read refuses under its
+  # own reason, not counted against the address.
+  defp within_client_networks(client_id, client_ip) do
+    case ClientNetworks.check(client_id, client_ip) do
+      :ok ->
+        :ok
+
+      {:error, detail} ->
+        Logger.warning(
+          "[SecureIngress] rpsr/1 channel credential of client #{client_id} refused: #{detail}"
+        )
+
+        {:error, :source_not_allowed}
+
+      {:unavailable, detail} ->
+        Logger.error(
+          "[SecureIngress] allowed networks of client #{client_id} could not be read: #{detail}"
+        )
+
+        {:error, :networks_unavailable}
     end
   end
 
@@ -981,6 +1013,9 @@ defmodule Alternera.Proxy.SecureIngress do
   # node cannot evaluate the user's policy. Refuse, shout, do not punish
   # the relay's address for it.
   defp preamble_auth_refusal?({:unsupported_auth_method, _method}), do: false
+  # The client's allowed networks could not be read: nothing was found wrong
+  # with the credential or the address (logged in `within_client_networks/2`).
+  defp preamble_auth_refusal?(:networks_unavailable), do: false
   defp preamble_auth_refusal?(_reason), do: true
 
   @doc """
