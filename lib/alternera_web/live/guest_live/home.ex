@@ -201,7 +201,7 @@ defmodule AlterneraWeb.GuestLive.Home do
             <div class="alternera-home-who">
               <%= case open do %>
                 <% [] -> %>
-                  Working normally · no open alerts
+                  {HomeLive.without_alerts(s)}
                 <% [alert | _] -> %>
                   {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}
               <% end %>

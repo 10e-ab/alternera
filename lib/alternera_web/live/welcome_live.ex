@@ -9,13 +9,22 @@ defmodule AlterneraWeb.WelcomeLive do
   The invitation's token is AshAuthentication's (the `:invitation`
   strategy). Opening the page only checks it, so a mail scanner that opens
   the link uses nothing up. "Go to my view" saves the choices
-  (`GuestLogins.accept/2`) and posts the token to the strategy's sign-in
-  route, which uses it once and makes the session in the same controller
+  (`GuestLogins.accept/2`), which stops the token in the mail and gives a
+  new one, and posts that to the strategy's sign-in route, which uses it
+  once and makes the session in the same controller
   as every other sign-in. An invitation that is unknown, opened already or
   past its seven days says so.
+
+  An account that existed before the invitation (a member of another
+  tenant) is not signed in by the token and sets no name or password here:
+  it signs in as it always does and opens the link again, and "Go to my
+  view" then only keeps its mail choices and lets it in
+  (`GuestLogins.accept_signed_in/2`).
   """
 
   use AlterneraWeb, :live_view
+
+  on_mount {AlterneraWeb.LiveUserAuth, :live_user_optional}
 
   require Logger
 
@@ -37,7 +46,7 @@ defmodule AlterneraWeb.WelcomeLive do
           {:ok, person} ->
             {:ok,
              socket
-             |> assign(:state, :open)
+             |> assign(:state, state_of(login, socket.assigns[:current_user]))
              |> assign(:login, login)
              |> assign(:person, person)
              |> assign(:inviter, inviter(login))
@@ -50,6 +59,17 @@ defmodule AlterneraWeb.WelcomeLive do
       {:error, state} ->
         Logger.info("Welcome: an invitation that is #{state} was opened")
         {:ok, assign(socket, :state, state)}
+    end
+  end
+
+  # A user made for the login and with no other way in opens it here;
+  # anyone who can already sign in must be signed in as themselves first.
+  defp state_of(login, current_user) do
+    cond do
+      GuestLogins.first_way_in?(login) -> :open
+      current_user == nil -> :sign_in_first
+      current_user.id == login.user_id -> :signed_in
+      true -> :someone_else
     end
   end
 
@@ -83,8 +103,21 @@ defmodule AlterneraWeb.WelcomeLive do
     %{login: login, person: person} = socket.assigns
 
     with {:ok, _person} <- Guests.settle(person, params),
-         {:ok, _user} <- GuestLogins.accept(login, params) do
-      {:noreply, assign(socket, sign_in?: true, error: nil)}
+         {:ok, _user, token} <- GuestLogins.accept(login, params) do
+      {:noreply, assign(socket, sign_in?: true, error: nil, token: token)}
+    else
+      {:error, message} ->
+        Logger.warning("Welcome: login #{login.id} could not come in: #{message}")
+        {:noreply, assign(socket, error: message, form: to_form(params, as: :welcome))}
+    end
+  end
+
+  def handle_event("go", %{"welcome" => params}, %{assigns: %{state: :signed_in}} = socket) do
+    %{login: login, person: person, current_user: user} = socket.assigns
+
+    with {:ok, _person} <- Guests.settle(person, Map.delete(params, "name")),
+         :ok <- GuestLogins.accept_signed_in(login, user) do
+      {:noreply, push_navigate(socket, to: "/guest?tenant=#{login.tenant_id}")}
     else
       {:error, message} ->
         Logger.warning("Welcome: login #{login.id} could not come in: #{message}")
@@ -103,6 +136,56 @@ defmodule AlterneraWeb.WelcomeLive do
           <div class="alternera-gate-brand">
             <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" /> Alternera
           </div>
+          <%= if @state in [:sign_in_first, :someone_else] do %>
+            <h1>Welcome, {first_name(@person.name)}</h1>
+            <p :if={@state == :sign_in_first} id="welcome-own-login">
+              {@inviter} invited {@login.user.email}, which already has a login here. Sign in as you always do, then open this invitation again.
+            </p>
+            <p :if={@state == :someone_else} id="welcome-someone-else">
+              This invitation is for {@login.user.email}, and you are signed in as {@current_user.email}. Sign out, sign in as {@login.user.email}, then open the link again.
+            </p>
+            <.link
+              :if={@state == :sign_in_first}
+              navigate={~p"/sign-in"}
+              class="alternera-btn alternera-btn-primary"
+              id="welcome-sign-in-first"
+            >
+              Go to sign in
+            </.link>
+          <% end %>
+          <%= if @state == :signed_in do %>
+            <h1>Welcome, {first_name(@person.name)}</h1>
+            <p>{@inviter} invited you. You keep signing in as you do now.</p>
+            <.callout :if={@error} kind={:error} id="welcome-error">{@error}</.callout>
+            <.form
+              for={@form}
+              id="welcome-form"
+              phx-change="change"
+              phx-submit="go"
+              class="grid gap-4"
+            >
+              <div>
+                <span class="f block text-xs mb-1" style="color:var(--alternera-page-muted)">
+                  Tell me by mail about
+                </span>
+                <label :for={{field, label, hint} <- mail_choices(@person)} class="alternera-opt">
+                  <input type="hidden" name={"welcome[#{field}]"} value="false" />
+                  <input
+                    type="checkbox"
+                    class="alternera-check"
+                    id={"welcome-#{field}"}
+                    name={"welcome[#{field}]"}
+                    value="true"
+                    checked={@form[field].value == "true"}
+                  />
+                  <span><span>{label}</span><small :if={hint}>{hint}</small></span>
+                </label>
+              </div>
+              <button type="submit" id="welcome-go" class="alternera-btn alternera-btn-primary">
+                Go to my view
+              </button>
+            </.form>
+          <% end %>
           <%= if @state == :open do %>
             <h1>Welcome, {first_name(@person.name)}</h1>
             <p>{@inviter} invited you. Check these things and you are in.</p>
@@ -211,7 +294,8 @@ defmodule AlterneraWeb.WelcomeLive do
             >
               <input type="hidden" name="token" value={@token} />
             </.form>
-          <% else %>
+          <% end %>
+          <%= if @state in [:expired, :not_found] do %>
             <h1>
               {if @state == :expired,
                 do: "This invitation has run out",

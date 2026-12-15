@@ -50,7 +50,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   @tabs ~w(about roles requests tasks conversation files access)
   @write_events ~w(inline_save pick pick_part add_role add_client_part remove_client_part toggle_sent save_away link_user unlink_user
                    delete_person open_invite close_invite invite invite_again take_login_away
-                   sign_out_everywhere see_mail close_mail)
+                   sign_out_everywhere see_mail close_mail sign_in_link passed_on_done)
 
   @text_fields %{
     "name" => :name,
@@ -91,10 +91,13 @@ defmodule AlterneraWeb.PeopleLive.Show do
      |> assign(:clients, [])
      |> assign(:access, :none)
      |> assign(:login, nil)
+     |> assign(:only_here, false)
      |> assign(:devices, 0)
      |> assign(:invite_form, nil)
      |> assign(:invite_error, nil)
      |> assign(:mail_preview, nil)
+     |> assign(:mail_on, Alternera.SystemSettings.email_enabled?())
+     |> assign(:passed_on, nil)
      |> assign(:members, [])
      |> assign(:last_change, nil)
      |> assign(:tab, "about")
@@ -269,12 +272,15 @@ defmodule AlterneraWeb.PeopleLive.Show do
     %{person: person, current_user: actor} = socket.assigns
     draft = Guests.draft(person, actor)
 
+    # Without mail a link by mail could never arrive: a password is the way.
+    way = if socket.assigns.mail_on, do: "link", else: "password"
+
     form =
-      to_form(%{"email" => person.email || "", "sign_in_with" => "link", "text" => draft.text},
+      to_form(%{"email" => person.email || "", "sign_in_with" => way, "text" => draft.text},
         as: :invite
       )
 
-    {:noreply, assign(socket, invite_form: form, invite_error: nil)}
+    {:noreply, assign(socket, invite_form: form, invite_error: nil, passed_on: nil)}
   end
 
   defp write_event("see_mail", _params, socket) do
@@ -299,6 +305,13 @@ defmodule AlterneraWeb.PeopleLive.Show do
          |> reload()
          |> put_flash(:info, "The invitation is on its way to #{params["email"]}.")}
 
+      {:ok, login, url} ->
+        {:noreply,
+         socket
+         |> assign(invite_form: nil, invite_error: nil)
+         |> assign(:passed_on, invitation_passed_on(person, login, url))
+         |> reload()}
+
       {:error, message} ->
         Logger.warning("People: inviting #{person.id} refused: #{message}")
 
@@ -313,6 +326,10 @@ defmodule AlterneraWeb.PeopleLive.Show do
     case Guests.send_again(person, login, actor) do
       {:ok, _login} ->
         {:noreply, socket |> reload() |> put_flash(:info, "Sent again, with a new link.")}
+
+      {:ok, login, url} ->
+        {:noreply,
+         socket |> assign(:passed_on, invitation_passed_on(person, login, url)) |> reload()}
 
       {:error, message} ->
         Logger.warning("People: sending #{person.id}'s invitation again refused: #{message}")
@@ -357,8 +374,32 @@ defmodule AlterneraWeb.PeopleLive.Show do
     end
   end
 
+  defp write_event("sign_in_link", _params, %{assigns: %{login: %{} = login}} = socket) do
+    %{person: person, current_user: actor} = socket.assigns
+
+    case GuestLogins.sign_in_link(login, actor) do
+      {:ok, url} ->
+        {:noreply,
+         socket
+         |> assign(:passed_on, %{
+           title: "A sign-in link for #{person.name}",
+           url: url,
+           note:
+             "Pass it on to #{person.name} yourself: it signs them in once, within 15 minutes. It is shown only now."
+         })
+         |> reload()}
+
+      {:error, message} ->
+        Logger.warning("People: a sign-in link for #{person.id} refused: #{message}")
+        {:noreply, put_flash(socket, :error, message)}
+    end
+  end
+
+  defp write_event("passed_on_done", _params, socket),
+    do: {:noreply, assign(socket, :passed_on, nil)}
+
   defp write_event(event, _params, socket)
-       when event in ~w(invite_again take_login_away sign_out_everywhere),
+       when event in ~w(invite_again take_login_away sign_out_everywhere sign_in_link),
        do: refuse(socket, "login", nil)
 
   defp write_event("unlink_user", _params, socket),
@@ -571,8 +612,15 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   defp assign_login(socket, tenant_id, person) do
     case GuestLogins.of_person(tenant_id, person.id) do
-      nil -> assign(socket, login: nil, devices: 0)
-      login -> assign(socket, login: login, devices: GuestLogins.devices(login.user_id))
+      nil ->
+        assign(socket, login: nil, devices: 0, only_here: false)
+
+      login ->
+        assign(socket,
+          login: login,
+          devices: GuestLogins.devices(login.user_id),
+          only_here: GuestLogins.only_here?(login)
+        )
     end
   end
 
@@ -622,6 +670,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   @doc "How a guest signs in, in words."
   def sign_in_words(:password), do: "Signs in with a password"
+  def sign_in_words(:own), do: "Signs in with the login they already had"
   def sign_in_words(_link), do: "Signs in with a link by mail"
 
   @doc ~s("today at 08:02", "yesterday at 08:02" or "on 8 Dec".)
@@ -683,16 +732,8 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   @doc "Why an invitation cannot be sent now, or nil."
   def invite_blocked do
-    cond do
-      not Alternera.Licensing.feature_enabled?(:multi_user) ->
-        "A login for someone other than the admin needs the licence."
-
-      not Alternera.SystemSettings.email_enabled?() ->
-        "Mail is not set up under Admin, so an invitation cannot be sent."
-
-      true ->
-        nil
-    end
+    if not Alternera.Licensing.feature_enabled?(:multi_user),
+      do: "A login for someone other than the admin needs the licence."
   end
 
   @doc false
@@ -775,4 +816,20 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   @doc false
   def stands_in_options(people), do: [{"", "Nobody"} | Enum.map(people, &{&1.id, &1.name})]
+
+  # Someone who can already sign in opens the invitation signed in as
+  # themselves; only a new account chooses a password through it.
+  defp invitation_passed_on(person, login, url) do
+    how =
+      if GuestLogins.first_way_in?(login),
+        do: "#{person.name} chooses a password when opening it",
+        else: "#{person.name} signs in as they already do, then opens it"
+
+    %{
+      title: "The invitation for #{person.name}",
+      url: url,
+      note:
+        "Mail is not set up, so nothing was sent. Pass the address on to #{person.name} yourself: it works for 7 days, and #{how}. It is shown only now."
+    }
+  end
 end

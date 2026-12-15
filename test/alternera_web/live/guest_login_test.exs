@@ -12,9 +12,9 @@ defmodule AlterneraWeb.GuestLoginTest do
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
-  alias Alternera.Accounts.{GuestLogins, User}
+  alias Alternera.Accounts.{GuestLogins, SignInThrottle, User}
   alias Alternera.Landscape.{Guests, People, Systems}
-  alias Alternera.SystemActor
+  alias Alternera.{SystemActor, SystemSettings}
   alias AshAuthentication.Jwt
   alias AshAuthentication.Strategy.MagicLink
 
@@ -125,9 +125,26 @@ defmodule AlterneraWeb.GuestLoginTest do
     login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
     assert login.opened_at
     assert login.sign_in_with == :password
-    assert is_nil(login.invitation_jti)
+    # Still the current invitation until its token signs the guest in, so
+    # it can be withdrawn until then.
+    assert login.invitation_jti
     assert {:ok, %{sent_summary: true} = sam} = People.get(ctx.tenant.id, ctx.admin, ctx.sam.id)
     assert People.access(ctx.tenant.id, [sam]) == %{sam.id => :guest}
+
+    # Setting the password revoked the invitation's token; the form posts
+    # a new one.
+    [new_token] =
+      view
+      |> element("#welcome-sign-in input[name=token]")
+      |> render()
+      |> then(&Regex.run(~r/value="([^"]+)"/, &1, capture: :all_but_first))
+
+    refute new_token == token
+
+    assert redirected_to(post(ctx.conn, "/auth/user/invitation", %{"token" => new_token})) ==
+             "/guest"
+
+    assert is_nil(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id).invitation_jti)
 
     # The same link does not open it twice.
     {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
@@ -168,13 +185,17 @@ defmodule AlterneraWeb.GuestLoginTest do
     assert redirected_to(post(ctx.conn, "/auth/user/magic_link", %{"token" => token})) =~
              "/sign-in"
 
-    {:ok, _user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
-    signed_in = post(ctx.conn, "/auth/user/invitation", %{"token" => token})
+    {:ok, _user, fresh} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+
+    # Accepting stops the token in the mail: a forwarded mail signs nobody in.
+    refute get_session(post(ctx.conn, "/auth/user/invitation", %{"token" => token}), "user_token")
+
+    signed_in = post(ctx.conn, "/auth/user/invitation", %{"token" => fresh})
     assert redirected_to(signed_in) == "/guest"
     assert get_session(signed_in, "user_token")
 
     # Used once: the same token signs nobody in again.
-    again = post(ctx.conn, "/auth/user/invitation", %{"token" => token})
+    again = post(ctx.conn, "/auth/user/invitation", %{"token" => fresh})
     assert redirected_to(again) == "/sign-in?link=expired"
     refute get_session(again, "user_token")
   end
@@ -210,15 +231,117 @@ defmodule AlterneraWeb.GuestLoginTest do
     assert is_nil(user.hashed_password)
   end
 
-  test "a link by mail goes only to a guest who signs in with one, not twice at once", ctx do
+  test "a link by mail goes only to a guest who signs in with one", ctx do
     {_login, token, _mail} = invite!(ctx)
     {:ok, login} = GuestLogins.by_invitation(token)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
 
     assert GuestLogins.link_allowed?(user)
-    refute GuestLogins.link_allowed?(user)
-
     refute GuestLogins.link_allowed?(ctx.admin)
+  end
+
+  test "asking for links is limited per account and per address, two at once included" do
+    config = Keyword.merge(SignInThrottle.config(), enabled: true, link_ip_max: 3)
+    ip = {198, 51, 100, System.unique_integer([:positive]) |> rem(250)}
+    address = "limit#{System.unique_integer([:positive])}@example.com"
+
+    results =
+      1..5
+      |> Enum.map(fn _ ->
+        Task.async(fn -> SignInThrottle.link_request(ip, address, config) end)
+      end)
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.count(results, &(&1 == :ok)) == 1
+
+    others = for n <- 1..4, do: SignInThrottle.link_request(ip, "#{n}-#{address}", config)
+    assert others == [:ok, :ok, :throttled, :throttled]
+  end
+
+  test "someone asking for a guest's links elsewhere does not use up the guest's own" do
+    config =
+      Keyword.merge(SignInThrottle.config(),
+        enabled: true,
+        link_account_max: 2,
+        link_account_total_max: 5
+      )
+
+    address = "own#{System.unique_integer([:positive])}@example.com"
+    ip = fn n -> {203, 0, 113, n} end
+
+    # Another address asks until its own share is spent.
+    assert SignInThrottle.link_request(ip.(1), address, config) == :ok
+    assert SignInThrottle.link_request(ip.(1), address, config) == :throttled
+
+    # The guest's own address is not held back by that.
+    assert SignInThrottle.link_request(ip.(2), address, config) == :ok
+
+    # The total from every address still stops a flood of mail.
+    for n <- 3..5, do: assert(SignInThrottle.link_request(ip.(n), address, config) == :ok)
+    assert SignInThrottle.link_request(ip.(6), address, config) == :throttled
+  end
+
+  test "the strategy's request route finds nobody: no mail and no token row", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    subject = "user?id=#{user.id}"
+    before = link_tokens(subject)
+
+    post(ctx.conn, "/auth/user/magic_link/request", %{"user" => %{"email" => ctx.sam.email}})
+    refute_receive {:email, _}
+    assert link_tokens(subject) == before
+
+    admin_subject = "user?id=#{ctx.admin.id}"
+    post(ctx.conn, "/auth/user/magic_link/request", %{"user" => %{"email" => ctx.admin.email}})
+    assert link_tokens(admin_subject) == 0
+  end
+
+  test "a guest who signs in with a link is sent one when the sign-in page asks", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    strategy = AshAuthentication.Info.strategy!(User, :magic_link)
+    subject = "user?id=#{user.id}"
+    before = link_tokens(subject)
+
+    AshAuthentication.Strategy.action(strategy, :request, %{"email" => ctx.sam.email},
+      context: %{alternera_link_request: true}
+    )
+
+    assert_receive {:email, %{subject: "Your link to sign in to Alternera"}}
+    assert link_tokens(subject) == before + 1
+  end
+
+  test "a guest who signs in with a password is made no link token", ctx do
+    {_login, token, _mail} = invite!(ctx, %{"sign_in_with" => "password"})
+    {:ok, login} = GuestLogins.by_invitation(token)
+
+    {:ok, user, _token} =
+      GuestLogins.accept(login, %{
+        "sign_in_with" => "password",
+        "password" => "a fine password",
+        "password_confirmation" => "a fine password"
+      })
+
+    strategy = AshAuthentication.Info.strategy!(User, :magic_link)
+    subject = "user?id=#{user.id}"
+    before = link_tokens(subject)
+
+    AshAuthentication.Strategy.action(strategy, :request, %{"email" => ctx.sam.email},
+      context: %{alternera_link_request: true}
+    )
+
+    refute_receive {:email, _}
+    assert link_tokens(subject) == before
+  end
+
+  defp link_tokens(subject) do
+    require Ash.Query
+
+    Alternera.Accounts.Token
+    |> Ash.Query.filter(subject == ^subject and purpose == "magic_link")
+    |> Ash.count!(authorize?: false)
   end
 
   test "a member's address is not invited as a guest", ctx do
@@ -232,7 +355,7 @@ defmodule AlterneraWeb.GuestLoginTest do
   test "signing out everywhere and taking the login away", ctx do
     {_login, token, _mail} = invite!(ctx)
     {:ok, login} = GuestLogins.by_invitation(token)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
 
     {:ok, view, _html} = live(ctx.admin_conn, "/people/#{ctx.sam.id}?tab=access")
     assert has_element?(view, "#person-guest", "Sam logs in · sees 2 systems")
@@ -258,7 +381,7 @@ defmodule AlterneraWeb.GuestLoginTest do
   test "a guest of two tenants has two memberships and switches between them", ctx do
     {_login, token, _mail} = invite!(ctx)
     {:ok, login} = GuestLogins.by_invitation(token)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
 
     other = create_tenant(%{name: "Northwind"})
     other_admin = create_user(%{current_tenant_id: other.id, name: "Ada Park"})
@@ -271,8 +394,12 @@ defmodule AlterneraWeb.GuestLoginTest do
     assert_receive {:email, %{text_body: body} = mail} when is_binary(body)
     [_, token2] = Regex.run(~r{/welcome/([A-Za-z0-9_.-]+)}, mail.text_body)
     {:ok, login2} = GuestLogins.by_invitation(token2)
-    {:ok, same} = GuestLogins.accept(login2, %{"sign_in_with" => "link"})
-    assert same.id == user.id
+
+    # Sam can already sign in: the second invitation is accepted signed in
+    # as Sam, and its link alone changes nothing.
+    assert {:error, _} = GuestLogins.accept(login2, %{"sign_in_with" => "password"})
+    {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
+    :ok = GuestLogins.accept_signed_in(login2, user)
 
     assert GuestLogins.guest_memberships(user.id) |> Enum.map(& &1.tenant_id) |> Enum.sort() ==
              Enum.sort([ctx.tenant.id, other.id])
@@ -291,7 +418,270 @@ defmodule AlterneraWeb.GuestLoginTest do
     refute has_element?(view, "a[href='/guest/systems/erp']")
 
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
-    assert user.current_tenant_id == other.id
+    assert user.guest_tenant_id == other.id
+    assert is_nil(user.current_tenant_id)
+  end
+
+  describe "a tenant admin changes only what belongs to their tenant" do
+    # Sam is invited at an address that already has a user: `user`.
+    defp invite_existing!(ctx, user) do
+      {:ok, sam} = People.update(ctx.sam, ctx.admin, %{email: to_string(user.email)})
+      drain()
+      {:ok, login} = Guests.invite(sam, ctx.admin, %{"email" => to_string(user.email)})
+      assert_receive {:email, mail}
+      [_, token] = Regex.run(~r{/welcome/([A-Za-z0-9_.-]+)}, mail.text_body)
+      {login, token}
+    end
+
+    defp reload(user), do: Ash.get!(User, user.id, actor: SystemActor.new())
+
+    test "a user once made for a guest who is now a member is not opened by a link", ctx do
+      {login, _token, _mail} = invite!(ctx)
+      {:ok, _user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+      :ok = Guests.take_away(ctx.sam, login, ctx.admin)
+      user = reload(%User{id: login.user_id})
+      assert user.made_for_guest
+
+      create_membership(user, create_tenant(%{name: "Riverbank"}))
+      {login, token} = invite_existing!(ctx, user)
+
+      refute GuestLogins.first_way_in?(login)
+
+      assert {:error, _} =
+               GuestLogins.accept(login, %{
+                 "sign_in_with" => "password",
+                 "password" => "taken over!!",
+                 "password_confirmation" => "taken over!!"
+               })
+
+      {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
+      assert has_element?(view, "#welcome-own-login")
+    end
+
+    test "an account the installation turned off is not turned on by an invitation", ctx do
+      user = create_user()
+
+      {:ok, _} =
+        user
+        |> Ash.Changeset.for_update(:update_admin_status, %{disabled: true})
+        |> Ash.update(actor: SystemActor.new())
+
+      {:ok, sam} = People.update(ctx.sam, ctx.admin, %{email: to_string(user.email)})
+      {:error, message} = Guests.invite(sam, ctx.admin, %{"email" => to_string(user.email)})
+      assert message =~ "the installation turned off"
+      assert reload(user).disabled
+    end
+
+    test "a guest turned off by taking the login away is turned on by a new invitation", ctx do
+      {_login, token, _mail} = invite!(ctx)
+      {:ok, login} = GuestLogins.by_invitation(token)
+      {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+      :ok = GuestLogins.take_away(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id), ctx.admin)
+      assert %{disabled: true, guest_disabled: true} = reload(user)
+
+      {_login, _token, _mail} = invite!(ctx)
+      assert %{disabled: false, guest_disabled: false} = reload(user)
+    end
+
+    test "withdrawing an invitation leaves an account of its own on", ctx do
+      user = create_user()
+      {login, _token} = invite_existing!(ctx, user)
+      :ok = GuestLogins.take_away(login, ctx.admin)
+      refute reload(user).disabled
+    end
+
+    test "a member of another tenant keeps their sessions; their guest pages here close", ctx do
+      other = create_tenant(%{name: "Northwind"})
+      user = create_user(%{current_tenant_id: other.id})
+      {login, token} = invite_existing!(ctx, user)
+      member_conn = log_in_user(build_conn(), user)
+
+      # The link alone neither signs in nor sets a password.
+      assert {:error, _} =
+               GuestLogins.accept(login, %{
+                 "sign_in_with" => "password",
+                 "password" => "taken over!!",
+                 "password_confirmation" => "taken over!!"
+               })
+
+      refute get_session(
+               post(ctx.conn, "/auth/user/invitation", %{"token" => token}),
+               "user_token"
+             )
+
+      {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
+      assert has_element?(view, "#welcome-own-login")
+      refute has_element?(view, "#welcome-password")
+
+      {:ok, view, _html} = live(member_conn, "/welcome/#{token}")
+      view |> form("#welcome-form", welcome: %{sent_alerts: "true"}) |> render_submit()
+      assert_redirect(view, "/guest?tenant=#{ctx.tenant.id}")
+      login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
+      assert login.sign_in_with == :own
+      assert is_nil(login.invitation_jti)
+
+      sessions = GuestLogins.devices(user.id)
+      assert sessions > 0
+      assert {:error, message} = GuestLogins.sign_out_everywhere(login, ctx.admin)
+      assert message =~ "also logs in elsewhere"
+
+      # The person page offers neither, and its warning says what happens.
+      {:ok, person_view, _html} = live(ctx.admin_conn, "/people/#{ctx.sam.id}?tab=access")
+      refute has_element?(person_view, "#person-sign-out-everywhere")
+      refute has_element?(person_view, "#person-sign-in-link")
+
+      assert person_view |> element("#person-take-login-away") |> render() =~
+               "Their own login elsewhere stays"
+
+      {:ok, guest_view, _html} = live(member_conn, "/guest?tenant=#{ctx.tenant.id}")
+      :ok = GuestLogins.take_away(login, ctx.admin)
+      assert_redirect(guest_view, "/guest")
+
+      assert GuestLogins.devices(user.id) == sessions
+      refute reload(user).disabled
+      {:ok, _view, _html} = live(member_conn, "/monitor")
+    end
+
+    test "an invitation signs in only once accepted, and not after it was withdrawn", ctx do
+      {login, token, _mail} = invite!(ctx)
+
+      refute get_session(
+               post(ctx.conn, "/auth/user/invitation", %{"token" => token}),
+               "user_token"
+             )
+
+      {:ok, _user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+      :ok = GuestLogins.take_away(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id), ctx.admin)
+
+      refute get_session(
+               post(ctx.conn, "/auth/user/invitation", %{"token" => token}),
+               "user_token"
+             )
+    end
+
+    test "a link by mail does not sign in a user who was turned off", ctx do
+      {_login, token, _mail} = invite!(ctx)
+      {:ok, login} = GuestLogins.by_invitation(token)
+      {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+      link = AshAuthentication.Info.strategy!(User, :magic_link)
+      {:ok, link_token} = MagicLink.request_token_for(link, user)
+
+      {:ok, _} =
+        user
+        |> Ash.Changeset.for_update(:update_admin_status, %{disabled: true})
+        |> Ash.update(actor: SystemActor.new())
+
+      refute get_session(
+               post(ctx.conn, "/auth/user/magic_link", %{"token" => link_token}),
+               "user_token"
+             )
+    end
+  end
+
+  describe "without mail" do
+    setup do
+      SystemSettings.put_test_override(:email, %{enabled: false})
+      on_exit(fn -> SystemSettings.delete_test_override(:email) end)
+    end
+
+    test "an invitation offers a password only and gives the admin its address", ctx do
+      assert {:error, message} =
+               Guests.invite(ctx.sam, ctx.admin, %{
+                 "email" => ctx.sam.email,
+                 "sign_in_with" => "link"
+               })
+
+      assert message =~ "Mail is not set up"
+
+      assert {:ok, login, url} =
+               Guests.invite(ctx.sam, ctx.admin, %{
+                 "email" => ctx.sam.email,
+                 "sign_in_with" => "password"
+               })
+
+      refute_received {:email, _}
+      assert login.sign_in_with == :password
+      [_, token] = Regex.run(~r{/welcome/([A-Za-z0-9_.-]+)$}, url)
+      {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
+      assert has_element?(view, "#welcome", "Welcome, Sam")
+
+      assert {:ok, _login, again} = Guests.send_again(ctx.sam, login, ctx.admin)
+      refute again == url
+    end
+
+    test "an invitation made for a link while mail worked is renewed with a password", ctx do
+      SystemSettings.delete_test_override(:email)
+      {login, _token, _mail} = invite!(ctx)
+      assert login.sign_in_with == :link
+      SystemSettings.put_test_override(:email, %{enabled: false})
+
+      assert {:ok, renewed, url} = Guests.send_again(ctx.sam, login, ctx.admin)
+      assert renewed.sign_in_with == :password
+      assert url =~ "/welcome/"
+      refute_received {:email, _}
+    end
+
+    test "the person page offers no link by mail and shows the invitation once", ctx do
+      {:ok, view, _html} = live(ctx.admin_conn, "/people/#{ctx.sam.id}?tab=access")
+      view |> element("#person-open-invite") |> render_click()
+      assert has_element?(view, "#person-invite-no-mail")
+      refute has_element?(view, "#person-invite-link")
+
+      view
+      |> form("#person-invite-form", invite: %{email: ctx.sam.email, sign_in_with: "password"})
+      |> render_submit()
+
+      assert has_element?(view, "#person-passed-on-url-code", "/welcome/")
+      refute has_element?(view, "#person-see-mail")
+      view |> element("#person-passed-on-done") |> render_click()
+      refute has_element?(view, "#person-passed-on")
+    end
+
+    test "a guest who signs in with a link is given one by the admin, once", ctx do
+      SystemSettings.delete_test_override(:email)
+      {login, token, _mail} = invite!(ctx)
+      SystemSettings.put_test_override(:email, %{enabled: false})
+
+      assert {:error, message} = GuestLogins.sign_in_link(login, ctx.admin)
+      assert message =~ "not opened yet"
+
+      {:ok, opened} = GuestLogins.by_invitation(token)
+      {:ok, _user, _token} = GuestLogins.accept(opened, %{"sign_in_with" => "link"})
+      login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
+
+      other_admin = create_user(%{current_tenant_id: create_tenant().id})
+      assert {:error, _} = GuestLogins.sign_in_link(login, other_admin)
+
+      {:ok, view, _html} = live(ctx.admin_conn, "/people/#{ctx.sam.id}?tab=access")
+      view |> element("#person-sign-in-link") |> render_click()
+      url = view |> element("#person-passed-on-url-code") |> render()
+      [_, link] = Regex.run(~r{/sign-in/link/([A-Za-z0-9_.-]+)}, url)
+
+      conn = post(ctx.conn, "/auth/user/magic_link", %{"token" => link})
+      assert get_session(conn, "user_token")
+
+      refute get_session(
+               post(build_conn(), "/auth/user/magic_link", %{"token" => link}),
+               "user_token"
+             )
+
+      assert hd(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id).events)["what"] =~
+               "sign-in link made"
+    end
+
+    test "no sign-in link for someone who also logs in elsewhere", ctx do
+      SystemSettings.delete_test_override(:email)
+      other = create_tenant(%{name: "Northwind"})
+      user = create_user(%{current_tenant_id: other.id})
+      {:ok, sam} = People.update(ctx.sam, ctx.admin, %{email: to_string(user.email)})
+      drain()
+      {:ok, login} = Guests.invite(sam, ctx.admin, %{"email" => to_string(user.email)})
+      :ok = GuestLogins.accept_signed_in(login, user)
+      SystemSettings.put_test_override(:email, %{enabled: false})
+
+      login = GuestLogins.of_person(ctx.tenant.id, sam.id)
+      assert {:error, _message} = GuestLogins.sign_in_link(login, ctx.admin)
+    end
   end
 
   test "a sign-in link that has run out has its own page", ctx do

@@ -59,6 +59,21 @@ defmodule AlterneraWeb.GuestLive.Requests do
        assign(socket, text: params["text"] || "", picked: params["systems"] || [], error: nil)}
 
   def handle_event("send", params, socket) do
+    case AlterneraWeb.GuestAuth.current_person(socket) do
+      {:ok, person} ->
+        send_request(params, assign(socket, :person, person))
+
+      :gone ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Your view was taken away.")
+         |> push_navigate(to: "/guest")}
+    end
+  end
+
+  # The person was just read again, so a part taken away while the page
+  # was open no longer counts.
+  defp send_request(params, socket) do
     %{tenant_id: tenant_id, person: person, current_user: user, type_id: type_id} = socket.assigns
     text = params["text"] || ""
     picked = params["systems"] || []

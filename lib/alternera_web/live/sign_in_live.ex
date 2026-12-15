@@ -46,6 +46,7 @@ defmodule AlterneraWeb.SignInLive do
   require Logger
 
   alias Alternera.Accounts.Errors.SignInThrottled
+  alias Alternera.Accounts.SignInThrottle
   alias Alternera.Accounts.User
   alias Alternera.TrustedProxies
   alias AshAuthentication.Info
@@ -194,12 +195,21 @@ defmodule AlterneraWeb.SignInLive do
     email = String.trim(email)
     strategy = Info.strategy!(User, :magic_link)
 
-    if email != "" do
-      case AshAuthentication.Strategy.action(strategy, :request, %{"email" => email}, []) do
-        :ok -> :ok
-        {:ok, _} -> :ok
-        {:error, error} -> Logger.error("Sign-in link request failed: #{inspect(error)}")
-      end
+    # Limited per address and per account, then asked in the background:
+    # the page answers the same, at the same speed, whether a link goes out
+    # or not (`Preparations.OnlyLinkGuests` lets only this request through).
+    ip = Map.get(socket.assigns[:context] || %{}, :sign_in_client_ip)
+
+    if email != "" and SignInThrottle.link_request(ip, email) == :ok do
+      Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
+        case AshAuthentication.Strategy.action(strategy, :request, %{"email" => email},
+               context: %{alternera_link_request: true}
+             ) do
+          :ok -> :ok
+          {:ok, _} -> :ok
+          {:error, error} -> Logger.error("Sign-in link request failed: #{inspect(error)}")
+        end
+      end)
     end
 
     {:noreply, assign(socket, link_sent: email, link_expired?: false)}

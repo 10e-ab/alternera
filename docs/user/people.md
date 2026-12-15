@@ -117,8 +117,7 @@ a member's role. What a guest sees always follows from their parts, as
 the **What … sees and is sent** tab shows: there is nothing to tick, and
 the role is given only by the invitation, never by hand, so guests are
 not listed on the Users tab. A login for someone other than the admin is
-part of licensing, and the invitation goes by mail, so the installation
-must send mail.
+part of licensing.
 
 **Invite …** on that tab opens the invitation: the address it goes to,
 what the person will and will not see, how they sign in, and the text of
@@ -129,12 +128,21 @@ in with:
   and for 15 minutes;
 - **A password they choose**: set the first time; you never see it.
 
-**Send the invitation** mails it. Until it is opened the tab shows
+**Send the invitation** mails it. When the installation sends no mail, the
+form offers the password alone (a link by mail could never arrive), its
+button says **Make the invitation**, and the invitation's address is shown
+once, to pass on yourself; **Send again** becomes **Make a new invitation**,
+which offers the password even if the invitation was first sent with a
+link. Until it is opened the tab shows
 **Invited**, with **See the mail**, **Send again** (with a new link) and
 **Withdraw**. The link in the invitation works for seven days and only
 once; sending it again or withdrawing it ends the link sent before.
 Opening the link uses nothing up, so a mail program that checks links
 first does not spend it: the person's own click on **Go to my view** does.
+
+Someone who already has a login here (a member of another tenant) is not
+asked to choose anything: opening the invitation, they sign in as they
+always do and come in, and their own login stays as it is.
 
 Opening it, the person checks the name others see, how they sign in from
 now on and what they are told by mail, and comes in to their own Home. A
@@ -170,7 +178,16 @@ a new one.
 Afterwards the tab shows when they were last here, how they sign in and on
 how many devices, with **Sign … out everywhere**, which ends every
 session, and **Take the login away**: they are signed out at once, keep
-their parts and what they wrote, and hear by mail as before. Under it,
+their parts and what they wrote, and hear by mail as before. For someone
+who also logs in elsewhere (a member of another tenant, or a guest there
+too), only this tenant is yours: **Sign … out everywhere** is not offered,
+and taking the login away closes their pages here and leaves the rest of
+their login alone.
+
+When the installation sends no mail, a guest who signs in with a link
+cannot get one: **Make a sign-in link** shows a link that signs them in
+once, within 15 minutes, for you to pass on, and the list below records
+who made it. It is offered only for someone whose only login is this one. Under it,
 **What … has done here** lists the invitation, its opening, their
 sign-ins and who signed them out. Under Admin, Users a guest has the
 badge **Guest**.
@@ -193,7 +210,8 @@ the header, and on its page:
 - **End it now** and **Remove** stop a key at once, after a second click
   to be sure.
 - **What happened with the keys** lists who made, replaced, ended and
-  removed which key. You see the same list in the client's API keys
+  removed which key, and when, to the minute; a person is named by their
+  name, or else by their address. You see the same list in the client's API keys
   window.
 
 They cannot change which APIs the client may call or its plan; **Ask

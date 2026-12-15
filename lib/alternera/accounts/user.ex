@@ -1046,6 +1046,9 @@ defmodule Alternera.Accounts.User do
     update :update_admin_status do
       accept [:is_super_admin, :disabled]
 
+      # The installation's decision: a guest invitation never undoes it.
+      change set_attribute(:guest_disabled, false)
+
       # Disabling a user, or changing their super-admin status, must take effect
       # on the next request rather than after api_key_cache_ttl_ms.
       change {Alternera.Accounts.Changes.InvalidateApiKeyCache, field: :id}
@@ -1095,7 +1098,29 @@ defmodule Alternera.Accounts.User do
     # phase 9): `AlterneraWeb.GuestAuth` checks the guest membership first.
     # The system actor only; `set_current_tenant` stays for members.
     update :set_guest_tenant do
-      accept [:current_tenant_id]
+      accept [:guest_tenant_id]
+    end
+
+    # Taking a guest login away turns off a user made for it
+    # (`Accounts.GuestLogins.take_away/2`); only such a user is turned on
+    # again by a new invitation. One the installation turned off
+    # (`:update_admin_status`) stays off.
+    update :disable_guest do
+      accept []
+      change set_attribute(:disabled, true)
+      change set_attribute(:guest_disabled, true)
+      change {Alternera.Accounts.Changes.InvalidateApiKeyCache, field: :id}
+      change Alternera.Accounts.Changes.LogOutEverywhereOnDisable
+      require_atomic? false
+    end
+
+    update :enable_guest do
+      accept []
+      validate attribute_equals(:guest_disabled, true)
+      change set_attribute(:disabled, false)
+      change set_attribute(:guest_disabled, false)
+      change {Alternera.Accounts.Changes.InvalidateApiKeyCache, field: :id}
+      require_atomic? false
     end
 
     read :sign_in_with_password do
@@ -1134,6 +1159,47 @@ defmodule Alternera.Accounts.User do
         description "A JWT that can be used to authenticate the user."
         allow_nil? false
       end
+    end
+
+    # The guest strategies' actions (plan 072 phase 9), written out rather
+    # than left to AshAuthentication so that they carry our checks. A link
+    # is asked for only from the sign-in page (`AlterneraWeb.SignInLive`,
+    # which limits how often), and only a user made for a guest login is
+    # found: `/auth/user/magic_link/request` finds nobody, and nobody else
+    # gets a token row. There is nothing to ask for through the invitation
+    # strategy.
+    read :request_magic_link do
+      argument :email, :ci_string, allow_nil?: false
+      prepare Alternera.Accounts.Preparations.OnlyLinkGuests
+      prepare AshAuthentication.Strategy.MagicLink.RequestPreparation
+    end
+
+    # Nobody is found, so nothing is made or sent: only GuestLogins makes
+    # an invitation. The preparation is there because the strategy wants it.
+    read :request_invitation do
+      argument :email, :ci_string, allow_nil?: false
+      filter expr(false)
+      prepare AshAuthentication.Strategy.MagicLink.RequestPreparation
+    end
+
+    read :sign_in_with_magic_link do
+      get? true
+      argument :token, :string, allow_nil?: false, sensitive?: true
+      prepare Alternera.Accounts.Preparations.RejectDisabledUsers
+      prepare build(filter: [made_for_guest: true])
+      prepare AshAuthentication.Strategy.MagicLink.SignInPreparation
+      metadata :token, :string, allow_nil?: false
+    end
+
+    # An invitation signs in only once it was accepted on the welcome page,
+    # and only the user it was made for (`Preparations.AcceptedInvitation`).
+    read :sign_in_with_invitation do
+      get? true
+      argument :token, :string, allow_nil?: false, sensitive?: true
+      prepare Alternera.Accounts.Preparations.RejectDisabledUsers
+      prepare Alternera.Accounts.Preparations.AcceptedInvitation
+      prepare AshAuthentication.Strategy.MagicLink.SignInPreparation
+      metadata :token, :string, allow_nil?: false
     end
 
     read :sign_in_with_token do
@@ -1214,6 +1280,7 @@ defmodule Alternera.Accounts.User do
       """
 
       accept [:email, :name]
+      change set_attribute(:made_for_guest, true)
     end
 
     update :set_guest_password do
@@ -1555,6 +1622,28 @@ defmodule Alternera.Accounts.User do
       description "Whether this user account is disabled"
       default false
       public? true
+    end
+
+    attribute :made_for_guest, :boolean do
+      description """
+      Made by a guest invitation (`:create_guest`), not an account of its
+      own: only such a user is turned off when its last login is taken
+      away, signs in with an invitation, or is sent links by mail.
+      """
+
+      default false
+      allow_nil? false
+    end
+
+    attribute :guest_disabled, :boolean do
+      description "Turned off because its guest login was taken away, not by the installation."
+      default false
+      allow_nil? false
+    end
+
+    attribute :guest_tenant_id, :uuid do
+      description "The tenant a guest of several is in on the guest pages; members keep current_tenant_id."
+      allow_nil? true
     end
 
     attribute :must_change_password, :boolean do

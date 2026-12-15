@@ -491,7 +491,13 @@
         </section>
       </div>
 
-      <aside class="alternera-rail" aria-label="About this system">
+      <%!-- Beside every tab on a wide window, as in the mockup; on a narrow
+           one, where it would stack under the tab, only under About. --%>
+      <aside
+        class="alternera-rail"
+        data-narrow-hidden={@tab != "about"}
+        aria-label="About this system"
+      >
         <.rail_card title="Last 7 days" id="system-week">
           <% s = summary(@overview, @system) %>
           <div class="alternera-stat">

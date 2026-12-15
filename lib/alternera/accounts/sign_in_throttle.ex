@@ -65,7 +65,13 @@ defmodule Alternera.Accounts.SignInThrottle do
     account_base_delay_ms: :timer.seconds(1),
     account_max_delay_ms: :timer.minutes(5),
     account_reset_ms: :timer.hours(1),
-    reset_cooldown_ms: :timer.seconds(60)
+    reset_cooldown_ms: :timer.seconds(60),
+    link_ip_max: 10,
+    link_ip_window_ms: :timer.minutes(15),
+    link_cooldown_ms: :timer.seconds(30),
+    link_account_max: 10,
+    link_account_window_ms: :timer.hours(24),
+    link_account_total_max: 30
   ]
 
   @cleanup_interval_ms :timer.minutes(1)
@@ -130,6 +136,40 @@ defmodule Alternera.Accounts.SignInThrottle do
     end
   end
 
+  @doc """
+  Whether a guest's link by mail may be asked for now, from `ip` for the
+  address `identity` (`AlterneraWeb.SignInLive`): `:ok`, or `:throttled`.
+  Per address, at most `link_ip_max` requests in `link_ip_window_ms`; per
+  account and address together, one per `link_cooldown_ms` and at most
+  `link_account_max` in `link_account_window_ms`; per account from every
+  address, at most `link_account_total_max` in that window. The account's
+  limits count per address so that someone else asking for a guest's
+  address from elsewhere does not use up the guest's own requests; only
+  the total, a guard against flooding the guest's mailbox, is shared.
+  Counted in this process, so two requests at once cannot both pass, and
+  counted whether or not the address has a login, so the answer says
+  nothing about which ones do. A refused request is not counted.
+  """
+  @spec link_request(ip(), identity(), keyword()) :: :ok | :throttled
+  def link_request(ip, identity, config \\ config()) do
+    if enabled?(config) do
+      ip_key = ip_key(ip)
+      call({:link_request, link_ip_key(ip_key), link_keys(account_key(identity), ip_key), config})
+    else
+      :ok
+    end
+  end
+
+  defp link_ip_key({:ip, address}), do: {:link_ip, address}
+  defp link_ip_key(nil), do: nil
+
+  defp link_keys({:account, hash}, ip_key) do
+    address = with {:ip, address} <- ip_key, do: address
+    {{:link, hash, address || :unknown}, {:link_total, hash}}
+  end
+
+  defp link_keys(nil, _ip_key), do: nil
+
   @doc "Forgets the account's failures after a successful sign-in."
   @spec record_success(identity()) :: :ok
   def record_success(identity) do
@@ -186,6 +226,30 @@ defmodule Alternera.Accounts.SignInThrottle do
     {:reply, reply, state}
   end
 
+  def handle_call({:link_request, ip_key, account_keys, config}, _from, state) do
+    now = now()
+    window = Keyword.fetch!(config, :link_account_window_ms)
+    {account_key, total_key} = account_keys || {nil, nil}
+
+    counts = [
+      {ip_key, ip_key && window_count(ip_key, now, Keyword.fetch!(config, :link_ip_window_ms))},
+      {account_key, account_key && link_account(account_key, now, config)},
+      {total_key, total_key && window_count(total_key, now, window)}
+    ]
+
+    reply =
+      case link_refusal(counts, config) do
+        nil ->
+          Enum.each(counts, &count_link_request(&1, now))
+          :ok
+
+        refusal ->
+          refusal
+      end
+
+    {:reply, reply, state}
+  end
+
   def handle_call({:forget, key}, _from, state) do
     :ets.delete(@table, key)
     {:reply, :ok, state}
@@ -228,6 +292,62 @@ defmodule Alternera.Accounts.SignInThrottle do
     if blocked_until,
       do: :ets.insert(@table, {key, 0, blocked_until, blocked_until}),
       else: :ets.insert(@table, {key, count, started, nil})
+  end
+
+  # The first limit a link request is over, or nil.
+  defp link_refusal([{ip_key, ip}, {_account_key, account}, {_total_key, total}], config) do
+    cond do
+      ip && elem(ip, 0) >= Keyword.fetch!(config, :link_ip_max) ->
+        Logger.warning("[SignInThrottle] link requests from #{elem(ip_key, 1)} held back")
+        :throttled
+
+      account && account.waiting? ->
+        :throttled
+
+      total && elem(total, 0) >= Keyword.fetch!(config, :link_account_total_max) ->
+        Logger.warning(
+          "[SignInThrottle] link requests for one account held back: its daily total is reached"
+        )
+
+        :throttled
+
+      true ->
+        nil
+    end
+  end
+
+  defp count_link_request({_key, nil}, _now), do: :ok
+
+  defp count_link_request({key, %{count: count, started: started}}, now),
+    do: :ets.insert(@table, {key, count + 1, started, now})
+
+  defp count_link_request({key, {count, started}}, _now),
+    do: :ets.insert(@table, {key, count + 1, started})
+
+  # Requests in the window so far, and when the window started.
+  defp window_count(key, now, window) do
+    case lookup(key) do
+      {_key, count, started} when now - started < window -> {count, started}
+      _none_or_expired -> {0, now}
+    end
+  end
+
+  defp link_account(key, now, config) do
+    window = Keyword.fetch!(config, :link_account_window_ms)
+
+    {count, started, last} =
+      case lookup(key) do
+        {_key, count, started, last} when now - started < window -> {count, started, last}
+        _none_or_expired -> {0, now, nil}
+      end
+
+    %{
+      count: count,
+      started: started,
+      waiting?:
+        count >= Keyword.fetch!(config, :link_account_max) or
+          (last != nil and now - last < Keyword.fetch!(config, :link_cooldown_ms))
+    }
   end
 
   defp count_account_failure(key, now, config) do
@@ -300,6 +420,8 @@ defmodule Alternera.Accounts.SignInThrottle do
     window = Keyword.fetch!(config, :ip_window_ms)
     reset = Keyword.fetch!(config, :account_reset_ms)
     cooldown = Keyword.fetch!(config, :reset_cooldown_ms)
+    link_ip_window = Keyword.fetch!(config, :link_ip_window_ms)
+    link_window = Keyword.fetch!(config, :link_account_window_ms)
 
     :ets.select_delete(@table, [
       # Addresses: not blocked and the window has run out, or the block has.
@@ -311,7 +433,11 @@ defmodule Alternera.Accounts.SignInThrottle do
       # Accounts: no failure for `account_reset_ms`.
       {{{:account, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, reset}], [true]},
       # Reset requests: the cooldown has run out.
-      {{{:reset, :_}, :"$1"}, [{:>=, {:-, now, :"$1"}, cooldown}], [true]}
+      {{{:reset, :_}, :"$1"}, [{:>=, {:-, now, :"$1"}, cooldown}], [true]},
+      # Link requests: their window has run out.
+      {{{:link_ip, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, link_ip_window}], [true]},
+      {{{:link, :_, :_}, :_, :"$1", :_}, [{:>=, {:-, now, :"$1"}, link_window}], [true]},
+      {{{:link_total, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, link_window}], [true]}
     ])
   end
 

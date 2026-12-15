@@ -2726,7 +2726,10 @@ html:has([data-modal-panel]) {
   .alternera-page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 16px 0 22px; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-page-meta strong { color: var(--alternera-page-text); font-weight: 500; }
   .alternera-page-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 28px; align-items: start; }
-  @media (max-width: 1023px) { .alternera-page-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 1023px) {
+    .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
+    .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
+  }
   .alternera-page-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--alternera-page-line); margin-bottom: 24px; }
   .alternera-page-tabs .alternera-tab { padding: 10px 14px; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; margin-bottom: -1px; }
   .alternera-page-sub { font-size: 13.5px; color: var(--alternera-page-muted); margin: 0 0 14px; max-width: 76ch; }
@@ -3029,6 +3032,7 @@ html:has([data-modal-panel]) {
   .alternera-home-log { list-style: none; margin: 0; padding: 0; }
   .alternera-home-log li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--alternera-page-line); font-size: 14px; }
   .alternera-home-log li:last-child { border-bottom: 0; }
+  .alternera-home-log-stacked li { grid-template-columns: minmax(0, 1fr); }
   .alternera-home-log time { color: var(--alternera-page-muted); font-size: 12.5px; padding-top: 2px; }
   .alternera-home-log small { display: block; color: var(--alternera-page-muted); font-size: 12.5px; }
   /* Mail forwarded to Alternera (plan 072 phase 8) */
@@ -3117,8 +3121,8 @@ html:has([data-modal-panel]) {
   .alternera-sees { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .alternera-sees h5 { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0 0 8px; }
   .alternera-sees ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; list-style: disc; }
-  .alternera-login { display: flex; align-items: center; gap: 14px; }
-  .alternera-login .grow { flex: 1; }
+  .alternera-login { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+  .alternera-login .grow { flex: 1 1 16rem; min-width: 16rem; }
   .alternera-login b { display: block; font-size: 15px; }
   .alternera-login span { font-size: 13px; color: var(--alternera-page-muted); }
   /* A guest's invitation and login (plan 072 phase 9, stakeholder-login-page.html) */

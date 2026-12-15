@@ -45,7 +45,7 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     {:ok, _login} = Guests.invite(sam, admin, %{"email" => sam.email})
     login = GuestLogins.of_person(tenant.id, sam.id)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
     drain()
 
@@ -149,6 +149,18 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     view |> element("#guest-request-tabs button[phx-value-tab=talk]") |> render_click()
     assert render(view) =~ "Yes, go ahead for ERP. Not on Sundays."
+  end
+
+  test "a part taken away while the request is open stops the next yes", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+    assert has_element?(view, "#guest-yes-#{ctx.erp.id}")
+
+    {:ok, nil} = People.set_part(guest_person(ctx), ctx.erp, ctx.admin, nil)
+    view |> element("#guest-yes-#{ctx.erp.id}") |> render_click()
+    assert_redirect(view, "/guest/requests")
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
+    assert request.yeses == %{}
   end
 
   test "a no needs a reason and goes into the conversation; a question too", ctx do

@@ -7,8 +7,8 @@ defmodule AlterneraWeb.SystemsLive.Filter do
   and sites made to Alternera (`calls_in`, `failed_in`; `ExternalSystem`'s
   `callers`), the pipelines those calls went through, and its state:
 
-    * `"warn"`, something to look at: at least 5% of at least 20 calls
-      failed, either way;
+    * `"warn"`, something to look at: an open alert about it, or at least
+      5% of at least 20 calls failed, either way;
     * `"quiet"`, no calls in the window;
     * `"ok"`, working normally.
 
@@ -19,7 +19,10 @@ defmodule AlterneraWeb.SystemsLive.Filter do
 
   The map keeps a call (a caller, a pipeline, a system called) when its
   pipeline passes and either end is a system the filter keeps; a caller
-  that is no system's client or site is kept by `find` alone. A side with
+  that is no system's client or site is kept by `find` alone. A system the
+  filter keeps that no kept call reaches is drawn too, on the right with
+  no arrow, so the map shows every system the filter counts (not when a
+  pipeline is picked: that asks for its calls). A side with
   more than #{8} nodes groups its systems into one node per kind (and the
   plain clients and sites into one), unless that group was opened.
   """
@@ -55,8 +58,11 @@ defmodule AlterneraWeb.SystemsLive.Filter do
 
   # ── entries ─────────────────────────────────────────────────────────
 
-  @doc "One entry per system, figures from `overview` (`{:ok, …}`, else none)."
-  def entries(systems, overview) do
+  @doc """
+  One entry per system, figures from `overview` (`{:ok, …}`, else none),
+  open alerts from `open_alerts` (system id to count).
+  """
+  def entries(systems, overview, open_alerts \\ %{}) do
     rows = rows(overview)
 
     Enum.map(systems, fn system ->
@@ -80,7 +86,12 @@ defmodule AlterneraWeb.SystemsLive.Filter do
         in?: callers != [],
         out?: system.endpoints != [] or calls_out > 0,
         pipelines: MapSet.new(out ++ ins, & &1.pipeline_id),
-        state: state(overview, calls_out, failed_out, calls_in, failed_in)
+        open_alerts: Map.get(open_alerts, system.id, 0),
+        state:
+          if(Map.get(open_alerts, system.id, 0) > 0,
+            do: "warn",
+            else: state(overview, calls_out, failed_out, calls_in, failed_in)
+          )
       }
     end)
   end
@@ -236,6 +247,22 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       |> Enum.group_by(& &1.system_id)
       |> Enum.flat_map(fn {id, rows} -> List.wrap(right_node(id, rows, by_id)) end)
 
+    # Kept systems no kept call reaches: drawn with no arrow.
+    drawn = MapSet.new(left ++ right, & &1.id)
+
+    right =
+      if filters["pipeline"] in [nil, ""] do
+        right ++
+          for entry <- keep(entries, Map.delete(filters, "pipeline"), overview),
+              id = entry.system.id,
+              not MapSet.member?(drawn, "system:" <> id),
+              not MapSet.member?(drawn, "from:" <> id),
+              node = right_node(id, [], by_id),
+              do: node
+      else
+        right
+      end
+
     {left, left_ids} = group(left, "left", open)
     {right, right_ids} = group(right, "right", open)
 
@@ -335,7 +362,11 @@ defmodule AlterneraWeb.SystemsLive.Filter do
           name: entry.system.name,
           badge: badge(entry.system.name),
           sub:
-            "#{hosts} #{if hosts == 1, do: "host", else: "hosts"} · #{compact(calls)} calls / #{@days} d",
+            "#{hosts} #{if hosts == 1, do: "host", else: "hosts"} · " <>
+              if(calls == 0,
+                do: "no calls in #{@days} d",
+                else: "#{compact(calls)} calls / #{@days} d"
+              ),
           href: "/systems/#{entry.system.key}",
           kind: kind_label(entry.system.kind),
           warn: entry.state == "warn",

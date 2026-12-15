@@ -14,8 +14,10 @@ defmodule AlterneraWeb.SystemsLiveTest do
   import Alternera.TestHelpers
   import Alternera.ListFixtures
 
+  alias Alternera.Alerts.{About, Book}
   alias Alternera.Landscape.Systems
   alias Alternera.PipelineFactory
+  alias Alternera.SystemActor
   alias AlterneraWeb.SystemsLive.Components
 
   setup %{conn: conn} do
@@ -78,6 +80,29 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert has_element?(view, "#systems-as-map[aria-pressed=true]")
     assert has_element?(view, "#systems-map svg[data-picture]")
     assert has_element?(view, "#systems-map", "ERP")
+  end
+
+  test "every system the filter counts is on the map; an open alert is something to look at",
+       ctx do
+    system!(ctx, "erp", ["api.erp.example"])
+    quiet = system!(ctx, "crm", ["api.crm.example"])
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+
+    {:ok, _alert, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(quiet)], SystemActor.new(), %{
+        "title" => "Customers are not saved",
+        "summary" => "Every call refused",
+        "raised_by_kind" => :pipeline
+      })
+
+    view = open(ctx.conn, "/systems")
+    assert has_element?(view, "#system-card-#{quiet.id}", "1 thing to look at")
+    refute has_element?(view, "#system-card-#{quiet.id}", "No calls in")
+
+    view |> element("#systems-as-map") |> render_click()
+    assert has_element?(view, "#systems-map-line", "2 systems on the map")
+    assert has_element?(view, "#systems-map", "CRM")
+    assert has_element?(view, "#systems-map", "no calls in 7 d")
   end
 
   test "one filter keeps systems in the list and on the map", ctx do

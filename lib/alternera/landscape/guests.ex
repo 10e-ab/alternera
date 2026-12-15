@@ -66,8 +66,12 @@ defmodule Alternera.Landscape.Guests do
     end
   end
 
-  @doc "Invites `person` with what the admin settled: `email`, `sign_in_with`, `text`."
-  @spec invite(Person.t(), struct(), map()) :: {:ok, GuestLogin.t()} | {:error, String.t()}
+  @doc """
+  Invites `person` with what the admin settled: `email`, `sign_in_with`,
+  `text`. Without mail, also the invitation's address to pass on.
+  """
+  @spec invite(Person.t(), struct(), map()) ::
+          {:ok, GuestLogin.t()} | {:ok, GuestLogin.t(), String.t()} | {:error, String.t()}
   def invite(%Person{} = person, actor, params) do
     draft = draft(person, actor)
 
@@ -81,15 +85,15 @@ defmodule Alternera.Landscape.Guests do
       finds: draft.finds
     }
 
-    with {:ok, login} <- GuestLogins.invite(person.tenant_id, actor, invitation),
+    with {:ok, login, url} <- passed(GuestLogins.invite(person.tenant_id, actor, invitation)),
          {:ok, _person} <- tie(person, actor, login.user_id) do
-      {:ok, login}
+      if url, do: {:ok, login, url}, else: {:ok, login}
     end
   end
 
   @doc "Sends the invitation of `login` again, as it was written."
   @spec send_again(Person.t(), GuestLogin.t(), struct()) ::
-          {:ok, GuestLogin.t()} | {:error, String.t()}
+          {:ok, GuestLogin.t()} | {:ok, GuestLogin.t(), String.t()} | {:error, String.t()}
   def send_again(%Person{} = person, %GuestLogin{} = login, actor) do
     draft = draft(person, actor)
 
@@ -103,6 +107,9 @@ defmodule Alternera.Landscape.Guests do
       finds: draft.finds
     })
   end
+
+  defp passed({:ok, login}), do: {:ok, login, nil}
+  defp passed(other), do: other
 
   @doc "Withdraws the invitation or takes the login away; the person keeps their parts."
   @spec take_away(Person.t(), GuestLogin.t(), struct()) :: :ok | {:error, String.t()}

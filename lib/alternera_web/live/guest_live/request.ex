@@ -62,6 +62,15 @@ defmodule AlterneraWeb.GuestLive.Request do
     end
   end
 
+  defp fresh(socket) do
+    with {:ok, person} <- AlterneraWeb.GuestAuth.current_person(socket),
+         {:ok, socket} <- load(assign(socket, :person, person), socket.assigns.request.id) do
+      {:ok, socket}
+    else
+      _ -> :gone
+    end
+  end
+
   defp reload(socket) do
     case load(socket, socket.assigns.request.id) do
       {:ok, socket} -> socket
@@ -76,7 +85,22 @@ defmodule AlterneraWeb.GuestLive.Request do
   def handle_event("note", %{"note" => note}, socket),
     do: {:noreply, assign(socket, note: note, error: nil)}
 
-  def handle_event("yes", %{"system" => system_id}, socket) do
+  # A write reads the person's parts again first: one taken away while the
+  # page was open stops here, not at the next mount.
+  def handle_event(event, params, socket) when event in ["yes", "ask", "no", "post"] do
+    case fresh(socket) do
+      {:ok, socket} ->
+        write(event, params, socket)
+
+      :gone ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "That request is no longer in your view.")
+         |> push_navigate(to: "/guest/requests")}
+    end
+  end
+
+  defp write("yes", %{"system" => system_id}, socket) do
     %{tenant_id: tenant_id, person: person, request: request, note: note} = socket.assigns
 
     case Scope.say_yes(tenant_id, person, request, system_id, note) do
@@ -90,7 +114,7 @@ defmodule AlterneraWeb.GuestLive.Request do
     end
   end
 
-  def handle_event("ask", _params, socket) do
+  defp write("ask", _params, socket) do
     %{tenant_id: tenant_id, person: person, request: request, note: note} = socket.assigns
 
     if String.trim(note) == "" do
@@ -111,7 +135,7 @@ defmodule AlterneraWeb.GuestLive.Request do
     end
   end
 
-  def handle_event("no", _params, socket) do
+  defp write("no", _params, socket) do
     %{tenant_id: tenant_id, person: person, request: request, note: note} = socket.assigns
 
     case Scope.say_no(tenant_id, person, request, note) do
@@ -128,7 +152,7 @@ defmodule AlterneraWeb.GuestLive.Request do
     end
   end
 
-  def handle_event("post", %{"body" => body}, socket) do
+  defp write("post", %{"body" => body}, socket) do
     %{tenant_id: tenant_id, person: person, request: request} = socket.assigns
 
     if String.trim(body) == "" do

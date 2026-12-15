@@ -163,7 +163,16 @@ asks `SignInThrottle.reset_request/2` first, and an address that had a
 request in the last `reset_cooldown_ms` (60 seconds) is ignored the way an
 unknown address is, so a stranger who knows an address cannot have the
 installation mail it on demand. It is keyed the same hashed, lower-cased
-way and counted whether or not the account exists. The counters are an ETS table
+way and counted whether or not the account exists. Asking for a sign-in
+link by mail goes through `SignInThrottle.link_request/3`: at most 10
+requests per address in 15 minutes; for an account asked from one
+address, one every 30 seconds and 10 a day; and for an account from
+every address together, 30 a day. The account's own limits count per
+address, so a stranger asking for a guest's address from elsewhere does
+not use up the guest's requests; only the daily total, which keeps a
+guest's mailbox from being flooded, is shared. All of it is checked and
+counted in one call to the process, so two requests at once cannot both
+pass. The counters are an ETS table
 per node, written through the process; `Admin.reset_admin_password/1`
 empties it. The proxy port's `AuthRateLimiter` is a separate table, so
 one browser's mistyped passwords never block the clients behind the
@@ -472,20 +481,30 @@ invited to log in: a `UserTenantMembership` with the role `:guest`, which
 only the system's `:add_guest` action gives (`:create` and `:update`
 refuse the role). `Accounts.GuestLogin` holds the invitation and its
 history beside it: the tenant, the user, the person's id, how the guest signs in
-(`:link` or `:password`), the invitation (the jti of its token, when the
+(`:link`, `:password`, or `:own` for an account that had a login before),
+the invitation (the jti of its token, when the
 token runs out, and its text), when it was opened, when the guest was
 last here and when a link was last mailed, and `events`, newest first and
 at most 50. Its policies let a tenant admin read the logins of the tenant
 and a user their own, and refuse every write except the system's:
-`Accounts.GuestLogins` writes after checking the admin, the `multi_user`
-feature and that mail is on. `Landscape.Guests` is the person's side: it
+`Accounts.GuestLogins` writes after checking the admin and, to invite,
+the `multi_user` feature. `Landscape.Guests` is the person's side: it
 drafts the invitation from the person's parts and ties the person
 (`Person.user_id`) to the user.
 
 The user is found by address or made with `User.create_guest`, with no
 password (`hashed_password` is nil; the password strategy's sign-in
-leaves such a user out). A super admin, or a member of the tenant, is
-refused.
+leaves such a user out) and `made_for_guest` set. A super admin, or a
+member of the tenant, is refused. Three attributes on `User` keep a
+tenant admin to what is theirs: `made_for_guest` (the user exists for a
+guest login), `guest_disabled` (turned off by `:disable_guest` when a
+login was taken away, as opposed to by the installation: only such a
+user is turned on again by a new invitation, through `:enable_guest`;
+`:update_admin_status` clears it) and `guest_tenant_id` (the tenant the
+guest pages show, so switching between guest tenants never moves a
+member's `current_tenant_id`). `GuestLogins.only_here?/2` says whether a
+login is all its user has: made for a guest, no member membership, guest
+memberships only in this tenant and no other login.
 
 The invitation's token is AshAuthentication's, of a second magic link
 strategy on `User`, `:invitation`: seven days, single use,
@@ -502,9 +521,24 @@ nothing up; a token still current but past its seven days says it has
 run out. "Go to my view" sets the name, the way of signing in
 (`:set_guest_password` hashes a chosen password with the password
 strategy's own change and, like every password-changing action, revokes
-the user's tokens), the person's mail choices, clears the `jti` and posts
-the token to the `:invitation` strategy's sign-in route, which uses it
-once; the session comes from `AuthController.success/4` like any other.
+the user's tokens, the invitation's included) and the person's mail
+choices. `GuestLogins.accept/2` then stops the token in the mail (for a
+link guest it revokes its `jti`) and makes a new invitation token, whose
+`jti` the login keeps; the page posts that one to the `:invitation`
+strategy's sign-in route, so a mail forwarded or opened again signs
+nobody in once the invitation is accepted. Only the first way in of a
+user made for a guest, a member nowhere and not a super admin, gets
+here (`first_way_in?/1`). That route's read, `:sign_in_with_invitation`,
+signs in only the user of an opened login whose current `jti` the token
+carries (`Preparations.AcceptedInvitation`), clears the `jti` after it,
+and refuses a disabled user (`RejectDisabledUsers`): an invitation that
+was not accepted, or was withdrawn, signs in nobody. The session comes
+from `AuthController.success/4` like any other. An account that existed
+before (a member of another tenant) never sets a name or a password
+through the invitation: the welcome page asks it to sign in as it does,
+and then `accept_signed_in/2` revokes the token, marks the login `:own`
+and adds the guest membership; another signed-in user is told the
+invitation is someone else's.
 The strategy's request route has nothing to send: its sender,
 `Senders.InvitationRequested`, logs and drops the request, and
 `AuthController.success/4` answers any request route with no user the
@@ -514,14 +548,34 @@ The `:magic_link` strategy signs a guest in with a link by mail: 15
 minutes, single use, `require_interaction?` (the mail's link opens
 `AlterneraWeb.SignInLinkLive`, one button that posts the token, so a mail
 scanner that opens links does not use it up) and no registration. Its
-sender, `Senders.SendSignInLink`, sends only to a guest whose login signs
-in with a link, at most once every 30 seconds; the sign-in page's own form
-(`SignInLive`; the strategy's stock form is hidden through
-`AuthOverrides`) says "Check your mail" whatever the address.
+request read, `:request_magic_link`, finds a user only for the sign-in
+page's own request (`Preparations.OnlyLinkGuests`: the
+`alternera_link_request` context, a user made for a guest, not disabled,
+with an opened login that signs in with a link,
+`GuestLogins.link_user_ids/1`), so the strategy's request route stores no token for anyone;
+its sign-in read takes only a user made for a guest and refuses a
+disabled one. Its sender, `Senders.SendSignInLink`, sends only to a
+guest whose login signs in with a link (`GuestLogins.link_allowed?/1`).
+The sign-in page's own form (`SignInLive`; the strategy's stock form is
+hidden through `AuthOverrides`) asks `SignInThrottle.link_request/3`
+first, then makes the request off the page's process, so it says "Check
+your mail" at once whatever the address, and it takes as long whether or
+not one is sent.
 `AuthController.failure/3` sends a link that has run out to
 `/sign-in?link=expired`, and so does an invitation refused at sign-in.
 `create_guest` and both link sign-ins are in `confirm_new_user`'s
 `auto_confirm_actions`: the invitation and the link prove the address.
+
+Without mail (`SystemSettings.email_enabled?/0` false) nothing is mailed
+and the admin passes things on: `invite/3` and `send_again/3` return
+`{:ok, login, url}` with the invitation's `/welcome/` address. `invite/3`
+refuses `:link` as the way in, since its links could never arrive, and
+`send_again/3` renews an invitation made for a link with `:password`.
+`GuestLogins.sign_in_link/2` gives the admin the address the link mail
+carries (`/sign-in/link/<token>`, a `:magic_link` token: once, 15
+minutes) for an opened `:link` login, and only when `only_here?/2`
+holds, because it signs in as the user; the login's events record who
+made it.
 
 A person may also handle a client's API keys: `Landscape.ClientPart`
 (table `client_parts`, part `:handles_keys`, versions kept), which only a
@@ -563,14 +617,21 @@ either, or queries the memberships table in SQL, and reads every resource
 and opens every routed page as a guest. A guest's session is refused by
 the JSON:API (`ApiSessionAuth`) and a key of a guest-only user does not
 sign in (`Preparations.RejectGuestOnlyUsers` on `:sign_in_with_api_key`).
+The `:api` pipeline's `refuse_guest_actor` plug answers 403 to a request
+whose actor is a guest-only user, so a guest's session token sent as a
+bearer token reaches no API either.
 
 `LiveUserAuth`'s `:live_user_required` sends a user with no member
 membership and a guest one to `/guest`; it asks only when the membership
 list is empty, so a member's mount reads nothing more. The guest's pages
 are a `live_session` of their own whose `AlterneraWeb.GuestAuth` picks the
-guest membership (the one `current_tenant_id` names, else the oldest;
-`?tenant=` switches through `User`'s `:set_guest_tenant`), loads its login
-and the person, and reads as the system what the parts allow.
+guest membership (the one `guest_tenant_id` names, else the oldest;
+`?tenant=` switches through `User`'s `:set_guest_tenant`, which writes
+only `guest_tenant_id`), loads its login and the person, and reads as the
+system what the parts allow. A write on a request page
+(`GuestLive.Request`'s yes, question, no and message, and "Ask for
+something") reads the person again first (`GuestAuth.current_person/1`),
+so a part taken away while the page is open stops the next write.
 `AuthController.success/4` sends a guest to `/guest`, notes the sign-in in
 the login's events and its time in `last_seen_at`.
 
@@ -593,10 +654,15 @@ picked that they have a part in.
 
 Signing a guest out everywhere runs the `log_out_everywhere` add-on's
 action and broadcasts `:sessions_revoked` on `"user_status:<id>"`, which
-`GuestAuth` turns into a redirect to sign-in. Taking the login away
-deletes the record and unties the person; a user that is then a member
-nowhere and a guest nowhere is disabled, which revokes its sessions, and a
-new invitation enables it again.
+`GuestAuth` turns into a redirect to sign-in; it is refused unless
+`only_here?/2` holds, since the sessions of someone who logs in elsewhere
+are not one tenant's to end. Taking the login away deletes the record and
+the guest membership and unties the person. A user for whom the login was
+all they had is disabled (`:disable_guest`), which revokes its sessions,
+and a new invitation enables it again; anyone else keeps their sessions,
+and `{:guest_access_removed, tenant_id}` on the same topic closes only
+their guest pages of that tenant. A user the installation disabled is
+never enabled by an invitation.
 
 === Disabling a tenant
 

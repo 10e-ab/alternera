@@ -3,8 +3,9 @@ defmodule Alternera.Accounts.User.Senders.SendSignInLink do
   Mails a guest a link that signs them in (the `:magic_link` strategy on
   `Alternera.Accounts.User`, plan 072 phase 9).
 
-  Only a guest whose login signs in with a link is sent one, and at most
-  one every 30 seconds (`Accounts.GuestLogins.link_allowed?/1`). Anyone
+  Only a guest whose login signs in with a link is sent one
+  (`Accounts.GuestLogins.link_allowed?/1`), as often as
+  `Accounts.SignInThrottle.link_request/3` allows. Anyone
   else, an admin or an unknown address, is sent nothing, and the sign-in
   page says the same either way, so nobody can find out who has a login.
   """
@@ -24,7 +25,7 @@ defmodule Alternera.Accounts.User.Senders.SendSignInLink do
       deliver(user, token)
     else
       Logger.info(
-        "Sign-in link not sent to #{user.id}: not a guest who signs in with a link, or sent moments ago"
+        "Sign-in link not sent to #{user.id}: not a guest who signs in with a link, or the licence or mail is off"
       )
 
       :ok

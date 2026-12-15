@@ -93,7 +93,7 @@
       The traffic could not be read, so no figures are shown.
     </.callout>
 
-    <% entries = Filter.entries(@systems, @overview) %>
+    <% entries = Filter.entries(@systems, @overview, @open_alerts) %>
     <% kept = Filter.keep(entries, @filters, @overview) %>
     <% options = Filter.options(@systems, @overview) %>
     <%!-- One filter for the list and the map. --%>
@@ -183,7 +183,7 @@
       <% @show_as == "cards" and length(@systems) <= cards_up_to() -> %>
         <div class="alternera-record-cards" id="system-cards">
           <.link
-            :for={card <- cards(kept, @overview)}
+            :for={card <- cards(kept, @overview, @open_alerts)}
             id={"system-card-#{card.system.id}"}
             navigate={href(@tenant_query, "/systems/#{card.system.key}")}
             class="alternera-card alternera-record-card"

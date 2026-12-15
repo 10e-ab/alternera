@@ -7,6 +7,7 @@ defmodule AlterneraWeb.Router do
 
   require Logger
 
+  alias Alternera.Accounts.{GuestLogins, User}
   alias AlterneraWeb.Plugs.CachedApiKeyAuth
 
   pipeline :mcp do
@@ -88,6 +89,7 @@ defmodule AlterneraWeb.Router do
 
     plug :require_authenticated_actor
     plug :refuse_pending_password_change
+    plug :refuse_guest_actor
   end
 
   # Unfinished features (Probes, Scenarios) read as absent from the JSON:API
@@ -994,12 +996,15 @@ defmodule AlterneraWeb.Router do
     # routes come with `auth_routes`; these are the pages around them: the
     # invitation's link, and a sign-in link from the mail (one click, so a
     # mail scanner does not use it up). Whoever is signed in, the token
-    # decides who comes in.
+    # decides who comes in, except for an account that could already sign
+    # in, which accepts its invitation signed in as itself (`WelcomeLive`).
     live_session :guest_way_in,
-      on_mount: [
-        {AlterneraWeb.StaticVersion, :default},
-        {AlterneraWeb.LiveUserAuth, :live_user_optional}
-      ] do
+                 AlterneraWeb.LiveSessionAuth.opts(
+                   on_mount: [{AlterneraWeb.StaticVersion, :default}]
+                 ) do
+      # Each page mounts `{LiveUserAuth, :live_user_optional}` itself: named
+      # here, inside a call the router makes while compiling, it would be a
+      # compile-time dependency (and a cycle through `~p`).
       live "/welcome/:token", WelcomeLive, :index
       live "/sign-in/link/:token", SignInLinkLive, :index
     end
@@ -1102,6 +1107,29 @@ defmodule AlterneraWeb.Router do
       conn
       |> Plug.Conn.put_resp_content_type("application/json")
       |> Plug.Conn.send_resp(403, ~s({"error":"Password change required"}))
+      |> Plug.Conn.halt()
+    else
+      conn
+    end
+  end
+
+  # A guest (plan 072 phase 9) has their pages under `/guest` and no API,
+  # whatever the credential: the session token in their signed LiveView
+  # session works as a bearer token, so `ApiSessionAuth`'s refusal of a
+  # guest's cookie is not enough. API keys refuse guests in
+  # `:sign_in_with_api_key` (`Preparations.RejectGuestOnlyUsers`), which
+  # covers the MCP and tenant API doors.
+  defp refuse_guest_actor(conn, _opts) do
+    actor = Ash.PlugHelpers.get_actor(conn)
+
+    if match?(%User{}, actor) and GuestLogins.guest_only?(actor) do
+      Logger.warning(
+        "[Router] refused #{conn.method} #{conn.request_path} for user #{actor.id}: a guest has no API"
+      )
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(403, ~s({"error":"Guests have no API"}))
       |> Plug.Conn.halt()
     else
       conn

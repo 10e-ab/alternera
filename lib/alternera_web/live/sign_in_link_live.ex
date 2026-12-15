@@ -10,6 +10,8 @@ defmodule AlterneraWeb.SignInLinkLive do
 
   use AlterneraWeb, :live_view
 
+  on_mount {AlterneraWeb.LiveUserAuth, :live_user_optional}
+
   @impl true
   def mount(%{"token" => token}, _session, socket),
     do: {:ok, assign(socket, page_title: "Sign in", token: token)}
