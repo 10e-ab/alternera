@@ -157,6 +157,84 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeTest do
       assert :ok = await_owner_task(relay_task, 5_000)
     end
 
+    # F50: OTP's client ticket store belongs to the node and picks a ticket
+    # by SNI alone, so a resuming dial would take over a session another
+    # tenant made with its client certificate or its own trust settings
+    # (`UpstreamTlsResumption`). A plain `:ssl` client that resumes leaves a
+    # ticket for this listener first; the upgrade's dial must not use it.
+    test "does not resume a TLS session another client left a ticket for", ctx do
+      fx = MtlsFixtures.fixtures()
+
+      {:ok, listener} =
+        :ssl.listen(0,
+          certs_keys: [%{cert: fx.server.cert_der, key: fx.server.key}],
+          verify: :verify_none,
+          versions: [:"tlsv1.3"],
+          session_tickets: :stateless,
+          active: false,
+          mode: :binary,
+          reuseaddr: true
+        )
+
+      on_exit(fn -> :ssl.close(listener) end)
+      {:ok, {_addr, port}} = :ssl.sockname(listener)
+
+      resuming_client = fn ->
+        task =
+          Task.async(fn ->
+            {:ok, tcp} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 2_000)
+
+            {:ok, socket} =
+              :ssl.connect(
+                tcp,
+                [
+                  verify: :verify_none,
+                  server_name_indication: ~c"127.0.0.1",
+                  versions: [:"tlsv1.3", :"tlsv1.2"],
+                  session_tickets: :auto
+                ],
+                5_000
+              )
+
+            # The answer comes after the tickets on the wire, so they are stored.
+            {:ok, "ready"} = :ssl.recv(socket, 5, 5_000)
+            :ssl.close(socket)
+          end)
+
+        {:ok, accepted} = :ssl.transport_accept(listener, 5_000)
+        {:ok, server_side} = :ssl.handshake(accepted, 5_000)
+        resumed = :ssl.connection_information(server_side, [:session_resumption])
+        :ok = :ssl.send(server_side, "ready")
+        Task.await(task, 5_000)
+        :ssl.close(server_side)
+        resumed
+      end
+
+      assert {:ok, [session_resumption: false]} = resuming_client.()
+
+      assert {:ok, [session_resumption: true]} = resuming_client.(),
+             "the listener did not resume: the test would prove nothing"
+
+      parsed = make_parsed_ws_get("127.0.0.1", port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      state =
+        ctx.proxy_inbound
+        |> make_state()
+        |> Map.merge(%{upstream_scheme: :https, upstream_tls_opts: [verify: :verify_none]})
+
+      relay_task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, accepted} = :ssl.transport_accept(listener, 5_000)
+      {:ok, upstream} = :ssl.handshake(accepted, 5_000)
+
+      assert {:ok, [session_resumption: false]} =
+               :ssl.connection_information(upstream, [:session_resumption])
+
+      :ssl.close(upstream)
+      :ok = :gen_tcp.close(ctx.client)
+      _ = await_owner_task(relay_task, 5_000)
+    end
+
     defp ssl_read_head(sock, acc) do
       if String.contains?(acc, "\r\n\r\n") do
         acc
@@ -235,6 +313,123 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeTest do
       # WWW-Authenticate header), not replaced by a synthetic 500.
       assert data =~ "HTTP/1.1 401 Unauthorized"
       assert data =~ "WWW-Authenticate: Basic"
+    end
+  end
+
+  # Past a 101 the two sockets are relayed raw. A 101 to another protocol,
+  # or an offer of one beside the WebSocket handshake, gave the client a
+  # connection to the upstream no rule, usage plan or recording saw.
+  describe "only a WebSocket handshake, only a WebSocket answer" do
+    setup :ws_loopback
+
+    defp answer_upgrade(ctx, response) do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      task = run_upgrade_in_owner_task(make_state(ctx.proxy_inbound), parsed)
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+      _ = read_until_double_crlf(upstream_server_sock, 5_000)
+      :ok = :gen_tcp.send(upstream_server_sock, response)
+      result = await_owner_task(task, 5_000)
+      client_got = recv_all(ctx.client, 1_000)
+      upstream_after = :gen_tcp.recv(upstream_server_sock, 0, 1_000)
+      {result, client_got, upstream_after}
+    end
+
+    test "a 101 to another protocol is closed and answered 502", ctx do
+      {result, client_got, upstream_after} =
+        answer_upgrade(
+          ctx,
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n"
+        )
+
+      assert {:error, {:invalid_switch, {:not_websocket, "h2c"}}} = result
+      assert client_got =~ "HTTP/1.1 502"
+      refute client_got =~ "101"
+      assert {:error, :closed} = upstream_after
+    end
+
+    test "a 101 whose Sec-WebSocket-Accept is not the key's is answered 502", ctx do
+      {result, client_got, upstream_after} =
+        answer_upgrade(
+          ctx,
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" <>
+            "Sec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r\n\r\n"
+        )
+
+      assert {:error, {:invalid_switch, {:accept_mismatch, _}}} = result
+      assert client_got =~ "HTTP/1.1 502"
+      assert {:error, :closed} = upstream_after
+    end
+
+    test "a 101 without Sec-WebSocket-Accept is answered 502", ctx do
+      {result, client_got, _upstream_after} =
+        answer_upgrade(
+          ctx,
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+        )
+
+      assert {:error, {:invalid_switch, {:accept_mismatch, nil}}} = result
+      assert client_got =~ "HTTP/1.1 502"
+    end
+
+    test "the handshake goes upstream with `Connection: Upgrade` and no h2c offer", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      parsed = %{
+        parsed
+        | headers_block:
+            String.replace(
+              parsed.headers_block,
+              "Connection: Upgrade\r\n",
+              "connection: Upgrade, HTTP2-Settings, keep-alive\r\n" <>
+                "HTTP2-Settings: AAMAAABkAAQCAAAAAAIAAAAA\r\nKeep-Alive: timeout=5\r\n" <>
+                "Connection: TE\r\nTE: trailers\r\n"
+            )
+      }
+
+      task = run_upgrade_in_owner_task(make_state(ctx.proxy_inbound), parsed)
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+      head = read_until_double_crlf(upstream_server_sock, 5_000)
+
+      assert head =~ "\r\nconnection: Upgrade\r\n"
+      assert length(String.split(head, ~r/\r\nconnection:/i)) == 2
+      refute head =~ ~r/http2-settings/i
+      refute head =~ ~r/keep-alive/i
+      refute head =~ ~r/\r\nte:/i
+      assert head =~ "Upgrade: websocket\r\n"
+      assert head =~ "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+
+      :ok = :gen_tcp.close(upstream_server_sock)
+      _ = await_owner_task(task, 5_000)
+    end
+
+    test "a handshake with two Upgrade lines is refused with 400", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      parsed = %{parsed | headers: parsed.headers ++ [{"upgrade", "h2c"}]}
+
+      assert {:error, :invalid_ws_request} =
+               WebSocketUpgrade.upgrade_and_relay(make_state(ctx.proxy_inbound), parsed)
+
+      assert recv_all(ctx.client, 1_000) =~ "HTTP/1.1 400 Bad Request"
+      assert {:error, :timeout} = :gen_tcp.accept(ctx.upstream_listener, 50)
+    end
+
+    test "a handshake whose method is not GET is refused with 400", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      assert {:error, :invalid_ws_request} =
+               WebSocketUpgrade.upgrade_and_relay(
+                 make_state(ctx.proxy_inbound),
+                 %{parsed | method: "DELETE"}
+               )
+
+      assert recv_all(ctx.client, 1_000) =~ "HTTP/1.1 400 Bad Request"
+      assert {:error, :timeout} = :gen_tcp.accept(ctx.upstream_listener, 50)
     end
   end
 

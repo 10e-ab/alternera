@@ -121,9 +121,20 @@ defmodule AlterneraWeb.Plugs.ClientIpTest do
       assert call({10, 0, 0, 5}, []) == {10, 0, 0, 5}
     end
 
-    test "unparseable entries are skipped rather than trusted" do
-      assert call({10, 0, 0, 5}, ["203.0.113.9, not-an-ip"]) == {203, 0, 113, 9}
+    # F43: an entry the walk cannot read may be the trusted hop's own; what
+    # lies left of it is the client's writing, so the walk stops there and
+    # the peer stands.
+    test "an unparseable entry ends the walk at the peer" do
+      assert call({10, 0, 0, 5}, ["203.0.113.9, not-an-ip"]) == {10, 0, 0, 5}
       assert call({10, 0, 0, 5}, ["_hidden, unknown"]) == {10, 0, 0, 5}
+      assert call({10, 0, 0, 5}, ["198.51.100.9, unknown, 10.0.0.2"]) == {10, 0, 0, 5}
+    end
+
+    test "an IPv4 entry with a port is read as its address" do
+      # A balancer that appends `ip:port`: the client's forged entry to its
+      # left must not win.
+      assert call({10, 0, 0, 5}, ["198.51.100.9, 203.0.113.7:51234"]) == {203, 0, 113, 7}
+      assert call({10, 0, 0, 5}, ["198.51.100.9, 203.0.113.7:"]) == {10, 0, 0, 5}
     end
 
     test "IPv6 clients and bracketed literals are parsed" do

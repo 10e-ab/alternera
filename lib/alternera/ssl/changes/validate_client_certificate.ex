@@ -15,7 +15,8 @@ defmodule Alternera.SSL.Changes.ValidateClientCertificate do
     6. the chain links into a single leaf-first path (else `broken_chain`;
        stores the NORMALIZED order regardless of upload order)
     7. `host_patterns` is non-empty and every entry is syntactically valid
-       (else `invalid_host_pattern`)
+       (else `invalid_host_pattern`); checked first, when the changeset is
+       built, while 1–6 run after authorization (see below)
 
   On success, derives `subject`, `fingerprint_sha256`, `serial_number`,
   `key_type`, `valid_from`, `valid_until`, the normalized `chain_pem`, and
@@ -24,7 +25,9 @@ defmodule Alternera.SSL.Changes.ValidateClientCertificate do
   argument are both discarded, never persisted.
 
   Nothing is persisted on any failure (Ash aborts the create when a
-  change adds an error to the changeset). Failures are logged with the
+  change adds an error to the changeset). The work runs in a
+  `before_action` hook, after authorization, so a refused caller costs no
+  key decryption. Failures are logged with the
   reason atom only — key and password material never appear in logs.
   """
   use Ash.Resource.Change
@@ -49,9 +52,27 @@ defmodule Alternera.SSL.Changes.ValidateClientCertificate do
 
   @impl true
   def change(changeset, _opts, _context) do
+    # All of it runs in before_action, i.e. AFTER policy authorization: the
+    # key decryption is the expensive part (a password-based KDF whose cost
+    # the upload chooses, see `ClientKeyDecryptor`), and a caller the
+    # policies refuse must get 403 without the node doing that work for it.
+    # `change/3` itself runs when the changeset is built, before `authorize`.
+    # The host patterns are the one check made here: it costs nothing and
+    # reads only the caller's own input, and made here it still reports
+    # `invalid_host_pattern` beside Ash's own refusal of an empty entry
+    # (which leaves the changeset invalid, so no before_action runs).
+    case Validation.validate_host_patterns(Ash.Changeset.get_attribute(changeset, :host_patterns)) do
+      :ok ->
+        Ash.Changeset.before_action(changeset, &validate_and_derive/1)
+
+      {:error, reason} ->
+        refuse(changeset, reason)
+    end
+  end
+
+  defp validate_and_derive(changeset) do
     cert_pem = Ash.Changeset.get_attribute(changeset, :cert_pem)
     chain_pem = Ash.Changeset.get_attribute(changeset, :chain_pem)
-    host_patterns = Ash.Changeset.get_attribute(changeset, :host_patterns)
     key_pem = Ash.Changeset.get_argument(changeset, :key_pem)
     key_password = Ash.Changeset.get_argument(changeset, :key_password)
 
@@ -63,8 +84,7 @@ defmodule Alternera.SSL.Changes.ValidateClientCertificate do
          {:ok, valid_from, valid_until} <- Validation.validity_window(otp_cert),
          :ok <- Validation.ensure_not_expired(valid_until),
          :ok <- Validation.ensure_already_valid(valid_from),
-         {:ok, normalized_chain_ders} <- Validation.normalize_chain(leaf_der, chain_ders),
-         :ok <- Validation.validate_host_patterns(host_patterns) do
+         {:ok, normalized_chain_ders} <- Validation.normalize_chain(leaf_der, chain_ders) do
       changeset
       |> Ash.Changeset.force_change_attribute(:subject, Validation.subject(otp_cert))
       |> Ash.Changeset.force_change_attribute(
@@ -85,15 +105,19 @@ defmodule Alternera.SSL.Changes.ValidateClientCertificate do
       )
     else
       {:error, reason} ->
-        # Reason is an atom — never PEM/key/password material. Logged so
-        # repeated failed uploads leave a server-side trail.
-        Logger.warning(
-          "[UpstreamClientCertificate] certificate validation failed for tenant " <>
-            "#{inspect(changeset.tenant)}: #{inspect(reason)}"
-        )
-
-        Ash.Changeset.add_error(changeset, error_for(reason))
+        refuse(changeset, reason)
     end
+  end
+
+  defp refuse(changeset, reason) do
+    # Reason is an atom — never PEM/key/password material. Logged so
+    # repeated failed uploads leave a server-side trail.
+    Logger.warning(
+      "[UpstreamClientCertificate] certificate validation failed for tenant " <>
+        "#{inspect(changeset.tenant)}: #{inspect(reason)}"
+    )
+
+    Ash.Changeset.add_error(changeset, error_for(reason))
   end
 
   defp error_for(:pem_required), do: PemRequired.exception([])

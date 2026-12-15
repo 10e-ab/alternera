@@ -124,6 +124,34 @@ defmodule Alternera.Integration.ReverseSiteDisableLiveConnectionsTest do
     assert response =~ "HTTP/1.1 200"
   end
 
+  # F44: a connection resolves the site's sign-in settings once, when it is
+  # admitted. Tightening them closes the connections admitted under the old
+  # ones; an edit that leaves them alone does not.
+  @tag capture_log: true
+  test "tightening sign-in closes the site's keep-alive connection and no other", ctx do
+    [sock, other_sock] = two_served_connections(ctx)
+
+    RP.update_reverse_site!(ctx.site, %{sign_in: :required})
+
+    assert {:closed, _} = await_tcp_close(sock)
+
+    assert {:ok, response} = get(other_sock, ctx.other_host)
+    assert response =~ "HTTP/1.1 200"
+
+    fresh = connect!(ctx.http_port)
+    assert {:ok, response} = get(fresh, ctx.host)
+    assert response =~ "HTTP/1.1 401"
+  end
+
+  test "an edit that leaves sign-in alone keeps the site's connection", ctx do
+    [sock, _other_sock] = two_served_connections(ctx)
+
+    RP.update_reverse_site!(ctx.site, %{send_traceparent: not ctx.site.send_traceparent})
+
+    assert {:ok, response} = get(sock, ctx.host)
+    assert response =~ "HTTP/1.1 200"
+  end
+
   test "deleting a site closes its HTTP/1.1 keep-alive connection and no other", ctx do
     [sock, other_sock] = two_served_connections(ctx)
 

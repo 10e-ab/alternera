@@ -279,6 +279,29 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
       assert ConnectionTracker.site_of(id) == nil
     end
 
+    test "closes a served site's connections admitted under another policy" do
+      [old_policy, same_policy, any_policy] = for _ <- 1..3, do: spawn_idle()
+
+      for {pid, site, policy} <- [
+            {old_policy, "site-tightened", 1},
+            {same_policy, "site-tightened", 2},
+            {any_policy, "site-any", 1}
+          ] do
+        id = unique_id()
+        ConnectionTracker.register(id, pid)
+        ConnectionTracker.set_site(id, site, policy)
+      end
+
+      ref = Process.monitor(old_policy)
+
+      assert ConnectionTracker.close_sites_not_in([{"site-tightened", 2}, "site-any"], 60_000) ==
+               1
+
+      assert_receive {:DOWN, ^ref, :process, ^old_policy, :killed}
+      assert Process.alive?(same_policy)
+      assert Process.alive?(any_policy)
+    end
+
     test "does nothing while every tagged site is served" do
       id = unique_id()
       pid = spawn_idle()

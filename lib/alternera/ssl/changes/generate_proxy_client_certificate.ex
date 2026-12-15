@@ -29,6 +29,26 @@ defmodule Alternera.SSL.Changes.GenerateProxyClientCertificate do
 
   @impl true
   def change(changeset, opts, context) do
+    changeset
+    # The key pair is generated in before_action, i.e. AFTER policy
+    # authorization: RSA-2048 generation is expensive, and `change/3` runs
+    # when the changeset is built, before `authorize`, so a caller the
+    # policies refuse would have the node generate a key for nothing.
+    # Hooks run in the order they are added, so the validation's own
+    # before_action below sees the generated `cert_pem`.
+    |> Ash.Changeset.before_action(&generate/1)
+    |> Ash.Changeset.after_action(&attach_private_key_metadata/2)
+    # Reuse the upload path's validation + derivation verbatim (fingerprint
+    # uniqueness pre-check, client tenant-membership check, expiry
+    # check, and subject/serial/fingerprint/validity derivation). That
+    # validation defers to `before_action` — i.e. runs AFTER policy
+    # authorization — see its moduledoc; calling it here keeps that
+    # ordering guarantee intact for the checks that matter (an unauthorized
+    # caller must still get 403, never a validation error).
+    |> ValidateProxyClientCertificate.change(opts, context)
+  end
+
+  defp generate(changeset) do
     name = Ash.Changeset.get_attribute(changeset, :name)
 
     # The argument is `allow_nil? true` with no attribute-level default —
@@ -43,15 +63,6 @@ defmodule Alternera.SSL.Changes.GenerateProxyClientCertificate do
     changeset
     |> Ash.Changeset.force_change_attribute(:cert_pem, generated.cert_pem)
     |> Ash.Changeset.set_context(%{generated_private_key_pem: generated.private_key_pem})
-    |> Ash.Changeset.after_action(&attach_private_key_metadata/2)
-    # Reuse the upload path's validation + derivation verbatim (fingerprint
-    # uniqueness pre-check, client tenant-membership check, expiry
-    # check, and subject/serial/fingerprint/validity derivation). That
-    # validation defers to `before_action` — i.e. runs AFTER policy
-    # authorization — see its moduledoc; calling it here keeps that
-    # ordering guarantee intact for the checks that matter (an unauthorized
-    # caller must still get 403, never a validation error).
-    |> ValidateProxyClientCertificate.change(opts, context)
   end
 
   defp attach_private_key_metadata(changeset, result) do

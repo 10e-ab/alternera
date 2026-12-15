@@ -1030,9 +1030,10 @@ defmodule Alternera.Proxy.Authenticator do
           # so this only addresses the window between accepting connections and
           # first successful cache load — not a restart-based bypass vector.
           # We don't clear on routine refreshes to preserve legitimate rate limits.
+          # The address's own count only: its /64's count is its neighbours'.
           if cold_start? do
             Enum.each(ip_addresses, fn ip_data ->
-              AuthRateLimiter.clear(ip_data.ip_address)
+              AuthRateLimiter.clear_address(ip_data.ip_address)
             end)
           end
 

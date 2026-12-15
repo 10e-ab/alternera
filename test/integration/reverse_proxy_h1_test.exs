@@ -450,6 +450,130 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
       assert values.("x-forwarded-proto") == ["http"]
       assert values.("x-forwarded-host") == [ctx.host]
     end
+
+    # A field name may hold `_` and `.`, and an upstream that hands headers
+    # to its application as CGI variables reads `X_Forwarded_For` and
+    # `X-Forwarded-For` as one: the twins leave with the client's own copies.
+    test "the `_` and `.` twins of the forwarded headers never reach the upstream", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-twins", [
+                 {"Host", ctx.host},
+                 {"X_Forwarded_For", "10.0.0.1"},
+                 {"x_forwarded-proto", "https"},
+                 {"X.Forwarded.Host", "spoofed.example"},
+                 {"X_Real_IP", "10.0.0.1"},
+                 {"X_Kept", "1"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+      names = for {k, _v} <- headers, do: String.downcase(k)
+
+      refute "x_forwarded_for" in names
+      refute "x_forwarded-proto" in names
+      refute "x.forwarded.host" in names
+      refute "x_real_ip" in names
+      # Only the twins of the names the proxy states or drops.
+      assert header_value(headers, "x_kept") == "1"
+      assert header_value(headers, "x-forwarded-for") == "127.0.0.1"
+      assert header_value(headers, "x-forwarded-proto") == "http"
+    end
+  end
+
+  # The shared head checks at the reverse door, on the request that opens
+  # the connection and on a later one.
+  describe "request heads two hops would read differently" do
+    # RFC 9112 §6.1: an HTTP/1.0 message with Transfer-Encoding has faulty
+    # framing. It was relayed chunked on an HTTP/1.0 request line.
+    test "an HTTP/1.0 request with Transfer-Encoding is 400 and never forwarded", ctx do
+      assert {:ok, %{status: 400}} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "POST /te10 HTTP/1.0\r\nHost: #{ctx.host}\r\nTransfer-Encoding: chunked\r\n\r\n" <>
+                   "5\r\nhello\r\n0\r\n\r\n"
+               )
+
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+
+    # `Integer.parse/1` read `:80abc` as port 80 and the value was forwarded
+    # as written.
+    test "a Host whose port is not a port is 400 and never forwarded", ctx do
+      for port <- ["80abc", "80:x", "99999999"] do
+        assert {:ok, %{status: 400}} =
+                 raw_h1_request(
+                   ctx.http_port,
+                   "GET /port HTTP/1.1\r\nHost: #{ctx.host}:#{port}\r\nConnection: close\r\n\r\n"
+                 )
+      end
+
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+
+    # The WebSocket handoff read one Upgrade line and sent them all: a second
+    # offered the upstream `h2c` beside the handshake.
+    test "a request with two Upgrade lines is 400 and never forwarded", ctx do
+      assert {:ok, %{status: 400}} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "GET /ws HTTP/1.1\r\nHost: #{ctx.host}\r\n" <>
+                   "Upgrade: websocket\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n" <>
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" <>
+                   "Sec-WebSocket-Version: 13\r\n\r\n"
+               )
+
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+  end
+
+  # RFC 9110 §7.6.1: the fields a client's `Connection` names are the
+  # client's lines. They were removed at the send, after the pipelines, so a
+  # client naming a header a step wrote for the upstream deleted it.
+  describe "fields the client's Connection names" do
+    test "leave, and a header a step wrote under one of their names reaches the upstream",
+         ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "identity for the upstream",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Authenticated-Client"},
+                  "value" => "client-7"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/nominated", [
+                   {"Host", ctx.host},
+                   {"X-Authenticated-Client", "forged"},
+                   {"X-Hop", "secret"},
+                   {"Connection", "X-Authenticated-Client, X-Hop"}
+                 ])
+
+        raw = List.last(upstream_requests(ctx.upstream))
+        {_line, headers} = parse_h1_head(raw)
+        values = fn name -> for {k, v} <- headers, String.downcase(k) == name, do: v end
+
+        assert values.("x-authenticated-client") == ["client-7"]
+        assert values.("x-hop") == []
+        assert values.("connection") == []
+      end)
+    end
   end
 
   # REV-6 on the leg where an HTTP/1.1 client's request goes to an HTTP/2
@@ -529,6 +653,73 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
         assert values.("forwarded") == []
         assert values.("x-real-ip") == []
         assert values.("x-kept") == ["1"]
+      end)
+    end
+
+    test "the `_` and `.` twins of the forwarded headers never reach the upstream", ctx do
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: body}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-twins", [
+                   {"Host", ctx.host},
+                   {"X_Forwarded_For", "10.0.0.1"},
+                   {"X.Forwarded.Proto", "https"},
+                   {"X_Real_IP", "10.0.0.1"},
+                   {"X_Kept", "1"}
+                 ])
+
+        assert {"HTTP/2", headers} = echoed(body)
+        values = fn name -> for {k, v} <- headers, k == name, do: v end
+
+        assert values.("x_forwarded_for") == []
+        assert values.("x.forwarded.proto") == []
+        assert values.("x_real_ip") == []
+        assert values.("x_kept") == ["1"]
+        assert values.("x-forwarded-for") == ["127.0.0.1"]
+      end)
+    end
+
+    # RFC 9110 §7.6.1 on the bridge: the fields a client's `Connection`
+    # names are the client's lines. The bridge dropped every header of a
+    # nominated name, the one a pipeline step had written included.
+    test "a header a step wrote survives the client naming it in Connection", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "identity for the upstream",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Authenticated-Client"},
+                  "value" => "client-7"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: body}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-nominated", [
+                   {"Host", ctx.host},
+                   {"X-Authenticated-Client", "forged"},
+                   {"X-Hop", "secret"},
+                   {"Connection", "X-Authenticated-Client, X-Hop"}
+                 ])
+
+        assert {"HTTP/2", headers} = echoed(body)
+        values = fn name -> for {k, v} <- headers, k == name, do: v end
+
+        assert values.("x-authenticated-client") == ["client-7"]
+        assert values.("x-hop") == []
       end)
     end
   end

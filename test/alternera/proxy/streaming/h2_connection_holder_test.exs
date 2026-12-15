@@ -1012,6 +1012,14 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
       {sid, ref, ps}
     end
 
+    defp open_get_next(holder, peer, ps) do
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, ps} = recv_one_frame(peer, ps)
+      {sid, ref, ps}
+    end
+
     defp expect_ping_ack(peer, ps) do
       {frame, ps} = recv_one_frame(peer, ps)
       assert {:ping, true, @ping} = frame
@@ -1133,8 +1141,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
       for _ <- 1..5 do
         :ok =
           :gen_tcp.send(peer, [
-            encode_frame(0x6, 0x1, 0, @ping),
-            encode_frame(0x4, 0x1, 0, <<>>),
+            encode_frame(0x3, 0, closed_sid, <<0::32>>),
             encode_frame(0x8, 0, 0, <<0::1, 100::31>>),
             encode_frame(0x8, 0, sid, <<0::1, 100::31>>),
             encode_frame(0x8, 0, closed_sid, <<0::1, 100::31>>),
@@ -1148,6 +1155,122 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
       # each read's worth.
       assert collect_data(ref, "") == "xxxxxy"
       assert Process.alive?(holder)
+    end
+
+    # What only a server sends and that answers or moves nothing: each was
+    # handled for nothing, as often as the upstream cared to send it.
+    test "PUSH_PROMISE, the ACKs, ALTSVC, ORIGIN and a RST_STREAM for a stream never opened count" do
+      {:ok, push_block, _} =
+        H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [{":method", "GET"}])
+
+      frames = fn sid ->
+        [
+          encode_frame(0x5, 0x4, sid, <<0::1, 2::31, push_block::binary>>),
+          encode_frame(0x4, 0x1, 0, <<>>),
+          encode_frame(0x6, 0x1, 0, @ping),
+          encode_frame(0xA, 0, 0, <<0::16, "h2=\":443\"">>),
+          encode_frame(0xC, 0, 0, <<>>),
+          encode_frame(0x3, 0, sid + 2, <<0::32>>)
+        ]
+      end
+
+      for index <- 0..5 do
+        {holder, peer} =
+          loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
+
+        holder_ref = Process.monitor(holder)
+        {sid, _ref, ps} = open_get(holder, peer)
+        frame = Enum.at(frames.(sid), index)
+
+        :ok = :gen_tcp.send(peer, [frame, frame])
+
+        # A refused push is answered RST_STREAM for the promised stream
+        # before the second one ends the connection.
+        ps =
+          if index == 0 do
+            {rst, ps} = recv_one_frame(peer, ps)
+            assert {:rst_stream, 2, 0x7} = rst
+            ps
+          else
+            ps
+          end
+
+        assert_flood_close(holder, holder_ref, peer, ps)
+      end
+    end
+
+    test "a second GOAWAY counts, the first does not" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+      {sid, _ref, ps} = open_get(holder, peer)
+
+      send_peer_goaway(peer, sid, 0)
+      assert_receive {:h2_holder, ^holder, {:goaway, ^sid, 0}}, 1_000
+      send_peer_goaway(peer, sid, 0)
+      assert_receive {:h2_holder, ^holder, {:goaway, ^sid, 0}}, 1_000
+      assert Process.alive?(holder)
+
+      send_peer_goaway(peer, sid, 0)
+      assert_flood_close(holder, holder_ref, peer, ps)
+    end
+
+    test "interim heads on one stream count past the eighth" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+      {sid, ref, ps} = open_get(holder, peer)
+
+      # Eight interim heads and the final one are a response.
+      hpack =
+        Enum.reduce(1..8, H2HpackCodecPair.new(4096, 4096), fn _, hpack ->
+          send_peer_headers(peer, hpack, sid, [{":status", "103"}], false)
+        end)
+
+      hpack = send_peer_headers(peer, hpack, sid, [{":status", "200"}], false)
+      for _ <- 1..9, do: assert_receive({:h2_stream, ^ref, {:headers, _, false}}, 1_000)
+
+      # The next spends the allowance of one, the one after ends the connection.
+      hpack = send_peer_headers(peer, hpack, sid, [{":status", "103"}], false)
+      assert_receive {:h2_stream, ^ref, {:headers, _, false}}, 1_000
+      _ = send_peer_headers(peer, hpack, sid, [{":status", "103"}], false)
+      assert_flood_close(holder, holder_ref, peer, ps)
+    end
+
+    test "HEADERS for a stream the upstream ended count; a few that crossed our reset do not" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+
+      # A stream the holder resets: the upstream's head and trailers may
+      # still be on their way.
+      {reset_sid, _reset_ref, ps} = open_get(holder, peer)
+      :ok = H2ConnectionHolder.reset_stream(%{holder: holder, upstream_stream_id: reset_sid}, 0x8)
+      {{:rst_stream, ^reset_sid, _code}, ps} = recv_one_frame(peer, ps)
+
+      hpack =
+        Enum.reduce(1..4, H2HpackCodecPair.new(4096, 4096), fn _, hpack ->
+          send_peer_headers(peer, hpack, reset_sid, [{":status", "200"}], false)
+        end)
+
+      # A stream the upstream ended has nothing more to say.
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, ps} = recv_one_frame(peer, ps)
+      hpack = send_peer_headers(peer, hpack, sid, [{":status", "204"}], true)
+      assert_receive {:h2_stream, ^ref, {:headers, _, true}}, 1_000
+      assert Process.alive?(holder)
+
+      # A stream still open, to be told when the connection ends.
+      {_open_sid, _open_ref, ps} = open_get_next(holder, peer, ps)
+
+      hpack = send_peer_headers(peer, hpack, sid, [{":status", "204"}], true)
+      _ = send_peer_headers(peer, hpack, sid, [{":status", "204"}], true)
+      assert_flood_close(holder, holder_ref, peer, ps)
     end
 
     test "the allowance refills with time" do
@@ -1165,6 +1288,86 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
 
       send_ping(peer)
       assert_flood_close(holder, holder_ref, peer, ps)
+    end
+  end
+
+  describe "socket data waiting in the mailbox" do
+    # The upstream socket is `active: true`: what the upstream sends while
+    # the holder is busy waits in its mailbox. WINDOW_UPDATE for the
+    # connection is counted by no allowance and held to no window.
+    test "past the limit the connection ends, whatever the frames are" do
+      {holder, peer} =
+        loopback_pair_with_holder(mailbox_bytes_limit: 64 * 1024, mailbox_check_len: 4)
+
+      holder_ref = Process.monitor(holder)
+
+      {:ok, %{upstream_stream_id: sid, ref: _ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, ps} = recv_one_frame(peer, peer_state())
+
+      :ok = :sys.suspend(holder)
+      window_update = encode_frame(0x8, 0, 0, <<0::1, 1::31>>)
+      flood = :binary.copy(window_update, 1_000)
+      for _ <- 1..20, do: :ok = :gen_tcp.send(peer, flood)
+
+      # Every byte is in the mailbox before the holder handles the first.
+      wait_until(fn ->
+        {:messages, messages} = Process.info(holder, :messages)
+
+        messages
+        |> Enum.map(fn
+          {:tcp, _sock, data} -> byte_size(data)
+          _ -> 0
+        end)
+        |> Enum.sum() == 20 * byte_size(flood)
+      end)
+
+      :ok = :sys.resume(holder)
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, 0, 0xB, _debug} = frame
+      assert_receive {:h2_holder, ^holder, {:closed, {:protocol_error, :mailbox_flood}}}, 1_000
+      assert_receive {:DOWN, ^holder_ref, :process, _, :normal}, 2_000
+    end
+
+    test "a long mailbox under the limit is left alone" do
+      {holder, peer} =
+        loopback_pair_with_holder(mailbox_bytes_limit: 64 * 1024, mailbox_check_len: 4)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, _ps} = recv_one_frame(peer, peer_state())
+
+      :ok = :sys.suspend(holder)
+
+      for _ <- 1..20 do
+        :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, 1::31>>))
+        Process.sleep(2)
+      end
+
+      :ok = :sys.resume(holder)
+
+      _ =
+        send_peer_headers(peer, H2HpackCodecPair.new(4096, 4096), sid, [{":status", "204"}], true)
+
+      assert_receive {:h2_stream, ^ref, {:headers, _, true}}, 1_000
+      assert Process.alive?(holder)
+    end
+
+    defp wait_until(fun, attempts \\ 200) do
+      cond do
+        fun.() ->
+          :ok
+
+        attempts == 0 ->
+          flunk("condition not met")
+
+        true ->
+          Process.sleep(10)
+          wait_until(fun, attempts - 1)
+      end
     end
   end
 

@@ -41,6 +41,7 @@ defmodule Alternera.Integration.ReverseProxyClientCertTest do
     %{
       upstream: upstream,
       tls_port: listeners.tls_port,
+      http_port: listeners.http_port,
       tenant: tenant,
       host: host,
       site: site,
@@ -62,6 +63,15 @@ defmodule Alternera.Integration.ReverseProxyClientCertTest do
 
     test "a client without a certificate is refused in the handshake", ctx do
       assert {:error, _reason} = request(ctx, nil)
+      assert upstream_requests(ctx.upstream) == []
+    end
+
+    # F42: the plain listener has no handshake to ask for a certificate in,
+    # so it must not serve the site at all.
+    @tag capture_log: true
+    test "the plain listener refuses the site with 421", ctx do
+      assert {:ok, response} = plain_request(ctx)
+      assert response.status == 421
       assert upstream_requests(ctx.upstream) == []
     end
 
@@ -174,6 +184,12 @@ defmodule Alternera.Integration.ReverseProxyClientCertTest do
       assert header_value(elem(parse_h1_head(raw), 1), "x-client-cn") == "[orders]"
     end
 
+    test "the plain listener serves it with no identity", ctx do
+      assert {:ok, %{status: 200}} = plain_request(ctx)
+      assert [raw] = upstream_requests(ctx.upstream)
+      assert header_value(elem(parse_h1_head(raw), 1), "x-client-cn") == "[]"
+    end
+
     test "a certificate that does not verify is still refused", ctx do
       stranger = issue(new_ca("Other CA"), "/CN=stranger", [])
       assert {:error, _reason} = request(ctx, stranger)
@@ -183,6 +199,10 @@ defmodule Alternera.Integration.ReverseProxyClientCertTest do
   describe "client_certificate: :off" do
     test "a client certificate is neither asked for nor read", ctx do
       assert {:ok, %{status: 200}} = request(ctx, nil)
+    end
+
+    test "the plain listener still serves the site", ctx do
+      assert {:ok, %{status: 200}} = plain_request(ctx)
     end
   end
 
@@ -217,6 +237,10 @@ defmodule Alternera.Integration.ReverseProxyClientCertTest do
       ctx.tls_port,
       [sni: ctx.host, host: ctx.host, path: "/", ssl: ssl] ++ opts
     )
+  end
+
+  defp plain_request(ctx) do
+    h1_request(ctx.http_port, "GET", "/", [{"Host", ctx.host}])
   end
 
   defp new_ca(name) do

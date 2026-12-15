@@ -952,6 +952,69 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert H1Grammar.valid_host_field?("[::1]:8080")
       assert H1Grammar.valid_host_field?("[2001:db8::1]")
     end
+
+    # The port was taken with `Integer.parse/1`, which kept the digits and
+    # dropped the rest: `a:80abc` was dialed on port 80 and forwarded as
+    # written. A byte outside US-ASCII raised in the dial.
+    test "a port that is not a port, or a host outside US-ASCII, is 400" do
+      for {label, host} <- [
+            {"junk after the port", "127.0.0.1:80abc"},
+            {"a second colon", "127.0.0.1:80:x"},
+            {"negative port", "127.0.0.1:-5"},
+            {"port past 65535", "127.0.0.1:99999999"},
+            {"port zero", "127.0.0.1:0"},
+            {"IPv6 without brackets", "::1"},
+            {"junk after a bracketed address", "[::1]:80abc"},
+            {"invalid UTF-8", <<0xFF>> <> ".example"},
+            {"raw UTF-8", "caf\xC3\xA9.example"}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET /x HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        close_and_await(client_sock, task)
+      end
+    end
+
+    test "an absolute-form target whose port is not a port is 400" do
+      for target <- ["http://127.0.0.1:80abc/x", "http://127.0.0.1:99999999/x"] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET #{target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+        assert String.starts_with?(response, "HTTP/1.1 400"), "#{target}: #{inspect(response)}"
+
+        close_and_await(client_sock, task)
+      end
+    end
+
+    test "the port grammar: absent, empty, or 1 to 65535 in digits alone" do
+      for valid <- ["a", "a:", "a:1", "a:8080", "a:65535", "[::1]", "[::1]:", "[::1]:443"] do
+        assert H1Grammar.valid_authority_port?(valid), valid
+        assert H1Grammar.valid_host_field?(valid), valid
+      end
+
+      for invalid <- ["a:0", "a:65536", "a:080808", "a:8o", "a:+80", "a: 80", "[::1]:x", "[::1"] do
+        refute H1Grammar.valid_host_field?(invalid), invalid
+      end
+    end
   end
 
   describe "field lines we cannot faithfully represent (F7)" do
@@ -1922,6 +1985,106 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  # A `CONNECT` that opens a connection goes to `Proxy.Connect`; one read by
+  # the forwarder is a later request or one inside an intercepted tunnel.
+  # Forwarded as a plain request, an upstream proxy's `200` with
+  # `Content-Length: 0` left a tunnel in the tenant's pool.
+  describe "CONNECT read by the forwarder (forward door)" do
+    test "after an earlier request on the connection: 405, and nothing goes upstream" do
+      {upstream_port, _} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(client_sock, "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n")
+
+      {:ok, first} = recv_response(client_sock)
+      assert String.starts_with?(first, "HTTP/1.1 200 OK")
+      assert_receive :upstream_accepted, 2_000
+
+      # The upstream answers anything with 200 and a zero length, as a
+      # chained proxy answers a CONNECT it honours.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "CONNECT attacker.example:80 HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      {:ok, second} = recv_response(client_sock)
+      assert String.starts_with?(second, "HTTP/1.1 405")
+      # The connection is closed after the refusal.
+      assert {:error, :closed} = :gen_tcp.recv(client_sock, 0, 2_000)
+      refute_receive :upstream_accepted, 100
+
+      close_and_await(client_sock, task)
+    end
+
+    test "as the first request the forwarder reads: 405" do
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(client_sock, "CONNECT 127.0.0.1:9 HTTP/1.1\r\nHost: 127.0.0.1:9\r\n\r\n")
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 405")
+
+      close_and_await(client_sock, task)
+    end
+  end
+
+  # RFC 9112 §6.1: an HTTP/1.0 message with Transfer-Encoding has faulty
+  # framing. It was framed as chunked here and relayed, chunks and all, on an
+  # HTTP/1.0 request line.
+  describe "HTTP/1.0 request with Transfer-Encoding" do
+    test "is refused with 400 and never reaches the upstream" do
+      {upstream_port, _} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.0\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Transfer-Encoding: chunked\r\n\r\n" <>
+            "1e\r\nGET /smuggled HTTP/1.1\r\nX: y\r\n\r\n\r\n0\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+      refute_receive :upstream_accepted, 200
+
+      close_and_await(client_sock, task)
+    end
+
+    test "an HTTP/1.0 request with a Content-Length body still goes through" do
+      upstream_port =
+        start_capturing_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.0\r\nHost: 127.0.0.1:#{upstream_port}\r\nContent-Length: 5\r\n\r\nhello"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert response =~ " 200 OK\r\n"
+      assert_receive {:upstream_request, request}, 3_000
+      assert String.ends_with?(request, "\r\n\r\nhello")
+
+      close_and_await(client_sock, task)
+    end
+  end
+
   describe "unsolicited interim 1xx from upstream (cross-request smuggling guard)" do
     test "103 before each 200 — both keep-alive exchanges see their own 200" do
       # Upstream emits an unsolicited 103 Early Hints before every final
@@ -2711,6 +2874,172 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
 
       assert String.ends_with?(update_request(ctx, plain), "served-by-mock")
       refute_received :upstream_accepted
+    end
+  end
+
+  # G2/G3. The WebSocket handoff sends the head on as the client wrote it
+  # and relays raw bytes past a 101, so only a real handshake goes there.
+  describe "WebSocket handshake heads" do
+    test "two Upgrade lines are refused with 400 and nothing goes upstream" do
+      {upstream_port, _} = start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Upgrade: websocket\r\nUpgrade: h2c\r\nUpgrade: websocket\r\n" <>
+            "Connection: Upgrade, HTTP2-Settings\r\nHTTP2-Settings: AAMAAABkAAQCAAAAAAIAAAAA\r\n" <>
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+      refute_receive :upstream_accepted, 200
+
+      close_and_await(client_sock, task)
+    end
+
+    test "a non-GET with the handshake headers is forwarded as the plain request it is" do
+      upstream_port =
+        start_capturing_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "DELETE /orders/123 HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n" <>
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      assert_receive {:upstream_request, request}, 3_000
+      assert String.starts_with?(request, "DELETE /orders/123 HTTP/1.1\r\n")
+      # The plain path strips the upgrade offer at the send.
+      refute String.downcase(request) =~ "upgrade:"
+
+      close_and_await(client_sock, task)
+    end
+  end
+
+  # G11. A mock whose conditions do not pin the method answers a HEAD too.
+  describe "a mock answering HEAD" do
+    setup do
+      tenant = Alternera.TestHelpers.create_tenant()
+
+      {:ok, _mock} =
+        Alternera.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "any method /mocked",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: %{
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/mocked",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 200,
+          response_text_body: "served-by-mock",
+          response_headers: %{"content-type" => "text/plain"}
+        })
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+      :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+      %{tenant: tenant}
+    end
+
+    test "sends the GET's Content-Length and no body, and the next response is intact", ctx do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: ctx.tenant.id,
+          upstream_scheme: :http,
+          auth_info: %{record_exchange: false}
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "HEAD /mocked HTTP/1.1\r\nHost: 127.0.0.1:9\r\n\r\n" <>
+            "GET /mocked HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+        )
+
+      bytes = recv_all(client_sock)
+      [head_answer, get_answer] = String.split(bytes, ~r/(?=HTTP\/1\.1 )/, trim: true)
+
+      assert String.starts_with?(head_answer, "HTTP/1.1 200 ")
+      assert head_answer =~ ~r/\r\nContent-Length: 14\r\n/i
+      assert String.ends_with?(head_answer, "\r\n\r\n"), inspect(head_answer)
+
+      assert String.starts_with?(get_answer, "HTTP/1.1 200 ")
+      assert String.ends_with?(get_answer, "\r\n\r\nserved-by-mock")
+
+      close_and_await(client_sock, task)
+    end
+
+    test "a mocked 204 has no Content-Length (RFC 9110 §8.6) and no body", ctx do
+      {:ok, _mock} =
+        Alternera.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "any method /empty",
+          type: :mock,
+          enabled: true,
+          priority: 200,
+          conditions: %{
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/empty",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 204,
+          response_text_body: "never sent",
+          response_headers: %{"content-length" => "10"}
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(ctx.tenant.id)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: ctx.tenant.id,
+          upstream_scheme: :http,
+          auth_info: %{record_exchange: false}
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /empty HTTP/1.1\r\nHost: 127.0.0.1:9\r\n\r\n" <>
+            "GET /mocked HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+        )
+
+      bytes = recv_all(client_sock)
+      [empty_answer, get_answer] = String.split(bytes, ~r/(?=HTTP\/1\.1 )/, trim: true)
+
+      assert String.starts_with?(empty_answer, "HTTP/1.1 204 ")
+      refute empty_answer =~ ~r/content-length|transfer-encoding/i
+      assert String.ends_with?(empty_answer, "\r\n\r\n"), inspect(empty_answer)
+
+      assert String.ends_with?(get_answer, "\r\n\r\nserved-by-mock")
+
+      close_and_await(client_sock, task)
     end
   end
 end

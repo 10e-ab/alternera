@@ -19,9 +19,10 @@ defmodule Alternera.Plugins.Respond do
   or On error it answers in whichever phase the error happened in
   (`any_phase: true`), which is how On error shapes an error answer.
 
-  `status` is an integer of 100..599 or a template (`${var.status}`,
+  `status` is an integer of 200..599 or a template (`${var.status}`,
   `${error.status}`) that must resolve to one; anything else fails the step
-  with `invalid_result`. Header values and the body are templates resolved
+  with `invalid_result`. A 1xx is never a final answer (RFC 9110 §15.2):
+  a client sent one waits on for the answer that never comes. Header values and the body are templates resolved
   like a Rewrite value (`${var.<name>}`, `${error.<name>}`, `${method}`,
   `${path}`, …), and so is `content_type`, which may resolve to empty for
   none (`${error.answer.content_type}` for an upstream failure, which has
@@ -99,8 +100,8 @@ defmodule Alternera.Plugins.Respond do
     end
   end
 
-  defp status(status) when is_integer(status) and status in 100..599, do: {:ok, status}
-  defp status(status) when is_integer(status), do: {:error, "status #{status} is not in 100..599"}
+  defp status(status) when is_integer(status) and status in 200..599, do: {:ok, status}
+  defp status(status) when is_integer(status), do: {:error, "status #{status} is not in 200..599"}
 
   defp status(status) when is_binary(status) do
     trimmed = String.trim(status)
@@ -224,12 +225,12 @@ defmodule Alternera.Plugins.Respond do
     resolved = inputs |> Inputs.resolve(["status"]) |> String.trim()
 
     case Integer.parse(resolved) do
-      {status, ""} when status in 100..599 ->
+      {status, ""} when status in 200..599 ->
         {:ok, status}
 
       _other ->
         {:error, "invalid_result",
-         "the status #{inspect(template)} resolved to #{inspect(resolved)}, not 100..599"}
+         "the status #{inspect(template)} resolved to #{inspect(resolved)}, not 200..599"}
     end
   end
 
@@ -288,7 +289,7 @@ defmodule Alternera.Plugins.Respond do
         template_label: "status",
         required: false,
         description:
-          "The status, 100..599 (default 200), or a template that resolves to one, such as `${error.status}`, `${var.status}` or a tenant variable `{{NAME}}`."
+          "The status, 200..599 (default 200), or a template that resolves to one, such as `${error.status}`, `${var.status}` or a tenant variable `{{NAME}}`."
       },
       %{
         key: "headers",

@@ -168,10 +168,16 @@ request's head, so a client reset releases it as a mock's (its task
 killed, the late outcome ignored by its token, the row recorded with the
 reset), a body that contradicts its `content-length` is refused as it is
 counted, before anything is forwarded, GOAWAY drains it, close cleans it up,
-and its DATA, trailers and stream window credits are queued in order
+and its DATA and trailers are queued in order
 with the stream's own window credit withheld (`record_recv_held/4`, so
 one stream can queue its receive window and no more; the connection is
-credited at once). When the task answers (`decision_result/4`) the codec
+credited at once). The client's `WINDOW_UPDATE` frames for the stream are
+not queued one by one but added up into one credit (`window_credit` on
+the pending entry, `queue_pending_window/4`), applied as a single
+`WINDOW_UPDATE` before the queue is replayed; a credit past 2^31-1 resets
+the stream with `FLOW_CONTROL_ERROR` at once. Queued one entry a frame, a
+client sending `WINDOW_UPDATE(+1)` without end grew the queue for as long
+as the decision ran, and no allowance counted the frames. When the task answers (`decision_result/4`) the codec
 continues where the inline path continued, `continue_decided/6`, then
 replays the queue through the paths a fresh frame takes
 (`replay_pending/3`): a stream promoted to a holder, or a streamed
@@ -11945,7 +11951,10 @@ body steps, <<body-transformations>>). `BodyRewrite.rewrite/7`
 then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
 runs the steps and encodes the result with the same coding, so a mock
 served gzip-compressed is rewritten and compressed again. The H1 door
-frames the result from its own length (`build_mock_response_bytes/5`);
+frames the result from its own length (`mock_answer_bytes/5`), and
+answers a `HEAD` with that length and no body, and a 1xx, 204, 205 or
+304 with no body (the mock paths once wrote the body after a `HEAD`'s head,
+and a client on a kept-alive connection read it as its next response);
 the H2 door sends DATA frames, with a `content-length` for the result on
 a head with content (`answer_length/2`). The status and
 the response delay are the mock's. A response step that answered or
@@ -11991,8 +12000,9 @@ task of its own, unlinked, under `Alternera.TaskSupervisor`
 connection's other streams, PINGs and window updates go on during the wait.
 Every other test executes inline, because a task per request costs more
 than the test does. The stream parks on `pending_decision` as a pipeline
-decision's does (<<h2-pending-decision>>): its DATA, trailers and
-WINDOW_UPDATEs queue, and `replay_pending/3` applies them when the task's
+decision's does (<<h2-pending-decision>>): its DATA and trailers queue,
+its WINDOW_UPDATEs add up to one credit, and `replay_pending/3` applies
+them when the task's
 `{:mock_executed, sid, token, outcome}` arrives. A decision that leads to a
 mock that waits hands its queue on, its window credit still owed. `resume`
 in the pending entry names where the stream goes on: `continue_executed/5`

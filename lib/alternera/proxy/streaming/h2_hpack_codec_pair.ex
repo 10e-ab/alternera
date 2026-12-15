@@ -158,10 +158,54 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPair do
   # `encode/2` is total on the `{:ok, ...}` shape. The spec reflects that: a
   # `{:error, _}` clause at a call site would be dead code (and the type
   # checker flags it as such).
+  #
+  # A credential never enters the encoder's dynamic table: it is sent as a
+  # literal "never indexed" (RFC 7541 §6.2.3, §7.1.3). The holder's upstream
+  # connection is shared by every client of a tenant that reaches the same
+  # origin, so a stored `authorization` let one client learn whether a guess
+  # equals what another client sent from the size of the proxy's HEADERS
+  # frame (a repeat is one index byte). A value never stored can only match
+  # the static table, whose credential entries are empty.
   @spec encode(t(), [{binary(), term()}]) :: {:ok, binary(), t()}
   def encode(%__MODULE__{} = state, headers) when is_list(headers) do
-    {iodata, new_encoder} = HPAX.encode(:store, coerce_binary_values(headers), state.encoder)
+    actions = for {name, value} <- coerce_binary_values(headers), do: {action(name), name, value}
+    {iodata, new_encoder} = HPAX.encode(actions, state.encoder)
     {:ok, IO.iodata_to_binary(iodata), %{state | encoder: new_encoder}}
+  end
+
+  @doc """
+  Whether `encode/2` sends a header with this (lower-case) name as a literal
+  never indexed: a credential, which must not enter a dynamic table shared
+  by more than one client. Exact names first, then a name that carries one
+  of the words credentials are named by (`x-auth-token`, `x-api-key`,
+  `x-session-id`, …). Pseudo-headers never are.
+  """
+  @spec never_index?(binary()) :: boolean()
+  def never_index?(":" <> _pseudo), do: false
+  def never_index?("authorization"), do: true
+  def never_index?("proxy-authorization"), do: true
+  def never_index?("cookie"), do: true
+  def never_index?("set-cookie"), do: true
+
+  def never_index?(name) when is_binary(name),
+    do: :binary.match(name, credential_words()) != :nomatch
+
+  defp action(name), do: if(never_index?(name), do: :never_store, else: :store)
+
+  @credential_words ~w(auth token secret password passwd api-key apikey api_key session jwt credential)
+
+  # The compiled pattern is kept in `:persistent_term`: it is built once per
+  # node, not once per header.
+  defp credential_words do
+    case :persistent_term.get({__MODULE__, :credential_words}, nil) do
+      nil ->
+        pattern = :binary.compile_pattern(@credential_words)
+        :persistent_term.put({__MODULE__, :credential_words}, pattern)
+        pattern
+
+      pattern ->
+        pattern
+    end
   end
 
   # `HPAX.encode/3` has NO function clause for a non-binary header name OR value

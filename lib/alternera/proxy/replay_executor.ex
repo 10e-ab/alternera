@@ -27,7 +27,10 @@ defmodule Alternera.Proxy.ReplayExecutor do
   site's pipelines would run as forward traffic, and its public name need not
   resolve from here. That door takes no `InternalAuth` token: the tenant is
   the site's, the trace rides a `traceparent`, and the tenant's recording
-  decides, so `:record_exchange` does not apply.
+  decides, so `:record_exchange` does not apply. The URL's host, and any
+  `Host` row, must therefore name a site of the replaying tenant
+  (`site_origin/3`): another
+  tenant's site, or any other name, is refused.
 
   Uses Mint directly (not Req) so the request is as faithful as the recording
   allows:
@@ -189,7 +192,45 @@ defmodule Alternera.Proxy.ReplayExecutor do
     end
   end
 
+  # Through the reverse door the host picks the site, and with it the tenant
+  # the request runs and is recorded in, from the loopback address. Only a
+  # site of the replaying tenant's may be reached that way: any other host
+  # (another tenant's site, an edited name, none) is refused rather than
+  # sent where no SSRF guard, `InternalAuth` token or self-loop guard
+  # stands in for the forward door's. The plain listener routes by the
+  # `Host` row, which the user's headers keep, so every `Host` row must name
+  # a site of the tenant's too.
+  defp site_origin(:reverse, attrs, uri) do
+    tenant_id = Map.get(attrs, :tenant_id)
+
+    host_rows =
+      for {name, value} <- List.wrap(Map.get(attrs, :headers)),
+          HeaderUtils.lower?(to_string(name), "host"),
+          do: URI.parse("//" <> String.trim(to_string(value))).host
+
+    case Enum.find([uri.host | host_rows], :none, &(not tenant_site?(&1, tenant_id))) do
+      :none ->
+        {:ok, nil}
+
+      foreign ->
+        Logger.warning(
+          "[ReplayExecutor] refused a reverse-door replay to #{inspect(foreign)}: " <>
+            "no reverse site of tenant #{inspect(tenant_id)} has that name"
+        )
+
+        {:error,
+         "#{foreign || "This URL"} is not a reverse site of this tenant, so it cannot be " <>
+           "replayed at the reverse door"}
+    end
+  end
+
   defp site_origin(_mode, _attrs, _uri), do: {:ok, nil}
+
+  defp tenant_site?(host, tenant_id) when is_binary(host) and is_binary(tenant_id) do
+    match?({:ok, %{tenant_id: ^tenant_id}}, SiteCache.match(host))
+  end
+
+  defp tenant_site?(_host, _tenant_id), do: false
 
   defp dial_uri(uri, nil), do: uri
 

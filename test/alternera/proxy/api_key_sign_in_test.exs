@@ -8,6 +8,7 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
   use Alternera.DataCase, async: true
 
   alias Alternera.Accounts.ClientApiKey
+  alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.TestHelpers
 
@@ -187,5 +188,66 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
              [{"accept", "*/*"}]
 
     assert ReverseSignIn.strip_credentials(ctx.reverse, bearer("other")) == bearer("other")
+  end
+
+  describe "the lookup gate of a blocked address (check_blocked/4)" do
+    test "a key not yet cached is not read when the gate refuses", ctx do
+      gated = Map.put(ctx.reverse, :key_lookup_gate, fn -> false end)
+
+      assert {:failed, _detail} = ReverseSignIn.check(gated, bearer(ctx.key), ctx.tenant.id)
+    end
+
+    test "a cached key signs in whatever the gate says", ctx do
+      assert {:signed_in, _identity, _drop} =
+               ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+
+      gated = Map.put(ctx.reverse, :key_lookup_gate, fn -> false end)
+
+      assert {:signed_in, identity, _drop} =
+               ReverseSignIn.check(gated, bearer(ctx.key), ctx.tenant.id)
+
+      assert identity.client_id == ctx.user.id
+    end
+
+    test "a key that signed in before is read again past its TTL without asking", ctx do
+      assert {:signed_in, _identity, _drop} =
+               ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+
+      # The entry's TTL runs out; its row stays until a write drops it.
+      true = :ets.update_element(:proxy_api_key_sign_in, ClientApiKey.hash(ctx.key), {3, 0})
+
+      test_pid = self()
+
+      gated =
+        Map.put(ctx.reverse, :key_lookup_gate, fn ->
+          send(test_pid, :gate_asked)
+          false
+        end)
+
+      assert {:signed_in, _identity, _drop} =
+               ReverseSignIn.check(gated, bearer(ctx.key), ctx.tenant.id)
+
+      refute_received :gate_asked
+    end
+
+    test "check_blocked/4 answers :blocked for a bad key and signs a good one in", ctx do
+      limiter_key = AuthRateLimiter.site_key(ctx.reverse.site_id, "192.0.2.10")
+
+      assert ReverseSignIn.check_blocked(
+               ctx.reverse,
+               bearer("alternera_ck_nope"),
+               ctx.tenant.id,
+               limiter_key
+             ) ==
+               :blocked
+
+      assert {:signed_in, _identity, _drop} =
+               ReverseSignIn.check_blocked(
+                 ctx.reverse,
+                 bearer(ctx.key),
+                 ctx.tenant.id,
+                 limiter_key
+               )
+    end
   end
 end

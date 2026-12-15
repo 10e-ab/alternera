@@ -16,6 +16,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTraceTest do
 
   alias Alternera.H2TestClient
   alias Alternera.Pipelines
+  alias Alternera.Proxy.SiteCache
   alias Alternera.ReverseProxyTestHelpers, as: RP
   alias Alternera.TrafficRepo
 
@@ -35,8 +36,16 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTraceTest do
     end
   end
 
+  # A reverse stream names its site, which must be the connection's pinned
+  # one: seeded in the named vhost table (this module is serial).
+  @site_id "5e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
+  @site_host "traced-site.h2-trace.test"
+
   setup do
     checkout_proxy_repos!()
+    SiteCache.init_tables()
+    :ets.insert(:reverse_proxy_vhosts, {@site_host, %{site_id: @site_id, tenant_id: "t"}})
+    on_exit(fn -> :ets.delete(:reverse_proxy_vhosts, @site_host) end)
     :ok
   end
 
@@ -47,7 +56,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTraceTest do
     H2TestClient.connect(tenant_id,
       auth_info: %{},
       reverse: %{
-        site_id: Ecto.UUID.generate(),
+        site_id: @site_id,
         fixed_upstream: %{scheme: :http, host: "127.0.0.1", port: upstream_port},
         host_header_policy: :preserve,
         forward_headers: false,
@@ -56,13 +65,15 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTraceTest do
     )
   end
 
-  # A forward stream names its upstream in `:authority`; a reverse one is
-  # routed by the connection's pinned site, so it carries none.
+  # A forward stream names its upstream in `:authority`; a reverse one names
+  # the connection's pinned site.
   defp head(:forward, upstream_port, extra),
     do: H2TestClient.get_headers("127.0.0.1:#{upstream_port}", "/traced") ++ extra
 
   defp head(:reverse, _upstream_port, extra),
-    do: [{":method", "GET"}, {":scheme", "https"}, {":path", "/traced"}] ++ extra
+    do:
+      [{":method", "GET"}, {":scheme", "https"}, {":authority", @site_host}, {":path", "/traced"}] ++
+        extra
 
   defp request(door, tenant_id, upstream_port, extra) do
     conn = connect(door, tenant_id, upstream_port)

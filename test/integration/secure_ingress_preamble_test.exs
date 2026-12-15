@@ -289,6 +289,60 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       assert row.client_id == plain.id
     end
 
+    # The client's allowed networks are a second layer over the channel
+    # credential too, as over a per-request password: checked against the
+    # OBSERVED peer address (127.0.0.1 here), never the asserted one.
+    test "a credential from outside the client's allowed networks refuses", ctx do
+      confined =
+        create_client(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "Password-only, confined",
+          relay_client_address: true,
+          allowed_networks: ["203.0.113.0/24"]
+        })
+
+      failures_before = AuthRateLimiter.get_failure_count("127.0.0.1")
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {confined.username, confined.__metadata__[:plaintext_password]},
+          # An asserted address inside the networks does not stand in for
+          # the observed one.
+          client_ip: "203.0.113.7"
+        )
+
+      assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
+             "a password confined to other networks must not open a channel"
+
+      assert_eventually(fn ->
+        assert AuthRateLimiter.get_failure_count("127.0.0.1") > failures_before
+      end)
+    end
+
+    test "a credential from inside the client's allowed networks succeeds", ctx do
+      confined =
+        create_client(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "Password-only, loopback network",
+          allowed_networks: ["127.0.0.0/8"]
+        })
+
+      path = "/preamble-pwonly-networks-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {confined.username, confined.__metadata__[:plaintext_password]}
+        )
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200"), "got: #{inspect(resp)}"
+      :ssl.close(sock)
+    end
+
     test "h2c succeeds for the password-only user", ctx do
       path = "/preamble-pwonly-h2c-#{System.unique_integer([:positive])}"
 

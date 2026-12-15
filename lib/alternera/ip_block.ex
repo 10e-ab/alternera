@@ -93,6 +93,22 @@ defmodule Alternera.IpBlock do
 
   defp normalize(ip), do: ip
 
+  @doc """
+  The block a client address is counted under by the per-address limits
+  (`Proxy.AuthRateLimiter`, the anonymous bucket of `Proxy.ClientLimits`):
+  an IPv4 address itself, an IPv6 address its /64 with the host bits
+  cleared (one subscriber is routed a whole /64, so counting each address
+  would hand it 2^64 buckets), an IPv4-mapped address its IPv4 form. nil
+  when `ip` is not an address.
+  """
+  @spec client_prefix(String.t() | :inet.ip_address() | nil) :: :inet.ip_address() | nil
+  def client_prefix(ip) do
+    case parse_address(ip) do
+      {a, b, c, d, _, _, _, _} -> {a, b, c, d, 0, 0, 0, 0}
+      other -> other
+    end
+  end
+
   @doc "Whether the address `ip` (a string or a tuple) is in any of `blocks`."
   @spec member?(String.t() | :inet.ip_address() | nil, [t()]) :: boolean()
   def member?(ip, blocks) do

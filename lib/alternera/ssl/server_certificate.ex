@@ -145,6 +145,17 @@ defmodule Alternera.SSL.ServerCertificate do
       authorize_if always()
     end
 
+    # A create is decided before its changes do any work: the expression
+    # below names the tenant's memberships, which Ash can only evaluate
+    # after the insert, by which time the create's before_action hooks
+    # have run (key decryption, key generation, minting from the tenant
+    # CA). This strict check refuses a caller who is not an admin of the
+    # tenant up front, so those hooks never run for one.
+    policy action_type(:create) do
+      forbid_unless {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      authorize_if always()
+    end
+
     # Tenant admins can manage server certificates for their tenant
     # (mirrors Alternera.SSL.TenantCertificate).
     policy action_type([:create, :read, :update, :destroy]) do

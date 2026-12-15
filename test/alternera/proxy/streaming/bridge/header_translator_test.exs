@@ -568,6 +568,50 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       end
     end
 
+    # The site lookup reads the part before the first colon, so these were
+    # admitted as `h.test` while a `:preserve` upstream was sent the whole
+    # text. The HTTP/1.1 doors hold `Host` to the same grammar.
+    test "rejects an :authority the HTTP/1.1 doors would refuse as Host" do
+      for bad <- [
+            "h.test:1, evil.example",
+            "h.test:80/x?y",
+            "h.test: other",
+            "h.test:x",
+            "h.test:80abc",
+            "h.test:99999",
+            "h.test\tx",
+            "h.tést"
+          ] do
+        decoded = [{":method", "GET"}, {":scheme", "https"}, {":path", "/"}, {":authority", bad}]
+
+        assert HeaderTranslator.validate_request(decoded) == {:error, :invalid_authority},
+               "#{inspect(bad)} was accepted"
+      end
+
+      for good <- ["h.test", "h.test:8443", "h.test:", "[::1]:8443", "127.0.0.1:80"] do
+        decoded = [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":path", "/"},
+          {":authority", good}
+        ]
+
+        assert HeaderTranslator.validate_request(decoded) == :ok, "#{inspect(good)} was refused"
+      end
+    end
+
+    test "holds a host field to the same grammar" do
+      base = [{":method", "GET"}, {":scheme", "https"}, {":path", "/"}]
+
+      for bad <- ["h.test:1, evil.example", "h.test/x", "h.test:x"] do
+        assert HeaderTranslator.validate_request(base ++ [{"host", bad}]) ==
+                 {:error, :invalid_authority},
+               "#{inspect(bad)} was accepted"
+      end
+
+      assert HeaderTranslator.validate_request(base ++ [{"host", "h.test:8443"}]) == :ok
+    end
+
     test "rejects CR/LF/NUL in a regular header value (smuggling vector)" do
       # HPACK carries values as opaque octets; a CR/LF lets the value smuggle
       # a second request onto the shared pooled H1 connection.

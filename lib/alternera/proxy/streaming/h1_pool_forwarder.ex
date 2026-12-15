@@ -549,14 +549,29 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # The lookup reads the live vhost table, so a site that is disabled or
   # deleted while the connection is open is refused at its next request. A
   # reverse context without a `site_id` matches no site and is refused too.
-  # The forward door: only the form of the target is checked. `CONNECT` is
-  # left as it was; its authority-form is not a target this check judges.
+  # The forward door: the form of the target is checked, and a `CONNECT` is
+  # refused. `HttpProxyServer` takes the `CONNECT` that opens a connection
+  # to `Proxy.Connect`, so one read here is a later request of a keep-alive
+  # connection or a request inside an intercepted tunnel. Forwarded like any
+  # other request it went to the `Host` header's upstream on a pooled
+  # connection, and an upstream answering `200` with `Content-Length: 0`
+  # (a chained proxy) had opened a tunnel on a socket this forwarder then
+  # put back in the tenant's pool for the next request to be written into
+  # (RFC 9110 §9.3.6: a 2xx answer to `CONNECT` has no framing, the
+  # connection is a tunnel). 405 and close; a client that wants another
+  # tunnel opens another connection.
   defp route_check(%{reverse: nil}, parsed) do
-    if parsed.method != "CONNECT" and not H1Grammar.served_request_target?(parsed.target) do
-      {:refuse, 400, :invalid_request_target,
-       "request target #{inspect(parsed.target)} in a form this door does not serve"}
-    else
-      :ok
+    cond do
+      parsed.method == "CONNECT" ->
+        {:refuse, 405, :connect_refused,
+         "CONNECT #{inspect(parsed.target)} after the request that opened the connection"}
+
+      not H1Grammar.served_request_target?(parsed.target) ->
+        {:refuse, 400, :invalid_request_target,
+         "request target #{inspect(parsed.target)} in a form this door does not serve"}
+
+      true ->
+        :ok
     end
   end
 
@@ -713,38 +728,40 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # sees it.
   #
   # A credential that is presented and fails counts against the client
-  # address in `AuthRateLimiter`, as a wrong password does at the forward
-  # door, and an address blocked for too many is answered 429 before its
-  # credential is looked at, so guessing keys costs the guesser.
+  # address in the site's own bucket of `AuthRateLimiter`
+  # (`AuthRateLimiter.site_key/2`), as a wrong password does at the forward
+  # door. A request from an address blocked for too many is answered 429
+  # unless its credential signs in (`ReverseSignIn.check_blocked/3`): every
+  # client behind a balancer shares its address, and a good key is no guess.
   #
   # A client that goes on is counted against its usage plan
   # (`limited_request/3`) before anything else runs.
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
     state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
+    limiter_key = sign_in_limiter_key(reverse, client_ip)
 
-    if ReverseSignIn.signs_in?(reverse) and AuthRateLimiter.blocked?(client_ip) do
-      serve_sign_in_blocked(state, parsed, client_ip)
-    else
-      case ReverseSignIn.check(reverse, parsed.headers, state.tenant_id) do
-        result when result in [:open, :anonymous] ->
-          limited_request(state, parsed, client_ip)
+    case sign_in_result(reverse, parsed, state.tenant_id, limiter_key) do
+      :blocked ->
+        serve_sign_in_blocked(state, parsed, limiter_key)
 
-        {:signed_in, identity, drop} ->
-          state = %{state | auth_info: Map.merge(state.auth_info || %{}, identity)}
-          parsed = put_request_head(parsed, Enum.reject(parsed.headers, &(elem(&1, 0) in drop)))
-          limited_request(state, parsed, client_ip)
+      result when result in [:open, :anonymous] ->
+        limited_request(state, parsed, client_ip)
 
-        {:failed, detail} ->
-          AuthRateLimiter.record_failure(client_ip)
-          serve_unauthenticated(state, parsed, detail)
+      {:signed_in, identity, drop} ->
+        state = %{state | auth_info: Map.merge(state.auth_info || %{}, identity)}
+        parsed = put_request_head(parsed, Enum.reject(parsed.headers, &(elem(&1, 0) in drop)))
+        limited_request(state, parsed, client_ip)
 
-        {:forbidden, detail} ->
-          serve_source_not_allowed(state, parsed, detail)
+      {:failed, detail} ->
+        AuthRateLimiter.record_failure(limiter_key)
+        serve_unauthenticated(state, parsed, detail)
 
-        {:refuse, detail} ->
-          serve_unauthenticated(state, parsed, detail)
-      end
+      {:forbidden, detail} ->
+        serve_source_not_allowed(state, parsed, detail)
+
+      {:refuse, detail} ->
+        serve_unauthenticated(state, parsed, detail)
     end
   end
 
@@ -752,6 +769,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # `forward` bucket (`Proxy.ClientLimits`).
   defp forward_admitted_request(state, parsed),
     do: limited_request(state, parsed, state.client_ip)
+
+  defp sign_in_result(reverse, parsed, tenant_id, limiter_key) do
+    if ReverseSignIn.signs_in?(reverse) and AuthRateLimiter.blocked?(limiter_key),
+      do: ReverseSignIn.check_blocked(reverse, parsed.headers, tenant_id, limiter_key),
+      else: ReverseSignIn.check(reverse, parsed.headers, tenant_id)
+  end
+
+  defp sign_in_limiter_key(%{site_id: site_id}, client_ip) when is_binary(site_id),
+    do: AuthRateLimiter.site_key(site_id, client_ip)
+
+  defp sign_in_limiter_key(_reverse, client_ip), do: client_ip
 
   # Whose secrets the request's writes resolve: its environment's
   # (`PipelineHook.secret_owner/2`).
@@ -1559,7 +1587,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         acc
         |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
         |> Recording.put_response_sent_headers(
-          mock_sent_headers(parsed, body, parsed.keep_alive?)
+          mock_sent_headers(parsed, answer.status, body, parsed.keep_alive?)
         )
         |> emit_answer_recording(state, parsed, conn)
         |> capture_pipeline_answer(state, parsed, stop)
@@ -1659,7 +1687,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     acc
     |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
-    |> Recording.put_response_sent_headers(mock_sent_headers(parsed, body, false))
+    |> Recording.put_response_sent_headers(mock_sent_headers(parsed, answer.status, body, false))
     |> emit_answer_recording(state, parsed, nil, termination)
 
     {:answered, answer.status}
@@ -2843,8 +2871,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     {wire_headers, acc} = spy_on_answer(state, parsed, acc, status_int, resp_headers, served_body)
 
-    response_bytes =
-      build_mock_response_bytes(parsed, status_int, wire_headers, served_body, keep_alive?)
+    {response_bytes, sent_headers} =
+      mock_answer_bytes(parsed, status_int, wire_headers, served_body, keep_alive?)
 
     case send_inbound(state, response_bytes) do
       :ok ->
@@ -2859,9 +2887,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           |> Recording.capture_response_headers(
             status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
           )
-          |> Recording.put_response_sent_headers(
-            mock_sent_headers(parsed, served_body, keep_alive?)
-          )
+          |> Recording.put_response_sent_headers(sent_headers)
           |> Recording.capture_response_data(body_bin)
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
@@ -2878,9 +2904,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         |> Recording.capture_response_headers(
           status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
         )
-        |> Recording.put_response_sent_headers(
-          mock_sent_headers(parsed, served_body, keep_alive?)
-        )
+        |> Recording.put_response_sent_headers(sent_headers)
         |> Recording.capture_response_data(body_bin)
         |> emit_mock_recording(state, stash_mock_test_meta(parsed, mock_response))
 
@@ -3396,14 +3420,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # follow the inbound request — H2HolderCodec's mock path leaves the
       # H2 stream open for keep-alive; here we honor `parsed.keep_alive?`
       # so the next request can pipeline on the same TCP socket.
-      response_bytes =
-        build_mock_response_bytes(
-          parsed,
-          status_int,
-          wire_headers,
-          served_body,
-          parsed.keep_alive?
-        )
+      {response_bytes, sent_headers} =
+        mock_answer_bytes(parsed, status_int, wire_headers, served_body, parsed.keep_alive?)
 
       serve_url_header_mock_response(
         state,
@@ -3414,7 +3432,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         status_int,
         resp_headers,
         body_bin,
-        mock_sent_headers(parsed, served_body, parsed.keep_alive?),
+        sent_headers,
         parsed.keep_alive? and drain_outcome == :complete
       )
     end
@@ -4917,7 +4935,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
        when is_binary(wire_body),
        do:
          {build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?),
-          mock_sent_headers(parsed, wire_body, keep_alive?)}
+          mock_sent_headers(parsed, status, wire_body, keep_alive?)}
 
   # A body in a file (a response cache's hit, spec 062 S4), or one with
   # trailers: the head, then the body read as it is sent
@@ -4948,10 +4966,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # client's socket, the framing, then a reverse site's RateLimit fields
   # (`client_fields/1`), which replace any of the same names the answer
   # carries, as they replace an upstream's (`add_client_limit_fields/3`).
-  defp answer_head(status, headers, [
-         {"Connection", conn},
-         {framing_name, framing_value} | fields
-       ]) do
+  defp answer_head(status, headers, [{"Connection", conn} | rest]) do
+    {framing, fields} =
+      case rest do
+        [{name, value} | fields] when name in ["Content-Length", "Transfer-Encoding"] ->
+          {"#{name}: #{value}\r\n", fields}
+
+        # A 1xx, 204 or 304 (`mock_sent_headers/4`).
+        fields ->
+          {"", fields}
+      end
+
     own = ["content-length", "transfer-encoding", "connection"] ++ Enum.map(fields, &elem(&1, 0))
 
     header_block =
@@ -4963,7 +4988,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\nConnection: #{conn}\r\n" <>
-      header_block <> "#{framing_name}: #{framing_value}\r\n\r\n"
+      header_block <> framing <> "\r\n"
   end
 
   defp trailer_block(trailers) do
@@ -5090,18 +5115,32 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp stop_body(%{answer: %{body: body}}), do: body
   defp stop_body(_stop), do: nil
 
+  # A mock's answer on the wire and the headers written beside it. A HEAD
+  # gets the head its GET would have and no body (`answer_bytes/7`), a 1xx,
+  # 204, 205 or 304 no body either (`answer_has_body?/2`). The mock paths wrote
+  # the body whatever the method: on a kept-alive connection a client that
+  # sent HEAD reads no body (RFC 9110 §9.3.2), so the mock's bytes were the
+  # start of its next response, and a front that pools its connections to
+  # the reverse door handed them to another user's request.
+  defp mock_answer_bytes(parsed, status, wire_headers, served_body, keep_alive?) do
+    wire_body = if answer_has_body?(parsed.method, status), do: served_body, else: <<>>
+    answer_bytes(parsed, status, wire_headers, served_body, wire_body, keep_alive?, [])
+  end
+
   # Authoritative framing: `answer_head/3` writes Content-Length /
   # Transfer-Encoding + Connection itself so the inbound client sees a
   # well-formed response regardless of what the mock author put in
   # `headers`, and strips any conflicting framing headers from the mock, in
   # any case.
   defp build_mock_response_bytes(parsed, status, headers, body, keep_alive?) do
-    sent = mock_sent_headers(parsed, body, keep_alive?)
+    sent = mock_sent_headers(parsed, status, body, keep_alive?)
     head = answer_head(status, headers, sent)
 
     case sent do
       [_conn, {"Transfer-Encoding", _} | _] -> head <> chunk_frame_body(body) <> "0\r\n\r\n"
       [_conn, {"Content-Length", _} | _] -> head <> body
+      # A 1xx, 204 or 304: no framing and no body.
+      [_conn | _] -> head
     end
   end
 
@@ -5114,16 +5153,25 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # mock bodies; `chunk_frame_body/1` splits it into wire chunks and the
   # `0\r\n\r\n` terminator ends it. An HTTP/1.0 client cannot take chunked
   # (`http10_client?/1`), so it gets the Content-Length whatever the size.
-  defp mock_sent_headers(parsed, body, keep_alive?) do
+  # A 1xx or 204 has no framing at all: a server MUST NOT send it a
+  # Content-Length (RFC 9110 §8.6). Nor has a 304, whose Content-Length
+  # would have to be its 200's length (§8.6), which a mock does not know;
+  # none of the three has a body, so the head ends the response.
+  defp mock_sent_headers(parsed, status, body, keep_alive?) do
     framing =
-      if byte_size(body) > BodyStorage.inline_threshold() and not http10_client?(parsed),
-        do: {"Transfer-Encoding", "chunked"},
-        else: {"Content-Length", Integer.to_string(byte_size(body))}
+      cond do
+        bodiless_status?(status) ->
+          []
 
-    [
-      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
-      framing | client_fields(parsed)
-    ]
+        byte_size(body) > BodyStorage.inline_threshold() and not http10_client?(parsed) ->
+          [{"Transfer-Encoding", "chunked"}]
+
+        true ->
+          [{"Content-Length", Integer.to_string(byte_size(body))}]
+      end
+
+    [{"Connection", if(keep_alive?, do: "keep-alive", else: "close")}] ++
+      framing ++ client_fields(parsed)
   end
 
   # A reverse site's RateLimit fields for an admitted client on a plan
@@ -5490,8 +5538,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           # upgrade detection). Avoids 5+ Enum.find passes per request.
           extracted = extract_routing_headers(headers)
 
-          case validate_request_head_framing(headers, extracted) do
+          case validate_request_head_framing(headers, extracted, version) do
             :ok ->
+              # After the checks, which read the head as it arrived: the
+              # fields the client's `Connection` names leave here, before
+              # any pipeline step can write one of those names.
+              {headers, rest, nominated} =
+                strip_connection_nominated(headers, rest, extracted.connection)
+
               raw
               |> build_parsed_request(
                 request_line,
@@ -5506,6 +5560,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
               |> put_request_header_case(header_case)
               |> put_call_depth(call_depth)
               |> put_inbound_trace(inbound_trace)
+              |> put_connection_nominated(nominated)
 
             {:error, _} = err ->
               err
@@ -5563,6 +5618,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       Http1Head.asterisk_form_misuse?(method, target) ->
         {:error, :invalid_request_target}
 
+      # An absolute-form target is routed by its own authority, and
+      # `URI.parse/1` reads a port as leniently as `Integer.parse/1`:
+      # `http://a:80abc/` is port 80 to it. The same rule as the `Host`
+      # field's port (`validate_host_framing/2`).
+      not absolute_target_port?(target) ->
+        {:error, :invalid_request_target}
+
       true ->
         :ok
     end
@@ -5588,6 +5650,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp ascii_request_target?(_), do: false
+
+  defp absolute_target_port?("http://" <> rest), do: authority_port?(rest)
+  defp absolute_target_port?("https://" <> rest), do: authority_port?(rest)
+  defp absolute_target_port?(_target), do: true
+
+  # The authority ends at the first `/`, `?` or `#`; userinfo, which the
+  # dial never reads, ends at the last `@` before that.
+  defp authority_port?(rest) do
+    [authority | _] = :binary.split(rest, ["/", "?", "#"])
+    host_port = authority |> :binary.split("@", [:global]) |> List.last()
+    H1Grammar.valid_authority_port?(host_port)
+  end
 
   # F7. Refuse a header line we cannot faithfully represent — see
   # `Http1Head.invalid_field_line?/1` for the three shapes and why each one
@@ -5617,11 +5691,26 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # H1->H2 bridge (CL:CL smuggling, TE+CL, malformed/duplicate TE,
   # duplicate/NUL Host). Returns `:ok` or `{:error, reason}`; the caller
   # turns any error into 400 + close.
-  defp validate_request_head_framing(headers, extracted) do
+  defp validate_request_head_framing(headers, extracted, version) do
     with :ok <- validate_content_length_framing(headers),
-         :ok <- validate_transfer_encoding_framing(headers, extracted) do
+         :ok <- validate_transfer_encoding_framing(headers, extracted, version),
+         :ok <- validate_upgrade_framing(headers) do
       validate_host_framing(headers, extracted)
     end
+  end
+
+  # More than one `Upgrade` line. `extract_routing_headers/1` keeps the last
+  # and `WebSocketUpgrade` read the first, while the handshake head goes to
+  # the upstream with every line, which an upstream joins into one list:
+  # `Upgrade: websocket` / `Upgrade: h2c` / `Upgrade: websocket` passed as a
+  # WebSocket handshake and offered `h2c` too, and an upstream that took it
+  # gave the client an HTTP/2 connection no rule, usage plan or recording
+  # sees. A client offering several protocols lists them in one line. 400
+  # and close, at both doors.
+  defp validate_upgrade_framing(headers) do
+    if Enum.count(headers, &match?({"upgrade", _}, &1)) > 1,
+      do: {:error, :duplicate_upgrade},
+      else: :ok
   end
 
   # CL:CL request smuggling: a duplicate Content-Length, or a single but
@@ -5632,8 +5721,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     if invalid_content_length?(headers), do: {:error, :invalid_content_length}, else: :ok
   end
 
-  defp validate_transfer_encoding_framing(headers, extracted) do
+  defp validate_transfer_encoding_framing(headers, extracted, version) do
     cond do
+      # RFC 9112 §6.1: an HTTP/1.0 message with `Transfer-Encoding` has faulty
+      # framing. The request line goes upstream as the client wrote it, so
+      # the body would be relayed chunked on an HTTP/1.0 request: an upstream
+      # that does not read `Transfer-Encoding` there takes the request as
+      # bodiless and the chunks as the next request on the pooled
+      # connection. Refused (400 and close), as every other head whose
+      # framing two hops can read differently.
+      is_binary(extracted.transfer_encoding) and version == "HTTP/1.0" ->
+        {:error, :http10_transfer_encoding}
+
       # Transfer-Encoding + Content-Length together (RFC 7230 §3.3.3): if
       # we forward both, a TE-framing peer and a CL-framing peer disagree
       # on the message boundary → request smuggling on the pooled upstream.
@@ -5710,8 +5809,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     content_length = parse_content_length(extracted.content_length)
     keep_alive? = keep_alive_from(version, extracted.connection)
 
+    # RFC 6455 §4.1: the handshake is a GET. Another method with the four
+    # headers is the plain request it also is, and goes the plain way (the
+    # upgrade offer is stripped at the send): handed to the WebSocket path it
+    # reached the upstream with its own method, recorded as a GET, and its
+    # answer went back without the response steps.
     ws_upgrade? =
-      upgrade_from(extracted.upgrade, extracted.connection) and
+      method == "GET" and upgrade_from(extracted.upgrade, extracted.connection) and
         has_ws_handshake_headers?(headers)
 
     parsed = %{
@@ -5778,6 +5882,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp put_call_depth({:ok, parsed}, 0), do: {:ok, parsed}
   defp put_call_depth({:ok, parsed}, depth), do: {:ok, Map.put(parsed, :call_depth, depth)}
 
+  defp put_connection_nominated({:ok, parsed}, []), do: {:ok, parsed}
+
+  defp put_connection_nominated({:ok, parsed}, nominated),
+    do: {:ok, Map.put(parsed, :connection_nominated, nominated)}
+
   defp put_inbound_trace({:ok, parsed}, nil), do: {:ok, parsed}
 
   defp put_inbound_trace({:ok, parsed}, trace),
@@ -5827,24 +5936,32 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The hop's own fields, dropped from the wire block at the last moment
-  # before the upstream send, in one pass over its lines (each line's name
-  # read once):
+  # RFC 9110 §7.6.1: an intermediary removes `Connection`, every field it
+  # names, and the hop-by-hop `Keep-Alive` (finding F6). Without this a
+  # client's `Connection: close` reached the upstream and closed a connection
+  # the H1 pool meant to reuse. It happens at two moments:
   #
-  #   * RFC 9110 §7.6.1: an intermediary removes `Connection`, every field
-  #     it names, and the hop-by-hop `Keep-Alive` (finding F6). Without
-  #     this a client's `Connection: close` reached the upstream and closed
-  #     a connection the H1 pool meant to reuse.
-  #   * The upgrade offer (`@upstream_strip_at_send_headers`).
-  #
-  # Late, at the wire, and not at parse time: the parsed list keeps them, so
-  # the request's keep-alive decision (`keep_alive_from/2`), the dispatch
-  # predicates, pipeline matching and the recording all still read what the
-  # client sent. On the block (not the parsed list) because this is the
-  # single point the forward verbatim path and the reverse rewrite path both
-  # funnel through. Before the reverse rewrite, which writes neither, so a
-  # client naming `X-Forwarded-For` removes its own copy and never the one
-  # reverse mode writes.
+  #   * At parse (`strip_connection_nominated/3`): the fields the client's
+  #     `Connection` names, other than the ones below. They are the client's
+  #     lines and leave before any pipeline step runs, from the parsed list
+  #     and the block alike. Removed at the wire instead, a nomination also
+  #     took the header a step had written under that name since: a client
+  #     sending `Connection: X-Authenticated-Client` deleted the identity
+  #     header the pipeline set for the upstream. Gone from the parsed list,
+  #     they are gone for everything after it too: a pipeline condition, a
+  #     step and the recording never see them, and the recorded request
+  #     differs from the client's bytes by those lines. The names are kept
+  #     on the request (`:connection_nominated`) for the H1→H2 bridge, which
+  #     reads `Connection` again (`bridge_connection_headers/2`).
+  #   * At the wire (`strip_hop_lines/1`), in one pass over the block's
+  #     lines: `Connection` and `Keep-Alive` themselves, the upgrade offer
+  #     (`@upstream_strip_at_send_headers`), and `TE` when `Connection`
+  #     names it (`@connection_late_names`). Late, because the parsed list
+  #     has to keep them: the request's keep-alive decision
+  #     (`keep_alive_from/2`), the dispatch predicates, pipeline matching
+  #     and the recording read them. On the block (not the parsed list)
+  #     because this is the single point the forward verbatim path and the
+  #     reverse rewrite path both funnel through.
   #
   # A client naming a framing or routing field does not get it dropped:
   # `Host`, `Content-Length` and `Transfer-Encoding` describe the request this
@@ -5852,6 +5969,56 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # would read it as the next request on a shared connection.
   @connection_strip_exempt ~w(host content-length transfer-encoding)
   @hop_line_names ["connection", "keep-alive" | @upstream_strip_at_send_headers]
+  @connection_late_names ["te" | @hop_line_names]
+  # `close` is the connection option, not a field: it stays in the value the
+  # bridge reads.
+  @connection_not_nominated ["close" | @connection_strip_exempt] ++ @connection_late_names
+
+  # `{headers, block, names}`: the head without the fields the client's
+  # `Connection` nominates, and the names nominated (lower case), whether or
+  # not a field of that name arrived. A head without `Connection`, or one
+  # naming only `close`, `keep-alive` and the like, is returned as it is.
+  defp strip_connection_nominated(headers, headers_block, nil), do: {headers, headers_block, []}
+
+  defp strip_connection_nominated(headers, headers_block, _connection) do
+    nominated =
+      for {"connection", value} <- headers,
+          token <- connection_tokens(value),
+          token not in @connection_not_nominated,
+          uniq: true,
+          do: token
+
+    if nominated != [] and Enum.any?(headers, fn {name, _value} -> name in nominated end) do
+      block =
+        headers_block
+        |> :binary.split(HeaderUtils.crlf(), [:global])
+        |> Enum.reject(&header_line_named?(&1, nominated))
+        |> Enum.join("\r\n")
+
+      {Enum.reject(headers, fn {name, _value} -> name in nominated end), block, nominated}
+    else
+      {headers, headers_block, nominated}
+    end
+  end
+
+  # The header list the H1→H2 bridge translates. `HeaderTranslator.h1_to_h2/4`
+  # drops every field `Connection` names; the client's own left at parse, so
+  # the names taken then are removed from the `Connection` values here and
+  # a header a step wrote under one of them is translated like any other.
+  defp bridge_connection_headers(headers, %{connection_nominated: [_ | _] = nominated}) do
+    Enum.flat_map(headers, fn
+      {"connection", value} ->
+        case Enum.reject(connection_tokens(value), &(&1 in nominated)) do
+          [] -> []
+          kept -> [{"connection", Enum.join(kept, ", ")}]
+        end
+
+      header ->
+        [header]
+    end)
+  end
+
+  defp bridge_connection_headers(headers, _parsed), do: headers
 
   defp strip_hop_lines(headers_block) do
     lines = :binary.split(headers_block, HeaderUtils.crlf(), [:global])
@@ -5899,7 +6066,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     connection_names =
       if connection?,
-        do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
+        do: ["connection", "keep-alive" | Enum.filter(named, &(&1 in @connection_late_names))],
         else: []
 
     if upgrade?, do: @upstream_strip_at_send_headers ++ connection_names, else: connection_names
@@ -6123,9 +6290,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp host_from_value(host_value, default_port) do
     case :binary.split(host_value, HeaderUtils.colon()) do
+      # A port that is not digits alone was refused at parse
+      # (`H1Grammar.valid_authority_port?/1`); an empty one is the default.
       [h, p] ->
         case Integer.parse(p) do
-          {n, _} -> {h, n}
+          {n, ""} -> {h, n}
           _ -> {h, default_port}
         end
 
@@ -6137,7 +6306,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # Parse the part after the IPv6 `]`: either empty (no port) or `:<port>`.
   defp port_from_suffix(":" <> port_str, default_port) do
     case Integer.parse(port_str) do
-      {n, _} -> n
+      {n, ""} -> n
       _ -> default_port
     end
   end
@@ -6325,7 +6494,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # Each takes the first existing line of its name, key bytes kept, and
   # drops the later ones, else is appended. `Forwarded` and `X-Real-IP`
   # say the same things in other words and are dropped: the proxy writes
-  # neither, so a copy that arrived could only be the client's.
+  # neither, so a copy that arrived could only be the client's. So are the
+  # twins of the four `-` names (`X_Forwarded_For`, `X.Real.IP`:
+  # `ReverseHeaders.forwarded_twin?/1`), which an upstream that maps headers
+  # to CGI variables reads as the header itself.
   defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
@@ -6337,9 +6509,21 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     |> reverse_set_forwarded_host(original_host)
     |> drop_header_lines("forwarded")
     |> drop_header_lines("x-real-ip")
+    |> Enum.reject(&forwarded_twin_line?/1)
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  # A line that starts a header (not an obs-fold continuation) whose name
+  # is a twin of a forwarded header.
+  defp forwarded_twin_line?(<<c, _::binary>> = line) when c != ?\s and c != ?\t do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [raw_key, _raw_value] -> ReverseHeaders.forwarded_twin?(HeaderUtils.trim(raw_key))
+      _ -> false
+    end
+  end
+
+  defp forwarded_twin_line?(_line), do: false
 
   # The site's trace headers toward the upstream (`Proxy.ReverseHeaders`),
   # after the pipelines like the trio above: `traceparent` only when no
@@ -6378,8 +6562,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # The X-Forwarded-* trio of `reverse_apply_forwarded_headers/4` on the
   # H1→H2 bridge's header list, for a reverse site whose upstream speaks
   # HTTP/2: every client copy of the three, `Forwarded` and `X-Real-IP` is
-  # dropped (names matched case-insensitively), and the proxy's own values
-  # are added. HTTP/2 names are lowercase, so are these.
+  # dropped (names matched case-insensitively), with their `_` and `.`
+  # twins, and the proxy's own values are added. HTTP/2 names are
+  # lowercase, so are these.
   defp reverse_forwarded_header_list(headers, state, parsed, %{forward_headers: true} = reverse) do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
@@ -6395,7 +6580,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           is_binary(value) and value != "",
           do: {name, value}
 
-    Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, dropped) end) ++ stated
+    Enum.reject(headers, fn {name, _value} ->
+      HeaderUtils.lower_in?(name, dropped) or ReverseHeaders.forwarded_twin?(name)
+    end) ++ stated
   end
 
   defp reverse_forwarded_header_list(headers, _state, _parsed, _reverse), do: headers
@@ -6819,7 +7006,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     acc =
       acc
       |> Recording.capture_response_headers([{":status", "404"} | headers])
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(
+        mock_sent_headers(parsed, 404, wire_body, keep_alive?)
+      )
       |> Recording.capture_response_data(wire_body)
 
     # The head is synthesized: say so, as `emit_failure_recording/6` does, or
@@ -6883,13 +7072,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The 429 of a reverse site that signs clients in, for a request from an
-  # address `AuthRateLimiter` blocked after too many credentials that did
-  # not sign in, with `Retry-After` until the block ends. Answered as the
-  # 401 is, before the credential is looked at. Not logged per request: the
+  # address `AuthRateLimiter` blocked at the site after too many credentials
+  # that did not sign in, with `Retry-After` until the block ends. Answered
+  # as the 401 is, to a request whose credential does not sign in either
+  # (`ReverseSignIn.check_blocked/3`). Not logged per request: the
   # limiter logs the block once, and a guesser sends many. Recorded as
   # `proxy_refused` / `sign_in_blocked`.
-  defp serve_sign_in_blocked(state, parsed, client_ip) do
-    retry_after_s = max(div(AuthRateLimiter.blocked_for_ms(client_ip) + 999, 1000), 1)
+  defp serve_sign_in_blocked(state, parsed, limiter_key) do
+    retry_after_s = max(div(AuthRateLimiter.blocked_for_ms(limiter_key) + 999, 1000), 1)
     headers = [{"retry-after", Integer.to_string(retry_after_s)}]
     serve_sign_in_refusal(state, parsed, 429, headers, @sign_in_blocked_body, :sign_in_blocked)
   end
@@ -6924,7 +7114,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       state
       |> start_mock_recording(parsed)
       |> Recording.capture_response_headers([{":status", Integer.to_string(status)} | headers])
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(
+        mock_sent_headers(parsed, status, wire_body, keep_alive?)
+      )
       |> Recording.capture_response_data(wire_body)
 
     emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, reason},
@@ -7375,6 +7567,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         with_reserved_headers(
           reserved_headers(state, parsed),
           headers
+          |> bridge_connection_headers(parsed)
           |> reverse_forwarded_header_list(state, parsed, Map.get(state, :reverse))
           |> reverse_trace_header_list(parsed, Map.get(state, :reverse))
         ),
@@ -9144,11 +9337,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # path re-enters here with the same `parsed`, recomputing an identical
     # block. Identity when `state.reverse` is nil.
     #
-    # Before it, the client's `Connection`, the fields it names and the
-    # upgrade offer are dropped (`strip_hop_lines/1`); otherwise the forward
-    # path sends the client's `parsed.headers_block` bytes as they came.
-    # First, so a client naming `X-Forwarded-For` removes its own copy and
-    # never the one reverse mode writes.
+    # Before it, the client's `Connection`, `Keep-Alive` and the upgrade
+    # offer are dropped (`strip_hop_lines/1`; the fields `Connection` names
+    # left at parse); otherwise the forward path sends the client's
+    # `parsed.headers_block` bytes as they came.
     reserved = reserved_headers(state, parsed)
 
     upstream_headers_block =
@@ -11904,6 +12096,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp finalize_exchange(state, conn, parsed, resp_headers, acc, status) do
     emit_recording(acc, state, parsed, conn)
+
+    # A connection an NTLM/Negotiate exchange signed in would serve the next
+    # client as that user: it is retired, not pooled.
+    conn = H1ConnectionPool.retire_if_connection_bound(conn, parsed.headers, status, resp_headers)
 
     case H1Connection.confirm_drain(conn) do
       :ok ->

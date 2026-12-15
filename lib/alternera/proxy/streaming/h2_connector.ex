@@ -16,6 +16,7 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
   alias Alternera.Proxy.Streaming.H1Connection
   alias Alternera.Proxy.Streaming.H2FrameRouter
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Proxy.Streaming.UpstreamTlsResumption
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
   alias Alternera.SsrfProtection
@@ -516,10 +517,8 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
       send_timeout_close: true,
       alpn_advertised_protocols: [<<"h2">>, <<"http/1.1">>],
       server_name_indication: String.to_charlist(host),
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-      session_tickets: :auto,
-      reuse_sessions: true
-    ]
+      versions: [:"tlsv1.3", :"tlsv1.2"]
+    ] ++ UpstreamTlsResumption.options()
   end
 
   defp build_tls_opts(host, opts) do
@@ -553,7 +552,10 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
           |> Keyword.merge(tenant_opts)
           |> Keyword.merge(explicit)
 
-        {:ok, [:binary | merged]}
+        # No session is resumed, whatever the merged options say: OTP's
+        # ticket store and session cache are shared by every tenant and
+        # client identity on the node (see `UpstreamTlsResumption`).
+        {:ok, [:binary | UpstreamTlsResumption.enforce(merged)]}
 
       {:error, reason} ->
         {:error, reason}

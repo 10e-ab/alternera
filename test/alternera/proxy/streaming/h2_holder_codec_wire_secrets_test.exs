@@ -18,6 +18,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecWireSecretsTest do
 
   alias Alternera.H2TestClient
   alias Alternera.Pipelines
+  alias Alternera.Proxy.SiteCache
   alias Alternera.TrafficRepo
 
   defmodule EchoHeadPlug do
@@ -164,11 +165,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecWireSecretsTest do
 
     upstream_port = H2TestClient.start_bandit({ReportingPlug, self()})
 
+    # The stream names its site, which must be the connection's pinned one
+    # (this module is serial, so it may seed the named vhost table).
+    site_id = Ecto.UUID.generate()
+    site_host = "wire-secrets-#{System.unique_integer([:positive])}.test"
+    SiteCache.init_tables()
+    :ets.insert(:reverse_proxy_vhosts, {site_host, %{site_id: site_id, tenant_id: tenant.id}})
+    on_exit(fn -> :ets.delete(:reverse_proxy_vhosts, site_host) end)
+
     conn =
       H2TestClient.connect(tenant.id,
         auth_info: %{},
         reverse: %{
-          site_id: Ecto.UUID.generate(),
+          site_id: site_id,
           fixed_upstream: %{scheme: :http, host: "127.0.0.1", port: upstream_port},
           host_header_policy: :preserve,
           forward_headers: false,
@@ -176,11 +185,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecWireSecretsTest do
         }
       )
 
-    # No `:authority`: the stream is routed by the connection's pinned site.
     conn =
       H2TestClient.send_request(conn, 1, [
         {":method", "GET"},
         {":scheme", "https"},
+        {":authority", site_host},
         {":path", "/orders"}
       ])
 

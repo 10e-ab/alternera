@@ -59,7 +59,7 @@ plain variables only, never a secret: `${var.<name>}`, `${error.<name>}`,
 `${method}`, `${path}`, [`${path.<name>}`](pipelines.md#path-templates),
 `${client_ip}`, `${request_id}`, `${timestamp}`,
 [`${allowed_methods}`](pipelines.md#answering-405-when-the-path-takes-another-method).
-A `HEAD` request, a 1xx, a 204 and a 304 get no body.
+A `HEAD` request, a 204 and a 304 get no body. The status is one of 200..599: a 1xx is never a final answer.
 
 ## Where it answers
 

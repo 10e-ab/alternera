@@ -16,6 +16,14 @@ defmodule Alternera.Proxy.Streaming.H2ControlFrameAllowance do
       along (CVE-2019-9518). An empty CONTINUATION never leaves
       `H2FrameRouter`; the caller charges `H2FrameRouter.take_empty_continuations/1`.
 
+  The holder also counts what only a server can send it and that answers
+  nothing or moves nothing along (`upstream_counts?/2`): PUSH_PROMISE (the
+  holder refuses every push, at the cost of an HPACK decode and a
+  RST_STREAM), SETTINGS and PING with the ACK flag, ALTSVC, ORIGIN, and a
+  RST_STREAM for a stream that was never opened. The holder reads its socket
+  with `active: true`, so a frame nothing counts is a frame the upstream may
+  send without end.
+
   A WINDOW_UPDATE for a stream already closed is not counted. A peer still
   crediting the bytes it read when the stream ended sends them as a matter
   of course: a browser's last WINDOW_UPDATE for a response often lands after
@@ -78,6 +86,21 @@ defmodule Alternera.Proxy.Streaming.H2ControlFrameAllowance do
     do: sid != 0 and never_opened?.(sid)
 
   def counts?(_frame, _never_opened?), do: false
+
+  @doc """
+  Whether `frame` is one the holder counts when its upstream sends it, beyond
+  what `counts?/2` counts for either end. A RST_STREAM for a stream already
+  closed is not counted: a server that answers before it has read the request
+  body follows its END_STREAM with RST_STREAM(NO_ERROR) as a matter of course.
+  """
+  @spec upstream_counts?(tuple(), (pos_integer() -> boolean())) :: boolean()
+  def upstream_counts?({:push_promise, _sid, _promised_id, _block}, _never_opened?), do: true
+  def upstream_counts?({:settings, true, _settings}, _never_opened?), do: true
+  def upstream_counts?({:ping, true, _payload}, _never_opened?), do: true
+  def upstream_counts?({:altsvc, _sid, _payload}, _never_opened?), do: true
+  def upstream_counts?({:origin, _payload}, _never_opened?), do: true
+  def upstream_counts?({:rst_stream, sid, _code}, never_opened?), do: never_opened?.(sid)
+  def upstream_counts?(_frame, _never_opened?), do: false
 
   @doc """
   Spend `count` frames. `{:ok, allowance}` while the bucket holds them,

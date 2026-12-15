@@ -89,7 +89,19 @@ decrypts it with the write-only `key_password` argument and re-encodes it
 plainly before the vault encrypts it. The dial path therefore handles
 exactly one key shape, and a wrong password or an unsupported KDF (PKCS#8
 with scrypt, which OTP cannot read) fails the upload instead of the first
-dial. Certificate material is immutable after create:
+dial. The PBKDF2 parameters (and a PBES1 key's PBKDF1 iteration count)
+come from the upload and OTP derives the key in an Erlang loop of that many
+rounds, so an iteration count above 1,000,000 or a derived key longer than
+64 bytes is refused as
+`unsupported_key_encryption` before the password is used. That decryption,
+the RSA key generation of `ProxyClientCertificate.:generate` and the
+minting of `ServerCertificate.:generate_from_tenant_ca` run in
+`before_action` hooks, and each of the three resources has a strict create
+policy (`Checks.ActorTenantMembership` with `roles: [:tenant_admin]`): their
+tenant-admin expression names the tenant's memberships, which Ash can
+evaluate for a create only after the insert, after the hooks, so without
+the strict check a member who is not an admin would have the node do that
+work before being refused. Certificate material is immutable after create:
 rotation is create-new then delete-old, which keeps the fingerprint-to-user
 and fingerprint-to-material bindings that the stores and pool keys rely on.
 
@@ -387,21 +399,41 @@ options for every outbound dial from the tenant's settings:
   intermediates fails whichever trust store is in use.
 
 Custom-CA mode is deliberately laxer than a CA store. It installs a
-`partial_chain` callback and a `verify_fun` that accept any uploaded
-certificate found anywhere in the presented chain as the trust anchor,
-including a self-signed leaf, which is what makes "upload the server's own
-certificate" work the way a Java truststore does. The peer's own
+`partial_chain` callback and a `verify_fun` that accept an uploaded
+certificate as the trust anchor when it is the peer's own, a self-signed
+leaf included, which is what makes "upload the server's own certificate"
+work the way a Java truststore does. The peer's own
 certificate is the one case OTP checks no hostname for: with the anchor
 last in the path it validates an empty path under it, and a self-signed
 peer that the `verify_fun` accepts ends validation there, so the
 `valid_peer` event that carries the hostname check never fires. Both
 places therefore ask `peer_anchor_allowed?/2` first: the certificate
 stands as the peer's own only for the host in its row's `pinned_host`
-(set by the extract and import actions, normalised to lower case), or for
+(set by the extract and import actions, normalised to lower case; both
+sides are compared normalised, `normalize_host/1`, so a pin written in
+another case or with a trailing dot by the plain create action matches
+too), or for
 a host its own names cover (`:public_key.pkix_verify_hostname/3` with the
 HTTPS match function), or when the tenant has hostname verification off.
-A CA above the peer is taken as an anchor without that test, and the path
-under it gets OTP's own hostname check. It also has a sharp
+A certificate above the peer is an anchor only when it may sign for the
+host, and the path under it gets OTP's own hostname check. OTP checks
+neither `basicConstraints` nor a host on a trust anchor, so every
+certificate in `cacerts` would sign for every host, and whoever held the
+key of one trusted server could issue a certificate for any other upstream
+of the tenant. `issuer_anchors/2` therefore passes to `cacerts`, and
+`partial_chain_anchor/4` accepts above the peer, only the rows that are
+CAs (`ca_certificate?/1`: `basicConstraints` with `cA` true and, where
+`keyUsage` is present, `keyCertSign`; a certificate with no
+`basicConstraints`, a version 1 certificate included, is not one), and a CA
+row that has a `pinned_host` only for that host, unless hostname
+verification is off. A self-signed certificate extracted from a host
+usually says `CA:TRUE`, and the pin is what keeps it that host's alone.
+A row uploaded as a file has no pin, and nothing tells a server's own
+self-signed `CA:TRUE` certificate from a private root: such a row signs
+for every host of the tenant, so whoever holds its key can answer for any
+of them.
+The CA test runs once, when the rows are read into the cache. It also has
+a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
 quietly falling back to the system store. The anchors are cached per
@@ -755,14 +787,27 @@ and anonymous pipes, never argv or a temporary file.
 
 === Session resumption
 
-Three TLS surfaces make three different choices, and the reason is an OTP
-detail rather than a policy.
+Three TLS surfaces make three different choices: the outbound one for
+isolation between tenants, the two inbound ones because of an OTP detail.
 
-Outbound dials use `session_tickets: :auto` and resume normally. OTP
-29.1.2 is the floor for this: on 29.1.1 a concurrent handshake could take the
-ticket another had offered, and a server that accepted it got
-`illegal_parameter` back, a 502 to the client. The
-interception path sets `:disabled`, and the secure ingress runs its own
+Outbound dials never resume: `Proxy.Streaming.UpstreamTlsResumption`
+puts `session_tickets: :disabled` and `reuse_sessions: false` on the final
+option list of the three dial sites (`H1Connection`, `H2Connector`,
+`WebSocketUpgrade`), dropping any session option merged in before. The
+reason is where OTP keeps what a client could resume. With
+`session_tickets: :auto` a TLS 1.3 ticket goes into the node's one
+`tls_client_ticket_store`, and the next handshake picks a ticket by SNI
+and cipher alone; the TLS 1.2 session cache is keyed by host and port.
+Neither knows the tenant, the client certificate or the
+verification settings of the dial that made the session, and a resumed
+handshake exchanges no certificate in either direction. A dial of one
+tenant could so resume a session another tenant made with its upstream
+client certificate, and a dial that verifies could resume one made under
+`verify_none`, a skipped host or another tenant's CA with no certificate
+check. The pools and HTTP/2 holders are keyed by tenant and client
+identity; resumption sat underneath those keys. Pooling keeps the cost to
+one full handshake per connection. The
+interception path also sets `:disabled`, and the secure ingress runs its own
 per-listener ticket machinery instead of the stock one. Both of the latter
 follow from the same fact: these listeners upgrade an already-accepted
 `:gen_tcp` socket, because the port decides what it is looking at from the

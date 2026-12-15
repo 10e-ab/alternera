@@ -6,8 +6,13 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
   handle; a body no step changed comes back as the same handle, unread; a
   body a step changed comes back inline. The request body a response step
   reads through its view is read the same way.
+
+  async: false — the Call tests seed the callee into the node's shared
+  `:pipelines_cache` table, which an async test that changes a plugin
+  switch empties whole (`PluginSwitches.clear_prepared(nil)`); the callee
+  then went missing and the call failed `not_found`.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 

@@ -78,7 +78,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         :absent
 
       key ->
-        case resolve(key, reverse.site_id, tenant_id) do
+        case resolve(key, reverse.site_id, tenant_id, Map.get(reverse, :key_lookup_gate)) do
           {:ok, identity} -> {:ok, identity, header}
           {:error, detail} -> {:error, detail}
           {:unavailable, detail} -> {:unavailable, detail}
@@ -192,10 +192,10 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     ])
   end
 
-  defp resolve(key, site_id, tenant_id) do
+  defp resolve(key, site_id, tenant_id, gate) do
     hash = ClientApiKey.hash(key)
 
-    with {:ok, entry} <- cached(hash),
+    with {:ok, entry} <- cached(hash, gate),
          :ok <- usable(entry, site_id, tenant_id) do
       {:ok,
        %{
@@ -240,9 +240,18 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   defp site_allowed?(%{reverse_site_ids: ids}, site_id), do: site_id in ids
 
   # Keyed by the key's hash, or by `{:key_id, id}` for a token's key.
-  defp cached(cache_key) do
+  # `gate`, when given, is asked before a key never seen is read from the
+  # database (`ReverseSignIn.check_blocked/4`: a blocked address gets a few
+  # such reads a second); refused, the key counts as unknown. A key that
+  # signed in before keeps its row past the TTL until a write drops it
+  # (`TtlCache.member?/2`), and is read again without asking: an attacker
+  # spending the budget on unknown keys cannot lock out a client whose
+  # entry just expired, and the read still sees a revocation.
+  defp cached(cache_key, gate \\ nil) do
     TtlCache.fetch(@table, cache_key, Defaults.client_api_key_cache_ttl_ms(), fn ->
-      load(cache_key)
+      if is_nil(gate) or TtlCache.member?(@table, cache_key) or gate.(),
+        do: load(cache_key),
+        else: {:error, "unknown key"}
     end)
   end
 

@@ -70,6 +70,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.Streaming.Recording
   alias Alternera.Proxy.Streaming.SpyInjection
   alias Alternera.Proxy.Streaming.Termination
+  alias Alternera.Proxy.Streaming.UpstreamTlsResumption
   alias Alternera.Proxy.Streaming.WebSocketRelay
   alias Alternera.Proxy.UpstreamFailure
   alias Alternera.Proxy.WebSocketFrameRecorder
@@ -193,7 +194,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
          {:ok, request_bytes} <- upstream_request_bytes(state, parsed, upstream, transport),
          :ok <- send_request_to_upstream(upstream, transport, request_bytes),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
-         :ok <- expect_status_101(status, head_bytes, rest, upstream, transport) do
+         :ok <- expect_status_101(status, head_bytes, rest, upstream, transport),
+         :ok <- expect_websocket_answer(parsed, head_bytes, upstream, transport) do
       # Past the 101 the upstream socket is open and ours to close on any
       # inbound-side failure — the outer `else` arms never bind `upstream`.
       # Forward the 101 head + carryover inside a nested `with` so a failed
@@ -561,6 +563,28 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_status, status}}
   end
 
+  # The upstream answered 101 but not as a WebSocket server
+  # (`expect_websocket_answer/4`); it was closed and logged there.
+  defp do_handle_upgrade_error(
+         {:error, {:invalid_switch, _reason}} = err,
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    failure_body =
+      "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - the upstream " <>
+        "switched protocols without a valid WebSocket answer"
+
+    send_error(state, 502, failure_body)
+
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body,
+      termination: {:upstream_aborted, :upstream_protocol_error}
+    )
+
+    err
+  end
+
   defp do_handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
     Logger.warning(
       "[WebSocketUpgrade] handshake failed#{reverse_log_suffix(state)}: #{inspect(reason)}"
@@ -691,8 +715,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
   # ── validation ────────────────────────────────────────────────────────
 
-  defp validate_request(%{headers: headers}) do
-    with :ok <- validate_ws_no_body(headers),
+  defp validate_request(%{headers: headers} = parsed) do
+    with :ok <- validate_ws_method(parsed),
+         :ok <- validate_ws_no_body(headers),
          :ok <- validate_ws_upgrade_header(headers),
          :ok <- validate_ws_connection_header(headers),
          :ok <- validate_ws_key_header(headers) do
@@ -719,13 +744,26 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  defp validate_ws_upgrade_header(headers) do
-    upgrade = find_header(headers, "upgrade")
+  # RFC 6455 §4.1: the handshake is a GET. `H1PoolForwarder` hands only a
+  # GET here; checked again so no caller can send another method upstream
+  # through a socket that is relayed raw once a 101 comes back.
+  defp validate_ws_method(%{method: "GET"}), do: :ok
+  defp validate_ws_method(_parsed), do: {:error, :invalid_ws_request}
 
-    if is_nil(upgrade) or not HeaderUtils.lower?(upgrade, "websocket") do
-      {:error, :invalid_ws_request}
-    else
-      :ok
+  # One `Upgrade` line, naming `websocket` and nothing else. A second line,
+  # or a list (`websocket, h2c`), offers the upstream another protocol, and
+  # the head goes to it as it is: the shared head check refuses a repeated
+  # line at both doors (`H1PoolForwarder.validate_upgrade_framing/1`), this
+  # one holds for any caller.
+  defp validate_ws_upgrade_header(headers) do
+    case for({name, value} <- headers, HeaderUtils.lower?(name, "upgrade"), do: value) do
+      [upgrade] ->
+        if HeaderUtils.lower?(HeaderUtils.trim(upgrade), "websocket"),
+          do: :ok,
+          else: {:error, :invalid_ws_request}
+
+      _none_or_more ->
+        {:error, :invalid_ws_request}
     end
   end
 
@@ -849,7 +887,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   defp upstream_request_bytes(state, parsed, upstream, transport) do
     origin_target = origin_form_target(parsed.target)
     request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
-    headers_block = reverse_upgrade_headers_block(state, parsed)
+    headers_block = state |> reverse_upgrade_headers_block(parsed) |> handshake_hop_lines()
 
     case PipelineHook.resolve_head(
            request_line,
@@ -866,6 +904,58 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         {:error, {:upstream_send, {:secret_reference, reason}}}
     end
   end
+
+  # The handshake's own hop-by-hop fields, as the upstream gets them: one
+  # `Connection: Upgrade` (the value of the first line replaced, its name as
+  # the client spelled it, later lines dropped), and no `HTTP2-Settings`,
+  # `Keep-Alive` or `TE`. The plain path strips these at its send
+  # (`H1PoolForwarder.strip_hop_lines/1`); this one must keep `Upgrade`,
+  # and sent the rest as the client wrote them, so `Connection: Upgrade,
+  # HTTP2-Settings` with an `HTTP2-Settings` line went to the upstream as an
+  # h2c offer beside the WebSocket one. The fields the client's `Connection`
+  # names left at parse (`strip_connection_nominated/3` there).
+  @handshake_dropped_fields ~w(http2-settings keep-alive te)
+
+  defp handshake_hop_lines(headers_block) do
+    {lines, tail} =
+      headers_block
+      |> :binary.split(HeaderUtils.crlf(), [:global])
+      |> Enum.split_while(&(&1 != ""))
+
+    {kept, _connection_seen?} =
+      Enum.flat_map_reduce(lines, false, fn line, connection_seen? ->
+        case handshake_line_name(line) do
+          nil ->
+            {[line], connection_seen?}
+
+          name ->
+            cond do
+              HeaderUtils.lower?(name, "connection") and connection_seen? ->
+                {[], true}
+
+              HeaderUtils.lower?(name, "connection") ->
+                {[name <> ": Upgrade"], true}
+
+              HeaderUtils.lower_in?(name, @handshake_dropped_fields) ->
+                {[], connection_seen?}
+
+              true ->
+                {[line], connection_seen?}
+            end
+        end
+      end)
+
+    Enum.join(kept ++ tail, "\r\n")
+  end
+
+  defp handshake_line_name(<<c, _::binary>> = line) when c != ?\s and c != ?\t do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [raw_key, _raw_value] -> HeaderUtils.trim(raw_key)
+      _ -> nil
+    end
+  end
+
+  defp handshake_line_name(_line), do: nil
 
   # ── Feature 026 (T026): reverse-mode upgrade-request headers ─────────
   #
@@ -961,9 +1051,22 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
     |> drop_header_lines("forwarded")
     |> drop_header_lines("x-real-ip")
+    |> Enum.reject(&forwarded_twin_line?/1)
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  # A line that starts a header whose name is a `_` or `.` twin of a
+  # forwarded header (`ReverseHeaders.forwarded_twin?/1`), dropped as
+  # `H1PoolForwarder` drops it.
+  defp forwarded_twin_line?(<<c, _::binary>> = line) when c != ?\s and c != ?\t do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [raw_key, _raw_value] -> ReverseHeaders.forwarded_twin?(HeaderUtils.trim(raw_key))
+      _ -> false
+    end
+  end
+
+  defp forwarded_twin_line?(_line), do: false
 
   # The site's trace headers toward the upstream (`Proxy.ReverseHeaders`),
   # as `H1PoolForwarder` writes them: `traceparent` only when no line of
@@ -1237,9 +1340,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
       {:packet, :raw},
       {:alpn_advertised_protocols, ["http/1.1"]},
       {:server_name_indication, String.to_charlist(host)},
-      {:versions, [:"tlsv1.3", :"tlsv1.2"]},
-      {:session_tickets, :auto},
-      {:reuse_sessions, true}
+      {:versions, [:"tlsv1.3", :"tlsv1.2"]}
     ]
 
     case tenant_tls_opts(tenant_id, host) do
@@ -1252,7 +1353,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
           {:ok, tcp_sock} ->
             tls_timeout = connect_timeout - (System.monotonic_time(:millisecond) - started)
-            tls_opts = base_opts ++ Keyword.merge(tenant_opts, explicit_tls_opts)
+            # No session is resumed, whatever the options say: OTP's
+            # ticket store and session cache are shared by every tenant and
+            # client identity on the node (see `UpstreamTlsResumption`).
+            tls_opts =
+              UpstreamTlsResumption.enforce(
+                base_opts ++ Keyword.merge(tenant_opts, explicit_tls_opts)
+              )
+
             upgrade_to_tls(tcp_sock, tls_opts, tls_timeout)
 
           {:error, reason} ->
@@ -1394,6 +1502,46 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     # Carry the actual response head + carryover so the error handler can
     # forward the upstream's real response to the client verbatim (W6.4).
     {:error, {:upstream_status, status, head_bytes, rest}}
+  end
+
+  # A 101 is taken only as the WebSocket answer to this handshake (RFC 6455
+  # §4.2.2): `Upgrade: websocket` and the `Sec-WebSocket-Accept` the key
+  # that was sent calls for. Past the 101 the two sockets are relayed raw,
+  # so a 101 to another protocol (an `h2c` the upstream read in the offer,
+  # an `Upgrade: tcp` hijack endpoint) gave the client a connection to the
+  # upstream that no rule, usage plan or recording sees. Anything else is
+  # closed and answered 502.
+  @websocket_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+  defp expect_websocket_answer(parsed, head_bytes, sock, transport) do
+    headers = parse_response_headers(head_bytes)
+    key = find_header(parsed.headers, "sec-websocket-key")
+    upgrade = header_value_ci(headers, "upgrade")
+    accept = header_value_ci(headers, "sec-websocket-accept")
+
+    cond do
+      not (is_binary(upgrade) and HeaderUtils.lower?(upgrade, "websocket")) ->
+        reject_switch(sock, transport, {:not_websocket, upgrade})
+
+      not (is_binary(key) and accept == expected_accept(key)) ->
+        reject_switch(sock, transport, {:accept_mismatch, accept})
+
+      true ->
+        :ok
+    end
+  end
+
+  defp expected_accept(key),
+    do: Base.encode64(:crypto.hash(:sha, HeaderUtils.trim(key) <> @websocket_guid))
+
+  defp reject_switch(sock, transport, reason) do
+    Logger.warning(
+      "[WebSocketUpgrade] upstream switched protocols without a WebSocket answer " <>
+        "(#{inspect(reason)}): upstream closed, 502"
+    )
+
+    close_upstream(sock, transport)
+    {:error, {:invalid_switch, reason}}
   end
 
   defp normalize_upstream(sock, _transport), do: sock
@@ -1955,7 +2103,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         # The id the door minted for the request: a `traceparent` the site
         # sent upstream names it (`reverse_put_traceparent/3`).
         record_id: Map.get(parsed, :exchange_record_id) || Uniq.UUID.uuid7(),
-        method: "GET",
+        method: parsed.method,
         url: build_request_url(state, parsed, clean_path),
         headers: request_headers_map,
         query_params: query_params,

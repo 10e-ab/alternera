@@ -22,6 +22,7 @@ defmodule Alternera.Proxy.ClientLimits do
   require Logger
 
   alias Alternera.Accounts.Changes.BroadcastClientLimitsChanged
+  alias Alternera.IpBlock
   alias Alternera.Plugin.Variables
   alias Alternera.Proxy.ClientLimits.Fields
   alias Alternera.Proxy.ClientLimits.Plans
@@ -96,7 +97,13 @@ defmodule Alternera.Proxy.ClientLimits do
   def check_with_plan(tenant_id, scope, auth_info, client_ip, opts \\ []) do
     plans = Keyword.get(opts, :plans, Plans.table())
 
-    with client_ref when is_binary(client_ref) <- Variables.client_ref(auth_info, client_ip),
+    # An anonymous client is counted by its address's block
+    # (`IpBlock.client_prefix/1`, an IPv6 address by its /64), so rotating
+    # through the addresses of one subscriber's prefix is one client.
+    counted_address = IpBlock.client_prefix(client_ip) || client_ip
+
+    with client_ref when is_binary(client_ref) <-
+           Variables.client_ref(auth_info, counted_address),
          %{} = plan <- Plans.plan_for(plans, tenant_id, scope, auth_info) do
       key = {tenant_id, bucket(scope), client_ref}
 

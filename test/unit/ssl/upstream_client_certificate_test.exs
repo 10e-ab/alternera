@@ -447,6 +447,31 @@ defmodule Alternera.SSL.UpstreamClientCertificateTest do
                |> Ash.create()
     end
 
+    # The key is decrypted after authorization: a refused caller gets 403,
+    # not the outcome of a decryption (whose cost the upload chooses) the
+    # node should never have run for it.
+    test "a refused create decrypts nothing: Forbidden, not a key error", ctx do
+      viewer = create_viewer(ctx.tenant)
+
+      params =
+        valid_params(ctx.fx, %{
+          key_pem: ctx.fx.client.key_pem_pkcs8_encrypted,
+          key_password: "not-the-password"
+        })
+
+      changeset =
+        Ash.Changeset.for_create(UpstreamClientCertificate, :create, params,
+          actor: viewer,
+          tenant: ctx.tenant.id,
+          authorize?: true
+        )
+
+      assert changeset.valid?
+      assert Ash.Changeset.get_attribute(changeset, :key_pem_encrypted) == nil
+
+      assert {:error, %Ash.Error.Forbidden{}} = Ash.create(changeset)
+    end
+
     test "admin of another tenant sees nothing and cannot create here", ctx do
       other_tenant = TestHelpers.create_tenant()
 

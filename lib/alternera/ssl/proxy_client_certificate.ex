@@ -228,6 +228,17 @@ defmodule Alternera.SSL.ProxyClientCertificate do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
+    # A create is decided before its changes do any work: the expression
+    # below names the tenant's memberships, which Ash can only evaluate
+    # after the insert, by which time the create's before_action hooks
+    # have run (key decryption, key generation, minting from the tenant
+    # CA). This strict check refuses a caller who is not an admin of the
+    # tenant up front, so those hooks never run for one.
+    policy action_type(:create) do
+      forbid_unless {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      authorize_if always()
+    end
+
     # Tenant admins can manage proxy client certificates.
     policy action_type([:create, :update, :destroy]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}

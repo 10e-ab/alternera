@@ -159,7 +159,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  {"Authorization", "Bearer " <> token(signing_key(), ctx.claims)}
                ])
 
-      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
+      assert AuthRateLimiter.get_failure_count(limiter_key(ctx)) == 1
 
       JwtSignIn.clear()
       Stub.stub(fn _req -> {:ok, %{status: 503, headers: [], body: "down"}} end)
@@ -172,8 +172,8 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  ])
       end
 
-      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
-      refute AuthRateLimiter.blocked?("127.0.0.1")
+      assert AuthRateLimiter.get_failure_count(limiter_key(ctx)) == 1
+      refute AuthRateLimiter.blocked?(limiter_key(ctx))
     end
 
     test "a pipeline's access block reads the token's scopes", ctx do
@@ -378,7 +378,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  ssl: [certs_keys: [%{cert: stranger.cert_der, key: stranger.key}]]
                )
 
-      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
+      assert AuthRateLimiter.get_failure_count(limiter_key(ctx)) == 1
     end
 
     test "a site that does not accept certificates does not look at one", ctx do
@@ -455,6 +455,9 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       assert upstream_requests(ctx.upstream) == []
     end
   end
+
+  # Failures at a reverse site count in the site's own bucket.
+  defp limiter_key(ctx), do: AuthRateLimiter.site_key(ctx.site.id, "127.0.0.1")
 
   defp bundle_request(ctx, client, path) do
     tls_h1_request(ctx.tls_port,

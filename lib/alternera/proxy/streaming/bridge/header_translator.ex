@@ -125,6 +125,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
          :ok <- validate_path(path, method),
          :ok <- validate_authority(authority),
          :ok <- validate_regular_fields(regular),
+         :ok <- validate_host_field(regular),
          :ok <- validate_scheme(scheme, method),
          :ok <- validate_field_names(regular) do
       validate_connection_specific(regular)
@@ -310,9 +311,31 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
       is_binary(authority) and String.contains?(authority, "@") ->
         {:error, :invalid_authority}
 
+      # The grammar the HTTP/1.1 doors hold a `Host` value to
+      # (`H1Grammar.valid_host_field?/1`): no path, query, comma list or
+      # whitespace glued on, no byte outside US-ASCII, and a port that is a
+      # port. The site lookup and the rules read the part before the first
+      # colon, so `site.example:1, evil.example` was admitted and matched as
+      # `site.example` while the upstream of a `:preserve` site was sent the
+      # whole text, as `:authority` or as the bridge's `Host`.
+      is_binary(authority) and not H1Grammar.valid_host_field?(authority) ->
+        {:error, :invalid_authority}
+
       true ->
         :ok
     end
+  end
+
+  # A `host` field is held to the same grammar as `:authority`: the reverse
+  # door admits a stream without `:authority` by it, and the forward door
+  # reads a target from it (`H2HostOverride`).
+  defp validate_host_field(regular) do
+    if Enum.any?(regular, fn
+         {"host", value} -> not H1Grammar.valid_host_field?(value)
+         _field -> false
+       end),
+       do: {:error, :invalid_authority},
+       else: :ok
   end
 
   # Reject CR/LF/NUL in names/values, and a colon embedded in a regular
