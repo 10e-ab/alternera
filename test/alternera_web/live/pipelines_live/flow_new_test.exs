@@ -608,11 +608,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       op = %{"type" => "set_meta", "field" => "name", "value" => "Before the reload"}
       state = FlowEditing.apply_ops(state, [op], admin)
       "pipeline-flow:" <> id = PipelineFlowItem.key(state)
+
+      # A reload comes back within the session's idle time, ten minutes in
+      # production but 100 ms in tests (`:editing_idle_ms`), after which a
+      # never-saved pipeline's draft goes with the session. A loaded machine
+      # can take longer than that between the leave and the load: hold the
+      # session a minute for the reload, then give it its own time back.
+      session = Sessions.lookup(FlowState.draft_key(state))
+      idle_ms = :sys.get_state(session).idle_ms
+      :sys.replace_state(session, &%{&1 | idle_ms: :timer.minutes(1)})
       FlowEditing.leave(state)
 
       ctx = %{current_user: admin, tenant_id: tenant.id}
       assert {:ok, again} = PipelineFlowItem.load(id, ctx)
       assert again.drawn_from.name == "Before the reload"
+      :sys.replace_state(session, &%{&1 | idle_ms: idle_ms})
       FlowEditing.leave(again)
 
       item = Map.put(ctx, :page_url, "/pipelines?pipeline_layout=text")

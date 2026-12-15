@@ -74,10 +74,12 @@ defmodule Alternera.Mcp.PipelineExtract do
       caller_lists = Walk.update(lists, run.parent, &splice(&1, run.first, run.count, [call]))
       names = names(pipelines) |> Map.put(new_id, name)
 
+      # The tenant goes with it so its text names the clients its moved
+      # steps act as; the text carries no tenant, a save sets it.
       extracted =
         pipeline
         |> Map.from_struct()
-        |> Map.take([:host_pattern])
+        |> Map.take([:host_pattern, :tenant_id])
         |> Map.merge(%{
           name: name,
           description: "Steps moved out of #{pipeline.name}",

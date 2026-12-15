@@ -256,10 +256,13 @@ MCP too, simple and advanced, and so are its saved searches:
   as on the page. A field the resource does not have, an operator the field
   does not take or a value it cannot read is refused with `invalid`, which
   names each such condition. `filter` still applies on top of either; a
-  `query` and a `search` together are refused.
+  `query` and a `search` together are refused. `sort` lists fields
+  (`"-code"` for descending); a reference sorts by the code of the record
+  it names, under the name the tool lists it by (`quote_currency_code`),
+  and a name that is not a field is refused with `invalid`.
 - `create_resource_saved_search` saves either search under a name, with a
-  `sort` (`"-code"` for descending), and checks it as `query_resource_records`
-  does first. It is stored as the page stores it, so it is listed under
+  `sort` of one field, as a column heading on the page sorts, and checks
+  it as `query_resource_records` does first. It is stored as the page stores it, so it is listed under
   **Load** on the resource's **Search** and opens there; a search saved on
   the page runs over MCP the same way. `get_resource_saved_search` returns
   it with a link that opens it on the page, and

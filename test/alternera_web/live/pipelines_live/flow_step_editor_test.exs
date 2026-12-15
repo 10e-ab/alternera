@@ -24,7 +24,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Plugin.Provisional.Files
+  alias Alternera.PluginWasmFramework.ModuleFile
   alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.PluginWasmFramework.Uses
   alias Alternera.ScopedEnv
 
   @deny %{"id" => "deny", "plugin" => "fail", "settings" => %{"type" => "failed"}}
@@ -137,7 +139,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.attribute("id")
 
-    view |> element("##{id}") |> render_change(%{"_target" => [id], id => value})
+    html = view |> element("##{id}") |> render_change(%{"_target" => [id], id => value})
+
+    # The change reaches the draft by the plugin editor's `send_update` to
+    # the page, handled after the event returns: a render waits for it
+    # (the page's mailbox holds it first), so the draft read next has it.
+    _ = render(view)
+    html
   end
 
   defp draft_type(key) do
@@ -703,8 +711,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     module = File.read!("test/fixtures/wasm_module/params.wasm")
     digest = Modules.digest(module)
 
+    # Stored as an upload stores it, with what it declares: the editor
+    # reads the parameters from the compiled module while this node holds
+    # it, else from the stored declaration, and the compiled modules are
+    # a cache every test shares, which another test's uploads can evict.
+    {:ok, file} = ModuleFile.read(module)
+    {:ok, uses} = Uses.parse(ModuleFile.custom(file, Uses.section()))
+
     {:ok, _stored} =
-      Files.put(tenant.id, "wasm_module", module, %{}, uploaded_by: user.id)
+      Files.put(tenant.id, "wasm_module", module, %{"uses" => Uses.to_map(uses)},
+        uploaded_by: user.id
+      )
 
     create = fn name, before ->
       Pipeline

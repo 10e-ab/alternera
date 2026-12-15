@@ -428,7 +428,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorPairedStepsTest do
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
+      # A pick reaches the draft by the step editor's `send_update` to the
+      # page, handled after the click returns: a render waits for it (the
+      # page's mailbox holds it first) before the draft is read.
       throttle_settings = fn ->
+        _ = render(view)
+
         key
         |> Sessions.lookup()
         |> Session.snapshot()

@@ -86,7 +86,8 @@ defmodule Alternera.Mcp.ResourceTools do
       (by default the lookup key and the text list fields). `filter` applies on top of either;
       `query` and `search` together are refused. `sort` is a list of
       field names, a leading "-" for descending (["-decimals", "code"]); by default the lookup
-      key. `limit` is 1 to 200 (default 50, larger values are capped at 200), `offset` skips
+      key. A reference sorts by the lookup key of the record it names, under either of its
+      names; a name that is not a field is refused with `invalid`. `limit` is 1 to 200 (default 50, larger values are capped at 200), `offset` skips
       records. Needs the resource to expose `read` over MCP.
       """
 
@@ -778,12 +779,63 @@ defmodule Alternera.Mcp.ResourceTools do
   defp parse_sort(_entry, nil), do: {:ok, :default}
   defp parse_sort(_entry, []), do: {:ok, :default}
 
-  defp parse_sort(_entry, sort) when is_list(sort) do
-    {:ok,
-     Enum.map(sort, fn
-       "-" <> field -> {field, :desc}
-       field -> {String.trim_leading(field, "+"), :asc}
-     end)}
+  defp parse_sort(entry, sort) when is_list(sort) do
+    parsed =
+      Enum.map(sort, fn text ->
+        {name, dir} = sort_direction(text)
+        {name, dir, sort_field(entry, name)}
+      end)
+
+    case for({name, _dir, :error} <- parsed, do: name) do
+      [] -> {:ok, for({_name, dir, {:ok, field}} <- parsed, do: {field, dir})}
+      unknown -> {:error, {:unknown_sort, unknown}}
+    end
+  end
+
+  @doc """
+  The field and direction a sort text names: `"-field"` descending,
+  `"field"` (or `"+field"`) ascending.
+  """
+  @spec sort_direction(String.t()) :: {String.t(), :asc | :desc}
+  def sort_direction(text) do
+    case String.trim(text) do
+      "-" <> field -> {field, :desc}
+      field -> {String.trim_leading(field, "+"), :asc}
+    end
+  end
+
+  @doc """
+  The attribute a sort names for `entry`, as `Records.list/3` sorts by it:
+  a public attribute by its own name, or a reference by the name it has
+  outside the proxy (`currency_code`) as the attribute that holds it
+  (`currency_id`), which sorts by the lookup key of the record it names.
+  `:error` for any other name: a sort is never dropped unseen. The query
+  tool and a saved search's sort both take these names.
+  """
+  @spec sort_field(Registry.entry(), String.t()) :: {:ok, String.t()} | :error
+  def sort_field(entry, name) do
+    reference =
+      entry.module
+      |> ResourceSdkInfo.reference_keys()
+      |> Enum.find(&(to_string(&1.field) == name))
+
+    cond do
+      reference -> {:ok, to_string(reference.attribute)}
+      Map.has_key?(Query.fields(entry), name) -> {:ok, name}
+      true -> :error
+    end
+  end
+
+  @doc """
+  The name MCP shows the attribute `field` of `entry` by, the reverse of
+  `sort_field/2`: a reference's outside name for the attribute that holds
+  it, any other field as it is.
+  """
+  @spec sort_name(Registry.entry(), String.t()) :: String.t()
+  def sort_name(entry, field) do
+    entry.module
+    |> ResourceSdkInfo.reference_keys()
+    |> Enum.find_value(field, &(to_string(&1.attribute) == field && to_string(&1.field)))
   end
 
   defp stringify_keys(map) when is_map(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
@@ -846,6 +898,14 @@ defmodule Alternera.Mcp.ResourceTools do
 
     {:warning,
      "invalid: search_in names #{Enum.join(unknown, ", ")}, not fields of " <>
+       "#{args[:resource]} (fields: #{known})"}
+  end
+
+  defp explain({:unknown_sort, unknown}, args) do
+    known = args[:resource] |> resource_fields() |> Enum.join(", ")
+
+    {:warning,
+     "invalid: sort names #{Enum.join(unknown, ", ")}, not fields of " <>
        "#{args[:resource]} (fields: #{known})"}
   end
 

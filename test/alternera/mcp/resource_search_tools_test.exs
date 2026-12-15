@@ -118,6 +118,25 @@ defmodule Alternera.Mcp.ResourceSearchToolsTest do
   end
 
   describe "create, list, get and run" do
+    test "a reference sorts under the name MCP shows it by", %{owner: owner, tenant: t} do
+      assert {:ok, %{id: id, sort: "-quote_currency_code"}} =
+               run(
+                 :create_resource_saved_search,
+                 %{
+                   resource: "finance.exchange_rate",
+                   name: "Rates by quote",
+                   search: "x",
+                   sort: "-quote_currency_code"
+                 },
+                 owner,
+                 t
+               )
+
+      # Stored as the page's column: the attribute that holds it.
+      stored = Ash.get!(SavedSearch, id, authorize?: false, tenant: t.id)
+      assert stored.query_structure["sort"] == ["quote_currency_id", "desc"]
+    end
+
     test "an advanced search round trip", %{owner: owner, tenant: t} do
       saved =
         create!(owner, t, %{name: "Kronor and yen", description: "Two", sort: "-code"})

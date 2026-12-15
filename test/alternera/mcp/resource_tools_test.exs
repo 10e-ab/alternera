@@ -706,6 +706,58 @@ defmodule Alternera.Mcp.ResourceToolsTest do
 
       assert update.changes == %{"quote_currency_code" => %{from: "SEK", to: "USD"}}
     end
+
+    test "sorts by a reference's code, and refuses a sort that is not a field", %{
+      admin: admin,
+      viewer: viewer,
+      tenant: t
+    } do
+      for code <- ~w(EUR SEK USD AUD), do: currency(admin, t, code, code)
+
+      for quote <- ~w(SEK USD AUD) do
+        {:ok, _} =
+          run(
+            :create_resource_record,
+            %{
+              resource: "finance.exchange_rate",
+              fields: %{
+                "base_currency_code" => "EUR",
+                "quote_currency_code" => quote,
+                "rate" => "1.5",
+                "rate_date" => "2026-11-24"
+              }
+            },
+            admin,
+            t
+          )
+      end
+
+      sorted = fn sort ->
+        {:ok, %{records: records}} =
+          run(
+            :query_resource_records,
+            %{resource: "finance.exchange_rate", sort: sort},
+            viewer,
+            t
+          )
+
+        Enum.map(records, & &1.quote_currency_code)
+      end
+
+      # By the code of the currency each names, not by its id.
+      assert sorted.(["quote_currency_code"]) == ~w(AUD SEK USD)
+      assert sorted.(["-quote_currency_code"]) == ~w(USD SEK AUD)
+
+      result =
+        run(
+          :query_resource_records,
+          %{resource: "finance.exchange_rate", sort: ["rate", "-nope"]},
+          viewer,
+          t
+        )
+
+      assert error_text(result) =~ "sort names nope, not fields of finance.exchange_rate"
+    end
   end
 
   describe "list_resource_changes" do

@@ -10,6 +10,7 @@ defmodule Alternera.Mcp.PipelineRefactorToolsTest do
   alias Alternera.AssistantEval
   alias Alternera.AssistantEval.ExploreFixture
   alias Alternera.Mcp.PipelineExploreTools
+  alias Alternera.Mcp.PipelineExtract
   alias Alternera.Mcp.PipelineRefactorTools
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Pipeline
@@ -490,6 +491,39 @@ defmodule Alternera.Mcp.PipelineRefactorToolsTest do
       assert {:error, error} = run(ctx, :save_pipeline_changes, %{undo: undo})
       assert Exception.message(error) =~ "shop was saved again since"
       assert stored(ctx, "tagging")
+    end
+
+    test "the new pipeline's text names the client a moved step acts as", ctx do
+      client =
+        TestHelpers.create_client(ctx.tenant, %{
+          display_name: "stock pipelines",
+          pipelines_may_act_as: true
+        })
+
+      AssistantEval.pipeline!(ctx, """
+      name: stock
+      host_pattern: stock.example
+      before:
+        - id: fetch
+          plugin: request
+          configuration:
+            url: https://stock.example/items
+            as_client_id: #{client.id}
+      implementation:
+        - id: upstream
+          type: upstream
+      """)
+
+      assert {:ok, %{changes: changes}} =
+               PipelineExtract.plan_extract(
+                 %{pipeline: "stock", steps: ["fetch"], name: "fetching"},
+                 %{actor: ctx.actor, tenant: ctx.tenant.id}
+               )
+
+      created = Enum.find(changes, &(&1[:create] == true))
+      assert created.text =~ "as_client_id: #{client.id}"
+      assert created.text =~ "as_client_name: stock pipelines"
+      refute created.text =~ "tenant_id"
     end
 
     test "refuses steps whose variable the pipeline reads after them", ctx do

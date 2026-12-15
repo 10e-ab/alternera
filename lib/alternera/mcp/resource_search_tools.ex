@@ -566,18 +566,19 @@ defmodule Alternera.Mcp.ResourceSearchTools do
   defp sort(_entry, nil, stored), do: {:ok, stored}
   defp sort(_entry, "", _stored), do: {:ok, nil}
 
+  # The names the query tool sorts by (`ResourceTools.sort_field/2`),
+  # stored as the Resources page's column: a reference's outside name
+  # becomes the attribute that holds it.
   defp sort(entry, text, _stored) do
-    {field, dir} =
-      case String.trim(text) do
-        "-" <> field -> {field, "desc"}
-        field -> {String.trim_leading(field, "+"), "asc"}
-      end
+    {name, dir} = ResourceTools.sort_direction(text)
 
-    if Map.has_key?(Query.fields(entry), field) do
-      {:ok, [field, dir]}
-    else
-      Logger.warning("Resource saved search: unknown sort field #{inspect(field)}")
-      {:error, "invalid: sort names #{inspect(field)}, not a field of #{entry.name}"}
+    case ResourceTools.sort_field(entry, name) do
+      {:ok, field} ->
+        {:ok, [field, Atom.to_string(dir)]}
+
+      :error ->
+        Logger.warning("Resource saved search: unknown sort field #{inspect(name)}")
+        {:error, "invalid: sort names #{inspect(name)}, not a field of #{entry.name}"}
     end
   end
 
@@ -891,15 +892,19 @@ defmodule Alternera.Mcp.ResourceSearchTools do
       query: structure["query"],
       search: saved.simple_query,
       search_in: structure["search_in"],
-      sort: sort_text(structure["sort"]),
+      sort: sort_text(entry, structure["sort"]),
       view: structure["view"] || "table",
       url: url(entry, saved)
     })
   end
 
-  defp sort_text([field, "desc"]), do: "-" <> field
-  defp sort_text([field, _asc]), do: field
-  defp sort_text(_none), do: nil
+  # Under the name MCP shows the field by: a reference's outside name.
+  defp sort_text(entry, [field, dir]) do
+    name = ResourceTools.sort_name(entry, field)
+    if dir == "desc", do: "-" <> name, else: name
+  end
+
+  defp sort_text(_entry, _none), do: nil
 
   @doc """
   The Resources page link that opens `saved`, a search of `entry`: the
