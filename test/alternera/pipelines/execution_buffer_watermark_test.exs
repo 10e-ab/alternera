@@ -34,8 +34,9 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
     # would quarantine, being no executions) never meet a drain.
     Process.flag(:trap_exit, true)
     {:ok, pid} = ExecutionBuffer.start_link(flush_interval_ms: 60_000)
-    await_first_pass(pid)
 
+    # Stopped even when the setup fails below: a flusher left running holds
+    # the name, and every later test's start fails `:already_started`.
     on_exit(fn ->
       try do
         GenServer.stop(pid)
@@ -43,6 +44,8 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
         :exit, _gone -> :ok
       end
     end)
+
+    await_first_pass(pid)
 
     %{pid: pid}
   end
@@ -74,8 +77,9 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
 
   # The first pass is scheduled at once (`schedule_flush(0)`) and runs when
   # its message arrives, which can be after the test's rows are in: waiting
-  # for the idle timer it leaves behind makes the next pass the test's.
-  defp await_first_pass(pid, turns \\ 200) do
+  # for the idle timer it leaves behind makes the next pass the test's. Up to
+  # 10 s: on a loaded CI runner the first pass took longer than 2.
+  defp await_first_pass(pid, turns \\ 1_000) do
     case Process.read_timer(:sys.get_state(pid).flush_timer) do
       left when is_integer(left) and left > 10_000 ->
         :ok

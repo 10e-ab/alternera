@@ -31,6 +31,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
 
   alias Alternera.HostPattern
   alias Alternera.Pipelines
+  alias Alternera.Pipelines.Access
   alias Alternera.Pipelines.ApiActions
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
@@ -463,50 +464,32 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
     end)
   end
 
-  @access_group ~r/^[a-z0-9][a-z0-9._-]{0,63}$/
-  # RFC 6749 scope-token, as the resource constrains it.
-  @access_scope ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/
-
   # The resource's constraints on the block, checked here too so the fields
   # show them before Save.
   defp validate_access(changeset) do
     changeset
     |> Ecto.Changeset.validate_change(:access_groups, fn :access_groups, groups ->
-      case Enum.reject(groups, &Regex.match?(@access_group, &1)) do
-        [] ->
-          []
-
-        bad ->
-          [
-            access_groups:
-              "#{Enum.map_join(bad, ", ", &inspect/1)}: a group name is lower-case letters, " <>
-                "digits, '.', '_' and '-', starting with a letter or digit, up to 64 characters"
-          ]
+      case Access.groups_problem(groups) do
+        nil -> []
+        problem -> [access_groups: problem]
       end
     end)
     |> Ecto.Changeset.validate_length(:access_groups,
-      max: 32,
+      max: Access.max_count(:access_groups),
       message: "at most %{count} groups"
     )
     |> Ecto.Changeset.validate_length(:access_clients,
-      max: 100,
+      max: Access.max_count(:access_clients),
       message: "at most %{count} clients"
     )
     |> Ecto.Changeset.validate_change(:access_scopes, fn :access_scopes, scopes ->
-      case Enum.reject(scopes, &Regex.match?(@access_scope, &1)) do
-        [] ->
-          []
-
-        bad ->
-          [
-            access_scopes:
-              "#{Enum.map_join(bad, ", ", &inspect/1)}: a scope is 1 to 128 printable " <>
-                "characters, with no space, quote or backslash"
-          ]
+      case Access.scopes_problem(scopes) do
+        nil -> []
+        problem -> [access_scopes: problem]
       end
     end)
     |> Ecto.Changeset.validate_length(:access_scopes,
-      max: 32,
+      max: Access.max_count(:access_scopes),
       message: "at most %{count} scopes"
     )
   end

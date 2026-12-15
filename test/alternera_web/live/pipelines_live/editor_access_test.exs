@@ -192,6 +192,43 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       |> render_change(%{"pipeline" => %{"access_groups" => ["ok", "bad name"]}})
 
       assert has_element?(view, "#pipeline-access-error", "\"bad name\"")
+
+      # The draft's save check refuses it too; the Access block already says
+      # so, so the box above the steps does not repeat it.
+      assert_eventually(fn ->
+        assert has_element?(view, "#pipeline-access-error", "a group name is lower-case")
+        refute has_element?(view, "#editing-session-errors")
+        refute render(view) =~ "must match the pattern"
+      end)
+    end
+
+    test "a refused group name is shown to a co-editor and on reopening the draft", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant)
+      path = ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel"
+      {:ok, view, _html} = live(conn, path)
+      {:ok, other, _html} = live(conn, path)
+
+      view
+      |> element("#pipeline-editor-form")
+      |> render_change(%{"pipeline" => %{"access_groups" => ["ok", "bad name"]}})
+
+      # The other's form is rebuilt from the draft and has not checked the
+      # groups itself: the Access block says what the draft's check found,
+      # once, and the box above the steps leaves it to the block.
+      assert_eventually(fn ->
+        assert has_element?(other, "#pipeline-access-error", "\"bad name\": a group name")
+        refute has_element?(other, "#editing-session-errors")
+      end)
+
+      {:ok, reopened, _html} = live(conn, path)
+
+      assert_eventually(fn ->
+        assert has_element?(reopened, "#pipeline-access-error", "\"bad name\": a group name")
+        refute has_element?(reopened, "#editing-session-errors")
+      end)
     end
 
     test "the block survives a save that changes something else", %{

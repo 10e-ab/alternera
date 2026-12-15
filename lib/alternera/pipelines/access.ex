@@ -35,7 +35,79 @@ defmodule Alternera.Pipelines.Access do
   """
 
   alias Alternera.Pipelines.ErrorAnswer
+  alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Runner.Error
+  alias Alternera.RegexCache
+  alias Ash.Resource.Info, as: ResourceInfo
+
+  @doc """
+  What is wrong with the group names `groups`, in words: the ones the
+  resource refuses and the rule they break; nil when it takes them all.
+  The editor and the save check (`Pipelines.Validation`) say it this way
+  rather than as the resource's pattern.
+  """
+  @spec groups_problem([term()]) :: String.t() | nil
+  def groups_problem(groups),
+    do:
+      problem(
+        groups,
+        item_pattern(:access_groups),
+        "a group name is lower-case letters, digits, '.', '_' and '-', " <>
+          "starting with a letter or digit, up to 64 characters"
+      )
+
+  @doc "As `groups_problem/1`, for the scopes `scopes`."
+  @spec scopes_problem([term()]) :: String.t() | nil
+  def scopes_problem(scopes),
+    do:
+      problem(
+        scopes,
+        item_pattern(:access_scopes),
+        "a scope is 1 to 128 printable characters, with no space, quote or backslash"
+      )
+
+  @doc """
+  How many entries the resource takes in the access list `field`
+  (`:access_groups`, `:access_scopes` or `:access_clients`).
+  """
+  @spec max_count(atom()) :: pos_integer()
+  def max_count(field), do: Keyword.fetch!(constraints(field), :max_length)
+
+  @doc """
+  What is wrong with the length of the access list `field` holding
+  `values`, in the editor's words (`at most 32 groups`); nil when it fits.
+  """
+  @spec count_problem(atom(), [term()]) :: String.t() | nil
+  def count_problem(field, values) do
+    max = max_count(field)
+
+    if length(List.wrap(values)) > max do
+      noun = field |> Atom.to_string() |> String.replace_prefix("access_", "")
+      "at most #{max} #{noun}"
+    end
+  end
+
+  # The pattern the resource holds each item of `field` to (`Pipeline`'s
+  # `items: [match: …]`), read from it so the words never judge by another.
+  # Ash keeps a `~r` constraint as the call that compiles it (`Spark.Regex`).
+  defp item_pattern(field) do
+    case constraints(field)[:items][:match] do
+      %Regex{} = pattern -> pattern
+      {module, function, args} -> apply(module, function, args)
+    end
+  end
+
+  defp constraints(field), do: ResourceInfo.attribute(Pipeline, field).constraints
+
+  defp problem(values, pattern, rule) do
+    case Enum.reject(
+           List.wrap(values),
+           &(is_binary(&1) and RegexCache.match_compiled?(pattern, &1))
+         ) do
+      [] -> nil
+      bad -> "#{Enum.map_join(bad, ", ", &inspect/1)}: #{rule}"
+    end
+  end
 
   @doc "Whether `pipeline` has an access block."
   @spec restricted?(map()) :: boolean()
