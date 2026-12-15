@@ -10,9 +10,12 @@ defmodule Alternera.Proxy.AuthRateLimiter do
 
   An address is counted as itself and blocked after
   `failed_auth_max_attempts` failures. An IPv6 address is counted by its /64
-  too, which counts addresses rather than failures: each address once, on
-  its first failure (until cleanup forgets it), and the /64 is blocked once
-  `failed_auth_max_attempts` of its addresses have failed. A client with a
+  too, which counts addresses rather than failures: each address once per
+  count window of the /64 (the address row keeps which window counted it,
+  so it is counted again when the /64's count starts over, after a block or
+  after cleanup forgot the /64), and the /64 is blocked once
+  `failed_auth_max_attempts` of its addresses have failed in one window.
+  A client with a
   stale password, however long it keeps retrying, is one address, so a few
   of them never block the rest of their LAN (a /64 is usually a whole
   segment), while a client that rotates through the addresses of its /64
@@ -58,7 +61,11 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   alias Alternera.Settings.Defaults
 
   # ETS table for tracking failed attempts per IP
-  # Key: ip_key (string), Value: {failure_count, first_failure_time, blocked_until}
+  # `{ip_key, failure_count, first_failure_time, blocked_until, window,
+  # counted_in}`. `first_failure_time` starts the key's count window and
+  # `window` is that window's unique id; `counted_in` is, on an IPv6
+  # address's row, the `window` of the /64 row that counted the address
+  # (nil before it was counted, and on every other row).
   @failed_auth_table :auth_rate_limiter_failures
   # `{{key, second}, count}`: the uncached credential lookups a blocked
   # bucket made in one second (`blocked_lookup_allowed?/1`).
@@ -115,11 +122,13 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   credential lookup that is not cached (a database read): at most
   #{@blocked_lookups_per_second} a second per bucket, counted under the
   coarsest key (an IPv6 address's /64), so rotating addresses gains
-  nothing. True without the table.
+  nothing. True, with a warning logged, without the table.
   """
   @spec blocked_lookup_allowed?(term()) :: boolean()
   def blocked_lookup_allowed?(client_ip) do
     if :ets.whereis(@blocked_lookup_table) == :undefined do
+      Logger.warning("[AuthRateLimiter] blocked-lookup table missing, letting the lookup through")
+
       true
     else
       key = client_ip |> counting_keys() |> List.last()
@@ -129,7 +138,13 @@ defmodule Alternera.Proxy.AuthRateLimiter do
         @blocked_lookups_per_second
     end
   rescue
-    ArgumentError -> true
+    error in ArgumentError ->
+      Logger.warning(
+        "[AuthRateLimiter] blocked-lookup budget unavailable, letting the lookup through: " <>
+          Exception.message(error)
+      )
+
+      true
   end
 
   @doc """
@@ -159,12 +174,8 @@ defmodule Alternera.Proxy.AuthRateLimiter do
 
         0 ->
           [own | prefixes] = counting_keys(client_ip)
-
-          case count_failure(own) do
-            # The address's first failure counts it at its /64.
-            {outcome, :first} -> Enum.reduce(prefixes, outcome, &merge(count_failure(&1), &2))
-            {outcome, :again} -> outcome
-          end
+          outcome = count_failure(own)
+          Enum.reduce(prefixes, outcome, &merge(count_address(own, &1), &2))
       end
     else
       # Table doesn't exist, rate limiting not available
@@ -172,12 +183,48 @@ defmodule Alternera.Proxy.AuthRateLimiter do
     end
   end
 
-  defp merge({{:blocked, ms}, _}, {:blocked, other}), do: {:blocked, max(ms, other)}
-  defp merge({{:blocked, _ms} = blocked, _}, _acc), do: blocked
-  defp merge({:ok, _}, acc), do: acc
+  defp merge({:blocked, ms}, {:blocked, other}), do: {:blocked, max(ms, other)}
+  defp merge({:blocked, _ms} = blocked, _acc), do: blocked
+  defp merge(:ok, acc), do: acc
 
-  # Counts one failure under `ip_key`: `{outcome, :first}` when it started
-  # the key's row, `{outcome, :again}` otherwise.
+  # Counts the address `own` at `prefix` (its /64) unless the prefix's
+  # current window counted it already. The address row claims the window
+  # with `select_replace`, one atomic compare-and-set, so failures that
+  # arrive together from one address count it once (but for the moment
+  # between a new /64 row and the address recording its window); after the
+  # count it records the window the count landed in, which is a new one
+  # when this count started or restarted the prefix's row.
+  defp count_address(own, prefix) do
+    window = window_of(prefix)
+
+    claim = [
+      {{own, :"$1", :"$2", :"$3", :"$4", :"$5"}, [{:"=/=", :"$5", {:const, window}}],
+       [{{own, :"$1", :"$2", :"$3", :"$4", {:const, window}}}]}
+    ]
+
+    if :ets.select_replace(@failed_auth_table, claim) == 1 do
+      outcome = count_failure(prefix)
+
+      case window_of(prefix) do
+        ^window -> true
+        counted_in -> :ets.update_element(@failed_auth_table, own, {6, counted_in})
+      end
+
+      outcome
+    else
+      :ok
+    end
+  end
+
+  defp window_of(key) do
+    case :ets.lookup(@failed_auth_table, key) do
+      [{^key, _count, _first_failure, _blocked_until, window, _counted_in}] -> window
+      [] -> :none
+    end
+  end
+
+  # Counts one failure under `ip_key`: `:ok`, or `{:blocked, ms}` when the
+  # key is (now) blocked.
   defp count_failure(ip_key) do
     now = System.monotonic_time(:millisecond)
 
@@ -194,24 +241,29 @@ defmodule Alternera.Proxy.AuthRateLimiter do
       nil ->
         # First failure for this key. `insert_new`, so two first failures
         # arriving together count as two.
-        if :ets.insert_new(@failed_auth_table, {ip_key, 1, now, nil}),
-          do: {:ok, :first},
+        if :ets.insert_new(@failed_auth_table, {ip_key, 1, now, nil, new_window(), nil}),
+          do: :ok,
           else: count_failure(ip_key)
 
       {_count, _first_failure, blocked_until}
       when is_integer(blocked_until) and now < blocked_until ->
-        {{:blocked, blocked_until - now}, :again}
+        {:blocked, blocked_until - now}
 
       {_count, _first_failure, blocked_until} when is_integer(blocked_until) ->
         # A previous block has expired (the guard above didn't match). Start
         # a fresh window instead of carrying the old count forward — otherwise
         # a single new failure would instantly re-block the key forever.
-        # `:again`, not `:first`: the row was never deleted, so the address
-        # is not counted at its /64 a second time. A client with a stale
-        # password retrying after every block stays one address there, and
-        # never adds up to a block of its whole LAN.
-        :ets.insert(@failed_auth_table, {ip_key, 1, now, nil})
-        {:ok, :again}
+        # `update_element`, not an insert, keeps the row's `counted_in`: a
+        # client with a stale password retrying after every block of its own
+        # is counted at its /64 once per window of the /64, as one address,
+        # and never adds up to a block of its whole LAN.
+        :ets.update_element(
+          @failed_auth_table,
+          ip_key,
+          [{2, 1}, {3, now}, {4, nil}, {5, new_window()}]
+        )
+
+        :ok
 
       # Counted with `update_counter`, not a read and a write: failures that
       # arrive together from one address (a burst over many connections)
@@ -219,7 +271,12 @@ defmodule Alternera.Proxy.AuthRateLimiter do
       # more than the threshold were verified before a block was written.
       _counting ->
         new_count =
-          :ets.update_counter(@failed_auth_table, ip_key, {2, 1}, {ip_key, 0, now, nil})
+          :ets.update_counter(
+            @failed_auth_table,
+            ip_key,
+            {2, 1},
+            {ip_key, 0, now, nil, new_window(), nil}
+          )
 
         if new_count >= max_attempts do
           :ets.update_element(@failed_auth_table, ip_key, {4, now + block_duration})
@@ -234,9 +291,9 @@ defmodule Alternera.Proxy.AuthRateLimiter do
           )
 
           emit_block_telemetry(ip_key, new_count, block_duration)
-          {{:blocked, block_duration}, :again}
+          {:blocked, block_duration}
         else
-          {:ok, :again}
+          :ok
         end
     end
   end
@@ -248,6 +305,20 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   def clear(client_ip) do
     if table_exists?() do
       for key <- counting_keys(client_ip), do: :ets.delete(@failed_auth_table, key)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Clear the count of the address `client_ip` itself, and not its /64: a
+  block the address's neighbours earned stays.
+  """
+  @spec clear_address(tuple() | binary()) :: :ok
+  def clear_address(client_ip) do
+    if table_exists?() do
+      [own | _] = counting_keys(client_ip)
+      :ets.delete(@failed_auth_table, own)
     end
 
     :ok
@@ -296,7 +367,7 @@ defmodule Alternera.Proxy.AuthRateLimiter do
       all_entries = :ets.tab2list(@failed_auth_table)
 
       blocked_count =
-        Enum.count(all_entries, fn {_ip, _count, _first, blocked_until} ->
+        Enum.count(all_entries, fn {_ip, _count, _first, blocked_until, _window, _counted_in} ->
           is_integer(blocked_until) and now < blocked_until
         end)
 
@@ -387,6 +458,8 @@ defmodule Alternera.Proxy.AuthRateLimiter do
     end
   end
 
+  defp new_window, do: :erlang.unique_integer()
+
   defp address_text(ip), do: ip |> :inet.ntoa() |> List.to_string()
 
   defp table_exists? do
@@ -398,8 +471,11 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   defp lookup_ip(ip_key) do
     if table_exists?() do
       case :ets.lookup(@failed_auth_table, ip_key) do
-        [{^ip_key, count, first_failure, blocked_until}] -> {count, first_failure, blocked_until}
-        [] -> nil
+        [{^ip_key, count, first_failure, blocked_until, _window, _counted_in}] ->
+          {count, first_failure, blocked_until}
+
+        [] ->
+          nil
       end
     else
       nil
@@ -427,7 +503,7 @@ defmodule Alternera.Proxy.AuthRateLimiter do
 
       entries = :ets.tab2list(@failed_auth_table)
 
-      Enum.each(entries, fn {ip_key, _count, first_failure, blocked_until} ->
+      Enum.each(entries, fn {ip_key, _count, first_failure, blocked_until, _window, _counted_in} ->
         should_delete =
           cond do
             # Blocked entry whose block has expired

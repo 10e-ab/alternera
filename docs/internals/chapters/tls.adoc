@@ -428,6 +428,10 @@ CAs (`ca_certificate?/1`: `basicConstraints` with `cA` true and, where
 row that has a `pinned_host` only for that host, unless hostname
 verification is off. A self-signed certificate extracted from a host
 usually says `CA:TRUE`, and the pin is what keeps it that host's alone.
+A row uploaded as a file has no pin, and nothing tells a server's own
+self-signed `CA:TRUE` certificate from a private root: such a row signs
+for every host of the tenant, so whoever holds its key can answer for any
+of them.
 The CA test runs once, when the rows are read into the cache. It also has
 a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for

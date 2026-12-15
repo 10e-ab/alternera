@@ -1587,7 +1587,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         acc
         |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
         |> Recording.put_response_sent_headers(
-          mock_sent_headers(parsed, body, parsed.keep_alive?)
+          mock_sent_headers(parsed, answer.status, body, parsed.keep_alive?)
         )
         |> emit_answer_recording(state, parsed, conn)
         |> capture_pipeline_answer(state, parsed, stop)
@@ -1687,7 +1687,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     acc
     |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
-    |> Recording.put_response_sent_headers(mock_sent_headers(parsed, body, false))
+    |> Recording.put_response_sent_headers(mock_sent_headers(parsed, answer.status, body, false))
     |> emit_answer_recording(state, parsed, nil, termination)
 
     {:answered, answer.status}
@@ -4935,7 +4935,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
        when is_binary(wire_body),
        do:
          {build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?),
-          mock_sent_headers(parsed, wire_body, keep_alive?)}
+          mock_sent_headers(parsed, status, wire_body, keep_alive?)}
 
   # A body in a file (a response cache's hit, spec 062 S4), or one with
   # trailers: the head, then the body read as it is sent
@@ -4966,10 +4966,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # client's socket, the framing, then a reverse site's RateLimit fields
   # (`client_fields/1`), which replace any of the same names the answer
   # carries, as they replace an upstream's (`add_client_limit_fields/3`).
-  defp answer_head(status, headers, [
-         {"Connection", conn},
-         {framing_name, framing_value} | fields
-       ]) do
+  defp answer_head(status, headers, [{"Connection", conn} | rest]) do
+    {framing, fields} =
+      case rest do
+        [{name, value} | fields] when name in ["Content-Length", "Transfer-Encoding"] ->
+          {"#{name}: #{value}\r\n", fields}
+
+        # A 1xx, 204 or 304 (`mock_sent_headers/4`).
+        fields ->
+          {"", fields}
+      end
+
     own = ["content-length", "transfer-encoding", "connection"] ++ Enum.map(fields, &elem(&1, 0))
 
     header_block =
@@ -4981,7 +4988,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\nConnection: #{conn}\r\n" <>
-      header_block <> "#{framing_name}: #{framing_value}\r\n\r\n"
+      header_block <> framing <> "\r\n"
   end
 
   defp trailer_block(trailers) do
@@ -5126,12 +5133,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # `headers`, and strips any conflicting framing headers from the mock, in
   # any case.
   defp build_mock_response_bytes(parsed, status, headers, body, keep_alive?) do
-    sent = mock_sent_headers(parsed, body, keep_alive?)
+    sent = mock_sent_headers(parsed, status, body, keep_alive?)
     head = answer_head(status, headers, sent)
 
     case sent do
       [_conn, {"Transfer-Encoding", _} | _] -> head <> chunk_frame_body(body) <> "0\r\n\r\n"
       [_conn, {"Content-Length", _} | _] -> head <> body
+      # A 1xx, 204 or 304: no framing and no body.
+      [_conn | _] -> head
     end
   end
 
@@ -5144,16 +5153,25 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # mock bodies; `chunk_frame_body/1` splits it into wire chunks and the
   # `0\r\n\r\n` terminator ends it. An HTTP/1.0 client cannot take chunked
   # (`http10_client?/1`), so it gets the Content-Length whatever the size.
-  defp mock_sent_headers(parsed, body, keep_alive?) do
+  # A 1xx or 204 has no framing at all: a server MUST NOT send it a
+  # Content-Length (RFC 9110 §8.6). Nor has a 304, whose Content-Length
+  # would have to be its 200's length (§8.6), which a mock does not know;
+  # none of the three has a body, so the head ends the response.
+  defp mock_sent_headers(parsed, status, body, keep_alive?) do
     framing =
-      if byte_size(body) > BodyStorage.inline_threshold() and not http10_client?(parsed),
-        do: {"Transfer-Encoding", "chunked"},
-        else: {"Content-Length", Integer.to_string(byte_size(body))}
+      cond do
+        bodiless_status?(status) ->
+          []
 
-    [
-      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
-      framing | client_fields(parsed)
-    ]
+        byte_size(body) > BodyStorage.inline_threshold() and not http10_client?(parsed) ->
+          [{"Transfer-Encoding", "chunked"}]
+
+        true ->
+          [{"Content-Length", Integer.to_string(byte_size(body))}]
+      end
+
+    [{"Connection", if(keep_alive?, do: "keep-alive", else: "close")}] ++
+      framing ++ client_fields(parsed)
   end
 
   # A reverse site's RateLimit fields for an admitted client on a plan
@@ -5929,9 +5947,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   #     and the block alike. Removed at the wire instead, a nomination also
   #     took the header a step had written under that name since: a client
   #     sending `Connection: X-Authenticated-Client` deleted the identity
-  #     header the pipeline set for the upstream. The names are kept on the
-  #     request (`:connection_nominated`) for the H1→H2 bridge, which reads
-  #     `Connection` again (`bridge_connection_headers/2`).
+  #     header the pipeline set for the upstream. Gone from the parsed list,
+  #     they are gone for everything after it too: a pipeline condition, a
+  #     step and the recording never see them, and the recorded request
+  #     differs from the client's bytes by those lines. The names are kept
+  #     on the request (`:connection_nominated`) for the H1→H2 bridge, which
+  #     reads `Connection` again (`bridge_connection_headers/2`).
   #   * At the wire (`strip_hop_lines/1`), in one pass over the block's
   #     lines: `Connection` and `Keep-Alive` themselves, the upgrade offer
   #     (`@upstream_strip_at_send_headers`), and `TE` when `Connection`
@@ -6985,7 +7006,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     acc =
       acc
       |> Recording.capture_response_headers([{":status", "404"} | headers])
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(
+        mock_sent_headers(parsed, 404, wire_body, keep_alive?)
+      )
       |> Recording.capture_response_data(wire_body)
 
     # The head is synthesized: say so, as `emit_failure_recording/6` does, or
@@ -7091,7 +7114,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       state
       |> start_mock_recording(parsed)
       |> Recording.capture_response_headers([{":status", Integer.to_string(status)} | headers])
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(
+        mock_sent_headers(parsed, status, wire_body, keep_alive?)
+      )
       |> Recording.capture_response_data(wire_body)
 
     emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, reason},

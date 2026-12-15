@@ -2990,5 +2990,56 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
 
       close_and_await(client_sock, task)
     end
+
+    test "a mocked 204 has no Content-Length (RFC 9110 §8.6) and no body", ctx do
+      {:ok, _mock} =
+        Alternera.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "any method /empty",
+          type: :mock,
+          enabled: true,
+          priority: 200,
+          conditions: %{
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/empty",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 204,
+          response_text_body: "never sent",
+          response_headers: %{"content-length" => "10"}
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(ctx.tenant.id)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: ctx.tenant.id,
+          upstream_scheme: :http,
+          auth_info: %{record_exchange: false}
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /empty HTTP/1.1\r\nHost: 127.0.0.1:9\r\n\r\n" <>
+            "GET /mocked HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+        )
+
+      bytes = recv_all(client_sock)
+      [empty_answer, get_answer] = String.split(bytes, ~r/(?=HTTP\/1\.1 )/, trim: true)
+
+      assert String.starts_with?(empty_answer, "HTTP/1.1 204 ")
+      refute empty_answer =~ ~r/content-length|transfer-encoding/i
+      assert String.ends_with?(empty_answer, "\r\n\r\n"), inspect(empty_answer)
+
+      assert String.ends_with?(get_answer, "\r\n\r\nserved-by-mock")
+
+      close_and_await(client_sock, task)
+    end
   end
 end

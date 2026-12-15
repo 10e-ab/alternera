@@ -391,7 +391,9 @@ port. The address is the one the connection comes from, so behind a load
 balancer every client shares the balancer's: one client guessing keys
 blocks the others that present nothing or a wrong key, while clients with
 a good key go on. An IPv6 address is counted by itself and by its /64, where each
-failing address counts once: a client that keeps failing blocks only
+failing address counts once (until the /64's count starts over, after
+a block of the /64 or a while after its first failure, when the addresses
+still failing count again): a client that keeps failing blocks only
 itself, and the whole /64 is blocked only once as many of its addresses
 as the number above have failed, which stops a client that keeps
 changing address.

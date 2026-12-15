@@ -327,9 +327,15 @@ failure recorded against their IP. `AuthRateLimiter` blocks a source after
 address (an IPv4-mapped one in its IPv4 form). An IPv6 address is counted
 twice: as itself, blocked at the same threshold, and by its /64
 (`IpBlock.client_prefix/1`), which counts addresses, not failures. An
-address counts at its /64 once, when its own row starts (until cleanup
-removes the row), and the /64 is blocked once
-`failed_auth_max_attempts` of its addresses have failed. A client with a
+address counts at its /64 once per count window of the /64: the /64's
+row carries a unique window id, set when the row starts and again when a
+block of it ends, and the address's row keeps the id of the window that
+counted it (`counted_in`, claimed with one `:ets.select_replace/2`, so a
+burst from one address counts it once). An address still failing when
+the /64's window starts over is therefore counted again, and an address
+pool rotated slowly cannot outlast the /64's count. The /64 is blocked
+once `failed_auth_max_attempts` of its addresses have failed in one
+window. A client with a
 stale password that retries after every block stays one address, so it
 never blocks the rest of its LAN, while a client rotating through the
 addresses of its /64 gets fewer than ten tries from each before the /64

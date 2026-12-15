@@ -68,6 +68,45 @@ defmodule Alternera.Proxy.AuthRateLimiterTest do
       refute AuthRateLimiter.blocked?({0x2001, 0xDB8, group, 1, 0, 0, 0, 0xFFFF})
     end
 
+    test "addresses still failing are counted again when the /64 starts over" do
+      group = rem(unique(), 0xFFFF)
+      address = fn host -> {0x2001, 0xDB8, group, 1, 0, 0, 0, host} end
+      prefix = "2001:db8:#{Integer.to_string(group, 16) |> String.downcase()}:1::/64"
+
+      # Nine addresses fail; then the /64's row is forgotten, as cleanup
+      # forgets it after twice the block duration.
+      for host <- 1..(@max_attempts - 1), do: AuthRateLimiter.record_failure(address.(host))
+      :ets.delete(:auth_rate_limiter_failures, prefix)
+
+      # The same nine fail again, in the /64's new window: still not blocked.
+      for host <- 1..(@max_attempts - 1), do: AuthRateLimiter.record_failure(address.(host))
+      refute AuthRateLimiter.blocked?(address.(0xFFFF))
+
+      # One more address makes ten in this window, old ones included.
+      AuthRateLimiter.record_failure(address.(@max_attempts))
+      assert AuthRateLimiter.blocked?(address.(0xFFFF))
+    end
+
+    test "an address fails twice in one window and counts once at its /64" do
+      group = rem(unique(), 0xFFFF)
+      address = fn host -> {0x2001, 0xDB8, group, 1, 0, 0, 0, host} end
+
+      for host <- 1..(@max_attempts - 1), do: fail!(address.(host), 3)
+      refute AuthRateLimiter.blocked?(address.(0xFFFF))
+    end
+
+    test "clear_address/1 clears the address and leaves its /64's block" do
+      group = rem(unique(), 0xFFFF)
+      address = fn host -> {0x2001, 0xDB8, group, 1, 0, 0, 0, host} end
+
+      for host <- 1..@max_attempts, do: AuthRateLimiter.record_failure(address.(host))
+      assert AuthRateLimiter.blocked?(address.(1))
+
+      AuthRateLimiter.clear_address(address.(1))
+      assert AuthRateLimiter.get_failure_count(address.(1)) == 0
+      assert AuthRateLimiter.blocked?(address.(1))
+    end
+
     test "an IPv4-mapped address counts as its IPv4 form" do
       n = unique()
       v4 = "10.#{rem(div(n, 65_536), 256)}.#{rem(div(n, 256), 256)}.#{rem(n, 256)}"

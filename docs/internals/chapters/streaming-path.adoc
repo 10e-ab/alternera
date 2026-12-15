@@ -189,9 +189,11 @@ happens at two moments. The fields `Connection` names leave at parse
 before any pipeline step runs: they are the client's lines, and removed at
 the send they also took a header a step had written under the same name
 since, so `Connection: X-Authenticated-Client` deleted the identity header
-a pipeline set for the upstream. The names are kept on the request
-(`:connection_nominated`) for the H1→H2 bridge, which reads `Connection`
-again. `Connection` and `Keep-Alive` themselves, `TE` when `Connection`
+a pipeline set for the upstream. Gone from the parsed list, they are gone
+for everything after it: no pipeline condition, step or recording sees
+them, so the recorded request lacks the lines the client's `Connection`
+named. The names are kept on the request (`:connection_nominated`) for the
+H1→H2 bridge, which reads `Connection` again. `Connection` and `Keep-Alive` themselves, `TE` when `Connection`
 names it, and the upgrade offer (`Upgrade`, `HTTP2-Settings`) are dropped
 late, at the upstream write (`strip_hop_lines/1`), in one pass over the
 head's lines: the parsed list keeps them, so the client's keep-alive
