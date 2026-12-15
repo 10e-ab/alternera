@@ -63,6 +63,11 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   attr :client_options, :list, required: true
   attr :access_roster, :map, required: true, doc: "`AccessFields.roster/2`"
   attr :access_live, :any, default: :saved, doc: "`Releases.live_access/1`"
+
+  attr :session_access_errors, :list,
+    default: [],
+    doc: "the draft's save check's `{field, message}` about the access fields"
+
   attr :body_matching_enabled, :boolean, required: true
   attr :body_match_max_bytes, :integer, required: true
   attr :tenant_id, :string, required: true
@@ -457,11 +462,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           read_only={@read_only}
           target={@myself}
           collab={@collab}
-          errors={
-            for field <- [:access_groups, :access_scopes, :access_clients],
-                {message, opts} <- Keyword.get_values(@form.errors, field),
-                do: access_error(field, message, opts)
-          }
+          errors={access_errors(@form, @session_access_errors)}
         />
 
         <%!-- Labels Section --%>
@@ -743,6 +744,24 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
     case Ecto.Changeset.get_field(form.source, field) do
       list when is_list(list) -> list
       _none -> []
+    end
+  end
+
+  # Each access field's errors: the form's own, or else the draft's save
+  # check's. A form rebuilt from the draft (on joining it, after another
+  # participant's edit) has not checked the fields, and the check is the
+  # only one that says what is wrong; the two use the same words
+  # (`Pipelines.Access`), so a field never shows both.
+  defp access_errors(form, session_errors) do
+    for field <- [:access_groups, :access_scopes, :access_clients],
+        message <- access_messages(form, session_errors, field),
+        do: message
+  end
+
+  defp access_messages(form, session_errors, field) do
+    case Keyword.get_values(form.errors, field) do
+      [] -> for {^field, message} <- session_errors, do: access_error(field, message, [])
+      own -> Enum.map(own, fn {message, opts} -> access_error(field, message, opts) end)
     end
   end
 

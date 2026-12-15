@@ -28,6 +28,7 @@ defmodule Alternera.Pipelines.Validation do
 
   require Logger
 
+  alias Alternera.Pipelines.Access
   alias Alternera.Pipelines.Changes.ValidateSections
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -92,7 +93,11 @@ defmodule Alternera.Pipelines.Validation do
         )
       )
 
-    errors = Enum.map(changeset.errors, &error/1)
+    errors =
+      changeset.errors
+      |> Enum.map(&error/1)
+      |> Enum.map(&access_words(&1, attrs))
+      |> uniq_access()
 
     unless errors == [] do
       Logger.info(
@@ -163,6 +168,62 @@ defmodule Alternera.Pipelines.Validation do
       {section, node, text} -> %{field: field, section: section, node: node, message: text}
       _ -> %{field: field, section: nil, node: nil, message: message}
     end
+  end
+
+  @access_lists ["access_groups", "access_scopes"]
+
+  # A list longer than the resource takes is reported as Ash's "Invalid
+  # value provided for …" with the whole list; it is said as the editor
+  # says it (`at most 32 groups`).
+  defp access_words(%{field: field, message: "Invalid value provided for" <> _} = error, attrs)
+       when field in ["access_groups", "access_scopes", "access_clients"] do
+    atom = String.to_existing_atom(field)
+    values = Map.get(attrs, atom, Map.get(attrs, field))
+    %{error | message: Access.count_problem(atom, values) || error.message}
+  end
+
+  # A group name or scope the resource refuses is reported item by item, as
+  # its pattern (`must match the pattern ~r/…/`) and, past 64 characters,
+  # its length too; it is said in words instead, the words the editor's own
+  # check uses (`Access.groups_problem/1`), so the two read the same and a
+  # reader need not decode a regex. Every item's error becomes the one
+  # message naming them all, which `uniq_access/1` keeps once.
+  defp access_words(%{field: field, message: message} = error, attrs)
+       when field in @access_lists do
+    if item_error?(message) do
+      values = Map.get(attrs, String.to_existing_atom(field), Map.get(attrs, field))
+
+      problem =
+        if field == "access_groups",
+          do: Access.groups_problem(values),
+          else: Access.scopes_problem(values)
+
+      %{error | message: problem || message}
+    else
+      error
+    end
+  end
+
+  defp access_words(error, _attrs), do: error
+
+  defp item_error?("must match the pattern" <> _), do: true
+  defp item_error?("length must be" <> _), do: true
+  defp item_error?(_message), do: false
+
+  # Drops an access list's repeated message; every other error stays as it is.
+  defp uniq_access(errors) do
+    {kept, _seen} =
+      Enum.reduce(errors, {[], MapSet.new()}, fn error, {kept, seen} ->
+        key = {error.field, error.message}
+
+        cond do
+          error.field not in @access_lists -> {[error | kept], seen}
+          MapSet.member?(seen, key) -> {kept, seen}
+          true -> {[error | kept], MapSet.put(seen, key)}
+        end
+      end)
+
+    Enum.reverse(kept)
   end
 
   defp field(%{field: field}) when is_atom(field) and not is_nil(field), do: Atom.to_string(field)

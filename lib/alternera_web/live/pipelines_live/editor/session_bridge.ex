@@ -164,6 +164,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         |> put_read_only()
         |> assign_snapshot_state(snapshot)
         |> show_document(snapshot.document)
+        |> assign_session_errors(Map.get(snapshot, :errors, %{}))
         |> tell_new_draft(key)
         |> tell_session()
 
@@ -728,6 +729,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:editing, %{editing | doc: snapshot.document, rev: snapshot.rev})
     |> assign_snapshot_state(snapshot)
     |> show_document(snapshot.document)
+    |> assign_session_errors(Map.get(snapshot, :errors, %{}))
   catch
     :exit, reason ->
       Editor.log(
@@ -867,6 +869,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     |> mark_stale(changed)
     |> assign_snapshot_state(snapshot)
     |> show_document(snapshot.document)
+    |> assign_session_errors(Map.get(snapshot, :errors, %{}))
     |> push_field_values(
       EditorSync.field_values(before, snapshot.document, changed) ++
         condition_values(socket, before, snapshot.document, changed)
@@ -962,10 +965,19 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
   def on_session_message(socket, _message), do: socket
 
+  # The fields the Access block shows the errors of.
+  @access_fields ~w(access_groups access_scopes access_clients)
+
   # The session's save check, live: messages about a node go on its card
   # (by its key), the others above the steps, each with what it is about
   # (the check's own messages are as short as "is invalid"). They replace
-  # the previous check's, never the refusals the editor itself shows.
+  # the previous check's, never the refusals the editor itself shows. The
+  # access fields' go to the Access block instead (`:session_access_errors`,
+  # which shows them when the form has none of its own: a form rebuilt from
+  # the draft, on joining it or after another's edit, has not checked them),
+  # so they are left out above the steps (`:session_errors_above_steps`);
+  # the Text layout, which has no Access block, keeps them
+  # (`:session_form_errors`).
   defp assign_session_errors(socket, errors) do
     keys =
       socket.assigns.sections
@@ -980,9 +992,22 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         end
       end)
 
+    access =
+      for {field, messages} <- errors,
+          field in @access_fields,
+          message <- messages,
+          do: {String.to_existing_atom(field), message}
+
     socket
     |> assign(:session_errors, by_node)
     |> assign(:session_form_errors, other)
+    |> assign(:session_access_errors, access)
+    |> assign(
+      :session_errors_above_steps,
+      errors
+      |> Enum.reject(fn {where, _} -> Map.has_key?(keys, where) or where in @access_fields end)
+      |> Enum.flat_map(fn {where, messages} -> Enum.map(messages, &about(where, &1)) end)
+    )
   end
 
   defp about("pipeline", message), do: message

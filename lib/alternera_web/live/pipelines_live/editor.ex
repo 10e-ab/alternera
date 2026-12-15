@@ -597,6 +597,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       |> assign_new(:editing_can_start, fn -> false end)
       |> assign_new(:session_errors, fn -> %{} end)
       |> assign_new(:session_form_errors, fn -> [] end)
+      |> assign_new(:session_errors_above_steps, fn -> [] end)
+      |> assign_new(:session_access_errors, fn -> [] end)
       |> assign_new(:text_errors, fn -> nil end)
       |> assign_new(:text_unreadable, fn -> false end)
       |> SessionBridge.join_session()
@@ -1553,6 +1555,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                   client_options={@client_options}
                   access_roster={@access_roster}
                   access_live={@access_live}
+                  session_access_errors={@session_access_errors}
                   body_matching_enabled={@body_matching_enabled}
                   body_match_max_bytes={@body_match_max_bytes}
                   tenant_id={@tenant_id}
@@ -1587,15 +1590,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                          them, and the field being typed in would lose the focus. --%>
                     <div
                       id={@dom_prefix <> "editing-session-errors-slot"}
-                      class={@session_form_errors == [] && "hidden"}
+                      class={@session_errors_above_steps == [] && "hidden"}
                     >
                       <.callout
-                        :if={@session_form_errors != []}
+                        :if={@session_errors_above_steps != []}
                         id={@dom_prefix <> "editing-session-errors"}
                         kind={:error}
                         size={:sm}
                       >
-                        <p :for={message <- @session_form_errors}>{message}</p>
+                        <p :for={message <- @session_errors_above_steps}>{message}</p>
                       </.callout>
                     </div>
                     <Sections.pipeline_sections

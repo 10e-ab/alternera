@@ -34,6 +34,45 @@ defmodule Alternera.Pipelines.ValidationTest do
     |> Ash.count!(authorize?: false, tenant: tenant_id)
   end
 
+  test "a refused group name or scope is said in words, once, not as the pattern", %{
+    tenant_id: t
+  } do
+    %{valid: false, errors: errors} =
+      Validation.validate(
+        attrs(%{
+          implementation: [@continue],
+          access_groups: ["ok", "bad name", "Caps", String.duplicate("a", 70)],
+          access_scopes: ["read", "has space"]
+        }),
+        tenant_id: t
+      )
+
+    # A name over 64 characters breaks the pattern and the length both:
+    # one message still.
+    assert [groups] = for(%{field: "access_groups", message: m} <- errors, do: m)
+    assert groups =~ ~s("bad name", "Caps", "aaaa)
+    assert groups =~ "a group name is lower-case letters"
+
+    assert [scopes] = for(%{field: "access_scopes", message: m} <- errors, do: m)
+    assert scopes =~ ~s("has space": a scope is 1 to 128 printable characters)
+
+    refute Enum.any?(errors, &(&1.message =~ "must match the pattern"))
+  end
+
+  test "too many groups is said apart from a refused name", %{tenant_id: t} do
+    groups = ["Bad" | Enum.map(1..32, &"g#{&1}")]
+
+    %{valid: false, errors: errors} =
+      Validation.validate(attrs(%{implementation: [@continue], access_groups: groups}),
+        tenant_id: t
+      )
+
+    messages = for %{field: "access_groups", message: m} <- errors, do: m
+    assert length(messages) == 2
+    assert Enum.any?(messages, &(&1 =~ ~s("Bad": a group name)))
+    assert "at most 32 groups" in messages
+  end
+
   test "a valid pipeline: valid, no errors, the sections as save stores them", %{tenant_id: t} do
     assert %{
              valid: true,
