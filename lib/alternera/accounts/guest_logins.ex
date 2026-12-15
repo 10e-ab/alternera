@@ -230,8 +230,11 @@ defmodule Alternera.Accounts.GuestLogins do
   @spec invite(Ash.UUID.t(), User.t(), invitation()) ::
           {:ok, GuestLogin.t()} | {:ok, GuestLogin.t(), String.t()} | {:error, String.t()}
   def invite(tenant_id, actor, invitation) do
+    # Read once: the event, the mail and the answer agree on it.
+    mail? = SystemSettings.email_enabled?()
+
     with :ok <- may_invite(tenant_id, actor),
-         :ok <- way_in_without_mail(invitation.sign_in_with),
+         :ok <- way_in_without_mail(invitation.sign_in_with, mail?),
          {:ok, email} <- address(invitation.email),
          {:ok, user} <- guest_user(tenant_id, email, invitation.name),
          {:ok, token, attrs} <- invitation_attrs(user, actor, invitation),
@@ -241,63 +244,61 @@ defmodule Alternera.Accounts.GuestLogins do
                tenant_id: tenant_id,
                user_id: user.id,
                person_id: invitation.person_id,
-               events: [event(handed_over("invited by #{name_of(actor)}", actor))]
+               events: [event(handed_over("invited by #{name_of(actor)}", actor, mail?))]
              })
            ),
-         :ok <- mail_or_forget(login, user, actor, invitation, token) do
-      passed_on(login, token)
+         :ok <- mail_or_forget(login, user, actor, invitation, token, mail?) do
+      passed_on(login, token, mail?)
     end
   end
 
   # Without mail the admin is handed the invitation's address to pass on,
   # and the login's events say who held it.
-  defp handed_over(what, actor) do
-    if SystemSettings.email_enabled?(),
-      do: what,
-      else: "#{what}, not mailed: its link was given to #{name_of(actor)} to pass on"
-  end
+  defp handed_over(what, _actor, true), do: what
+
+  defp handed_over(what, actor, false),
+    do: "#{what}, not mailed: its link was given to #{name_of(actor)} to pass on"
 
   # Without mail, a link by mail could never arrive.
-  defp way_in_without_mail(:link) do
-    if SystemSettings.email_enabled?(),
-      do: :ok,
-      else:
-        {:error,
-         "Mail is not set up, so a link by mail cannot be the way in. Choose a password, and pass the invitation on yourself."}
-  end
+  defp way_in_without_mail(:link, false),
+    do:
+      {:error,
+       "Mail is not set up, so a link by mail cannot be the way in. Choose a password, and pass the invitation on yourself."}
 
-  defp way_in_without_mail(_way), do: :ok
+  defp way_in_without_mail(_way, _mail?), do: :ok
 
-  defp renewed_way(%{sign_in_with: :link} = invitation) do
-    if SystemSettings.email_enabled?(),
-      do: invitation,
-      else: %{invitation | sign_in_with: :password}
-  end
+  defp renewed_way(%{sign_in_with: :link} = invitation, false),
+    do: %{invitation | sign_in_with: :password}
 
-  defp renewed_way(invitation), do: invitation
+  defp renewed_way(invitation, _mail?), do: invitation
 
   # Mailed: the login. Not mailed: the login and the invitation's address,
   # for the admin to pass on.
-  defp passed_on(login, token) do
-    if SystemSettings.email_enabled?(),
-      do: {:ok, login},
-      else: {:ok, login, EndpointConfig.url(["welcome", token])}
-  end
+  defp passed_on(login, _token, true), do: {:ok, login}
+  defp passed_on(login, token, false), do: {:ok, login, EndpointConfig.url(["welcome", token])}
 
   # An invitation that could not be mailed is not kept: nobody can open it,
   # and the admin tries again once mail works. Without mail there is
   # nothing to send: the admin passes it on.
-  defp mail_or_forget(login, user, actor, invitation, token) do
-    case maybe_mail(login, user, actor, invitation, token) do
+  defp mail_or_forget(login, user, actor, invitation, token, mail?) do
+    case maybe_mail(login, user, actor, invitation, token, mail?) do
       :ok ->
         :ok
 
       {:error, _} ->
-        revoke_invitation(login)
-        destroy(login)
+        # Once the login is gone its link finds nobody, revoked or not; a
+        # failed revoke is logged by `revoke_invitation/1`.
+        _ = revoke_invitation(login)
 
-        {:error,
-         "The invitation could not be sent: the mail did not go out. Nothing was kept; try again once mail works."}
+        case destroy(login) do
+          :ok ->
+            {:error,
+             "The invitation could not be sent: the mail did not go out. Nothing was kept; try again once mail works."}
+
+          {:error, _} ->
+            {:error,
+             "The invitation could not be sent: the mail did not go out, and the login it made could not be removed. Take the login away, then try again once mail works."}
+        end
     end
   end
 
@@ -311,21 +312,25 @@ defmodule Alternera.Accounts.GuestLogins do
   @spec send_again(GuestLogin.t(), User.t(), invitation()) ::
           {:ok, GuestLogin.t()} | {:ok, GuestLogin.t(), String.t()} | {:error, String.t()}
   def send_again(%GuestLogin{} = login, actor, invitation) do
-    invitation = renewed_way(invitation)
+    mail? = SystemSettings.email_enabled?()
+    invitation = renewed_way(invitation, mail?)
 
     with :ok <- may_invite(login.tenant_id, actor),
          {:ok, user} <- user(login.user_id),
          {:ok, token, attrs} <- invitation_attrs(user, actor, invitation),
          {:ok, renewed} <-
-           update(login, add_event(attrs, login, handed_over("invitation sent again", actor))) do
+           update(
+             login,
+             add_event(attrs, login, handed_over("invitation sent again", actor, mail?))
+           ) do
       # The link sent before is revoked only once the login holds the new
       # one: a step that fails leaves the old link working. From here the
       # old link finds no login (`current_invitation/1`) whether or not the
       # revoke goes through; a failed one is logged by `revoke_invitation/1`.
       _ = revoke_invitation(login)
 
-      with :ok <- maybe_mail(renewed, user, actor, invitation, token),
-           do: passed_on(renewed, token)
+      with :ok <- maybe_mail(renewed, user, actor, invitation, token, mail?),
+           do: passed_on(renewed, token, mail?)
     end
   end
 
@@ -672,11 +677,10 @@ defmodule Alternera.Accounts.GuestLogins do
     |> text_body(invitation_text(actor, invitation, url))
   end
 
-  defp maybe_mail(login, user, actor, invitation, token) do
-    if SystemSettings.email_enabled?(),
-      do: mail_invitation(login, user, actor, invitation, token),
-      else: :ok
-  end
+  defp maybe_mail(login, user, actor, invitation, token, true),
+    do: mail_invitation(login, user, actor, invitation, token)
+
+  defp maybe_mail(_login, _user, _actor, _invitation, _token, false), do: :ok
 
   defp mail_invitation(login, user, actor, invitation, token) do
     url = EndpointConfig.url(["welcome", token])
