@@ -1930,8 +1930,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
                     <span id={"pipelines-api-examples-#{definition.id}"}>{counted(
                       example_count(@example_counts, definition.id),
                       "example"
-                    )}</span>
-                    ·
+                    )}</span> ·
                   <% end %>
                   <span id={"pipelines-api-schemas-#{definition.id}"}>{counted(
                     schema_count(@schemas_by_namespace, definition),
@@ -2148,8 +2147,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
               </label>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
                 OpenAPI 3.0 or 3.1, JSON or YAML. A 3.0 file is converted to 3.1, and its
-                <code class="font-mono">components.schemas</code>
-                become schemas under the namespace.
+                <code class="font-mono">components.schemas</code> become schemas under the namespace.
               </p>
               <%!-- The browser's own input is hidden: its "Choose File No
                    file chosen" does not look like a control. --%>

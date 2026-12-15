@@ -358,8 +358,7 @@ defmodule AlterneraWeb.SetupLive do
 
           <p :if={@free_mode?} class="mt-4 text-sm text-center text-gray-600 dark:text-slate-400">
             Afterwards, sign in as
-            <span class="font-mono text-gray-800 dark:text-slate-200">admin</span>
-            with this password.
+            <span class="font-mono text-gray-800 dark:text-slate-200">admin</span> with this password.
           </p>
           <p
             :if={not @free_mode?}

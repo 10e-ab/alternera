@@ -339,8 +339,7 @@ defmodule AlterneraWeb.PipelinesLive.TestSchedule do
         Minute, hour, day of month, month, day of week, in UTC:
         <code class="font-mono">0 * * * *</code>
         runs hourly, <code class="font-mono">*/15 * * * *</code>
-        every 15 minutes, <code class="font-mono">0 6 * * 1-5</code>
-        at 06:00 on weekdays.
+        every 15 minutes, <code class="font-mono">0 6 * * 1-5</code> at 06:00 on weekdays.
       </p>
       <div class="flex items-center gap-2">
         <button

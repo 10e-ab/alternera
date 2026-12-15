@@ -910,8 +910,7 @@
                 <:title>Import finished</:title>
                 <span id="import-created">{@import.report.created}</span>
                 created, <span id="import-updated">{@import.report.updated}</span>
-                updated, <span id="import-failed">{length(@import.report.failed)}</span>
-                failed.
+                updated, <span id="import-failed">{length(@import.report.failed)}</span> failed.
               </.callout>
               <table
                 :if={@import.report.failed != []}

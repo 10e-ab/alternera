@@ -149,10 +149,12 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
 
       # Pressing Search clears the expansion assigns, but the row on screen is
       # a stream entry rendered expanded — it only re-renders collapsed when
-      # the new results land, and that search runs in a Task. Without this wait
-      # the refute reads the previous page and passes or fails on timing.
+      # the new results land, and that search runs in a Task. A single check
+      # after the search settled still read the expanded row once, under the
+      # load of four test partitions at a time, so the row is polled until it
+      # shows collapsed; one that stays expanded still fails.
       await_search_settled(view)
-      refute has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]")
+      await_row_collapsed(view, exchange.id)
     end
   end
 
@@ -494,6 +496,20 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
       true ->
         Process.sleep(@poll_ms)
         await_view_tasks(view, tries - 1)
+    end
+  end
+
+  defp await_row_collapsed(view, exchange_id, tries \\ div(@settle_timeout_ms, @poll_ms)) do
+    cond do
+      not has_element?(view, "[data-row-id='#{exchange_id}'][data-expanded]") ->
+        :ok
+
+      tries == 0 ->
+        flunk("row #{exchange_id} still showed expanded after #{@settle_timeout_ms} ms")
+
+      true ->
+        Process.sleep(@poll_ms)
+        await_row_collapsed(view, exchange_id, tries - 1)
     end
   end
 

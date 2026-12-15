@@ -390,15 +390,13 @@ defmodule AlterneraWeb.Components.BlockedAddressNote do
             <% else %>
               <p>
                 {if @card, do: "Or add", else: "Add"} the host it was going to, separated by a comma, to the
-                <code class="font-mono">{env_var()}</code>
-                environment variable and restart the proxy.
+                <code class="font-mono">{env_var()}</code> environment variable and restart the proxy.
               </p>
             <% end %>
             <p :if={@port_entry} id={"#{@id}-port"}>
               <code class="font-mono">{@entry}</code>
               allows every port of the host to every client. To allow this port alone, write
-              <code class="font-mono">{@port_entry}</code>
-              instead.
+              <code class="font-mono">{@port_entry}</code> instead.
             </p>
             <p class="text-gray-500 dark:text-gray-400">
               A host that resolves to a link-local or cloud metadata address stays refused even when allowed.

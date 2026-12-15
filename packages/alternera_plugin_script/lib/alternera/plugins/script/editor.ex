@@ -857,8 +857,7 @@ defmodule Alternera.Plugins.Script.Editor do
             <strong>named values</strong>
             in its <code class="font-mono">outputs</code>
             table (<code class="font-mono">outputs.order_id = 42</code>). Later steps read them as <code class="font-mono">steps.&lt;id&gt;.outputs.order_id</code>;
-            <strong>Copy a value to a variable</strong>
-            also puts one in a variable.
+            <strong>Copy a value to a variable</strong> also puts one in a variable.
           </p>
           <p>
             For JSON, decode with <code class="font-mono">json.decode(req.body)</code>
@@ -872,8 +871,7 @@ defmodule Alternera.Plugins.Script.Editor do
             <code class="font-mono">xml.encode(tree)</code>
             writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
             <code class="font-mono">xml.element</code>
-            and <code class="font-mono">xml.totable</code>
-            (for JSON) work on it.
+            and <code class="font-mono">xml.totable</code> (for JSON) work on it.
           </p>
         </div>
       </.disclosure>
@@ -1148,8 +1146,7 @@ defmodule Alternera.Plugins.Script.Editor do
               >
                 The step's exchange has no array at <span class="font-mono">{@missing_array}</span>: check
                 <span class="font-mono">from</span>
-                in the <span class="font-mono">stream</span>
-                line.
+                in the <span class="font-mono">stream</span> line.
               </p>
             </div>
           </div>

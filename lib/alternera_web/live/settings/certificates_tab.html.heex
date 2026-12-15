@@ -359,8 +359,7 @@ sudo update-ca-trust</.code_block>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>
                     Open this page in <strong>Safari</strong>
-                    on your iPhone/iPad and tap <strong>Download CA</strong>
-                    above.
+                    on your iPhone/iPad and tap <strong>Download CA</strong> above.
                   </li>
                   <li>
                     Go to <strong>Settings</strong>
@@ -484,8 +483,7 @@ sudo update-ca-trust</.code_block>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>
                     Open Postman → <strong>Settings</strong>
-                    (gear icon) → <strong>Proxy</strong>
-                    tab.
+                    (gear icon) → <strong>Proxy</strong> tab.
                   </li>
                   <li>Enable <strong>Use Custom Proxy Configuration</strong>.</li>
                   <li>
@@ -536,8 +534,7 @@ sudo update-ca-trust</.code_block>
                   <p>
                     <strong>CA certificate required:</strong>
                     ReadyAPI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
-                    <em>How to Install the Certificate → Java</em>
-                    above.
+                    <em>How to Install the Certificate → Java</em> above.
                   </p>
                 </.callout>
               <% @proxy_tool == "soapui" -> %>
@@ -545,8 +542,7 @@ sudo update-ca-trust</.code_block>
                   <li>
                     Open SoapUI → <strong>File</strong>
                     → <strong>Preferences</strong>
-                    → <strong>Proxy Settings</strong>
-                    tab.
+                    → <strong>Proxy Settings</strong> tab.
                   </li>
                   <li>
                     Set <strong>Host</strong>
@@ -567,8 +563,7 @@ sudo update-ca-trust</.code_block>
                   <p>
                     <strong>CA certificate required:</strong>
                     SoapUI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
-                    <em>How to Install the Certificate → Java</em>
-                    above.
+                    <em>How to Install the Certificate → Java</em> above.
                   </p>
                 </.callout>
               <% @proxy_tool == "java" -> %>
@@ -590,8 +585,7 @@ System.setProperty("https.proxyPort", "8888");</.code_block>
                   <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
-                    <em>How to Install the Certificate → Java</em>
-                    above.
+                    <em>How to Install the Certificate → Java</em> above.
                   </p>
                 </.callout>
               <% @proxy_tool == "terminal" -> %>
@@ -626,8 +620,7 @@ export HTTPS_PROXY=http://localhost:8888</.code_block>
                   <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
-                    <em>How to Install the Certificate → Java</em>
-                    above.
+                    <em>How to Install the Certificate → Java</em> above.
                   </p>
                 </.callout>
               <% @proxy_tool == "insomnia" -> %>
@@ -728,8 +721,7 @@ systemProp.https.proxyPort=8888</.code_block>
                   <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
-                    <em>How to Install the Certificate → Java</em>
-                    above.
+                    <em>How to Install the Certificate → Java</em> above.
                   </p>
                 </.callout>
               <% @proxy_tool == "intellij" -> %>
@@ -755,8 +747,7 @@ systemProp.https.proxyPort=8888</.code_block>
                     <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
                       127.0.0.1,localhost
                     </code>
-                    to <strong>No proxy for</strong>
-                    to avoid looping local requests.
+                    to <strong>No proxy for</strong> to avoid looping local requests.
                   </li>
                   <li>Click <strong>OK</strong>.</li>
                 </ol>
@@ -793,8 +784,7 @@ systemProp.https.proxyPort=8888</.code_block>
                 <p class="text-xs text-gray-500 dark:text-gray-300">
                   Alternatively, set the system proxy in macOS Network Settings or Windows Internet Options — Chrome will use it automatically without a flag.
                   On Linux, also install the CA cert into Chrome's NSS database (see
-                  <em>How to Install the Certificate → Chrome (Linux)</em>
-                  above).
+                  <em>How to Install the Certificate → Chrome (Linux)</em> above).
                 </p>
             <% end %>
           </div>

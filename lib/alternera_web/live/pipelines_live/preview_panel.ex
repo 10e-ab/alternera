@@ -2069,8 +2069,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
       >
         Large Payload File Storage
       </.link>
-      <span :if={!@tenant_id}>Large Payload File Storage</span>
-      domains, then send the request again.
+      <span :if={!@tenant_id}>Large Payload File Storage</span> domains, then send the request again.
     </p>
     """
   end

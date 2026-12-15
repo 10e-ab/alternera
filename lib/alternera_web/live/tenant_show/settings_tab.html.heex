@@ -399,8 +399,7 @@
           <input type="hidden" name="form[recorded_hosts]" value={@form_data["recorded_hosts"]} />
           <:help>
             One host per line, tunnelled without interception or recording;
-            <code>*.example.com</code>
-            matches every host below it.
+            <code>*.example.com</code> matches every host below it.
           </:help>
           <:more>
             <p>
@@ -1135,8 +1134,7 @@
           >{@form_data["strip_mock_response_headers"]}</textarea>
           <:help>
             One header name per line, never copied into a mock made from a recording;
-            <code>set-cookie</code>
-            by default.
+            <code>set-cookie</code> by default.
           </:help>
           <:more>
             <p>
@@ -1471,8 +1469,7 @@
                   (default) mirrors the observed request — no payload asserts empty, a payload
                   asserts equals; <code class="font-mono text-xs">presence</code>
                   asserts only whether a payload was sent;
-                  <code class="font-mono text-xs">off</code>
-                  creates none.
+                  <code class="font-mono text-xs">off</code> creates none.
                 </span>
               </div>
               <div>

@@ -1167,8 +1167,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
         test the pipeline as it stands in the editor, saved or not, on each test's recorded request and answers; the draft's results are not stored.
         <strong>Run and save</strong>
         tests the pipeline as saved and stores the results, as the Pipelines page does. Nothing is sent either way.
-        <strong>Auto-test</strong>
-        runs all the tests on the draft after every change, unstored.
+        <strong>Auto-test</strong> runs all the tests on the draft after every change, unstored.
       </p>
 
       <.schedule
