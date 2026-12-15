@@ -21,7 +21,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
   alias Alternera.SSL.ProxyClientCertificate
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
-  alias AlterneraWeb.TenantShow.{ClientForm, ClientUsage, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ClientAccess, ClientForm, ClientUsage, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ClientItem
 
@@ -95,6 +95,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
       |> assign(:usage_plans, [])
       |> assign(:environments, [])
       |> assign(:usage_user, nil)
+      |> assign(:access_user, nil)
+      |> assign(:client_access, nil)
       |> assign(:usage_plan, nil)
       |> assign(:usage, nil)
       |> assign(:usage_site_names, %{})
@@ -204,6 +206,30 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
          |> assign(:can_reset_usage, ClientUsage.can_reset?(current_user, tenant.id))
          |> load_usage()}
     end
+  end
+
+  def handle_event("show_access", %{"id" => client_id}, socket) do
+    %{tenant: tenant, current_user: current_user} = socket.assigns
+
+    case Enum.find(socket.assigns.all_clients, &(&1.id == client_id)) do
+      nil ->
+        Logger.warning(
+          "Client #{client_id} not found in tenant #{tenant.id} — cannot show what it can run"
+        )
+
+        notify_parent({:error, "That client no longer exists"})
+        {:noreply, socket}
+
+      user ->
+        {:noreply,
+         socket
+         |> assign(:access_user, user)
+         |> assign(:client_access, ClientAccess.load(user, tenant.id, current_user))}
+    end
+  end
+
+  def handle_event("close_access", _params, socket) do
+    {:noreply, socket |> assign(:access_user, nil) |> assign(:client_access, nil)}
   end
 
   def handle_event("close_usage", _params, socket) do

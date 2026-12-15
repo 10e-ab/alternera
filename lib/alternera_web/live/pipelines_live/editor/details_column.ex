@@ -17,6 +17,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
 
   import AlterneraWeb.Components.Icon, only: [icon: 1]
 
+  alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.PathLabel
   alias Alternera.Pipelines.Private
   alias AlterneraWeb.Components.ConditionEditor
@@ -452,6 +453,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           scopes={access_value(@form, :access_scopes)}
           roster={@access_roster}
           live={@access_live}
+          wrappers={access_wrappers(@pipeline, @sections, @form, @nesting_pipelines)}
           read_only={@read_only}
           target={@myself}
           collab={@collab}
@@ -724,6 +726,16 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
       </div>
     </div>
     """
+  end
+
+  # The pipelines that may wrap this one as the draft stands, for the
+  # Access block's summary of the blocks a request meets (`Panels`'
+  # nesting section works them out the same way).
+  defp access_wrappers(_pipeline, _sections, _form, []), do: []
+
+  defp access_wrappers(pipeline, sections, form, nesting_pipelines) do
+    stored = Draft.stored_sections(sections)
+    Nesting.wrappers(Draft.nesting_subject(pipeline, stored, form), nesting_pipelines)
   end
 
   # The block as the form holds it: the cast value, else the pipeline's.

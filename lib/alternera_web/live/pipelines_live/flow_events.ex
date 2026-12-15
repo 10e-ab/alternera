@@ -942,8 +942,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   defp cast(_field, value), do: value
 
-  # The access fields as they post: the groups as comma-separated text, the
-  # clients' ids after a blank, in the order the draft has them.
+  # The access fields as they post: the groups' and the clients' picker
+  # values after a blank (the clients kept in the order the draft has
+  # them), the scopes as space- or comma-separated text.
   defp set_access(state, name, posted, user) do
     value =
       case name do

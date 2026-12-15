@@ -1640,6 +1640,24 @@ would answer it. A pipeline's **Access** settings refuse instead:
   they are set. A client signed in with an API key, a certificate or a
   password carries no scopes.
 
+**Groups** and **Clients** show what is chosen as chips: untick a chip
+to remove it. The search box under each finds the rest, a group by name
+and a client by name or username; a short list is shown whole. Typing a
+group no client is in and pressing Enter adds it. Such a group is marked
+and named in a warning, since nobody but a token that lists the group
+itself gets in through it, and so is an inactive client, which cannot
+sign in, and a stored id of a client you cannot see.
+
+Above them, **Who can run it** puts every block a request meets in
+words: the blocks of the pipelines that may wrap this one with a
+**Continue** (one that takes every request this pipeline takes, or only
+some of them), then its own. A request must pass each block of every
+pipeline it enters, wrappers included. It also counts how many of the
+tenant's active clients pass the groups and clients, and warns when
+none does. Scopes are not counted, as a client carries them only in its
+token. A client's own view is **Pipelines it can run** on the
+[Clients](members-and-clients.md#which-pipelines-a-client-can-run) tab.
+
 With all three empty, the default, anyone may. Otherwise a request that
 picks the pipeline and whose client the settings do not allow is
 answered `403 Forbidden` with the [error answer](#the-error-answer) of

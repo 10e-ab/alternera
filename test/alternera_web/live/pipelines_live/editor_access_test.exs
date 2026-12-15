@@ -96,7 +96,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
   end
 
   describe "the editor's Details column" do
-    test "shows the block's fields and the tenant's clients", %{
+    test "shows the block as chips, with the others to add", %{
       conn: conn,
       tenant: tenant,
       ada: ada,
@@ -107,27 +107,66 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
 
       assert has_element?(view, "#pipeline-access h3", "Access")
       assert has_element?(view, "#pipeline-access-help", "Empty: anyone may run this pipeline.")
-      assert has_element?(view, "#pipeline_access_groups[value='ops']:not([disabled])")
-      assert has_element?(view, "#pipeline-access-known-groups", "partners")
-      assert has_element?(view, "#pipeline-access-user-#{ada.id}:not([checked])")
-      assert has_element?(view, "#pipeline-access-user-#{bo.id}[checked]")
+
+      # Chosen: checked checkboxes drawn as chips.
+      assert has_element?(view, "#pipeline-access-groups-chosen input[value='ops'][checked]")
+
+      assert has_element?(
+               view,
+               "#pipeline-access-clients-chosen input[value='#{bo.id}'][checked]"
+             )
+
+      # To add: the groups the clients are in, and the other clients.
+      assert has_element?(view, "#pipeline-access-groups-picker input[value='partners']")
+      assert has_element?(view, "#pipeline-access-clients-picker input[value='#{ada.id}']")
+      refute has_element?(view, "#pipeline-access-clients-picker input[value='#{bo.id}']")
+
+      # No client is in ops: the chip and a line say so.
+      assert has_element?(view, "#pipeline-access-groups-chip-0.alternera-pill-amber")
+      assert has_element?(view, "#pipeline-access-groups-warning-0", "No active client is in ops")
+
+      # Who can run it: Bo, named; ops lets nobody in.
+      assert has_element?(view, "#pipeline-access-summary-block-0", "Its own block lets in")
+
+      assert has_element?(
+               view,
+               "#pipeline-access-summary-count",
+               "1 of the tenant's 2 active clients"
+             )
     end
 
-    test "a block typed and ticked is saved", %{conn: conn, tenant: tenant, ada: ada, bo: bo} do
+    test "a block with no client in it warns that everyone is refused", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, %{access_groups: ["partnrs"]})
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
+
+      assert has_element?(view, "#pipeline-access-summary-nobody", "No active client")
+    end
+
+    test "an open pipeline says anyone may run it", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
+      assert has_element?(view, "#pipeline-access-summary-anyone", "anyone")
+    end
+
+    test "a block picked and added is saved", %{conn: conn, tenant: tenant, ada: ada, bo: bo} do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
+
+      # A group added by name (the picker's Enter) posts like a tick.
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"access_groups" => " Partners, ops,,"}})
-      |> render_change()
+      |> element("#pipeline-editor-form")
+      |> render_change(%{"pipeline" => %{"access_groups" => ["", " Partners", "ops", ""]}})
 
       view
-      |> form("#pipeline-editor-form", %{
-        "pipeline" => %{"access_clients" => [bo.id, ada.id]}
-      })
-      |> render_change()
+      |> element("#pipeline-editor-form")
+      |> render_change(%{"pipeline" => %{"access_clients" => ["", bo.id, ada.id]}})
 
-      assert has_element?(view, "#pipeline_access_groups[value='partners, ops']")
+      assert has_element?(view, "#pipeline-access-groups-chosen input[value='partners'][checked]")
+      assert has_element?(view, "#pipeline-access-groups-chosen input[value='ops'][checked]")
 
       # The draft's changes list the block, its values lists.
       _ = render(view)
@@ -135,7 +174,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       assert has_element?(view, "#editing-draft-changes", "Access clients")
 
       save(view, pipeline, %{
-        "access_groups" => "partners, ops",
+        "access_groups" => ["partners", "ops"],
         "access_clients" => [bo.id, ada.id]
       })
 
@@ -149,8 +188,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"access_groups" => "ok, bad name"}})
-      |> render_change()
+      |> element("#pipeline-editor-form")
+      |> render_change(%{"pipeline" => %{"access_groups" => ["ok", "bad name"]}})
 
       assert has_element?(view, "#pipeline-access-error", "\"bad name\"")
     end
@@ -205,7 +244,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       |> element("#pipeline-flow-pipeline-access-form")
       |> render_change(%{
         "_target" => ["pipeline", "access_groups"],
-        "pipeline" => %{"access_groups" => "Partners, ops"}
+        "pipeline" => %{"access_groups" => ["", "Partners", "ops"]}
       })
 
       view

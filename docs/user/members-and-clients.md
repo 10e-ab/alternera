@@ -374,6 +374,27 @@ request.
 
 The list shows a client's groups under its badges.
 
+### Which pipelines a client can run
+
+**Pipelines it can run**, under a client's usage in the
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) list, opens
+the tenant's enabled pipelines from that client's side:
+
+- **Let in by an access block**: the pipelines whose
+  [access settings](pipelines.md#who-may-run-a-pipeline), or those of a
+  pipeline wrapping them, name the client or one of its groups, with the
+  scopes its token needs. A scope the tenant's token endpoint does not
+  grant the client is named: it can still carry it in a token from a
+  trusted issuer. A pipeline a wrapper refuses for only some of its
+  requests says so.
+- **Refused**: the pipelines whose block, or a wrapper's, does not let it
+  in.
+- How many enabled pipelines have no access block, their own or a
+  wrapper's, and so let in any client.
+
+Whether a request reaches a pipeline at all is still its match's, and
+a site the client may not use refuses it first.
+
 ### Signing in at reverse sites
 
 A client can also be the caller of an API the tenant publishes on a
