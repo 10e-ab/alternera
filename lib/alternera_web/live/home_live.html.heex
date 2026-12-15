@@ -1,0 +1,167 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/home")}
+  active_section={:systems}
+>
+  <div class="alternera-page" id="home-page">
+    <.callout :if={@error} kind={:error} id="home-error">{@error}</.callout>
+
+    <%= cond do %>
+      <% @error -> %>
+      <% is_nil(@person) -> %>
+        <div class="alternera-page-titlebar">
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="alternera-page-title">Home</h1>
+              <.help_link topic={:home} />
+            </div>
+            <p class="alternera-page-lede">
+              Home shows what waits for a person and their systems. Your login is not a person in People yet.
+            </p>
+          </div>
+        </div>
+        <.callout kind={:info} id="home-no-person">
+          Open your entry in
+          <.link navigate={SystemsComponents.href(@tenant_query, "/people")} class="underline">People</.link>
+          and pick your login under "What they see and are sent". Then this page fills from your parts in each system.
+        </.callout>
+      <% true -> %>
+        <.callout :if={@preview} kind={:info} id="home-preview" class="mb-4">
+          This is what {@person.name} sees on Home with a login.
+          <.link
+            navigate={SystemsComponents.href(@tenant_query, "/people/#{@person.id}")}
+            class="underline"
+          >Back to {@person.name}</.link>
+        </.callout>
+
+        <div class="alternera-page-titlebar">
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="alternera-page-title" id="home-title">
+                {if @preview,
+                  do: "Home of #{@person.name}",
+                  else: "#{greeting()}, #{first_name(@person)}"}
+              </h1>
+              <.help_link topic={:home} />
+            </div>
+            <p class="alternera-page-lede" id="home-lede">
+              {lede(@waiting, @alerts, @preview, @person)}
+            </p>
+          </div>
+          <div class="alternera-page-actions">
+            <.link
+              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+              class="alternera-btn alternera-btn-secondary"
+              id="home-ask"
+            >
+              Ask for something
+            </.link>
+          </div>
+        </div>
+
+        <h2 class="alternera-page-h2" style="margin-top:22px">
+          Waiting for {if @preview, do: first_name(@person), else: "you"}
+        </h2>
+        <p :if={@waiting == []} class="alternera-page-note mb-2" id="home-waiting-none">
+          Nothing is waiting. A request that names a system {if @preview,
+            do: "they decide",
+            else: "you decide"} about shows here until it has {if @preview,
+            do: "their",
+            else: "your"} yes.
+        </p>
+        <div
+          :for={%{request: request, systems: names} <- @waiting}
+          class="alternera-card alternera-home-need"
+          id={"home-need-#{request.id}"}
+        >
+          <div>
+            <div class="alternera-home-kind">
+              A request needs {if @preview, do: "their", else: "your"} yes
+            </div>
+            <h3>{request.title}</h3>
+            <div class="alternera-home-who">
+              About {Enum.join(names, " and ")} · waiting since {since(request.submitted_at)}
+            </div>
+          </div>
+          <div class="alternera-home-act">
+            <.link
+              navigate={SystemsComponents.href(@tenant_query, "/requests/#{request.id}")}
+              class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            >
+              Read and answer
+            </.link>
+          </div>
+        </div>
+
+        <h2 class="alternera-page-h2">{if @preview, do: "Their", else: "Your"} systems</h2>
+        <p :if={@systems == []} class="alternera-page-note" id="home-systems-none">
+          {if @preview, do: "#{@person.name} has", else: "You have"} no part in any system yet.
+        </p>
+        <div :if={@systems != []} class="alternera-home-two" id="home-systems">
+          <.link
+            :for={{system, part} <- @systems}
+            navigate={SystemsComponents.href(@tenant_query, "/systems/#{system.key}")}
+            class="alternera-card alternera-home-sys"
+            id={"home-system-#{system.id}"}
+          >
+            <div class="flex items-center gap-3">
+              <span class="alternera-avatar alternera-avatar-lg">{initials(system.name)}</span>
+              <div>
+                <b>{system.name}</b>
+                <div class="alternera-home-who">{part_label(part, @preview, @person)}</div>
+              </div>
+            </div>
+            <% s = summary(@overview, system) %>
+            <div class="alternera-home-nums">
+              <div><b>{if s, do: count(s.calls), else: "-"}</b><span>calls in 7 days</span></div>
+              <div>
+                <b>{if s, do: percent(Alternera.Landscape.Calls.failure_rate(s)), else: "-"}</b><span>failed</span>
+              </div>
+              <div>
+                <b>{if s, do: duration_ms(s.typical_ms), else: "-"}</b><span>typical answer</span>
+              </div>
+            </div>
+            <% open = Map.get(@alerts, system.id, []) %>
+            <div class="alternera-home-who">
+              <%= case open do %>
+                <% [] -> %>
+                  Working normally · no open alerts
+                <% [alert | _] -> %>
+                  {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}{if alert.holder,
+                    do: " · #{alert.holder.email} has it"}
+              <% end %>
+            </div>
+          </.link>
+        </div>
+
+        <h2 class="alternera-page-h2">
+          Lately on {if @preview, do: "their", else: "your"} systems
+        </h2>
+        <p :if={@lately == []} class="alternera-page-note" id="home-lately-none">
+          Nothing was said about them in the last two weeks.
+        </p>
+        <div :if={@lately != []} class="alternera-card" id="home-lately">
+          <ul class="alternera-home-log">
+            <li :for={{system, message} <- @lately} id={"home-said-#{message.id}"}>
+              <time>{day(message.said_at)}</time>
+              <div>
+                {message.author_name || "Someone"}{if message.subject,
+                  do: ": #{message.subject}",
+                  else: ""}
+                <small>{excerpt(message.body)}</small>
+                <small>On {system.name}{if message.on,
+                  do: ", on the request \"#{message.on.title}\""}</small>
+              </div>
+            </li>
+          </ul>
+        </div>
+    <% end %>
+  </div>
+</Layouts.app>

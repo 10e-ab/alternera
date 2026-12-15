@@ -258,6 +258,8 @@ Press **G**, then within one second a second key:
 | `G P`       | [Pipelines](app:/pipelines)                      |
 | `G R`       | Resources, when the navigation shows it          |
 | `G Y`       | [Systems](app:/systems)                          |
+| `G W`       | [Work](app:/work): requests                      |
+| `G E`       | [Alerts](app:/alerts)                            |
 | `G A`       | Admin (the same target as the link)              |
 | `G ,`       | [Settings](app:/settings)                        |
 | `G D`       | Docs (this guide)                                |

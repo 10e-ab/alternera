@@ -6,6 +6,8 @@
  *   G P  → /pipelines
  *   G R  → /resources (when the navbar shows Resources)
  *   G Y  → /systems
+ *   G W  → /work (requests)
+ *   G E  → /alerts
  *   G T  → /tests
  *   G O  → /observatory
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
@@ -30,6 +32,8 @@ const PAGE_SHORTCUTS = {
   p: "/pipelines",
   r: "/resources",
   y: "/systems",
+  w: "/work",
+  e: "/alerts",
   t: "/tests",
   o: "/observatory",
   a: "/admin",

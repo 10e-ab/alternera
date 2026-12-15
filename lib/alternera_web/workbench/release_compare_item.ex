@@ -18,6 +18,10 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
   on History comparing the two revisions. Beside them, the schemas and API
   definitions whose pinned revision differs between the sides
   (`PipelinesLive.ReleaseContracts`), each with its text diff on demand.
+  Between the hosts and the pipelines, the alert rules in Live that watch
+  something that differs between the sides (`Alerts.ReleaseCheck`), for
+  information: a rule is not part of a release. A changed or removed step
+  that rules watch says how many.
   The sides are read once; the tab's state keeps which cards are open and
   the text diffs read.
 
@@ -39,6 +43,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
 
   import AlterneraWeb.NotificationHelpers
 
+  alias Alternera.Alerts.ReleaseCheck
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Revisions
@@ -103,6 +108,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
          options: options(releases, current, [{from, from_side}, {to, to_side}]),
          control?: Releases.control?(tenant_id),
          result: ReleaseCompare.compare(old, new),
+         alerts: ReleaseCheck.compare(tenant_id, old, new),
          contracts: ReleaseContracts.compare(tenant_id, from_side, to_side),
          api_versions: ReleaseContracts.api_versions(tenant_id, from_side, to_side),
          contract_texts: %{},
@@ -416,6 +422,65 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
       </.alternera_section>
 
       <.alternera_section
+        :if={@state[:alerts]}
+        title="Alert rules"
+        description="Rules are not part of a release and a release does not change them. These rules in Live watch something that differs between the two sides."
+        padding="compact"
+      >
+        <:action>
+          <.link
+            navigate={~p"/alerts/rules"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+          >
+            Configure alerts
+          </.link>
+        </:action>
+        <p
+          :if={@state.alerts.findings == []}
+          id={"#{@p}-alerts-none"}
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          No rule watches something that differs.
+        </p>
+        <ul :if={@state.alerts.findings != []} class="space-y-3 text-sm" id={"#{@p}-alerts"}>
+          <li
+            :for={finding <- @state.alerts.findings}
+            id={"#{@p}-alert-#{ReleaseCompareView.dom_safe(finding.id)}"}
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <b>{finding.name}</b>
+              <.alternera_badge color={alert_colour(finding.mark)}>
+                {alert_mark(finding.mark)}
+              </.alternera_badge>
+              <.link
+                :if={finding.kind == :own}
+                navigate={~p"/alerts/rules?#{[rule: finding.id]}"}
+                class="alternera-link text-xs"
+              >
+                Open the rule
+              </.link>
+            </div>
+            <p class="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+              <%= if finding.kind == :step do %>
+                In {finding.pipeline_name}, step {List.first(finding.steps)}: {lower_first(
+                  finding.after
+                )}. It is part of the release.
+              <% else %>
+                In {finding.pipeline_name}. {finding.now} → {finding.after}.
+              <% end %>
+            </p>
+          </li>
+        </ul>
+        <p
+          :if={@state.alerts.untouched > 0}
+          id={"#{@p}-alerts-same"}
+          class="mt-3 text-xs text-gray-500 dark:text-gray-400"
+        >
+          {alerts_same(@state.alerts.untouched)}
+        </p>
+      </.alternera_section>
+
+      <.alternera_section
         :if={@state[:variables]}
         title="Tenant variables"
         description={variables_description(@state.variables)}
@@ -590,6 +655,9 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
             change_label="Take this change out of the release"
             taken_out={Map.get(@state.taken_out, entry.id)}
             edit={edit(@state, entry.id)}
+            watchers={
+              if @state[:alerts], do: ReleaseCheck.watchers(@state.alerts, entry.id), else: %{}
+            }
             target={@myself}
           />
         </div>
@@ -597,6 +665,18 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
     </div>
     """
   end
+
+  defp alert_mark(:no_call), do: "stops matching"
+  defp alert_mark(:cannot_tell), do: "cannot tell"
+  defp alert_mark(:keeps), do: "keeps matching"
+  defp alert_mark(:raises_differently), do: "raises differently"
+
+  defp alert_colour(:no_call), do: "orange"
+  defp alert_colour(:keeps), do: "sky"
+  defp alert_colour(_other), do: "gray"
+
+  defp alerts_same(1), do: "1 other rule about these pipelines watches nothing that differs."
+  defp alerts_same(n), do: "#{n} other rules about these pipelines watch nothing that differs."
 
   # Single changes can be taken out of a changed pipeline the release holds
   # when it is live: they go back as they are live.
@@ -962,4 +1042,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
     send(self(), {:workbench_item_state, socket.assigns.key, state})
     assign(socket, :state, state)
   end
+
+  defp lower_first(<<first::utf8, rest::binary>>), do: String.downcase(<<first::utf8>>) <> rest
+  defp lower_first(text), do: text
 end

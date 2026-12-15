@@ -1,0 +1,250 @@
+defmodule AlterneraWeb.RequestLive.New do
+  @moduledoc """
+  The start of a request, `/requests/new` (`intake-page.html`, state 1):
+  "What do you need?", a box for a paragraph or a pasted mail, the request
+  types as a segmented choice, and two ways on.
+
+    * **Draft the request** starts a draft that keeps the text
+      (`Intake.source_text`) and opens it with the assistant asked to
+      draft it: the question lands in the assistant's box for the user to
+      send, and the assistant fills the draft in with `update_intake`,
+      every field it writes marked as drafted until a person changes it.
+      Where the assistant is not available, the draft opens with the text
+      kept for the person to write from.
+    * **Start with an empty page** starts a draft with nothing but a title.
+
+  Any member of the tenant starts their own requests.
+  """
+
+  use AlterneraWeb, :live_view
+
+  require Logger
+
+  alias Alternera.Conversations.Threads
+  alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Types
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+
+  on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+
+  @example """
+  Hi, could you help us get rid of the manual order entry? Today two of us type the web shop orders into the ERP every morning, about 400 a day and many more in November. We would like every paid order to show up in the ERP as a sales order within a minute. The ERP needs our customer number, which is in the CRM. We would like this running by 15 January. Thanks, Anna
+  """
+
+  @impl true
+  def mount(_params, _session, socket) do
+    user = socket.assigns.current_user
+    tenant_id = user && user.current_tenant_id
+
+    tenant_query =
+      if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
+
+    types = list_types(tenant_id, user)
+
+    {:ok,
+     socket
+     |> assign(:page_title, "New request")
+     |> assign(:current_scope, user)
+     |> assign(:tenant_id, tenant_id)
+     |> assign(:tenant_query, tenant_query)
+     |> assign(:types, types)
+     |> assign(:type_id, types |> List.first() |> then(&(&1 && &1.id)))
+     |> assign(:text, "")
+     |> assign(:error, nil)}
+  end
+
+  defp list_types(nil, _user), do: []
+
+  defp list_types(tenant_id, user) do
+    case Types.list(tenant_id, user) do
+      {:ok, types} ->
+        order = ~w(new_integration new_api_consumer flow_change)
+
+        types
+        |> Enum.filter(&(is_nil(&1.archived_at) and &1.current_version > 0))
+        |> Enum.sort_by(
+          &{Enum.find_index(order, fn key -> key == &1.default_key end) || 99, &1.name}
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to list the request types of #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  @impl true
+  def handle_event("type", %{"type" => id}, socket), do: {:noreply, assign(socket, :type_id, id)}
+
+  def handle_event("change", %{"text" => text}, socket),
+    do: {:noreply, assign(socket, :text, text)}
+
+  def handle_event("example", _params, socket),
+    do: {:noreply, assign(socket, :text, String.trim(@example))}
+
+  def handle_event("draft", %{"text" => text}, socket) do
+    text = String.trim(text)
+
+    if text == "" do
+      {:noreply, assign(socket, text: text, error: "Write what you need, or paste the mail.")}
+    else
+      start(socket, title_from(text), text)
+    end
+  end
+
+  def handle_event("empty", _params, socket), do: start(socket, "New request", nil)
+
+  defp start(%{assigns: %{type_id: nil}} = socket, _title, _text),
+    do:
+      {:noreply,
+       assign(socket, :error, "There is no request type to start from. A tenant admin adds one.")}
+
+  defp start(socket, title, text) do
+    %{tenant_id: tenant_id, current_user: user, type_id: type_id} = socket.assigns
+
+    result =
+      Ash.create(
+        Alternera.Intakes.Intake,
+        %{intake_type_id: type_id, title: title, source_text: text},
+        action: :start,
+        actor: user,
+        tenant: tenant_id
+      )
+
+    case result do
+      {:ok, request} ->
+        case Threads.record_source(request, user) do
+          {:ok, _message} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Requests: failed to keep the text of #{request.id} as its first message: #{inspect(error)}"
+            )
+        end
+
+        params = if text, do: %{"draft" => "1"}, else: %{}
+
+        {:noreply,
+         push_navigate(socket,
+           to:
+             SystemsComponents.href(
+               socket.assigns.tenant_query,
+               "/requests/#{request.id}",
+               params
+             )
+         )}
+
+      {:error, error} ->
+        Logger.error("Requests: failed to start a request in #{tenant_id}: #{inspect(error)}")
+
+        {:noreply,
+         assign(socket, :error, "The request was not started: " <> ErrorMessage.human(error))}
+    end
+  end
+
+  # The first line, cut at a word, as a working title the draft replaces.
+  defp title_from(text) do
+    line = text |> String.split("\n", parts: 2) |> hd() |> String.trim()
+
+    if String.length(line) <= 80,
+      do: line,
+      else: line |> String.slice(0, 80) |> String.replace(~r/\s+\S*$/, "") |> Kernel.<>("…")
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      user_tenants={@user_tenants}
+      environment_picker={assigns[:environment_picker]}
+      default_tenant_id={@default_tenant_id}
+      static_changed?={@static_changed?}
+      alerts_count={assigns[:alerts_count]}
+      current_uri={SystemsComponents.href(@tenant_query, "/requests/new")}
+      active_section={:work}
+    >
+      <div class="alternera-page alternera-request-start" id="request-start">
+        <div class="flex items-center gap-2">
+          <h1 class="alternera-page-title">What do you need?</h1>
+          <.help_link topic={:requests} />
+        </div>
+        <p class="alternera-page-lede">
+          Describe it in your own words, or paste the mail or chat where it was asked for. The assistant turns it into a request you can check and complete.
+        </p>
+
+        <.callout :if={@error} kind={:error} id="request-start-error" class="mb-3">{@error}</.callout>
+
+        <form id="request-start-form" phx-change="change" phx-submit="draft">
+          <textarea
+            id="request-text"
+            name="text"
+            rows="8"
+            class="alternera-input w-full"
+            placeholder="For example: we want orders from the web shop to end up in the ERP by themselves …"
+            aria-label="What you need"
+            phx-debounce="300"
+          >{@text}</textarea>
+
+          <div class="flex flex-wrap items-center gap-3 mt-3">
+            <div
+              :if={@types != []}
+              class="alternera-segmented"
+              role="radiogroup"
+              aria-label="Type of request"
+            >
+              <button
+                :for={type <- @types}
+                type="button"
+                id={"request-type-#{type.key}"}
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@type_id == type.id)}
+                phx-click="type"
+                phx-value-type={type.id}
+              >
+                {type.name}
+              </button>
+            </div>
+            <span class="grow"></span>
+            <button type="button" id="request-example" class="alternera-link-btn" phx-click="example">
+              Paste an example mail
+            </button>
+          </div>
+
+          <div class="flex gap-2 mt-4">
+            <button type="submit" id="request-draft" class="alternera-btn alternera-btn-primary">
+              Draft the request
+            </button>
+            <button
+              type="button"
+              id="request-empty"
+              class="alternera-btn alternera-btn-secondary"
+              phx-click="empty"
+            >
+              Start with an empty page
+            </button>
+          </div>
+        </form>
+
+        <ol class="alternera-request-steps" aria-label="How a request goes">
+          <li>
+            <b>You describe the need</b><span>A paragraph or a pasted mail is enough to start.</span>
+          </li>
+          <li>
+            <b>You check the draft</b><span>Edit anything by clicking it. Answer what is missing.</span>
+          </li>
+          <li>
+            <b>The team takes it from there</b><span>They ask if something is unclear, then build it.</span>
+          </li>
+        </ol>
+      </div>
+    </Layouts.app>
+    """
+  end
+end

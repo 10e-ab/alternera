@@ -60,6 +60,7 @@ defmodule Alternera.Pipelines.PluginRegistry do
     Alternera.Plugins.PassClientIdentity,
     Alternera.Plugins.Respond,
     Alternera.Plugins.Fail,
+    Alternera.Plugins.RaiseAlert,
     Alternera.Plugins.Return,
     Alternera.Plugins.Throttle,
     Alternera.Plugins.RateLimit,

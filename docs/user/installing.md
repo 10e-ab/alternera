@@ -87,6 +87,8 @@ The optional ones an installation most often sets:
 | `HEALTH_CHECK_TOKEN` | unset | The bearer token `GET /health` asks for; unset, it rejects every request |
 | `SSRF_CONNECT_ALLOWLIST` | empty | Hosts the proxy may reach on loopback and private addresses, comma-separated; each entry is `host` or `host:port`, with `@forward`, `@reverse` or `@both` appended to say which door it applies to (a reverse site's upstream alone when none is named). A release blocks those addresses otherwise |
 | `ALTERNERA_PRO` | unset | `true` makes the installation licensable (see [Editions](#editions)) |
+| `ALTERNERA_MAIL_DOMAIN` | unset | The domain of the addresses systems and requests receive mail at (see [Receiving mail](#receiving-mail)); unset shows no address |
+| `ALTERNERA_MAIL_INBOUND_SECRET` | unset | The secret a mail server sends in the `Alternera-Mail-Secret` header to hand a mail on; unset refuses every mail |
 | `LOG_DIR` | `logs` | Where the rotated log files go |
 
 Every other variable (timeouts, connection limits, retention defaults,
@@ -285,6 +287,19 @@ editions, TLS to the forward proxy port among them.
 [Licensed features](reference-licensing.md) lists every gate, and the
 key's states are described under
 [the licence key](admin-users-and-tenants.md#the-licence-key).
+
+## Receiving mail
+
+A system's and a request's conversation can receive mail
+([Conversation and files](conversation.md#mail-forwarded-to-alternera)).
+Their addresses are `<system key>.<tenant slug>@<domain>` and
+`req-<eight hex digits>.<tenant slug>@<domain>`, under
+`ALTERNERA_MAIL_DOMAIN`. Point the domain's mail at a mail server that hands
+each message on, as it was received, to `POST /api/mail/inbound` with the
+header `Alternera-Mail-Secret: <ALTERNERA_MAIL_INBOUND_SECRET>`; most mail
+servers can pipe a message to a command such as `curl --data-binary @-`.
+The endpoint answers 202 when the mail was added, 422 when no recipient
+names anything here, 401 on a wrong secret and 503 when no secret is set.
 
 ## Health endpoints
 

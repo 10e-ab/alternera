@@ -63,6 +63,20 @@ defmodule Alternera.Landscape.SystemsTest do
                ["*.erp.example:8443", "api.erp.example"]
     end
 
+    test "a key of 16 characters is read as a key, not as a raw id", ctx do
+      system = system!(ctx, "browser-services", [])
+      assert {:ok, %{id: id}} = Systems.get(ctx.tenant.id, ctx.admin, "browser-services")
+      assert id == system.id
+      assert {:ok, %{id: ^id}} = Systems.get(ctx.tenant.id, ctx.admin, system.id)
+    end
+
+    test "the last change names who made it", ctx do
+      system = system!(ctx, "erp", [])
+      {:ok, system} = Systems.update(system, ctx.admin, %{what_it_is: "The ledger."})
+      assert {who, %DateTime{}} = Systems.last_change(system)
+      assert who in [ctx.admin.name, to_string(ctx.admin.email)]
+    end
+
     test "the key is unique in the tenant", ctx do
       system!(ctx, "erp", [])
 

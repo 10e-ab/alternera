@@ -4275,7 +4275,7 @@ canvas; a row under the toolbar names what is missing) and add steps.
 **Create** saves it in any layout, and the flow becomes the new
 pipeline's. When someone else in the draft creates it, your flow follows
 and says who did; when they discard it, the flow closes. A new pipeline
-has no **Tests**, **Executions**, **History**, wrappers or last match.
+has no **Tests**, **Alerts**, **Executions**, **History**, wrappers or last match.
 
 Above the diagram a card shows the pipeline's name, enabled state,
 priority, deadline, connected exchange and labels; click it for all its
@@ -4400,8 +4400,10 @@ revisions existed has no **Show**.
 
 ### Configuration
 
-**Configuration**, **Tests**, **Executions** and **History** are the
-flow's tabs. Configuration shows the steps and, at once, what they did
+**Configuration**, **Tests**, **Alerts**, **Executions** and **History**
+are the flow's tabs (Alerts: the pipeline's alerts and the rules about
+it, see [Alerts on a pipeline](alerts.md#alerts-on-a-pipeline)).
+Configuration shows the steps and, at once, what they did
 on an exchange: a dry run as the editor's preview does, of your draft
 when you have one open in the editor (rerun as it changes), else the
 saved pipeline. Steps that reach outside use what they recorded, the
@@ -5176,6 +5178,25 @@ holds already moves to its saved revision. On a ready release:
   step](import-export.md#the-variables-step). **Save variables** creates
   or updates what you filled in; **Activate** there turns on once nothing
   is missing.
+- **Touches N alert rules** marks a ready release that changes something
+  one of your [alert rules](alerts.md#your-own-rules) in Live watches.
+  Its button reads **Activate…** too, and opens a section under the
+  list, **Release N and the alert rules in Live**, with each rule, what
+  it watches now and with the release: **Will match no call** when a step
+  it watches calls another path or method or is removed, **Cannot tell**
+  when that depends on what is only known as the call is made (a part of
+  the path filled in at run time, a host from a variable Live does not
+  define, a header or query condition, or a pipeline that also runs on
+  the system's own traffic), **Keeps matching** after a fix, and
+  **Raises differently** for a Raise an alert step the release itself
+  changes (part of the release, nothing to do). **Also watch …** changes
+  the rule at once so that it matches the call before and after the
+  release; **Leave it for now** and **Open the rule** leave it as it is.
+  Nothing here stops the release: the button reads **Activate anyway**
+  while a rule is not looked after. Afterwards a callout names the rules
+  that match no call in Live now, and Configure alerts says so beside
+  each. A release never changes a rule. **Make live in…** and **Promote
+  to …** check the rules that watch that environment the same way.
 - **Export…** downloads it at the pinned revisions, as **One YAML file**
   or as a **Directory, as a ZIP** with a file per pipeline, the form to
   keep in git ([a release as a
@@ -5215,6 +5236,13 @@ sides** turns it round. The comparison reads from the top down:
   release, a plain one's value where it was exported), the value here
   and whether it is defined, missing, of the other kind or differs. It
   is information; only a missing or wrong-kind one stops **Activate**;
+- **Alert rules**: the rules in Live that watch something that differs
+  between the two sides, marked **stops matching**, **cannot tell** or
+  **raises differently**, with what each watches before and after and
+  **Open the rule**, and how many other rules about these pipelines
+  watch nothing that differs. It is information; rules are not part of
+  a release. A changed or removed step a rule watches says **N rule(s)
+  watch this** in its pipeline's card;
 - **Schemas and API definitions**: a release pins every schema and API
   definition at the revision it was made with, so each one whose
   revision differs between the sides has a line, marked **added**,

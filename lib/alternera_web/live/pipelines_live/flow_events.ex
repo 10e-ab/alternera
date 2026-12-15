@@ -87,6 +87,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias AlterneraWeb.Components.HostPatternField
   alias AlterneraWeb.PipelinesLive.DeclarationRows
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
+  alias AlterneraWeb.PipelinesLive.FlowAlerts
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
@@ -139,10 +140,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   @doc "The state after `event`, with `params`, as `user`."
   @spec handle(String.t(), map(), FlowState.t(), term()) :: FlowState.t()
-  # History and Executions edit nothing (`FlowState.show_details_tab/3`).
+  # History, Executions and Alerts edit nothing (`FlowState.show_details_tab/3`).
   def handle("flow_edit", _params, %{details_tab: tab} = state, _user)
-      when tab in [:history, :executions, :tests],
+      when tab in [:history, :executions, :tests, :alerts],
       do: state
+
+  # A rule picked in the Alerts panel: the steps it watches lit (`FlowAlerts`).
+  def handle("flow_alerts_light", %{"key" => key}, state, _user), do: FlowAlerts.light(state, key)
 
   # Nothing done to a test reaches the pipeline (`FlowTestEditing`).
   def handle("flow_edit", _params, state, user) do

@@ -1,0 +1,206 @@
+defmodule AlterneraWeb.GuestPagesTest do
+  @moduledoc """
+  A guest's own pages (plan 072 phase 9, step 2): Home shows what waits for
+  their yes and their systems; a system they decide about shows its
+  requests, one they are told about only its page and open alerts; a
+  request they decide about takes their yes, their question or their no;
+  they ask for something in their own words; and nothing outside their
+  parts is found.
+  """
+
+  use AlterneraWeb.ConnCase, async: true
+
+  import Alternera.TestHelpers
+  import Phoenix.LiveViewTest
+
+  alias Alternera.Accounts.{GuestLogins, User}
+  alias Alternera.Intakes.{Intake, Submissions, Types}
+  alias Alternera.Landscape.{Guests, People, Systems}
+  alias Alternera.SystemActor
+  alias AlterneraWeb.GuestLive.Scope
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    admin = create_user(%{current_tenant_id: tenant.id, name: "Tom Baker"})
+
+    {:ok, erp} =
+      Systems.create(tenant.id, admin, %{
+        key: "erp",
+        name: "ERP",
+        what_it_is: "The business system."
+      })
+
+    {:ok, pay} = Systems.create(tenant.id, admin, %{key: "payments", name: "Payments"})
+    {:ok, crm} = Systems.create(tenant.id, admin, %{key: "crm", name: "CRM"})
+
+    {:ok, sam} =
+      People.create(tenant.id, admin, %{
+        name: "Sam Cole",
+        email: "sam#{System.unique_integer([:positive])}@example.com"
+      })
+
+    {:ok, _} = People.set_part(sam, erp, admin, :decides)
+    {:ok, _} = People.set_part(sam, pay, admin, :is_told)
+    {:ok, sam} = People.get(tenant.id, admin, sam.id)
+
+    {:ok, _login} = Guests.invite(sam, admin, %{"email" => sam.email})
+    login = GuestLogins.of_person(tenant.id, sam.id)
+    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
+    drain()
+
+    {:ok, types} = Types.list(tenant.id, admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+    %{
+      conn: log_in_user(conn, user),
+      tenant: tenant,
+      admin: admin,
+      user: user,
+      erp: erp,
+      pay: pay,
+      crm: crm,
+      type: type,
+      orders: request!(tenant, admin, type, "Web shop orders into the ERP", [erp]),
+      payments: request!(tenant, admin, type, "Refunds from Payments", [pay]),
+      crm_request: request!(tenant, admin, type, "Leads into the CRM", [crm])
+    }
+  end
+
+  defp request!(tenant, admin, type, title, systems) do
+    Ash.create!(
+      Intake,
+      %{
+        title: title,
+        intake_type_id: type.id,
+        source_text: "Please. " <> title,
+        requester_id: admin.id,
+        systems: Enum.map(systems, &%{"id" => &1.id, "role" => "receives"})
+      },
+      action: :ask,
+      actor: SystemActor.new(),
+      tenant: tenant.id
+    )
+  end
+
+  defp guest_person(ctx) do
+    {:ok, person} = Guests.person_of(GuestLogins.of_user(ctx.user.id) |> hd())
+    person
+  end
+
+  defp drain do
+    receive do
+      {:email, _} -> drain()
+    after
+      0 -> :ok
+    end
+  end
+
+  test "Home shows what waits for the guest's yes and their systems", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest")
+
+    assert has_element?(view, "#guest-need-#{ctx.orders.id}", "Web shop orders into the ERP")
+    refute has_element?(view, "#guest-need-#{ctx.payments.id}")
+    assert has_element?(view, "#guest-home-lede", "One thing is waiting for you.")
+    assert has_element?(view, "#guest-system-#{ctx.erp.id}")
+    refute has_element?(view, "#guest-system-#{ctx.crm.id}")
+    assert has_element?(view, "#guest-scope", "ERP and Payments")
+  end
+
+  test "the requests list holds only what the parts allow", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests")
+
+    assert has_element?(view, "#guest-request-row-#{ctx.orders.id}", "Waiting for your yes")
+    refute has_element?(view, "#guest-request-row-#{ctx.payments.id}")
+    refute has_element?(view, "#guest-request-row-#{ctx.crm_request.id}")
+
+    # Asking for one outside the view is refused.
+    assert {:error, {:live_redirect, %{to: "/guest/requests"}}} =
+             live(ctx.conn, "/guest/requests/#{ctx.crm_request.id}")
+
+    assert {:error, {:live_redirect, %{to: "/guest"}}} = live(ctx.conn, "/guest/systems/crm")
+  end
+
+  test "a system the guest decides about shows its requests; one they are told about does not",
+       ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/systems/erp")
+    assert has_element?(view, "#guest-system-part", "You decide about it")
+    assert has_element?(view, "#guest-what-it-is", "The business system.")
+    view |> element("#guest-system-tabs button[phx-value-tab=requests]") |> render_click()
+    assert has_element?(view, "#guest-system-request-#{ctx.orders.id}")
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/systems/payments")
+    assert has_element?(view, "#guest-system-told", "You are told about Payments.")
+    refute has_element?(view, "#guest-system-tabs button[phx-value-tab=requests]")
+    refute has_element?(view, "#guest-system-numbers")
+  end
+
+  test "the guest says yes with a note; it is on the request and in its conversation", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+    assert has_element?(view, "#guest-request-status", "Waiting for your yes")
+    assert has_element?(view, "#guest-answer")
+
+    view |> form("#guest-answer-form", %{note: "Not on Sundays."}) |> render_change()
+    view |> element("#guest-yes-#{ctx.erp.id}") |> render_click()
+
+    refute has_element?(view, "#guest-answer")
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
+    assert %{"by" => "Sam Cole", "note" => "Not on Sundays."} = request.yeses[ctx.erp.id]
+
+    view |> element("#guest-request-tabs button[phx-value-tab=talk]") |> render_click()
+    assert render(view) =~ "Yes, go ahead for ERP. Not on Sundays."
+  end
+
+  test "a no needs a reason and goes into the conversation; a question too", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+
+    view |> element("#guest-no") |> render_click()
+    assert has_element?(view, "#guest-answer-error", "Say why")
+
+    view |> form("#guest-answer-form", %{note: "Does it run at night?"}) |> render_change()
+    view |> element("#guest-ask-first") |> render_click()
+    assert has_element?(view, "#guest-request-talk", "Does it run at night?")
+
+    view |> form("#guest-answer-form", %{note: "Not before the upgrade."}) |> render_change()
+    view |> element("#guest-no") |> render_click()
+    assert has_element?(view, "#guest-request-talk", "No: Not before the upgrade.")
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
+    assert request.yeses == %{}
+  end
+
+  test "the guest asks for something in their own words", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/new?system=#{ctx.erp.id}")
+    assert has_element?(view, "#guest-ask-system-#{ctx.erp.id}[checked]")
+
+    view |> element("#guest-ask-type-#{ctx.type.key}") |> render_click()
+
+    view
+    |> form("#guest-ask-form", %{
+      text: "Customers should get an order mail. The ERP has the order.",
+      systems: [ctx.erp.id]
+    })
+    |> render_submit()
+
+    {path, _flash} = assert_redirect(view)
+    "/guest/requests/" <> id = path
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, id)
+    assert request.status == :submitted
+    assert request.requester_id == ctx.user.id
+    assert request.title == "Customers should get an order mail."
+    assert request.system_ids == [ctx.erp.id]
+
+    # A system the guest has no part in is never listed, whatever is sent.
+    {:ok, other} =
+      Scope.ask(
+        ctx.tenant.id,
+        guest_person(ctx),
+        ctx.user.id,
+        "Leads should reach the CRM every hour.",
+        ctx.type.id,
+        [ctx.crm.id, ctx.erp.id]
+      )
+
+    assert other.system_ids == [ctx.erp.id]
+  end
+end

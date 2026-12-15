@@ -127,6 +127,16 @@ defmodule Alternera.Landscape.Matcher do
     end
   end
 
+  @doc """
+  An index for recorded traffic (no environment): each entry's value is
+  `{rank, system_id}`, so the least of a host's candidates is the system
+  `system_for/4` gives with `:any`. `Alternera.CallCounts` looks calls up
+  in it on the proxy's path, where this module cannot be called.
+  """
+  @spec ranked_index(t()) :: Index.t()
+  def ranked_index(%__MODULE__{entries: entries}),
+    do: Index.build(Enum.map(entries, &{&1.parsed, {rank(&1, :any), &1.system_id}}))
+
   @doc "The entries of one system."
   @spec entries_of(t(), String.t()) :: [entry()]
   def entries_of(%__MODULE__{entries: entries}, system_id),

@@ -8,11 +8,14 @@ defmodule Alternera.Mcp do
     deps: [
       Alternera,
       Alternera.{
+        Alerts,
         Assistant,
         Conformance,
+        Conversations,
         Download,
         Editing,
         ExportImport,
+        Intakes,
         Landscape,
         Observatory,
         Pipelines,
@@ -22,6 +25,7 @@ defmodule Alternera.Mcp do
         SSL,
         Search,
         Telemetry,
+        Work,
         Testing,
         Workers
       }
@@ -1423,6 +1427,184 @@ defmodule Alternera.Mcp do
       description "Bring dismissed hosts back to the unassigned hosts."
     end
 
+    tool :list_people, Alternera.Mcp.PeopleTools, :list_people do
+      description "List the tenant's people and teams with their parts in systems and their access."
+    end
+
+    tool :get_person, Alternera.Mcp.PeopleTools, :get_person do
+      description "Read a person or team by id or exact name: their record, parts in systems and access."
+    end
+
+    tool :create_person, Alternera.Mcp.PeopleTools, :create_person do
+      description "Add a person or a team: who asks for, decides about or is told about systems."
+    end
+
+    tool :update_person, Alternera.Mcp.PeopleTools, :update_person do
+      description "Change a person or team; omitted fields stay, an empty text clears."
+    end
+
+    tool :delete_person, Alternera.Mcp.PeopleTools, :delete_person do
+      description "Delete a person or team and their parts in systems."
+    end
+
+    tool :set_person_part, Alternera.Mcp.PeopleTools, :set_person_part do
+      description """
+      Give a person a part in a system (decides, looks_after, is_told,
+      outside_contact), change it, or remove it with none. One person decides per system.
+      """
+    end
+
+    tool :list_intake_types, Alternera.Mcp.IntakeTools, :list_intake_types do
+      description "List the intake types: the forms intakes are filed against."
+    end
+
+    tool :get_intake_type, Alternera.Mcp.IntakeTools, :get_intake_type do
+      description "Read an intake type by id or key: its fields at the current or a given version."
+    end
+
+    tool :save_intake_type, Alternera.Mcp.IntakeTools, :save_intake_type do
+      description "Create or change an intake type; changed fields make a new version."
+    end
+
+    tool :archive_intake_type, Alternera.Mcp.IntakeTools, :archive_intake_type do
+      description "Archive an intake type, or restore it."
+    end
+
+    tool :copy_intake_type, Alternera.Mcp.IntakeTools, :copy_intake_type do
+      description "Copy an intake type with its current fields."
+    end
+
+    tool :list_intakes, Alternera.Mcp.IntakeTools, :list_intakes do
+      description "List intakes, newest first, by status, type, requester, assignee, system or text."
+    end
+
+    tool :get_intake, Alternera.Mcp.IntakeTools, :get_intake do
+      description "Read an intake: answers, missing required fields, status, history and links; or as Markdown."
+    end
+
+    tool :start_intake, Alternera.Mcp.IntakeTools, :start_intake do
+      description "Start a draft intake of a type, with the answers known so far."
+    end
+
+    tool :update_intake, Alternera.Mcp.IntakeTools, :update_intake do
+      description "Fill in a draft: merge answers and see which required fields are missing. Never submits."
+    end
+
+    tool :submit_intake, Alternera.Mcp.IntakeTools, :submit_intake do
+      description "Submit a draft intake, or resubmit one that needs information."
+    end
+
+    tool :change_intake_status, Alternera.Mcp.IntakeTools, :change_intake_status do
+      description "Move an intake along its flow, with a note."
+    end
+
+    tool :assign_intake, Alternera.Mcp.IntakeTools, :assign_intake do
+      description "Assign the member who builds an intake, or unassign."
+    end
+
+    tool :link_intake, Alternera.Mcp.IntakeTools, :link_intake do
+      description "Link a pipeline, API definition, site, client or intake that came of an intake."
+    end
+
+    tool :unlink_intake, Alternera.Mcp.IntakeTools, :unlink_intake do
+      description "Remove a link from an intake."
+    end
+
+    tool :list_messages, Alternera.Mcp.ConversationTools, :list_messages do
+      description """
+      What was said about a request, a system or a person (on, id), oldest
+      first: notes, questions, pasted mail and chat, each with who said it.
+      A system's include those on the requests that name it.
+      """
+    end
+
+    tool :add_message, Alternera.Mcp.ConversationTools, :add_message do
+      description "Add a note, a question, or a mail or chat someone gave you, to a request, a system or a person."
+    end
+
+    tool :suggest_answers, Alternera.Mcp.ConversationTools, :suggest_answers do
+      description """
+      Suggest the request answers a message changes ({answer, value, reason}).
+      They show under the message; a person applies or dismisses each.
+      """
+    end
+
+    tool :list_files, Alternera.Mcp.ConversationTools, :list_files do
+      description "The files, pages and generated documents of a request, a system or a person."
+    end
+
+    tool :read_file, Alternera.Mcp.ConversationTools, :read_file do
+      description "A page's or generated document's text, or a text file's content."
+    end
+
+    tool :write_page, Alternera.Mcp.ConversationTools, :write_page do
+      description "Write a Markdown page on a request, a system or a person, or change one (page)."
+    end
+
+    tool :list_tasks, Alternera.Mcp.WorkTools, :list_tasks do
+      description "The tasks of the tenant, a request, a system or a person, with who does each, its state and its time."
+    end
+
+    tool :add_task, Alternera.Mcp.WorkTools, :add_task do
+      description "Add a task on a request, a system or nothing, given to someone, to the assistant or to nobody yet."
+    end
+
+    tool :update_task, Alternera.Mcp.WorkTools, :update_task do
+      description "Change a task's title, notes, due date, who does it, or its state; done may record your minutes."
+    end
+
+    tool :start_task, Alternera.Mcp.WorkTools, :start_task do
+      description "Start a task given to the assistant: keeps this conversation on it so its time is counted."
+    end
+
+    tool :finish_task, Alternera.Mcp.WorkTools, :finish_task do
+      description "Finish a task given to the assistant with what was done, or as waiting for an answer."
+    end
+
+    tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do
+      description "The builder's plan of a request: sections checked, flows, estimate, what was decided."
+    end
+
+    tool :list_alerts, Alternera.Mcp.AlertTools, :list_alerts do
+      description "The tenant's alerts: what is happening, on which system, its state, who has it and how it ended."
+    end
+
+    tool :get_alert, Alternera.Mcp.AlertTools, :get_alert do
+      description "One alert by ALR-<n>: its timeline, who was told, and the same alert before."
+    end
+
+    tool :raise_alert, Alternera.Mcp.AlertTools, :raise_alert do
+      description "Raise an alert on a system in a sentence, or raise the open one with that sentence again."
+    end
+
+    tool :update_alert, Alternera.Mcp.AlertTools, :update_alert do
+      description "Take an alert, give it back, keep it quiet, add a note, close it with how it ended, or open it again."
+    end
+
+    tool :alert_rules, Alternera.Mcp.AlertTools, :alert_rules do
+      description "Alternera's watched rules: their numbers, who is told, urgency, quiet hours and the systems that differ; change them (a tenant admin)."
+    end
+
+    tool :own_alert_rules, Alternera.Mcp.AlertTools, :own_alert_rules do
+      description "The tenant's own alert rules on the calls to a system; delete one (a tenant admin)."
+    end
+
+    tool :save_own_alert_rule, Alternera.Mcp.AlertTools, :save_own_alert_rule do
+      description "Add or change an own alert rule: which calls, when it is raised, the alert's text, who is told (a tenant admin)."
+    end
+
+    tool :search_solved_before, Alternera.Mcp.AlertTools, :search_solved_before do
+      description "Search Solved before, what went wrong before and what ended it: by words, a system, or an alert."
+    end
+
+    tool :get_solved_before, Alternera.Mcp.AlertTools, :get_solved_before do
+      description "One Solved before entry: its sections, the additions waiting for a check and how it has done."
+    end
+
+    tool :draft_solved_before, Alternera.Mcp.AlertTools, :draft_solved_before do
+      description "Draft a Solved before entry, or additions to one, for a person to check."
+    end
+
     tool :list_usage_plans, Alternera.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one client send."
     end
@@ -2595,6 +2777,11 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.AdminTools
     resource Alternera.Mcp.UsagePlanTools
     resource Alternera.Mcp.SystemTools
+    resource Alternera.Mcp.PeopleTools
+    resource Alternera.Mcp.IntakeTools
+    resource Alternera.Mcp.ConversationTools
+    resource Alternera.Mcp.WorkTools
+    resource Alternera.Mcp.AlertTools
     resource Alternera.Mcp.SchemaTools
     resource Alternera.Mcp.ApiDefinitionTools
     resource Alternera.Mcp.ApiExampleTools

@@ -27,12 +27,15 @@ defmodule AlterneraWeb do
       Alternera.Monitoring.HealthCheck,
       Alternera.Testing.Assertions,
       Alternera.{
+        Alerts,
         Assistant,
         CompiledVersionPruner,
         Conformance,
         Download,
         Editing,
         ExportImport,
+        Intakes,
+        Conversations,
         Landscape,
         Mcp,
         Observatory,
@@ -44,6 +47,7 @@ defmodule AlterneraWeb do
         SSL,
         Search,
         Telemetry,
+        Work,
         Testing,
         Workers
       }

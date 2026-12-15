@@ -1,0 +1,511 @@
+[[alerts]]
+== Alerts
+
+Plan 072 phase 6 adds alerts: what has gone wrong or is about to, what
+it is about, who has it, and how it ended. The domain is
+`Alternera.Alerts` (boundary deps `Alternera`, `Alternera.Landscape` and
+`Alternera.Pipelines` only, so that `Plugins`, which the step lives in,
+may call it: `Work` depends on `Intakes`, which depends on `Editing`,
+which depends on `Plugins`).
+
+=== Records
+
+`Alerts.Alert` (table `alerts`) belongs to a tenant, deleted with it,
+and optionally to a holder (`holder_id`, nilified when the user goes).
+It is about one or more things, `about`, a list of
+`%{"kind", "ref", "name"}` with kind `system` (ref the system's id),
+`host` (a host nobody has named), `pipeline`, `api` or `client` (ref
+their id), the first the main one; and `about_refs`, the same as sorted
+`kind:ref` strings (`Alerts.About.refs/1`), indexed with GIN, which the
+list's `system_id` filter and the open-alert lookup read. A thing keeps
+the name it had when the alert was raised. `Alerts.About` builds things
+and words for them. It carries `number`, the tenant's running number shown
+as `ALR-<n>` (identity `number_in_tenant`); `title`, the sentence;
+`summary`; `key`, what makes it the same alert; `raised_by_kind`
+(`:watch`, `:pipeline`, `:person`, `:assistant`) with `raised_by` and,
+for a watched rule, `rule`; `closes_when`; `state` (`:open`, `:over`);
+`told`, the people told when it was raised; `data`, the figures behind
+it; `urgency` (`:low`, `:normal`, `:high`, default `:normal`); and the
+times `opened_at`, `last_seen_at`, `ended_at`, `quiet_until`, with
+`ended_how`.
+
+`Alerts.AlertEvent` (table `alert_events`) is its timeline: `kind`
+(`:raised`, `:again`, `:told`, `:taken`, `:quiet`, `:note`, `:task`,
+`:over`, `:reopened`), `text`, `detail` and `at`.
+
+`Alerts.WatchRule` (table `alert_watch_rules`, identity
+`rule_in_tenant`) keeps a tenant's setting of one watched rule, upserted
+by `:set`: `enabled`; `settings`, the numbers and choices of the rule's
+sentence that differ from `Alerts.Rules`' defaults (each rule lists its
+`fields` as `{key, kind, default, opts}`, checked by `Rules.cast/2`);
+`tell`, which of the system's parts are told (`decides`, `looks_after`,
+`is_told`, `mail`) and `also`, person ids; `urgency` (nil is the rule's
+default); and `quiet_from`/`quiet_to`, `HH:MM` in UTC. A rule without a
+row uses the defaults. `Alerts.WatchRuleSystem` (table
+`alert_watch_rule_systems`, identity `rule_system_in_tenant`) is a system
+that differs from the rest for one rule: `watched`, its own `settings`,
+and a `note`. Its place is a system (`system_id`) or an unnamed host
+(`host`), one of the two; the identity is
+`[:tenant_id, :rule, :system_id, :host]` with `nils_distinct?: false`.
+
+`Alerts.OwnRule` (table `alert_own_rules`) is a tenant's own rule on
+the calls of one environment, `environment_id` (nil for Live, the
+requests that run in none; a plain id, with the foreign key, on delete
+cascade, in the migration, because `Testing.Environment` sits in a
+boundary above Alerts, and `Accounts.Validations.EnvironmentInTenant`
+keeping it to the tenant), to or from one thing, its `scope`: `:system` (with `system_id`),
+`:host`, `:api`, `:client` or `:pipeline` (with `ref`, the host or the
+id, and `ref_name`), or `:all` (the default); a create or update that
+gives a system with the scope left at `:all` is made `:system`
+(`on_its_system/2`). Then `conditions`,
+the match conditions of pipelines, mocks and spies (`Alternera.Matching`),
+all of which must hold, none for every call; `compare`
+(`:more`, `:fewer`), `amount` and `unit` (`:calls`, `:percent`) of calls
+whose `answer` is `:status` (with `status`), `:"4xx"`, `:"5xx"`,
+`:refused`, `:slower` (with `slower_ms`) or `:any`; `window` (1 to 60
+minutes), `over_after`, `text`, `enabled`, `tell`, `urgency` and quiet
+hours. `made_by`, a pipeline's id, keeps only the calls that pipeline
+made (`CallCounts.made_by?/2`: the id is among the call's
+`pipeline_ids`); nil counts calls made by any. `OwnRule.Validate` refuses a status or a time missing for its
+answer, a percent over 100, a percent of `:any`, a scope without its
+system or ref (or `:all` with a system), `made_by` on the scope
+`:pipeline` (whose calls are that pipeline's already), and a condition whose
+type `OwnRule.condition_types/0` leaves out: `host` (the system decides
+it), the body types and `client_group`/`client_scope`, which are not at
+hand where a call is counted.
+
+`Alerts.CallMinute` (table `alert_call_minutes`) is the counted history:
+one row per tenant, place (`system_id`, or `host` for an unnamed host,
+both nil for an own rule's row on an API, client or pipeline), own rule
+(nil for the place's own row), minute and node, with `calls`, `no_answer`, `s4xx`, `s5xx`, `hits` and
+`latency`, the answers per time bucket. Only the system actor reads it.
+
+Every member (tenant admin, test admin, log viewer) reads alerts and
+raises, takes, quiets, ends and reopens them; deleting one needs a
+tenant admin. `:import` is refused except through the system actor's
+bypass. Only a tenant admin changes a rule, a system that differs or an
+own rule; `Alerts.Settings` is the one place that writes them.
+
+=== Raising and the same alert
+
+`Alerts.Book.raise_alert/4` (tenant, things, actor, attributes) is the
+one way an alert is raised: from the watcher and the step as the system
+actor, from the MCP tool as the key's user. An alert is the same alert
+when its `key` and its first thing are: while one is open with the same
+key and the first thing's ref in its `about_refs`, it updates that alert
+(`:seen_again`: `last_seen_at`, the summary, the data, and `about` with
+the new things added) and adds an `:again` event, returning
+`{:ok, alert, :again}`. A varying list of pipelines or systems thus does
+not split one alert into several.
+Otherwise it creates one in a transaction that first takes
+`pg_advisory_xact_lock(hashtext("alerts:" <> tenant_id))` and then reads
+`COALESCE(MAX(number), 0) + 1`, so two alerts raised at once do not take
+the same number. The key defaults to the title.
+
+Who is told is `Book.told_for/3`, over every thing the alert is about:
+for each system, the people whose part in it is `:decides`,
+`:looks_after` or `:is_told` (`Landscape.People.roles_of/2`) and whose
+part the rule's `tell` keeps; for a pipeline or an API, when `tell` keeps
+`looks_after`, whoever last changed it; for an unnamed host, the tenant's
+admins ("Admin of Alternera"), since nobody has a part in a host. Then
+its `also` people ("Named in the rule"), less those with `sent_alerts`
+false and, when `tell` has `mail` false, those without a login, each
+person once. Each is recorded on the alert with why and how
+(`In Alternera` with a login, `Mail` without). A system's outside
+contacts are listed with how `Not told`. The alert is
+raised again rather than told again, so nobody is told twice while it is
+open.
+
+A new alert, and every change through `Book`, is broadcast on
+`Book.topic(tenant_id)` (`"alerts:" <> tenant_id`) as `{:alert, id}`.
+
+=== Live call counts
+
+The watched rules are judged from calls counted as they end, not from the
+recorded calls: a tenant that records nothing is still watched, and
+nothing is queried per check.
+
+`Alternera.CallCounts` (in the root `Alternera` boundary, as the `Proxy`
+boundary may depend on nothing else of the proxy's) holds the counts in
+the public ETS table `:alternera_call_counts`, created by
+`Application.start/2`. `Proxy.Streaming.Recording.emit/2`, which every
+exchange ends in at both doors and on both protocols, calls `count/5`
+before the recording gate with the forwarded URL (or the request URL, or
+the `:authority`), a function that builds the call as `Matching` reads a
+request (method, path, query string, the headers by lower-case name,
+client address and client id, the reverse site, and `pipeline_ids`: the
+pipelines the exchange ran, from its `ExchangeMetadata`, and the one
+whose Request step made it, `:made_by` in the recording context), the status (nil without an answer) and the time since
+`started_mono`. The function's result is memoised in the process
+dictionary under `:alternera_call_counts_request`, with `:api_id` added
+(`CallCounts.api_for/3`: the API published at the reverse site whose base
+path the path starts with, longest first). A tenant that is not live
+costs one `:persistent_term` read (`CallCounts.live/1`). Otherwise the
+host and port (a URL without a port takes its scheme's) go through the
+tenant's `HostPattern.Index`, built with
+`Landscape.Matcher.ranked_index/1` so the system is the one `Matcher`
+would pick. A host no system has is counted on `{:host, host}`, up to
+1,000 distinct such hosts per tenant an hour (`@max_hosts`, reset by
+`reset_hosts/0`); a call to one more is not counted on a host. The call
+adds to rows keyed by tenant, place, own rule (nil for the place), minute
+and `:erlang.system_info(:scheduler_id)`, with `:ets.update_counter/4`:
+the `Telemetry.MetricsAccumulator` pattern, no process and no shared row.
+A 4xx answer to a call to a published API also adds to a `:c` row per
+API, client and minute (calls, 401/403/429, 429), which
+`refusals/2` reads; an own rule hit adds the exchange's pipelines to `:p`
+rows (`rule_pipelines/2`).
+The answer time goes to a histogram, two buckets per doubling of
+milliseconds (`bucket/1`, at most 47), from which the typical answer and
+the slowest 5% and 1% are read. That function is called only when
+own rules apply to the call (by its system or host, all traffic, or an
+API, client or pipeline scope) or a 4xx answer may be a refusal by an API
+the tenant publishes. It carries the call's `environment_id`: the one the
+door put on the recording context, else `RequestEnvironment.resolve/2`
+(cached), as the recorder stamps it. A rule counts the call only when
+`CallCounts.in_environment?/2` holds (the rule's `environment_id` equals
+the call's, nil being Live), then `made_by?/2`, and its conditions are
+evaluated with `CallCounts.matches_call?/2`, which
+calls `Matching.all?/2`. `count/5` rescues everything and logs: a
+counting fault never reaches the exchange.
+
+`Alerts.Live`, one per node, puts each tenant's live map (`refresh/1`:
+the index, the own rules by system, host, `:all` or `:other`, and the
+published APIs by reverse site) for every tenant at start, on `{:landscape_changed, tenant}` from
+`Landscape.ChangedNotifier` (an Ash notifier on `ExternalSystem` and
+`SystemEndpoint`, topic `"landscape:changed"`), on `{:rules_changed,
+tenant}` from `Live.changed/1` (topic `"alerts:live"`) and hourly. Every
+60 seconds it writes the minutes that are over, all but the last two, to
+`alert_call_minutes` with `Repo.insert_all/2` in chunks of 1,000, and
+drops minutes older than 90 from memory. On the hour it resets the
+count of unnamed hosts. Hourly, on the node that leads
+(`Oban.Peer.leader?/1`), it deletes history older than 31 days.
+
+=== The watcher
+
+`Alerts.Watcher` is a GenServer started only when
+`config :alternera, Alternera.Alerts.Watcher, enabled: true` (dev and
+prod set it; test does not, and calls `run_once/2` with `counts:` and
+`history:`). It starts `Alerts.Live` beside it. Every 15 seconds, on the
+leading node only, it takes every node's counts of the last 60 minutes
+with `:erpc.multicall/5` (`CallCounts.rows/2`, summed) and, for every
+tenant, judges each watched rule at each place, a system or an unnamed
+host with calls in that hour, with the numbers `Settings.for_system/2`
+gives (a place that differs, or `:not_watched`), and each own rule that
+is on:
+
+* `failing`: over the last `window` minutes, at least `min_calls` calls
+  and more than `share`% of them failed, `counting` refused and 5xx
+  answers, also 4xx, or refused only.
+* `slow`: at least 5 calls over the last `window` minutes, and their
+  typical answer (or slowest 5% or 1%, `measure`) takes more than `times`
+  the usual for this UTC hour of the day over the 7 days before, or more
+  than `fixed_ms`. The usual is read from `alert_call_minutes`.
+* `quiet`: no call for `hours` hours (weekday hours only when
+  `weekdays_only`, `quiet_hours/3`) to a system that had calls on at
+  least `active_days` of the 7 days before today. The last call minute
+  and the active days are read from `alert_call_minutes` every 5 minutes
+  per tenant; a call in the live counts ends it. Systems only: a host
+  has no history of its own.
+* `unreachable`: calls over the last `minutes` minutes and none of them
+  answered. It ends at once with an answer.
+* `client_refused`: per API and client, over the last `window` minutes,
+  more than `count` answers of `counting` (401, 403 and 429; 429 only; or
+  any 4xx), from every node's `refusals/2`. About the client and the API,
+  or the API alone for calls no client names.
+* `schedule`: a cron trigger of an enabled pipeline whose Live trigger
+  state has not started a run `minutes` minutes after it was due: the
+  next time after its last run started, or after it was changed
+  (`Pipelines.Triggers.Timing`). Read from `pipeline_triggers` and
+  `pipeline_trigger_states` only when the rule is on. About the pipeline;
+  it ends at once when a run starts.
+* an own rule: its matched calls and hits over its window against
+  `amount` calls or percent, more or fewer, per place for a system, a
+  host or all traffic, and summed over every place for an API, a client
+  or a pipeline; its alert says its `text` with `{count}`, `{calls}`,
+  `{minutes}` and `{system}` filled in (`own_text/4`), and is also about
+  each pipeline that took part in the calls that met it.
+
+A tenant's systems, rules and own rules are kept between ticks and
+dropped on either topic; its open watched alerts are read only when a
+rule is breached or the last tick left one open. A breach with none open
+raises one (keys `watch:<rule>` and `watch:own:<id>`, the latter's `rule`
+`own:<id>`) about the place, with the rule's urgency, who is told and whether it is in
+quiet hours (`Settings.quiet?/3`, which spans midnight). While it lasts,
+the alert is kept current (`Book.seen/2`, no event) and raised again at
+most every 15 minutes. An open alert is matched to a verdict by its key
+and its first thing. It ends after `over_after` minutes without the
+condition since `last_seen_at` (`quiet`, `unreachable` and `schedule` at
+once). A rule switched off, or a place no longer watched by it, ends its
+open alerts; an open watched alert that no verdict speaks for any more (a
+host without calls for an hour, a trigger that is gone) ends after 60
+minutes without being seen. `certificate` and `queue` are listed by
+`Rules` with `watched: false`: their numbers are kept and nothing is
+evaluated.
+
+A tenant that raises an error is logged and skipped; the others go on.
+
+=== What a rule would have raised
+
+`Alerts.Preview` answers how often a rule would have raised in the last
+30 days, for the rules page while its numbers are typed.
+`watched/6` reads `alert_call_minutes` summed per place (system or host)
+and minute (`quiet` for systems only, `unreachable` replayed as minutes
+whose calls all went unanswered); `own/4` reads `http_exchanges` (the recorded calls, bounded by UUIDv7
+ids) newest first, 1,000 a query and at most `Preview.max_rows/0`
+(100,000), and says `cut_short` when there were more. The rule's
+environment narrows the query (`environment_id IS NULL` for Live), and
+so do a method condition's methods and the literal start of a path
+condition (not negated); each call is given to what the rule's scope
+counts it under, as the live count does (its system or host for a
+system, host or all traffic; one sum for an API, by the reverse site and
+`Live.published/2`; a client, by the recorded client id; a pipeline, by
+`applied_pipeline_ids`, or for a call a Request step made, its parent
+exchange's), `made_by` checked against the same pipelines, and tested with `CallCounts.matches_call?/2` on a
+request built from the recorded head, as the live count tests it. A
+recorded head has the tenant's redactions applied, so a condition on a
+redacted value matches fewer recorded calls than live ones. Both replay the minutes with the rule's window
+and `over_after`, and return the raises per day and the first few.
+
+=== The step
+
+`Plugins.RaiseAlert` (id `raise_alert`, `previews: :skip`,
+`any_phase: true`) raises an alert from a pipeline. Its settings are
+`title` and `summary` (plain templates), `action` (`raise` or `end`),
+`key`, `closes_when`, and `also_about` and `leave_out`, comma lists of
+system keys (`leave_out` also takes a host or a name);
+`settings_opts/1` refuses another action. Its signature reads the
+upstream URL. `RaiseAlert.about/4` makes what the alert is about: the
+pipeline first, then the system the upstream URL's host belongs to (from
+`CallCounts.live/1`'s index), or that host when nobody has named it, then
+the systems `also_about` names, less what `leave_out` names. `call/3`
+raises with `raised_by_kind: :pipeline` and the pipeline's name, or with
+`action: end` ends the open alert with that key and first thing through
+`Book.end_by_key/4`. It always answers `{:ok, []}`: an unknown system, an
+alert about nothing or a failed write is logged and the request goes
+on. A dry run, a preview
+and a pipeline test skip it.
+
+=== Pages
+
+`AlterneraWeb.AlertsLive` serves `/alerts`. The list reads the window's alerts once
+(`Book.list/3` with `days`) and narrows them in memory: the words (over
+the title, the summary, what raised it, the holder and the names of every
+thing it is about), the state, a day, a thing (`about`, a `kind:ref`) and
+what raised them, all from URL params; `kind` picks which kind of thing
+the "What they are about" bars show and narrows nothing. An alert counts
+once under each thing it is about. The figures, the per-day bars, the
+thing bars and the raiser bars are each computed from the list narrowed
+by everything except their own filter, so a graph keeps showing its other
+choices while one is picked. A row's things are `about_things/1`, which
+the rules page also uses.
+
+`AlterneraWeb.AlertsLive.Show` serves `/alerts/:id` (an id or
+`ALR-<n>`). It reads the alert's systems, the first system's calls over
+the 24 hours before now, or before the alert ended, with
+`Landscape.Overview.read/5` in a `start_async` (none without a system),
+and every system's people with `People.roles_of/2`. **Make it a task**
+adds a `Work.Task` with `alert_id` and the first system's id, given to
+the user, and an `:task` event.
+
+`AlterneraWeb.AlertsHere` is the alerts of one thing on its own page, a
+LiveComponent with the thing given as `%{kind, id, name}`: a pipeline's
+flow shows it as the **Alerts** view (`PipelinesLive.FlowAlerts`, the
+panel left of the diagram), a system's page as its **Alerts** tab. It
+reads the thing's open alerts and those of the last 30 days
+(`Book.list/3` with `about`), the own rules about it (on a pipeline,
+scope `:pipeline` with its id or `made_by` its id; on a system, scope
+`:system` with its id), and the "Raise an alert" steps that raise
+alerts about it (the pipeline's own; on a system, every pipeline's step
+whose `also_about` names it or whose alerts in 30 days were about it).
+A system also gets, from `Settings.rules/2`, each watched rule that
+`Alerts.Watcher` checks on every system (not one about a pipeline, an
+API or a client), with the numbers that apply to the system: its own
+where it differs there, else the tenant's. Its tab is one card with
+three sub-tabs (open, over, and what raises them), the `sub` assign; it
+has no calls list, and its rule form's "made by" offers the pipelines
+whose Request steps call the system. A pipeline's calls are
+its Request steps (`AlertsHere.call_steps/2`), each given the system its
+literal host belongs to. A rule watches a call when its place and
+`made_by` fit and its path and method conditions match a request built
+from the call; the other condition types cannot be told from a step and
+do not count against it. Its rule form is `AlterneraWeb.AlertRuleDraft`,
+the same draft Configure alerts uses, started with the thing given (a
+pipeline: `<scope>:<ref>` of the pipeline, `made_by` its id; a system:
+`system:<id>`), and a Request step picked on the flow fills in its system, a
+path condition (`template` when the path holds `{`, else `equals`) and a
+method condition. A change sends `{:alerts_here_changed, kind, id}` to
+the LiveView, which reads its marks or its count again. On the flow,
+`FlowState.alerts` holds the open count the view's button shows (read
+when the flow is built, not for a new pipeline or an earlier revision),
+the marks and the step ids each rule watches (`AlertsHere.flow_summary/3`,
+read when the view is shown), the rule lit, and the last call step
+clicked (`pick`, `{gen, step id}`), which the component takes into an
+open form; in the view `FlowState.select/3` goes to `FlowAlerts.pick/2`
+instead of selecting the step.
+
+`AlterneraWeb.AlertRulesLive` serves `/alerts/rules`, "Configure
+alerts": the watched rules, each opening to a form whose sentence holds
+the rule's fields, where it differs (a system, or an unnamed host that
+had calls in the last 7 days, from `alert_call_minutes`), who is told,
+urgency and quiet hours; the tenant's own rules, with the same form for
+a new one, whose "Calls to or from" is one value (`all` or
+`<scope>:<ref>`) and whose "Watches traffic in" is the environment
+(`EnvironmentTag.stages/2`, Live first), with a Watches column and Copy
+to…, which creates a rule of its own from the rule's
+`Settings.own_fields/0` in another environment, on or off, and "Matches
+no call" beside a Live rule on a pipeline's calls that
+`ReleaseCheck.matching_nothing/2` finds no step of the live pipeline
+makes; `?rule=<id>` opens one; and the pipelines with a "Raise an alert" step, each
+with what its last alert was about. Each change of the numbers asks
+`Alerts.Preview` in a `start_async`, cancelling the one before. A member
+who is not a tenant admin sees it with every control disabled.
+
+The header's count is `AlterneraWeb.AlertsCount`, an `on_mount` hook of
+the `:authenticated_routes` live session: it assigns
+`Book.unattended_count/1` (open alerts with no holder) at mount,
+subscribes a connected view to the tenant's topic, and recounts on each
+`{:alert, id}`. It halts that message except on the two alert pages,
+which handle it themselves. Every page passes
+`alerts_count={assigns[:alerts_count]}` to `Layouts.app`.
+
+=== Solved before
+
+Plan 072 phase 7 adds the knowledge base for alerts, "Solved before".
+`Alerts.Entry` (table `alert_entries`, identity `number_in_tenant`, shown
+as `KB-<n>`) belongs to a tenant and optionally to a system
+(nilified with it) and to the alert it was drafted from. It carries a
+`title`, a `summary`, five sections (`recognise`, `why`, `todo` with one
+step a line, `not_to_do`, `over_when`), `state` (`:draft`,
+`:published`), `drafted` (the assistant wrote it), `shows_on` (alert
+keys), `additions` waiting for a check (each `%{"id", "section", "text",
+"source"}`), `uses` (each alert it was shown on, whether it helped, who
+said), `history`, and who checked it and when. Members read and write
+entries; deleting one needs a tenant admin (`SolvedBefore.discard/2`
+deletes a drafted new entry as the system actor).
+
+`Alerts.SolvedBefore` holds the logic. `write/3` and `draft/3` without an
+entry create one in a transaction under
+`pg_advisory_xact_lock(hashtext("kb:" <> tenant_id))`, numbered
+`COALESCE(MAX(number), 0) + 1`; `write/3` with `state: :published`
+publishes at once, since a person wrote it. `draft/3` with an entry
+appends additions. `take_addition/4` appends an addition's text to its
+section; `leave_addition/3` drops it; the last addition of a published
+entry handled records the check in its history. `publish/3` sets
+`:published`, `checked_at` and `checked_by`, and clears what additions
+are left.
+
+`for_alert/3` decides what an alert shows: `linked`, the published
+entries on a system the alert is about whose `shows_on` holds its key; and
+`close`, at most three other published entries sharing at least two
+significant words (three letters or more, not in a short stop list) with
+the alert's title and summary, the most shared first and the same
+system before another. Drafts never show. `record_use/4` keeps one use
+per alert, adds a `:note` event to the alert, and, when an entry helped
+on an alert of its own system, adds the alert's key to `shows_on`.
+`typical_until_over/2` is the median time from opened to ended of the
+alerts that are over, split by whether an entry's use names them.
+
+Nothing drafts by itself: an alert that is over offers **Draft what was
+learned**, which opens the assistant with a prompt naming the alert and,
+when one was shown, the entry; the assistant drafts through the MCP tool.
+
+`AlterneraWeb.SolvedBeforeLive` serves `/alerts/kb` (the list, filtered in
+memory by `SolvedBefore.matches?/2`) and holds `book_switch/1`, the
+Alerts and Solved before switch both list pages show.
+`SolvedBeforeLive.Entry` serves `/alerts/kb/:id` and `/alerts/kb/new`;
+its title, sentence and sections are the page kit's in-place editing
+(`inline_save`), and on the new page the first save creates the entry,
+as a draft, and navigates to it. A section's element id carries a hash
+of its text, so that a text changed on the server (an addition taken)
+replaces the `phx-update="ignore"` element. The alert page's **What to
+do** tab lists the linked entries with their steps as checkboxes (kept
+in the browser only) and **It helped** and **Not this**, then the close
+ones.
+
+=== Rules and releases
+
+A rule is not part of a release: it works at once in the environment it
+watches. `Alerts.ReleaseCheck` only checks what a release does to the
+rules there. `check/5` takes the pipelines an environment serves now and
+those a release would serve (`Releases.served/2` sides) and the tenant's
+own rules, and looks at the rules that are on, watch that environment and
+are about a pipeline whose revision differs: `made_by` that pipeline, or
+the scope `:pipeline` on it. A rule about a system, a host or all traffic
+alone is not checked, since traffic other than a pipeline's reaches it
+whatever a release does.
+
+Each Request step is read as a call: its method, and its URL with
+`{{NAME}}` resolved in the environment (`TenantVars.scope/2`,
+`resolve/4` without secrets). The rule's target (the URL's host through
+`Landscape.Matcher`, an unnamed host, a client by `as_client_id`; never
+an API, whose calls arrive at the reverse door) and its `method`, `path`,
+`url`, `port` and `client` conditions are evaluated with
+`Matching.all?/2`, each yes, no or cannot tell (`:maybe`). A path with a
+`${…}` part is tried with two values in its place: the same answer twice
+is the answer, otherwise cannot tell, and both no is no only when the
+text before the first `${` cannot begin the condition's literal path.
+`header`, `headers`, `query`, `protocol` and `client_ip` are cannot tell.
+A pipeline that is not private and has a host pattern also takes part in
+the requests it matches (`made_by?/2` reads the applied pipelines as well
+as the one whose step made a call): when its host can be the rule's,
+those calls go on whatever its steps do, so at best cannot tell.
+
+A rule is touched when a step it matched (yes or cannot tell) before
+changes or goes, or its pipeline leaves; it is then `:no_call` (a
+certain match before, none after), `:keeps` (a certain match after) or
+`:cannot_tell`. A rule on all of a pipeline's calls is `:no_call` when
+the pipeline leaves and `:cannot_tell` when its host or conditions
+change. A Raise an alert step changed or removed is `:raises_differently`.
+`also_watch/3` widens a `:no_call` rule: a method condition gains the
+step's method, a path condition (equals, template, starts_with or regex)
+becomes a regex of the old path or the step's literal one, and the result
+is kept only if it then matches the step for certain.
+`for_releases/3` runs the check for every ready release and environment
+on the Releases tab, each side read once; `compare/3` for the
+comparison, against Live.
+
+`PipelinesLive.ReleasesTab` keeps those checks keyed by release and
+environment (`"live"` or the environment's id; an environment that runs
+a release of its own is compared from that release, else from Live).
+`needing_a_look/1` (`:no_call` and `:cannot_tell` own rules) is the
+"Touches N alert rules" badge; Activate…, Make live in… and Promote then
+open a section under the list with the findings, Also watch (which
+updates the rule through `Alerts.Settings` and checks again), Leave it
+for now (kept in the component's state) and Open the rule. Its button
+says "anyway" while an own rule is neither fixed nor left; nothing is
+refused. After the action a callout names the rules the check found
+would match no call. `Workbench.ReleaseCompareItem` draws an "Alert
+rules" section from `compare/3`, and each changed or removed step that
+rules watch says how many (`watchers/2`).
+
+=== MCP and export
+
+`Mcp.AlertTools` offers `list_alerts` (narrowed by a thing, `about`),
+`get_alert`, `raise_alert` (about a list of things: `system:<key>`,
+`host:<host>`, `pipeline:<id>`, `api:<id>`, `client:<id>` or a bare
+system key; as the assistant when the key carries a conversation, else
+as the key's user), `update_alert`, `alert_rules` (a rule's settings, numbers,
+who is told, urgency, quiet hours and the systems that differ),
+`own_alert_rules` and `save_own_alert_rule` (with `scope`, `system`,
+`ref` and `environment`, an id or `""` for Live), and for Solved before
+`search_solved_before` (an alert's search returns what `for_alert/3`
+gives), `get_solved_before` and `draft_solved_before` (a new drafted
+entry showing on the alert's key, or additions to one), in the assistant's scope
+(`ToolScope`) and the router's tool list.
+
+=== Mail to the people told
+
+When `Book` raises a new alert it hands the told list to
+`Alerts.Mail.tell/3`, which keeps those whose `how` is `Mail` (a person
+without a login) and, in a task (inline when
+`config :alternera, Alternera.Alerts.Mail, async: false`, as in test),
+mails each one through `Alternera.Email.deliver/2` from the installation's
+sender, with the first system's inbound address as Reply-To (none when the
+alert is about no system). It first asks
+`Licensing.feature_enabled?(:people_mail)`; without it nothing is sent and
+one `:told` event names who was not mailed. With it, an installation
+whose mail is off or has no sender address also sends nothing, with one
+`:told` event saying so. `Book` itself mails nothing for a low-urgency
+alert or one raised in its rule's quiet hours, and notes which. Each mail sent or failed is a
+`:told` event; the people without a mail address share one. An alert
+raised again sends nothing.

@@ -34,14 +34,24 @@ defmodule Alternera.ExportImport.TenantResources do
       tenant has not got is left unset and the preview says so. The client
       CA bundle (`client_ca_pem`) is a public certificate and travels.
     * a **system** (`Landscape.ExternalSystem`) is matched by its `key`
-      and carries its name, kind, description, lifecycle, criticality and
+      and carries its name, kind, description, lifecycle, criticality, its
+      prose (`what_it_is`, `used_for`, `good_to_know`), `run_by`, `requires_yes` and
       `endpoints`, each a `host_pattern` with its `environment` by name
       (absent for every environment). An update makes the system's
       endpoints the file's: those the file does not list are removed. An
       endpoint that ties with another system's here refuses the system,
-      naming the other one.
+      naming the other one. Its `callers` travel as `%{"client" => name}` or
+      `%{"site" => name}`, found by name here when the systems are written
+      (after the clients and sites); one not here is left out with a
+      warning, and a file without them leaves them as they are.
     * a **dismissed host** is its `host`, created when the tenant has not
       dismissed it; the tenant's other dismissed hosts stay.
+    * a **person** (`Landscape.Person`, format version 21) is matched by its
+      `name` and carries its fields, `stands_in` (another person by name)
+      and `parts`, each a `system` by key with its `part`. An update makes
+      the person's parts the file's. A login does not travel. A stands-in
+      who is neither here nor earlier in the file is left unset, with a
+      warning; a part in a system that is not here refuses the person.
     * a **client** is matched by its `display_name` and carries its
       access settings, with its reverse sites, usage plan and environment
       by name. Its
@@ -74,7 +84,7 @@ defmodule Alternera.ExportImport.TenantResources do
 
   The groups are written in the order they refer to each other:
   environments, variables, reverse sites, clients, systems, dismissed
-  hosts. The importer writes
+  hosts, people. The importer writes
   them before the schemas, API definitions and pipelines, which refer to
   sites and clients.
   """
@@ -90,7 +100,9 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.Landscape.DismissedHost
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Matcher
+  alias Alternera.Landscape.Person
   alias Alternera.Landscape.SystemEndpoint
+  alias Alternera.Landscape.SystemRole
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
   alias Alternera.Testing.Changes.NormalizeEnvironmentSettings
@@ -103,7 +115,8 @@ defmodule Alternera.ExportImport.TenantResources do
     :reverse_sites,
     :clients,
     :systems,
-    :dismissed_hosts
+    :dismissed_hosts,
+    :people
   ]
 
   @resource_types %{
@@ -112,11 +125,17 @@ defmodule Alternera.ExportImport.TenantResources do
     reverse_sites: "reverse_site",
     clients: "client",
     systems: "system",
-    dismissed_hosts: "dismissed_host"
+    dismissed_hosts: "dismissed_host",
+    people: "person"
   }
 
-  @system_fields ~w(name kind description lifecycle criticality)a
+  @system_fields ~w(name kind description lifecycle criticality what_it_is used_for good_to_know
+                     run_by requires_yes)a
   @system_atoms ~w(kind lifecycle criticality)a
+
+  @person_fields ~w(kind title description outside organisation email phone hours team_size
+                     shared_mailbox away_from away_until what_they_decide how_to_work_with
+                     good_to_know sent_alerts sent_requests sent_tasks sent_summary)a
 
   # A new secret with no value is left out rather than refusing the file:
   # the import page has no field for it, and the preview says so.
@@ -186,8 +205,10 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
          {:ok, users} <- read_clients(tenant_id, Keyword.get(opts, :clients, true)),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
-         {:ok, dismissed} <- read(DismissedHost, tenant_id) do
+         {:ok, dismissed} <- read(DismissedHost, tenant_id),
+         {:ok, people} <- read(Person, tenant_id, load: [roles: [:external_system]]) do
       env_names = Map.new(envs, &{&1.id, &1.name})
+      person_names = Map.new(people, &{&1.id, &1.name})
 
       {:ok,
        %{
@@ -199,8 +220,9 @@ defmodule Alternera.ExportImport.TenantResources do
            users
            |> Enum.map(&user_doc(&1, Map.new(sites, fn s -> {s.id, s.name} end), refs))
            |> sort(:clients),
-         systems: systems |> Enum.map(&system_doc(&1, env_names)) |> sort(:systems),
-         dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts)
+         systems: systems |> Enum.map(&system_doc(&1, env_names, refs)) |> sort(:systems),
+         dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts),
+         people: people |> Enum.map(&person_doc(&1, person_names)) |> sort(:people)
        }}
     end
   end
@@ -273,11 +295,12 @@ defmodule Alternera.ExportImport.TenantResources do
     |> compact()
   end
 
-  defp system_doc(system, env_names) do
+  defp system_doc(system, env_names, refs) do
     @system_fields
     |> Map.new(&{to_string(&1), plain(Map.get(system, &1))})
     |> Map.merge(%{
       "key" => system.key,
+      "callers" => caller_docs(system.callers, refs),
       "endpoints" =>
         system.endpoints
         |> List.wrap()
@@ -286,6 +309,25 @@ defmodule Alternera.ExportImport.TenantResources do
     })
     |> compact()
   end
+
+  # A system's clients and sites by name, clients first; one whose record
+  # is gone is left out.
+  defp caller_docs(callers, refs) do
+    docs =
+      for caller <- List.wrap(callers), doc = caller_doc(caller, refs), doc != nil, do: doc
+
+    if docs == [],
+      do: nil,
+      else: Enum.sort_by(docs, &{Map.has_key?(&1, "site"), &1["client"] || &1["site"]})
+  end
+
+  defp caller_doc("client:" <> id, refs),
+    do: refs.client_names |> Map.get(id) |> then(&(&1 && %{"client" => &1}))
+
+  defp caller_doc("site:" <> id, refs),
+    do: refs.site_names |> Map.get(id) |> then(&(&1 && %{"site" => &1}))
+
+  defp caller_doc(_caller, _refs), do: nil
 
   defp endpoint_doc(endpoint, env_names) do
     compact(%{
@@ -296,7 +338,23 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp dismissed_doc(dismissed), do: %{"host" => dismissed.host}
 
+  defp person_doc(person, person_names) do
+    @person_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(person, &1))})
+    |> Map.merge(%{
+      "name" => person.name,
+      "stands_in" => Map.get(person_names, person.stands_in_id),
+      "parts" =>
+        person.roles
+        |> List.wrap()
+        |> Enum.map(&%{"system" => &1.external_system.key, "part" => to_string(&1.part)})
+        |> Enum.sort_by(& &1["system"])
+    })
+    |> compact()
+  end
+
   defp plain(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
+  defp plain(%Date{} = date), do: Date.to_iso8601(date)
   defp plain(values) when is_list(values), do: Enum.map(values, &plain/1)
   defp plain(value), do: value
 
@@ -351,7 +409,18 @@ defmodule Alternera.ExportImport.TenantResources do
       refs = %{
         refs
         | env_ids: Map.merge(names_in(docs, :environments), refs.env_ids),
-          site_ids: Map.merge(names_in(docs, :reverse_sites), refs.site_ids)
+          site_ids: Map.merge(names_in(docs, :reverse_sites), refs.site_ids),
+          client_ids:
+            docs
+            |> Map.get(:clients, [])
+            |> Map.new(&{&1["display_name"], :in_file})
+            |> Map.merge(refs.client_ids),
+          system_ids:
+            docs
+            |> Map.get(:systems, [])
+            |> Map.new(&{&1["key"], :in_file})
+            |> Map.merge(refs.system_ids),
+          person_ids: Map.merge(names_in(docs, :people), refs.person_ids)
       }
 
       results =
@@ -481,6 +550,14 @@ defmodule Alternera.ExportImport.TenantResources do
   defp apply_group(results, group, entries, tenant_id, mode, actor, secrets) do
     with {:ok, stored} <- stored(tenant_id),
          {:ok, refs} <- references(tenant_id) do
+      refs =
+        if group == :people,
+          do: %{
+            refs
+            | person_ids: Map.merge(names_in(%{people: entries}, :people), refs.person_ids)
+          },
+          else: refs
+
       plan = plan(group, entries, stored[group], refs, mode, secrets)
       refused = Enum.map(plan.refused, fn {name, reason} -> "#{name}: #{reason}" end)
 
@@ -500,7 +577,8 @@ defmodule Alternera.ExportImport.TenantResources do
 
       opts = write_opts(tenant_id, actor)
 
-      Enum.reduce(plan.write, results, fn {doc, attrs, existing, _warnings}, acc ->
+      plan.write
+      |> Enum.reduce(results, fn {doc, attrs, existing, _warnings}, acc ->
         name = label(group, key(group, doc))
 
         case write(group, attrs, existing, opts) do
@@ -519,11 +597,57 @@ defmodule Alternera.ExportImport.TenantResources do
             end)
         end
       end)
+      |> set_stands_in(group, plan.write, opts)
     else
       {:error, message} ->
         update_in(results, [group], fn g ->
           %{g | failed: g.failed + length(entries), errors: g.errors ++ [message]}
         end)
+    end
+  end
+
+  # The stand-ins the file adds itself, once every person of the group is
+  # written: each is looked up by name and set where it differs.
+  defp set_stands_in(results, :people, writes, opts) do
+    pending =
+      for {_doc, %{name: name, stands_in_id: {:pending, other}}, _existing, _w} <- writes,
+          do: {name, other}
+
+    if pending == [] do
+      results
+    else
+      case read(Person, opts[:tenant]) do
+        {:ok, people} ->
+          by_name = Map.new(people, &{&1.name, &1})
+          Enum.reduce(pending, results, &set_stand_in(&1, &2, by_name, opts))
+
+        {:error, message} ->
+          update_in(results, [:people], fn g -> %{g | errors: g.errors ++ [message]} end)
+      end
+    end
+  end
+
+  defp set_stands_in(results, _group, _writes, _opts), do: results
+
+  defp set_stand_in({name, other}, results, by_name, opts) do
+    with %Person{} = person <- by_name[name],
+         %Person{id: other_id} <- by_name[other],
+         false <- person.stands_in_id == other_id,
+         {:ok, _} <-
+           person
+           |> Ash.Changeset.for_update(:update, %{stands_in_id: other_id}, opts)
+           |> Ash.update() do
+      results
+    else
+      {:error, error} ->
+        Logger.error("Import: could not set the stand-in of #{name}: #{inspect(error)}")
+
+        update_in(results, [:people], fn g ->
+          %{g | errors: g.errors ++ ["#{name}: stand-in #{other}: #{message(error)}"]}
+        end)
+
+      _skip ->
+        results
     end
   end
 
@@ -551,6 +675,30 @@ defmodule Alternera.ExportImport.TenantResources do
   defp write(:dismissed_hosts, attrs, nil, opts),
     do: DismissedHost |> Ash.Changeset.for_create(:dismiss, attrs, opts) |> Ash.create()
 
+  # The person, then their parts made the file's, in one transaction.
+  defp write(:people, attrs, existing, opts) do
+    {parts, attrs} = Map.pop(attrs, :parts)
+    attrs = Map.reject(attrs, &match?({:stands_in_id, {:pending, _}}, &1))
+
+    Alternera.Repo.transaction(fn ->
+      written =
+        case existing do
+          nil ->
+            Person |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+          %{record: record} ->
+            record |> Ash.Changeset.for_update(:update, attrs, opts) |> Ash.update()
+        end
+
+      with {:ok, person} <- written,
+           :ok <- sync_parts(person, parts, opts) do
+        person
+      else
+        {:error, error} -> Alternera.Repo.rollback(error)
+      end
+    end)
+  end
+
   # The system's fields, then its endpoints made the file's, in one
   # transaction: the ones it no longer lists go before the new ones are
   # added, so an endpoint moved between two of its own patterns never ties
@@ -572,6 +720,46 @@ defmodule Alternera.ExportImport.TenantResources do
   defp write(group, attrs, %{record: record}, opts) do
     attrs = Map.drop(attrs, update_drops(group))
     record |> Ash.Changeset.for_update(:update, attrs, opts) |> Ash.update()
+  end
+
+  defp sync_parts(_person, nil, _opts), do: :ok
+
+  defp sync_parts(person, wanted, opts) do
+    have =
+      SystemRole
+      |> Ash.Query.filter(person_id == ^person.id)
+      |> Ash.read!(Keyword.put(opts, :tenant, person.tenant_id))
+      |> Map.new(&{&1.external_system_id, &1})
+
+    wanted = Map.new(wanted)
+
+    removed = for {system_id, role} <- have, not Map.has_key?(wanted, system_id), do: role
+
+    with :ok <-
+           each_ok(
+             removed,
+             &(&1 |> Ash.Changeset.for_destroy(:destroy, %{}, opts) |> Ash.destroy())
+           ) do
+      each_ok(Map.to_list(wanted), fn {system_id, part} ->
+        result =
+          case Map.get(have, system_id) do
+            nil ->
+              attrs = %{person_id: person.id, external_system_id: system_id, part: part}
+              SystemRole |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+            %{part: ^part} = role ->
+              {:ok, role}
+
+            role ->
+              role |> Ash.Changeset.for_update(:update, %{part: part}, opts) |> Ash.update()
+          end
+
+        case result do
+          {:ok, _role} -> :ok
+          error -> error
+        end
+      end)
+    end
   end
 
   defp sync_endpoints(_system, nil, _opts), do: :ok
@@ -998,17 +1186,122 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp attrs(:systems, doc, _existing, refs, _supplied) do
     with {:ok, fields} <- typed_fields(doc, @system_fields, @system_atoms),
-         {:ok, endpoints} <- endpoint_attrs(doc, refs) do
+         {:ok, endpoints} <- endpoint_attrs(doc, refs),
+         {:ok, callers, warnings} <- caller_attrs(doc, refs) do
       attrs = Map.put(fields, :key, doc["key"])
       attrs = if endpoints, do: Map.put(attrs, :endpoints, endpoints), else: attrs
-      {:ok, attrs, []}
+      attrs = if callers, do: Map.put(attrs, :callers, callers), else: attrs
+      {:ok, attrs, warnings}
     end
   end
 
   defp attrs(:dismissed_hosts, doc, _existing, _refs, _supplied),
     do: {:ok, %{host: doc["host"]}, []}
 
+  defp attrs(:people, doc, _existing, refs, _supplied) do
+    with {:ok, fields} <- typed_fields(doc, @person_fields, [:kind]),
+         {:ok, parts} <- part_attrs(doc, refs) do
+      # A stand-in the file adds is set once the whole group is written
+      # (`set_stands_in/3`): it may come later in the file than the person.
+      {stands_in, warnings} =
+        case Map.get(refs.person_ids, doc["stands_in"]) do
+          :in_file -> {{:pending, doc["stands_in"]}, []}
+          _ -> lookup(refs.person_ids, doc["stands_in"], "stands-in")
+        end
+
+      attrs =
+        fields
+        |> Map.put(:name, doc["name"])
+        |> stated(doc, stands_in: {:stands_in_id, stands_in})
+        |> then(&if(parts, do: Map.put(&1, :parts, parts), else: &1))
+
+      {:ok, attrs, warnings}
+    end
+  end
+
+  # Left out, a person's parts stay as they are.
+  defp part_attrs(%{"parts" => parts}, refs) when is_list(parts) do
+    Enum.reduce_while(parts, {:ok, []}, fn
+      %{"system" => key, "part" => part}, {:ok, acc} when is_binary(key) ->
+        with {:ok, system_id} <- part_system(key, refs),
+             part when not is_nil(part) <- Enum.find(SystemRole.parts(), &(to_string(&1) == part)) do
+          {:cont, {:ok, [{system_id, part} | acc]}}
+        else
+          {:error, reason} ->
+            {:halt, {:error, reason}}
+
+          nil ->
+            {:halt,
+             {:error,
+              "part #{inspect(part)} is not one of decides, looks_after, is_told, outside_contact"}}
+        end
+
+      other, _acc ->
+        {:halt, {:error, "part #{inspect(other)} names no system"}}
+    end)
+    |> case do
+      {:ok, parts} -> {:ok, Enum.reverse(parts)}
+      error -> error
+    end
+  end
+
+  defp part_attrs(%{"parts" => other}, _refs),
+    do: {:error, "parts is #{inspect(other)}, not a list"}
+
+  defp part_attrs(_doc, _refs), do: {:ok, nil}
+
+  defp part_system(key, refs) do
+    case Map.get(refs.system_ids, key) do
+      nil ->
+        {:error,
+         "its part names the system #{inspect(key)}, which is neither here nor in the file"}
+
+      # Only the preview gets here: the systems are written before the people.
+      :in_file ->
+        {:ok, key}
+
+      id ->
+        {:ok, id}
+    end
+  end
+
   # Left out, a system's endpoints stay as they are.
+  # A system's clients and sites by name. Left out, they stay as they are;
+  # a name not here is left out with a warning. One the file writes itself
+  # is found when the import writes the systems, after the clients and
+  # sites (the preview has no id for it yet and leaves it out).
+  defp caller_attrs(%{"callers" => callers}, refs) when is_list(callers) do
+    Enum.reduce_while(callers, {:ok, [], []}, fn caller, {:ok, acc, warnings} ->
+      case caller_ref(caller, refs) do
+        {:ok, nil, warning} -> {:cont, {:ok, acc, warnings ++ List.wrap(warning)}}
+        {:ok, ref, _} -> {:cont, {:ok, acc ++ [ref], warnings}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp caller_attrs(%{"callers" => other}, _refs),
+    do: {:error, "callers is #{inspect(other)}, not a list"}
+
+  defp caller_attrs(_doc, _refs), do: {:ok, nil, []}
+
+  defp caller_ref(%{"client" => name}, refs) when is_binary(name),
+    do: caller_id(refs.client_ids, name, "client", "client:")
+
+  defp caller_ref(%{"site" => name}, refs) when is_binary(name),
+    do: caller_id(refs.site_ids, name, "site", "site:")
+
+  defp caller_ref(other, _refs),
+    do: {:error, "caller #{inspect(other)} is not a client or a site by name"}
+
+  defp caller_id(ids, name, what, prefix) do
+    case Map.get(ids, name) do
+      nil -> {:ok, nil, "its #{what} #{inspect(name)} is not here: left out"}
+      :in_file -> {:ok, nil, nil}
+      id -> {:ok, prefix <> to_string(id), nil}
+    end
+  end
+
   defp endpoint_attrs(%{"endpoints" => endpoints}, refs) when is_list(endpoints) do
     Enum.reduce_while(endpoints, {:ok, []}, fn
       %{"host_pattern" => pattern} = endpoint, {:ok, acc} when is_binary(pattern) ->
@@ -1172,9 +1465,11 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
          {:ok, users} <- read(Client, tenant_id),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
-         {:ok, dismissed} <- read(DismissedHost, tenant_id) do
+         {:ok, dismissed} <- read(DismissedHost, tenant_id),
+         {:ok, people} <- read(Person, tenant_id, load: [roles: [:external_system]]) do
       env_names = Map.new(envs, &{&1.id, &1.name})
       site_names = Map.new(sites, &{&1.id, &1.name})
+      person_names = Map.new(people, &{&1.id, &1.name})
 
       {:ok,
        %{
@@ -1182,8 +1477,9 @@ defmodule Alternera.ExportImport.TenantResources do
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
          clients: by_key(:clients, users, &user_doc(&1, site_names, refs)),
-         systems: by_key(:systems, systems, &system_doc(&1, env_names)),
-         dismissed_hosts: by_key(:dismissed_hosts, dismissed, &dismissed_doc/1)
+         systems: by_key(:systems, systems, &system_doc(&1, env_names, refs)),
+         dismissed_hosts: by_key(:dismissed_hosts, dismissed, &dismissed_doc/1),
+         people: by_key(:people, people, &person_doc(&1, person_names))
        }}
     end
   end
@@ -1216,10 +1512,16 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, sites} <- read(ReverseSite, tenant_id),
          {:ok, plans} <- read(UsagePlan, tenant_id),
          {:ok, issuers} <- read(TrustedIssuer, tenant_id),
-         {:ok, certs} <- read(ServerCertificate, tenant_id) do
+         {:ok, certs} <- read(ServerCertificate, tenant_id),
+         {:ok, systems} <- read(ExternalSystem, tenant_id),
+         {:ok, clients} <- read(Client, tenant_id),
+         {:ok, people} <- read(Person, tenant_id) do
       {:ok,
        %{
          tenant_id: tenant_id,
+         client_ids: unique_ids(clients, :display_name),
+         client_names: Map.new(clients, &{to_string(&1.id), &1.display_name}),
+         site_names: Map.new(sites, &{to_string(&1.id), &1.name}),
          env_ids: unique_ids(envs, :name),
          env_names: Map.new(envs, &{&1.id, &1.name}),
          site_ids: unique_ids(sites, :name),
@@ -1228,7 +1530,9 @@ defmodule Alternera.ExportImport.TenantResources do
          issuer_ids: unique_ids(issuers, :name),
          issuer_names: Map.new(issuers, &{&1.id, &1.name}),
          certificate_ids: unique_ids(certs, :name),
-         certificate_names: Map.new(certs, &{&1.id, &1.name})
+         certificate_names: Map.new(certs, &{&1.id, &1.name}),
+         system_ids: unique_ids(systems, :key),
+         person_ids: unique_ids(people, :name)
        }}
     end
   end
@@ -1271,4 +1575,5 @@ defmodule Alternera.ExportImport.TenantResources do
   defp resource_label(ServerCertificate), do: "server certificates"
   defp resource_label(ExternalSystem), do: "systems"
   defp resource_label(DismissedHost), do: "dismissed hosts"
+  defp resource_label(Person), do: "people"
 end

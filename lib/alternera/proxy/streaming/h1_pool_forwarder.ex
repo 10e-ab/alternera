@@ -12367,8 +12367,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     ctx =
       case Map.get(state, :forward_call) do
-        %{parent_exchange_id: parent} when is_binary(parent) ->
-          Map.put(ctx, :parent_exchange_id, parent)
+        %{parent_exchange_id: parent} = call when is_binary(parent) ->
+          ctx
+          |> Map.put(:parent_exchange_id, parent)
+          |> then(
+            &if(is_binary(call[:made_by]), do: Map.put(&1, :made_by, call.made_by), else: &1)
+          )
 
         _ ->
           ctx

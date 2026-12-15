@@ -18,7 +18,17 @@ defmodule Alternera.ExportImport.Importer do
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.ApiDefinitionImport
   alias Alternera.ExportImport.{Archive, Exporter, Format, Hooks, Refusals, StepFiles}
-  alias Alternera.ExportImport.{ReleaseDirectory, ResourceRecords, TenantResources}
+
+  alias Alternera.ExportImport.{
+    AlertRecords,
+    ConversationRecords,
+    IntakeRecords,
+    ReleaseDirectory,
+    ResourceRecords,
+    TenantResources,
+    WorkRecords
+  }
+
   alias Alternera.HostPattern.Upgrade
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions
@@ -1366,7 +1376,7 @@ defmodule Alternera.ExportImport.Importer do
   `:include_environments`, `:include_variables`, `:include_reverse_sites`
   and `:include_clients` leave a group out. Systems and dismissed hosts
   (format version 19) are written after them, matched by key and by host;
-  `:include_systems` and `:include_dismissed_hosts` leave them out. `:secrets` holds the
+  `:include_systems`, `:include_dismissed_hosts` and `:include_people` leave them out. `:secrets` holds the
   values of the file's secret variables by name (`"KEY"`, or
   `"<environment>/KEY"`): one the tenant has keeps its stored value when
   none is given, and a new one without a value is refused. A client
@@ -1377,6 +1387,12 @@ defmodule Alternera.ExportImport.Importer do
   (`ResourceRecords.apply/5`); `:include_resources` (default `true`)
   leaves them out. A file of a resource this build does not host is
   skipped with its refusal.
+
+  Intake types and intakes (format version 22) are written last, after
+  the pipelines and API definitions their links and answers name
+  (`IntakeRecords.apply/5`), into `results.intake_types` and
+  `results.intakes`; `:include_intake_types` and `:include_intakes`
+  (default `true`) leave them out.
 
   `:git` (`%{branch: …, commit: …}`) is where a release read from a git
   branch came from: its release keeps it in `imported_from["git"]`.
@@ -1519,10 +1535,55 @@ defmodule Alternera.ExportImport.Importer do
           do: import_recipes(parsed, tenant_id, mode, actor, results),
           else: results
 
+      # After everything an intake's answers and links may name.
+      results =
+        IntakeRecords.apply(
+          results,
+          included(parsed, :intake_types, opts),
+          included(parsed, :intakes, opts),
+          tenant_id,
+          mode
+        )
+
+      # Last: a conversation is on a request, a system or a person.
+      results =
+        ConversationRecords.apply(
+          results,
+          conversations(parsed, :conversation_messages, opts),
+          conversations(parsed, :conversation_files, opts),
+          tenant_id
+        )
+
+      # Tasks (format 24) come from a request or a system.
+      results = WorkRecords.apply(results, conversations(parsed, :work_tasks, opts), tenant_id)
+
+      # Alerts (format 25) are on a system; the rules' settings stand alone;
+      # the Solved before entries, which travel with the alerts, come after
+      # them, since an entry names alerts.
+      results =
+        AlertRecords.apply(
+          results,
+          conversations(parsed, :alerts, opts),
+          Map.get(parsed, :alert_rules, []),
+          conversations(parsed, :alert_entries, opts),
+          tenant_id
+        )
+
       Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
 
       {:ok, results}
     end
+  end
+
+  # The file's intake types or intakes (format 22), none when
+  # `:include_intake_types` or `:include_intakes` is false.
+  # The file's conversations (format 23), which travel with its requests:
+  # none when `:include_intakes` is false.
+  defp conversations(parsed, group, opts),
+    do: if(Keyword.get(opts, :include_intakes, true), do: Map.get(parsed, group, []), else: [])
+
+  defp included(parsed, group, opts) do
+    if Keyword.get(opts, :"include_#{group}", true), do: Map.get(parsed, group, []), else: []
   end
 
   @resource_includes [
@@ -1531,7 +1592,8 @@ defmodule Alternera.ExportImport.Importer do
     reverse_sites: :include_reverse_sites,
     clients: :include_clients,
     systems: :include_systems,
-    dismissed_hosts: :include_dismissed_hosts
+    dismissed_hosts: :include_dismissed_hosts,
+    people: :include_people
   ]
 
   # The groups of `@resource_includes` the file has entries of, in that
@@ -2064,6 +2126,30 @@ defmodule Alternera.ExportImport.Importer do
 
     {resource_records, record_errors} = documents(resource_records, "resource records")
 
+    {intake_types, intake_type_errors} =
+      archive |> Map.get(:intake_types, []) |> Enum.reverse() |> documents("intake type")
+
+    {intakes, intake_errors} =
+      archive |> Map.get(:intakes, []) |> Enum.reverse() |> documents("intake")
+
+    {conversation_messages, message_errors} =
+      archive |> Map.get(:conversation_messages, []) |> Enum.reverse() |> documents("message")
+
+    {conversation_files, file_errors} =
+      archive |> Map.get(:conversation_files, []) |> Enum.reverse() |> documents("file")
+
+    {work_tasks, task_errors} =
+      archive |> Map.get(:work_tasks, []) |> Enum.reverse() |> documents("task")
+
+    {alerts, alert_errors} =
+      archive |> Map.get(:alerts, []) |> Enum.reverse() |> documents("alert")
+
+    {alert_rules, alert_rule_errors} =
+      archive |> Map.get(:alert_rules, []) |> Enum.reverse() |> documents("alert rule")
+
+    {alert_entries, alert_entry_errors} =
+      archive |> Map.get(:alert_entries, []) |> Enum.reverse() |> documents("alert entry")
+
     record_errors =
       Enum.map(unreadable, fn {:unreadable, file, message} ->
         "#{file} is not valid JSON (#{message}); its records were not imported"
@@ -2093,6 +2179,14 @@ defmodule Alternera.ExportImport.Importer do
       api_definitions: api_definitions,
       tenant_resources: tenant_resources,
       resource_records: resource_records,
+      intake_types: intake_types,
+      intakes: intakes,
+      conversation_messages: conversation_messages,
+      conversation_files: conversation_files,
+      work_tasks: work_tasks,
+      alerts: alerts,
+      alert_rules: alert_rules,
+      alert_entries: alert_entries,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
@@ -2101,7 +2195,18 @@ defmodule Alternera.ExportImport.Importer do
           pipeline_errors ++
           recipe_errors ++
           schema_errors ++
-          definition_errors ++ resource_errors ++ record_errors ++ settings_errors
+          definition_errors ++
+          resource_errors ++
+          record_errors ++
+          intake_type_errors ++
+          intake_errors ++
+          message_errors ++
+          file_errors ++
+          task_errors ++
+          alert_errors ++
+          alert_rule_errors ++
+          alert_entry_errors ++
+          settings_errors
     }
     |> carry_files(StepFiles.from_entries(Map.get(archive, :files, %{})))
   end
@@ -2496,6 +2601,51 @@ defmodule Alternera.ExportImport.Importer do
         do: ResourceRecords.preview(Map.get(parsed, :resource_records, []), tenant_id, mode),
         else: {%{}, [], []}
 
+    # Intake types and intakes (format 22).
+    {intake_summary, intake_changes, intake_errors, intake_warnings} =
+      IntakeRecords.preview(
+        included(parsed, :intake_types, opts),
+        included(parsed, :intakes, opts),
+        tenant_id,
+        mode
+      )
+
+    # Conversations (format 22): a message or file that cannot be placed
+    # is a warning, since the rest of the import stands without it.
+    {conversation_summary, conversation_changes, conversation_warnings} =
+      ConversationRecords.preview(
+        conversations(parsed, :conversation_messages, opts),
+        conversations(parsed, :conversation_files, opts),
+        tenant_id,
+        %{
+          intakes: included(parsed, :intakes, opts),
+          systems: get_in(parsed, [:tenant_resources, :systems]) || [],
+          people: get_in(parsed, [:tenant_resources, :people]) || []
+        }
+      )
+
+    # Tasks (format 23): one that cannot be placed is a warning, likewise.
+    {task_summary, task_changes, task_warnings} =
+      WorkRecords.preview(
+        conversations(parsed, :work_tasks, opts),
+        tenant_id,
+        %{
+          intakes: included(parsed, :intakes, opts),
+          systems: get_in(parsed, [:tenant_resources, :systems]) || []
+        }
+      )
+
+    # Alerts, the rules' settings and the Solved before entries (format
+    # 24): one that cannot be placed is a warning, likewise.
+    {alert_summary, alert_changes, alert_warnings} =
+      AlertRecords.preview(
+        conversations(parsed, :alerts, opts),
+        Map.get(parsed, :alert_rules, []),
+        conversations(parsed, :alert_entries, opts),
+        tenant_id,
+        %{systems: get_in(parsed, [:tenant_resources, :systems]) || []}
+      )
+
     # What the page left out is still listed, marked `left_out: true`, so
     # that it can be ticked back in; it is not counted and none of its
     # errors stand in the way.
@@ -2519,12 +2669,16 @@ defmodule Alternera.ExportImport.Importer do
         definition_errors ++
         test_errors ++
         written_pipeline_errors(pipeline_errors ++ file_errors, opts) ++
-        recipe_errors ++ context_read_errors(refused)
+        recipe_errors ++ intake_errors ++ context_read_errors(refused)
 
     changes =
       resource_changes ++
         record_changes ++
-        schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
+        schema_changes ++
+        definition_changes ++
+        test_changes ++
+        pipeline_changes ++
+        recipe_changes ++ intake_changes ++ conversation_changes ++ task_changes ++ alert_changes
 
     warnings =
       warnings ++
@@ -2541,6 +2695,10 @@ defmodule Alternera.ExportImport.Importer do
         record_warnings ++
         schema_warnings ++
         definition_warnings ++
+        intake_warnings ++
+        conversation_warnings ++
+        task_warnings ++
+        alert_warnings ++
         switch_warnings(parsed.settings)
 
     preview = %{
@@ -2550,7 +2708,12 @@ defmodule Alternera.ExportImport.Importer do
       warnings: warnings,
       mode: mode,
       summary:
-        Map.merge(resource_summary, %{
+        resource_summary
+        |> Map.merge(intake_summary)
+        |> Map.merge(conversation_summary)
+        |> Map.merge(task_summary)
+        |> Map.merge(alert_summary)
+        |> Map.merge(%{
           tests: test_summary,
           pipelines: pipeline_summary,
           recipes: recipe_summary,

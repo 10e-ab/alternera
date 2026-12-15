@@ -1,0 +1,257 @@
+defmodule AlterneraWeb.WelcomeLive do
+  @moduledoc """
+  The first time a guest comes in (plan 072 phase 9,
+  `stakeholder-login-page.html` screen 3), at `/welcome/:token`, the link
+  in the invitation: the guest checks the name others see, how they sign
+  in from now on (a link by mail, or a password they set here), and what
+  they are told by mail, and "Go to my view" signs them in.
+
+  The invitation's token is AshAuthentication's (the `:invitation`
+  strategy). Opening the page only checks it, so a mail scanner that opens
+  the link uses nothing up. "Go to my view" saves the choices
+  (`GuestLogins.accept/2`) and posts the token to the strategy's sign-in
+  route, which uses it once and makes the session in the same controller
+  as every other sign-in. An invitation that is unknown, opened already or
+  past its seven days says so.
+  """
+
+  use AlterneraWeb, :live_view
+
+  require Logger
+
+  alias Alternera.Accounts.GuestLogins
+  alias Alternera.Landscape.Guests
+
+  @impl true
+  def mount(%{"token" => token}, _session, socket) do
+    socket =
+      socket
+      |> assign(:page_title, "Welcome")
+      |> assign(:token, token)
+      |> assign(:sign_in?, false)
+      |> assign(:error, nil)
+
+    case GuestLogins.by_invitation(token) do
+      {:ok, login} ->
+        case Guests.person_of(login) do
+          {:ok, person} ->
+            {:ok,
+             socket
+             |> assign(:state, :open)
+             |> assign(:login, login)
+             |> assign(:person, person)
+             |> assign(:inviter, inviter(login))
+             |> assign(:form, form(person, login))}
+
+          {:error, _} ->
+            {:ok, assign(socket, :state, :not_found)}
+        end
+
+      {:error, state} ->
+        Logger.info("Welcome: an invitation that is #{state} was opened")
+        {:ok, assign(socket, :state, state)}
+    end
+  end
+
+  defp form(person, login) do
+    to_form(
+      %{
+        "name" => person.name,
+        "sign_in_with" => to_string(login.sign_in_with),
+        "sent_alerts" => to_string(person.sent_alerts),
+        "sent_requests" => to_string(person.sent_requests),
+        "sent_summary" => to_string(person.sent_summary)
+      },
+      as: :welcome
+    )
+  end
+
+  defp inviter(%{invited_by_id: nil}), do: "The admin"
+
+  defp inviter(login) do
+    case Ash.get(Alternera.Accounts.User, login.invited_by_id, actor: Alternera.SystemActor.new()) do
+      {:ok, user} -> user.name || to_string(user.email)
+      {:error, _} -> "The admin"
+    end
+  end
+
+  @impl true
+  def handle_event("change", %{"welcome" => params}, socket),
+    do: {:noreply, assign(socket, :form, to_form(params, as: :welcome))}
+
+  def handle_event("go", %{"welcome" => params}, %{assigns: %{state: :open}} = socket) do
+    %{login: login, person: person} = socket.assigns
+
+    with {:ok, _person} <- Guests.settle(person, params),
+         {:ok, _user} <- GuestLogins.accept(login, params) do
+      {:noreply, assign(socket, sign_in?: true, error: nil)}
+    else
+      {:error, message} ->
+        Logger.warning("Welcome: login #{login.id} could not come in: #{message}")
+        {:noreply, assign(socket, error: message, form: to_form(params, as: :welcome))}
+    end
+  end
+
+  def handle_event("go", _params, socket), do: {:noreply, socket}
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <main class="min-h-screen bg-gray-100 dark:bg-slate-900">
+      <div class="alternera-gate">
+        <div class="alternera-card alternera-gate-box" id="welcome">
+          <div class="alternera-gate-brand">
+            <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" /> Alternera
+          </div>
+          <%= if @state == :open do %>
+            <h1>Welcome, {first_name(@person.name)}</h1>
+            <p>{@inviter} invited you. Check these things and you are in.</p>
+            <.callout :if={@error} kind={:error} id="welcome-error">{@error}</.callout>
+            <.form
+              for={@form}
+              id="welcome-form"
+              phx-change="change"
+              phx-submit="go"
+              class="grid gap-4"
+            >
+              <div>
+                <label class="f" for="welcome-name">Your name, as others see it</label>
+                <input
+                  id="welcome-name"
+                  name="welcome[name]"
+                  value={@form[:name].value}
+                  class="alternera-input w-full"
+                  required
+                />
+              </div>
+              <div>
+                <span class="f block text-xs mb-1" style="color:var(--alternera-page-muted)">
+                  How you sign in from now on
+                </span>
+                <div class="alternera-how" role="radiogroup" aria-label="How you sign in">
+                  <label>
+                    <input
+                      class="alternera-radio"
+                      type="radio"
+                      name="welcome[sign_in_with]"
+                      value="link"
+                      id="welcome-link"
+                      checked={@form[:sign_in_with].value != "password"}
+                    />
+                    <span>
+                      A link to {@login.user.email} each time
+                      <small>Nothing to remember. Each link works once, for 15 minutes.</small>
+                    </span>
+                  </label>
+                  <label>
+                    <input
+                      class="alternera-radio"
+                      type="radio"
+                      name="welcome[sign_in_with]"
+                      value="password"
+                      id="welcome-password-way"
+                      checked={@form[:sign_in_with].value == "password"}
+                    />
+                    <span>
+                      A password you choose <small>At least 8 characters. Nobody else sees it.</small>
+                    </span>
+                  </label>
+                </div>
+              </div>
+              <div :if={@form[:sign_in_with].value == "password"} class="grid gap-2">
+                <div>
+                  <label class="f" for="welcome-password">Password</label>
+                  <input
+                    id="welcome-password"
+                    type="password"
+                    name="welcome[password]"
+                    autocomplete="new-password"
+                    class="alternera-input w-full"
+                  />
+                </div>
+                <div>
+                  <label class="f" for="welcome-password-again">The password again</label>
+                  <input
+                    id="welcome-password-again"
+                    type="password"
+                    name="welcome[password_confirmation]"
+                    autocomplete="new-password"
+                    class="alternera-input w-full"
+                  />
+                </div>
+              </div>
+              <div>
+                <span class="f block text-xs mb-1" style="color:var(--alternera-page-muted)">
+                  Tell me by mail about
+                </span>
+                <label :for={{field, label, hint} <- mail_choices(@person)} class="alternera-opt">
+                  <input type="hidden" name={"welcome[#{field}]"} value="false" />
+                  <input
+                    type="checkbox"
+                    class="alternera-check"
+                    id={"welcome-#{field}"}
+                    name={"welcome[#{field}]"}
+                    value="true"
+                    checked={@form[field].value == "true"}
+                  />
+                  <span><span>{label}</span><small :if={hint}>{hint}</small></span>
+                </label>
+              </div>
+              <button type="submit" id="welcome-go" class="alternera-btn alternera-btn-primary">
+                Go to my view
+              </button>
+            </.form>
+            <.form
+              for={%{}}
+              id="welcome-sign-in"
+              action={~p"/auth/user/invitation"}
+              method="post"
+              phx-trigger-action={@sign_in?}
+              class="hidden"
+            >
+              <input type="hidden" name="token" value={@token} />
+            </.form>
+          <% else %>
+            <h1>
+              {if @state == :expired,
+                do: "This invitation has run out",
+                else: "This invitation does not work"}
+            </h1>
+            <p>
+              {if @state == :expired,
+                do: "An invitation works for seven days. Ask whoever invited you to send it again.",
+                else:
+                  "It may have been opened already, withdrawn or sent again with a new link. If you have a login, sign in."}
+            </p>
+            <.link
+              navigate={~p"/sign-in"}
+              class="alternera-btn alternera-btn-secondary"
+              id="welcome-sign-in-link"
+            >
+              Go to sign in
+            </.link>
+          <% end %>
+        </div>
+      </div>
+    </main>
+    """
+  end
+
+  @doc false
+  def first_name(name), do: name |> String.split() |> List.first() || name
+
+  @doc false
+  def mail_choices(person) do
+    watched =
+      person.roles
+      |> Enum.filter(&(&1.part in [:decides, :looks_after, :is_told]))
+      |> Enum.map_join(", ", & &1.external_system.name)
+
+    [
+      {"sent_alerts", if(watched == "", do: "Alerts on my systems", else: "Alerts on #{watched}"),
+       "When one opens and when it is over"},
+      {"sent_requests", "Requests that need my yes, and questions to me", nil},
+      {"sent_summary", "A summary every Monday", nil}
+    ]
+  end
+end

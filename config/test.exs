@@ -386,3 +386,8 @@ config :alternera, :trigger_test_sources, %{
 # Tests reach a bare repository on disk (`Pipelines.Git`); installations do
 # not: a local path or file:// would read the machine's own files.
 config :alternera, :git_allowed_protocols, ~w(ssh https file)
+
+# Mail forwarded to Alternera (plan 072 phase 8).
+config :alternera, Alternera.MailAddresses, domain: "mail.test"
+config :alternera, AlterneraWeb.MailInboundController, secret: "test-mail-secret"
+config :alternera, Alternera.Alerts.Mail, async: false

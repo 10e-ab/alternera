@@ -1,0 +1,122 @@
+defmodule Alternera.Mcp.ConversationToolsTest do
+  @moduledoc """
+  The conversation MCP tools (plan 072 phase 4): reading and adding
+  messages on a request, system or person named as on the pages,
+  suggestions that wait for a person, pages written and read, a text
+  file's content, and an assistant conversation's key writing as the
+  assistant.
+  """
+
+  use Alternera.DataCase, async: true
+
+  alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
+  alias Alternera.Landscape.Systems
+  alias Alternera.Mcp.ConversationTools
+  alias Alternera.TestHelpers
+
+  setup do
+    tenant = TestHelpers.create_tenant()
+    actor = TestHelpers.member_with_key(tenant, :log_viewer)
+
+    {:ok, erp} =
+      Systems.create(tenant.id, Alternera.SystemActor.new(), %{key: "erp", name: "ERP"})
+
+    {:ok, types} = Types.list(tenant.id, actor)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+    {:ok, request} = Submissions.start(tenant.id, actor, type.id, "Orders", %{})
+
+    {:ok, request} =
+      Submissions.save(request, actor, %{systems: [%{"id" => erp.id, "role" => "receives"}]})
+
+    {:ok, tenant: tenant, actor: actor, erp: erp, request: request}
+  end
+
+  defp run(action, args, ctx, actor \\ nil) do
+    ConversationTools
+    |> Ash.ActionInput.for_action(action, args, actor: actor || ctx.actor, tenant: ctx.tenant.id)
+    |> Ash.run_action()
+  end
+
+  defp as_assistant(actor) do
+    key = Map.put(actor.__metadata__.api_key, :conversation_id, Ecto.UUID.generate())
+    Map.put(actor, :__metadata__, Map.put(actor.__metadata__, :api_key, key))
+  end
+
+  test "messages are added and listed by request, system key and person", ctx do
+    assert {:ok, %{kind: :mail, author: "Sam Cole"}} =
+             run(
+               :add_message,
+               %{
+                 on: "request",
+                 id: ctx.request.id,
+                 kind: :mail,
+                 author: "Sam Cole",
+                 body: "Fine."
+               },
+               ctx
+             )
+
+    assert {:ok, %{kind: :note}} =
+             run(:add_message, %{on: "system", id: "erp", body: "Down on Sundays."}, ctx)
+
+    assert {:ok, %{count: 2, messages: [first, _]}} =
+             run(:list_messages, %{on: "system", id: "erp"}, ctx)
+
+    assert first.on_request == "Orders"
+
+    assert {:error, error} = run(:list_messages, %{on: "system", id: "nope"}, ctx)
+    assert Exception.message(error) =~ "System not found"
+  end
+
+  test "the assistant writes as itself and its suggestions wait for a person", ctx do
+    assistant = as_assistant(ctx.actor)
+
+    assert {:ok, %{id: id, kind: :assistant, author: "Assistant"}} =
+             run(
+               :add_message,
+               %{on: "request", id: ctx.request.id, body: "I read the mail."},
+               ctx,
+               assistant
+             )
+
+    assert {:ok, %{suggestions: [%{"state" => "open", "answer" => "error_handling"}]}} =
+             run(
+               :suggest_answers,
+               %{message: id, suggestions: [%{"answer" => "error_handling", "value" => "Retry"}]},
+               ctx,
+               assistant
+             )
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    refute Map.has_key?(request.answers, "error_handling")
+  end
+
+  test "pages are written, changed and read; a text file's content is read", ctx do
+    assistant = as_assistant(ctx.actor)
+
+    assert {:ok, %{id: page, drafted: true, origin: "Drafted by the assistant"}} =
+             run(
+               :write_page,
+               %{on: "system", id: "erp", name: "Runbook", body: "Restart it."},
+               ctx,
+               assistant
+             )
+
+    assert {:ok, %{name: "Runbook v2"}} =
+             run(:write_page, %{page: page, name: "Runbook v2"}, ctx, assistant)
+
+    assert {:ok, %{text: "Restart it."}} = run(:read_file, %{file: page}, ctx)
+
+    {:ok, file} =
+      Threads.upload(ctx.tenant.id, ctx.actor, {:system, ctx.erp.id}, %{
+        name: "a.json",
+        media_type: "application/json",
+        data: "{}"
+      })
+
+    assert {:ok, %{text: "{}"}} = run(:read_file, %{file: file.id}, ctx)
+    assert {:ok, %{count: 2}} = run(:list_files, %{on: "system", id: "erp"}, ctx)
+  end
+end

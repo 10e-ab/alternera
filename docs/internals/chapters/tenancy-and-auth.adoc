@@ -82,8 +82,9 @@ settings that the rest of the system reads.
   authorization; use it only where no user is acting.
 |===
 
-Web sign-in is AshAuthentication with the password strategy; API keys use
-its API-key strategy. Without the `multi_user` feature there is exactly
+Web sign-in is AshAuthentication with the password strategy, and for
+guests the magic-link strategy (see <<Guest logins>>); API keys use its
+API-key strategy. Without the `multi_user` feature there is exactly
 one usable login, the literal username `admin` rather than an email
 (`Preparations.FreeModeAdminSignIn` maps it to the super admin and
 refuses everything else), and password reset by email is refused
@@ -463,6 +464,139 @@ whose name holds `password`, `secret`, `token`, `api_key` or
 comes back as a `Forbidden` holding an `AuthenticationFailed` beside any
 other refusal of the same submit, so `SecurityTab` looks for it among the
 errors to answer "Current password is incorrect".
+
+=== Guest logins
+
+A guest (plan 072 phase 9) is a person in People whom a tenant admin
+invited to log in: a `UserTenantMembership` with the role `:guest`, which
+only the system's `:add_guest` action gives (`:create` and `:update`
+refuse the role). `Accounts.GuestLogin` holds the invitation and its
+history beside it: the tenant, the user, the person's id, how the guest signs in
+(`:link` or `:password`), the invitation (the jti of its token, when the
+token runs out, and its text), when it was opened, when the guest was
+last here and when a link was last mailed, and `events`, newest first and
+at most 50. Its policies let a tenant admin read the logins of the tenant
+and a user their own, and refuse every write except the system's:
+`Accounts.GuestLogins` writes after checking the admin, the `multi_user`
+feature and that mail is on. `Landscape.Guests` is the person's side: it
+drafts the invitation from the person's parts and ties the person
+(`Person.user_id`) to the user.
+
+The user is found by address or made with `User.create_guest`, with no
+password (`hashed_password` is nil; the password strategy's sign-in
+leaves such a user out). A super admin, or a member of the tenant, is
+refused.
+
+The invitation's token is AshAuthentication's, of a second magic link
+strategy on `User`, `:invitation`: seven days, single use,
+`require_interaction?`, no registration. `GuestLogins` asks it for a token
+(`MagicLink.request_token_for/2`, stored in `Accounts.Token` like every
+token), mails it with the admin's text, and keeps only its `jti`, which
+is no secret. Sending the invitation again, withdrawing it and a mail
+that did not go out revoke the token by its `jti`
+(`TokenResource.Actions.revoke_jti/3`). Opening the invitation
+(`AlterneraWeb.WelcomeLive`, `/welcome/:token`) only checks the token
+(`Jwt.verify/2`: signature, expiry, not revoked) and finds the login
+whose current `jti` it is, so a mail scanner that opens the link uses
+nothing up; a token still current but past its seven days says it has
+run out. "Go to my view" sets the name, the way of signing in
+(`:set_guest_password` hashes a chosen password with the password
+strategy's own change and, like every password-changing action, revokes
+the user's tokens), the person's mail choices, clears the `jti` and posts
+the token to the `:invitation` strategy's sign-in route, which uses it
+once; the session comes from `AuthController.success/4` like any other.
+The strategy's request route has nothing to send: its sender,
+`Senders.InvitationRequested`, logs and drops the request, and
+`AuthController.success/4` answers any request route with no user the
+same way whatever the address.
+
+The `:magic_link` strategy signs a guest in with a link by mail: 15
+minutes, single use, `require_interaction?` (the mail's link opens
+`AlterneraWeb.SignInLinkLive`, one button that posts the token, so a mail
+scanner that opens links does not use it up) and no registration. Its
+sender, `Senders.SendSignInLink`, sends only to a guest whose login signs
+in with a link, at most once every 30 seconds; the sign-in page's own form
+(`SignInLive`; the strategy's stock form is hidden through
+`AuthOverrides`) says "Check your mail" whatever the address.
+`AuthController.failure/3` sends a link that has run out to
+`/sign-in?link=expired`, and so does an invitation refused at sign-in.
+`create_guest` and both link sign-ins are in `confirm_new_user`'s
+`auto_confirm_actions`: the invitation and the link prove the address.
+
+A person may also handle a client's API keys: `Landscape.ClientPart`
+(table `client_parts`, part `:handles_keys`, versions kept), which only a
+tenant admin gives and which no other part brings along. The right is an
+Ash policy on `Accounts.ClientApiKey`: `Checks.HandlesClientKeys`, a
+filter for reading, `:phase_out`, `:end_now` and destroy, and
+`Checks.HandlesClientKeys.Create` for making one. Both ask the database
+whether the actor's person has the part in the key's client and an
+enabled membership (any role, a guest's included) in its tenant, in SQL
+because Accounts may not depend on Landscape. The key's primary
+`:update` stays the admin's. `:phase_out` keeps a replaced key working
+for seven more days (`ClientApiKey.phase_out_days/0`), `:end_now` stops
+it at once. `Accounts.ClientKeys` runs these actions with the person as
+the actor: `replace/2` makes the new key and phases the old one out in
+one transaction. `ClientApiKey` keeps versions (AshPaperTrail, the hash
+left out), from which `ClientKeys.log/4` builds the key log; it reads the
+versions only after the actor's read of the client's keys was allowed. The guest's page for such a client is `GuestLive.Client`
+(`/guest/clients/:id`): the client, its plan and its APIs come through
+`GuestLive.Scope` (read as the system, after finding the person's part),
+the keys through `ClientKeys` with the guest as the actor, and a new key's
+text lives only in the page's assigns until "I have saved it". The
+admin's API keys window shows the same log.
+
+Opening the invitation adds the guest membership; taking the login away
+removes it and the login, keeps the person's parts and what they wrote,
+and disables the user only when no other membership or login is left.
+
+Every question asked of a membership means a member, so guests are left
+out where memberships are read rather than at each check:
+`Preparations.LeaveOutGuests` filters `role != :guest` out of every
+`UserTenantMembership` read (so `EffectiveRole`, the tenant switcher, the
+LiveView mount and the MCP and API plugs never see one), and the
+`Tenant.memberships` and `User.tenant_memberships` relationships that the
+policy expressions follow filter it too. The way around both is the
+`include_guests: true` query context (`Accounts.GuestLogins` alone) and
+the `:with_guests` read behind `User.guest_memberships`;
+`test/alternera_web/guest_sweep_test.exs` fails when another file uses
+either, or queries the memberships table in SQL, and reads every resource
+and opens every routed page as a guest. A guest's session is refused by
+the JSON:API (`ApiSessionAuth`) and a key of a guest-only user does not
+sign in (`Preparations.RejectGuestOnlyUsers` on `:sign_in_with_api_key`).
+
+`LiveUserAuth`'s `:live_user_required` sends a user with no member
+membership and a guest one to `/guest`; it asks only when the membership
+list is empty, so a member's mount reads nothing more. The guest's pages
+are a `live_session` of their own whose `AlterneraWeb.GuestAuth` picks the
+guest membership (the one `current_tenant_id` names, else the oldest;
+`?tenant=` switches through `User`'s `:set_guest_tenant`), loads its login
+and the person, and reads as the system what the parts allow.
+`AuthController.success/4` sends a guest to `/guest`, notes the sign-in in
+the login's events and its time in `last_seen_at`.
+
+What a guest sees is decided in one module, `AlterneraWeb.GuestLive.Scope`:
+every guest page (`GuestLive.Home`, `GuestLive.System` at
+`/guest/systems/:key`, `GuestLive.Requests` at `/guest/requests` and
+`/guest/requests/new`, `GuestLive.Request` at `/guest/requests/:id`) reads
+and writes through it, as the system actor, and never straight from a
+resource. A system the person decides about or looks after is seen in
+full; one they are told about shows its page and open alerts. The requests
+are those, not drafts, whose `system_ids` hold a system seen in full or
+whose requester is the guest. A yes goes into `Intake.yeses` through the
+`:plan` action, only for a system the person decides about that waits for
+it; a question, a no and a message are conversation messages with
+`author_person_id` set to the person. "Ask for something" runs the
+`Intake` action `:ask`, which only the system actor may call: a submitted
+request of the type the guest chose, with their text kept as
+`source_text` and as the first message, and only those of the systems they
+picked that they have a part in.
+
+Signing a guest out everywhere runs the `log_out_everywhere` add-on's
+action and broadcasts `:sessions_revoked` on `"user_status:<id>"`, which
+`GuestAuth` turns into a redirect to sign-in. Taking the login away
+deletes the record and unties the person; a user that is then a member
+nowhere and a guest nowhere is disabled, which revokes its sessions, and a
+new invitation enables it again.
 
 === Disabling a tenant
 
@@ -1234,6 +1368,12 @@ checks.
 
 | `multi_user`
 | Creating user records.
+
+| `people_mail`
+| Mail to people other than the administrator: `Alerts.Mail` checks it
+  before mailing the people told about an alert who have no login, and
+  without it records on the alert who was not mailed
+  (<<alerts>>). Receiving mail is not gated.
 
 | `multi_tenant`
 | The tenant switcher, memberships and cross-tenant sharing; the membership

@@ -34,14 +34,22 @@ defmodule Alternera.Assistant.Conversations do
   Starts a conversation for `user` working in `tenant_id`, on the backend
   `Assistant.Access.for_user/2` picks (kept for the conversation's life).
   Refused unless the tenant lets the user use the assistant and a backend
-  is offered to them there (`Assistant.Access`).
+  is offered to them there (`Assistant.Access`). `opts[:intake_id]`, the
+  intake the user started it on, is kept when the user may read that
+  intake in `tenant_id` (`intake_id/3`).
   """
-  @spec start(struct(), String.t()) :: {:ok, Conversation.t()} | {:error, term()}
-  def start(user, tenant_id) do
+  @spec start(struct(), String.t(), keyword()) :: {:ok, Conversation.t()} | {:error, term()}
+  def start(user, tenant_id, opts \\ []) do
     attrs =
       case Access.for_user(user, tenant_id) do
         nil -> %{tenant_id: tenant_id}
         backend -> %{tenant_id: tenant_id, backend: backend}
+      end
+
+    attrs =
+      case intake_id(user, tenant_id, opts[:intake_id]) do
+        nil -> attrs
+        intake_id -> Map.put(attrs, :intake_id, intake_id)
       end
 
     case Conversation.start(attrs, actor: user) do
@@ -56,6 +64,54 @@ defmodule Alternera.Assistant.Conversations do
         result
     end
   end
+
+  @doc """
+  `conversation` with `intake_id` as the intake it works on, when it had
+  none and the user may read that intake in the conversation's tenant;
+  otherwise `conversation` as it was. A conversation keeps the first
+  intake it was used on: what it created before belongs to that one.
+  """
+  @spec attach_intake(Conversation.t(), struct(), String.t() | nil) :: Conversation.t()
+  def attach_intake(%Conversation{intake_id: nil} = conversation, user, intake_id)
+      when is_binary(intake_id) do
+    case intake_id(user, conversation.tenant_id, intake_id) do
+      nil ->
+        conversation
+
+      intake_id ->
+        case Conversation.attach_intake(conversation, %{intake_id: intake_id}, actor: user) do
+          {:ok, conversation} ->
+            conversation
+
+          {:error, error} ->
+            Logger.warning(
+              "Assistant conversation #{conversation.id} not tied to intake #{intake_id}: " <>
+                inspect(error)
+            )
+
+            conversation
+        end
+    end
+  end
+
+  def attach_intake(conversation, _user, _intake_id), do: conversation
+
+  # The intake's id when `user` may read it in `tenant_id`, else nil: a
+  # page context names it, and the browser sends that.
+  defp intake_id(_user, _tenant_id, nil), do: nil
+
+  defp intake_id(user, tenant_id, intake_id) when is_binary(tenant_id) do
+    case Ash.get(Alternera.Intakes.Intake, intake_id, actor: user, tenant: tenant_id) do
+      {:ok, intake} ->
+        intake.id
+
+      {:error, error} ->
+        Logger.warning("Intake #{intake_id} not tied to a conversation: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp intake_id(_user, _tenant_id, _intake_id), do: nil
 
   @doc "The user's conversations, most recently used first."
   @spec list_mine(struct()) :: [Conversation.t()]

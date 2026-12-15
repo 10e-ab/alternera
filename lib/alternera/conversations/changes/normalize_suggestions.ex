@@ -1,0 +1,46 @@
+defmodule Alternera.Conversations.Changes.NormalizeSuggestions do
+  @moduledoc """
+  Keeps `suggestions` in their stored shape: string keys `id`, `answer`,
+  `value`, `reason` and `state` (`open`, `applied`, `dismissed`), an id on
+  each, and no entry without an answer key.
+  """
+
+  use Ash.Resource.Change
+
+  @states ~w(open applied dismissed)
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    case Ash.Changeset.get_attribute(changeset, :suggestions) do
+      list when is_list(list) ->
+        Ash.Changeset.force_change_attribute(changeset, :suggestions, normalize(list))
+
+      _ ->
+        changeset
+    end
+  end
+
+  @doc "The suggestions in their stored shape."
+  @spec normalize([map()]) :: [map()]
+  def normalize(list) do
+    list
+    |> Enum.map(fn raw -> Map.new(raw, fn {key, value} -> {to_string(key), value} end) end)
+    |> Enum.filter(&(is_binary(&1["answer"]) and &1["answer"] != ""))
+    |> Enum.map(fn s ->
+      %{
+        "id" => text(s["id"]) || Ecto.UUID.generate(),
+        "answer" => s["answer"],
+        "value" => s["value"],
+        "reason" => text(s["reason"]),
+        "state" => if(to_string(s["state"]) in @states, do: to_string(s["state"]), else: "open")
+      }
+    end)
+  end
+
+  defp text(nil), do: nil
+
+  defp text(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: String.trim(value))
+
+  defp text(value), do: to_string(value)
+end

@@ -20,6 +20,7 @@ defmodule Alternera.Mcp.PipelinesTools do
   require Ash.Query
   require Logger
 
+  alias Alternera.Assistant.IntakeLinks
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.PipelineGuide
@@ -400,6 +401,8 @@ defmodule Alternera.Mcp.PipelinesTools do
             needs_test ->
               case Ash.create(Pipeline, attrs, create_opts) do
                 {:ok, rule} ->
+                  IntakeLinks.link_created(actor, :pipeline, rule.id)
+
                   {:ok,
                    rule
                    |> format_pipeline_full()
@@ -470,6 +473,8 @@ defmodule Alternera.Mcp.PipelinesTools do
           |> Ash.create(actor: actor, tenant: tenant_id)
           |> case do
             {:ok, pipeline} ->
+              IntakeLinks.link_created(actor, :pipeline, pipeline.id)
+
               {:ok,
                pipeline
                |> format_pipeline_full()

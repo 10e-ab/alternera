@@ -59,7 +59,8 @@ defmodule Alternera.Assistant.PageContext do
             modal_id: nil,
             workbench_tab: nil,
             workbench_shown: [],
-            place: nil
+            place: nil,
+            intake_id: nil
 
   @type t :: %__MODULE__{
           tenant_id: String.t() | nil,
@@ -75,7 +76,8 @@ defmodule Alternera.Assistant.PageContext do
           modal_id: String.t() | nil,
           workbench_tab: String.t() | nil,
           workbench_shown: [String.t()],
-          place: place() | nil
+          place: place() | nil,
+          intake_id: String.t() | nil
         }
 
   @typedoc """
@@ -117,7 +119,8 @@ defmodule Alternera.Assistant.PageContext do
     :modal_id,
     :workbench_tab,
     :workbench_shown,
-    :place
+    :place,
+    :intake_id
   ]
 
   @doc """
@@ -483,7 +486,8 @@ defmodule Alternera.Assistant.PageContext do
     test_id: "test",
     exchange_id: "selected exchange",
     session_id: "selected WebSocket session",
-    review_item: "open test review item"
+    review_item: "open test review item",
+    intake_id: "intake"
   ]
 
   defp where(%__MODULE__{} = context, opts) do
@@ -537,7 +541,18 @@ defmodule Alternera.Assistant.PageContext do
       context.pipeline_id &&
         " Read that pipeline with get_pipeline_text."
 
+    # The intake page (`AlterneraWeb.IntakeLive.Show`): the conversation
+    # also holds the intake (`Conversation.intake_id`), and what the
+    # assistant creates in it is linked to the intake.
+    intake =
+      context.intake_id &&
+        " Read that intake with get_intake (intake_id = that value). Fill in its draft with " <>
+          "update_intake when the user asks, leaving what you cannot answer empty; never " <>
+          "submit it or change its status. What you create in this conversation is linked " <>
+          "to the intake's Result."
+
     (pipeline || "") <>
+      (intake || "") <>
       (review || "") <>
       (exchange_hint(context, opts[:data_access]) || "") <>
       (modal_hint(context, opts[:data_access]) || "")

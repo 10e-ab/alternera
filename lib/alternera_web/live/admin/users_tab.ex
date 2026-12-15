@@ -337,11 +337,16 @@ defmodule AlterneraWeb.Admin.UsersTab do
           # Batch query for tenant membership counts - avoids loading full relationship
           user_ids = Enum.map(users, & &1.id)
           tenant_counts = get_tenant_counts_for_users(user_ids, current_user)
+          guests = guest_user_ids(user_ids)
 
           Enum.map(users, fn user ->
             count = Map.get(tenant_counts, user.id, 0)
             # Add virtual tenant_memberships list for template compatibility
-            Map.put(user, :tenant_memberships, List.duplicate(nil, count))
+            user
+            |> Map.put(:tenant_memberships, List.duplicate(nil, count))
+            # A guest (plan 072 phase 9): a login some tenant invited from
+            # People, set by the invitation and never given by hand.
+            |> Map.put(:guest?, MapSet.member?(guests, user.id))
           end)
 
         {:error, %Ash.Error.Forbidden{}} ->
@@ -361,6 +366,23 @@ defmodule AlterneraWeb.Admin.UsersTab do
     |> assign(:displayed_count, displayed_count)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)
+  end
+
+  defp guest_user_ids([]), do: MapSet.new()
+
+  defp guest_user_ids(user_ids) do
+    Alternera.Accounts.GuestLogin
+    |> Ash.Query.filter(user_id in ^user_ids)
+    |> Ash.Query.select([:user_id])
+    |> Ash.read(actor: Alternera.SystemActor.new())
+    |> case do
+      {:ok, logins} ->
+        MapSet.new(logins, & &1.user_id)
+
+      {:error, error} ->
+        Logger.error("Failed to read the guest logins of users: #{inspect(error)}")
+        MapSet.new()
+    end
   end
 
   # Batch query for tenant membership counts - avoids N+1 and loading full relationships

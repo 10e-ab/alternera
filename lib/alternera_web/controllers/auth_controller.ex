@@ -4,36 +4,27 @@ defmodule AlterneraWeb.AuthController do
   require Logger
 
   alias Alternera.Accounts.Errors.SignInThrottled
+  alias Alternera.Accounts.GuestLogins
   alias Alternera.Accounts.User
   alias AshAuthentication.{Info, TokenResource}
 
+  # A request for a link through a magic link strategy's own route
+  # (`/auth/user/magic_link/request`, `/auth/user/invitation/request`)
+  # signs nobody in: AshAuthentication hands no user. The answer is the
+  # same whether the address has a login or not.
+  def success(conn, {_strategy, :request}, nil, _token) do
+    conn
+    |> put_flash(:info, "If the address may sign in with a link, one is on its way.")
+    |> redirect(to: ~p"/sign-in")
+  end
+
   def success(conn, activity, user, _token) do
-    return_to = get_session(conn, :return_to) || ~p"/monitor"
+    guest? = GuestLogins.guest_only?(user)
 
-    # Record sign-in timestamp for password-based sign-ins.
-    #
-    # Both phases count: the sign-in form is a LiveView, so it validates the
-    # credentials itself and then POSTs a short-lived sign-in token to the
-    # token-exchange route. That arrives here as :sign_in_with_token, and
-    # matching only :sign_in left last_signed_in_at permanently nil.
-    user =
-      case activity do
-        {:password, phase} when phase in [:sign_in, :sign_in_with_token] ->
-          case Ash.update(user, %{},
-                 action: :record_sign_in,
-                 actor: Alternera.SystemActor.new()
-               ) do
-            {:ok, updated_user} ->
-              updated_user
+    return_to =
+      if guest?, do: ~p"/guest", else: get_session(conn, :return_to) || ~p"/monitor"
 
-            {:error, error} ->
-              Logger.warning("Failed to record sign-in timestamp: #{inspect(error)}")
-              user
-          end
-
-        _ ->
-          user
-      end
+    user = record_sign_in(activity, user, guest?)
 
     message =
       case activity do
@@ -56,6 +47,50 @@ defmodule AlterneraWeb.AuthController do
     |> assign(:current_user, user)
     |> put_flash(:info, message)
     |> redirect(to: return_to)
+  end
+
+  # Records the time of a sign-in with a password or a link, and a guest's
+  # sign-in on their login.
+  #
+  # Both password phases count: the sign-in form is a LiveView, so it
+  # validates the credentials itself and then POSTs a short-lived sign-in
+  # token to the token-exchange route. That arrives here as
+  # :sign_in_with_token, and matching only :sign_in left last_signed_in_at
+  # permanently nil.
+  defp record_sign_in({strategy, phase}, user, guest?)
+       when (strategy == :password and phase in [:sign_in, :sign_in_with_token]) or
+              strategy in [:magic_link, :invitation] do
+    if guest?,
+      do:
+        GuestLogins.signed_in(
+          user,
+          if(strategy == :password, do: "with a password", else: "with a link")
+        )
+
+    case Ash.update(user, %{}, action: :record_sign_in, actor: Alternera.SystemActor.new()) do
+      {:ok, updated_user} ->
+        updated_user
+
+      {:error, error} ->
+        Logger.warning("Failed to record sign-in timestamp: #{inspect(error)}")
+        user
+    end
+  end
+
+  defp record_sign_in(_activity, user, _guest?), do: user
+
+  # A link by mail that has run out or was used already has a page of its
+  # own on the sign-in page, which offers a new one.
+  # An invitation used or withdrawn between opening the page and "Go to my
+  # view" ends on the same page.
+  def failure(conn, {:invitation, _phase}, reason) do
+    Logger.info("An invitation was refused at sign-in: #{inspect(reason, limit: 5)}")
+    redirect(conn, to: ~p"/sign-in?link=expired")
+  end
+
+  def failure(conn, {:magic_link, _phase}, reason) do
+    Logger.info("A sign-in link was refused: #{inspect(reason, limit: 5)}")
+    redirect(conn, to: ~p"/sign-in?link=expired")
   end
 
   def failure(conn, activity, reason) do

@@ -70,6 +70,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
   alias Alternera.AssistantTraffic
   alias Alternera.BodyStorage
+  alias Alternera.CallCounts
   alias Alternera.Compression
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
@@ -86,6 +87,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.PassthroughStatsCollector
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.Streaming.BodyRewrite
   alias Alternera.Proxy.Streaming.ExchangeHeads
@@ -1114,6 +1116,11 @@ defmodule Alternera.Proxy.Streaming.Recording do
     # a pipeline applied to, before the recording gate.
     emit_pipeline_telemetry(ctx)
 
+    # The live counts behind alerts (`Alternera.CallCounts`): every served
+    # exchange, recorded or not. One `persistent_term` read for a tenant
+    # without systems.
+    count_call(acc, ctx)
+
     # Honor the tenant's rate-limit gate on SUCCESS recordings only.
     # `check_http_limit/1` returns `{:ok, :record}` and increments the
     # per-window counters; on manual pause or threshold breach it
@@ -1201,6 +1208,83 @@ defmodule Alternera.Proxy.Streaming.Recording do
   rescue
     # Telemetry must never break forwarding/recording.
     _ -> :ok
+  end
+
+  defp count_call(%Accumulator{} = acc, %{tenant_id: tenant_id} = ctx) do
+    if CallCounts.live(tenant_id) do
+      target =
+        acc.forwarded_url || acc.request_url || pseudo_value(acc.request_headers, ":authority")
+
+      duration =
+        if acc.started_mono, do: System.monotonic_time(:microsecond) - acc.started_mono
+
+      # Built only for a system with own rules to match.
+      request = fn -> match_request(acc, ctx) end
+      CallCounts.count(tenant_id, target, request, acc.response_status, duration)
+    end
+
+    :ok
+  end
+
+  # The call as `Alternera.Matching` reads a request: the head the client
+  # sent, its header names lower-cased (once, unless the door did), and who
+  # sent it.
+  defp match_request(%Accumulator{} = acc, ctx) do
+    %{method: method, scheme: scheme, authority: authority, regular: regular} =
+      split_request_headers(acc.request_headers)
+
+    raw_path = pseudo_value(acc.request_headers, ":path") || "/"
+    {path, query_string} = split_target(raw_path)
+    lower? = acc.request_names_lower?
+
+    headers =
+      Enum.reduce(regular, %{}, fn {name, value}, map ->
+        key = if lower?, do: name, else: HeaderUtils.downcase(name)
+        Map.update(map, key, value, &HeaderFold.join(key, &1, value))
+      end)
+
+    %{
+      method: method,
+      scheme: scheme,
+      url: acc.request_url || build_url(scheme, authority, raw_path),
+      path: path,
+      query_string: query_string,
+      headers: headers,
+      client_ip: Map.get(ctx, :client_ip),
+      auth_info: %{client_id: Map.get(ctx, :client_id)},
+      # What an own rule's scope reads beside (`CallCounts.count/5`): the
+      # client, the reverse site (for the API), and the pipelines applied
+      # with the one whose Request step made the call (`ForwardCall`).
+      client_id: Map.get(ctx, :client_id),
+      reverse_site_id: Map.get(ctx, :reverse_site_id),
+      pipeline_ids:
+        Enum.reject([Map.get(ctx, :made_by) | applied_ids(Map.get(ctx, :metadata))], &is_nil/1),
+      # The environment an own rule watches (nil for Live): what the door
+      # set, else resolved as the recorder resolves it (cached).
+      environment_id: call_environment(ctx)
+    }
+  end
+
+  defp call_environment(ctx) do
+    case Map.get(ctx, :environment) do
+      {:ok, environment_id} ->
+        environment_id
+
+      _unset ->
+        RequestEnvironment.resolve(Map.get(ctx, :client_id), Map.get(ctx, :reverse_site_id))
+    end
+  end
+
+  defp applied_ids(%ExchangeMetadata{pipelines: pipelines}) when is_list(pipelines),
+    do: for(pipeline <- pipelines, id = Map.get(pipeline, :id) || Map.get(pipeline, "id"), do: id)
+
+  defp applied_ids(_metadata), do: []
+
+  defp split_target(raw_path) do
+    case String.split(raw_path, "?", parts: 2) do
+      [path] -> {path, ""}
+      [path, query] -> {path, query}
+    end
   end
 
   # `[:alternera, :pipelines, :exchange]`: the exchange's

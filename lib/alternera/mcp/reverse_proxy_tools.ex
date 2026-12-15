@@ -10,6 +10,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias Alternera.Assistant.IntakeLinks
   alias Alternera.ErrorMessage
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Settings.Defaults
@@ -260,6 +261,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
 
           case Ash.create(ReverseSite, attrs, opts) do
             {:ok, site} ->
+              IntakeLinks.link_created(opts[:actor], :reverse_site, site.id)
               {:ok, site |> load_hostnames(opts) |> format_site() |> with_off_note(tenant_id)}
 
             {:error, error} ->

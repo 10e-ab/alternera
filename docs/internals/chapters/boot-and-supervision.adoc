@@ -58,8 +58,9 @@ Tables and state created here, in order:
   index), the web search `ResultCache`, `SettingsCache`, `SiteCache`, plus the
   Observatory `LiveOutput` table, the MCP `SessionStore`, the H1 TLS
   connect-gate table (`H1Connection.init_tls_gate/0`), the
-  `StreamBuffer` watched-streams table, the `MetricsAccumulator` table
-  and the `RecordingTasks` in-flight counter. `RecordingOutage.init/0`
+  `StreamBuffer` watched-streams table, the `MetricsAccumulator` table,
+  the live call counts of `CallCounts` (<<alerts>>) and the
+  `RecordingTasks` in-flight counter. `RecordingOutage.init/0`
   and `HostPattern.init_report_counter/0` put their counters in
   `:persistent_term`.
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the

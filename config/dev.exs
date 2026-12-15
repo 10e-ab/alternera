@@ -22,8 +22,15 @@ config :alternera,
   # Loopback at both doors in dev: the system tests' TestServer upstreams are
   # CONNECT and forward targets as well as reverse sites' upstreams. An entry
   # without `@both` answers for the reverse door alone
-  # (`Alternera.SsrfAllowlist`).
-  ssrf_connect_allowlist: ["localhost@both", "127.0.0.1@both"],
+  # (`Alternera.SsrfAllowlist`). The two `system-registry.localhost` names
+  # are forward targets of `system_test/system_registry_test.exs`, which
+  # needs two hosts under one domain; they resolve to 127.0.0.1.
+  ssrf_connect_allowlist: [
+    "localhost@both",
+    "127.0.0.1@both",
+    "api.system-registry.localhost@forward",
+    "billing.system-registry.localhost@forward"
+  ],
   # Fixed dev-only token for the /health monitoring endpoint (prod reads
   # HEALTH_CHECK_TOKEN in runtime.exs; unset means fail closed)
   health_check_token: "dev-health-token",
@@ -268,3 +275,11 @@ config :swoosh, :api_client, false
 # The experimental plugins (Map and Command: `Pipelines.PluginRegistry`)
 # are installed in dev; prod and the release config leave them out.
 config :alternera, :experimental_plugins, true
+
+# Alternera's own watching of systems (plan 072 phase 6).
+config :alternera, Alternera.Alerts.Watcher, enabled: true
+
+# Mail forwarded to Alternera (plan 072 phase 8): addresses under
+# mail.localhost, and a fixed secret for POST /api/mail/inbound in dev only.
+config :alternera, Alternera.MailAddresses, domain: "mail.localhost"
+config :alternera, AlterneraWeb.MailInboundController, secret: "dev-mail-secret"

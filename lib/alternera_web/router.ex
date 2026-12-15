@@ -208,6 +208,11 @@ defmodule AlterneraWeb.Router do
     # A resource's records of the current tenant as CSV (spec 069); the
     # controller checks the licence and the read role.
     get "/resources/:resource/export.csv", ResourceExportController, :export
+
+    # One intake as a Markdown document (spec 071, FR-019); read under the
+    # intake's own policy as the signed-in user.
+    get "/requests/:id/markdown", IntakeMarkdownController, :show
+    get "/documents/:id/download", DocumentController, :download
   end
 
   # Browser-authenticated export routes (session auth, not API key)
@@ -233,7 +238,10 @@ defmodule AlterneraWeb.Router do
     # again (AlterneraWeb.LiveSessionAuth).
     live_session :authenticated_routes,
                  AlterneraWeb.LiveSessionAuth.opts(
-                   on_mount: [{AlterneraWeb.StaticVersion, :default}]
+                   on_mount: [
+                     {AlterneraWeb.StaticVersion, :default},
+                     {AlterneraWeb.AlertsCount, :default}
+                   ]
                  ) do
       # in each liveview, add one of the following at the top of the module:
       #
@@ -271,6 +279,24 @@ defmodule AlterneraWeb.Router do
       # The system registry (spec 070): `:id` is a system's id or key
       live "/systems", SystemsLive, :index
       live "/systems/:id", SystemsLive.Show, :show
+      # Home for one person (plan 072 phase 9): what waits for them
+      live "/home", HomeLive, :index
+      live "/people", PeopleLive, :index
+      live "/people/:id", PeopleLive.Show, :show
+      # Work: requests (plan 072 phase 3), their types, one request
+      live "/work", WorkLive, :index
+      live "/requests/new", RequestLive.New, :new
+      live "/requests/types", RequestLive.Types, :index
+      live "/requests/types/:id", RequestLive.Types, :edit
+      live "/requests/:id", RequestLive.Show, :show
+      live "/documents/:id", DocumentLive, :show
+      # Alerts (plan 072 phase 6): the list, what raises them, one alert
+      live "/alerts", AlertsLive, :index
+      live "/alerts/rules", AlertRulesLive, :index
+      live "/alerts/kb", SolvedBeforeLive, :index
+      live "/alerts/kb/new", SolvedBeforeLive.Entry, :new
+      live "/alerts/kb/:id", SolvedBeforeLive.Entry, :show
+      live "/alerts/:id", AlertsLive.Show, :show
 
       # Import and the Export page
       live "/import", ImportLive, :index
@@ -486,6 +512,48 @@ defmodule AlterneraWeb.Router do
         :delete_system_endpoint,
         :dismiss_hosts,
         :restore_hosts,
+        :list_people,
+        :get_person,
+        :create_person,
+        :update_person,
+        :delete_person,
+        :set_person_part,
+        :list_intake_types,
+        :get_intake_type,
+        :save_intake_type,
+        :archive_intake_type,
+        :copy_intake_type,
+        :list_intakes,
+        :get_intake,
+        :start_intake,
+        :update_intake,
+        :submit_intake,
+        :change_intake_status,
+        :assign_intake,
+        :link_intake,
+        :unlink_intake,
+        :list_messages,
+        :add_message,
+        :suggest_answers,
+        :list_files,
+        :read_file,
+        :write_page,
+        :list_tasks,
+        :add_task,
+        :update_task,
+        :start_task,
+        :finish_task,
+        :plan_request,
+        :list_alerts,
+        :get_alert,
+        :raise_alert,
+        :update_alert,
+        :alert_rules,
+        :own_alert_rules,
+        :save_own_alert_rule,
+        :search_solved_before,
+        :get_solved_before,
+        :draft_solved_before,
         :list_usage_plans,
         :create_usage_plan,
         :update_usage_plan,
@@ -742,6 +810,13 @@ defmodule AlterneraWeb.Router do
     post "/scenarios/:token", WebhookController, :trigger_scenario
   end
 
+  # Mail forwarded to Alternera (plan 072 phase 8): the mail server hands a
+  # raw message on, authenticated by the installation's shared secret in the
+  # Alternera-Mail-Secret header, not by a session or key (MailInboundController).
+  scope "/api/mail", AlterneraWeb do
+    post "/inbound", MailInboundController, :create
+  end
+
   # System API routes (tenant API key authentication)
   # Used by system tests and maintenance scripts
   # NOTE: Must come BEFORE the catch-all AshJsonApiRouter
@@ -915,11 +990,37 @@ defmodule AlterneraWeb.Router do
       auth_routes_prefix: "/auth",
       overrides: [AlterneraWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
 
-    # No magic_sign_in_route here: User declares only the :password and
-    # :api_key strategies, and a route for a strategy the resource does not
-    # have raises on every visit rather than 404ing. Adding one back means
-    # adding the strategy (and its sender) to Alternera.Accounts.User
-    # first.
+    # A guest's way in (plan 072 phase 9). The magic_link strategy's own
+    # routes come with `auth_routes`; these are the pages around them: the
+    # invitation's link, and a sign-in link from the mail (one click, so a
+    # mail scanner does not use it up). Whoever is signed in, the token
+    # decides who comes in.
+    live_session :guest_way_in,
+      on_mount: [
+        {AlterneraWeb.StaticVersion, :default},
+        {AlterneraWeb.LiveUserAuth, :live_user_optional}
+      ] do
+      live "/welcome/:token", WelcomeLive, :index
+      live "/sign-in/link/:token", SignInLinkLive, :index
+    end
+  end
+
+  # A guest's own pages: what the person's parts give them, read as the
+  # system (AlterneraWeb.GuestAuth). Members are sent to `/`.
+  scope "/", AlterneraWeb do
+    pipe_through :browser
+
+    live_session :guest_routes,
+                 AlterneraWeb.LiveSessionAuth.opts(
+                   on_mount: [{AlterneraWeb.StaticVersion, :default}]
+                 ) do
+      live "/guest", GuestLive.Home, :index
+      live "/guest/systems/:key", GuestLive.System, :show
+      live "/guest/clients/:id", GuestLive.Client, :show
+      live "/guest/requests", GuestLive.Requests, :index
+      live "/guest/requests/new", GuestLive.Requests, :new
+      live "/guest/requests/:id", GuestLive.Request, :show
+    end
   end
 
   # Other scopes may use custom stacks.

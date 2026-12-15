@@ -1,0 +1,116 @@
+defmodule AlterneraWeb.GuestAuth do
+  @moduledoc """
+  The `on_mount` of a guest's pages (plan 072 phase 9): a signed-in user
+  with a guest membership (role `:guest`), the tenant they are in, the
+  login record and the person it is for.
+
+  A user with no guest membership is sent to `/` (a member) or to sign in.
+  A guest of several tenants is in the one their `current_tenant_id` names,
+  or the oldest; `?tenant=<id>` on any guest page switches to another of
+  them (`User` action `:set_guest_tenant`, after this module checks the
+  guest membership). The page dies when the guest is signed out everywhere
+  or the login is taken away (`"user_status:<id>"`, as for members).
+  """
+
+  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, put_flash: 3, redirect: 2]
+
+  require Logger
+
+  alias Alternera.Accounts.{GuestLogins, User}
+  alias Alternera.Landscape.Guests
+  alias Alternera.SystemActor
+  alias AlterneraWeb.GuestLive.Scope
+
+  def on_mount(:guest_required, params, _session, socket) do
+    user = socket.assigns[:current_user]
+
+    case user && GuestLogins.guest_memberships(user.id) do
+      nil ->
+        {:halt, redirect(socket, to: "/sign-in")}
+
+      [] ->
+        {:halt, redirect(socket, to: "/")}
+
+      memberships ->
+        {user, membership} = pick(user, memberships, params)
+
+        with %{} = login <- GuestLogins.of_user_in(user.id, membership.tenant_id),
+             {:ok, person} <- Guests.person_of(login) do
+          {:cont,
+           socket
+           |> assign(:current_user, user)
+           |> assign(:guest_login, login)
+           |> assign(:guest_tenants, Enum.map(memberships, & &1.tenant))
+           |> assign(:person, person)
+           |> assign(:guest_clients, Scope.clients(login.tenant_id, person))
+           |> assign(:tenant_id, login.tenant_id)
+           |> subscribe(user)}
+        else
+          other ->
+            Logger.error(
+              "Guest pages: the view of #{user.id} in #{membership.tenant_id} could not be read: #{inspect(other)}"
+            )
+
+            {:halt,
+             socket
+             |> put_flash(:error, "Your view could not be read. Try again in a moment.")
+             |> redirect(to: "/sign-in")}
+        end
+    end
+  end
+
+  # The tenant asked for, if the user is a guest there; else the current
+  # one, if a guest one; else the oldest.
+  defp pick(user, memberships, params) do
+    asked = params["tenant"]
+
+    case Enum.find(memberships, &(&1.tenant_id == asked)) do
+      %{} = membership ->
+        {switch(user, membership.tenant_id), membership}
+
+      nil ->
+        membership =
+          Enum.find(memberships, hd(memberships), &(&1.tenant_id == user.current_tenant_id))
+
+        {user, membership}
+    end
+  end
+
+  defp switch(%User{current_tenant_id: tenant_id} = user, tenant_id), do: user
+
+  defp switch(user, tenant_id) do
+    case Ash.update(user, %{current_tenant_id: tenant_id},
+           action: :set_guest_tenant,
+           actor: SystemActor.new()
+         ) do
+      {:ok, user} ->
+        user
+
+      {:error, error} ->
+        Logger.error(
+          "Guest pages: switching #{user.id} to #{tenant_id} failed: #{inspect(error)}"
+        )
+
+        user
+    end
+  end
+
+  defp subscribe(socket, user) do
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(Alternera.PubSub, "user_status:#{user.id}")
+      attach_hook(socket, :guest_status, :handle_info, &status/2)
+    else
+      socket
+    end
+  end
+
+  defp status(message, socket) when message in [:sessions_revoked, :user_disabled] do
+    {:halt,
+     socket
+     |> put_flash(:info, "You were signed out.")
+     |> redirect(to: "/sign-in")}
+  end
+
+  defp status(_message, socket), do: {:cont, socket}
+end

@@ -42,9 +42,17 @@ defmodule Alternera.Accounts.User do
         confirm_on_update? false
         require_interaction? true
         confirmed_at_field :confirmed_at
-        # :sign_in_with_magic_link is deliberately absent — there is no
-        # magic_link strategy on this resource, so no such action exists.
-        auto_confirm_actions [:reset_password_with_token]
+        # A guest's login is made by an invitation the admin sends to the
+        # address, and opening it proves the address: `:create_guest` is
+        # confirmed at once, and so is a sign-in with the invitation or a
+        # link by mail.
+        auto_confirm_actions [
+          :reset_password_with_token,
+          :create_guest,
+          :sign_in_with_magic_link,
+          :sign_in_with_invitation
+        ]
+
         sender Alternera.Accounts.User.Senders.SendNewUserConfirmationEmail
       end
 
@@ -131,6 +139,39 @@ defmodule Alternera.Accounts.User do
           password_reset_action_name :reset_password_with_token
           request_password_reset_action_name :request_password_reset_token
         end
+      end
+
+      # A link by mail, for guests (plan 072 phase 9). It works once, for 15
+      # minutes, and asks for a click before it signs in, so a mail scanner
+      # that opens links does not use it up. Only a guest whose login signs
+      # in this way is sent one (`Senders.SendSignInLink`); there is no
+      # registration through it.
+      magic_link :magic_link do
+        identity_field :email
+        token_lifetime {15, :minutes}
+        require_interaction? true
+        registration_enabled? false
+        single_use_token? true
+        sender Alternera.Accounts.User.Senders.SendSignInLink
+      end
+
+      # A guest's invitation (plan 072 phase 9): the same kind of token as
+      # the link by mail, made, stored, expired and revoked by
+      # AshAuthentication, but good for seven days. Only
+      # `Accounts.GuestLogins` makes one, with `request_token_for/2`, and
+      # mails it itself; the welcome page checks it without using it up
+      # (`Jwt.verify/2`), so a mail scanner that opens the link changes
+      # nothing, and its form posts it to this strategy's sign-in route,
+      # which uses it once. Withdrawn or sent again, the old one is revoked
+      # by its jti. The request route has nothing to send:
+      # `Senders.InvitationRequested` drops it.
+      magic_link :invitation do
+        identity_field :email
+        token_lifetime {7, :days}
+        require_interaction? true
+        registration_enabled? false
+        single_use_token? true
+        sender Alternera.Accounts.User.Senders.InvitationRequested
       end
 
       api_key :api_key do
@@ -1050,6 +1091,13 @@ defmodule Alternera.Accounts.User do
       end
     end
 
+    # A guest's choice between the tenants they are a guest in (plan 072
+    # phase 9): `AlterneraWeb.GuestAuth` checks the guest membership first.
+    # The system actor only; `set_current_tenant` stays for members.
+    update :set_guest_tenant do
+      accept [:current_tenant_id]
+    end
+
     read :sign_in_with_password do
       description "Attempt to sign in using a email and password."
       get? true
@@ -1157,6 +1205,37 @@ defmodule Alternera.Accounts.User do
       end
     end
 
+    create :create_guest do
+      description """
+      Make the login of a guest an admin invites (plan 072 phase 9), with
+      no password: the guest signs in with a link by mail, or sets a
+      password when they open the invitation (`:set_guest_password`). Run
+      by `Accounts.GuestLogins` as the system.
+      """
+
+      accept [:email, :name]
+    end
+
+    update :set_guest_password do
+      description "The password a guest chooses when they open the invitation."
+      require_atomic? false
+      accept []
+
+      argument :password, :string do
+        allow_nil? false
+        constraints min_length: 8
+        sensitive? true
+      end
+
+      argument :password_confirmation, :string do
+        allow_nil? false
+        sensitive? true
+      end
+
+      validate confirm(:password, :password_confirmation)
+      change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+    end
+
     action :request_password_reset_token do
       description "Send password reset instructions to a user if they exist."
 
@@ -1261,6 +1340,7 @@ defmodule Alternera.Accounts.User do
       # The key's own disabled/expiry are checked via valid_api_keys; this
       # rejects keys whose OWNER is disabled.
       prepare Alternera.Accounts.Preparations.RejectDisabledUsers
+      prepare Alternera.Accounts.Preparations.RejectGuestOnlyUsers
       prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
     end
 
@@ -1432,8 +1512,10 @@ defmodule Alternera.Accounts.User do
       public? true
     end
 
+    # Nil for a guest who signs in with a link only: the password strategy
+    # leaves out a user with no hash, so nobody signs in with a password.
     attribute :hashed_password, :string do
-      allow_nil? false
+      allow_nil? true
       sensitive? true
     end
 
@@ -1584,7 +1666,19 @@ defmodule Alternera.Accounts.User do
       filter expr(valid)
     end
 
-    has_many :tenant_memberships, Alternera.Accounts.UserTenantMembership
+    # Members only: a guest's membership (role `:guest`) is left out, so
+    # every policy that asks `exists(tenant_memberships, ...)` refuses a guest
+    # (`Preparations.LeaveOutGuests`).
+    has_many :tenant_memberships, Alternera.Accounts.UserTenantMembership do
+      filter expr(role != :guest)
+    end
+
+    # A guest's memberships (plan 072 phase 9), read through `:with_guests`,
+    # which the membership read's guest filter lets through.
+    has_many :guest_memberships, Alternera.Accounts.UserTenantMembership do
+      read_action :with_guests
+      filter expr(role == :guest)
+    end
 
     belongs_to :current_tenant, Alternera.Accounts.Tenant do
       define_attribute? false

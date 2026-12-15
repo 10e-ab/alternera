@@ -1,0 +1,787 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+  active_section={:systems}
+>
+  <div :if={@person} class="alternera-page" id="person-page">
+    <% name = first_name(@person) %>
+    <.page_crumbs items={[
+      {"Systems", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")},
+      {"People", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")},
+      {@person.name, nil}
+    ]} />
+    <.page_titlebar
+      id="person"
+      title={@person.name}
+      lede={@person.description}
+      editable={@can_admin}
+      lede_placeholder={"Say in one sentence who #{name} is to your integrations."}
+    >
+      <:lead>
+        <span class="alternera-avatar alternera-avatar-xl" aria-hidden="true">{initials(
+          @person.name
+        )}</span>
+      </:lead>
+      <:help><.help_link topic={:person_page} /></:help>
+      <:actions>
+        <AlterneraWeb.Components.AskAssistant.button
+          id="person-open-assistant"
+          label="Open in assistant"
+          variant="secondary"
+          size="medium"
+          icon={false}
+          text={"About #{@person.name}, #{sub_line(@person)}: "}
+        />
+        <.actions_menu :if={@can_admin} id="person-actions" palette_scope="Person">
+          <:group>
+            <button
+              type="button"
+              id="delete-person"
+              class="alternera-menu-item alternera-menu-item-danger"
+              phx-click="delete_person"
+              data-confirm={"Delete #{@person.name}? Their parts in systems go with them."}
+            >
+              Delete
+            </button>
+          </:group>
+        </.actions_menu>
+      </:actions>
+    </.page_titlebar>
+
+    <div class="alternera-page-meta" id="person-meta">
+      <% {colour, words} = access_pill(@access, @person) %>
+      <span class={"alternera-pill alternera-pill-#{colour}"} id="person-access">{words}</span>
+      <% {side, org} = works_at(@person) %>
+      <span>{side}
+      <%= if org do %>
+        · <strong>{org}</strong>
+      <% end %></span>
+      <% decides = decides_about(@person) %>
+      <span :if={decides != []}>Decides about <strong>{Enum.join(decides, ", ")}</strong></span>
+      <span :if={away_text(@person)} class="alternera-pill alternera-pill-amber" id="person-away">
+        {away_text(@person)}
+      </span>
+    </div>
+
+    <.alternera_tabs
+      id="person-tabs"
+      active={@tab}
+      on_change="tab"
+      size="page"
+      nav_label="Sections about this person"
+    >
+      <:tab id="about" label="About" />
+      <:tab id="roles" label="Systems and roles" count={length(@person.roles)} />
+      <:tab id="requests" label="Requests" count={length(@requests)} />
+      <:tab id="tasks" label="Tasks" count={@task_count} />
+      <:tab id="conversation" label="Conversation" count={@counts.messages} />
+      <:tab id="files" label="Files" count={@counts.documents} />
+      <:tab id="access" label={"What #{name} sees and is sent"} />
+    </.alternera_tabs>
+
+    <div class="alternera-page-grid">
+      <div>
+        <%!-- ABOUT --%>
+        <section :if={@tab == "about"} id="person-about" class="alternera-prose">
+          <.prose_section
+            id="person-what-they-decide"
+            heading={"What #{name} decides"}
+            field="what_they_decide"
+            value={@person.what_they_decide}
+            editable={@can_admin}
+            empty={"Write what needs #{name}'s yes, and what does not."}
+          />
+          <.prose_section
+            id="person-how-to-work-with"
+            heading={"How to work with #{name}"}
+            field="how_to_work_with"
+            value={@person.how_to_work_with}
+            editable={@can_admin}
+            empty={"How #{name} prefers to be reached, how fast they answer, who to go to instead."}
+          />
+          <.prose_section
+            id="person-good-to-know"
+            heading="Good to know"
+            field="good_to_know"
+            value={@person.good_to_know}
+            editable={@can_admin}
+            empty="Absences, stand-ins, anything else worth knowing."
+          />
+        </section>
+
+        <%!-- SYSTEMS AND ROLES --%>
+        <section :if={@tab == "roles"} id="person-roles">
+          <p class="alternera-page-sub">
+            What {name} is to each system. The role decides who is asked, who is told, and what {name} would see with a login.
+          </p>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="person-roles-table">
+              <thead>
+                <tr>
+                  <th>System</th><th>{name}'s part</th><th>What that means</th><th>Since</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@person.roles == []}>
+                  <td colspan="4" class="alternera-page-note">No part in any system yet.</td>
+                </tr>
+                <tr :for={role <- @person.roles} id={"role-#{role.external_system_id}"}>
+                  <td>
+                    <.link
+                      class="alternera-row-link"
+                      navigate={
+                        AlterneraWeb.SystemsLive.Components.href(
+                          @tenant_query,
+                          "/systems/#{role.external_system.key}"
+                        )
+                      }
+                    >
+                      {role.external_system.name}
+                    </.link>
+                  </td>
+                  <td>
+                    <.inline_pick
+                      id={"part-#{role.external_system_id}"}
+                      field={role.external_system_id}
+                      value={role.part}
+                      label={Alternera.Landscape.People.part_label(role.part)}
+                      options={
+                        part_options() ++ [{"none", "No part", "Take #{name} off this system"}]
+                      }
+                      event="pick_part"
+                      editable={@can_admin}
+                    />
+                  </td>
+                  <td>{Alternera.Landscape.People.part_meaning(role.part)}</td>
+                  <td>{month(role.inserted_at)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <.callout :if={@role_error} kind={:error} id="role-error" class="mt-3">
+            {@role_error}
+          </.callout>
+          <% free = free_systems(@systems, @person) %>
+          <.form
+            :if={@can_admin and free != []}
+            for={@role_form}
+            id="role-form"
+            phx-change="change_role"
+            phx-submit="add_role"
+            class="alternera-page-add flex items-center gap-2"
+          >
+            <select name="role[system]" class="alternera-input-sm w-56" aria-label="System">
+              <option value="">Add a system…</option>
+              <option
+                :for={system <- free}
+                value={system.id}
+                selected={@role_form[:system].value == system.id}
+              >
+                {system.name}
+              </option>
+            </select>
+            <select name="role[part]" class="alternera-input-sm w-44" aria-label="Part">
+              <option
+                :for={{value, label, _hint} <- part_options()}
+                value={value}
+                selected={@role_form[:part].value == to_string(value)}
+              >
+                {label}
+              </option>
+            </select>
+            <button
+              type="submit"
+              id="add-role"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >Add</button>
+          </.form>
+          <div class="alternera-page-group" id="person-clients-group">Clients</div>
+          <p class="alternera-page-sub">
+            A person who handles a client's keys makes, replaces and removes them, and sees what the client has used and may call. This part is given here alone: it is about a secret, so no other part brings it along. Changing the client's APIs or plan stays with an admin.
+          </p>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="person-clients-table">
+              <thead>
+                <tr>
+                  <th>Client</th><th>{name}'s part</th><th>Since</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@person.client_parts == []}>
+                  <td colspan="4" class="alternera-page-note">No client's keys.</td>
+                </tr>
+                <tr :for={part <- @person.client_parts} id={"client-part-#{part.client_id}"}>
+                  <td>{part.client.display_name}</td>
+                  <td>Handles its keys</td>
+                  <td>{month(part.inserted_at)}</td>
+                  <td class="text-right">
+                    <button
+                      :if={@can_admin}
+                      type="button"
+                      id={"remove-client-part-#{part.client_id}"}
+                      class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                      phx-click="remove_client_part"
+                      phx-value-client={part.client_id}
+                    >
+                      Take away
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <% free_clients = free_clients(@clients, @person) %>
+          <.form
+            :if={@can_admin and free_clients != []}
+            for={%{}}
+            as={:client_part}
+            id="client-part-form"
+            phx-submit="add_client_part"
+            class="alternera-page-add flex items-center gap-2"
+          >
+            <select name="client_part[client]" class="alternera-input-sm w-56" aria-label="Client">
+              <option value="">Add a client…</option>
+              <option :for={client <- free_clients} value={client.id}>
+                {client.display_name}
+              </option>
+            </select>
+            <button
+              type="submit"
+              id="add-client-part"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              Handles its keys
+            </button>
+          </.form>
+
+          <div class="alternera-page-group">The four parts a person can have</div>
+          <div class="alternera-card p-4">
+            <ul class="alternera-parts">
+              <li :for={{_value, label, hint} <- part_options()}>
+                <b>{label}</b> <span>· {hint}</span>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <%!-- ACCESS --%>
+        <section :if={@tab == "access"} id="person-access-tab">
+          <%= cond do %>
+            <% @person.user && @access in [:admin, :member] -> %>
+              <div class="alternera-card p-4 alternera-login" id="person-login">
+                <div class="grow">
+                  <b>{name} logs in</b>
+                  <span>As {@person.user.email}. {if @access == :admin,
+                    do: "A tenant admin: builds for every system.",
+                    else: "What the login shows follows from the parts below."}</span>
+                </div>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="unlink-user"
+                  class="alternera-btn alternera-btn-outline alternera-btn-sm"
+                  phx-click="unlink_user"
+                >
+                  Not this login
+                </button>
+              </div>
+            <% @login && is_nil(@login.opened_at) -> %>
+              <div
+                class="alternera-card p-4 alternera-login alternera-login-state"
+                id="person-invited"
+              >
+                <.alternera_badge color="amber">Invited</.alternera_badge>
+                <div class="grow">
+                  <b>Invited {login_when(@login.invited_at)}</b>
+                  <small>
+                    {sign_in_words(@login.sign_in_with)} · the invitation is good until {login_day(
+                      @login.invitation_expires_at
+                    )} · not opened yet
+                  </small>
+                </div>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-see-mail"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  phx-click="see_mail"
+                >
+                  See the mail
+                </button>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-invite-again"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  phx-click="invite_again"
+                >
+                  Send again
+                </button>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-withdraw"
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+                  phx-click="take_login_away"
+                  data-confirm={"Withdraw the invitation? The link in #{name}'s mail stops working."}
+                >
+                  Withdraw
+                </button>
+              </div>
+            <% @login -> %>
+              <div
+                class="alternera-card p-4 alternera-login alternera-login-state"
+                id="person-guest"
+              >
+                <.alternera_badge color="blue">Logs in</.alternera_badge>
+                <div class="grow">
+                  <b>{name} logs in · sees {systems_count(@person)}</b>
+                  <small>
+                    Last here {login_when(@login.last_seen_at || @login.opened_at)} · {String.downcase(
+                      sign_in_words(@login.sign_in_with)
+                    )} · {devices_words(@devices)}
+                  </small>
+                </div>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-sign-out-everywhere"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  phx-click="sign_out_everywhere"
+                >
+                  Sign {name} out everywhere
+                </button>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-take-login-away"
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+                  phx-click="take_login_away"
+                  data-confirm={"Take #{name}'s login away? #{name} is signed out at once, keeps the parts and what they wrote, and hears by mail as before."}
+                >
+                  Take the login away
+                </button>
+              </div>
+            <% @invite_form -> %>
+              <.form
+                for={@invite_form}
+                id="person-invite-form"
+                phx-submit="invite"
+                class="alternera-card alternera-invite"
+              >
+                <h3>Invite {@person.name}</h3>
+                <.callout :if={@invite_error} kind={:error} id="person-invite-error">
+                  {@invite_error}
+                </.callout>
+                <div class="alternera-invite-row">
+                  <label for="person-invite-email">To</label>
+                  <input
+                    type="email"
+                    id="person-invite-email"
+                    name="invite[email]"
+                    value={@invite_form[:email].value}
+                    class="alternera-input-sm w-72"
+                    required
+                  />
+                </div>
+                <% {sees, hidden} = sees(@person, :guest) %>
+                <div class="alternera-invite-row">
+                  <span>{name} will see</span>
+                  <div>
+                    <ul class="alternera-parts">
+                      <li :if={sees == []}>
+                        Only {name}'s own requests: no part in any system yet.
+                      </li>
+                      <li :for={line <- sees}>{line}</li>
+                    </ul>
+                    <p class="alternera-invite-note">
+                      This follows from {name}'s part in each system. There is nothing to tick here: change a part under Systems and roles and the view changes with it.
+                    </p>
+                  </div>
+                </div>
+                <div class="alternera-invite-row">
+                  <span>{name} will not see</span>
+                  <div class="text-sm" style="color:var(--alternera-page-muted)">
+                    {hidden_line(hidden)}
+                  </div>
+                </div>
+                <div class="alternera-invite-row">
+                  <span>{name} signs in with</span>
+                  <div class="alternera-how" role="radiogroup" aria-label={"How #{name} signs in"}>
+                    <label>
+                      <input
+                        class="alternera-radio"
+                        type="radio"
+                        name="invite[sign_in_with]"
+                        value="link"
+                        id="person-invite-link"
+                        checked={@invite_form[:sign_in_with].value != "password"}
+                      />
+                      <span>
+                        A link by mail each time
+                        <small>Nothing to remember. The link works once and for 15 minutes.</small>
+                      </span>
+                    </label>
+                    <label>
+                      <input
+                        class="alternera-radio"
+                        type="radio"
+                        name="invite[sign_in_with]"
+                        value="password"
+                        id="person-invite-password"
+                        checked={@invite_form[:sign_in_with].value == "password"}
+                      />
+                      <span>
+                        A password {name} chooses
+                        <small>Set the first time. You never see it.</small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+                <div class="alternera-invite-row">
+                  <label for="person-invite-text">The invitation says</label>
+                  <div>
+                    <textarea
+                      id="person-invite-text"
+                      name="invite[text]"
+                      rows="4"
+                      class="alternera-input w-full"
+                    >{@invite_form[:text].value}</textarea>
+                    <p class="alternera-invite-note">
+                      Drafted from {name}'s parts. Change anything.
+                    </p>
+                  </div>
+                </div>
+                <div class="alternera-invite-foot">
+                  <span>A login for someone other than the admin is gated by the licence.</span>
+                  <span class="grow"></span>
+                  <button
+                    type="button"
+                    id="person-invite-cancel"
+                    class="alternera-btn alternera-btn-secondary"
+                    phx-click="close_invite"
+                  >
+                    Not now
+                  </button>
+                  <button
+                    type="submit"
+                    id="person-invite-send"
+                    class="alternera-btn alternera-btn-primary"
+                  >
+                    Send the invitation
+                  </button>
+                </div>
+              </.form>
+            <% true -> %>
+              <div class="alternera-card p-4 alternera-login" id="person-login">
+                <div class="grow">
+                  <b>
+                    Let {name} log in
+                    <.alternera_badge color="blue">Pro</.alternera_badge>
+                  </b>
+                  <span>{name} cannot log in, and hears from Alternera by mail only.</span>
+                </div>
+                <% linked = MapSet.new(@people, & &1.user_id) %>
+                <% free_members = Enum.reject(@members, &MapSet.member?(linked, &1.id)) %>
+                <form
+                  :if={@can_admin and free_members != []}
+                  id="link-user-form"
+                  phx-submit="link_user"
+                  class="flex items-center gap-2"
+                >
+                  <select
+                    name="user"
+                    class="alternera-input-sm w-56"
+                    aria-label="An existing login"
+                  >
+                    <option :for={user <- free_members} value={user.id}>{user.email}</option>
+                  </select>
+                  <button
+                    type="submit"
+                    class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  >Has this login</button>
+                </form>
+                <button
+                  :if={@can_admin}
+                  type="button"
+                  id="person-open-invite"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm"
+                  phx-click="open_invite"
+                  disabled={not invite_possible?()}
+                  title={invite_blocked()}
+                >
+                  Invite {name}
+                </button>
+              </div>
+              <p
+                :if={@can_admin and invite_blocked()}
+                class="alternera-page-note mt-2"
+                id="person-invite-blocked"
+              >
+                {invite_blocked()}
+              </p>
+          <% end %>
+
+          <div :if={@login && @login.events != []} id="person-login-log">
+            <div class="alternera-page-group">What {name} has done here</div>
+            <div class="alternera-card">
+              <ul class="alternera-login-log">
+                <li :for={event <- @login.events}>
+                  <b>{event_when(event["at"])}</b> · {event["what"]}
+                </li>
+              </ul>
+            </div>
+            <p :if={@login.opened_at} class="alternera-page-note mt-2">
+              {name} shows under Admin, Users with the role Guest. The role is set by the invitation and cannot be given by hand: what a guest sees always comes from the parts on this page.
+            </p>
+          </div>
+
+          <.alternera_modal
+            :if={@mail_preview}
+            id="person-mail-preview"
+            show
+            title={"The invitation #{name} gets"}
+            on_cancel="close_mail"
+          >
+            <:body>
+              <div class="alternera-card alternera-mail">
+                <div class="alternera-mail-head">
+                  <b>{@mail_preview.subject}</b>
+                  <span>To {mail_to(@mail_preview)}</span>
+                </div>
+                <div class="alternera-mail-body">{Phoenix.HTML.raw(@mail_preview.html_body)}</div>
+              </div>
+            </:body>
+          </.alternera_modal>
+
+          <div class="alternera-page-group">
+            With a login, {name} would see
+            <.link
+              navigate={
+                AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/home", %{
+                  "person" => @person.id
+                })
+              }
+              id="person-home-preview"
+              class="ml-2 normal-case tracking-normal font-normal underline"
+            >
+              See {name}'s Home
+            </.link>
+          </div>
+          <% {sees, hidden} = sees(@person, @access) %>
+          <div class="alternera-card p-4" id="person-sees">
+            <div class="alternera-sees">
+              <div>
+                <h5>Sees</h5>
+                <ul>
+                  <li :if={sees == []} class="alternera-page-note">
+                    Nothing: no part in any system yet.
+                  </li>
+                  <li :for={line <- sees}>{line}</li>
+                </ul>
+              </div>
+              <div :if={hidden != []}>
+                <h5>Does not see</h5>
+                <ul>
+                  <li :for={line <- hidden}>{line}</li>
+                </ul>
+              </div>
+            </div>
+            <p
+              class="alternera-page-note"
+              style="border-top:1px solid var(--alternera-page-line);margin-top:14px;padding-top:10px"
+            >
+              What {name} sees follows from {name}'s part in each system. Change the part under Systems and roles and this changes.
+            </p>
+          </div>
+
+          <div class="alternera-page-group">What {name} is sent by mail</div>
+          <div class="alternera-card" style="padding:4px 16px" id="person-sent">
+            <label :for={{field, label, hint} <- sent_options(@person)} class="alternera-opt">
+              <input
+                type="checkbox"
+                class="alternera-check"
+                id={"person-#{field}"}
+                checked={Map.get(@person, String.to_existing_atom(field))}
+                disabled={!@can_admin}
+                phx-click="toggle_sent"
+                phx-value-field={field}
+              />
+              <span><span>{label}</span><small>{hint}</small></span>
+            </label>
+          </div>
+          <p class="alternera-page-note mt-2">
+            Sending mail to anyone but you is part of the paid plan, and comes with mail in a later release.
+          </p>
+        </section>
+
+        <%!-- REQUESTS, CONVERSATION AND FILES (plan 072 phases 3 and 4) --%>
+        <section :if={@tab == "requests"} id="person-requests">
+          <AlterneraWeb.RequestLive.Components.requests_table
+            id="person-request-list"
+            requests={@requests}
+            tenant_query={@tenant_query}
+            empty={"No request asked by #{name} or on a system they have a part in."}
+          />
+        </section>
+        <section :if={@tab == "conversation"} id="person-conversation">
+          <.live_component
+            module={AlterneraWeb.Live.Components.ConversationPanel}
+            id="person-messages"
+            subject={{:person, @person.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+            label={name}
+          />
+        </section>
+        <section :if={@tab == "tasks"} id="person-tasks">
+          <p class="alternera-page-sub">
+            The tasks given to {@person.name}, wherever they come from.
+            <.help_link topic={:entity_tasks} />
+          </p>
+          <.live_component
+            module={AlterneraWeb.Live.Components.TasksPanel}
+            id="person-task-list"
+            scope={{:person, @person.id, @person.user_id}}
+            layout={:list}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+          />
+        </section>
+        <section :if={@tab == "files"} id="person-files">
+          <.live_component
+            module={AlterneraWeb.Live.Components.FilesPanel}
+            id="person-documents"
+            subject={{:person, @person.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+          />
+        </section>
+      </div>
+
+      <aside class="alternera-rail" aria-label={"About #{@person.name}"}>
+        <.rail_card title={"Reach #{name}"} id="person-reach">
+          <ul class="alternera-reach">
+            <li :for={
+              {field, value, label, placeholder} <- [
+                {"email", @person.email, "Mail", "Mail address"},
+                {"phone", @person.phone, "Phone", "Phone number"},
+                {"hours", @person.hours, "When", "Weekdays 08 to 17"}
+              ]
+            }>
+              <span
+                :if={@can_admin}
+                id={"person-#{field}"}
+                class={["alternera-editable", field == "email" && "font-mono"]}
+                phx-hook="InlineEdit"
+                phx-update="ignore"
+                data-field={field}
+                data-placeholder={placeholder}
+                aria-label={"#{label}, edited in place"}
+                style="display:inline-block;min-width:6rem"
+              >{value}</span>
+              <span :if={!@can_admin} class={field == "email" && "font-mono"}>{value || "-"}</span>
+              <small>{label}</small>
+            </li>
+          </ul>
+        </.rail_card>
+
+        <.rail_card title="Details" id="person-details">
+          <dl class="alternera-rail-props">
+            <dt>Works at</dt>
+            <dd>
+              <.inline_pick
+                id="person-outside"
+                field="outside"
+                value={@person.outside}
+                label={elem(works_at(@person), 0)}
+                options={[{"false", "In the company"}, {"true", "Outside"}]}
+                editable={@can_admin}
+              /> ·
+              <span
+                :if={@can_admin}
+                id="person-organisation"
+                class="alternera-editable"
+                phx-hook="InlineEdit"
+                phx-update="ignore"
+                data-field="organisation"
+                data-placeholder="Where"
+                aria-label="Where, edited in place"
+                style="display:inline-block;min-width:3rem"
+              >{@person.organisation}</span>
+              <span :if={!@can_admin}>{@person.organisation}</span>
+            </dd>
+            <dt>Stands in</dt>
+            <dd>
+              <.inline_pick
+                id="person-stands-in"
+                field="stands_in"
+                value={@person.stands_in_id || ""}
+                label={if @person.stands_in, do: @person.stands_in.name, else: "Nobody"}
+                options={stands_in_options(@people)}
+                editable={@can_admin}
+              />
+            </dd>
+            <dt>Away</dt>
+            <dd>
+              <span id="person-away-text">{away_text(@person) || "No"}</span>
+              <button
+                :if={@can_admin}
+                type="button"
+                class="alternera-link-btn ml-1"
+                phx-click={JS.toggle(to: "#person-away-form", display: "flex")}
+              >
+                Change
+              </button>
+              <form
+                :if={@can_admin}
+                id="person-away-form"
+                phx-change="save_away"
+                class="hidden mt-1 flex-col gap-1"
+              >
+                <input
+                  type="date"
+                  name="away[from]"
+                  value={@person.away_from}
+                  class="alternera-input-xs"
+                  aria-label="Away from"
+                />
+                <input
+                  type="date"
+                  name="away[until]"
+                  value={@person.away_until}
+                  class="alternera-input-xs"
+                  aria-label="Away until"
+                />
+              </form>
+            </dd>
+            <dt>Added</dt>
+            <dd>{day(@person.inserted_at)}</dd>
+            <dt>Checked</dt>
+            <dd id="person-checked">
+              <%= case @last_change do %>
+                <% {who, at} -> %>
+                  By {who}, {day(at)}
+                <% nil -> %>
+                  -
+              <% end %>
+            </dd>
+          </dl>
+        </.rail_card>
+      </aside>
+    </div>
+  </div>
+</Layouts.app>

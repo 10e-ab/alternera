@@ -1267,7 +1267,45 @@ session must stick to one node.
   name (in the parsed document's settings, pipelines, tests, recipes and
   tenant resources, as a whole word in any key or text), and
   `Archive` marks a ZIP with a `proxy_users/` entry (`:proxy_users?`),
-  which the importer refuses with the same message. The exporter covers
+  which the importer refuses with the same message.
+  Format version 21 adds the group `:people` to
+  `TenantResources` (<<landscape-people>>); `Format.migrate/2` from 20
+  changes nothing. Format version 22 adds `ExportImport.IntakeRecords`:
+  `intake_types/<key>.yaml`, each type with every version, in every
+  Export All, and `intakes/<id>.yaml` only when the export passes
+  `intakes: true` (`intakes=true` on `/export/all`, `include_intakes` on
+  the MCP `export_all`), users by email. The importer writes them last,
+  as the system actor, after the pipelines and API definitions their
+  answers and links name; a request's systems travel by key and find
+  the target's system of that key, or are left out; a link it recreates passes
+  `context: %{import: true}`, which `Changes.RecordLinkEvent` honours by
+  recording no history entry, since the file brings the history it had.
+  `Format.migrate/2` from 21 changes nothing. Format version 23 adds
+  `ExportImport.ConversationRecords`, written with the intakes:
+  `conversation_messages/<id>.yaml` and `conversation_files/<id>.yaml`,
+  imported after them (<<conversations>>); `Format.migrate/2` from 22
+  changes nothing. Format version 24 adds `ExportImport.WorkRecords`,
+  written with the intakes: `work_tasks/<id>.yaml`, each task with its
+  time entries, imported after the conversations, and the intake
+  documents gain `review`, `estimate`, `decisions`, `yeses` (by system
+  key) and `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
+  nothing. Format version 25 adds `ExportImport.AlertRecords`:
+  `alert_rules/<rule>.yaml` with every Export all (a watched rule's
+  settings, who is told, urgency, quiet hours and its systems that differ
+  by key; an own rule as `own:<id>`, its system by key and the
+  environment it watches by name (none for Live; an unknown one is an
+  error on import), matched on import to the tenant's rule of that id or
+  else that name in the same environment, and created under a new id
+  otherwise) and, written with the
+  intakes, `alerts/<id>.yaml`, each alert with its events, imported after
+  the tasks; an alert keeps its number unless the tenant has it, then
+  takes the next under the lock `Alerts.Book` numbers with (<<alerts>>);
+  with the alerts, `alert_entries/<id>.yaml`, the Solved before entries
+  (`Alerts.Entry`), imported last so that `from_alert` and the uses'
+  alert ids map to the alerts as imported (an alert is not imported
+  under its own id), numbered under the `kb:` lock `SolvedBefore` takes,
+  and brought in with no system when theirs is nowhere;
+  `Format.migrate/2` from 24 changes nothing. The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB

@@ -145,8 +145,12 @@ defmodule AlterneraWeb.AuthOverrides do
     set :text, nil
   end
 
-  # No Components.MagicLink overrides: User has no magic_link strategy, so
-  # that component never renders (see the router's sign-in scope).
+  # The stock magic-link form is not shown: `AlterneraWeb.SignInLive` draws
+  # its own "Send me a link" form, which can say "Check your mail" on a page
+  # of its own and offers it only where guests may sign in with a link.
+  override Components.MagicLink do
+    set :root_class, "hidden"
+  end
 
   # Reset form container
   override Components.Reset do

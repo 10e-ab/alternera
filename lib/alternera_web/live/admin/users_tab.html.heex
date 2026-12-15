@@ -83,6 +83,13 @@
               Super Admin
             </.alternera_badge>
           <% end %>
+          <.alternera_badge
+            :if={user.guest?}
+            color="sky"
+            title="Invited from People: what a guest sees comes from their parts, never from a role given here."
+          >
+            Guest
+          </.alternera_badge>
         </div>
       </:col>
       <:col

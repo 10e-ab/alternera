@@ -20,7 +20,7 @@ defmodule Alternera.Landscape.Systems do
   alias Alternera.Landscape.SystemEndpoint
   alias Alternera.Repo
 
-  @loads [endpoints: [:environment]]
+  @loads [endpoints: [:environment], roles: [person: [:user]]]
 
   @doc "The tenant's systems, by name, with their endpoints and those endpoints' environments."
   @spec list(String.t(), term()) :: {:ok, [ExternalSystem.t()]} | {:error, term()}
@@ -34,10 +34,12 @@ defmodule Alternera.Landscape.Systems do
   @doc "One system by id or by key, with its endpoints; `{:ok, nil}` when there is none."
   @spec get(String.t(), term(), String.t()) :: {:ok, ExternalSystem.t() | nil} | {:error, term()}
   def get(tenant_id, actor, id_or_key) when is_binary(id_or_key) do
+    # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes any
+    # 16-byte binary as a raw id, which a 16-character key is.
     query =
-      case Ecto.UUID.cast(id_or_key) do
+      case byte_size(id_or_key) == 36 && Ecto.UUID.cast(id_or_key) do
         {:ok, id} -> Ash.Query.filter(ExternalSystem, id == ^id)
-        :error -> Ash.Query.filter(ExternalSystem, key == ^id_or_key)
+        _key -> Ash.Query.filter(ExternalSystem, key == ^id_or_key)
       end
 
     query
@@ -70,6 +72,35 @@ defmodule Alternera.Landscape.Systems do
       Ash.load(system, @loads, actor: actor, tenant: system.tenant_id)
     end
   end
+
+  @doc """
+  Sets the clients and reverse sites that are `system` calling Alternera
+  (`client:<id>` or `site:<id>`, `ExternalSystem`'s `callers`). A caller
+  another system already has is refused with `{:error, {:taken, caller,
+  name}}`, naming that system: one client is one system.
+  """
+  @spec set_callers(ExternalSystem.t(), term(), [String.t()]) ::
+          {:ok, ExternalSystem.t()} | {:error, term()}
+  def set_callers(%ExternalSystem{} = system, actor, callers) when is_list(callers) do
+    with {:ok, systems} <- list(system.tenant_id, actor) do
+      taken =
+        for other <- systems,
+            other.id != system.id,
+            caller <- other.callers || [],
+            caller in callers,
+            do: {caller, other.name}
+
+      case taken do
+        [{caller, name} | _] -> {:error, {:taken, caller, name}}
+        [] -> update(system, actor, %{callers: callers})
+      end
+    end
+  end
+
+  @doc "The system that has `caller` (`client:<id>` or `site:<id>`) among `systems`, else nil."
+  @spec of_caller([ExternalSystem.t()], String.t() | nil) :: ExternalSystem.t() | nil
+  def of_caller(_systems, nil), do: nil
+  def of_caller(systems, caller), do: Enum.find(systems, &(caller in (&1.callers || [])))
 
   @doc "Deletes a system and its endpoints; nothing else changes."
   @spec delete(ExternalSystem.t(), term()) :: :ok | {:error, term()}
@@ -227,4 +258,36 @@ defmodule Alternera.Landscape.Systems do
   defp to_atom_key("host_pattern"), do: :host_pattern
   defp to_atom_key("environment_id"), do: :environment_id
   defp to_atom_key(other), do: other
+
+  @doc """
+  Who last changed `system` and when, from its versions: `{name, at}`, or
+  `nil` when nobody changed it (an import, a change by the system) or the
+  read failed (logged). Call it only after the caller's read of the system
+  succeeded: the versions are read without a policy.
+  """
+  @spec last_change(ExternalSystem.t()) :: {String.t(), DateTime.t()} | nil
+  def last_change(%ExternalSystem{} = system) do
+    ExternalSystem.Version
+    |> Ash.Query.filter(version_source_id == ^system.id)
+    |> Ash.Query.sort(version_inserted_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.Query.load(:user)
+    |> Ash.read(authorize?: false, tenant: system.tenant_id)
+    |> case do
+      {:ok, [%{user: %{} = user} = version]} ->
+        {user.name || to_string(user.email), version.version_inserted_at}
+
+      {:ok, _none} ->
+        nil
+
+      {:error, error} ->
+        require Logger
+
+        Logger.error(
+          "Landscape: failed to read the versions of system #{system.id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
 end

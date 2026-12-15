@@ -82,6 +82,7 @@ defmodule Alternera.Licensing do
     persistent_store
     scheduled_trust_updates
     resources
+    people_mail
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -187,6 +188,8 @@ defmodule Alternera.Licensing do
       "Checks Mozilla's list of removed roots on a schedule, and flags or turns off a root it removed that the proxy still trusts.",
     resources:
       "Reference data that resource packages built into the proxy define, such as currencies, units of measure and VAT codes, with its records kept per tenant and read in the UI, over the API and MCP, and from pipelines.",
+    people_mail:
+      "Mail Alternera sends to people other than the administrator: an alert to the people told about its system who have no login, with their answers coming back to the system's conversation.",
     assistant:
       "The assistant sidebar: a super admin, and the members a tenant allows on a backend the tenant set up or the installation shares, chat with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }

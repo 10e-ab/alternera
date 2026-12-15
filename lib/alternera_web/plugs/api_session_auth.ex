@@ -17,7 +17,9 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
   token and sends it on every call to its own origin.
 
   A request without the token, or with one from another session, is refused
-  with 403. Tests built with `Phoenix.ConnTest` skip the check, as they skip
+  with 403. So is a guest's session (plan 072 phase 9): a guest has their
+  pages under `/guest` and no API, and a few creates are open to any
+  signed-in user (a saved search, an API key of one's own). Tests built with `Phoenix.ConnTest` skip the check, as they skip
   Plug's own (`:plug_skip_csrf_protection`).
   """
 
@@ -25,6 +27,7 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
 
   require Logger
 
+  alias Alternera.Accounts.GuestLogins
   alias AshAuthentication.Plug.Helpers
 
   @impl Plug
@@ -47,6 +50,7 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
 
     cond do
       is_nil(conn.assigns[:current_user]) -> conn
+      GuestLogins.guest_only?(conn.assigns.current_user) -> refuse_guest(conn)
       valid_csrf_token?(conn) -> conn
       true -> refuse(conn)
     end
@@ -62,6 +66,17 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
 
     conn.private[:plug_skip_csrf_protection] == true or
       Plug.CSRFProtection.valid_state_and_csrf_token?(state, token)
+  end
+
+  defp refuse_guest(conn) do
+    Logger.warning(
+      "[ApiSessionAuth] refused #{conn.method} #{conn.request_path}: a guest's session"
+    )
+
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(403, ~s({"error":"Guests have no API"}))
+    |> Plug.Conn.halt()
   end
 
   defp refuse(conn) do

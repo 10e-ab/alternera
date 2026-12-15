@@ -40,10 +40,10 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   `?pipelines_exec_page=` are the Executions tab's window, as everywhere in
   the app (`FlowExecutions`): patched in as it changes, and read on a load.
 
-  `?pipeline_tab=` is the tab shown: `tests`, `executions` or `history`, and
+  `?pipeline_tab=` is the tab shown: `tests`, `alerts`, `executions` or `history`, and
   no parameter for Configuration. A pick is patched in and a load opens it,
   after the window above, so Executions reads with it. An unknown value, or
-  a tab this flow does not offer (a new pipeline, Tests or Executions at an
+  a tab this flow does not offer (a new pipeline, Tests, Alerts or Executions at an
   earlier revision, History without its feature), shows Configuration and
   leaves the address. A link to a flow on an exchange or a revision does not
   take a carried tab, and a Workbench tab holds it in the browser's address
@@ -86,6 +86,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.Editor
+  alias AlterneraWeb.PipelinesLive.FlowAlerts
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowEvents
@@ -357,7 +358,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
   defp follow_execution_params(socket, _params), do: socket
 
-  @url_tabs ~w(tests executions history)
+  @url_tabs ~w(tests alerts executions history)
 
   # `?pipeline_tab=`, as the address names it. Nothing happens for a patch
   # of the page's own, whose tab is already shown. The dead render opens
@@ -783,7 +784,18 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     {:noreply, socket |> update(:flow, &FlowRuns.ran(&1, result, user)) |> run_background()}
   end
 
+  # The Alerts panel changed a rule or an alert (`AlertsHere`): the marks
+  # and the count read again.
   @impl true
+  def handle_info(
+        {:alerts_here_changed, :pipeline, id},
+        %{assigns: %{flow: %{pipeline: pipeline}}} = socket
+      ) do
+    if to_string(pipeline.id) == id,
+      do: {:noreply, update(socket, :flow, &FlowAlerts.reload(&1, socket.assigns.current_user))},
+      else: {:noreply, socket}
+  end
+
   def handle_info({:pipeline_changed, _tenant_id, id, meta} = message, socket) do
     tell_editors(socket, message)
 
@@ -1027,6 +1039,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       environment_picker={assigns[:environment_picker]}
       default_tenant_id={@default_tenant_id}
       static_changed?={@static_changed?}
+      alerts_count={assigns[:alerts_count]}
       current_uri={@current_uri}
       active_section={:pipelines}
       persistent_notifications={@persistent_notifications}

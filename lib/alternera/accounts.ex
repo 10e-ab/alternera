@@ -21,6 +21,7 @@ defmodule Alternera.Accounts do
     resource Alternera.Accounts.Tenant
 
     resource Alternera.Accounts.UserTenantMembership
+    resource Alternera.Accounts.GuestLogin
     resource Alternera.Accounts.ApiKey
     resource Alternera.Accounts.Client
     resource Alternera.Accounts.ProxyIpAddress

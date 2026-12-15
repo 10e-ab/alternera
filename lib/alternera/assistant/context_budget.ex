@@ -125,8 +125,53 @@ defmodule Alternera.Assistant.ContextBudget do
     # get_system_traffic and list_unassigned_hosts at masked, so the
     # assistant names systems from the hosts traffic reached; about 4,300
     # and 5,000 bytes with their descriptions cut to the minimum.
-    config_only: %{tools: 174_750, count: 237},
-    masked: %{tools: 213_150, count: 279},
+    # 180,250 and 218,650, 251 and 293 on 2026-12-12: intake's fourteen
+    # tools (spec 071, FR-020) at config_only, list/get/save/archive/copy
+    # _intake_type and list/get/start/update/submit_intake,
+    # change_intake_status, assign_intake, link_intake and unlink_intake, so
+    # the assistant fills in a draft from pasted text, reads an intake as a
+    # brief and links what it built to it; about 5,300 bytes (180,060 and
+    # 218,464 measured) with their descriptions cut to the minimum.
+    # 184,450 and 222,850, 257 and 299 on 2026-12-12: the people tools
+    # (plan 072 phase 2) at config_only, list/get/create/update/delete
+    # _person and set_person_part, so the assistant names who decides
+    # about a system and who is told; about 4,000 bytes (184,261 and
+    # 222,665 measured). 2026-12-12: the request page's fields on
+    # update_intake (description, systems, flows, data rows) and the
+    # brief format of get_intake, about 330 bytes (184,780 and 223,184).
+    # 188,150 and 226,550, 263 and 305 on 2026-12-12: the conversation
+    # tools (plan 072 phase 4) at config_only, list_messages, add_message,
+    # suggest_answers, list_files, read_file and write_page, so the
+    # assistant reads what was said about a request and suggests the
+    # answers a mail changes; about 3,000 bytes (187,963 and 226,367
+    # measured).
+    # 191,600 and 230,000, 269 and 311 on 2026-12-12: the work tools (plan
+    # 072 phase 5) at config_only, list_tasks, add_task, update_task,
+    # start_task, finish_task and plan_request, so the assistant keeps the
+    # one task list, works the tasks given to it with its time counted,
+    # and writes the builder's plan; about 3,300 bytes (191,405 and
+    # 229,809 measured).
+    # 194,200 and 232,600, 274 and 316 on 2026-12-12: the alert tools (plan
+    # 072 phase 6) at config_only, list_alerts, get_alert, raise_alert,
+    # update_alert and alert_rules, so the assistant reads and works an
+    # alert it is asked to look into; about 2,560 bytes (193,971 and
+    # 232,375 measured).
+    # 196,400 and 234,800, 277 and 319 on 2026-12-12: the Solved before
+    # tools (plan 072 phase 7) at config_only, search_solved_before,
+    # get_solved_before and draft_solved_before, so the assistant finds what
+    # ended an alert before and drafts what was learned for a person to
+    # check; about 2,200 bytes (196,172 and 234,576 measured).
+    # 199,200 and 237,600, 279 and 321 on 2026-12-13: alert_rules takes
+    # every number of a rule, the systems that differ, who is told, urgency
+    # and quiet hours, and own_alert_rules and save_own_alert_rule list and
+    # write a tenant's own rules on the calls to a system; about 2,810
+    # bytes (198,978 and 237,382 measured).
+    # 199,800 and 238,200 on 2026-12-13: an own rule is on the calls to or
+    # from one thing (save_own_alert_rule's scope and ref) and can count
+    # only the calls one pipeline made (made_by); about 550 bytes (199,529
+    # and 237,933 measured).
+    config_only: %{tools: 199_800, count: 279},
+    masked: %{tools: 238_200, count: 321},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

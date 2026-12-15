@@ -19,7 +19,7 @@ defmodule AlterneraWeb.LiveUserAuth do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.{Notification, UserTenantMembership}
+  alias Alternera.Accounts.{GuestLogins, Notification, UserTenantMembership}
   alias Alternera.Accounts.TenantCache
   alias Alternera.Monitoring.SystemNotifications
   alias AlterneraWeb.Live.Hooks.AssistantHook
@@ -112,6 +112,19 @@ defmodule AlterneraWeb.LiveUserAuth do
     # revocation lands.
     memberships = load_enabled_memberships(user)
 
+    # A guest (plan 072 phase 9) has a membership with the role `:guest`,
+    # which every membership read leaves out (`Preparations.LeaveOutGuests`):
+    # their pages are under `/guest`. Only a user with no member membership
+    # is asked, so a member's mount reads nothing more.
+    if memberships == [] and not user.is_super_admin and
+         GuestLogins.guest_memberships(user.id) != [] do
+      {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/guest")}
+    else
+      mount_member(params, socket, user, memberships)
+    end
+  end
+
+  defp mount_member(params, socket, user, memberships) do
     # Check for tenant_id in URL params for per-tab tenant support
     socket =
       case resolve_tenant_from_params(params, user, memberships) do

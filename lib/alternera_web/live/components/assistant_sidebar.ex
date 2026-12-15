@@ -413,8 +413,9 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   end
 
   defp prepare(socket, page_context) do
-    with {:ok, socket} <- ensure_conversation(socket, page_context) do
-      ensure_tenant(socket, page_context)
+    with {:ok, socket} <- ensure_conversation(socket, page_context),
+         {:ok, socket} <- ensure_tenant(socket, page_context) do
+      {:ok, ensure_intake(socket, page_context)}
     end
   catch
     :exit, reason ->
@@ -497,7 +498,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   # (`assign_backend/1`). A page about another tenant (the tenant page names
   # the one it administers) then moves it there through `ensure_tenant/2`,
   # which the server refuses when that tenant does not let the user in.
-  defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, _page_context) do
+  defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, page_context) do
     user = socket.assigns.current_user
 
     %{
@@ -506,7 +507,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       next_permission_mode: next_permission_mode
     } = socket.assigns
 
-    case Conversations.start(user, user.current_tenant_id) do
+    case Conversations.start(user, user.current_tenant_id, intake_id: intake_id(page_context)) do
       {:ok, conversation} ->
         socket =
           socket
@@ -626,6 +627,27 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   end
 
   defp ensure_tenant(socket, _page_context), do: {:ok, socket}
+
+  # A conversation used on an intake's page works on that intake from then
+  # on (`Conversations.attach_intake/3`): what it creates is linked to it.
+  defp ensure_intake(
+         %{assigns: %{conversation: %{intake_id: nil} = conversation}} = socket,
+         page_context
+       ) do
+    case intake_id(page_context) do
+      nil ->
+        socket
+
+      intake_id ->
+        user = socket.assigns.current_user
+        assign(socket, :conversation, Conversations.attach_intake(conversation, user, intake_id))
+    end
+  end
+
+  defp ensure_intake(socket, _page_context), do: socket
+
+  defp intake_id(%{intake_id: intake_id}) when is_binary(intake_id), do: intake_id
+  defp intake_id(_page_context), do: nil
 
   # --- Component events -----------------------------------------------------------
 

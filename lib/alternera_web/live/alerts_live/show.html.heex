@@ -1,0 +1,520 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={href(@tenant_query, "/alerts")}
+  active_section={:alerts}
+>
+  <div :if={@alert} class="alternera-page" id="alert-page">
+    <.page_crumbs items={[{"Alerts", href(@tenant_query, "/alerts")}, {Book.label(@alert), nil}]} />
+    <.page_titlebar id="alert" title={@alert.title} lede={@alert.summary}>
+      <:help><.help_link topic={:alert_page} /></:help>
+      <:actions>
+        <button
+          :if={@alert.state == :open and not mine?(@alert, @current_user)}
+          type="button"
+          id="alert-take"
+          class="alternera-btn alternera-btn-primary"
+          phx-click="take"
+        >
+          I have it
+        </button>
+        <button
+          :if={@alert.state == :open and mine?(@alert, @current_user)}
+          type="button"
+          id="alert-give-back"
+          class="alternera-btn alternera-btn-secondary"
+          phx-click="give_back"
+        >
+          Give it back
+        </button>
+      </:actions>
+    </.page_titlebar>
+
+    <div class="alternera-page-meta" id="alert-meta">
+      <% {colour, words} = state_pill(@alert) %>
+      <span class={"alternera-pill alternera-pill-#{colour}"} id="alert-state">{words}</span>
+      <span class="alternera-alert-about" id="alert-about">
+        About
+        <AlterneraWeb.AlertsLive.about_things
+          things={@alert.about}
+          link={
+            &thing_path(&1, %{
+              systems: @systems,
+              tenant_query: @tenant_query,
+              tenant_id: @tenant_id
+            })
+          }
+        />
+        <.link
+          :if={About.unnamed_host?(@alert.about)}
+          navigate={href(@tenant_query, "/systems")}
+          class="alternera-link"
+          id="alert-name-host"
+        >
+          Name it
+        </.link>
+      </span>
+      <% {prefix, by} = raised_by(@alert) %>
+      <span>Raised by {prefix} <strong>{by}</strong></span>
+      <span id="alert-holder">
+        <%= if name = holder_name(@alert, @current_user) do %>
+          <strong>{name}</strong> {if name == "You", do: "have it", else: "has it"}
+        <% else %>
+          Nobody has it
+        <% end %>
+      </span>
+      <span :if={@alert.closes_when && @alert.state == :open}>{@alert.closes_when}</span>
+      <span :if={@alert.state == :over && @alert.ended_how} id="alert-ended-how">{@alert.ended_how}</span>
+    </div>
+
+    <.alternera_tabs
+      id="alert-tabs"
+      active={@tab}
+      on_change="tab"
+      size="page"
+      nav_label="Sections of this alert"
+    >
+      <:tab id="happening" label="What is happening" />
+      <:tab id="todo" label="What to do" />
+      <:tab id="told" label="Who was told" count={length(@alert.told)} />
+      <:tab id="before" label="Before" count={length(@before)} />
+    </.alternera_tabs>
+
+    <div class="alternera-page-grid">
+      <div>
+        <%!-- WHAT IS HAPPENING --%>
+        <section :if={@tab == "happening"} id="alert-happening">
+          <div class="alternera-card p-4 mb-4" id="alert-calls">
+            <%= case @calls do %>
+              <% nil -> %>
+                <p class="alternera-page-note">Reading the calls…</p>
+              <% :none -> %>
+                <p class="alternera-page-note" id="alert-calls-none">
+                  {if About.unnamed_host?(@alert.about),
+                    do:
+                      "Calls to a host nobody has named are counted for alerts but shown by system: name it to see them here.",
+                    else: "This alert is about no system, so there are no calls to show here."}
+                </p>
+              <% :error -> %>
+                <.callout kind={:error}>
+                  The calls to {hd(@systems).name} could not be read.
+                </.callout>
+              <% %{summary: summary} -> %>
+                <% bars = hours(summary) %>
+                <% max = bars |> Enum.map(&elem(&1, 0)) |> Enum.max(fn -> 0 end) %>
+                <%= if max == 0 do %>
+                  <p class="alternera-page-note">
+                    No recorded calls to {hd(@systems).name} in these 24 hours.
+                  </p>
+                <% else %>
+                  <div
+                    class="alternera-stack-bars"
+                    role="img"
+                    aria-label={"Calls to #{hd(@systems).name} per hour, failed ones apart"}
+                  >
+                    <span
+                      :for={{calls, failed} <- bars}
+                      title={"#{calls} calls, #{failed} failed"}
+                    >
+                      <i class="ok" style={"height:#{bar_height(calls - failed, max)}px"}></i>
+                      <i class="bad" style={"height:#{bar_height(failed, max)}px"}></i>
+                    </span>
+                  </div>
+                  <div class="alternera-chart-axis" aria-hidden="true">
+                    <span>24 hours before</span><span>{if @alert.state == :over,
+                      do: "when it ended",
+                      else: "now"}</span>
+                  </div>
+                <% end %>
+                <div class="alternera-legend">
+                  <span><i style="background:#ea580c"></i>Failed</span>
+                  <span><i style="background:#93c5fd"></i>Answered</span>
+                  <span>Calls to {hd(@systems).name} per hour</span>
+                </div>
+            <% end %>
+          </div>
+
+          <%= case @calls do %>
+            <% %{summary: %{flows: [_ | _] = flows}, names: names} -> %>
+              <h3 class="alternera-group-label">What it touches</h3>
+              <div class="alternera-card p-4 mb-4" id="alert-touches">
+                <ul class="space-y-1 text-sm">
+                  <li :for={flow <- flows}>
+                    <b>{if flow.pipeline_id,
+                      do: Map.get(names, flow.pipeline_id, "A pipeline"),
+                      else: "Calls no pipeline touched"}</b>
+                    <span class="alternera-page-note">· {flow.calls} calls, {flow.failed} failed in 24 hours</span>
+                  </li>
+                </ul>
+              </div>
+            <% _ -> %>
+          <% end %>
+
+          <h3 class="alternera-group-label">As it happened</h3>
+          <div class="alternera-card mb-4">
+            <ol class="alternera-timeline" id="alert-events">
+              <li
+                :for={event <- @alert.events}
+                id={"alert-event-#{event.id}"}
+                data-kind={event.kind}
+              >
+                <time>{clock(event.at)}</time>
+                <div>{event.text}<small :if={event.detail}>{event.detail}</small></div>
+              </li>
+            </ol>
+          </div>
+
+          <.link
+            :for={system <- @systems}
+            navigate={href(@tenant_query, "/systems/#{system.key}", %{"tab" => "traffic"})}
+            class="alternera-link text-sm block"
+            id={"alert-traffic-link-#{system.key}"}
+          >
+            Open the calls to {system.name} on its Traffic tab
+          </.link>
+        </section>
+
+        <%!-- WHAT TO DO --%>
+        <section :if={@tab == "todo"} id="alert-todo">
+          <div
+            :for={entry <- @entries}
+            class="alternera-card alternera-kb-use p-4 mb-4"
+            id={"alert-entry-#{entry.id}"}
+          >
+            <h3 class="font-semibold">Solved before: {entry.title}</h3>
+            <p class="alternera-page-note mb-3">
+              {entry_line(entry, @before)}
+              <span :if={entry_line(entry, @before) != ""}> · </span>
+              <.link
+                navigate={href(@tenant_query, "/alerts/kb/#{SolvedBefore.label(entry)}")}
+                class="alternera-link"
+              >Open the entry</.link>
+            </p>
+            <ul class="alternera-kb-steps" aria-label="What to do">
+              <li :for={{step, index} <- Enum.with_index(steps(entry.todo))}>
+                <input
+                  type="checkbox"
+                  class="alternera-check mt-0.5"
+                  id={"alert-step-#{entry.id}-#{index}"}
+                />
+                <label for={"alert-step-#{entry.id}-#{index}"}>{step}</label>
+              </li>
+            </ul>
+            <p :if={steps(entry.todo) == []} class="alternera-page-note">
+              The entry has no steps yet.
+            </p>
+            <% said = SolvedBefore.use_on(entry, @alert.id) %>
+            <div
+              class="flex items-center justify-between gap-2 mt-3 pt-3"
+              style="border-top:1px solid var(--alternera-page-line)"
+            >
+              <span class="alternera-page-note">
+                {case said do
+                  %{"helped" => true} -> "You said it helped."
+                  %{"helped" => false} -> "You said it was not this entry."
+                  _ -> "Was this the right entry?"
+                end}
+              </span>
+              <div class="alternera-segmented" role="group" aria-label="Was this the right entry?">
+                <button
+                  type="button"
+                  id={"alert-entry-helped-#{entry.id}"}
+                  class="alternera-segment px-3"
+                  phx-click="entry_helped"
+                  phx-value-entry={entry.id}
+                  phx-value-helped="true"
+                  aria-pressed={to_string(match?(%{"helped" => true}, said))}
+                >It helped</button>
+                <button
+                  type="button"
+                  id={"alert-entry-not-#{entry.id}"}
+                  class="alternera-segment px-3"
+                  phx-click="entry_helped"
+                  phx-value-entry={entry.id}
+                  phx-value-helped="false"
+                  aria-pressed={to_string(match?(%{"helped" => false}, said))}
+                >Not this</button>
+              </div>
+            </div>
+          </div>
+
+          <div :if={@close_entries != []} class="mb-4" id="alert-close-entries">
+            <h3 class="alternera-group-label">
+              {if @entries == [], do: "Solved before, perhaps", else: "Also close"}
+            </h3>
+            <div class="alternera-card">
+              <div
+                :for={entry <- @close_entries}
+                class="flex items-center justify-between gap-3 px-4 py-2"
+                style="border-top:1px solid var(--alternera-page-line)"
+                id={"alert-close-entry-#{entry.id}"}
+              >
+                <div>
+                  <.link
+                    navigate={href(@tenant_query, "/alerts/kb/#{SolvedBefore.label(entry)}")}
+                    class="alternera-row-link"
+                  ><b class="text-sm">{entry.title}</b></.link>
+                  <div class="alternera-page-note">
+                    {if entry.system_id in About.system_ids(@alert.about),
+                      do: "Same system",
+                      else: "Another system#{if entry.system, do: ", #{entry.system.name}"}"}{if entry.summary,
+                      do: " · #{entry.summary}"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs whitespace-nowrap"
+                  phx-click="entry_helped"
+                  phx-value-entry={entry.id}
+                  phx-value-helped="true"
+                  id={"alert-close-helped-#{entry.id}"}
+                >This one helped</button>
+              </div>
+            </div>
+          </div>
+
+          <div :if={@alert.state == :over} class="alternera-card p-4 mb-4" id="alert-learned">
+            <h3 class="alternera-group-label">What was learned</h3>
+            <p class="alternera-page-note mb-3">
+              The assistant drafts {if @entries == [],
+                do: "an entry from this alert",
+                else: "what was new this time as an addition to the entry"}, for you to check on Solved before.
+            </p>
+            <AlterneraWeb.Components.AskAssistant.button
+              id="alert-draft-learned"
+              label="Draft what was learned"
+              variant="secondary"
+              size="small"
+              text={learned_prompt(@alert, @entries)}
+            />
+          </div>
+          <p :if={@alert.state == :open and @entries != []} class="alternera-page-note mb-4">
+            When this alert is over, the assistant can draft what was new this time as an addition to the entry, for you to check.
+          </p>
+
+          <div
+            :for={system <- @systems}
+            class="alternera-card p-4 mb-4"
+            id={"alert-good-to-know-#{system.key}"}
+          >
+            <h3 class="alternera-group-label">From {system.name}'s page: good to know</h3>
+            <div :if={system.good_to_know} class="alternera-prose text-sm">
+              {system.good_to_know}
+            </div>
+            <p :if={!system.good_to_know} class="alternera-page-note">
+              Nothing written yet. What helped last time belongs on the system's page, under Good to know.
+            </p>
+          </div>
+          <div :if={@before != []} class="alternera-card p-4 mb-4" id="alert-todo-before">
+            <h3 class="alternera-group-label">What ended it before</h3>
+            <ul class="text-sm space-y-1">
+              <li :for={old <- Enum.take(@before, 3)}>
+                {day(old.opened_at)}: {old.ended_how || "-"}
+              </li>
+            </ul>
+          </div>
+          <div class="alternera-card p-4" id="alert-draft">
+            <h3 class="alternera-group-label">Write to the people who run it</h3>
+            <p class="alternera-page-note mb-3">
+              The assistant drafts the message from this alert; you send it yourself.
+            </p>
+            <AlterneraWeb.Components.AskAssistant.button
+              id="alert-draft-message"
+              label="Draft it with the assistant"
+              variant="secondary"
+              size="small"
+              text={draft_prompt(@alert)}
+            />
+          </div>
+        </section>
+
+        <%!-- WHO WAS TOLD --%>
+        <section :if={@tab == "told"} id="alert-told">
+          <p class="alternera-page-note mb-3">
+            Who hears about an alert follows from their part in anything it is about: the systems, the pipeline, the API. Nobody is picked by hand. When it is about a host nobody has named, the admins are told.
+          </p>
+          <div class="alternera-card" style="overflow-x:auto">
+            <table class="alternera-table">
+              <thead>
+                <tr>
+                  <th>Who</th><th>Why</th><th>How</th><th>When</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@alert.told == []}>
+                  <td colspan="4" class="alternera-page-note">
+                    Nobody: nobody decides about, looks after or is told about {About.words(
+                      @alert.about
+                    )}. Give someone a part on its page.
+                  </td>
+                </tr>
+                <tr :for={told <- @alert.told}>
+                  <td><b>{told["name"]}</b></td>
+                  <td>{told["why"]}</td>
+                  <td>{told["how"]}</td>
+                  <td class="whitespace-nowrap">{told["at"] |> parse_at() |> clock()}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="alternera-page-note mt-3">
+            Nobody is told twice about the same alert while it is open. Sending mail to people without a login comes with mail; until then they see it when they sign in.
+          </p>
+        </section>
+
+        <%!-- BEFORE --%>
+        <section :if={@tab == "before"} id="alert-before">
+          <p class="alternera-page-note mb-3">
+            The same alert on the same system, earlier. What ended it then is the first thing to try now.
+          </p>
+          <div class="alternera-card" style="overflow-x:auto">
+            <table class="alternera-table">
+              <thead>
+                <tr>
+                  <th>When</th><th>Lasted</th><th>How it ended</th><th>Who had it</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@before == []}>
+                  <td colspan="4" class="alternera-page-note">The first time.</td>
+                </tr>
+                <tr :for={old <- @before}>
+                  <td class="whitespace-nowrap">
+                    <.link
+                      navigate={href(@tenant_query, "/alerts/#{Book.label(old)}")}
+                      class="alternera-row-link"
+                    >
+                      {day(old.opened_at)}
+                    </.link>
+                  </td>
+                  <td class="whitespace-nowrap">{Book.say_duration(Book.lasted(old))}</td>
+                  <td>{old.ended_how || "-"}</td>
+                  <td>{holder_name(old, @current_user) || "Nobody"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <aside class="alternera-rail" aria-label="About this alert">
+        <.rail_card title="Do something" id="alert-actions">
+          <div class="alternera-rail-actions">
+            <button
+              type="button"
+              id="alert-make-task"
+              class="alternera-btn alternera-btn-secondary"
+              phx-click="make_task"
+            >
+              Make it a task
+            </button>
+            <AlterneraWeb.Components.AskAssistant.button
+              id="alert-ask-assistant"
+              label="Ask the assistant to look into it"
+              variant="secondary"
+              size="medium"
+              icon={false}
+              text={brief(@alert)}
+            />
+            <button
+              :if={@alert.state == :open}
+              type="button"
+              id="alert-quiet"
+              class="alternera-btn alternera-btn-secondary"
+              phx-click="quiet"
+            >
+              Quiet for an hour
+            </button>
+            <button
+              :if={@alert.state == :open and not @closing}
+              type="button"
+              id="alert-close"
+              class="alternera-btn alternera-btn-outline"
+              phx-click="open_close"
+            >
+              Close it by hand
+            </button>
+            <form
+              :if={@alert.state == :open and @closing}
+              id="alert-close-form"
+              phx-submit="close"
+              class="grid gap-2"
+            >
+              <label class="text-sm" for="alert-close-how">How did it end?</label>
+              <textarea
+                id="alert-close-how"
+                name="how"
+                rows="2"
+                class="alternera-input-sm"
+                placeholder="The supplier restarted a service"
+              ></textarea>
+              <div class="flex gap-2">
+                <button type="submit" class="alternera-btn alternera-btn-primary alternera-btn-sm">Close it</button>
+                <button
+                  type="button"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  phx-click="cancel_close"
+                >Cancel</button>
+              </div>
+            </form>
+            <button
+              :if={@alert.state == :over}
+              type="button"
+              id="alert-reopen"
+              class="alternera-btn alternera-btn-outline"
+              phx-click="reopen"
+            >
+              Open it again
+            </button>
+          </div>
+        </.rail_card>
+
+        <.rail_card title="In short" id="alert-short">
+          <dl class="alternera-rail-props">
+            <%= case @calls do %>
+              <% %{summary: %{} = s} -> %>
+                <dt>Failed</dt><dd>{s.failed} calls</dd>
+                <dt>Calls</dt><dd>{s.calls} in 24 hours</dd>
+              <% _ -> %>
+            <% end %>
+            <dt>Opened</dt><dd>{day(@alert.opened_at)}</dd>
+            <dt>Before</dt>
+            <dd>
+              {case length(@before) do
+                0 -> "Never"
+                1 -> "Once"
+                2 -> "Twice"
+                n -> "#{n} times"
+              end}
+            </dd>
+          </dl>
+        </.rail_card>
+
+        <.rail_card title="People" id="alert-people">
+          <dl class="alternera-rail-props">
+            <dt>Has it</dt><dd>{holder_name(@alert, @current_user) || "Nobody"}</dd>
+            <%= for {part, label} <- [decides: "Decides", looks_after: "Looks after", outside_contact: "Outside"] do %>
+              <%= for person <- parts(@roles, part) do %>
+                <dt>{label}</dt>
+                <dd>
+                  <.link
+                    navigate={href(@tenant_query, "/people/#{person.id}")}
+                    class="alternera-row-link"
+                  >
+                    <span class="alternera-avatar" aria-hidden="true">{initials(person.name)}</span>{person.name}
+                  </.link>
+                </dd>
+              <% end %>
+            <% end %>
+          </dl>
+        </.rail_card>
+      </aside>
+    </div>
+  </div>
+</Layouts.app>

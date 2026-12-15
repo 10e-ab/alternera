@@ -20,6 +20,7 @@ defmodule Alternera.Mcp.AdminTools do
   require Ash.Query
   require Logger
 
+  alias Alternera.Assistant.IntakeLinks
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ErrorLog
 
@@ -480,7 +481,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       run fn input, context ->
         try do
-          {_actor, tenant_id, opts} = extract_context(context)
+          {actor, tenant_id, opts} = extract_context(context)
 
           attrs = %{
             tenant_id: tenant_id,
@@ -501,6 +502,7 @@ defmodule Alternera.Mcp.AdminTools do
 
           case Ash.create(Client, attrs, opts) do
             {:ok, user} ->
+              IntakeLinks.link_created(actor, :client, user.id)
               result = format_client(user)
 
               # Include plaintext password if available (only at creation)

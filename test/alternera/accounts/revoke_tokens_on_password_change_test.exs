@@ -67,7 +67,8 @@ defmodule Alternera.Accounts.RevokeTokensOnPasswordChangeTest do
           :console_reset_password,
           :reset_password_with_token,
           :admin_set_password,
-          :claim_initial_setup
+          :claim_initial_setup,
+          :set_guest_password
         ])
 
       assert actual == known,
@@ -139,6 +140,25 @@ defmodule Alternera.Accounts.RevokeTokensOnPasswordChangeTest do
                  },
                  action: :admin_set_password,
                  actor: admin
+               )
+
+      refute alive?(token)
+    end
+
+    test ":set_guest_password" do
+      user = create_user(%{password: @password})
+      token = mint_token(user)
+      assert alive?(token)
+
+      assert {:ok, _} =
+               Ash.update(
+                 user,
+                 %{
+                   password: "brand-new-password-5",
+                   password_confirmation: "brand-new-password-5"
+                 },
+                 action: :set_guest_password,
+                 authorize?: false
                )
 
       refute alive?(token)

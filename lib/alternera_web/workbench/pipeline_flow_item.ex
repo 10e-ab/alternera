@@ -81,6 +81,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   alias Alternera.Pipelines.CallTargets
   alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.Editor
+  alias AlterneraWeb.PipelinesLive.FlowAlerts
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowEvents
@@ -267,8 +268,9 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   # `FlowCanvas` hook): the tab opens on it, Tests' run starting from
   # `update/2` as the tab is drawn. A flow opened on an exchange or a
   # revision takes no tab from the page (`load/2`).
-  defp page_tab(state, %{"pipeline_tab" => tab}, user) when tab in ~w(tests executions history),
-    do: FlowState.show_details_tab(state, tab, user)
+  defp page_tab(state, %{"pipeline_tab" => tab}, user)
+       when tab in ~w(tests alerts executions history),
+       do: FlowState.show_details_tab(state, tab, user)
 
   defp page_tab(state, _query, _user), do: state
 
@@ -425,6 +427,14 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
       ctx.shown? -> {:ok, FlowState.follow_saved(state, id, meta, ctx.current_user), []}
       true -> {:ok, state, []}
     end
+  end
+
+  # The Alerts panel changed a rule or an alert (`AlertsHere`): the marks
+  # and the count read again.
+  def handle_info({:alerts_here_changed, :pipeline, id}, %{state: state}, ctx) do
+    if to_string(state.pipeline.id) == id,
+      do: {:ok, FlowAlerts.reload(state, ctx.current_user), []},
+      else: :unhandled
   end
 
   def handle_info({:pipelines_deleted, _tenant_id, _ids, _meta} = message, %{state: state}, ctx) do

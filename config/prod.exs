@@ -59,3 +59,6 @@ config :logger, level: :info
 
 # Runtime production configuration, including reading
 # of environment variables, is done on config/runtime.exs.
+
+# Alternera's own watching of systems (plan 072 phase 6).
+config :alternera, Alternera.Alerts.Watcher, enabled: true

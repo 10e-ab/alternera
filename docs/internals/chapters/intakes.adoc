@@ -1,0 +1,211 @@
+[[intakes]]
+== Intake
+
+`Alternera.Intakes` is the Ash domain that records structured requests for
+integration work: forms a tenant admin defines in the UI, the intakes
+filled in against them, and what came of each. It is a core domain in
+`config/config.exs`'s `ash_domains`, a top-level boundary that uses the
+Kernel, `Editing`, `Landscape`, `Pipelines`, `Proxy` and `Testing`, and
+carries no licensing gate. `Assistant`, `ExportImport`, `Mcp` and the web
+layer use it; it uses none of them.
+
+=== Records
+
+[cols="1,1,3"]
+|===
+| Resource | Table | Holds
+
+| `Intakes.IntakeType`
+| `intake_types`
+| `key` (unique per tenant), `name`, `description`, `current_version`, `default_key` (unique per tenant, set on a copy of a shipped type), `archived_at`
+
+| `Intakes.IntakeTypeVersion`
+| `intake_type_versions`
+| `number` (unique per type), `fields` (a list of maps, `Intakes.Form`), `note`, `author_id`; never updated or destroyed
+
+| `Intakes.Intake`
+| `intakes`
+| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"starts_when", "name", "does"}`), `data_rows` (`%{"what", "from", "to", "sensitivity", "note"}`), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
+
+| `Intakes.IntakeEvent`
+| `intake_events`
+| `kind` (`created`, `status`, `answers_changed`, `assigned`, `linked`, `unlinked`), `from_status`, `to_status`, `note`, `details`, `actor_id`
+
+| `Intakes.IntakeLink`
+| `intake_links`
+| `kind` (`pipeline`, `api_definition`, `reverse_site`, `client`, `intake`), `target_id` (no foreign key), `target_name`, `via` (`manual` or `assistant`), `created_by_id`; unique per intake, kind and target
+|===
+
+All five are tenant-scoped (`multitenancy :attribute`). Users are
+referenced with `on_delete: :nilify`.
+
+=== Forms and versions
+
+`Intakes.Form` is the field model: twelve types (short text, long text,
+number, date, yes/no, single choice, multiple choice, URL, system,
+environment, pipeline, API definition), each field a map with string keys
+`key`, `label`, `help`, `type`, `required`, `section`, `options`,
+`max_length`, `min`, `max` and `show_when`. `Form.normalize/1` runs on
+every version's create (`Changes.NormalizeFields`): it refuses an empty
+form, a key outside `^[a-z][a-z0-9_]{0,63}$` or used twice, a choice field
+without options, `min` above `max`, and a `show_when` that does not name
+an earlier choice or yes/no field and values it offers. A section is a run
+of consecutive fields with the same `section`; one show-when rule per field
+is all the form language has.
+
+`Intakes.Types.save/5` writes a new version only when the normalised fields
+differ from the current one, then moves `current_version`; a type's create
+writes version 1 in the same transaction. An intake keeps the version it
+was started against, so a later change to the form never reinterprets its
+answers.
+
+The three shipped types are code (`Intakes.Defaults`), not seed data.
+`Types.ensure_defaults/1` runs on every `Types.list/3`: one select of the
+tenant's `default_key`s, and a copy, as the system actor, of each shipped
+type the tenant lacks. A tenant edits its own copy; the identity on
+`(tenant_id, default_key)` turns a concurrent first copy into a logged
+warning. Archiving a shipped copy keeps it from coming back.
+
+=== Answers, search and the system filter
+
+`Intakes.Answers` casts a submitted map to the version's keys, references
+(system, environment, pipeline, API definition) stored as `%{"id", "name"}`
+so the name survives the object. `Answers.validate/2` checks required
+fields and limits on the visible fields only: a field whose `show_when`
+does not hold is dropped from the answers on submit.
+
+`Changes.NormalizeRows` runs on `edit` first: it keeps a system row's
+role to `sends`, `receives`, `looked_up` or `other` (anything else becomes
+`other`), keeps only the known keys of each row, trims the text and drops
+a row without its main column (the system id, the flow's name, the data's
+what).
+
+`Changes.DeriveAnswers` runs on every write that touches answers or the
+title and sets two derived columns:
+
+* `search_text`: the lower-cased title and answer text, searched by
+  `Submissions.list/3` with `LIKE '%term%'` (the term's `%`, `_` and `\`
+  escaped). A trigram GIN index (`intakes_search_text_trgm_idx`, a custom
+  statement; `pg_trgm` is installed by an earlier migration) serves it.
+* `system_ids`: the ids of every system an answer references and of every
+  row of `systems`, filtered
+  with `system_ids @> ARRAY[id]` and served by a GIN index on that column
+  alone (`all_tenants?: true`: a composite with `tenant_id` would need
+  `btree_gin`).
+
+The list is capped at 500 rows, newest first, and never selects
+`search_text`.
+
+=== What the assistant drafted
+
+`Changes.MarkDrafted` keeps `drafted_fields`: the answer keys, and
+`description`, `systems`, `flows` and `data_rows`, that an assistant
+conversation's key wrote and no person has changed since. An `edit` by a
+conversation's key (`ApiKey.from_actor/1` with a `conversation_id`) adds
+what it changed; an edit by anyone else takes away what they changed. The
+request page marks a drafted paragraph or answer, and the "Drafted from
+your text" banner shows while a draft started from text has any.
+
+=== Status flow and who may do what
+
+`Intakes.Flow` holds the fixed flow. From each status:
+
+[cols="1,3"]
+|===
+| From | To
+
+| `draft` | `submitted`
+| `submitted` | `needs_information`, `approved`, `declined`
+| `needs_information` | `submitted`, `declined`
+| `approved` | `in_progress`, `needs_information`, `declined`, `done`
+| `in_progress` | `done`, `needs_information`, `declined`
+| `done` | `in_progress`
+| `declined` | `submitted`
+|===
+
+`submit` is its own action (`Validations.Submittable`,
+`Changes.ValidateSubmission`), so `transition` refuses `submitted` and
+says so. Moving to `needs_information` needs a note. Only `draft` and
+`needs_information` are editable (`Validations.Editable`).
+
+Reading, `start` and the type reads are open to any member of the tenant
+(tenant admin, test admin, log viewer) or an API key of those roles.
+`edit`, `submit` and destroying a draft are allowed to the requester as a
+member, or to a tenant admin. `transition`, `assign`, the link actions and
+every write to types and versions need a tenant admin. An API key is held
+to its own role: `Checks.ViaApiKey` forbids the membership path for a key
+whose role does not allow the action, so a log-viewer key of a tenant
+admin cannot act as one. `edit` takes `expected_updated_at` and refuses a
+stale save (`Validations.ExpectedUpdatedAt`, with
+`Editing.RecheckUpdatedAt` under `FOR UPDATE`).
+
+`Changes.RecordEvent` and `Changes.RecordLinkEvent` write the history in
+the same transaction as the change; events are created only that way.
+
+=== Links
+
+A link stores the object's kind, id and name at linking time. The id has
+no foreign key, because the objects live in other domains and a deleted
+object must still show in the Result; `Submissions.resolve_links/1` reads
+the current names per kind in one query each and marks a link whose object
+is gone. `Intakes.Links` maps a kind to its resource and its page. The
+other side shows its intakes with `AlterneraWeb.Components.IntakePanel`
+(the system page, through `system_ids`) and the `IntakeLinksSection`
+LiveComponent (the pipeline flow panel and the API definition, reverse
+site and client Workbench items, through the
+`(tenant_id, kind, target_id)` index).
+
+=== The assistant
+
+`assistant_conversations.intake_id` (`on_delete: :nilify`) is the intake a
+conversation works on. `RequestLive.Show.assistant_page_context/1` puts
+`intake_id` into `Assistant.PageContext`; the message line names it and
+points at `get_intake` and `update_intake`. `AssistantSidebar` passes it
+to `Conversations.start/3` for a new conversation and to
+`Conversations.attach_intake/3` for one that has none yet; both keep it
+only when the user may read that intake in the conversation's tenant, and
+a conversation keeps the first intake it was used on.
+
+`Assistant.IntakeLinks.link_created/4` runs after a successful create in
+`create_pipeline` (which `save_pipeline_text` calls for a new pipeline),
+`create_pipeline_from_exchange`, a pipeline change set that creates one
+(`Mcp.PipelineChangeSet`: `extract_pipeline` and the drift fixes),
+`save_api_definition`, `import_api_definition` (a new definition),
+`create_reverse_site` and `create_proxy_user`. For an assistant
+conversation's key with an intake it links the object as the system
+actor with `via: :assistant`; for anything else it does nothing, and a
+failed link is logged without failing the create.
+`Validations.NotByAssistant` refuses `submit`, `transition` and `assign`
+to a conversation's key: the assistant fills in drafts, the user submits.
+
+=== The screens
+
+Work (`WorkLive`, `/work`) lists the requests through
+`Submissions.list/3` and keeps Open (every status but done and declined)
+in the LiveView. The start screen (`RequestLive.New`, `/requests/new`)
+starts a draft with `start` and the text as `source_text`, its first line
+as the title, and opens the request with `?draft=1`. There
+`RequestLive.Show` pushes `alternera:ask-assistant-now` with `fresh: true`
+once per mount: `assets/js/ask_assistant.js` opens the sidebar, starts a
+new conversation and puts the question naming the intake in its box,
+unsent; without an assistant on the page nothing happens. The request
+page's writes go through `Submissions.save/3` (`edit`), `submit/5`,
+`transition/4` and `assign/3`, each checked in the LiveView first
+(`Flow.submittable?/1` and the requester, or a tenant admin) and again by
+the resource's policies. The request types (`RequestLive.Types`,
+`/requests/types/:id`) are a tenant admin's: the rows are kept in the
+LiveView until **Save as version**, which runs `Form.normalize/1` and
+`Types.save/5`.
+
+=== Exports
+
+`Intakes.Markdown.render/2` writes one intake as the brief an agent
+reads: the title and description, the facts, `## Answers` with the short
+answers as `key: value` lines, `## Unanswered` with every visible question
+that has no answer (an agent is told to ask, not guess), the long answers
+as sections, `## Systems` with their roles, `## Flows`, `## Data that
+moves` as a table, the Result and the history.
+`IntakeMarkdownController` serves it at `/requests/:id/markdown`,
+`get_intake` returns it with `format: "brief"` (or `"markdown"`), and the
+request page's **What the assistant reads** tab shows it. The tenant
+export and import (format 22) are in <<programmatic-surfaces>>.

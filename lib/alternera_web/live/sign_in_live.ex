@@ -26,6 +26,17 @@ defmodule AlterneraWeb.SignInLive do
   — the page says nothing about why, like the backend, which ignores a reset
   request silently (`Accounts.Actions.GatedRequestPasswordReset`).
 
+  ## A link by mail
+
+  Guests sign in with a link by mail (plan 072 phase 9). On a licensed
+  installation that sends mail, the page has a "Send me a link" form under
+  the password: it runs the `:magic_link` strategy's request, and then says
+  "Check your mail" whether or not the address has a login, so nobody can
+  find out who has one (`Senders.SendSignInLink` decides whether to send).
+  `?link=expired`, where `AuthController.failure/3` sends a link that has
+  run out, says so and offers a new one. The strategy's own form is
+  hidden (`AuthOverrides`).
+
   Wired up via `sign_in_route live_view: AlterneraWeb.SignInLive` in the
   router, so the library's session plumbing (overrides, paths, on_mount) is
   unchanged.
@@ -84,6 +95,9 @@ defmodule AlterneraWeb.SignInLive do
       |> assign(:auth_routes_prefix, session["auth_routes_prefix"])
       |> assign(:gettext_fn, session["gettext_fn"])
       |> assign(:free_mode?, free_mode?)
+      |> assign(:link?, not free_mode? and Alternera.SystemSettings.email_enabled?())
+      |> assign(:link_sent, nil)
+      |> assign(:link_expired?, false)
 
     socket =
       if socket.assigns.free_mode? do
@@ -126,7 +140,8 @@ defmodule AlterneraWeb.SignInLive do
     {:noreply, push_navigate(socket, to: ~p"/sign-in")}
   end
 
-  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+  def handle_params(params, _uri, socket),
+    do: {:noreply, assign(socket, :link_expired?, params["link"] == "expired")}
 
   defp assign_free_mode(socket) do
     strategy = Info.strategy!(User, :password)
@@ -175,6 +190,24 @@ defmodule AlterneraWeb.SignInLive do
   end
 
   @impl true
+  def handle_event("send_link", %{"email" => email}, socket) when is_binary(email) do
+    email = String.trim(email)
+    strategy = Info.strategy!(User, :magic_link)
+
+    if email != "" do
+      case AshAuthentication.Strategy.action(strategy, :request, %{"email" => email}, []) do
+        :ok -> :ok
+        {:ok, _} -> :ok
+        {:error, error} -> Logger.error("Sign-in link request failed: #{inspect(error)}")
+      end
+    end
+
+    {:noreply, assign(socket, link_sent: email, link_expired?: false)}
+  end
+
+  def handle_event("new_link", _params, socket),
+    do: {:noreply, assign(socket, link_sent: nil, link_expired?: false)}
+
   def handle_event("submit", %{"user" => params}, socket) do
     case Form.submit(socket.assigns.form, params: params, read_one?: true) do
       # The token goes to the exchange in a POST body, through the hidden
@@ -331,7 +364,40 @@ defmodule AlterneraWeb.SignInLive do
           </div>
         </div>
       <% else %>
+        <div :if={@link_sent || @link_expired?} class="alternera-gate">
+          <div class="alternera-card alternera-gate-box" id="sign-in-link-state">
+            <div class="alternera-gate-brand">
+              <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" /> Alternera
+            </div>
+            <%= if @link_sent do %>
+              <h1>Check your mail</h1>
+              <p>
+                If {@link_sent} signs in with a link, one is on its way. It works once, for 15 minutes, in this browser or another.
+              </p>
+              <button
+                type="button"
+                id="sign-in-link-back"
+                class="alternera-btn alternera-btn-secondary"
+                phx-click="new_link"
+              >
+                Back to sign in
+              </button>
+            <% else %>
+              <h1>This link has run out</h1>
+              <p>Links work once and for 15 minutes. Nothing is wrong with your login.</p>
+              <button
+                type="button"
+                id="sign-in-link-new"
+                class="alternera-btn alternera-btn-primary"
+                phx-click="new_link"
+              >
+                Send me a new link
+              </button>
+            <% end %>
+          </div>
+        </div>
         <.live_component
+          :if={!(@link_sent || @link_expired?)}
           module={Components.SignIn}
           otp_app={@otp_app}
           live_action={@live_action}
@@ -346,6 +412,38 @@ defmodule AlterneraWeb.SignInLive do
           context={@context}
           gettext_fn={@gettext_fn}
         />
+        <div
+          :if={@link? and !(@link_sent || @link_expired?)}
+          class="mx-auto w-full max-w-md px-4 pb-12"
+        >
+          <form
+            id="sign-in-link-form"
+            phx-submit="send_link"
+            class="bg-white dark:bg-slate-800 rounded-xl shadow border border-gray-200 dark:border-slate-700 p-6"
+          >
+            <h2 class="text-base font-semibold text-gray-900 dark:text-white mb-1">
+              No password? Sign in with a link
+            </h2>
+            <p class="text-sm text-gray-600 dark:text-slate-400 mb-3">
+              If you were invited to sign in with a link by mail, type your address.
+            </p>
+            <label for="sign-in-link-email" class="sr-only">Your mail address</label>
+            <div class="flex gap-2">
+              <input
+                type="email"
+                id="sign-in-link-email"
+                name="email"
+                autocomplete="email"
+                placeholder="Your mail address"
+                class="alternera-input grow"
+                required
+              />
+              <button type="submit" id="sign-in-link-send" class="alternera-btn alternera-btn-primary">
+                Send me a link
+              </button>
+            </div>
+          </form>
+        </div>
       <% end %>
     </main>
     """

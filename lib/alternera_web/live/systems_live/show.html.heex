@@ -6,404 +6,772 @@
   environment_picker={assigns[:environment_picker]}
   default_tenant_id={@default_tenant_id}
   static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
   current_uri={href(@tenant_query, "/systems")}
   active_section={:systems}
 >
-  <div :if={@system} class="w-full" id="system-page">
-    <div class="mb-6">
-      <nav
-        class="mb-1 text-sm text-gray-600 dark:text-gray-300"
-        aria-label="Breadcrumb"
-        data-palette-section="Navigation"
-      >
-        <.link
-          id="systems-back"
-          navigate={href(@tenant_query, "/systems")}
-          class="hover:underline"
-        >
-          Systems
-        </.link>
-        <span aria-hidden="true">/</span> <span class="font-mono">{@system.key}</span>
-      </nav>
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div class="min-w-0">
-          <h1
-            id="system-name"
-            class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"
-          >
-            {@system.name} <.help_link topic={:systems} />
-          </h1>
-          <div id="system-badges" class="mt-2 flex flex-wrap items-center gap-2">
-            <span class="font-mono text-sm text-gray-600 dark:text-gray-300">{@system.key}</span>
-            <.alternera_badge color="gray" id="system-kind">
-              {kind_label(@system.kind)}
-            </.alternera_badge>
-            <.alternera_badge color={lifecycle_color(@system.lifecycle)} id="system-lifecycle">
-              {lifecycle_label(@system.lifecycle)}
-            </.alternera_badge>
-            <.alternera_badge
-              color={criticality_color(@system.criticality)}
-              id="system-criticality"
-            >
-              {criticality_label(@system.criticality)} criticality
-            </.alternera_badge>
-          </div>
-          <p
-            :if={@system.description}
-            id="system-description"
-            class="mt-2 text-sm text-gray-600 dark:text-gray-300 whitespace-pre-line"
-          >
-            {@system.description}
-          </p>
-        </div>
-        <.actions_menu
-          :if={@can_admin}
-          id="system-actions"
-          palette_scope={@system.name}
-          trigger_id="system-actions-trigger"
-          width="w-44"
-        >
+  <div :if={@system} class="alternera-page" id="system-page">
+    <.page_crumbs items={[{"Systems", href(@tenant_query, "/systems")}, {@system.name, nil}]} />
+    <.page_titlebar
+      id="system"
+      title={@system.name}
+      lede={@system.description}
+      editable={@can_admin}
+    >
+      <:help><.help_link topic={:system_page} /></:help>
+      <:actions>
+        <AlterneraWeb.Components.AskAssistant.button
+          id="system-open-assistant"
+          label="Open in assistant"
+          variant="secondary"
+          size="medium"
+          icon={false}
+          text={"About the system #{@system.name} (key #{@system.key}): "}
+        />
+        <.actions_menu :if={@can_admin} id="system-actions" palette_scope="System">
           <:group>
+            <button type="button" class="alternera-menu-item" phx-click="open_hosts">
+              Change its hosts
+            </button>
             <button
               type="button"
-              id="system-edit"
-              phx-click="edit_system"
+              id="system-open-callers"
               class="alternera-menu-item"
+              phx-click="open_callers"
             >
-              <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" /> <span>Edit</span>
+              Change its clients and sites
             </button>
           </:group>
           <:group>
             <button
               type="button"
-              id="system-delete"
-              phx-click="delete_system"
-              data-confirm={"Delete the system #{@system.name} and its endpoints? Nothing else changes: its hosts return to the unassigned hosts."}
+              id="delete-system"
               class="alternera-menu-item alternera-menu-item-danger"
+              phx-click="delete_system"
+              data-confirm={"Delete #{@system.name}? Its hosts go with it; nothing else changes."}
             >
-              <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
+              Delete this system
             </button>
           </:group>
         </.actions_menu>
+      </:actions>
+    </.page_titlebar>
+
+    <%!-- The page's sections in a white bar, as the tab bar on Search. --%>
+    <div data-palette-section="Navigation" class="alternera-page-tabbar">
+      <.alternera_tabs
+        id="system-tabs"
+        active={@tab}
+        on_change="tab"
+        nav_label="Sections of this system"
+        class="border-none mb-0"
+      >
+        <:tab id="about" label="About" />
+        <:tab
+          id="connections"
+          label="Connections"
+          count={
+            length(flows(@system, @links, @overview)) + length(sign_in_rows(@links)) +
+              length(other_rows(@links))
+          }
+        />
+        <:tab id="traffic" label="Traffic" />
+        <:tab id="requests" label="Requests" count={length(@requests)} />
+        <:tab id="tasks" label="Tasks" count={@task_count} />
+        <:tab id="alerts" label="Alerts" count={length(@system_alerts)} />
+        <:tab id="conversation" label="Conversation" count={@counts.messages} />
+        <:tab id="files" label="Files" count={@counts.documents} />
+      </.alternera_tabs>
+    </div>
+
+    <%!-- The system's facts on every tab: labelled fields in a grid, the
+         look of a filter panel's fields. --%>
+    <div class="alternera-card alternera-facts" id="system-meta">
+      <div>
+        <span class="alternera-facts-label">Stage</span>
+        <span class={"alternera-pill alternera-pill-#{lifecycle_pill(@system.lifecycle)}"}>
+          {lifecycle_label(@system.lifecycle)}
+        </span>
+      </div>
+      <div>
+        <span class="alternera-facts-label">Importance</span>
+        <span class={"alternera-pill alternera-pill-#{criticality_color(@system.criticality)}"}>
+          {criticality_label(@system.criticality)}
+        </span>
+      </div>
+      <div>
+        <span class="alternera-facts-label" id="system-kind-label">Kind</span>
+        <.inline_pick
+          id="system-kind"
+          field="kind"
+          value={@system.kind}
+          label={kind_label(@system.kind)}
+          options={options(:kind)}
+          editable={@can_admin}
+          strong
+        />
+      </div>
+      <% owner = owner(@system) %>
+      <div id="system-owner">
+        <span class="alternera-facts-label">Owner</span>
+        <%= if owner do %>
+          <span class="alternera-avatar" aria-hidden="true">{initials(owner.name)}</span><.link
+            class="alternera-row-link"
+            navigate={href(@tenant_query, "/people/#{owner.id}")}
+          ><strong>{owner.name}</strong></.link>
+        <% else %>
+          <strong>Nobody yet</strong>
+        <% end %>
+      </div>
+      <div>
+        <span class="alternera-facts-label">Last call</span>
+        <strong>
+          <%= case summary(@overview, @system) do %>
+            <% nil -> %>
+              -
+            <% %{last_at: nil} -> %>
+              Not in 7 days
+            <% s -> %>
+              {ago(s.last_at)}
+          <% end %>
+        </strong>
       </div>
     </div>
 
-    <%!-- Endpoints --%>
-    <.alternera_section
-      title="Endpoints"
-      description="The hosts that define the system. Its configuration and traffic are found by them."
-      class="mb-6"
-    >
-      <p
-        :if={@system.endpoints == []}
-        id="endpoints-empty"
-        class="text-sm text-gray-500 dark:text-gray-300 mb-4"
-      >
-        No endpoints yet: nothing is matched to this system.
-      </p>
-      <div :if={@system.endpoints != []} class="overflow-x-auto mb-4">
-        <table id="system-endpoints" class="alternera-table text-sm">
-          <thead>
-            <tr>
-              <th>Host pattern</th>
-              <th>Environment</th>
-              <th :if={@can_admin} class="w-24"><span class="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              :for={endpoint <- Enum.sort_by(@system.endpoints, & &1.host_pattern)}
-              id={"endpoint-#{endpoint.id}"}
+    <div class="alternera-page-grid">
+      <div>
+        <%!-- ABOUT --%>
+        <section :if={@tab == "about"} id="system-about">
+          <div class="alternera-prose">
+            <.prose_section
+              id="system-what-it-is"
+              heading="What it is"
+              field="what_it_is"
+              value={@system.what_it_is}
+              editable={@can_admin}
+              empty="What the system is, who runs it, and how Alternera reaches it."
+            />
+            <.prose_section
+              id="system-used-for"
+              heading="What we use it for through Alternera"
+              field="used_for"
+              value={@system.used_for}
+              editable={@can_admin}
+              empty="The flows that run against it, and what each is for."
+            />
+            <.prose_section
+              id="system-good-to-know"
+              heading="Good to know"
+              field="good_to_know"
+              value={@system.good_to_know}
+              editable={@can_admin}
+              empty="Maintenance windows, limits, anything that surprised someone."
+            />
+          </div>
+
+          <div class="alternera-prose">
+            <h3>Who to talk to</h3>
+          </div>
+          <% talk = talk_to(@system, @people, @people_access) %>
+          <div class="alternera-people-grid" id="system-people">
+            <p :if={talk == []} class="alternera-page-note" style="grid-column:1/-1">
+              Nobody yet. Add who decides about {@system.name} and who looks after it.
+            </p>
+            <.link
+              :for={{person, part} <- talk}
+              id={"system-person-#{person.id}"}
+              class="alternera-person-chip"
+              navigate={href(@tenant_query, "/people/#{person.id}")}
             >
-              <td class="font-mono">{endpoint.host_pattern}</td>
-              <td>{environment_name(endpoint)}</td>
-              <td :if={@can_admin} class="text-right whitespace-nowrap">
+              <span class="alternera-avatar alternera-avatar-lg" aria-hidden="true">{initials(
+                person.name
+              )}</span>
+              <div>
+                <b>{person.name}</b><span>{part}{if person.hours && part == "Outside contact",
+                  do: " · #{person.hours}"}</span>
+              </div>
+            </.link>
+          </div>
+          <button
+            :if={@can_admin}
+            type="button"
+            id="system-add-person"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm alternera-page-add"
+            phx-click="open_people"
+          >
+            Add a person
+          </button>
+
+          <div class="alternera-prose" style="margin-top:30px">
+            <h3>How it is connected</h3>
+            <p class="alternera-prose-prompt">
+              Drawn from what runs against it and from open requests.
+            </p>
+          </div>
+          <% near = near_flows(@system, @overview) %>
+          <Picture.picture_card
+            id="system-near"
+            name={"#{@system.key}-connections"}
+            mermaid={near_mermaid(@system, near)}
+          >
+            <Picture.near
+              flows={near}
+              detailed={@detailed}
+              target={
+                %{
+                  name: @system.name,
+                  badge: badge(@system.name),
+                  sub:
+                    case summary(@overview, @system) do
+                      nil -> nil
+                      s -> "#{compact(s.calls)} calls in 7 days"
+                    end
+                }
+              }
+              label={"What calls #{@system.name} through Alternera"}
+            />
+            <:legend>
+              <span><i></i>Running</span>
+              <span><i data-planned></i>Planned, from a request</span>
+              <span>
                 <button
                   type="button"
-                  id={"edit-endpoint-#{endpoint.id}"}
-                  phx-click="edit_endpoint"
-                  phx-value-id={endpoint.id}
-                  class="alternera-icon-btn"
-                  aria-label={"Edit #{endpoint.host_pattern}"}
-                  title="Edit"
+                  class="alternera-link-btn"
+                  phx-click="tab"
+                  phx-value-tab="connections"
                 >
-                  <.icon name="hero-pencil-square" class="w-4 h-4" />
+                  See everything that touches it
                 </button>
-                <button
-                  type="button"
-                  id={"delete-endpoint-#{endpoint.id}"}
-                  phx-click="delete_endpoint"
-                  phx-value-id={endpoint.id}
-                  data-confirm={"Remove the endpoint #{endpoint.host_pattern}? Its hosts may become unassigned."}
-                  class="alternera-icon-btn"
-                  aria-label={"Remove #{endpoint.host_pattern}"}
-                  title="Remove"
-                >
-                  <.icon name="hero-trash" class="w-4 h-4" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+              </span>
+            </:legend>
+          </Picture.picture_card>
+        </section>
 
-      <.form
-        :if={@can_admin}
-        for={@endpoint_form}
-        id="add-endpoint-form"
-        phx-change="change_endpoint"
-        phx-submit="add_endpoint"
-        class="border-t border-gray-200 dark:border-gray-700 pt-4"
-      >
-        <.callout :if={@endpoint_error} id="add-endpoint-error" kind={:error} class="mb-3">
-          {@endpoint_error}
-        </.callout>
-        <div class="flex flex-wrap items-end gap-3">
-          <div class="w-72">
-            <.input
-              field={@endpoint_form[:host_pattern]}
-              id="add-endpoint-host"
-              label="Host pattern"
-              type="text"
-              control_size="sm"
-              class="mt-1 w-full font-mono"
-              placeholder="api.example.com or *.example.com:8443"
-              required
-            />
-          </div>
-          <div class="w-56">
-            <.input
-              field={@endpoint_form[:environment_id]}
-              id="add-endpoint-environment"
-              label="Environment"
-              type="select"
-              control_size="sm"
-              class="mt-1 w-full"
-              options={environment_options(@environments)}
-            />
-          </div>
-          <.alternera_button id="add-endpoint" type="submit" variant="primary" size="sm">
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add endpoint
-          </.alternera_button>
-        </div>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          An exact host or *. and a domain, with an optional :port.
-        </p>
-      </.form>
-    </.alternera_section>
-
-    <%!-- Configuration --%>
-    <.alternera_section
-      title="Configuration"
-      description="What this tenant has configured for the system's hosts. A full match names only the system's hosts; a partial match is wider than the system or spans another one."
-      class="mb-6"
-    >
-      <.callout :if={@links_error} id="links-error" kind={:error}>
-        {@links_error}
-      </.callout>
-      <div :if={@links} id="system-configuration" class="space-y-5">
-        <div :for={kind <- Alternera.Landscape.Links.kinds()} id={"links-#{kind}"}>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-1">
-            {kind_title(kind)}
-          </h3>
-          <%= case @links[kind] do %>
-            <% {:ok, []} -> %>
-              <p class="text-sm text-gray-500 dark:text-gray-300">None</p>
-            <% {:ok, items} -> %>
-              <ul class="divide-y divide-gray-100 dark:divide-gray-700">
-                <li
-                  :for={item <- items}
-                  id={"link-#{kind}-#{item.id}"}
-                  class="py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
-                >
-                  <.link
-                    navigate={object_href(kind, item.id, @tenant_id)}
-                    class="text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {item.name}
-                  </.link>
-                  <span class="font-mono text-xs text-gray-600 dark:text-gray-300">
-                    {Enum.join(item.hosts, ", ")}
-                  </span>
-                  <.alternera_badge
-                    :if={item.match == :full}
-                    color="sky"
-                    variant="small"
-                    data-match="full"
-                  >
-                    Full match
-                  </.alternera_badge>
-                  <.alternera_badge
-                    :if={item.match == :partial}
-                    color="amber"
-                    variant="small"
-                    data-match="partial"
-                  >
-                    Partial match
-                  </.alternera_badge>
-                </li>
-              </ul>
-            <% _failed -> %>
-              <.callout kind={:error} size={:sm} id={"links-#{kind}-error"}>
-                The {String.downcase(kind_title(kind))} could not be read.
-              </.callout>
-          <% end %>
-        </div>
-      </div>
-    </.alternera_section>
-
-    <%!-- Traffic --%>
-    <.alternera_section
-      title="Traffic"
-      description={"The system's hosts reached in #{window_text(@days || default_days())}, from the recorded outbound connections, tunnels and WebSocket sessions."}
-    >
-      <:action>
-        <.window_picker id="system-window" days={@days || default_days()} />
-      </:action>
-
-      <%= cond do %>
-        <% @traffic == :loading -> %>
-          <.traffic_loading id="system-traffic-loading" />
-        <% @traffic == :failed or is_nil(@totals) -> %>
-          <.traffic_error id="system-traffic-error" />
-        <% @hosts == [] -> %>
-          <p id="system-traffic-empty" class="text-sm text-gray-500 dark:text-gray-300">
-            No traffic reached the system's hosts in {window_text(@days)}.
+        <%!-- CONNECTIONS --%>
+        <section :if={@tab == "connections"} id="system-connections">
+          <p class="alternera-page-sub">
+            Everything in Alternera whose host matches one of this system's hosts. Nothing here is linked by hand.
           </p>
-        <% true -> %>
-          <div class="overflow-x-auto">
-            <table id="system-traffic" class="alternera-table text-sm">
+          <.callout :if={failed_kinds(@links) != []} id="links-error" kind={:error} class="mb-4">
+            Some of the configuration could not be read, so this list may be short.
+          </.callout>
+
+          <div class="alternera-page-group">Flows that call it</div>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="system-flows">
               <thead>
                 <tr>
-                  <th>Host</th>
-                  <th>Ports</th>
-                  <th>Protocols</th>
-                  <th class="text-right whitespace-nowrap">Connections</th>
-                  <th class="text-right whitespace-nowrap">Sent</th>
-                  <th class="text-right whitespace-nowrap">Received</th>
-                  <th class="text-right whitespace-nowrap">Total</th>
+                  <th>Pipeline</th><th>Calls, 7 days</th><th>Failed</th>
                 </tr>
               </thead>
               <tbody>
-                <tr :for={row <- @hosts} id={"traffic-#{row.host}"}>
-                  <td class="font-mono whitespace-nowrap">{row.host}</td>
-                  <td class="font-mono">{ports_text(row.ports)}</td>
-                  <td>{protocols_text(row.protocols)}</td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {count(row.connections)}
-                  </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(row.bytes_sent)}
-                  </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(row.bytes_received)}
-                  </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(row.bytes_total)}
+                <% flows = flows(@system, @links, @overview) %>
+                <tr :if={flows == []}>
+                  <td colspan="3" class="alternera-page-note">
+                    No pipeline called it in the last 7 days.
                   </td>
                 </tr>
-                <tr id="traffic-total" class="font-semibold">
+                <tr :for={flow <- flows}>
                   <td>
-                    Total ({@totals.hosts} {if @totals.hosts == 1, do: "host", else: "hosts"})
+                    <.link
+                      class="alternera-row-link"
+                      navigate={object_href(:pipelines, flow.pipeline_id, @tenant_id)}
+                    >
+                      {flow.name}
+                    </.link>
                   </td>
-                  <td></td>
-                  <td>{protocols_text(@totals.protocols)}</td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {count(@totals.connections)}
+                  <td>{count(flow.calls)}</td>
+                  <td>{count(flow.failed)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="alternera-page-group">How Alternera signs in to it</div>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="system-sign-in">
+              <thead>
+                <tr>
+                  <th>What</th><th>Used for</th><th>Match</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% sign_in = sign_in_rows(@links) %>
+                <tr :if={sign_in == []}>
+                  <td colspan="3" class="alternera-page-note">
+                    No auth profile or certificate names its hosts.
                   </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(@totals.bytes_sent)}
+                </tr>
+                <tr :for={row <- sign_in}>
+                  <td>
+                    <.link
+                      class="alternera-row-link"
+                      navigate={object_href(row.kind, row.id, @tenant_id)}
+                    >
+                      {row.name}
+                    </.link>
+                    <span class="alternera-page-note"> · {row.kind_label}</span>
                   </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(@totals.bytes_received)}
-                  </td>
-                  <td class="text-right tabular-nums whitespace-nowrap">
-                    {bytes(@totals.bytes_total)}
+                  <td><code :for={host <- row.hosts} class="mr-2">{host}</code></td>
+                  <td>
+                    <%= if row.match == :full do %>
+                      Exactly this system
+                    <% else %>
+                      <span class="alternera-pill alternera-pill-gray">Wider than this system</span>
+                    <% end %>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
-      <% end %>
-    </.alternera_section>
+
+          <div class="alternera-page-group">Other things on its hosts</div>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="system-other">
+              <thead>
+                <tr>
+                  <th>What</th><th>Kind</th><th>Match</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% others = other_rows(@links) %>
+                <tr :if={others == []}>
+                  <td colspan="3" class="alternera-page-note">Nothing else names its hosts.</td>
+                </tr>
+                <tr :for={row <- others}>
+                  <td>
+                    <.link
+                      class="alternera-row-link"
+                      navigate={object_href(row.kind, row.id, @tenant_id)}
+                    >
+                      {row.name}
+                    </.link>
+                  </td>
+                  <td>{row.kind_label}</td>
+                  <td>
+                    <%= if row.match == :full do %>
+                      Exactly this system
+                    <% else %>
+                      <span class="alternera-pill alternera-pill-gray">
+                        Wider: {Enum.join(row.hosts, ", ")}
+                      </span>
+                    <% end %>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <%!-- TRAFFIC --%>
+        <section :if={@tab == "traffic"} id="system-traffic">
+          <div class="alternera-page-toolbar" style="margin-top:0">
+            <div class="alternera-segmented" role="group" aria-label="Period">
+              <button
+                :for={{value, label} <- periods()}
+                id={"period-#{value}"}
+                class="alternera-segment px-3"
+                type="button"
+                aria-pressed={to_string(@period == value)}
+                phx-click="period"
+                phx-value-period={value}
+              >
+                {label}
+              </button>
+            </div>
+            <span class="grow"></span>
+            <span class="alternera-page-note">Calls from Alternera to {@system.name}</span>
+          </div>
+          <div class="alternera-card" style="padding:16px 16px 8px">
+            <%= case period_summary(@period_calls, @overview, @system) do %>
+              <% nil -> %>
+                <p class="alternera-page-note" id="system-chart-loading">
+                  {if @period_calls == :failed or @overview == :failed,
+                    do: "The calls could not be read.",
+                    else: "Reading the calls…"}
+                </p>
+              <% s -> %>
+                <.area_chart
+                  id="system-chart"
+                  values={Enum.map(s.series, &elem(&1, 1))}
+                  labels={axis_labels(s, @period)}
+                  label={"Calls per #{if @period == "24h", do: "hour", else: "day"}"}
+                />
+            <% end %>
+          </div>
+          <div class="alternera-page-group">By host</div>
+          <div class="alternera-card" style="overflow:hidden">
+            <table class="alternera-table" id="system-hosts-traffic">
+              <thead>
+                <tr>
+                  <th>Host</th><th>Connections</th><th>Sent</th><th>Received</th><th>Over</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% rows = host_rows(@system, @matcher, @overview) %>
+                <tr :if={rows == []}>
+                  <td colspan="5" class="alternera-page-note">
+                    No connections in the last 7 days.
+                  </td>
+                </tr>
+                <tr :for={row <- rows}>
+                  <td>
+                    <code>{row.host}{if row.ports != [] and row.ports != [443],
+                      do: ":" <> Enum.join(row.ports, ",")}</code>
+                  </td>
+                  <td>{count(row.connections)}</td>
+                  <td>{bytes(row.bytes_sent)}</td>
+                  <td>{bytes(row.bytes_received)}</td>
+                  <td>{protocols_text(row.protocols)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <%!-- REQUESTS, CONVERSATION AND FILES (plan 072 phases 3 and 4) --%>
+        <section :if={@tab == "requests"} id="system-requests">
+          <AlterneraWeb.RequestLive.Components.requests_table
+            id="system-request-list"
+            requests={@requests}
+            tenant_query={@tenant_query}
+            empty="No request names this system yet."
+          />
+        </section>
+        <section :if={@tab == "conversation"} id="system-conversation">
+          <.live_component
+            module={AlterneraWeb.Live.Components.ConversationPanel}
+            id="system-messages"
+            subject={{:system, @system.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+            system={@system}
+            label={"the #{@system.name}"}
+          />
+        </section>
+        <section :if={@tab == "tasks"} id="system-tasks">
+          <p class="alternera-page-sub">
+            Work on {@system.name} that is not part of a request: an owner to name, a certificate to renew. A request's own tasks are on the request.
+            <.help_link topic={:entity_tasks} />
+          </p>
+          <.live_component
+            module={AlterneraWeb.Live.Components.TasksPanel}
+            id="system-task-list"
+            scope={{:system, @system.id}}
+            layout={:list}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+          />
+        </section>
+        <section :if={@tab == "alerts"} id="system-alerts">
+          <%!-- The same view as a pipeline's Alerts (`AlertsHere`), with the
+             calls made to the system in place of the flow. --%>
+          <.live_component
+            module={AlterneraWeb.AlertsHere}
+            id="system-alerts-here"
+            thing={%{kind: :system, id: @system.id, name: @system.name, key: @system.key}}
+            tenant_id={@tenant_id}
+            current_user={@current_user}
+          />
+        </section>
+        <section :if={@tab == "files"} id="system-files">
+          <.live_component
+            module={AlterneraWeb.Live.Components.FilesPanel}
+            id="system-documents"
+            subject={{:system, @system.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+            can_admin={@can_admin}
+          />
+        </section>
+      </div>
+
+      <aside class="alternera-rail" aria-label="About this system">
+        <.rail_card title="Last 7 days" id="system-week">
+          <% s = summary(@overview, @system) %>
+          <div class="alternera-stat">
+            <div><b>{if s, do: count(s.calls), else: "-"}</b><span>calls</span></div>
+            <div>
+              <b>{if s, do: percent(Calls.failure_rate(s)), else: "-"}</b><span>failed</span>
+            </div>
+            <div>
+              <b>{if s, do: duration_ms(s.typical_ms), else: "-"}</b><span>typical answer</span>
+            </div>
+            <div><b>{length(flows(@system, @links, @overview))}</b><span>flows</span></div>
+          </div>
+          <.spark values={if s, do: Enum.map(s.series, &elem(&1, 1)), else: []} />
+        </.rail_card>
+
+        <.rail_card title="Reached at" id="system-reached-at">
+          <ul class="alternera-hosts">
+            <li :if={@system.endpoints == []} class="alternera-page-note">No hosts yet.</li>
+            <li :for={endpoint <- @system.endpoints}>
+              <code>{endpoint.host_pattern}</code><small>{environment_name(endpoint)}</small>
+            </li>
+          </ul>
+          <% seen = probably_ours(@system, @systems, @overview) %>
+          <div :if={seen != []} class="alternera-seen" id="system-seen">
+            Seen in traffic, probably this system
+            <div :for={host <- seen}>
+              <code>{host}</code>
+              <button
+                :if={@can_admin}
+                type="button"
+                class="alternera-link-btn"
+                phx-click="add_host"
+                phx-value-host={host}
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        </.rail_card>
+
+        <.rail_card title="Rules" id="system-rules">
+          <div class="alternera-rule">
+            <AlterneraWeb.Components.EnabledSwitch.switch_button
+              id="system-requires-yes"
+              checked={@system.requires_yes}
+              phx-click="toggle_yes"
+              disabled={!@can_admin}
+              aria-label="Nothing is built against this system without a yes"
+            />
+            <div>
+              <b>Nothing is built without a yes</b><span id="system-yes-text">{yes_text(@system)}</span>
+            </div>
+          </div>
+        </.rail_card>
+
+        <.rail_card title="Details" id="system-details">
+          <dl class="alternera-rail-props">
+            <dt>Stage</dt>
+            <dd>
+              <.inline_pick
+                id="system-lifecycle"
+                field="lifecycle"
+                value={@system.lifecycle}
+                label={lifecycle_label(@system.lifecycle)}
+                options={options(:lifecycle)}
+                editable={@can_admin}
+              />
+            </dd>
+            <dt>Importance</dt>
+            <dd>
+              <.inline_pick
+                id="system-criticality"
+                field="criticality"
+                value={@system.criticality}
+                label={criticality_label(@system.criticality)}
+                options={options(:criticality)}
+                editable={@can_admin}
+              />
+            </dd>
+            <dt>Run by</dt>
+            <dd>
+              <span
+                :if={@can_admin}
+                id="system-run-by"
+                class="alternera-editable"
+                phx-hook="InlineEdit"
+                phx-update="ignore"
+                data-field="run_by"
+                data-placeholder="Who runs it"
+                aria-label="Run by, edited in place"
+                style="display:inline-block;min-width:4rem"
+              >{@system.run_by}</span>
+              <span :if={!@can_admin}>{@system.run_by || "-"}</span>
+            </dd>
+            <dt>Key</dt>
+            <dd><code>{@system.key}</code></dd>
+            <dt>Checked</dt>
+            <dd id="system-checked">{checked_text(@last_change)}</dd>
+          </dl>
+        </.rail_card>
+      </aside>
+    </div>
   </div>
 
-  <%!-- Edit the system --%>
   <.alternera_modal
     :if={@system}
-    id="edit-system-modal"
-    show={@modal == :edit_system}
-    title="Edit system"
-    on_cancel="close_modal"
-    size="lg"
-  >
-    <:body>
-      <.form
-        :if={@system_form}
-        for={@system_form}
-        id="edit-system-form"
-        phx-change="change_system"
-        phx-submit="save_system"
-      >
-        <.callout :if={@form_error} id="edit-system-error" kind={:error} class="mb-4">
-          {@form_error}
-        </.callout>
-        <.system_fields form={@system_form} id="edit-system-form" />
-      </.form>
-    </:body>
-    <:actions>
-      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
-      <.alternera_button id="save-system" type="submit" variant="primary" form="edit-system-form">
-        Save
-      </.alternera_button>
-    </:actions>
-  </.alternera_modal>
-
-  <%!-- Edit an endpoint --%>
-  <.alternera_modal
-    id="edit-endpoint-modal"
-    show={match?({:edit_endpoint, _}, @modal)}
-    title="Edit endpoint"
+    id="people-modal"
+    show={@modal == :people}
+    title={"Add a person to #{@system.name}"}
     on_cancel="close_modal"
   >
     <:body>
       <.form
-        for={@edit_endpoint_form}
-        id="edit-endpoint-form"
-        phx-change="change_edit_endpoint"
-        phx-submit="save_endpoint"
-        class="space-y-4"
+        for={@person_form}
+        id="system-person-form"
+        phx-change="change_person"
+        phx-submit="add_person"
       >
-        <.callout :if={@edit_endpoint_error} id="edit-endpoint-error" kind={:error}>
-          {@edit_endpoint_error}
+        <.callout :if={@person_error} id="system-person-error" kind={:error} class="mb-4">
+          {@person_error}
         </.callout>
         <.input
-          field={@edit_endpoint_form[:host_pattern]}
-          id="edit-endpoint-host"
-          label="Host pattern"
-          type="text"
-          class="mt-2 block w-full font-mono"
-          required
+          field={@person_form[:person]}
+          type="select"
+          label="Who"
+          prompt="Pick a person or team"
+          options={Enum.map(@people, &{&1.name, &1.id}) ++ [{"A new person…", "new"}]}
         />
         <.input
-          field={@edit_endpoint_form[:environment_id]}
-          id="edit-endpoint-environment"
-          label="Environment"
+          :if={@person_form[:person].value == "new"}
+          field={@person_form[:name]}
+          label="Name of the new person"
+        />
+        <.input
+          field={@person_form[:part]}
           type="select"
-          options={environment_options(@environments)}
+          label="Their part in it"
+          options={
+            Enum.map(
+              Alternera.Landscape.SystemRole.parts(),
+              &{Alternera.Landscape.People.part_label(&1), &1}
+            )
+          }
         />
       </.form>
     </:body>
     <:actions>
       <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
       <.alternera_button
-        id="save-endpoint"
+        id="save-system-person"
         type="submit"
         variant="primary"
-        form="edit-endpoint-form"
+        form="system-person-form"
       >
-        Save
+        Add
       </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <.alternera_modal
+    :if={@system}
+    id="hosts-modal"
+    show={@modal == :hosts}
+    title={"Hosts of #{@system.name}"}
+    on_cancel="close_modal"
+    size="lg"
+  >
+    <:body>
+      <p class="alternera-page-sub">
+        Everything whose host matches one of these belongs to {@system.name}: traffic, pipelines, sites, sign-in.
+      </p>
+      <ul class="alternera-hosts mb-4" id="hosts-list">
+        <li :for={endpoint <- @system.endpoints} class="flex items-center gap-3">
+          <code>{endpoint.host_pattern}</code>
+          <small style="display:inline">{environment_name(endpoint)}</small>
+          <button
+            type="button"
+            class="alternera-link-btn ml-auto"
+            phx-click="delete_endpoint"
+            phx-value-id={endpoint.id}
+            data-confirm={"Remove #{endpoint.host_pattern}?"}
+          >
+            Remove
+          </button>
+        </li>
+      </ul>
+      <.form
+        for={@endpoint_form}
+        id="endpoint-form"
+        phx-change="change_endpoint"
+        phx-submit="add_endpoint"
+      >
+        <.callout :if={@endpoint_error} id="endpoint-error" kind={:error} class="mb-3">
+          {@endpoint_error}
+        </.callout>
+        <div class="flex items-end gap-3">
+          <.input
+            field={@endpoint_form[:host_pattern]}
+            label="Host"
+            placeholder="api.example.com or *.example.com:8443"
+            class="w-72"
+          />
+          <.input
+            field={@endpoint_form[:environment_id]}
+            type="select"
+            label="Environment"
+            options={environment_options(@environments)}
+            class="w-48"
+          />
+          <.alternera_button id="add-endpoint" type="submit" variant="secondary">Add</.alternera_button>
+        </div>
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Close</.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <.alternera_modal
+    :if={@system}
+    id="callers-modal"
+    show={@modal == :callers}
+    title={"Clients and sites of #{@system.name}"}
+    on_cancel="close_modal"
+  >
+    <:body>
+      <p class="alternera-page-sub">
+        Calls from these clients and sites are {@system.name} calling Alternera. One client or site is one system.
+      </p>
+      <ul class="alternera-hosts mb-4" id="callers-list">
+        <li :if={(@system.callers || []) == []} class="alternera-page-note">None yet.</li>
+        <li
+          :for={caller <- @system.callers || []}
+          id={"caller-#{caller}"}
+          class="flex items-center gap-3"
+        >
+          <span>{caller_choice(@caller_options, caller)}</span>
+          <small style="display:inline">{if String.starts_with?(caller, "site:"),
+            do: "Site",
+            else: "Client"}</small>
+          <button
+            type="button"
+            class="alternera-link-btn ml-auto"
+            phx-click="remove_caller"
+            phx-value-caller={caller}
+          >
+            Remove
+          </button>
+        </li>
+      </ul>
+      <form id="caller-form" phx-submit="add_caller">
+        <.callout :if={@caller_error} id="caller-error" kind={:error} class="mb-3">
+          {@caller_error}
+        </.callout>
+        <div class="flex items-end gap-3">
+          <label class="block">
+            <span class="block text-sm font-medium mb-1">Client or site</span>
+            <select name="caller" class="alternera-input w-80" aria-label="Client or site">
+              <option value="">Pick one</option>
+              <optgroup
+                :for={{group, options} <- @caller_options}
+                :if={options != []}
+                label={group}
+              >
+                <option
+                  :for={{label, value} <- options}
+                  :if={value not in (@system.callers || [])}
+                  value={value}
+                >
+                  {label}
+                </option>
+              </optgroup>
+            </select>
+          </label>
+          <.alternera_button id="add-caller" type="submit" variant="secondary">Add</.alternera_button>
+        </div>
+      </form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Close</.alternera_button>
     </:actions>
   </.alternera_modal>
 </Layouts.app>

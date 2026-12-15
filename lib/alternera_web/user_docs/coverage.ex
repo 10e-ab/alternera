@@ -182,8 +182,334 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :system_page,
       AlterneraWeb.SystemsLive.Show,
       "/systems/:id",
-      :systems,
+      :system_page,
       "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_about,
+      "systems_live/show.html.heex",
+      "about",
+      "/systems/:id?tab=about",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_connections,
+      "systems_live/show.html.heex",
+      "connections",
+      "/systems/:id?tab=connections",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_traffic,
+      "systems_live/show.html.heex",
+      "traffic",
+      "/systems/:id?tab=traffic",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    page.(:people, AlterneraWeb.PeopleLive, "/people", :people, "people_live.html.heex"),
+    page.(:home, AlterneraWeb.HomeLive, "/home", :home, "home_live.html.heex"),
+    page.(
+      :person_page,
+      AlterneraWeb.PeopleLive.Show,
+      "/people/:id",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_about,
+      "people_live/show.html.heex",
+      "about",
+      "/people/:id?tab=about",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_roles,
+      "people_live/show.html.heex",
+      "roles",
+      "/people/:id?tab=roles",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_access,
+      "people_live/show.html.heex",
+      "access",
+      "/people/:id?tab=access",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :system_requests,
+      "systems_live/show.html.heex",
+      "requests",
+      "/systems/:id?tab=requests",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_conversation,
+      "systems_live/show.html.heex",
+      "conversation",
+      "/systems/:id?tab=conversation",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_tasks,
+      "systems_live/show.html.heex",
+      "tasks",
+      "/systems/:id?tab=tasks",
+      :entity_tasks,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_files,
+      "systems_live/show.html.heex",
+      "files",
+      "/systems/:id?tab=files",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :person_requests,
+      "people_live/show.html.heex",
+      "requests",
+      "/people/:id?tab=requests",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_conversation,
+      "people_live/show.html.heex",
+      "conversation",
+      "/people/:id?tab=conversation",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_tasks,
+      "people_live/show.html.heex",
+      "tasks",
+      "/people/:id?tab=tasks",
+      :entity_tasks,
+      "people_live/show.html.heex"
+    ),
+    tab.(
+      :person_files,
+      "people_live/show.html.heex",
+      "files",
+      "/people/:id?tab=files",
+      :person_page,
+      "people_live/show.html.heex"
+    ),
+    page.(:document, AlterneraWeb.DocumentLive, "/documents/:id", :files, "document_live.ex"),
+    page.(:alerts, AlterneraWeb.AlertsLive, "/alerts", :alerts, "alerts_live.ex"),
+    page.(
+      :alert_rules,
+      AlterneraWeb.AlertRulesLive,
+      "/alerts/rules",
+      :alert_rules,
+      "alert_rules_live.ex"
+    ),
+    page.(
+      :alert_page,
+      AlterneraWeb.AlertsLive.Show,
+      "/alerts/:id",
+      :alert_page,
+      "alerts_live/show.html.heex"
+    ),
+    tab.(
+      :alert_happening,
+      "alerts_live/show.html.heex",
+      "happening",
+      "/alerts/:id?tab=happening",
+      :alert_page,
+      "alerts_live/show.html.heex"
+    ),
+    tab.(
+      :alert_todo,
+      "alerts_live/show.html.heex",
+      "todo",
+      "/alerts/:id?tab=todo",
+      :alert_page,
+      "alerts_live/show.html.heex"
+    ),
+    tab.(
+      :alert_told,
+      "alerts_live/show.html.heex",
+      "told",
+      "/alerts/:id?tab=told",
+      :alert_page,
+      "alerts_live/show.html.heex"
+    ),
+    tab.(
+      :alert_before,
+      "alerts_live/show.html.heex",
+      "before",
+      "/alerts/:id?tab=before",
+      :alert_page,
+      "alerts_live/show.html.heex"
+    ),
+    page.(
+      :solved_before,
+      AlterneraWeb.SolvedBeforeLive,
+      "/alerts/kb",
+      :solved_before,
+      "solved_before_live.ex"
+    ),
+    page.(
+      :solved_before_entry,
+      AlterneraWeb.SolvedBeforeLive.Entry,
+      "/alerts/kb/:id",
+      :solved_before_entry,
+      "solved_before_live/entry.html.heex"
+    ),
+    tab.(
+      :solved_before_text,
+      "solved_before_live/entry.html.heex",
+      "entry",
+      "/alerts/kb/:id?tab=entry",
+      :solved_before_entry,
+      "solved_before_live/entry.html.heex"
+    ),
+    tab.(
+      :solved_before_used,
+      "solved_before_live/entry.html.heex",
+      "used",
+      "/alerts/kb/:id?tab=used",
+      :solved_before_entry,
+      "solved_before_live/entry.html.heex"
+    ),
+    tab.(
+      :solved_before_changed,
+      "solved_before_live/entry.html.heex",
+      "changed",
+      "/alerts/kb/:id?tab=changed",
+      :solved_before_entry,
+      "solved_before_live/entry.html.heex"
+    ),
+    tab.(
+      :system_alerts,
+      "systems_live/show.html.heex",
+      "alerts",
+      "/systems/:id?tab=alerts",
+      :system_alerts,
+      # Drawn by the shared alerts view, whose summary carries the link.
+      "../alerts_here.ex"
+    ),
+    page.(:work, AlterneraWeb.WorkLive, "/work", :requests, "work_live.ex"),
+    page.(
+      :request_new,
+      AlterneraWeb.RequestLive.New,
+      "/requests/new",
+      :requests,
+      "request_live/new.ex"
+    ),
+    page.(
+      :request_page,
+      AlterneraWeb.RequestLive.Show,
+      "/requests/:id",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_review,
+      "request_live/show.html.heex",
+      "review",
+      "/requests/:id?tab=review",
+      :building,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_scope,
+      "request_live/show.html.heex",
+      "scope",
+      "/requests/:id?tab=scope",
+      :request_scope,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_work,
+      "request_live/show.html.heex",
+      "work",
+      "/requests/:id?tab=work",
+      :request_work,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_handover,
+      "request_live/show.html.heex",
+      "handover",
+      "/requests/:id?tab=handover",
+      :request_handover,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_the_request,
+      "request_live/show.html.heex",
+      "request",
+      "/requests/:id?tab=request",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_systems,
+      "request_live/show.html.heex",
+      "systems",
+      "/requests/:id?tab=systems",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_technical,
+      "request_live/show.html.heex",
+      "technical",
+      "/requests/:id?tab=technical",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_conversation,
+      "request_live/show.html.heex",
+      "conversation",
+      "/requests/:id?tab=conversation",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_files,
+      "request_live/show.html.heex",
+      "files",
+      "/requests/:id?tab=files",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_result,
+      "request_live/show.html.heex",
+      "result",
+      "/requests/:id?tab=result",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
+      :request_brief,
+      "request_live/show.html.heex",
+      "brief",
+      "/requests/:id?tab=brief",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    page.(
+      :request_types,
+      AlterneraWeb.RequestLive.Types,
+      "/requests/types",
+      :request_types,
+      "request_live/types.ex"
     ),
     page.(
       :tenant,
@@ -903,6 +1229,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "../workbench/pipeline_test_editor_view.ex"
     ),
 
+    # ── the flow's Alerts mode (a toolbar mode, no `<:tab>`) ────────────
+    section.(
+      :section_pipeline_flow_alerts,
+      "/pipelines/:id/flow (Alerts)",
+      :pipeline_alerts,
+      "../alerts_here.ex"
+    ),
+
     # ── the flow's Executions mode (a toolbar mode, no `<:tab>`) ────────
     section.(
       :section_pipeline_flow_executions,
@@ -984,6 +1318,30 @@ defmodule AlterneraWeb.UserDocs.Coverage do
     {{:page, AlterneraWeb.SignInLive}, "sign-in is not a feature to document"},
     {{:page, AlterneraWeb.SetupLive}, "first-run setup is a one-time wizard"},
     {{:page, AlterneraWeb.ChangePasswordLive}, "reached from the sign-in flow"},
+    {{:page, AlterneraWeb.WelcomeLive}, "a guest's invitation link, part of signing in"},
+    {{:page, AlterneraWeb.SignInLinkLive}, "a sign-in link by mail, part of signing in"},
+    {{:page, AlterneraWeb.GuestLive.Home},
+     "a guest's own page: a guest cannot open the guide; people.md describes the login for the admin"},
+    {{:page, AlterneraWeb.GuestLive.System},
+     "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:page, AlterneraWeb.GuestLive.Client},
+     "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:page, AlterneraWeb.GuestLive.Requests},
+     "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:page, AlterneraWeb.GuestLive.Request},
+     "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:tab, @web <> "guest_live/request.ex", "decide"},
+     "a guest's own page: a guest cannot open the guide"},
+    {{:tab, @web <> "guest_live/request.ex", "request"},
+     "a guest's own page: a guest cannot open the guide"},
+    {{:tab, @web <> "guest_live/request.ex", "talk"},
+     "a guest's own page: a guest cannot open the guide"},
+    {{:tab, @web <> "guest_live/system.ex", "about"},
+     "a guest's own page: a guest cannot open the guide"},
+    {{:tab, @web <> "guest_live/system.ex", "requests"},
+     "a guest's own page: a guest cannot open the guide"},
+    {{:tab, @web <> "guest_live/system.ex", "alerts"},
+     "a guest's own page: a guest cannot open the guide"},
     {{:page, AlterneraWeb.DocsLive}, "the guide renders itself"},
 
     # Off by default and aimed at whoever operates the proxy's own test

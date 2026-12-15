@@ -1,9 +1,11 @@
 defmodule AlterneraWeb.SystemsLiveTest do
   @moduledoc """
-  The Systems page and a system's page (spec 070): the list with its
-  traffic and unassigned hosts, creating a system (and a tie refused),
-  adding hosts to a system, dismissing and restoring, the system's
-  endpoints and configuration, and a member who only reads.
+  The Systems page and a system's page (spec 070, plan 072 phase 1): the
+  cards with their calls, the map, the hosts not named yet with their
+  guesses, creating a system (and a tie refused), ignoring and restoring a
+  host; a system's page with its sections edited in place, its picks and
+  rules, its Connections and Traffic tabs, the hosts dialog, deleting; and a
+  member who only reads.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -35,34 +37,158 @@ defmodule AlterneraWeb.SystemsLiveTest do
     system
   end
 
-  defp host_row(host), do: "#unassigned-hosts tr[data-host='#{host}']"
-
   defp open(conn, path) do
     {:ok, view, _html} = live(conn, path)
     render_async(view)
     view
   end
 
-  test "lists the systems with their traffic and the unassigned hosts", ctx do
+  test "shows a card per system with its calls, and the hosts not named yet", ctx do
     erp = system!(ctx, "erp", ["api.erp.example"])
-    create_outbound_connection(ctx.tenant, %{host: "api.erp.example", bytes_received: 2048})
+
+    for status <- [200, 200, 503] do
+      create_http_exchange(ctx.tenant, %{
+        url: "https://api.erp.example/orders",
+        status_code: status
+      })
+    end
+
     create_outbound_connection(ctx.tenant, %{host: "cdn.example", bytes_received: 5})
 
     view = open(ctx.conn, "/systems")
 
-    assert has_element?(view, "#system-link-#{erp.id}", "ERP")
-    assert has_element?(view, "#system-#{erp.id} [data-field=connections]", "1")
-    assert has_element?(view, "#system-#{erp.id} [data-field=traffic]", "KB")
-    assert has_element?(view, host_row("cdn.example"))
-    refute has_element?(view, host_row("api.erp.example"))
+    assert has_element?(view, "#system-card-#{erp.id}", "ERP")
+    assert has_element?(view, "#system-card-#{erp.id}", "3 calls")
+    assert has_element?(view, "#systems-as-cards[aria-pressed=true]")
+    assert has_element?(view, "#unnamed-cdn\\.example")
+    refute has_element?(view, "#unnamed-api\\.erp\\.example")
     refute has_element?(view, "#systems-traffic-error")
-    assert has_element?(view, "#systems-window-30[aria-checked=true]")
 
-    view |> element("#systems-window-1") |> render_click()
-    assert_patch(view, "/systems?days=1")
+    # The filter narrows the cards.
+    view |> form("#systems-filters", filters: %{find: "nothing like it"}) |> render_change()
+    refute has_element?(view, "#system-card-#{erp.id}")
+    assert has_element?(view, "#systems-empty")
+  end
+
+  test "draws the map of who calls what", ctx do
+    system!(ctx, "erp", ["api.erp.example"])
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+
+    view = open(ctx.conn, "/systems?as=map")
+    assert has_element?(view, "#systems-as-map[aria-pressed=true]")
+    assert has_element?(view, "#systems-map svg[data-picture]")
+    assert has_element?(view, "#systems-map", "ERP")
+  end
+
+  test "one filter keeps systems in the list and on the map", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    shop = system!(ctx, "shop", ["api.shop.example"])
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+    create_http_exchange(ctx.tenant, %{url: "https://api.shop.example/carts"})
+
+    view = open(ctx.conn, "/systems")
+    view |> form("#systems-filters", filters: %{find: "erp"}) |> render_change()
+    assert has_element?(view, "#system-card-#{erp.id}")
+    refute has_element?(view, "#system-card-#{shop.id}")
+
+    view |> element("#systems-as-map") |> render_click()
+    assert has_element?(view, "#systems-map", "ERP")
+    refute has_element?(view, "#systems-map", "SHOP")
+
+    view
+    |> form("#systems-filters", filters: %{find: "", owner: "none", pipeline: "direct"})
+    |> render_change()
+
+    assert has_element?(view, "#systems-map", "SHOP")
+
+    view |> form("#systems-filters", filters: %{find: "nothing like it"}) |> render_change()
+    assert has_element?(view, "#systems-map", "No system matches")
+  end
+
+  test "a system that owns a client is on the map's left, and Direction keeps it", ctx do
+    client = create_client(ctx.tenant, %{display_name: "Shop backend"})
+    shop = system!(ctx, "shop", ["api.shop.example"])
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    {:ok, _shop} = Systems.set_callers(shop, ctx.admin, ["client:#{client.id}"])
+
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/orders",
+      client_ref: "client:#{client.id}",
+      client_name: "Shop backend"
+    })
+
+    view = open(ctx.conn, "/systems?as=map")
+    assert has_element?(view, ~s(#systems-map a[href="/systems/shop"]))
+    assert has_element?(view, ~s(#systems-map a[href="/systems/erp"]))
+
+    view |> form("#systems-filters", filters: %{direction: "in"}) |> render_change()
+
+    view |> element("#systems-as-cards") |> render_click()
+    assert has_element?(view, "#system-card-#{shop.id}")
+    refute has_element?(view, "#system-card-#{erp.id}")
+  end
+
+  test "one client is one system: a second system is refused it", ctx do
+    client = create_client(ctx.tenant)
+    shop = system!(ctx, "shop", [])
+    erp = system!(ctx, "erp", [])
+    {:ok, _shop} = Systems.set_callers(shop, ctx.admin, ["client:#{client.id}"])
+
+    assert {:error, {:taken, _caller, "SHOP"}} =
+             Systems.set_callers(erp, ctx.admin, ["client:#{client.id}"])
+
+    assert {:error, _invalid} = Systems.set_callers(erp, ctx.admin, ["somebody"])
+  end
+
+  test "adds a client to a system in its dialog", ctx do
+    client = create_client(ctx.tenant, %{display_name: "Shop backend"})
+    system!(ctx, "shop", [])
+
+    view = open(ctx.conn, "/systems/shop")
+    view |> element("#system-open-callers") |> render_click()
+    view |> form("#caller-form", caller: "client:#{client.id}") |> render_submit()
+    assert has_element?(view, "#callers-list", "Shop backend")
+
+    {:ok, shop} = Systems.get(ctx.tenant.id, ctx.admin, "shop")
+    assert shop.callers == ["client:#{client.id}"]
+  end
+
+  test "many systems: a table, and a crowded map side grouped by kind that opens", ctx do
+    for i <- 1..13 do
+      system!(ctx, "sys#{i}", ["api#{i}.example"])
+      create_http_exchange(ctx.tenant, %{url: "https://api#{i}.example/x"})
+    end
+
+    view = open(ctx.conn, "/systems")
+    assert has_element?(view, "#system-table")
+    refute has_element?(view, "#system-cards")
+
+    view |> element("#systems-as-map") |> render_click()
+    assert has_element?(view, ~s(#systems-map [phx-value-group="right:Other"]))
+    refute has_element?(view, "#systems-group-again")
+
+    view |> element(~s(#systems-map [phx-click="open_group"])) |> render_click()
+    assert has_element?(view, ~s(#systems-map a[href="/systems/sys1"]))
+    assert has_element?(view, "#systems-group-again")
+
+    view |> element("#systems-group-again") |> render_click()
+    refute has_element?(view, ~s(#systems-map a[href="/systems/sys1"]))
+  end
+
+  test "guesses a host on the domain of a system as part of it and adds it there", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    create_outbound_connection(ctx.tenant, %{host: "files.erp.example"})
+
+    view = open(ctx.conn, "/systems")
+    row = "#unnamed-files\\.erp\\.example"
+    assert has_element?(view, row, "Part of ERP")
+
+    view |> element("#{row} button", "Add to ERP") |> render_click()
     render_async(view)
-    assert has_element?(view, "#systems-window-1[aria-checked=true]")
-    assert has_element?(view, host_row("cdn.example"))
+
+    {:ok, erp} = Systems.get(ctx.tenant.id, ctx.admin, erp.id)
+    assert "files.erp.example" in Enum.map(erp.endpoints, & &1.host_pattern)
+    refute has_element?(view, row)
   end
 
   test "creates a system from the modal, its key suggested from the name", ctx do
@@ -97,8 +223,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert system.endpoints |> Enum.map(& &1.host_pattern) |> Enum.sort() ==
              ["*.billing.example:8443", "api.billing.example"]
 
-    refute has_element?(view, "#system-form")
-    assert has_element?(view, "#system-link-#{system.id}", "Billing Service")
+    assert_redirect(view, "/systems/billing-service")
   end
 
   test "an endpoint another system has is refused, naming it, in the form", ctx do
@@ -117,62 +242,78 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert {:ok, nil} = Systems.get(ctx.tenant.id, ctx.admin, "billing")
   end
 
-  test "creates a system from the selected hosts", ctx do
+  test "names a host from the traffic: the modal opens with it", ctx do
     create_outbound_connection(ctx.tenant, %{host: "pay.example"})
     view = open(ctx.conn, "/systems")
 
-    view |> element("#select-host-pay\\.example") |> render_click()
-    view |> element("#unassigned-create-system") |> render_click()
-
+    view |> element("#unnamed-pay\\.example button", "Name it") |> render_click()
     assert has_element?(view, "#system-form-endpoints", "pay.example")
   end
 
-  test "adds the selected hosts to a system", ctx do
-    erp = system!(ctx, "erp", ["api.erp.example"])
-    create_outbound_connection(ctx.tenant, %{host: "files.erp.example"})
+  test "ignores a host and shows it again", ctx do
     create_outbound_connection(ctx.tenant, %{host: "cdn.example"})
-
     view = open(ctx.conn, "/systems")
 
-    view |> element("#select-host-files\\.erp\\.example") |> render_click()
-    view |> element("#unassigned-add-to-system") |> render_click()
+    view |> element("#unnamed-cdn\\.example button", "Ignore") |> render_click()
+    refute has_element?(view, "#unnamed-cdn\\.example")
+    assert has_element?(view, "#toggle-ignored", "1 ignored host")
 
-    view
-    |> form("#add-to-system-form", add: %{system_id: erp.id})
-    |> render_submit()
-
-    {:ok, erp} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
-
-    assert erp.endpoints |> Enum.map(& &1.host_pattern) |> Enum.sort() ==
-             ["api.erp.example", "files.erp.example"]
-
-    refute has_element?(view, host_row("files.erp.example"))
-    assert has_element?(view, host_row("cdn.example"))
-    assert has_element?(view, "#system-#{erp.id} [data-field=hosts]", "1")
-  end
-
-  test "dismisses hosts and restores them", ctx do
-    create_outbound_connection(ctx.tenant, %{host: "telemetry.example", bytes_received: 10})
-    view = open(ctx.conn, "/systems")
-
-    view |> element("#select-host-telemetry\\.example") |> render_click()
-    view |> element("#unassigned-dismiss") |> render_click()
-
-    refute has_element?(view, host_row("telemetry.example"))
-    assert has_element?(view, "#dismissed-toggle", "Dismissed hosts (1)")
-
-    view |> element("#dismissed-toggle") |> render_click()
-    assert has_element?(view, "#dismissed-hosts-list tr[data-host='telemetry.example']")
-
-    view |> element("#restore-telemetry\\.example") |> render_click()
-
-    assert has_element?(view, host_row("telemetry.example"))
-    assert has_element?(view, "#dismissed-toggle", "Dismissed hosts (0)")
+    view |> element("#toggle-ignored") |> render_click()
+    view |> element("#ignored-hosts button", "Show it again") |> render_click()
+    assert has_element?(view, "#unnamed-cdn\\.example")
+    refute has_element?(view, "#toggle-ignored")
   end
 
   describe "a system's page" do
-    test "lists its endpoints, its configuration full and partial, and its traffic", ctx do
+    test "About shows the page, its rail and the empty sections", ctx do
       erp = system!(ctx, "erp", ["api.erp.example"])
+      create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+      create_outbound_connection(ctx.tenant, %{host: "files.erp.example"})
+
+      view = open(ctx.conn, "/systems/erp")
+
+      assert has_element?(view, "#system-title", "ERP")
+      assert has_element?(view, "#system-tabs .alternera-tab-active[phx-value-tab=about]")
+      assert has_element?(view, "#system-what-it-is-empty")
+      assert has_element?(view, "#system-week", "1")
+      assert has_element?(view, "#system-reached-at", "api.erp.example")
+      assert has_element?(view, "#system-reached-at", "Every environment")
+      assert has_element?(view, "#system-seen", "files.erp.example")
+      assert has_element?(view, "#system-near svg[data-picture]")
+
+      # The same page by id.
+      view = open(ctx.conn, "/systems/#{erp.id}")
+      assert has_element?(view, "#system-title", "ERP")
+    end
+
+    test "saves the text edited in place, the picks and the yes rule", ctx do
+      system!(ctx, "erp", [])
+      view = open(ctx.conn, "/systems/erp")
+
+      render_hook(view, "inline_save", %{"field" => "what_it_is", "value" => "The ledger."})
+      render_hook(view, "inline_save", %{"field" => "run_by", "value" => "Finance IT"})
+      render_hook(view, "inline_save", %{"field" => "name", "value" => "Enterprise"})
+      render_click(view, "pick", %{"field" => "lifecycle", "value" => "retiring"})
+      render_click(view, "pick", %{"field" => "kind", "value" => "not-a-kind"})
+      view |> element("#system-requires-yes") |> render_click()
+
+      {:ok, system} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+      assert system.what_it_is == "The ledger."
+      assert system.run_by == "Finance IT"
+      assert system.name == "Enterprise"
+      assert system.lifecycle == :retiring
+      assert system.requires_yes
+      assert has_element?(view, "#system-lifecycle", "Being replaced")
+      assert has_element?(view, "#system-checked", "By")
+
+      # Clearing a section stores nothing rather than an empty text.
+      render_hook(view, "inline_save", %{"field" => "what_it_is", "value" => "  "})
+      {:ok, system} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+      assert system.what_it_is == nil
+    end
+
+    test "Connections lists the flows that call it and what else names its hosts", ctx do
+      system!(ctx, "erp", ["api.erp.example"])
 
       full =
         PipelineFactory.insert_pipeline(%{
@@ -188,70 +329,69 @@ defmodule AlterneraWeb.SystemsLiveTest do
           host_pattern: "*.example"
         })
 
+      view = open(ctx.conn, "/systems/erp?tab=connections")
+
+      assert has_element?(view, "#system-flows", "ERP orders")
+      assert has_element?(view, "#system-other", "Everything in example")
+      assert has_element?(view, "#system-other", "Wider")
+      refute has_element?(view, "#system-flows", "Everything in example")
+      assert full.id && partial.id
+    end
+
+    test "Traffic shows the chart and the connections by host", ctx do
+      system!(ctx, "erp", ["api.erp.example"])
+      create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+
       create_outbound_connection(ctx.tenant, %{
         host: "api.erp.example",
         bytes_sent: 10,
         bytes_received: 90
       })
 
-      view = open(ctx.conn, "/systems/erp")
+      view = open(ctx.conn, "/systems/erp?tab=traffic")
+      assert has_element?(view, "#system-chart")
+      assert has_element?(view, "#system-hosts-traffic", "api.erp.example")
+      assert has_element?(view, "#period-7d[aria-pressed=true]")
 
-      assert has_element?(view, "#system-name", "ERP")
-      assert has_element?(view, "#system-endpoints", "api.erp.example")
-      assert has_element?(view, "#system-endpoints", "Every environment")
-
-      assert has_element?(view, "#link-pipelines-#{full.id} [data-match=full]", "Full match")
-
-      assert has_element?(
-               view,
-               "#link-pipelines-#{partial.id} [data-match=partial]",
-               "Partial match"
-             )
-
-      assert has_element?(view, "#links-reverse_sites", "None")
-      assert has_element?(view, "#system-traffic tr[id='traffic-api.erp.example']", "100 B")
-      assert has_element?(view, "#traffic-total", "1 host")
-
-      # The same page by id.
-      view = open(ctx.conn, "/systems/#{erp.id}")
-      assert has_element?(view, "#system-name", "ERP")
+      view |> element("#period-24h") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#period-24h[aria-pressed=true]")
+      assert has_element?(view, "#system-chart")
     end
 
-    test "adds an endpoint, and shows a tie in the form", ctx do
+    test "adds a host in the hosts dialog, and shows a tie in the form", ctx do
       system!(ctx, "erp", ["api.erp.example"])
       billing = system!(ctx, "billing", [])
       view = open(ctx.conn, "/systems/billing")
 
-      view
-      |> form("#add-endpoint-form", endpoint: %{host_pattern: "api.erp.example"})
-      |> render_submit()
-
-      assert has_element?(view, "#add-endpoint-error", "already belongs to the system ERP (erp)")
+      render_click(view, "open_hosts", %{})
+      assert has_element?(view, "#hosts-modal")
 
       view
-      |> form("#add-endpoint-form", endpoint: %{host_pattern: "pay.billing.example"})
+      |> form("#endpoint-form", endpoint: %{host_pattern: "api.erp.example"})
       |> render_submit()
 
-      refute has_element?(view, "#add-endpoint-error")
-      assert has_element?(view, "#system-endpoints", "pay.billing.example")
+      assert has_element?(view, "#endpoint-error", "already belongs to the system ERP (erp)")
+
+      view
+      |> form("#endpoint-form", endpoint: %{host_pattern: "pay.billing.example"})
+      |> render_submit()
+
+      refute has_element?(view, "#endpoint-error")
+      assert has_element?(view, "#hosts-list", "pay.billing.example")
       {:ok, billing} = Systems.get(ctx.tenant.id, ctx.admin, billing.id)
       assert [%{host_pattern: "pay.billing.example"}] = billing.endpoints
+
+      view |> element("#hosts-list button", "Remove") |> render_click()
+      {:ok, billing} = Systems.get(ctx.tenant.id, ctx.admin, billing.id)
+      assert billing.endpoints == []
     end
 
-    test "edits and deletes the system", ctx do
+    test "deletes the system", ctx do
       system!(ctx, "erp", [])
       view = open(ctx.conn, "/systems/erp")
 
-      view |> element("#system-edit") |> render_click()
-
-      view
-      |> form("#edit-system-form", system: %{name: "Enterprise", lifecycle: "retiring"})
-      |> render_submit()
-
-      assert has_element?(view, "#system-name", "Enterprise")
-      assert has_element?(view, "#system-lifecycle", "Retiring")
-
-      view |> element("#system-delete") |> render_click()
+      view |> element("#delete-system") |> render_click()
       assert_redirect(view, "/systems")
       assert {:ok, nil} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
     end
@@ -277,21 +417,23 @@ defmodule AlterneraWeb.SystemsLiveTest do
     conn = log_in_user(build_conn(), viewer)
 
     view = open(conn, "/systems")
-    assert has_element?(view, "#system-link-#{erp.id}")
-    assert has_element?(view, host_row("cdn.example"))
+    assert has_element?(view, "#system-card-#{erp.id}")
+    assert has_element?(view, "#unnamed-cdn\\.example")
     refute has_element?(view, "#new-system")
-    refute has_element?(view, "#unassigned-actions")
-    refute has_element?(view, "#select-host-cdn\\.example")
+    refute has_element?(view, "#unnamed-cdn\\.example button")
 
     # A forged write is refused.
-    render_click(view, "dismiss", %{})
-    assert has_element?(view, host_row("cdn.example"))
+    render_click(view, "ignore_host", %{"host" => "cdn.example"})
+    assert has_element?(view, "#unnamed-cdn\\.example")
 
     view = open(conn, "/systems/erp")
-    assert has_element?(view, "#system-endpoints")
+    assert has_element?(view, "#system-reached-at", "api.erp.example")
     refute has_element?(view, "#system-actions")
-    refute has_element?(view, "#add-endpoint-form")
-    refute has_element?(view, "#edit-endpoint-#{hd(erp.endpoints).id}")
+    refute has_element?(view, "#system-title[contenteditable]")
+
+    render_hook(view, "inline_save", %{"field" => "name", "value" => "Mine"})
+    {:ok, erp} = Systems.get(ctx.tenant.id, viewer, "erp")
+    assert erp.name == "ERP"
   end
 
   # The failed read itself is not injected (`Traffic.read/3` has no seam);

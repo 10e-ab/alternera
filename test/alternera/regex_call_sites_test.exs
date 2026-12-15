@@ -15,6 +15,9 @@ defmodule Alternera.RegexCallSitesTest do
 
   @own_patterns %{
     "lib/alternera/regex_cache.ex" => "the helper itself",
+    "lib/alternera/alerts/release_check.ex" => "a literal, piped in",
+    "lib/alternera/conversations/inbound.ex" => "literals on the following line",
+    "lib/alternera_web/controllers/document_controller.ex" => "a literal bound to a variable",
     "lib/alternera_web/ash_json_api_router.ex" => "a literal on the following line",
     "lib/alternera_web/user_docs/" => "the guide's own patterns; a search token is escaped",
     "lib/alternera_web/live/proxy_monitor/web_socket_messages_tab.ex" =>
