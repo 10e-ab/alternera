@@ -1,3 +1,9 @@
+# `mix.exs` loads lib/mix/plugins_lock.exs only when a build has a plugins
+# file, and CI's has none: load it here, before the module below is compiled
+# against it.
+unless Code.ensure_loaded?(Alternera.MixProject.PluginsLock),
+  do: Code.require_file("../../../lib/mix/plugins_lock.exs", __DIR__)
+
 defmodule Mix.Tasks.Alternera.PluginTest do
   @moduledoc """
   `mix alternera.plugin` and the two plugin list files: what the task writes

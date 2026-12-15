@@ -445,6 +445,16 @@
           >
             <.icon name="hero-chart-bar" class="w-3.5 h-3.5" /> Plan usage
           </button>
+          <button
+            type="button"
+            id={"show-client-access-#{user.id}"}
+            phx-click="show_access"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            class="mt-1 flex items-center gap-1 text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            <.icon name="hero-lock-open" class="w-3.5 h-3.5" /> Pipelines it can run
+          </button>
         </div>
       </:col>
 
@@ -837,6 +847,32 @@
         id="client-usage-close"
         type="button"
         phx-click="close_usage"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Close
+      </button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Which pipelines the client may run, read when it opens
+        (`ClientAccess`). --%>
+  <.alternera_modal
+    id="client-access-modal"
+    show={@access_user != nil}
+    title={"Pipelines #{if @access_user, do: @access_user.display_name, else: ""} can run"}
+    on_cancel="close_access"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <ClientAccess.access_panel :if={@access_user} id="client-access" access={@client_access} />
+    </:body>
+    <:actions>
+      <button
+        id="client-access-close"
+        type="button"
+        phx-click="close_access"
         phx-target={@myself}
         class="alternera-btn alternera-btn-secondary"
       >

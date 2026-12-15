@@ -1012,6 +1012,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       [:id, :tenant_id, :name, :parameters, :context, :host_pattern, :priority, :enabled] ++
         [:private] ++
         [:conditions, :deadline_ms, :over_limit] ++
+        [:access_groups, :access_clients, :access_scopes] ++
         Flow.keys()
     )
     |> Ash.Query.sort(name: :asc)
@@ -1072,7 +1073,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       context: pipeline.context || [],
       context_reads: ContextRefs.reads(pipeline),
       implementation: Enum.take(pipeline.implementation || [], 1),
-      outer_fills: Nesting.outer_fills(pipeline)
+      outer_fills: Nesting.outer_fills(pipeline),
+      # Its access block, for the Access block's summary of the blocks a
+      # request meets (`AccessFields.summary/1`).
+      access_groups: pipeline.access_groups || [],
+      access_clients: pipeline.access_clients || [],
+      access_scopes: pipeline.access_scopes || []
     }
   end
 

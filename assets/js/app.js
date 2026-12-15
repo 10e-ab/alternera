@@ -31,6 +31,7 @@ import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
 import { InlineEdit, SavedMark, PictureExport } from "./hooks/record_page";
 import ResetPicker from "./hooks/reset_picker";
+import AccessPicker from "./hooks/access_picker";
 import FileDragHint from "./hooks/file_drag_hint";
 import ResizableTable from "./hooks/resizable_table";
 import LayoutTable from "./hooks/layout_table";
@@ -2333,6 +2334,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ReplayLayout: ReplayLayout,
     ReplaySend: ReplaySend,
     ResetPicker: ResetPicker,
+    AccessPicker: AccessPicker,
     FileDragHint: FileDragHint,
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,

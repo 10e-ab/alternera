@@ -122,18 +122,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
             PathLabel.suggest(List.wrap(field(pipeline, "conditions")), field(pipeline, "labels"))
       )
 
-    restricted? =
-      assigns.access_groups != [] or assigns.access_clients != [] or
-        assigns.access_scopes != []
+    access_blocks =
+      AccessFields.blocks(
+        %{
+          access_groups: assigns.access_groups,
+          access_clients: assigns.access_clients,
+          access_scopes: assigns.access_scopes
+        },
+        assigns.flow.wrappers
+      )
 
     assigns =
       assign(assigns,
-        # Read for the fields, and for the names of a block's users.
+        access_blocks: access_blocks,
+        # For the fields, and for the names of a block's clients: read once,
+        # when the flow state is built (`FlowState.build/3`), not per render.
         access_roster:
-          if(assigns.editing? or restricted?,
-            do: AccessFields.roster(assigns.flow.tenant_id, assigns.current_user),
-            else: %{users: [], groups: []}
-          )
+          Map.get(assigns.flow, :access_roster) || %{users: [], groups: [], complete?: false}
       )
 
     ~H"""
@@ -320,6 +325,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
                 target={@target}
                 variant="flow"
                 live={@flow.access_live}
+                wrappers={@flow.wrappers}
               />
             </.form>
           </div>
@@ -331,7 +337,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
               live={@flow.access_live}
               roster={@access_roster}
             />
-            <.alternera_detail_list layout="rows" size="xs">
+            <AccessFields.summary
+              id={"#{@id}-pipeline-access-summary"}
+              blocks={@access_blocks}
+              roster={@access_roster}
+            />
+            <.alternera_detail_list
+              :if={@access_groups != [] or @access_clients != [] or @access_scopes != []}
+              layout="rows"
+              size="xs"
+            >
               <:item label="Groups">{list_text(@access_groups, "anyone")}</:item>
               <:item :if={@access_scopes != []} label="Scopes">
                 <span class="font-mono">{Enum.join(@access_scopes, " ")}</span>
@@ -340,12 +355,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
                 {list_text(user_names(@access_clients, @access_roster), "anyone")}
               </:item>
             </.alternera_detail_list>
-            <p
-              :if={@access_groups == [] and @access_clients == [] and @access_scopes == []}
-              class="mt-1 text-xs text-gray-500 dark:text-gray-400"
-            >
-              Anyone may run this pipeline.
-            </p>
           </section>
         <% end %>
 

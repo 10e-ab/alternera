@@ -26,6 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias Alternera.Editing.SessionWatch
   alias Alternera.Editing.StepRename
   alias Alternera.Partition.UUIDv7
+  alias Alternera.Pipelines.Access
   alias Alternera.Pipelines.ApiActions
   alias Alternera.Pipelines.AsyncRunSteps
   alias Alternera.Pipelines.Callers
@@ -48,6 +49,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraWeb.PipelinesLive.EditorTree
   alias AlterneraWeb.PipelinesLive.FlowAlerts
@@ -211,6 +213,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           revision: revision() | nil,
           saved: saved() | nil,
           access_live: :saved | :not_released | {:revision, pos_integer(), map()} | :error,
+          access_roster: map() | nil,
           created: String.t() | nil,
           seed: map(),
           seed_notice: String.t() | nil,
@@ -592,6 +595,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     # membership row each. Only a mount passes them.
     memberships = Keyword.get(opts, :memberships)
 
+    can_write? =
+      not historical? and
+        PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
+
     state = %{
       pipeline: pipeline,
       tenant_id: tenant_id,
@@ -605,9 +612,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       triggers: FlowTriggers.load(pipeline, new?, user),
       called: called,
       script_called: script_called(flow, wrappers, calls, pipeline.tenant_id, user),
-      can_write?:
-        not historical? and
-          PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships)),
+      can_write?: can_write?,
+      # The tenant's clients, for the Pipeline panel's access block
+      # (`FlowPipelinePanel`), read here once rather than on each render.
+      access_roster: access_roster_of(drawn_from, wrappers, can_write?, tenant_id, user),
       # The offers of a replay (`FlowExecutions.replay/3`, which reads it again).
       can_replay?:
         not historical? and
@@ -690,6 +698,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   defp saved_of(_pipeline, true), do: nil
   defp saved_of(pipeline, _new_or_historical?), do: last_save(pipeline)
+
+  # Read when the panel can show them: a member who may edit the block, or
+  # a block (its own or a wrapper's) whose clients the panel names.
+  defp access_roster_of(drawn_from, wrappers, can_write?, tenant_id, user) do
+    if can_write? or Access.restricted?(drawn_from) or
+         Enum.any?(wrappers, &Access.restricted?(&1.pipeline)),
+       do: AccessFields.roster(tenant_id, user),
+       else: nil
+  end
 
   defp access_live_of(_pipeline, true), do: :saved
   defp access_live_of(pipeline, _new_or_historical?), do: Releases.live_access(pipeline)
@@ -3650,7 +3667,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
         :context,
         :parameters,
         :deadline_ms,
-        :over_limit
+        :over_limit,
+        :access_groups,
+        :access_clients,
+        :access_scopes
       ] ++
         Flow.keys()
     )
