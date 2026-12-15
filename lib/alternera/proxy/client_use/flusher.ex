@@ -15,7 +15,9 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
       taken out of the row (`:ets.update_counter/3` by what was read, so a
       refusal counted meanwhile stays), and rows left at 0 are dropped. A
       tenant keeps at most `unknown_keys_per_day` (1,000) unknown-key rows
-      a day.
+      a day. After the unknown keys are written, each tenant's count of
+      new unknown-key rows (`ClientUse.unknown_tenants_table/0`) starts
+      again.
     * Keys: each key's last minute sets `client_api_keys.last_used_at`
       when later than the stored one; the row is dropped unless a newer
       minute replaced it meanwhile.
@@ -72,6 +74,13 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
       ])
     end
 
+    :ets.new(ClientUse.unknown_tenants_table(), [
+      :named_table,
+      :public,
+      :set,
+      write_concurrency: true
+    ])
+
     state = %{
       flush_ms: Keyword.get(opts, :flush_ms, config(:flush_ms, 60_000)),
       minutes_days: config(:minutes_retention_days, 31),
@@ -122,7 +131,7 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
     written =
       flush_calls(calls, now, calls_up_to) +
         flush_counts(refusals, &upsert_refusals/1) +
-        flush_counts(unknown, &upsert_unknown(&1, state.unknown_per_day)) +
+        flush_unknown(unknown, state.unknown_per_day) +
         flush_keys(keys)
 
     if written > 0 do
@@ -239,6 +248,13 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
       end)
 
     :ets.select_delete(table, [{{:_, 0, :_, :_}, [], [true]}])
+    written
+  end
+
+  # Unknown keys, then each tenant may make new rows again.
+  defp flush_unknown(table, per_day) do
+    written = flush_counts(table, &upsert_unknown(&1, per_day))
+    :ets.delete_all_objects(ClientUse.unknown_tenants_table())
     written
   end
 

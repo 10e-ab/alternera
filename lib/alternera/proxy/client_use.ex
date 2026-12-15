@@ -34,7 +34,10 @@ defmodule Alternera.Proxy.ClientUse do
 
   Each table has a row cap (`@max_rows`): past it a new row is not made,
   so a flood of new clients or addresses is still answered but not
-  counted until a flush makes room. The flusher logs it.
+  counted until a flush makes room. The flusher logs it. A tenant also
+  makes at most 1,000 new unknown-key rows between two flushes, so a
+  flood of made-up keys at one tenant cannot fill the table for the
+  others.
 
   The tables are public and owned by `ClientUse.Flusher`. A count made
   while it is not running (before it started, or in a test without it)
@@ -49,6 +52,12 @@ defmodule Alternera.Proxy.ClientUse do
   @refusals :client_use_refusals
   @unknown :client_use_unknown_keys
   @keys :client_use_keys
+  @unknown_tenants :client_use_unknown_tenants
+
+  # New unknown-key rows one tenant may make between two flushes, so a
+  # flood at one tenant cannot fill `@unknown` for all the others. As many
+  # as the database keeps for a tenant in a day (`unknown_keys_per_day`).
+  @unknown_per_tenant 1_000
 
   @max_rows %{
     @calls => 200_000,
@@ -60,12 +69,26 @@ defmodule Alternera.Proxy.ClientUse do
   @typedoc "Where a request was counted: a reverse site's id, or the forward door."
   @type site :: String.t() | :forward
 
+  @reasons %{
+    "rate_limited" => :rate_limited,
+    "quota_exceeded" => :quota_exceeded,
+    "key_ended" => :key_ended,
+    "site_not_allowed" => :site_not_allowed
+  }
+
   @typedoc "Why a client's request was refused."
   @type reason :: :rate_limited | :quota_exceeded | :key_ended | :site_not_allowed
 
   @doc "The node's tables: `{calls, refusals, unknown keys, keys}`."
   @spec tables() :: {atom(), atom(), atom(), atom()}
   def tables, do: {@calls, @refusals, @unknown, @keys}
+
+  @doc """
+  The table of new unknown-key rows per tenant and day since the last
+  flush, which the flusher owns and empties after each flush.
+  """
+  @spec unknown_tenants_table() :: atom()
+  def unknown_tenants_table, do: @unknown_tenants
 
   @doc "How many rows a table may hold."
   @spec max_rows(atom()) :: pos_integer()
@@ -125,8 +148,12 @@ defmodule Alternera.Proxy.ClientUse do
       if :ets.insert_new(@calls, {key, counter}) do
         :atomics.add(counter, 1, 1)
       else
-        [{_key, counter}] = :ets.lookup(@calls, key)
-        :atomics.add(counter, 1, 1)
+        # The flusher can drop the other request's row in between (its
+        # minute just ended): the call is then lost, never the request.
+        case :ets.lookup(@calls, key) do
+          [{_key, counter}] -> :atomics.add(counter, 1, 1)
+          [] -> :ok
+        end
       end
     end
   end
@@ -157,8 +184,14 @@ defmodule Alternera.Proxy.ClientUse do
 
   def unknown_key(tenant_id, key_hash, address, now_s)
       when is_binary(tenant_id) and is_binary(key_hash) do
-    key = {tenant_id, key_hash, address_text(address) || "", now_s - rem(now_s, 86_400)}
-    add_refusal(@unknown, key, now_s, nil)
+    day = now_s - rem(now_s, 86_400)
+    key = {tenant_id, key_hash, address_text(address) || "", day}
+
+    if :ets.member(@unknown, key) or tenant_room?(tenant_id, day),
+      do: add_refusal(@unknown, key, now_s, nil),
+      else: :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   def unknown_key(_tenant_id, _key_hash, _address, _now_s), do: :ok
@@ -190,6 +223,13 @@ defmodule Alternera.Proxy.ClientUse do
     :ok
   rescue
     ArgumentError -> :ok
+  end
+
+  # Counts a new unknown-key row of the tenant; false once it has made
+  # `@unknown_per_tenant` since the last flush.
+  defp tenant_room?(tenant_id, day) do
+    :ets.update_counter(@unknown_tenants, {tenant_id, day}, {2, 1}, {{tenant_id, day}, 0}) <=
+      @unknown_per_tenant
   end
 
   defp room?(table), do: :ets.info(table, :size) < Map.fetch!(@max_rows, table)
@@ -320,7 +360,7 @@ defmodule Alternera.Proxy.ClientUse do
       {:ok,
        Enum.map(rows, fn [reason, refused, at, address, bucket] ->
          %{
-           reason: String.to_existing_atom(reason),
+           reason: Map.fetch!(@reasons, reason),
            refused: refused,
            example_at: utc(at),
            example_address: address,

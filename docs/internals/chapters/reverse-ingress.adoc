@@ -1567,6 +1567,10 @@ Four public ETS tables, owned by `ClientUse.Flusher`:
   path only.
 * `:client_use_keys`, `{key_id, minute}`: one `:ets.lookup/2` per signed-in
   request and an insert once a minute per key.
+* `:client_use_unknown_tenants`, `{{tenant_id, day}, new_rows}`: a tenant
+  makes at most 1,000 new unknown-key rows between two flushes, so a flood
+  of made-up keys at one tenant cannot fill `:client_use_unknown_keys` for
+  the others. The flusher empties it after writing the unknown keys.
 
 The tables hold at most 200,000, 50,000, 50,000 and 100,000 rows; past
 that a new row is not made and the request is answered uncounted, and the

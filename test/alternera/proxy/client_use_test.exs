@@ -39,10 +39,15 @@ defmodule Alternera.Proxy.ClientUseTest do
 
   defp clear_tables do
     {calls, refusals, unknown, keys} = ClientUse.tables()
-    Enum.each([calls, refusals, unknown, keys], &:ets.delete_all_objects/1)
+
+    Enum.each(
+      [calls, refusals, unknown, keys, ClientUse.unknown_tenants_table()],
+      &:ets.delete_all_objects/1
+    )
   end
 
   defp s(at), do: DateTime.to_unix(at)
+  defp day(at), do: s(at) - rem(s(at), 86_400)
 
   describe "calls" do
     test "are added up per client, site and minute; the minute under way waits", ctx do
@@ -336,6 +341,30 @@ defmodule Alternera.Proxy.ClientUseTest do
 
       assert {:ok, [%{reason: :key_ended, refused: 1, example_address: "203.0.113.11"}]} =
                ClientUse.refusals(ctx.tenant, ctx.client.id, Date.utc_today())
+    end
+  end
+
+  describe "unknown keys" do
+    test "one tenant makes at most 1,000 new rows between flushes", ctx do
+      other = Ecto.UUID.generate()
+      {_, _, unknown, _} = ClientUse.tables()
+
+      for n <- 1..1_001,
+          do: ClientUse.unknown_key(ctx.tenant, "h#{n}", "203.0.113.1", s(@now))
+
+      # A key already counted still counts, and another tenant has room.
+      ClientUse.unknown_key(ctx.tenant, "h1", "203.0.113.1", s(@now))
+      ClientUse.unknown_key(other, "h1", "203.0.113.1", s(@now))
+
+      assert :ets.info(unknown, :size) == 1_001
+
+      assert [{_key, 2, _at, nil}] =
+               :ets.lookup(unknown, {ctx.tenant, "h1", "203.0.113.1", day(@now)})
+
+      # A flush lets the tenant make new rows again.
+      :ok = Flusher.flush(@now)
+      ClientUse.unknown_key(ctx.tenant, "h1001", "203.0.113.1", s(@now))
+      assert :ets.member(unknown, {ctx.tenant, "h1001", "203.0.113.1", day(@now)})
     end
   end
 
