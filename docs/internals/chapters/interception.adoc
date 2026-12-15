@@ -1575,7 +1575,16 @@ own list, `%{deps: [...], plugins: [...], resource_domains: [...]}`,
 written by `mix alternera.plugin` (`Mix.Tasks.Alternera.Plugin`) or by
 hand; `config.exs` both `import_config`s it, so a change recompiles, and
 evaluates it for `:plugins` and `:resource_domains`. With it present the
-lock is `plugins.lock`. `mix alternera.plugin add` fetches and compiles
+lock is `plugins.lock`, copied from `mix.lock` when it is missing and left
+alone after that, with the `mix.lock` it came from kept as
+`plugins.lock.base`. On every load `mix.exs` warns, once per run (an env
+var reaches the `mix` processes a task starts), naming the packages whose
+`mix.lock` entry changed since the base and that `plugins.lock` holds
+otherwise (`lib/mix/plugins_lock.exs`, an `.exs` that `mix.exs` requires
+before anything is compiled). `mix alternera.sync_plugins_lock`, a
+function alias in `mix.exs` because Mix checks the dependencies against
+the lock before it runs a task of the project, copies those entries over,
+makes the current `mix.lock` the base and runs `mix deps.get`. `mix alternera.plugin add` fetches and compiles
 the package in a subprocess, finds the modules in its ebin that export
 `__plugin__/0`, writes them, and regenerates the plugin assets, restoring
 the file when a step fails; `remove` names the pipelines that still use its

@@ -128,18 +128,45 @@ defmodule Alternera.MixProject do
   end
 
   # With a plugins file the lock is `plugins.lock`, seeded from `mix.lock`, so
-  # that a build with plugins changes no tracked file.
+  # that a build with plugins changes no tracked file; mix.exs warns when
+  # `mix.lock` has moved on since (lib/mix/plugins_lock.exs).
   defp lockfile do
     cond do
       not File.exists?(@plugins_file) ->
         "mix.lock"
 
       File.exists?(@plugins_lock) ->
+        plugins_lock().warn(__DIR__)
         "plugins.lock"
 
       true ->
-        File.cp!(Path.expand("mix.lock", __DIR__), @plugins_lock)
+        plugins_lock().seed(__DIR__)
         "plugins.lock"
+    end
+  end
+
+  # An `.exs`: loaded here, before anything is compiled, and the
+  # application does not compile it too.
+  defp plugins_lock do
+    module = Alternera.MixProject.PluginsLock
+
+    unless Code.ensure_loaded?(module),
+      do: Code.require_file("lib/mix/plugins_lock.exs", __DIR__)
+
+    module
+  end
+
+  # A function alias, not a task in lib/: it has to run while the locks
+  # disagree, and Mix checks the dependencies against the lock before it
+  # runs a task of the project.
+  defp sync_plugins_lock(_args) do
+    case plugins_lock().sync(__DIR__) do
+      [] ->
+        Mix.shell().info("plugins.lock holds what mix.lock changed already")
+
+      taken ->
+        Mix.shell().info("Took from mix.lock: #{Enum.join(taken, ", ")}")
+        Mix.Task.run("deps.get")
     end
   end
 
@@ -317,6 +344,7 @@ defmodule Alternera.MixProject do
   defp aliases do
     [
       setup: ["deps.get", "ash.setup", "assets.setup", "assets.build", "run priv/repo/seeds.exs"],
+      "alternera.sync_plugins_lock": &sync_plugins_lock/1,
       # The resource packages' migrations run after the proxy's (spec 069); the
       # `ecto.setup` and `test` aliases reach them through this one.
       "ecto.migrate": ["ecto.migrate", "alternera.resources.migrate"],

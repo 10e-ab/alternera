@@ -157,6 +157,7 @@ deploy/caddy.d/*
 # This installation's own plugins (docs/WRITING_PLUGINS.md).
 /config/plugins.exs
 /plugins.lock
+/plugins.lock.base
 
 # Written by `mix alternera.plugin_assets`.
 /assets/js/plugin_hooks.js

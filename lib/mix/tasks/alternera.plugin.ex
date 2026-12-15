@@ -51,7 +51,7 @@ defmodule Mix.Tasks.Alternera.Plugin do
   ## remove
 
   Takes the package's dep and its plugin modules out of
-  `config/plugins.exs`, deletes the file (and `plugins.lock`) when nothing
+  `config/plugins.exs`, deletes the file (and `plugins.lock` with its base) when nothing
   is left in it, and warns when stored pipelines in this environment's
   database hold steps of its plugins: those steps show as not installed
   until it is added back.
@@ -75,6 +75,7 @@ defmodule Mix.Tasks.Alternera.Plugin do
 
   @plugins_file "config/plugins.exs"
   @plugins_lock "plugins.lock"
+  @plugins_lock_base "plugins.lock.base"
   @packages_file "config/plugin_packages.exs"
   @package_name ~r/\A[a-z][a-z0-9_]*\z/
 
@@ -282,6 +283,7 @@ defmodule Mix.Tasks.Alternera.Plugin do
     if list.deps == [] and list.plugins == [] and list.resource_domains == [] do
       File.rm!(@plugins_file)
       if File.exists?(@plugins_lock), do: File.rm!(@plugins_lock)
+      if File.exists?(@plugins_lock_base), do: File.rm!(@plugins_lock_base)
 
       Mix.shell().info(
         "Removed #{package}; #{@plugins_file} is empty, so it and #{@plugins_lock} are gone"
@@ -556,6 +558,7 @@ defmodule Mix.Tasks.Alternera.Plugin do
   defp restore({{:error, :enoent}, _lock}) do
     File.rm(@plugins_file)
     if File.exists?(@plugins_lock), do: File.rm(@plugins_lock)
+    if File.exists?(@plugins_lock_base), do: File.rm(@plugins_lock_base)
     Mix.shell().error("Removed #{@plugins_file} again")
   end
 

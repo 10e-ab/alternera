@@ -48,9 +48,9 @@ RUN mix local.hex --force \
 ENV MIX_ENV="prod"
 
 # install mix dependencies
-# The plugins file and its lock exist only in an installation that has them:
-# the brackets let the copy match nothing.
-COPY mix.exs mix.lock plugins.loc[k] ./
+# The plugins file, its lock and the lock's base exist only in an
+# installation that has them: the brackets let the copy match nothing.
+COPY mix.exs mix.lock plugins.loc[k] plugins.lock.bas[e] ./
 COPY packages packages
 # `mix deps.get` loads config.exs, which imports the environment's file, so
 # that file comes along here too; mix.exs reads the first-party package list.

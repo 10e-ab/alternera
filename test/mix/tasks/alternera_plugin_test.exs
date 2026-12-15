@@ -35,6 +35,64 @@ defmodule Mix.Tasks.Alternera.PluginTest do
     assert Task.newest_release("Nothing here") == nil
   end
 
+  describe "plugins.lock against mix.lock (lib/mix/plugins_lock.exs)" do
+    alias Alternera.MixProject.PluginsLock
+
+    @ash_old {:hex, :ash, "3.39.1", "a", [:mix], [], "hexpm", "b"}
+    @ash_new {:hex, :ash, "3.42.0", "c", [:mix], [], "hexpm", "d"}
+    @ash_plugin {:hex, :ash, "3.43.0", "e", [:mix], [], "hexpm", "f"}
+    @jason {:hex, :jason, "1.4.4", "g", [:mix], [], "hexpm", "h"}
+    @acme {:hex, :acme, "1.2.0", "i", [:mix], [], "hexpm", "j"}
+
+    test "a package mix.lock moved on since the base is named" do
+      base = %{ash: @ash_old, jason: @jason}
+      mix_lock = %{ash: @ash_new, jason: @jason}
+      plugins_lock = %{ash: @ash_old, jason: @jason, acme: @acme}
+
+      assert PluginsLock.drifted(mix_lock, base, plugins_lock) == [:ash]
+    end
+
+    test "a package a plugin moved on its own is not, while mix.lock keeps it" do
+      base = %{ash: @ash_new, jason: @jason}
+      mix_lock = %{ash: @ash_new, jason: @jason}
+      plugins_lock = %{ash: @ash_plugin, jason: @jason, acme: @acme}
+
+      assert PluginsLock.drifted(mix_lock, base, plugins_lock) == []
+    end
+
+    test "without a base every shared package that differs is named" do
+      mix_lock = %{ash: @ash_new, jason: @jason}
+      plugins_lock = %{ash: @ash_plugin, jason: @jason, acme: @acme}
+
+      assert PluginsLock.drifted(mix_lock, nil, plugins_lock) == [:ash]
+    end
+
+    test "sync takes over the named entries and keeps every other line" do
+      mix_text = """
+      %{
+        "ash": {:hex, :ash, "3.42.0", "c"},
+        "jason": {:hex, :jason, "1.4.4", "g"},
+      }
+      """
+
+      plugins_text = """
+      %{
+        "acme": {:hex, :acme, "1.2.0", "i"},
+        "ash": {:hex, :ash, "3.39.1", "a"},
+        "jason": {:hex, :jason, "1.4.3", "old"},
+      }
+      """
+
+      assert PluginsLock.take_entries(plugins_text, mix_text, [:ash]) == """
+             %{
+               "acme": {:hex, :acme, "1.2.0", "i"},
+               "ash": {:hex, :ash, "3.42.0", "c"},
+               "jason": {:hex, :jason, "1.4.3", "old"},
+             }
+             """
+    end
+  end
+
   test "config/plugin_packages.exs: Hex requirements the lock meets, checkouts by env var" do
     {%{deps: deps}, _binding} = Code.eval_file(Path.join(@root, "config/plugin_packages.exs"))
     {lock, _binding} = Code.eval_file(Path.join(@root, "mix.lock"))

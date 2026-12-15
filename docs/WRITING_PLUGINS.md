@@ -48,8 +48,15 @@ the tracked `config/plugin_packages.exs`, and are turned off in the UI, not
 removed.
 
 With the file present the lock is `plugins.lock`, git-ignored and seeded from
-`mix.lock`, so your build changes no tracked file. In a Docker build the file and
-the lock are copied in, before `mix deps.get`, and only `packages/` comes with
+`mix.lock`, so your build changes no tracked file. It is seeded once, and
+`plugins.lock.base` (git-ignored too) keeps the `mix.lock` it came from.
+When a later `mix.lock` moves a package on that `plugins.lock` still holds
+at the old entry, `mix` warns and names the packages; run
+`mix alternera.sync_plugins_lock` to copy those entries over and fetch them.
+Every other entry stays, so your plugins' own packages keep their versions,
+and a package a plugin needs at another release than `mix.lock`'s is not
+reported while `mix.lock` leaves it alone. In a Docker build the file, the
+lock and its base are copied in, before `mix deps.get`, and only `packages/` comes with
 them: a `path:` dependency has to live under `packages/` there, and a private git
 dependency needs build secrets. The dev image builds without plugins.
 
