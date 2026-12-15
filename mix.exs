@@ -188,7 +188,7 @@ defmodule Alternera.MixProject do
       {:ash_json_api, "~> 1.0"},
       {:ash_phoenix, "~> 2.0"},
       {:ash_paper_trail, "~> 0.5"},
-      {:ash, "~> 3.34"},
+      {:ash, "~> 3.42"},
       {:igniter, "~> 0.8", only: [:dev]},
       {:phoenix, "~> 1.8.0"},
       {:phoenix_ecto, "~> 4.5"},

@@ -221,9 +221,12 @@ defmodule Alternera.Proxy.Streaming.H2HpackCodecPairTest do
       {:ok, block, _huge} = H2HpackCodecPair.encode(huge, headers)
       assert {:ok, ^headers, _} = H2HpackCodecPair.decode(peer, block)
 
-      # A size inside the ceiling is taken as it is.
+      # A size inside the ceiling is taken as it is: the table itself grows
+      # from the 4096 it starts at, not only the limit it records.
+      assert pair().encoder.max_table_size == @default_table
       modest = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 8_192})
       assert modest.encoder.protocol_max_table_size == 8_192
+      assert modest.encoder.max_table_size == 8_192
     end
 
     test "does NOT resize the decoder (peer header_table_size bounds our encoder only)" do
