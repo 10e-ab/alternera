@@ -475,7 +475,7 @@ defmodule Alternera.Accounts.GuestLogins do
          {:ok, user} <- user(login.user_id),
          {:ok, user} <- rename(user, params["name"]),
          {:ok, user} <- set_password(user, way, params),
-         {:ok, token, jti} <- sign_in_token(user, login, way),
+         {:ok, token, jti} <- sign_in_token(user, way),
          {:ok, _login} <-
            update(
              login,
@@ -486,6 +486,7 @@ defmodule Alternera.Accounts.GuestLogins do
              )
            ),
          :ok <- add_guest_membership(login) do
+      stop_mailed_token(login, way)
       {:ok, user, token}
     end
   end
@@ -494,29 +495,34 @@ defmodule Alternera.Accounts.GuestLogins do
   # the login keeps as its jti until it is used. The token in the mail is
   # stopped: setting a password revokes every token of the user
   # (`Changes.RevokeTokensOnPasswordChange`), and a guest who chose a link
-  # has it revoked here, so a mail that is forwarded or opened again never
-  # signs anyone in once the invitation is accepted.
-  defp sign_in_token(user, login, way) do
+  # has it revoked once the login is opened (`stop_mailed_token/2`), so a
+  # mail that is forwarded or opened again never signs anyone in once the
+  # invitation is accepted. Until then the mailed token stays good: a step
+  # that fails leaves the guest an invitation they can open again.
+  defp sign_in_token(user, way) do
     strategy = AshAuthentication.Info.strategy!(User, :invitation)
 
-    with :ok <- if(way == :link, do: revoke_invitation(login), else: :ok),
-         {:ok, token} <- MagicLink.request_token_for(strategy, user),
+    with {:ok, token} <- MagicLink.request_token_for(strategy, user),
          {:ok, %{"jti" => jti}} <- Jwt.peek(token) do
       {:ok, token, %{invitation_jti: jti}}
     else
-      {:error, message} = error when is_binary(message) ->
-        error
-
       error ->
         Logger.error("Guest logins: no sign-in token for #{user.id}: #{inspect(error)}")
 
         {:error,
          if(way == :password,
            do: "Your password is set, but you could not be signed in. Sign in with it.",
-           else: "You could not be signed in. Ask for a link on the sign-in page."
+           else: "You could not be signed in. Open the invitation again."
          )}
     end
   end
+
+  # The login now holds the new token's jti, so `Preparations.AcceptedInvitation`
+  # finds nobody through the mailed token whether or not this revoke goes
+  # through; a failure is logged by `revoke_invitation/1` and does not stop
+  # the sign-in.
+  defp stop_mailed_token(login, :link), do: revoke_invitation(login)
+  defp stop_mailed_token(_login, :password), do: :ok
 
   @doc """
   Whether the invitation is the user's first way in: a user made for a
@@ -572,9 +578,11 @@ defmodule Alternera.Accounts.GuestLogins do
 
   @doc false
   # The invitation's token signed the guest in (`Preparations.AcceptedInvitation`):
-  # it is used up, so the login lets go of its jti.
+  # it is used up, so the login lets go of its jti. A failed write is
+  # logged by `update/2`; the stale jti is harmless, since the token itself
+  # was used and AshAuthentication refuses it again.
   def invitation_used(%GuestLogin{} = login) do
-    update(login, %{invitation_jti: nil})
+    _ = update(login, %{invitation_jti: nil})
     :ok
   end
 

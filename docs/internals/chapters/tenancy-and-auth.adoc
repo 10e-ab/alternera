@@ -522,9 +522,11 @@ run out. "Go to my view" sets the name, the way of signing in
 (`:set_guest_password` hashes a chosen password with the password
 strategy's own change and, like every password-changing action, revokes
 the user's tokens, the invitation's included) and the person's mail
-choices. `GuestLogins.accept/2` then stops the token in the mail (for a
-link guest it revokes its `jti`) and makes a new invitation token, whose
-`jti` the login keeps; the page posts that one to the `:invitation`
+choices. `GuestLogins.accept/2` then makes a new invitation token, whose
+`jti` the login keeps, and, once the login is opened, stops the token in
+the mail (for a link guest it revokes its `jti`; a step that fails before
+leaves the mailed token good, so the guest can open the invitation
+again); the page posts the new token to the `:invitation`
 strategy's sign-in route, so a mail forwarded or opened again signs
 nobody in once the invitation is accepted. Only the first way in of a
 user made for a guest, a member nowhere and not a super admin, gets
