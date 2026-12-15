@@ -11,9 +11,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecReverseAdmissionTest do
 
   async: false — the streams resolve their site through the named
   `:reverse_proxy_vhosts` table, which these tests seed, and a
-  `SiteCache.refresh/0` run by another test would empty it.
+  `SiteCache.refresh/0` run by another test would empty it. The codec reads
+  the tenant's pipelines, so the tenant is a real one in a shared sandbox:
+  a made-up id read no list and answered 503 `pipelines_unavailable`
+  whenever another test had left the engine evaluating.
   """
   use ExUnit.Case, async: false
+
+  import Alternera.TestHelpers, only: [create_tenant: 1, checkout_proxy_repos!: 0]
 
   alias Alternera.H2TestClient
   alias Alternera.Proxy.SiteCache
@@ -33,7 +38,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecReverseAdmissionTest do
     end
   end
 
-  setup do
+  setup ctx do
+    checkout_proxy_repos!()
+    tenant = create_tenant(ctx[:tenant] || %{})
     SiteCache.init_tables()
     unique = System.unique_integer([:positive])
     site_id = Ecto.UUID.generate()
@@ -41,8 +48,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecReverseAdmissionTest do
     other_host = "other-#{unique}.admission.test"
 
     :ets.insert(@vhosts_table, [
-      {site_host, %{site_id: site_id, tenant_id: "t"}},
-      {other_host, %{site_id: Ecto.UUID.generate(), tenant_id: "t"}}
+      {site_host, %{site_id: site_id, tenant_id: tenant.id}},
+      {other_host, %{site_id: Ecto.UUID.generate(), tenant_id: tenant.id}}
     ])
 
     on_exit(fn ->
@@ -50,11 +57,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecReverseAdmissionTest do
       :ets.delete(@vhosts_table, other_host)
     end)
 
-    {:ok, site_id: site_id, site_host: site_host, other_host: other_host}
+    {:ok, tenant: tenant, site_id: site_id, site_host: site_host, other_host: other_host}
   end
 
   defp connect(ctx, upstream_port) do
-    H2TestClient.connect("admission-#{System.unique_integer([:positive])}",
+    H2TestClient.connect(ctx.tenant.id,
       auth_info: %{},
       reverse: %{
         site_id: ctx.site_id,
@@ -108,11 +115,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecReverseAdmissionTest do
   # plaintext upstream is a condition the bridge engages on, so `:disabled`
   # turns it into the refusal; nothing is dialled.
   @tag timeout: 15_000
+  @tag tenant: %{streaming_bridge_h2_to_h1: :disabled}
   test "a disabled bridge refuses with 502 bridge_not_allowed", ctx do
-    # The tenant id is unknown, so `SettingsCache.get_settings/1` returns
-    # `%{}` and the codec falls back to this value (read through `ScopedEnv`).
-    Alternera.ScopedEnv.put_test_override(:streaming_bridge_h2_to_h1, :disabled)
-
     assert {"502", body} = request(ctx, 9, head([{":authority", ctx.site_host}]))
     assert body =~ "Protocol bridge not allowed for this tenant (bridge_not_allowed)"
   end

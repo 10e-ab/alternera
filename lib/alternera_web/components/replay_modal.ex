@@ -1655,6 +1655,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
     environment =
       if environment_picker?(socket.assigns), do: {:chosen, chosen_environment(socket.assigns)}
 
+    # Read here: the task's closure must not capture the socket, which would
+    # copy all of it to the task's process.
+    environment_id = run_environment(socket.assigns)
+
     socket =
       socket
       |> drop_run()
@@ -1686,7 +1690,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
              {:ok, headers} <-
                resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
                  trace_id: trace_id,
-                 environment_id: run_environment(socket.assigns)
+                 environment_id: environment_id
                ),
              {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
           ReplayExecutor.replay(
