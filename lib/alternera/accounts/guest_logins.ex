@@ -623,6 +623,9 @@ defmodule Alternera.Accounts.GuestLogins do
   """
   @spec link_allowed?(User.t()) :: boolean()
   def link_allowed?(%User{} = user) do
+    # A disabled user is not checked here: the request read never finds
+    # one (`Preparations.OnlyLinkGuests` filters `disabled == false`), so
+    # this sender is never called for one.
     logins = Enum.filter(of_user(user.id), &(&1.sign_in_with == :link))
 
     allowed =

@@ -12,7 +12,7 @@ defmodule AlterneraWeb.GuestLoginTest do
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
-  alias Alternera.Accounts.{GuestLogins, SignInThrottle, User}
+  alias Alternera.Accounts.{GuestLogin, GuestLogins, SignInThrottle, User}
   alias Alternera.Landscape.{Guests, People, Systems}
   alias Alternera.{SystemActor, SystemSettings}
   alias AshAuthentication.Jwt
@@ -198,6 +198,20 @@ defmodule AlterneraWeb.GuestLoginTest do
     again = post(ctx.conn, "/auth/user/invitation", %{"token" => fresh})
     assert redirected_to(again) == "/sign-in?link=expired"
     refute get_session(again, "user_token")
+
+    # Had the login kept the jti (a failed write in `invitation_used/1`),
+    # the token is still used up: AshAuthentication revoked it.
+    {:ok, %{"jti" => fresh_jti}} = Jwt.peek(fresh)
+    {:ok, opened} = Ash.get(GuestLogin, login.id, actor: SystemActor.new())
+    assert opened.invitation_jti == nil
+
+    {:ok, _stale} =
+      opened
+      |> Ash.Changeset.for_update(:update, %{invitation_jti: fresh_jti})
+      |> Ash.update(actor: SystemActor.new())
+
+    stale = post(ctx.conn, "/auth/user/invitation", %{"token" => fresh})
+    refute get_session(stale, "user_token")
   end
 
   test "sending again or withdrawing revokes the link sent before", ctx do
