@@ -628,7 +628,10 @@ defmodule Alternera.Accounts.GuestLogins do
   Whether a link by mail may be sent to `user`: a user made for a guest
   login who signs in with a link, with the licence and mail on. Notes the
   send. How often one may be asked for is limited before this, per address
-  and per account (`Accounts.SignInThrottle.link_request/2`).
+  and per account (`Accounts.SignInThrottle.link_request/2`), and nothing
+  reaches this without it: the request read finds a user only with the
+  `alternera_link_request` context (`Preparations.OnlyLinkGuests`), which
+  only `AlterneraWeb.SignInLive` sets, after the throttle let it through.
   """
   @spec link_allowed?(User.t()) :: boolean()
   def link_allowed?(%User{} = user) do
