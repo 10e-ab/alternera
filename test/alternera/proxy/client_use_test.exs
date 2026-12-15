@@ -7,8 +7,8 @@ defmodule Alternera.Proxy.ClientUseTest do
   (`ClientLimits.check_with_plan/5`, `ApiKeySignIn` through
   `ReverseSignIn.check/3`).
 
-  Not async: the node's tables are named and shared, and a flush takes every
-  row in them.
+  async: false — the node's tables are named and shared, and a flush
+  takes every row in them.
   """
   use Alternera.DataCase, async: false
 
