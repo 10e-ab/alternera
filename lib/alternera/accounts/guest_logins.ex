@@ -476,6 +476,7 @@ defmodule Alternera.Accounts.GuestLogins do
          {:ok, user} <- rename(user, params["name"]),
          {:ok, user} <- set_password(user, way, params),
          {:ok, token, jti} <- sign_in_token(user, way),
+         :ok <- add_guest_membership(login),
          {:ok, _login} <-
            update(
              login,
@@ -484,8 +485,7 @@ defmodule Alternera.Accounts.GuestLogins do
                login,
                "opened the invitation and signed in for the first time"
              )
-           ),
-         :ok <- add_guest_membership(login) do
+           ) do
       stop_mailed_token(login, way)
       {:ok, user, token}
     end
@@ -556,8 +556,13 @@ defmodule Alternera.Accounts.GuestLogins do
   invitation's token is revoked, never used to sign in.
   """
   @spec accept_signed_in(GuestLogin.t(), User.t()) :: :ok | {:error, String.t()}
+  # The membership comes first and the login is opened after it: a failure
+  # leaves the invitation as it was, to be opened again (adding the
+  # membership twice adds it once). Opening clears the jti, so the mailed
+  # token finds no login whether or not the revoke after it goes through; a
+  # failed revoke is logged by `revoke_invitation/1`.
   def accept_signed_in(%GuestLogin{user_id: user_id} = login, %User{id: user_id}) do
-    with :ok <- revoke_invitation(login),
+    with :ok <- add_guest_membership(login),
          {:ok, _login} <-
            update(
              login,
@@ -567,7 +572,8 @@ defmodule Alternera.Accounts.GuestLogins do
                "opened the invitation, signed in with the login they already had"
              )
            ) do
-      add_guest_membership(login)
+      _ = revoke_invitation(login)
+      :ok
     end
   end
 
