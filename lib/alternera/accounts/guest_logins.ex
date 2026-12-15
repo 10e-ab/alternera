@@ -315,12 +315,17 @@ defmodule Alternera.Accounts.GuestLogins do
 
     with :ok <- may_invite(login.tenant_id, actor),
          {:ok, user} <- user(login.user_id),
-         :ok <- revoke_invitation(login),
          {:ok, token, attrs} <- invitation_attrs(user, actor, invitation),
-         {:ok, login} <-
-           update(login, add_event(attrs, login, handed_over("invitation sent again", actor))),
-         :ok <- maybe_mail(login, user, actor, invitation, token) do
-      passed_on(login, token)
+         {:ok, renewed} <-
+           update(login, add_event(attrs, login, handed_over("invitation sent again", actor))) do
+      # The link sent before is revoked only once the login holds the new
+      # one: a step that fails leaves the old link working. From here the
+      # old link finds no login (`current_invitation/1`) whether or not the
+      # revoke goes through; a failed one is logged by `revoke_invitation/1`.
+      _ = revoke_invitation(login)
+
+      with :ok <- maybe_mail(renewed, user, actor, invitation, token),
+           do: passed_on(renewed, token)
     end
   end
 
@@ -531,6 +536,8 @@ defmodule Alternera.Accounts.GuestLogins do
   # finds nobody through the mailed token whether or not this revoke goes
   # through; a failure is logged by `revoke_invitation/1` and does not stop
   # the sign-in.
+  # `accept/2` sets `way` to :link or :password only; :own comes from
+  # `accept_signed_in/2`, which revokes on its own.
   defp stop_mailed_token(login, :link), do: revoke_invitation(login)
   defp stop_mailed_token(_login, :password), do: :ok
 
