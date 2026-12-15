@@ -126,7 +126,12 @@ const AccessPicker = {
     input.checked = true;
     input.hidden = true;
     this.el.appendChild(input);
+    // LiveView reads the form as the event is handled, so the post has the
+    // value by the time this returns. The input then goes: an accepted name
+    // comes back as a chip, and a refused one (the server says why) must
+    // not ride along on every later post, with no chip to remove it by.
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.remove();
     this.clear();
   },
 
