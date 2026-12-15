@@ -70,7 +70,10 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   # (nil before it was counted, and on every other row).
   @failed_auth_table :auth_rate_limiter_failures
   # `{{key, second}, count}`: the uncached credential lookups a blocked
-  # bucket made in one second (`blocked_lookup_allowed?/1`).
+  # bucket made in one second (`blocked_lookup_allowed?/1`). Bounded by
+  # the failures table: only a blocked bucket makes rows, one a second at
+  # most, and cleanup (every `failed_auth_cleanup_interval_ms`, 60 s by
+  # default) deletes every row older than a second.
   @blocked_lookup_table :auth_rate_limiter_blocked_lookups
 
   # Client API
