@@ -219,7 +219,9 @@ the header, and on its page:
   the last one's time and address: more calls in a minute or a day than
   its plan allows (with **Ask for a higher limit**), a key that was
   turned off or had ended, a site it may not call, and one of its
-  removed keys, so something still sends a key that was taken away.
+  removed keys, so something still sends a key that was taken away. A
+  tenant keeps at most 1,000 unknown keys and addresses a day, so on a
+  day flooded with made-up keys a removed one may not show.
 - Every client is counted, on a plan or not. The counts are kept once a
   minute, so the page is up to two minutes behind; calls a minute are
   kept 31 days, refusals 90.

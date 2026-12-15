@@ -12,7 +12,10 @@ defmodule Alternera.Proxy.ClientUse.UnknownKey do
   A key nobody has names no client, so the row is the tenant's. Once a
   tenant has `unknown_keys_per_day` (1,000) rows a day, a new hint or
   address is not stored that day; the check is per write of up to 500
-  rows, so one write can pass the cap by that much.
+  rows, so one write can pass the cap by that much. The price of the cap:
+  a flood of random keys can fill a tenant's day before a removed key is
+  sent again, and that key then does not show on the client's page that
+  day.
   Written only by `Proxy.ClientUse.Flusher`; rows older than
   `refusals_retention_days` (90) are deleted. Not exported.
   """

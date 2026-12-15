@@ -1587,7 +1587,8 @@ Every `flush_ms` under `:client_use` (60,000) the flusher writes:
 * unknown keys into `client_unknown_keys` the same way, a new key or
   address only while the tenant has fewer than `unknown_keys_per_day`
   (1,000) rows that day, checked per write of up to 500 rows, so one
-  write can pass it by that much;
+  write can pass it by that much; a flood of random keys can fill the day
+  first, and a removed key sent after it is then not shown that day;
 * each key's minute into `client_api_keys.last_used_at` when later than
   the stored one.
 
