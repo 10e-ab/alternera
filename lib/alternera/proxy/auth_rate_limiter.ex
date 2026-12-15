@@ -206,6 +206,10 @@ defmodule Alternera.Proxy.AuthRateLimiter do
         # A previous block has expired (the guard above didn't match). Start
         # a fresh window instead of carrying the old count forward — otherwise
         # a single new failure would instantly re-block the key forever.
+        # `:again`, not `:first`: the row was never deleted, so the address
+        # is not counted at its /64 a second time. A client with a stale
+        # password retrying after every block stays one address there, and
+        # never adds up to a block of its whole LAN.
         :ets.insert(@failed_auth_table, {ip_key, 1, now, nil})
         {:ok, :again}
 
