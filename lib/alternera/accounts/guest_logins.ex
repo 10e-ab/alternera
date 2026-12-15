@@ -339,9 +339,10 @@ defmodule Alternera.Accounts.GuestLogins do
          :ok <- link_login(login),
          {:ok, user} <- user(login.user_id),
          :ok <- only_here(user, login, "a sign-in link is not made for them here"),
-         {:ok, token} <- link_token(strategy, user),
+         # The event first: no link exists that the login does not record.
          {:ok, _login} <-
-           update(login, add_event(%{}, login, "sign-in link made by #{name_of(actor)}")) do
+           update(login, add_event(%{}, login, "sign-in link made by #{name_of(actor)}")),
+         {:ok, token} <- link_token(strategy, user) do
       {:ok, EndpointConfig.url(["sign-in", "link", token])}
     end
   end
