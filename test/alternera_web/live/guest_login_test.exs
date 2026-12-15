@@ -615,12 +615,16 @@ defmodule AlterneraWeb.GuestLoginTest do
 
       refute_received {:email, _}
       assert login.sign_in_with == :password
+      # The events say who was handed the link.
+      assert [%{"what" => what}] = login.events
+      assert what =~ "not mailed: its link was given to"
       [_, token] = Regex.run(~r{/welcome/([A-Za-z0-9_.-]+)$}, url)
       {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
       assert has_element?(view, "#welcome", "Welcome, Sam")
 
-      assert {:ok, _login, again} = Guests.send_again(ctx.sam, login, ctx.admin)
+      assert {:ok, again_login, again} = Guests.send_again(ctx.sam, login, ctx.admin)
       refute again == url
+      assert Enum.any?(again_login.events, &(&1["what"] =~ "sent again, not mailed"))
     end
 
     test "an invitation made for a link while mail worked is renewed with a password", ctx do

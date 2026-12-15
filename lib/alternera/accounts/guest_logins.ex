@@ -241,12 +241,20 @@ defmodule Alternera.Accounts.GuestLogins do
                tenant_id: tenant_id,
                user_id: user.id,
                person_id: invitation.person_id,
-               events: [event("invited by #{name_of(actor)}")]
+               events: [event(handed_over("invited by #{name_of(actor)}", actor))]
              })
            ),
          :ok <- mail_or_forget(login, user, actor, invitation, token) do
       passed_on(login, token)
     end
+  end
+
+  # Without mail the admin is handed the invitation's address to pass on,
+  # and the login's events say who held it.
+  defp handed_over(what, actor) do
+    if SystemSettings.email_enabled?(),
+      do: what,
+      else: "#{what}, not mailed: its link was given to #{name_of(actor)} to pass on"
   end
 
   # Without mail, a link by mail could never arrive.
@@ -309,7 +317,8 @@ defmodule Alternera.Accounts.GuestLogins do
          {:ok, user} <- user(login.user_id),
          :ok <- revoke_invitation(login),
          {:ok, token, attrs} <- invitation_attrs(user, actor, invitation),
-         {:ok, login} <- update(login, add_event(attrs, login, "invitation sent again")),
+         {:ok, login} <-
+           update(login, add_event(attrs, login, handed_over("invitation sent again", actor))),
          :ok <- maybe_mail(login, user, actor, invitation, token) do
       passed_on(login, token)
     end
