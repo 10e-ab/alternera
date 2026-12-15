@@ -26,6 +26,7 @@ defmodule Alternera.Accounts do
     resource Alternera.Accounts.Client
     resource Alternera.Accounts.ProxyIpAddress
     resource Alternera.Accounts.ClientApiKey
+    resource Alternera.Accounts.RemovedClientApiKey
     resource Alternera.Accounts.ClientJwtSubject
     resource Alternera.Accounts.TrustedIssuer
     resource Alternera.Accounts.UsagePlan

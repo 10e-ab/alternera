@@ -11,9 +11,16 @@ defmodule AlterneraWeb.GuestLive.Client do
   policy on `Accounts.ClientApiKey` decides every one of those. A new
   key's text is shown once, in this process's assigns, and nowhere after.
 
-  Parts of the mockup with nothing behind them yet are left out: the
-  busiest minute, the 30-day chart, refusals by reason, per-key last use,
-  reading-only APIs and the API docs links.
+  What the client did comes from `Proxy.ClientUse`, as flushed once a
+  minute: the calls a day over 30 days, the busiest minute today, each
+  key's last use, the refusals of the last 7 days by reason with the newest
+  as an example, keys nobody has whose first characters are one of its
+  removed keys, and the calls in 7 days of each API whose site no other of
+  its APIs shares (calls are counted a site, not an API).
+
+  Parts of the mockup with nothing behind them yet are left out:
+  reading-only APIs, the path a refused call asked for and the API docs
+  links.
   """
 
   use AlterneraWeb, :live_view
@@ -21,6 +28,7 @@ defmodule AlterneraWeb.GuestLive.Client do
   require Logger
 
   alias Alternera.Accounts.{ClientApiKey, ClientKeys}
+  alias Alternera.Proxy.ClientUse
   alias Alternera.SystemActor
   alias AlterneraWeb.GuestLive.Scope
   alias AlterneraWeb.HomeLive
@@ -40,6 +48,8 @@ defmodule AlterneraWeb.GuestLive.Client do
          |> assign(client: client, apis: Scope.client_apis(tenant_id, client))
          |> assign(making: false, form: key_form(), shown: nil, sure: nil)
          |> assign(:usage, usage(tenant_id, client))
+         |> assign(:use, use_of(tenant_id, client))
+         |> assign(:last_call, last_call_at(tenant_id, client))
          |> read_keys()}
 
       :not_found ->
@@ -56,6 +66,46 @@ defmodule AlterneraWeb.GuestLive.Client do
     case ClientUsage.load(tenant_id, ClientUsage.user_key(client.id), client.usage_plan) do
       {:ok, usage} -> {:ok, usage, ClientUsage.site_names(tenant_id, SystemActor.new())}
       {:error, message} -> {:error, message}
+    end
+  end
+
+  # What the client did, as `Proxy.ClientUse` keeps it; `:error` when it
+  # could not be read (`ClientUse` logs why).
+  defp use_of(tenant_id, client) do
+    now = DateTime.utc_now()
+    today = DateTime.to_date(now)
+    week = Date.add(today, -6)
+
+    with {:ok, days} <- ClientUse.calls_a_day(tenant_id, client.id, 30, now),
+         {:ok, busiest} <-
+           ClientUse.busiest_minute(tenant_id, client.id, DateTime.new!(today, ~T[00:00:00])),
+         {:ok, sites} <-
+           ClientUse.calls_a_site(tenant_id, client.id, DateTime.new!(week, ~T[00:00:00])),
+         {:ok, refusals} <- ClientUse.refusals(tenant_id, client.id, week),
+         {:ok, unknown} <- ClientUse.unknown_keys(tenant_id, client.id, week) do
+      {:ok, %{days: days, busiest: busiest, sites: sites, refusals: refusals, unknown: unknown}}
+    else
+      {:error, _error} -> :error
+    end
+  end
+
+  # The later of the newest recorded exchange (the client's `last_used_at`,
+  # 24 hours back) and the newest minute counted for it, so a client whose
+  # calls are not recorded still has a last call. `:error` when the counted
+  # minutes could not be read and no exchange says otherwise: "not in 31
+  # days" would then be a guess.
+  defp last_call_at(tenant_id, client) do
+    case ClientUse.last_minute(tenant_id, client.id) do
+      {:ok, %DateTime{} = minute} ->
+        if client.last_used_at && DateTime.after?(client.last_used_at, minute),
+          do: client.last_used_at,
+          else: minute
+
+      {:ok, nil} ->
+        client.last_used_at
+
+      {:error, _error} ->
+        client.last_used_at || :error
     end
   end
 
@@ -194,7 +244,7 @@ defmodule AlterneraWeb.GuestLive.Client do
                 do: "No published API yet",
                 else: Enum.map_join(@apis, " · ", &api_name/1)}
             </:item>
-            <:item label="Last call">{last_call(@client.last_used_at)}</:item>
+            <:item label="Last call">{last_call(@last_call)}</:item>
           </.alternera_detail_list>
         </div>
 
@@ -269,7 +319,7 @@ defmodule AlterneraWeb.GuestLive.Client do
             >
               <thead>
                 <tr>
-                  <th>Name</th><th>Starts with</th><th>Made</th><th>State</th><th class="text-right">
+                  <th>Name</th><th>Starts with</th><th>Made</th><th>Last used</th><th>State</th><th class="text-right">
                     Actions
                   </th>
                 </tr>
@@ -284,6 +334,7 @@ defmodule AlterneraWeb.GuestLive.Client do
                   <td>
                     {HomeLive.day(key.inserted_at)} by {who(Map.get(@made_by, key.id), @current_user)}
                   </td>
+                  <td>{if key.last_used_at, do: at_words(key.last_used_at), else: "Not yet"}</td>
                   <td>
                     <.alternera_badge color={state_color(key)}>{state_words(key)}</.alternera_badge>
                   </td>
@@ -337,11 +388,39 @@ defmodule AlterneraWeb.GuestLive.Client do
                         )}{if length(buckets) > 1,
                           do: " at #{ClientUsage.bucket_label(bucket.bucket, names)}",
                           else: ""}
+                        <div
+                          class="alternera-progress"
+                          role="img"
+                          aria-label={"#{used_percent(bucket)}% used"}
+                        >
+                          <span style={"width: #{used_percent(bucket)}%"}></span>
+                        </div>
                       </li>
                     </ul>
                   <% {:error, message} -> %>
                     <p class="alternera-page-note">{message}.</p>
                 <% end %>
+                <%= case @use do %>
+                  <% {:ok, use} -> %>
+                    <p
+                      :if={use.busiest}
+                      class="alternera-page-note"
+                      id="guest-usage-busiest"
+                    >
+                      {busiest_words(use.busiest, @client.usage_plan)}
+                    </p>
+                    <.call_days days={use.days} />
+                  <% :error -> %>
+                    <p class="alternera-page-note" id="guest-use-failed">
+                      What it did could not be read right now.
+                    </p>
+                <% end %>
+              </.alternera_section>
+            </div>
+
+            <div :if={match?({:ok, _}, @use)} id="guest-client-refused" class="mb-6">
+              <.alternera_section title="Refused in 7 days">
+                <.refusal_list use={elem(@use, 1)} plan={@client.usage_plan} usage={@usage} />
               </.alternera_section>
             </div>
           </div>
@@ -355,6 +434,11 @@ defmodule AlterneraWeb.GuestLive.Client do
                   <li :for={api <- @apis} id={"guest-api-#{api.id}"}>
                     <b>{api_name(api)}</b>
                     <span :if={api.description} class="text-gray-600 dark:text-gray-300"> · {api.description}</span>
+                    <span
+                      :if={api_calls(api, @apis, @use)}
+                      class="text-gray-600 dark:text-gray-300"
+                      id={"guest-api-calls-#{api.id}"}
+                    > · {ClientUsage.delimit(api_calls(api, @apis, @use))} calls in 7 days</span>
                   </li>
                 </ul>
               </.alternera_section>
@@ -382,6 +466,162 @@ defmodule AlterneraWeb.GuestLive.Client do
     </Layouts.guest>
     """
   end
+
+  attr :use, :map, required: true
+  attr :plan, :any, required: true
+  attr :usage, :any, required: true
+
+  defp refusal_list(assigns) do
+    ~H"""
+    <p
+      :if={@use.refusals == [] and @use.unknown == []}
+      class="alternera-page-note"
+      id="guest-refused-none"
+    >
+      Nothing was refused.
+    </p>
+    <ul
+      :if={@use.refusals != [] or @use.unknown != []}
+      class="alternera-home-log alternera-home-refused"
+    >
+      <li :for={refusal <- @use.refusals} id={"guest-refused-#{refusal.reason}"}>
+        <b class="alternera-home-refused-n">{ClientUsage.delimit(refusal.refused)}</b>
+        <div>
+          {reason_words(refusal.reason, @plan)}
+          <small>{example_words(refusal, @usage)}</small>
+        </div>
+        <.link
+          :if={refusal.reason in [:rate_limited, :quota_exceeded]}
+          navigate="/guest/requests/new"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          Ask for a higher limit
+        </.link>
+      </li>
+      <li
+        :for={{unknown, i} <- Enum.with_index(@use.unknown)}
+        id={"guest-refused-unknown-#{i}"}
+        data-key-hint={unknown.key_hint}
+      >
+        <b class="alternera-home-refused-n">{ClientUsage.delimit(unknown.refused)}</b>
+        <div>
+          A key that is not known
+          <small>
+            Starts with <code>{unknown.key_hint}…</code>, removed on {HomeLive.day(unknown.removed_at)}.
+            Something still sends it, from {from_words(unknown.address)}; last at {at_words(
+              unknown.last_at
+            )}.
+          </small>
+        </div>
+      </li>
+    </ul>
+    """
+  end
+
+  attr :days, :list, required: true
+
+  # The calls a day as bars, the tallest the full height; a day without a
+  # call keeps a sliver so the 30 days stay countable.
+  defp call_days(assigns) do
+    assigns =
+      assign(assigns,
+        top: assigns.days |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end),
+        total: assigns.days |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+      )
+
+    ~H"""
+    <div :if={@total > 0} id="guest-usage-days">
+      <div
+        class="alternera-home-days"
+        role="img"
+        aria-label={"Calls a day over 30 days, most on one day #{ClientUsage.delimit(@top)}"}
+      >
+        <i
+          :for={{day, calls} <- @days}
+          aria-hidden="true"
+          style={"height: #{max(round(calls * 100 / max(@top, 1)), 3)}%"}
+          title={"#{Calendar.strftime(day, "%-d %b")}: #{ClientUsage.delimit(calls)} calls"}
+        ></i>
+      </div>
+      <p class="alternera-page-note">
+        Calls a day, 30 days · {ClientUsage.delimit(@total)} in all
+      </p>
+    </div>
+    <p :if={@total == 0} class="alternera-page-note" id="guest-usage-days-none">
+      No calls in 30 days.
+    </p>
+    """
+  end
+
+  defp from_words(""), do: "an address not known"
+  defp from_words(address), do: address
+
+  defp used_percent(%{used: used, left: left}) when used + left > 0,
+    do: min(round(used * 100 / (used + left)), 100)
+
+  defp used_percent(_bucket), do: 0
+
+  # Calls a minute the plan allows, or nil when it has no rate.
+  defp per_minute(%{rate_requests: requests, rate_per_seconds: seconds})
+       when is_integer(requests) and is_integer(seconds) and seconds > 0,
+       do: div(requests * 60, seconds)
+
+  defp per_minute(_plan), do: nil
+
+  defp busiest_words(%{calls: calls}, plan) do
+    case per_minute(plan) do
+      nil ->
+        "The busiest minute today had #{ClientUsage.delimit(calls)} calls."
+
+      allowed ->
+        "The busiest minute today had #{ClientUsage.delimit(calls)} of the #{ClientUsage.delimit(allowed)} allowed."
+    end
+  end
+
+  defp reason_words(:rate_limited, plan) do
+    case per_minute(plan) do
+      nil -> "Too many calls in a minute"
+      allowed -> "More than #{ClientUsage.delimit(allowed)} calls in a minute"
+    end
+  end
+
+  defp reason_words(:quota_exceeded, %{quota_requests: n} = plan) when is_integer(n),
+    do:
+      "More than #{ClientUsage.delimit(n)} calls #{if plan.quota_period == :month, do: "in a month", else: "in a day"}"
+
+  defp reason_words(:quota_exceeded, _plan), do: "More calls than its plan allows"
+  defp reason_words(:key_ended, _plan), do: "A key that was turned off or had ended"
+  defp reason_words(:site_not_allowed, _plan), do: "A site it may not call"
+
+  defp example_words(refusal, usage) do
+    where =
+      case usage do
+        {:ok, _usage, names} when refusal.reason == :site_not_allowed ->
+          " at #{ClientUsage.bucket_label(refusal.example_bucket, names)}"
+
+        _ ->
+          ""
+      end
+
+    from = if refusal.example_address, do: " from #{refusal.example_address}", else: ""
+
+    after_words =
+      if refusal.reason in [:rate_limited, :quota_exceeded],
+        do: " The calls were answered 429 and can be sent again.",
+        else: ""
+
+    "The last was at #{at_words(refusal.example_at)}#{where}#{from}.#{after_words}"
+  end
+
+  # The calls in 7 days at the API's site, when no other API listed shares
+  # the site: the count is a site's, not an API's.
+  defp api_calls(%{reverse_site_id: site_id}, apis, {:ok, %{sites: sites}})
+       when is_binary(site_id) do
+    if Enum.count(apis, &(&1.reverse_site_id == site_id)) == 1,
+      do: Map.get(sites, "site:" <> site_id, 0)
+  end
+
+  defp api_calls(_api, _apis, _use), do: nil
 
   attr :action, :string, required: true
   attr :key, :map, required: true
@@ -490,7 +730,8 @@ defmodule AlterneraWeb.GuestLive.Client do
   # A log entry's day and time, as the last call is written.
   defp at_words(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %H:%M UTC")
 
-  defp last_call(nil), do: "Not in the last 24 hours"
+  defp last_call(nil), do: "Not in 31 days"
+  defp last_call(:error), do: "Could not be read right now"
   defp last_call(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %H:%M UTC")
 
   @doc false

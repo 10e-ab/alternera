@@ -229,6 +229,10 @@ ring runs, every key is the node's own.
   broadcast once clustered, else within the 30-second reload. Its rate is
   counted once for the cluster; <<multi-instance-client-limits>> has where
   that holds.
+* What every client did (<<client-use>>) is counted per node and summed
+  in the database: each node adds its own minutes, refusals and unknown
+  keys, so the guest's client page shows the cluster's total once every
+  node has flushed (once a minute).
 * Rate-limit counter persistence has no node dimension; two instances
   shutting down overwrite each other.
 * Endpoint certificate files. The secure ingress serves two PEM files

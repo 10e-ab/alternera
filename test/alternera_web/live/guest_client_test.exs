@@ -15,6 +15,7 @@ defmodule AlterneraWeb.GuestClientTest do
 
   alias Alternera.Accounts.{ClientKeys, GuestLogins, User}
   alias Alternera.Landscape.{Guests, People, Systems}
+  alias Alternera.Repo
   alias Alternera.SystemActor
   alias AlterneraWeb.GuestLive.Client
 
@@ -85,6 +86,65 @@ defmodule AlterneraWeb.GuestClientTest do
     assert has_element?(view, "#guest-client-#{ctx.shop.id}", "Web shop")
     assert has_element?(view, "#guest-client-#{ctx.shop.id}", "key working")
     assert has_element?(view, "#guest-nav-clients[href='/guest/clients/#{ctx.shop.id}']")
+  end
+
+  test "the page shows what the client did: calls, the busiest minute, refusals and keys' last use",
+       ctx do
+    {:ok, _} = People.set_client_part(ctx.anna, ctx.shop, ctx.admin, true)
+    {:ok, gone, _text} = ClientKeys.make(ctx.tenant.id, ctx.shop.id, "old job", ctx.admin)
+    :ok = ClientKeys.remove(gone, ctx.admin)
+
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    minute = %{now | second: 0}
+    tenant = Ecto.UUID.dump!(ctx.tenant.id)
+    client = Ecto.UUID.dump!(ctx.shop.id)
+
+    Repo.query!(
+      "INSERT INTO client_use_minutes VALUES ('forward', $1, 58, $2, $3), ('forward', $4, 7, $2, $3)",
+      [minute, tenant, client, DateTime.add(minute, -86_400)]
+    )
+
+    Repo.query!(
+      "INSERT INTO client_refusals VALUES ('forward', 'rate_limited', $1, 212, $2, '203.0.113.9', $3, $4)",
+      [DateTime.to_date(now), now, tenant, client]
+    )
+
+    Repo.query!(
+      "INSERT INTO client_unknown_keys (day, key_hash, address, refused, last_at, tenant_id) VALUES ($1, $2, '203.0.113.40', 14, $3, $4)",
+      [DateTime.to_date(now), gone.key_hash, now, tenant]
+    )
+
+    Repo.query!("UPDATE client_api_keys SET last_used_at = $1 WHERE id = $2", [
+      minute,
+      Ecto.UUID.dump!(ctx.checkout.id)
+    ])
+
+    {:ok, view, _html} = live(ctx.guest_conn, "/guest/clients/#{ctx.shop.id}")
+
+    assert has_element?(view, "#guest-usage-busiest", "The busiest minute today had 58 calls")
+    assert has_element?(view, "#guest-usage-days", "65 in all")
+    assert has_element?(view, "#guest-refused-rate_limited", "212")
+    assert has_element?(view, "#guest-refused-rate_limited", "203.0.113.9")
+    assert has_element?(view, "#guest-refused-rate_limited a", "Ask for a higher limit")
+    assert has_element?(view, "#guest-refused-unknown-0", "203.0.113.40")
+    assert has_element?(view, "#guest-refused-unknown-0", gone.key_hint)
+    refute has_element?(view, "#guest-refused-unknown-1")
+
+    last_used = Calendar.strftime(minute, "%-d %b %H:%M UTC")
+    assert has_element?(view, "#guest-key-#{ctx.checkout.id}", last_used)
+    # No exchange is recorded, so the last call is the newest counted minute.
+    assert has_element?(view, "#guest-client-facts", last_used)
+  end
+
+  test "the page says when the client did nothing", ctx do
+    {:ok, _} = People.set_client_part(ctx.anna, ctx.shop, ctx.admin, true)
+    {:ok, view, _html} = live(ctx.guest_conn, "/guest/clients/#{ctx.shop.id}")
+
+    assert has_element?(view, "#guest-usage-days-none", "No calls in 30 days.")
+    assert has_element?(view, "#guest-refused-none", "Nothing was refused.")
+    assert has_element?(view, "#guest-key-#{ctx.checkout.id}", "Not yet")
+    refute has_element?(view, "#guest-usage-busiest")
+    assert has_element?(view, "#guest-client-facts", "Not in 31 days")
   end
 
   test "the guest makes, replaces, ends and removes keys of their client", ctx do

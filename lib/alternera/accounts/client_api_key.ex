@@ -65,7 +65,7 @@ defmodule Alternera.Accounts.ClientApiKey do
       allow_nil?: true
     )
 
-    ignore_attributes([:inserted_at, :updated_at, :key_hash])
+    ignore_attributes([:inserted_at, :updated_at, :key_hash, :last_used_at])
   end
 
   code_interface do
@@ -89,7 +89,7 @@ defmodule Alternera.Accounts.ClientApiKey do
 
         changeset
         |> Ash.Changeset.force_change_attribute(:key_hash, hash(key))
-        |> Ash.Changeset.force_change_attribute(:key_hint, binary_part(key, 0, @hint_length))
+        |> Ash.Changeset.force_change_attribute(:key_hint, hint(key))
         |> Ash.Changeset.after_action(fn _changeset, record ->
           metadata = Map.put(record.__metadata__ || %{}, :plaintext_key, key)
           {:ok, %{record | __metadata__: metadata}}
@@ -199,6 +199,8 @@ defmodule Alternera.Accounts.ClientApiKey do
   changes do
     change {Alternera.Accounts.Changes.InvalidateClientAuthCache, field: :client_id},
       on: [:create, :update, :destroy]
+
+    change Alternera.Accounts.Changes.KeepRemovedClientApiKey, on: [:destroy]
   end
 
   multitenancy do
@@ -241,6 +243,14 @@ defmodule Alternera.Accounts.ClientApiKey do
       description "When the key stops signing in; none means never."
     end
 
+    attribute :last_used_at, :utc_datetime do
+      allow_nil? true
+      public? true
+      writable? false
+
+      description "The minute the key last signed a request in, written by `Proxy.ClientUse.Flusher` at most once a minute; none when it never did."
+    end
+
     timestamps()
   end
 
@@ -268,6 +278,13 @@ defmodule Alternera.Accounts.ClientApiKey do
   @doc "The prefix every key starts with."
   @spec key_prefix() :: String.t()
   def key_prefix, do: @key_prefix
+
+  @doc "The first characters of `key` that `key_hint` keeps, or nil for a shorter text."
+  @spec hint(String.t()) :: String.t() | nil
+  def hint(key) when is_binary(key) and byte_size(key) >= @hint_length,
+    do: binary_part(key, 0, @hint_length)
+
+  def hint(_key), do: nil
 
   @doc "The stored form of `key`: its lower-case hex SHA-256."
   @spec hash(String.t()) :: String.t()

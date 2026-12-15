@@ -363,6 +363,10 @@ config :alternera, :client_limits,
   plans_autoload: false,
   flusher_tick: false
 
+# The client use flusher's tick would write outside every test's sandbox;
+# tests call `ClientUse.Flusher.flush/1`.
+config :alternera, :client_use, flusher_tick: false
+
 # A `call/3` plugin's reads, templates and writes outside its signature raise
 # in tests (`Alternera.Plugin.Inputs`), so a signature that
 # under-declares shows in the plugin's own tests.

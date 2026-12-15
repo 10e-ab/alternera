@@ -792,6 +792,15 @@ config :alternera, :client_limits,
   client_limits_flush_ms: 5_000,
   client_quota_retention_days: 90
 
+# What every client does (`Alternera.Proxy.ClientUse`): how often each node moves its
+# counts into `client_use_minutes`, `client_refusals` and `client_unknown_keys`, how long
+# their rows are kept, and how many unknown-key rows a tenant keeps a day.
+config :alternera, :client_use,
+  flush_ms: 60_000,
+  minutes_retention_days: 31,
+  refusals_retention_days: 90,
+  unknown_keys_per_day: 1_000
+
 # What `Accounts` and `SettingsCache` ask of the parts above them
 # (`Alternera.Accounts.Hooks`, `Alternera.SettingsCache.Hooks`), named here so
 # the Kernel references none of them.

@@ -27,9 +27,19 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   detail}`: the proxy could not check the key, which is not the client's
   failure, so `Proxy.ReverseSignIn` does not count it against the address.
 
+  Each attempt at a site, with a key or a token minted from one
+  (`key_by_id/4`), is counted for the client's page (`Proxy.ClientUse`): a
+  key that signs in notes its last use (at most once a minute), as does a
+  key the token endpoint takes (`resolve_client/2`); one turned off or past
+  its end is a refusal `:key_ended`, one whose client may not sign in at
+  the site `:site_not_allowed`, both with the address it came from when
+  known; a key nobody has is counted for the tenant by its hash and
+  address. The other refusals (a key of another tenant, a tenant turned
+  off, a client turned off) are not counted for a client.
+
   The tenant's token endpoint takes a key as a client secret through
   `resolve_client/2`, and a token it minted names its key, which
-  `key_by_id/3` checks at sign-in, so revoking a key stops its tokens
+  `key_by_id/4` checks at sign-in, so revoking a key stops its tokens
   within the same cache lifetime. Those are cached under `{:key_id, id}`
   in the same table.
   """
@@ -39,6 +49,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
 
   alias Alternera.Accounts.ClientApiKey
   alias Alternera.HeaderUtils
+  alias Alternera.Proxy.ClientUse
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -78,7 +89,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         :absent
 
       key ->
-        case resolve(key, reverse.site_id, tenant_id, Map.get(reverse, :key_lookup_gate)) do
+        case resolve(key, reverse, tenant_id, Map.get(reverse, :key_lookup_gate)) do
           {:ok, identity} -> {:ok, identity, header}
           {:error, detail} -> {:error, detail}
           {:unavailable, detail} -> {:unavailable, detail}
@@ -163,19 +174,22 @@ defmodule Alternera.Proxy.ApiKeySignIn do
 
     with {:ok, entry} <- cached(hash),
          :ok <- usable(entry, nil, tenant_id) do
+      ClientUse.key_used(entry.key_id)
       {:ok, client(entry)}
     end
   end
 
   @doc """
   The key with id `key_id`, which a token names, checked as `attempt/3`
-  checks a presented key at the site `site_id` of tenant `tenant_id`.
+  checks a presented key at the site `site_id` of tenant `tenant_id`, for
+  a request from `address` (nil when not known).
   """
-  @spec key_by_id(String.t(), String.t(), String.t()) ::
+  @spec key_by_id(String.t(), String.t(), String.t(), String.t() | tuple() | nil) ::
           {:ok, client()} | {:error, String.t()} | {:unavailable, String.t()}
-  def key_by_id(key_id, site_id, tenant_id) when is_binary(key_id) do
+  def key_by_id(key_id, site_id, tenant_id, address \\ nil) when is_binary(key_id) do
     with {:ok, entry} <- cached({:key_id, key_id}),
-         :ok <- usable(entry, site_id, tenant_id) do
+         :ok <- counted(usable(entry, site_id, tenant_id), entry, tenant_id, site_id, address) do
+      ClientUse.key_used(entry.key_id)
       {:ok, client(entry)}
     end
   end
@@ -192,11 +206,22 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     ])
   end
 
-  defp resolve(key, site_id, tenant_id, gate) do
+  defp resolve(key, reverse, tenant_id, gate) do
     hash = ClientApiKey.hash(key)
 
-    with {:ok, entry} <- cached(hash, gate),
-         :ok <- usable(entry, site_id, tenant_id) do
+    address = Map.get(reverse, :client_ip)
+
+    with {:ok, entry} <- counted(cached(hash, gate), {:hash, hash}, tenant_id, nil, address),
+         :ok <-
+           counted(
+             usable(entry, reverse.site_id, tenant_id),
+             entry,
+             tenant_id,
+             reverse.site_id,
+             address
+           ) do
+      ClientUse.key_used(entry.key_id)
+
       {:ok,
        %{
          method: :api_key,
@@ -205,6 +230,42 @@ defmodule Alternera.Proxy.ApiKeySignIn do
          tenant_id: entry.tenant_id,
          api_key_id: entry.key_id
        }}
+    end
+  end
+
+  # A refusal the client's page counts (`Proxy.ClientUse`) at the site
+  # `site_id` (nil: the forward door's bucket is not one; a refusal with
+  # no site is not counted), passed on as it came.
+  defp counted({:error, "unknown key"} = error, {:hash, hash}, tenant_id, _site_id, address) do
+    ClientUse.unknown_key(tenant_id, hash, address)
+    error
+  end
+
+  defp counted(
+         {:error, _detail} = error,
+         %{tenant_id: tenant_id} = entry,
+         tenant_id,
+         site_id,
+         address
+       )
+       when is_binary(site_id) do
+    case refusal_reason(entry) do
+      nil -> :ok
+      reason -> ClientUse.refused(tenant_id, site_id, entry.client_id, reason, address)
+    end
+
+    error
+  end
+
+  defp counted(result, _hash_or_entry, _tenant_id, _site_id, _address), do: result
+
+  # Why `usable/3` refused a key of this tenant, as a client's page counts
+  # it; nil for a refusal that is not the client's key or site.
+  defp refusal_reason(entry) do
+    cond do
+      entry.tenant_disabled or not entry.user_active -> nil
+      not entry.key_active or expired?(entry.expires_at) -> :key_ended
+      true -> :site_not_allowed
     end
   end
 
