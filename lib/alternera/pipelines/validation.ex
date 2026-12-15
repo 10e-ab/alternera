@@ -198,6 +198,15 @@ defmodule Alternera.Pipelines.Validation do
           do: Access.groups_problem(values),
           else: Access.scopes_problem(values)
 
+      if is_nil(problem) do
+        # The resource refused an item the editor's words find nothing wrong
+        # with: the two checks disagree, so the resource's message stands.
+        Logger.warning(
+          "Pipeline validation: the resource refused #{field} (#{message}) but " <>
+            "Access finds no problem with #{inspect(values)}"
+        )
+      end
+
       %{error | message: problem || message}
     else
       error
