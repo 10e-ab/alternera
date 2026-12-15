@@ -30,7 +30,7 @@ defmodule Alternera.Accounts.ClientKeysTest do
 
     {:ok, _} = Guests.invite(anna, admin, %{"email" => anna.email})
     login = GuestLogins.of_person(tenant.id, anna.id)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
     {:ok, anna} = People.get(tenant.id, admin, anna.id)
 

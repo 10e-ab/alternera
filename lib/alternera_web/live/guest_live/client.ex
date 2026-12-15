@@ -315,59 +315,68 @@ defmodule AlterneraWeb.GuestLive.Client do
           </.alternera_section>
         </div>
 
-        <div id="guest-client-usage" class="mb-6">
-          <.alternera_section title="What it has used">
-            <%= case @usage do %>
-              <% {:ok, %{buckets: []}, _names} -> %>
-                <p class="alternera-page-note" id="guest-usage-none">
-                  {if @client.usage_plan,
-                    do: "Its plan has no limit on calls a day or a month.",
-                    else: "It has no plan, so nothing is counted against one."}
+        <%!-- Two columns, as the mockup pairs them: what it used beside what
+             it may call, and below them the key log. --%>
+        <div class="alternera-home-two" id="guest-client-columns">
+          <div>
+            <div id="guest-client-usage" class="mb-6">
+              <.alternera_section title="What it has used">
+                <%= case @usage do %>
+                  <% {:ok, %{buckets: []}, _names} -> %>
+                    <p class="alternera-page-note" id="guest-usage-none">
+                      {if @client.usage_plan,
+                        do: "Its plan has no limit on calls a day or a month.",
+                        else: "It has no plan, so nothing is counted against one."}
+                    </p>
+                  <% {:ok, %{buckets: buckets}, names} -> %>
+                    <ul class="space-y-1">
+                      <li :for={bucket <- buckets}>
+                        <b>{ClientUsage.delimit(bucket.used)}</b>
+                        of {ClientUsage.delimit(bucket.used + bucket.left)} calls {period_words(
+                          @client.usage_plan
+                        )}{if length(buckets) > 1,
+                          do: " at #{ClientUsage.bucket_label(bucket.bucket, names)}",
+                          else: ""}
+                      </li>
+                    </ul>
+                  <% {:error, message} -> %>
+                    <p class="alternera-page-note">{message}.</p>
+                <% end %>
+              </.alternera_section>
+            </div>
+          </div>
+          <div>
+            <div id="guest-client-apis" class="mb-6">
+              <.alternera_section title="What it may call">
+                <p :if={@apis == []} class="alternera-page-note">
+                  No API is published where it signs in yet.
                 </p>
-              <% {:ok, %{buckets: buckets}, names} -> %>
-                <ul class="space-y-1">
-                  <li :for={bucket <- buckets}>
-                    <b>{ClientUsage.delimit(bucket.used)}</b>
-                    of {ClientUsage.delimit(bucket.used + bucket.left)} calls {period_words(
-                      @client.usage_plan
-                    )}{if length(buckets) > 1,
-                      do: " at #{ClientUsage.bucket_label(bucket.bucket, names)}",
-                      else: ""}
+                <ul :if={@apis != []} class="space-y-2">
+                  <li :for={api <- @apis} id={"guest-api-#{api.id}"}>
+                    <b>{api_name(api)}</b>
+                    <span :if={api.description} class="text-gray-600 dark:text-gray-300"> · {api.description}</span>
                   </li>
                 </ul>
-              <% {:error, message} -> %>
-                <p class="alternera-page-note">{message}.</p>
-            <% end %>
-          </.alternera_section>
-        </div>
+              </.alternera_section>
+            </div>
 
-        <div id="guest-client-apis" class="mb-6">
-          <.alternera_section title="What it may call">
-            <p :if={@apis == []} class="alternera-page-note">
-              No API is published where it signs in yet.
-            </p>
-            <ul :if={@apis != []} class="space-y-2">
-              <li :for={api <- @apis} id={"guest-api-#{api.id}"}>
-                <b>{api_name(api)}</b>
-                <span :if={api.description} class="text-gray-600 dark:text-gray-300"> · {api.description}</span>
-              </li>
-            </ul>
-          </.alternera_section>
-        </div>
-
-        <div id="guest-client-log">
-          <.alternera_section title="What happened with the keys">
-            <p :if={@log == []} class="alternera-page-note">Nothing yet.</p>
-            <ul :if={@log != []} class="alternera-home-log">
-              <li :for={entry <- @log}>
-                <time>{HomeLive.day(entry.at)}</time>
-                <div>{log_line(entry, @current_user)}</div>
-              </li>
-            </ul>
-            <p class="alternera-page-note mt-3">
-              An admin sees the same list. They can remove a key, and they cannot see one.
-            </p>
-          </.alternera_section>
+            <div id="guest-client-log">
+              <.alternera_section title="What happened with the keys">
+                <p :if={@log == []} class="alternera-page-note">Nothing yet.</p>
+                <ul :if={@log != []} class="alternera-home-log alternera-home-log-stacked">
+                  <li :for={entry <- @log}>
+                    <div>
+                      {log_line(entry, @current_user)}
+                      <small><time datetime={DateTime.to_iso8601(entry.at)}>{at_words(entry.at)}</time></small>
+                    </div>
+                  </li>
+                </ul>
+                <p class="alternera-page-note mt-3">
+                  An admin sees the same list. They can remove a key, and they cannot see one.
+                </p>
+              </.alternera_section>
+            </div>
+          </div>
         </div>
       </div>
     </Layouts.guest>
@@ -424,10 +433,19 @@ defmodule AlterneraWeb.GuestLive.Client do
   defp who(%{email: email}, _me) when not is_nil(email), do: to_string(email)
   defp who(_user, _me), do: "someone"
 
-  @doc "One line of the key log, `me` named \"you\". The admin's key window uses it too."
+  @doc """
+  One line of the key log, `me` named "you". The admin's key window uses
+  it too. A person is named by their name; one with no name by their
+  address, as it is written (never with a capital letter it does not
+  have).
+  """
   def log_line(entry, me) do
     who =
-      who(entry.who, me) |> then(&(String.upcase(String.first(&1)) <> String.slice(&1, 1..-1//1)))
+      case who(entry.who, me) do
+        "you" -> "You"
+        "someone" -> "Someone"
+        name -> name
+      end
 
     name = ~s("#{entry.name}")
 
@@ -468,6 +486,9 @@ defmodule AlterneraWeb.GuestLive.Client do
 
   defp period_words(%{quota_period: :month}), do: "this month"
   defp period_words(_plan), do: "today"
+
+  # A log entry's day and time, as the last call is written.
+  defp at_words(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %H:%M UTC")
 
   defp last_call(nil), do: "Not in the last 24 hours"
   defp last_call(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %H:%M UTC")

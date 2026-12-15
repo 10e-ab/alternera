@@ -715,9 +715,30 @@ defmodule AlterneraWeb.AlertRulesLive do
     "#{compare} #{rule.amount}#{unit} #{own_answer(rule)} in #{rule.window} minutes"
   end
 
-  # The calls a rule counts, as the pipeline flow writes a match's conditions.
+  # The calls a rule counts, in the words of the rule form: the condition
+  # editor's operator labels ("starts with"), not the stored names
+  # ("starts_with").
   defp own_calls([]), do: "Every call"
-  defp own_calls(conditions), do: FlowGraph.conditions_text(conditions, 60)
+
+  defp own_calls(conditions) do
+    conditions
+    |> Enum.map(fn condition ->
+      condition = Map.new(condition, fn {key, value} -> {to_string(key), value} end)
+
+      case Map.get(condition, "operator") do
+        nil -> condition
+        operator -> Map.put(condition, "operator", operator_words(condition["type"], operator))
+      end
+    end)
+    |> FlowGraph.conditions_text(60)
+  end
+
+  defp operator_words(type, operator) do
+    case List.keyfind(ConditionEditor.operators(to_string(type)), to_string(operator), 1) do
+      {label, _operator} -> label |> String.replace(~r/ \(.*\)$/, "") |> String.downcase()
+      nil -> String.replace(to_string(operator), "_", " ")
+    end
+  end
 
   defp own_answer(%{answer: :status, status: status}), do: "answered #{status}"
   defp own_answer(%{answer: :slower, slower_ms: ms}), do: "slower than #{ms} ms"
@@ -802,7 +823,7 @@ defmodule AlterneraWeb.AlertRulesLive do
               <tr>
                 <th style="width:28px"><span class="sr-only">Open</span></th>
                 <th>What</th>
-                <th>When it is raised</th>
+                <th style="min-width:16rem">When it is raised</th>
                 <th>Told</th>
                 <th>Own limits</th>
                 <th>Raised in 30 days</th>
@@ -837,7 +858,7 @@ defmodule AlterneraWeb.AlertRulesLive do
                     <small :if={not rule.watched} class="block alternera-page-note">Not watched yet</small>
                   </td>
                   <td>{Rules.sentence(rule, rule.numbers)}</td>
-                  <td class="whitespace-nowrap">
+                  <td style="min-width:9rem">
                     {told_words(rule.tell)} ·
                     <.alternera_badge color={urgency_colour(rule.urgency)}>
                       {urgency_word(rule.urgency)}
@@ -887,7 +908,7 @@ defmodule AlterneraWeb.AlertRulesLive do
                 <th style="width:28px"><span class="sr-only">Open</span></th>
                 <th>What</th>
                 <th>Watches</th>
-                <th>When it is raised</th>
+                <th style="min-width:16rem">When it is raised</th>
                 <th>Told</th>
                 <th>Raised in 30 days</th>
                 <th style="width:60px">On</th>
@@ -953,7 +974,7 @@ defmodule AlterneraWeb.AlertRulesLive do
                       {own_calls(rule.conditions)}
                     </small>
                   </td>
-                  <td class="whitespace-nowrap">
+                  <td style="min-width:9rem">
                     {told_words(rule.tell)} ·
                     <.alternera_badge color={urgency_colour(rule.urgency)}>
                       {urgency_word(rule.urgency)}

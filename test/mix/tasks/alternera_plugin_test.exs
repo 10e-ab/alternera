@@ -16,6 +16,12 @@ defmodule Mix.Tasks.Alternera.PluginTest do
 
   @root Path.expand("../../..", __DIR__)
 
+  # mix.exs loads PluginsLock only when a plugins file exists. Without one
+  # (CI) it is loaded here, while this file compiles, so that the calls
+  # below are not warned about as undefined.
+  unless Code.ensure_loaded?(Alternera.MixProject.PluginsLock),
+    do: Code.require_file("lib/mix/plugins_lock.exs", @root)
+
   test "a dep is written as mix.exs writes it, and reads back the same" do
     for dep <- [
           {:acme, "~> 1.2.0"},

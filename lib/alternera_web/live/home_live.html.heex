@@ -132,7 +132,7 @@
             <div class="alternera-home-who">
               <%= case open do %>
                 <% [] -> %>
-                  Working normally · no open alerts
+                  {without_alerts(s)}
                 <% [alert | _] -> %>
                   {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}{if alert.holder,
                     do: " · #{alert.holder.email} has it"}

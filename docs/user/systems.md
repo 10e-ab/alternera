@@ -67,8 +67,9 @@ One filter above the list and the map narrows both:
 
 - **Search**: name, key, description, a host or the owner;
 - **Kind** and **Owner** (or **Nobody yet**);
-- **State**: **Something to look at** (of 20 or more calls either way,
-  5 % or more failed), **Working normally**, or **No calls in 7 days**;
+- **State**: **Something to look at** (an open alert about it, or of 20
+  or more calls either way, 5 % or more failed), **Working normally**, or
+  **No calls in 7 days**;
 - **Direction**: **Calls Alternera** (the system has clients or sites,
   see below) or **Is called through Alternera** (it has hosts, or calls
   reached it);
@@ -83,7 +84,9 @@ calls per day and how many calls it had. The line at the bottom says how
 it is doing:
 
 - **Working normally**: it answered;
-- **1 thing to look at**: of 20 or more calls, 5 % or more failed;
+- **1 thing to look at** (or **2 things …**): each open alert about the
+  system is one, and so is a failure rate of 5 % or more of 20 or more
+  calls. A system with an open alert says so even when it had no calls;
 - **No calls in 7 days**.
 
 With more than 12 systems the list is a table instead: the system, its
@@ -99,7 +102,9 @@ request, not a failure of the system.
 through the clients and sites it owns, or else the client or site
 itself), on the right the systems called, and between them the pipelines
 the calls went through (**No pipeline** for calls no pipeline touched).
-It draws what the filter leaves. A side with more than 8 systems shows one
+It draws what the filter leaves, every system the filter counts: a system
+no call reached stands on the right with no line and **no calls in 7 d**
+(when a pipeline is picked, only the systems its calls reached). A side with more than 8 systems shows one
 box per kind with how many there are and their calls; clicking a box opens
 it, and **Group them again** closes them. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the
@@ -170,11 +175,12 @@ system that is not part of a request; see
 [Building a request and tasks](work.md). **Alerts** lists the system's
 alerts of the last 90 days; see [Alerts](alerts.md).
 
-The panel on the right shows the last 7 days (calls, the share that
+The panel beside the tabs shows the last 7 days (calls, the share that
 failed, the typical answer time, the number of flows), the hosts the
 system is **reached at**, with hosts seen in the traffic on the same
 domain that you can **Add**, and its details: stage, importance, who runs
-it, its key, and who changed it last.
+it, its key, and who changed it last. On a narrow window, where it would
+stand under the tab, it shows under **About** only.
 
 **Nothing is built without a yes** marks a system whose owner must agree
 before anyone builds against it.

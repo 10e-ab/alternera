@@ -5,8 +5,9 @@ defmodule AlterneraWeb.SystemsLive do
   the hosts traffic reached that no system claims yet.
 
     * **Cards**: each system's kind, one sentence, its calls per day over
-      the last seven days, how it is doing and its calls. "1 thing to look
-      at" when at least 5% of at least 20 calls failed.
+      the last seven days, how it is doing and its calls. Each open alert
+      about it is a thing to look at, and so is a failure rate of at least
+      5% of at least 20 calls.
     * **Map**: the generated picture of the landscape
       (`AlterneraWeb.Components.Picture.landscape/1`): who calls through
       Alternera on the left, the flows (pipelines) in the middle, the systems
@@ -29,6 +30,7 @@ defmodule AlterneraWeb.SystemsLive do
   import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.SystemsLive.Components
 
+  alias Alternera.Alerts.Book
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.Calls
   alias Alternera.Landscape.Guess
@@ -63,6 +65,7 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:systems, [])
      |> assign(:dismissed_hosts, [])
      |> assign(:people_count, 0)
+     |> assign(:open_alerts, %{})
      |> assign(:list_error, nil)
      |> assign(:overview, :loading)
      |> assign(:show_as, "cards")
@@ -291,6 +294,7 @@ defmodule AlterneraWeb.SystemsLive do
         systems: systems,
         dismissed_hosts: dismissed,
         people_count: length(people),
+        open_alerts: open_alerts(tenant_id, actor),
         list_error: nil
       )
     else
@@ -305,6 +309,23 @@ defmodule AlterneraWeb.SystemsLive do
     end
   end
 
+  # How many open alerts are about each system, by system id. A failed
+  # read is logged and counts none: the cards still show the traffic.
+  defp open_alerts(tenant_id, actor) do
+    case Book.list(tenant_id, actor, state: :open) do
+      {:ok, alerts} ->
+        alerts
+        |> Enum.flat_map(fn alert ->
+          for "system:" <> id <- alert.about_refs || [], uniq: true, do: id
+        end)
+        |> Enum.frequencies()
+
+      {:error, error} ->
+        Logger.error("Systems: failed to read the open alerts of #{tenant_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
   defp suggested_key(name) do
     if String.trim(name || "") == "", do: "", else: Systems.suggest_key(name)
   end
@@ -315,10 +336,11 @@ defmodule AlterneraWeb.SystemsLive do
   def cards_up_to, do: @cards_up_to
 
   @doc false
-  def cards(entries, overview) do
+  def cards(entries, overview, open_alerts \\ %{}) do
     Enum.map(entries, fn entry ->
       summary = summary(overview, entry.system.id)
-      %{system: entry.system, summary: summary, health: health(summary)}
+      alerts = Map.get(open_alerts, entry.system.id, 0)
+      %{system: entry.system, summary: summary, health: health(summary, alerts)}
     end)
   end
 
@@ -331,14 +353,25 @@ defmodule AlterneraWeb.SystemsLive do
   defp summary({:ok, %{calls: calls}}, id), do: Calls.for_system(calls, id)
   defp summary(_overview, _id), do: nil
 
-  @doc false
-  def health(nil), do: {"none", "No figures"}
-  def health(%{calls: 0}), do: {"none", "No calls in #{@days} days"}
+  @doc """
+  How a system is doing, from its calls and its open alerts: each open
+  alert is a thing to look at, and so is a failure rate of at least 5% of
+  at least 20 calls. A system with an open alert is never "quiet".
+  """
+  def health(summary, open_alerts \\ 0) do
+    things = open_alerts + if failing?(summary), do: 1, else: 0
 
-  def health(%{calls: calls, failed: failed}) when calls >= 20 and failed / calls >= 0.05,
-    do: {"warn", "1 thing to look at"}
+    cond do
+      things == 1 -> {"warn", "1 thing to look at"}
+      things > 1 -> {"warn", "#{things} things to look at"}
+      summary == nil -> {"none", "No figures"}
+      summary.calls == 0 -> {"none", "No calls in #{@days} days"}
+      true -> {"ok", "Working normally"}
+    end
+  end
 
-  def health(_summary), do: {"ok", "Working normally"}
+  defp failing?(%{calls: calls, failed: failed}) when calls >= 20, do: failed / calls >= 0.05
+  defp failing?(_summary), do: false
 
   @doc false
   def owner_name(system) do

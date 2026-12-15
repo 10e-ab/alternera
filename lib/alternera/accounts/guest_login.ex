@@ -29,7 +29,7 @@ defmodule Alternera.Accounts.GuestLogin do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @sign_in_ways [:link, :password]
+  @sign_in_ways [:link, :password, :own]
   @events_kept 50
 
   @doc "How a guest can sign in."
@@ -137,7 +137,8 @@ defmodule Alternera.Accounts.GuestLogin do
       default :link
       public? true
       constraints one_of: @sign_in_ways
-      description "link: a link by mail each time; password: one the guest chose."
+
+      description "link: a link by mail each time; password: one the guest chose; own: the login the person already had."
     end
 
     attribute :invitation_text, :string do
@@ -146,7 +147,7 @@ defmodule Alternera.Accounts.GuestLogin do
     end
 
     attribute :invitation_jti, :string do
-      description "The jti of the invitation's token in Accounts.Token; nil once it is opened."
+      description "The jti of the invitation's token in Accounts.Token; nil once it is used to sign in."
     end
 
     attribute :invitation_expires_at, :utc_datetime_usec do

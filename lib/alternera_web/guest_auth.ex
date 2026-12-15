@@ -5,11 +5,19 @@ defmodule AlterneraWeb.GuestAuth do
   login record and the person it is for.
 
   A user with no guest membership is sent to `/` (a member) or to sign in.
-  A guest of several tenants is in the one their `current_tenant_id` names,
+  A guest of several tenants is in the one their `guest_tenant_id` names,
   or the oldest; `?tenant=<id>` on any guest page switches to another of
   them (`User` action `:set_guest_tenant`, after this module checks the
-  guest membership). The page dies when the guest is signed out everywhere
-  or the login is taken away (`"user_status:<id>"`, as for members).
+  guest membership). `current_tenant_id`, the tenant a member works in, is
+  not touched, so a member of one tenant who is a guest of another keeps
+  their member tenant everywhere else (the MCP door included). The page
+  dies when the guest is signed out everywhere (`"user_status:<id>"`, as
+  for members), and leaves the tenant when the login there is taken away
+  (`{:guest_access_removed, tenant_id}`).
+
+  `current_person/1` reads the person again, with its parts, for a page
+  that is about to write: a part taken away while the page is open stops
+  what it allowed on the next click, not on the next mount.
   """
 
   import Phoenix.Component, only: [assign: 3]
@@ -71,16 +79,16 @@ defmodule AlterneraWeb.GuestAuth do
 
       nil ->
         membership =
-          Enum.find(memberships, hd(memberships), &(&1.tenant_id == user.current_tenant_id))
+          Enum.find(memberships, hd(memberships), &(&1.tenant_id == user.guest_tenant_id))
 
         {user, membership}
     end
   end
 
-  defp switch(%User{current_tenant_id: tenant_id} = user, tenant_id), do: user
+  defp switch(%User{guest_tenant_id: tenant_id} = user, tenant_id), do: user
 
   defp switch(user, tenant_id) do
-    case Ash.update(user, %{current_tenant_id: tenant_id},
+    case Ash.update(user, %{guest_tenant_id: tenant_id},
            action: :set_guest_tenant,
            actor: SystemActor.new()
          ) do
@@ -112,5 +120,33 @@ defmodule AlterneraWeb.GuestAuth do
      |> redirect(to: "/sign-in")}
   end
 
+  defp status({:guest_access_removed, tenant_id}, %{assigns: %{tenant_id: tenant_id}} = socket) do
+    {:halt,
+     socket
+     |> put_flash(:info, "Your view of this tenant was taken away.")
+     |> redirect(to: "/guest")}
+  end
+
   defp status(_message, socket), do: {:cont, socket}
+
+  @doc """
+  The person of the page's login, read again with its parts, or `:gone`
+  when the login or the person is no longer there.
+  """
+  @spec current_person(Phoenix.LiveView.Socket.t()) :: {:ok, term()} | :gone
+  def current_person(socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with %{} = login <- GuestLogins.of_user_in(user.id, tenant_id),
+         {:ok, person} <- Guests.person_of(login) do
+      {:ok, person}
+    else
+      other ->
+        Logger.warning(
+          "Guest pages: the view of #{user.id} in #{tenant_id} is gone: #{inspect(other)}"
+        )
+
+        :gone
+    end
+  end
 end

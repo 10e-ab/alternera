@@ -313,4 +313,16 @@ defmodule AlterneraWeb.HomeLive do
   defdelegate count(n), to: AlterneraWeb.SystemsLive.Components
   defdelegate percent(n), to: AlterneraWeb.SystemsLive.Components
   defdelegate duration_ms(n), to: AlterneraWeb.SystemsLive.Components
+
+  @doc """
+  How a system with no open alert is doing, as its card on Home says it:
+  never "working normally" when at least 5% of at least 20 calls failed
+  (the rule of the Systems page, `AlterneraWeb.SystemsLive.health/2`).
+  """
+  def without_alerts(summary) do
+    case AlterneraWeb.SystemsLive.health(summary) do
+      {"warn", _words} -> "Many calls fail · no open alerts"
+      {_state, words} -> words <> " · no open alerts"
+    end
+  end
 end

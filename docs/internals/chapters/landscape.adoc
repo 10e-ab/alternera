@@ -188,19 +188,26 @@ two letters and the second at most three, as in `example.co.uk`);
 when the name matches a list of telemetry, update and content-network
 words; else `:unknown`. It is only shown beside the person's choice.
 
-The Systems list marks a system **1 thing to look at** when it had at
-least 20 calls in 7 days and 5 % or more failed
-(`SystemsLive.health/1`).
+The Systems list counts a system's things to look at
+(`SystemsLive.health/2`): each open alert about it (`Alerts.Book.list/3`
+with `state: :open`, read once with the registry and counted by the
+`system:` refs in `about_refs`), and one more when it had at least 20
+calls in 7 days and 5 % or more failed. A system with an open alert is
+never "No calls in 7 days". Home's system cards say the same of a system
+with no open alert (`HomeLive.without_alerts/1`).
 
 `SystemsLive.Filter` is the page's one filter for the list and the map.
 It makes an entry per system: the calls to it (the rows the matcher gave
 it), the calls its `callers` made (a row whose `client_ref`, or `site:`
 with its `reverse_site_id`, is one of them), the pipelines of both, and a
-state: `"warn"` when either way had at least 20 calls with 5 % or more
-failed, `"quiet"` with no calls, else `"ok"`. The map keeps a row when
-its pipeline passes and either end is a system the filter keeps (a caller
-no system owns is kept by the search alone); a caller with a system is
-drawn as that system. A side with more than 8 nodes groups its systems
+state: `"warn"` when an alert about it is open or either way had at least
+20 calls with 5 % or more failed, `"quiet"` with no calls, else `"ok"`.
+The map keeps a row when its pipeline passes and either end is a system
+the filter keeps (a caller no system owns is kept by the search alone); a
+caller with a system is drawn as that system. A system the filter keeps
+that no kept row reaches is drawn on the right with no edge, so the map
+holds every system the filter counts; with a pipeline picked only the
+systems its rows reach are drawn. A side with more than 8 nodes groups its systems
 into one node per kind and the plain clients and sites into one, except
 the groups opened (`open_groups`). Above 12 systems the list is a table.
 

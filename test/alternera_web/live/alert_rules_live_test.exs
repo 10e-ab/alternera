@@ -217,6 +217,8 @@ defmodule AlterneraWeb.AlertRulesLiveTest do
     assert system_id == ctx.erp.id
     assert own.scope == :system
     assert has_element?(view, "#own-#{own.id}")
+    # Written in the rule form's words, not the stored operator.
+    assert has_element?(view, "#own-calls-#{own.id}", "path starts with /api/stock")
 
     view |> element("#own-switch-#{own.id}") |> render_click()
     {:ok, [own]} = Settings.own_rules(ctx.tenant.id, ctx.admin)

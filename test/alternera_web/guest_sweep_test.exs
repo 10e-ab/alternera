@@ -19,19 +19,30 @@ defmodule AlterneraWeb.GuestSweepTest do
     * the code: the escape hatch that lets a read see guest memberships,
       and raw SQL on the memberships table, stay where they are reviewed.
 
+  Reads go through every read action without a required argument, not
+  only the primary one. Routes are tried with random ids and with the ids
+  of real rows (systems, requests, the person, both clients, keys), and
+  every route that writes (POST, PUT, PATCH, DELETE) is tried too. The
+  guest's session token is tried as a bearer token, and a user who is a
+  member of one tenant and a guest of this one is swept as well.
+
   Not swept: create, update and destroy actions one by one. `Ash.can?`
   answers "yes" for a create whose policy follows a relationship (it is
   decided when the row is written), so it cannot tell; a guest reaches no
-  form that writes, and the JSON:API refuses their session.
+  form that writes, and every API door refuses a guest
+  (`AlterneraWeb.Router`'s `refuse_guest_actor`). Nor LiveView events on
+  member pages: a guest is sent away before any of them mounts.
 
   The tenant is filled with what a guest might see through a gap: systems
   the guest has a part in, requests naming them and one they asked for,
-  messages, people and a member's membership.
+  messages, people, a member's membership, a client whose keys the guest
+  handles (so the guest reads that client's keys) and one they do not.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
+  import Phoenix.LiveViewTest, only: [live: 2]
 
   require Ash.Expr
   require Ash.Query
@@ -40,17 +51,25 @@ defmodule AlterneraWeb.GuestSweepTest do
   alias Ash.Policy.Authorizer
   alias Ash.Resource.Info
 
-  alias Alternera.Accounts.{EffectiveRole, GuestLogins, User, UserTenantMembership}
+  alias Alternera.Accounts.{ClientKeys, EffectiveRole, GuestLogins, User, UserTenantMembership}
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.{Intake, Types}
   alias Alternera.Landscape.{Guests, People, Systems}
   alias Alternera.SystemActor
 
   # What a guest reads of their own, by resource: the field that must be
-  # the guest's id on every row read.
+  # the guest's id on every row read, or `{:handled, field}`: the client
+  # whose keys the guest handles.
   @readable %{
     Alternera.Accounts.User => :id,
-    Alternera.Accounts.GuestLogin => :user_id
+    Alternera.Accounts.GuestLogin => :user_id,
+    # `:with_guests` (the escape hatch, reviewed below): their own
+    # membership, which `GuestAuth` reads.
+    Alternera.Accounts.UserTenantMembership => :user_id,
+    Alternera.Accounts.ClientApiKey => {:handled, :client_id},
+    Alternera.Accounts.ClientApiKey.Version => {:handled, :client_id},
+    Alternera.Accounts.ClientPart => {:handled, :client_id},
+    Alternera.Accounts.ClientPart.Version => {:handled, :client_id}
   }
 
   # Routes a guest reaches that an anonymous visitor does not, and why.
@@ -92,41 +111,51 @@ defmodule AlterneraWeb.GuestSweepTest do
       })
 
     {:ok, _} = People.set_part(sam, erp, admin, :decides)
+    shop = create_client(tenant, %{display_name: "Web shop"})
+    warehouse = create_client(tenant, %{display_name: "Warehouse"})
+    {:ok, sam} = People.get(tenant.id, admin, sam.id)
+    {:ok, _} = People.set_client_part(sam, shop, admin, true)
     {:ok, sam} = People.get(tenant.id, admin, sam.id)
     {:ok, _} = Guests.invite(sam, admin, %{"email" => sam.email})
     login = GuestLogins.of_person(tenant.id, sam.id)
-    {:ok, guest} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, guest, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
     {:ok, guest} = Ash.get(User, guest.id, actor: SystemActor.new())
+
+    {:ok, shop_key, _text} = ClientKeys.make(tenant.id, shop.id, "checkout", admin)
+    {:ok, warehouse_key, _text} = ClientKeys.make(tenant.id, warehouse.id, "stock", admin)
 
     {:ok, types} = Types.list(tenant.id, admin)
     type = hd(types)
 
-    for {title, requester, systems} <- [
-          {"Orders into the ERP", admin, [erp]},
-          {"Leads into the CRM", admin, [crm]},
-          {"Sam's own", guest, [erp]}
-        ] do
-      request =
-        Ash.create!(
-          Intake,
-          %{
-            title: title,
-            intake_type_id: type.id,
-            source_text: "Please. " <> title,
-            requester_id: requester.id,
-            systems: Enum.map(systems, &%{"id" => &1.id, "role" => "receives"})
-          },
-          action: :ask,
-          actor: SystemActor.new(),
-          tenant: tenant.id
-        )
+    requests =
+      for {title, requester, systems} <- [
+            {"Orders into the ERP", admin, [erp]},
+            {"Leads into the CRM", admin, [crm]},
+            {"Sam's own", guest, [erp]}
+          ] do
+        request =
+          Ash.create!(
+            Intake,
+            %{
+              title: title,
+              intake_type_id: type.id,
+              source_text: "Please. " <> title,
+              requester_id: requester.id,
+              systems: Enum.map(systems, &%{"id" => &1.id, "role" => "receives"})
+            },
+            action: :ask,
+            actor: SystemActor.new(),
+            tenant: tenant.id
+          )
 
-      {:ok, _} =
-        Threads.add_message(tenant.id, admin, {:intake, request.id}, %{
-          kind: :note,
-          body: "On " <> title
-        })
-    end
+        {:ok, _} =
+          Threads.add_message(tenant.id, admin, {:intake, request.id}, %{
+            kind: :note,
+            body: "On " <> title
+          })
+
+        request.id
+      end
 
     {:ok, _} =
       Threads.add_message(tenant.id, admin, {:system, erp.id}, %{
@@ -138,9 +167,32 @@ defmodule AlterneraWeb.GuestSweepTest do
       tenant: tenant,
       admin: admin,
       guest: guest,
+      shop: shop,
       guest_conn: log_in_user(conn, guest),
-      anon_conn: conn
+      anon_conn: conn,
+      ids:
+        [erp.id, crm.id, sam.id, shop.id, warehouse.id, shop_key.id, warehouse_key.id] ++
+          requests
     }
+  end
+
+  # A member of another tenant who is a guest of this one, signed in.
+  defp hybrid(ctx) do
+    home = create_tenant(%{name: "Northwind"})
+    user = create_user(%{current_tenant_id: home.id})
+
+    {:ok, ann} =
+      People.create(ctx.tenant.id, ctx.admin, %{name: "Ann Lee", email: to_string(user.email)})
+
+    {:ok, _} = Guests.invite(ann, ctx.admin, %{"email" => to_string(user.email)})
+    :ok = GuestLogins.accept_signed_in(GuestLogins.of_person(ctx.tenant.id, ann.id), user)
+    conn = log_in_user(build_conn(), user)
+    # Visiting the guest pages here does not move the member's tenant.
+    {:ok, _view, _html} = live(conn, "/guest?tenant=#{ctx.tenant.id}")
+    user = Ash.get!(User, user.id, actor: SystemActor.new())
+    assert user.current_tenant_id == home.id
+    assert user.guest_tenant_id == ctx.tenant.id
+    {user, conn}
   end
 
   test "the guest has a membership with the role Guest, which no member read sees", ctx do
@@ -156,34 +208,70 @@ defmodule AlterneraWeb.GuestSweepTest do
   end
 
   test "no resource gives a guest anything to read", ctx do
+    assert_reads_nothing(ctx.guest, ctx, true)
+  end
+
+  test "no resource gives a member of another tenant anything to read here as a guest", ctx do
+    {user, _conn} = hybrid(ctx)
+    assert_reads_nothing(user, ctx, false)
+  end
+
+  # Every read action without a required argument, as `actor` in the
+  # guest's tenant. A primary read must not fail for another reason; the
+  # others may need what a caller gives them, so an error there is a
+  # refusal.
+  defp assert_reads_nothing(actor, ctx, handles?) do
     checked =
-      for resource <- resources(), Authorizer in Info.authorizers(resource) do
-        {resource, guest_read(resource, ctx)}
-      end
+      for resource <- resources(),
+          Authorizer in Info.authorizers(resource),
+          action <- reads(resource),
+          do: {resource, action, guest_read(resource, action, actor, ctx)}
 
     leaks =
-      for {resource, {:rows, rows}} <- checked,
-          field <- [@readable[resource]],
-          is_nil(field) or Enum.any?(rows, &(Map.get(&1, field) != ctx.guest.id)) do
-        {inspect(resource), length(rows)}
+      for {resource, action, {:rows, rows}} <- checked,
+          not Enum.all?(rows, &readable?(resource, &1, actor, ctx, handles?)) do
+        {inspect(resource), action.name, length(rows)}
       end
 
-    assert leaks == [], "a guest reads rows of: #{inspect(leaks)}"
+    assert leaks == [], "#{actor.email} reads rows of: #{inspect(leaks)}"
 
-    # Every resource was read: none failed for another reason.
-    assert for({resource, :error} <- checked, do: resource) == []
+    failed = for {resource, %{primary?: true}, :error} <- checked, do: resource
+    assert failed == []
+  end
+
+  # A member of another tenant reads that tenant's row, never this one's.
+  defp readable?(Alternera.Accounts.Tenant, row, actor, ctx, _handles?),
+    do: actor.current_tenant_id == row.id and row.id != ctx.tenant.id
+
+  defp readable?(resource, row, actor, ctx, handles?) do
+    case @readable[resource] do
+      {:handled, field} -> handles? and Map.get(row, field) == ctx.shop.id
+      nil -> false
+      field -> Map.get(row, field) == actor.id
+    end
   end
 
   test "every page refuses a guest or shows what anyone sees", ctx do
+    assert_routes_refused(ctx.guest_conn, ctx, [:get])
+  end
+
+  test "every route that writes refuses a guest or does what it does for anyone", ctx do
+    assert_routes_refused(ctx.guest_conn, ctx, [:post, :put, :patch, :delete])
+  end
+
+  # Each route with a random id and with each real row's id in its id
+  # params: refused, or the same as for an anonymous visitor.
+  defp assert_routes_refused(conn, ctx, verbs) do
     reached =
       for route <- AlterneraWeb.Router.__routes__(),
-          route.verb == :get,
+          route.verb in verbs,
           not Map.has_key?(@guest_routes, route.path),
-          path <- [fill(route.path, ctx.tenant.id)],
-          guest <- [status(ctx.guest_conn, path)],
+          path <- fills(route.path, ctx),
+          guest <- [status(conn, route.verb, path)],
           not refused?(guest),
-          guest != status(ctx.anon_conn, path),
-          do: {route.path, guest}
+          guest != status(ctx.anon_conn, route.verb, path),
+          uniq: true,
+          do: {route.verb, route.path, guest}
 
     assert reached == [], "a guest reaches: #{inspect(reached)}"
   end
@@ -194,6 +282,33 @@ defmodule AlterneraWeb.GuestSweepTest do
 
     conn = post(ctx.guest_conn, "/api/json/saved_searches", %{})
     assert conn.status == 403
+  end
+
+  test "every API door refuses a guest's session token used as a bearer token", ctx do
+    token = get_session(ctx.guest_conn, "user_token") || session_token(ctx.guest)
+    bearer = "Bearer " <> token
+
+    for {method, path, body} <- [
+          {:get, "/api/json/tenants/#{ctx.tenant.id}/memberships", nil},
+          {:post, "/api/json/saved_searches", %{}},
+          {:post, "/api/json/api_keys", %{}},
+          {:patch, "/api/json/users/#{ctx.guest.id}/preferences", %{}},
+          {:get, "/api/json/users/#{ctx.guest.id}", nil}
+        ] do
+      conn =
+        build_conn()
+        |> put_req_header("authorization", bearer)
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> dispatch(@endpoint, method, path, body && Jason.encode!(body))
+
+      assert conn.status in [401, 403, 404],
+             "#{method} #{path} answered #{conn.status} to a guest's bearer token"
+    end
+  end
+
+  defp session_token(user) do
+    {:ok, token, _claims} = AshAuthentication.Jwt.token_for_user(user)
+    token
   end
 
   test "a key of a guest gets no tenant over MCP or the API", ctx do
@@ -263,11 +378,21 @@ defmodule AlterneraWeb.GuestSweepTest do
         do: module
   end
 
-  defp guest_read(resource, ctx) do
-    case Info.primary_action(resource, :read) do
-      nil -> :no_read
-      action -> resource |> recent() |> Ash.read(read_opts(resource, action, ctx)) |> outcome()
-    end
+  # Read actions that can be called with no argument.
+  defp reads(resource) do
+    for %{type: :read} = action <- Info.actions(resource),
+        Enum.all?(action.arguments, &(&1.allow_nil? or not is_nil(&1.default))),
+        do: action
+  end
+
+  defp guest_read(resource, action, actor, ctx) do
+    {page, opts} = Keyword.pop(read_opts(resource, action, actor, ctx), :page)
+
+    resource
+    |> recent()
+    |> Ash.Query.for_read(action.name, %{}, opts)
+    |> Ash.read(if(page, do: [page: page], else: []))
+    |> outcome()
   rescue
     _ -> :error
   end
@@ -283,8 +408,8 @@ defmodule AlterneraWeb.GuestSweepTest do
     end
   end
 
-  defp read_opts(resource, action, ctx) do
-    opts = [actor: ctx.guest, authorize?: true]
+  defp read_opts(resource, action, actor, ctx) do
+    opts = [actor: actor, authorize?: true]
 
     opts =
       if Info.multitenancy_strategy(resource), do: [{:tenant, ctx.tenant.id} | opts], else: opts
@@ -303,16 +428,24 @@ defmodule AlterneraWeb.GuestSweepTest do
   # ── routes ──────────────────────────────────────────────────────────
 
   # The guest's own tenant wherever a route names a tenant, and on the
-  # query for the routes that take it there.
-  defp fill(path, tenant_id) do
-    Regex.replace(~r{:[a-z_]+|\*[a-z_]+}, path, fn
-      ":tenant_id" -> tenant_id
-      _ -> Ecto.UUID.generate()
-    end) <> "?tenant_id=" <> tenant_id
+  # query for the routes that take it there; every other param a random id
+  # and then, for a route that takes one, each real row's id.
+  defp fills(path, ctx) do
+    with_ids =
+      if Regex.match?(~r{:[a-z_]*id\b}, String.replace(path, ":tenant_id", "")),
+        do: ctx.ids,
+        else: []
+
+    for id <- [nil | with_ids] do
+      Regex.replace(~r{:[a-z_]+|\*[a-z_]+}, path, fn
+        ":tenant_id" -> ctx.tenant.id
+        param -> if id && String.ends_with?(param, "id"), do: id, else: Ecto.UUID.generate()
+      end) <> "?tenant_id=" <> ctx.tenant.id
+    end
   end
 
-  defp status(conn, path) do
-    conn = get(conn, path)
+  defp status(conn, verb, path) do
+    conn = dispatch(conn, @endpoint, verb, path, nil)
 
     case conn.status do
       status when status in 300..399 -> {:redirect, redirect_target(conn)}

@@ -273,6 +273,20 @@
 
         <%!-- ACCESS --%>
         <section :if={@tab == "access"} id="person-access-tab">
+          <.callout :if={@passed_on} kind={:info} id="person-passed-on" class="mb-4">
+            <:title>{@passed_on.title}</:title>
+            <p>{@passed_on.note}</p>
+            <.code_block id="person-passed-on-url" label="The address" phx-no-format>{@passed_on.url}</.code_block>
+            <.alternera_button
+              id="person-passed-on-done"
+              variant="secondary"
+              size="sm"
+              class="mt-3"
+              phx-click="passed_on_done"
+            >
+              I have passed it on
+            </.alternera_button>
+          </.callout>
           <%= cond do %>
             <% @person.user && @access in [:admin, :member] -> %>
               <div class="alternera-card p-4 alternera-login" id="person-login">
@@ -306,24 +320,24 @@
                     )} · not opened yet
                   </small>
                 </div>
-                <button
-                  :if={@can_admin}
-                  type="button"
+                <.alternera_button
+                  :if={@can_admin and @mail_on}
                   id="person-see-mail"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  variant="secondary"
+                  size="sm"
                   phx-click="see_mail"
                 >
                   See the mail
-                </button>
-                <button
+                </.alternera_button>
+                <.alternera_button
                   :if={@can_admin}
-                  type="button"
                   id="person-invite-again"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  variant="secondary"
+                  size="sm"
                   phx-click="invite_again"
                 >
-                  Send again
-                </button>
+                  {if @mail_on, do: "Send again", else: "Make a new invitation"}
+                </.alternera_button>
                 <button
                   :if={@can_admin}
                   type="button"
@@ -349,25 +363,46 @@
                     )} · {devices_words(@devices)}
                   </small>
                 </div>
-                <button
-                  :if={@can_admin}
-                  type="button"
-                  id="person-sign-out-everywhere"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                  phx-click="sign_out_everywhere"
-                >
-                  Sign {name} out everywhere
-                </button>
-                <button
-                  :if={@can_admin}
-                  type="button"
-                  id="person-take-login-away"
-                  class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
-                  phx-click="take_login_away"
-                  data-confirm={"Take #{name}'s login away? #{name} is signed out at once, keeps the parts and what they wrote, and hears by mail as before."}
-                >
-                  Take the login away
-                </button>
+                <div :if={@can_admin} class="flex flex-wrap gap-2" id="person-guest-actions">
+                  <%!-- Ending sessions and making a sign-in link touch the
+                       user's account itself: offered only when this login
+                       is all they have (`GuestLogins.only_here?/2`). --%>
+                  <.alternera_button
+                    :if={@only_here and not @mail_on and @login.sign_in_with == :link}
+                    id="person-sign-in-link"
+                    variant="secondary"
+                    size="sm"
+                    phx-click="sign_in_link"
+                    title="Mail is not set up, so the link a guest asks for cannot arrive"
+                  >
+                    Make a sign-in link
+                  </.alternera_button>
+                  <.alternera_button
+                    :if={@only_here}
+                    id="person-sign-out-everywhere"
+                    variant="secondary"
+                    size="sm"
+                    phx-click="sign_out_everywhere"
+                  >
+                    Sign {name} out everywhere
+                  </.alternera_button>
+                  <.alternera_button
+                    id="person-take-login-away"
+                    variant="danger-outline"
+                    size="sm"
+                    phx-click="take_login_away"
+                    data-confirm={
+                      if(@only_here,
+                        do:
+                          "Take #{name}'s login away? #{name} is signed out at once, keeps the parts and what they wrote, and hears by mail as before.",
+                        else:
+                          "Take #{name}'s login away? #{name} loses their view of this tenant at once, keeps the parts and what they wrote, and hears by mail as before. Their own login elsewhere stays."
+                      )
+                    }
+                  >
+                    Take the login away
+                  </.alternera_button>
+                </div>
               </div>
             <% @invite_form -> %>
               <.form
@@ -415,7 +450,7 @@
                 <div class="alternera-invite-row">
                   <span>{name} signs in with</span>
                   <div class="alternera-how" role="radiogroup" aria-label={"How #{name} signs in"}>
-                    <label>
+                    <label :if={@mail_on}>
                       <input
                         class="alternera-radio"
                         type="radio"
@@ -443,6 +478,9 @@
                         <small>Set the first time. You never see it.</small>
                       </span>
                     </label>
+                    <p :if={not @mail_on} class="alternera-invite-note" id="person-invite-no-mail">
+                      Mail is not set up, so a link by mail is not offered, and you pass the invitation on yourself: its address is shown once it is made.
+                    </p>
                   </div>
                 </div>
                 <div class="alternera-invite-row">
@@ -475,7 +513,7 @@
                     id="person-invite-send"
                     class="alternera-btn alternera-btn-primary"
                   >
-                    Send the invitation
+                    {if @mail_on, do: "Send the invitation", else: "Make the invitation"}
                   </button>
                 </div>
               </.form>

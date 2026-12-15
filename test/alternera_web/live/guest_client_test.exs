@@ -16,6 +16,7 @@ defmodule AlterneraWeb.GuestClientTest do
   alias Alternera.Accounts.{ClientKeys, GuestLogins, User}
   alias Alternera.Landscape.{Guests, People, Systems}
   alias Alternera.SystemActor
+  alias AlterneraWeb.GuestLive.Client
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -33,7 +34,7 @@ defmodule AlterneraWeb.GuestClientTest do
     {:ok, _} = People.set_part(anna, shop_system, admin, :decides)
     {:ok, _} = Guests.invite(anna, admin, %{"email" => anna.email})
     login = GuestLogins.of_person(tenant.id, anna.id)
-    {:ok, user} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
     {:ok, anna} = People.get(tenant.id, admin, anna.id)
     {:ok, checkout, _text} = ClientKeys.make(tenant.id, shop.id, "checkout", admin)
@@ -125,6 +126,18 @@ defmodule AlterneraWeb.GuestClientTest do
     assert html =~ "You replaced the key"
     assert html =~ "You made the key"
     assert html =~ "Tom Baker made the key"
+    # Each line says when, to the minute.
+    assert html =~ ~r/\d{1,2} \w{3} \d{2}:\d{2} UTC/
+  end
+
+  test "a key log line names a person by name and keeps an address as written" do
+    entry = %{who: %{name: nil, email: "admin@example.com"}, what: :made, name: "checkout"}
+
+    assert Client.log_line(entry, %{id: "me"}) =~
+             ~r/^admin@example\.com made/
+
+    named = %{entry | who: %{name: "Tom Baker", email: "tom@example.com"}}
+    assert Client.log_line(named, %{id: "me"}) =~ ~r/^Tom Baker made/
   end
 
   test "another client stays out of the guest's view", ctx do
