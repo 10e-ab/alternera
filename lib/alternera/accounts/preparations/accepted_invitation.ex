@@ -8,9 +8,12 @@ defmodule Alternera.Accounts.Preparations.AcceptedInvitation do
   `/auth/user/invitation` without accepting it signs nobody in.
 
   The token's signature, expiry and revocation are checked by
-  AshAuthentication's `SignInPreparation`, which runs after this one; a
-  token withdrawn before it was posted is revoked, so it fails there. Once
-  the sign-in has found the user, the login lets go of the jti
+  AshAuthentication's `SignInPreparation`, the next preparation, in its
+  `prepare` (`Jwt.verify/3`): a token that fails, a withdrawn one included,
+  filters the query to nobody, so the hook below finds no user and the
+  login keeps its jti. Read after_action hooks run newest first, so that
+  preparation's sign-in hook runs before this one, and an error there stops
+  the chain. Only a sign-in that has succeeded lets go of the jti
   (`GuestLogins.invitation_used/1`): the token is used up.
   """
   use Ash.Resource.Preparation
