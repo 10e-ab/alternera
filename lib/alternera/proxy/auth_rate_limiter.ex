@@ -1,4 +1,6 @@
 defmodule Alternera.Proxy.AuthRateLimiter do
+  # Above the moduledoc, which interpolates it: an attribute is only
+  # readable after its definition.
   @blocked_lookups_per_second 5
 
   @moduledoc """
