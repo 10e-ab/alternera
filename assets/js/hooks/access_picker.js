@@ -45,6 +45,10 @@ const AccessPicker = {
     this.filter();
   },
 
+  // Lower-cased on purpose, for adding too: only the Groups picker adds,
+  // and a group name is lower-case only (the `access_groups` constraint;
+  // `AccessFields.parse_groups/1` lower-cases what is posted), so the
+  // "Add …" row shows the name as it will be stored.
   query() {
     return this.search.value.trim().toLowerCase();
   },
