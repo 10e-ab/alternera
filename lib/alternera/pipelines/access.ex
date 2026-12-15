@@ -37,6 +37,7 @@ defmodule Alternera.Pipelines.Access do
   alias Alternera.Pipelines.ErrorAnswer
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Runner.Error
+  alias Alternera.RegexCache
   alias Ash.Resource.Info, as: ResourceInfo
 
   @doc """
@@ -99,7 +100,10 @@ defmodule Alternera.Pipelines.Access do
   defp constraints(field), do: ResourceInfo.attribute(Pipeline, field).constraints
 
   defp problem(values, pattern, rule) do
-    case Enum.reject(List.wrap(values), &(is_binary(&1) and Regex.match?(pattern, &1))) do
+    case Enum.reject(
+           List.wrap(values),
+           &(is_binary(&1) and RegexCache.match_compiled?(pattern, &1))
+         ) do
       [] -> nil
       bad -> "#{Enum.map_join(bad, ", ", &inspect/1)}: #{rule}"
     end
