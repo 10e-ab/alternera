@@ -41,6 +41,12 @@ defmodule AlterneraWeb.GuestSweepTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  # The first sweep to run loads every module of every application to find
+  # the resources (about 6 s on a quiet machine; a domain list would miss
+  # the resource packages and fixtures). On a busy CI runner, with the
+  # other async tests loading code too, that passed the default 60 s.
+  @moduletag timeout: 180_000
+
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest, only: [live: 2]
 
