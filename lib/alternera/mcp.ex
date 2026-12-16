@@ -321,8 +321,9 @@ defmodule Alternera.Mcp do
       pipeline: callers (transitive: also through others), calls, tests,
       tests mocking its steps; no name: every pipeline with its callers
       and calls (finds private pipelines nothing calls). plugin: its
-      steps; if_turned_off: those that would fail or skip. store, context, var, input, inner, step_output: places that
-      read, write or declare it. step: also the tests that mock its call.
+      steps; if_turned_off: those that would fail or skip. store,
+      context, var, input, inner, step_output: places that read, write
+      or declare it. step: also the tests that mock its call.
       secret: steps using it. No name: every name of the kind, counted.
       """
     end

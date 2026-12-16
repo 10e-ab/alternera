@@ -234,13 +234,15 @@ defmodule Alternera.Pipelines.PluginUsage do
   # not take it, and one that propagates passes it on: neither counts.
   defp taken(node) do
     node
-    |> get_any("catches")
+    |> get_any("catches", :catches)
     |> List.wrap()
     |> Enum.filter(fn handler ->
-      is_map(handler) and List.wrap(get_any(handler, "when")) == [] and
-        get_any(handler, "then") not in ["propagate", :propagate]
+      is_map(handler) and List.wrap(get_any(handler, "when", :when)) == [] and
+        get_any(handler, "then", :then) not in ["propagate", :propagate]
     end)
-    |> Enum.reduce([], fn handler, acc -> widen(acc, types(get_any(handler, "errors"))) end)
+    |> Enum.reduce([], fn handler, acc ->
+      widen(acc, types(get_any(handler, "errors", :errors)))
+    end)
   end
 
   defp types(errors) when is_list(errors) do
@@ -250,7 +252,12 @@ defmodule Alternera.Pipelines.PluginUsage do
 
   defp types(_none), do: :any
 
-  defp get_any(map, key), do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
+  defp get_any(map, key, atom) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> value
+      :error -> Map.get(map, atom)
+    end
+  end
 
   # The tenant's other stored pipelines that call `row` by id or name.
   defp callers(row, tenant_rows) do
