@@ -61,6 +61,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PluginRegistry
   alias Alternera.Pipelines.Refs.Walk
+  alias Alternera.Pipelines.Revisions
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
   alias Alternera.Pipelines.Semver
@@ -805,22 +806,28 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   @doc """
   The steps of `tenant_id`'s stored pipelines that name the definition
   `name`, as `"<pipeline> (step <step>)"`: `{:ok, uses}` or `:error`
-  (logged). A delete or a rename of the definition is refused while there
-  are any (`ApiDefinitions.NotInUse`).
+  (logged). A pipeline whose released revision is not its stored one
+  counts that revision's steps too, as `"<pipeline> (released, step
+  <step>)"`: live traffic runs it, and a step whose definition is gone
+  cannot be prepared and fails the request. A delete or a rename of the
+  definition is refused while there are any (`ApiDefinitions.NotInUse`).
   """
   @spec used_by(String.t(), String.t()) :: {:ok, [String.t()]} | :error
   def used_by(tenant_id, name) do
     Pipeline
     |> Ash.Query.filter(tenant_id == ^tenant_id)
-    |> Ash.Query.select([:id, :name | Flow.keys()])
+    |> Ash.Query.select([:id, :name, :revision, :released_revision | Flow.keys()])
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, pipelines} ->
         uses =
           for pipeline <- Enum.sort_by(pipelines, & &1.name),
-              {entry, _key, ^name, _version, _mode} <- named(Flow.sections(pipeline)),
+              {where, lists} <- [
+                {"", Flow.sections(pipeline)} | released_lists(tenant_id, pipeline)
+              ],
+              {entry, _key, ^name, _version, _mode} <- named(lists),
               uniq: true,
-              do: "#{pipeline.name} (step #{entry.label})"
+              do: "#{pipeline.name} (#{where}step #{entry.label})"
 
         {:ok, uses}
 
@@ -833,6 +840,19 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         :error
     end
   end
+
+  # The released revision's sections, when the release runs another
+  # revision than the stored one. A revision that cannot be read is logged
+  # by `Revisions.fetch/3` and adds nothing.
+  defp released_lists(tenant_id, %{released_revision: released, revision: current} = pipeline)
+       when is_integer(released) and released != current do
+    case Revisions.fetch(tenant_id, pipeline.id, released) do
+      {:ok, revision, _saved_at} -> [{"released, ", Flow.sections(revision)}]
+      {:error, _reason} -> []
+    end
+  end
+
+  defp released_lists(_tenant_id, _pipeline), do: []
 
   defp field_error(key, name, names) when is_binary(name) and name != "" do
     cond do

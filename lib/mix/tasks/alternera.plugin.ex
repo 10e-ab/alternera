@@ -51,10 +51,15 @@ defmodule Mix.Tasks.Alternera.Plugin do
   ## remove
 
   Takes the package's dep and its plugin modules out of
-  `config/plugins.exs`, deletes the file (and `plugins.lock` with its base) when nothing
-  is left in it, and warns when stored pipelines in this environment's
-  database hold steps of its plugins: those steps show as not installed
-  until it is added back.
+  `config/plugins.exs`, and deletes the file (and `plugins.lock` with its
+  base) when nothing is left in it.
+
+  First it reads this environment's database for the enabled steps of the
+  package's plugins (`Pipelines.PluginUsage.unavailable_steps/2`): once
+  the package is gone such a step cannot be prepared, so it fails the
+  requests that reach it, or is skipped when its error policy is
+  `continue`. When there are any, or the database cannot be read, it lists
+  them and asks before removing; `--yes` removes without asking.
 
   ## list
 
@@ -90,7 +95,7 @@ defmodule Mix.Tasks.Alternera.Plugin do
     Mix.raise("""
     Usage:
         mix alternera.plugin add <package> [--version REQ | --git URL --tag TAG | --path DIR] [--only Module,...]
-        mix alternera.plugin remove <package>
+        mix alternera.plugin remove <package> [--yes]
         mix alternera.plugin list\
     """)
   end
@@ -265,21 +270,43 @@ defmodule Mix.Tasks.Alternera.Plugin do
   ## remove
 
   defp remove(args) do
-    package =
-      case args do
-        [package] -> package_name!(package)
-        _other -> Mix.raise("mix alternera.plugin remove takes one package name")
-      end
-
+    {package, yes?} = remove_args!(args)
     refuse_built_in!(package)
     list = read_list()
     dep = dep_for(list, package) || Mix.raise("#{package} is not in #{@plugins_file}")
 
     Mix.Task.run("compile")
     ids = list.plugins |> Enum.filter(&belongs_to?(&1, package)) |> Enum.map(&plugin_id/1)
-    modules = Enum.filter(list.plugins, &belongs_to?(&1, package))
-    list = %{list | deps: List.delete(list.deps, dep), plugins: list.plugins -- modules}
 
+    unless yes? or removal_confirmed?(package, ids) do
+      Mix.raise(
+        "#{package} was not removed. Run it with --yes to remove it without asking " <>
+          "(a script with no terminal to answer on needs it)"
+      )
+    end
+
+    modules = Enum.filter(list.plugins, &belongs_to?(&1, package))
+
+    write_without(
+      %{list | deps: List.delete(list.deps, dep), plugins: list.plugins -- modules},
+      package
+    )
+
+    Mix.shell().info("Next: restart the server, or rebuild the image.")
+  end
+
+  defp remove_args!(args) do
+    {opts, rest, invalid} = OptionParser.parse(args, strict: [yes: :boolean])
+    invalid == [] || Mix.raise("Unknown or invalid options: #{inspect(invalid)}")
+
+    case rest do
+      [package] -> {package_name!(package), Keyword.get(opts, :yes, false)}
+      _other -> Mix.raise("mix alternera.plugin remove takes one package name")
+    end
+  end
+
+  # Writes the list without the package, or removes the files when nothing is left.
+  defp write_without(list, package) do
     if list.deps == [] and list.plugins == [] and list.resource_domains == [] do
       File.rm!(@plugins_file)
       if File.exists?(@plugins_lock), do: File.rm!(@plugins_lock)
@@ -293,44 +320,77 @@ defmodule Mix.Tasks.Alternera.Plugin do
       mix!(["deps.unlock", "--unused"])
       Mix.shell().info("Removed #{package} from #{@plugins_file}")
     end
-
-    warn_about_pipelines(ids)
-    Mix.shell().info("Next: restart the server, or rebuild the image.")
   end
 
   defp belongs_to?(module, package) do
     Code.ensure_loaded?(module) and :application.get_application(module) == {:ok, package}
   end
 
-  defp warn_about_pipelines([]), do: :ok
+  # Whether to go on: at once when no enabled step uses the package's
+  # plugins, else after listing them and asking on `shell`.
+  @doc false
+  def removal_confirmed?(package, ids, shell \\ Mix.shell())
 
-  defp warn_about_pipelines(ids) do
-    case with_repo(fn -> PluginUsage.pipelines_using(ids) end) do
-      {:ok, {:ok, usage}} ->
-        for {id, [_ | _] = pipelines} <- usage do
-          Mix.shell().error(
-            "Pipelines hold steps of #{id}, which show as not installed until it is added back:\n" <>
-              Enum.map_join(pipelines, "\n", &"  #{&1.tenant_slug || &1.tenant_id}: #{&1.name}")
-          )
-        end
+  def removal_confirmed?(_package, [], _shell), do: true
 
-        :ok
+  def removal_confirmed?(package, ids, shell) do
+    case with_repo(fn -> PluginUsage.unavailable_steps(ids) end) do
+      {:ok, {:ok, []}} ->
+        true
+
+      {:ok, {:ok, affected}} ->
+        %{failing: failing, skipped: skipped, caught: caught} = PluginUsage.counts(affected)
+
+        shell.error(
+          "Once #{package} is removed, these steps cannot run (#{failing} fail the requests " <>
+            "that reach them, #{caught} fail into a catch that takes it, #{skipped} are " <>
+            "skipped under their error policy continue):\n" <>
+            Enum.map_join(affected, "\n", &affected_text/1)
+        )
+
+        shell.yes?("Remove #{package} anyway?")
 
       {:ok, {:error, reason}} ->
-        Mix.shell().error("Could not check the stored pipelines: #{inspect(reason)}")
+        shell.error("Could not check the stored pipelines: #{inspect(reason)}")
+        shell.yes?("Remove #{package} without knowing which steps would fail?")
 
       {:error, reason} ->
         Logger.warning(
           "mix alternera.plugin: no database to check pipelines in: #{inspect(reason)}"
         )
 
-        Mix.shell().error("Could not check the stored pipelines: #{inspect(reason)}")
+        shell.error("Could not check the stored pipelines: #{inspect(reason)}")
+        shell.yes?("Remove #{package} without knowing which steps would fail?")
     end
   end
 
+  defp affected_text(pipeline) do
+    steps =
+      Enum.map_join(pipeline.steps, ", ", fn
+        %{label: label, effect: :failing} -> "#{label} (fails)"
+        %{label: label, effect: :caught} -> "#{label} (caught)"
+        %{label: label, effect: :skipped} -> "#{label} (skipped)"
+      end)
+
+    callers =
+      case pipeline.callers do
+        [] -> ""
+        callers -> "; called by " <> Enum.map_join(callers, ", ", & &1.name)
+      end
+
+    "  #{pipeline.tenant_slug || pipeline.tenant_id}: #{pipeline.name}: #{steps}#{callers}"
+  end
+
   # The repo alone, not the application: the proxy's ports may be taken by
-  # a running server.
+  # a running server. One already running (the task called from a running
+  # node, or a test) is used as it is.
   defp with_repo(fun) do
+    if Process.whereis(Alternera.Repo),
+      do: {:ok, fun.()},
+      else: start_repo(fun)
+  end
+
+  defp start_repo(fun) do
     Mix.Task.run("app.config")
 
     with {:ok, _apps} <- Application.ensure_all_started(:ecto_sql),

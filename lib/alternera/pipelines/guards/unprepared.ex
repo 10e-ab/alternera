@@ -1,8 +1,8 @@
 defmodule Alternera.Pipelines.Guards.Unprepared do
   @moduledoc """
   What a Throttle or Circuit breaker container enters when its plugin
-  could not be prepared from its settings (`Runner.Prepare`, which logs
-  why). It refuses every call with its kind's
+  could not be prepared from its settings, is not installed or is turned
+  off (`Runner.Prepare`, which logs why). It refuses every call with its kind's
   refusal, so a container that cannot gate never lets calls through
   ungated. The statuses are the kinds' own (`Guards.refusal_status/1`).
   """

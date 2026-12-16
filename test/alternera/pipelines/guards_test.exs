@@ -324,6 +324,21 @@ defmodule Alternera.Pipelines.GuardsTest do
       assert second - first >= 900
     end
 
+    test "a container whose plugin is turned off refuses every call" do
+      Alternera.ScopedEnv.put_test_override(:plugin_pins, %{"throttle" => false})
+
+      node = %{
+        "type" => "around",
+        "plugin" => "throttle",
+        "settings" => %{"name" => unique("off"), "calls" => 100, "per_ms" => 1_000},
+        "id" => "t",
+        "steps" => [%{"id" => "call", "plugin" => "request", "settings" => settings()}]
+      }
+
+      assert %Result{status: :error, error: %Error{type: "throttled"}} = run([node])
+      assert calls_made() == []
+    end
+
     test "an open breaker fails the call circuit_open, and a try catches it" do
       name = unique("erp")
       script(List.duplicate({:error, "connection", "refused"}, 2))

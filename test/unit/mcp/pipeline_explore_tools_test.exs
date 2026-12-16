@@ -344,4 +344,54 @@ defmodule Alternera.Mcp.PipelineExploreToolsTest do
 
     assert Exception.message(error) =~ ~s(No pipeline is named or has the id "nowhere")
   end
+
+  test "a plugin's references say what turning it off would take down", ctx do
+    Alternera.Pipelines.Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: ctx.tenant.id,
+      name: "gated",
+      host_pattern: "api.example.com",
+      before: [
+        %{"id" => "must", "plugin" => "fail", "settings" => %{"message" => "no"}},
+        %{
+          "id" => "may",
+          "plugin" => "fail",
+          "on_error" => "continue",
+          "settings" => %{"message" => "no"}
+        },
+        %{"id" => "parked", "plugin" => "fail", "enabled" => false, "settings" => %{}}
+      ]
+    })
+    |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    assert {:ok, %{if_turned_off: impact}} =
+             run(ctx, :find_pipeline_references, %{kind: "plugin", name: "fail"})
+
+    assert %{failing_steps: 1, skipped_steps: 1, pipelines: [%{pipeline: "gated", steps: steps}]} =
+             impact
+
+    assert steps == [%{step: "must", effect: "failing"}, %{step: "may", effect: "skipped"}]
+    assert %{pipelines: [%{called_by: []}], caught_steps: 0} = impact
+
+    # The pipeline argument narrows it as it narrows the places.
+    Alternera.Pipelines.Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: ctx.tenant.id,
+      name: "elsewhere",
+      host_pattern: "other.example.com",
+      before: [%{"id" => "also", "plugin" => "fail", "settings" => %{"message" => "no"}}]
+    })
+    |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    assert {:ok, %{if_turned_off: %{pipelines: [%{pipeline: "elsewhere"}], failing_steps: 1}}} =
+             run(ctx, :find_pipeline_references, %{
+               kind: "plugin",
+               name: "fail",
+               pipeline: "elsewhere"
+             })
+
+    # Only a named plugin's answer carries it.
+    assert {:ok, overview} = run(ctx, :find_pipeline_references, %{kind: "plugin"})
+    refute Map.has_key?(overview, :if_turned_off)
+  end
 end

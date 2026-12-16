@@ -66,6 +66,134 @@ defmodule AlterneraWeb.Admin.PluginsTabTest do
     assert has_element?(view, "#plugin-fail-state", "Off for every tenant")
   end
 
+  test "the confirm says which steps fail requests and which are skipped; disabled ones are left out",
+       %{conn: conn, tenant: tenant} do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "gated",
+      host_pattern: "api.example.com",
+      before: [
+        %{"id" => "must", "plugin" => "fail", "settings" => %{"message" => "no"}},
+        %{
+          "id" => "may",
+          "plugin" => "fail",
+          "on_error" => "continue",
+          "settings" => %{"message" => "no"}
+        }
+      ]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
+    view |> element("#plugin-fail-switch") |> render_click()
+
+    assert has_element?(view, "#plugin-off-warning", "1 step fails requests, 1 step is skipped")
+    assert has_element?(view, "#plugin-off-pipelines li[data-effect='failing']", "must")
+    assert has_element?(view, "#plugin-off-pipelines li[data-effect='failing']", "Fails requests")
+    assert has_element?(view, "#plugin-off-pipelines li[data-effect='skipped']", "may")
+
+    view |> element("#plugin-off-modal button", "Cancel") |> render_click()
+    refute has_element?(view, "#plugin-off-modal")
+    assert has_element?(view, "#plugin-fail-state", "On")
+  end
+
+  test "turns off without asking when the only steps that use it are disabled", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "parked",
+      host_pattern: "api.example.com",
+      before: [%{"plugin" => "fail", "enabled" => false, "settings" => %{"message" => "no"}}]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
+    assert has_element?(view, "#plugin-fail-pipelines", "1")
+
+    view |> element("#plugin-fail-switch") |> render_click()
+    refute has_element?(view, "#plugin-off-modal")
+    assert has_element?(view, "#plugin-fail-state", "Off for this tenant")
+  end
+
+  test "the confirm marks a caught step and names the pipelines that call one", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    guarded =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "guarded",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "type" => "try",
+            "steps" => [%{"id" => "held", "plugin" => "fail", "settings" => %{"message" => "no"}}],
+            "catches" => [
+              %{
+                "errors" => ["step_unavailable"],
+                "then" => "continue",
+                "steps" => [
+                  %{"plugin" => "respond", "settings" => %{"status" => 503, "body" => "later"}}
+                ]
+              }
+            ]
+          }
+        ]
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "front",
+      host_pattern: "front.example.com",
+      before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => guarded.id}}]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
+    view |> element("#plugin-fail-switch") |> render_click()
+
+    assert has_element?(view, "#plugin-off-warning", "1 step's failure caught")
+    assert has_element?(view, "#plugin-off-pipelines li[data-effect='caught']", "Caught")
+    assert has_element?(view, "#plugin-off-pipelines [data-callers]", "Called by front")
+  end
+
+  test "at the installation, a tenant that turned the plugin off already is not listed", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    fail_pipeline(tenant, "refuses")
+    :ok = PluginSwitches.turn_off("fail", tenant.id, "someone@example.com")
+
+    {:ok, view, _html} = live(conn, "/admin?admin_tab=plugins")
+    view |> element("#plugin-fail-switch") |> render_click()
+
+    refute has_element?(view, "#plugin-off-pipelines", "refuses")
+  end
+
+  test "confirming checks again: a plugin pinned while the dialog was open is not turned off", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    fail_pipeline(tenant, "refuses")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
+    view |> element("#plugin-fail-switch") |> render_click()
+    assert has_element?(view, "#plugin-off-modal")
+
+    Alternera.ScopedEnv.put_test_override(:plugin_pins, %{"fail" => true})
+    view |> element("#plugin-off-confirm") |> render_click()
+
+    refute has_element?(view, "#plugin-off-modal")
+    assert has_element?(view, "#plugins-result", "may not change")
+    assert PluginSwitches.off_reason("fail", tenant.id) == nil
+  end
+
   test "shows the installation settings, not on the tenant page", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, "/admin?admin_tab=plugins")
     assert has_element?(view, "#installation-settings")
