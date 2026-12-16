@@ -230,6 +230,23 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelayTest do
       assert drain_until_closed(ctx.server) == :closed
     end
 
+    # A reserved opcode used to be consumed and dropped with the recorder
+    # alive, so the option never fired.
+    test "a reserved opcode closes the session under close_on_recording_stop", ctx do
+      {_pid, ref} =
+        start_relay(ctx.inbound, ctx.upstream,
+          c2u_recorder: client_recorder(),
+          close_on_recording_stop: true
+        )
+
+      mask = <<1, 2, 3, 4>>
+      reserved = <<1::1, 0::3, 0x3::4, 1::1, 2::7>> <> mask <> <<0, 0>>
+      :ok = :gen_tcp.send(ctx.client, reserved)
+
+      summary = await_relay(ref, 2_000)
+      assert summary.close_reason == :recording_stopped
+    end
+
     test "without it the session goes on, unrecorded", ctx do
       {_pid, ref} = start_relay(ctx.inbound, ctx.upstream, c2u_recorder: client_recorder())
 

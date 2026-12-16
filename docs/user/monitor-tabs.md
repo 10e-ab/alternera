@@ -91,11 +91,16 @@ Two fields appear only when recording fell behind the traffic.
 **Messages Not Recorded** counts messages the relay carried while the
 tenant's recording rate limit had flipped it into passthrough; they still
 count towards the session's bytes but not towards its message counts.
-**Recording Stopped** names the reason recording ended for the session:
-`malformed_frame`, or for a `permessage-deflate` stream
+**Recording Stopped** names the reason recording ended for the session,
+followed by the direction: `malformed_frame` (a frame that breaks the
+WebSocket framing rules), `invalid_control_frame` (a ping, pong or close
+frame over 125 bytes or split in parts), `reserved_opcode` (a frame type
+the protocol does not define), `orphan_continuation` (a continuation
+frame with no message to continue), or for a `permessage-deflate` stream
 `pmd_inflate_error` (it could not be inflated) or `pmd_inflate_ceiling`
-(it exceeded the decompression ceiling). By default the relay is
-unaffected in both cases: only the recording stops, the session carries
+(it exceeded the decompression ceiling). A message whose last part never
+arrives is still listed, with what was captured of it, marked truncated.
+By default the relay is unaffected in every case: only the recording stops, the session carries
 on and what follows is not recorded, which is the gap this field names.
 A tenant that turns on
 [**Close a WebSocket session when its recording stops**](tenant-settings.md#recording)
@@ -314,7 +319,9 @@ included, and a tunnel's bytes count once it closes. **Last Accessed**,
 **Host** and **Connections** sort the table, most connections first by
 default, and it pages 20 hosts at a time with numbered pages and a
 "Showing N of M hosts" count. The sort is kept in the URL with the
-filters and the page.
+filters and the page. A tenant keeps at most 1,000 hosts of each type a
+minute; traffic to further hosts in that minute is counted under the
+host **(other hosts)**.
 Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a host
 seen with several types matches any of them) and **Reason** (**Rate
 Limited**, **Normal**); **Clear** is enabled by any of them.

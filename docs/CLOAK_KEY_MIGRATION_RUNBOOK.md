@@ -70,9 +70,10 @@ writes, `V1` retained decrypt-only, then a migration pass.
 - [ ] You can restart the instance.
 - [ ] Distributed Erlang is enabled, so the migration script can reach the node
       over RPC. `scripts/start_server.sh` already does this
-      (`--name alternera@127.0.0.1 --cookie alternera_secret`). A
-      server started as a bare `mix phx.server` has no node name and the script
-      cannot connect.
+      (`--name alternera@127.0.0.1 --cookie alternera_secret`, with the
+      distribution port on loopback only, so run the script on the same
+      machine). A server started as a bare `mix phx.server` has no node name
+      and the script cannot connect.
 - [ ] `psql`/`pg_dump` access to the instance's database.
 
 ---
@@ -412,8 +413,11 @@ Back up `tenant_certificates` first, the same way as step 1.
 ### Dev instance (Mix, distributed node)
 
 The server must be running *with* a node name — `scripts/start_server.sh` passes
-`--name alternera@127.0.0.1 --cookie alternera_secret`. A bare
-`mix phx.server` has no node name and the script cannot connect.
+`--name alternera@127.0.0.1 --cookie alternera_secret` and keeps the
+distribution port on loopback, because that cookie is public: start a dev
+node by hand only with `--erl "-kernel inet_dist_use_interface {127,0,0,1}"`
+as the script does. A bare `mix phx.server` has no node name and the script
+cannot connect.
 
 ```bash
 elixir --name recover@127.0.0.1 --cookie alternera_secret \
@@ -425,8 +429,9 @@ elixir --name recover@127.0.0.1 --cookie alternera_secret \
 ### Production release
 
 A release ships **no `scripts/` directory**. Outside a cluster `rel/env.sh.eex`
-names the node `alternera@127.0.0.1` and binds epmd and the distribution
-port to loopback, with the cookie baked into `releases/COOKIE` rather than the
+names the node `alternera_server@127.0.0.1` and binds epmd and the
+distribution port to loopback, with a cookie of the installation's own
+(`priv/release_cookie`, made on the first start) rather than the
 development one, so the scripts above cannot be used. Drive the same code
 through the release instead:
 

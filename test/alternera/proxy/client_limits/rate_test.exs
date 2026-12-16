@@ -90,6 +90,39 @@ defmodule Alternera.Proxy.ClientLimits.RateTest do
     assert passed >= allowed * 0.98, "passed #{passed} of the #{allowed} the rate allows"
   end
 
+  # G7: a step's key is the client's choice, each a row for up to an hour.
+  test "a bucket's new keys past the bound pass uncounted", %{table: t} do
+    counts = :ets.new(:rate_counts_test, [:public, :set])
+    limit = %{requests: 1, per_seconds: 3600, burst: 1}
+
+    keys =
+      for i <- 1..8 do
+        case Rate.bounded_key(t, counts, {"t", "step:p/1", "k#{i}"}, 5) do
+          :uncounted ->
+            :uncounted
+
+          key ->
+            Rate.check(t, key, limit, 0)
+            key
+        end
+      end
+
+    assert Enum.take(keys, 5) == for(i <- 1..5, do: {"t", "step:p/1", "k#{i}"})
+    # No row for them, and none shared: one client's keys cannot shut
+    # another's out.
+    assert Enum.drop(keys, 5) == List.duplicate(:uncounted, 3)
+    assert length(:ets.tab2list(t)) == 5
+
+    # A key with a row goes on as it was; another bucket has its own bound.
+    assert Rate.bounded_key(t, counts, {"t", "step:p/1", "k1"}, 5) == {"t", "step:p/1", "k1"}
+    assert Rate.bounded_key(t, counts, {"t", "step:p/2", "k9"}, 5) == {"t", "step:p/2", "k9"}
+
+    # The sweep frees rows, and the count is taken again from the table.
+    assert Rate.sweep(t, 3_600_000_001) == 5
+    Rate.recount(t, counts)
+    assert Rate.bounded_key(t, counts, {"t", "step:p/1", "k20"}, 5) == {"t", "step:p/1", "k20"}
+  end
+
   test "sweep drops keys back at a full burst; forget drops by key", %{table: t} do
     limit = %{requests: 1, per_seconds: 1, burst: 1}
     {:ok, _} = Rate.check(t, {"t", "b", "c1"}, limit, 0)

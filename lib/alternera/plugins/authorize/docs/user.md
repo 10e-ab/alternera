@@ -78,7 +78,11 @@ it; the client gets the answer to the second request and never sees the
 the client. Requests that get a `401` at the same time share one new
 token. When the new token cannot be fetched, the client gets the
 service's `401` as it came, with the pipeline's After steps run on it as
-on any answer.
+on any answer. A token fetched less than 5 seconds before is not
+replaced: a `401` to a token the provider has just issued is the
+service's answer to the request, so it goes to the client, and a client
+that can make the service answer `401` cannot make the proxy ask the
+token endpoint again for every request.
 
 A request can only go again when the proxy still has all of it:
 

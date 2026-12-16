@@ -271,6 +271,45 @@ defmodule Alternera.Pipelines.ResponseCacheTest do
     end
   end
 
+  # A reverse site's sign-in removes the credential header before the
+  # pipeline runs (and a certificate or address sign-in has none): the
+  # signed-in client is what makes the request an authorized one.
+  test "a request a reverse site signed in is not looked up", %{tenant: t} do
+    p = pipeline(t)
+
+    for method <- [:api_key, :jwt, :client_certificate, :client_address] do
+      signed_in =
+        Map.put(@request, :auth_info, %{
+          method: method,
+          client_id: "c-#{method}",
+          signed_in_at_site: true
+        })
+
+      {request, [applied]} = request_side(p, signed_in)
+      refute Map.has_key?(request, :pipeline_result)
+      assert %{cache: %{reason: "authorization"}} = cache_outcome([applied])
+      assert Runner.response_fills(Runner.exchange(request)) == []
+    end
+
+    # A forward-door client's sign-in is to the proxy, not the upstream.
+    forward = Map.put(@request, :auth_info, %{method: "basic", client_id: "c"})
+    {_request, [applied]} = request_side(p, forward)
+    assert %{outcome: :miss} = cache_outcome([applied])
+
+    # With Cache authorized requests on it is looked up.
+    p = pipeline(t, %{"response" => %{"cache_authorized" => true}})
+
+    signed_in =
+      Map.put(%{@request | path: "/other", url: "http://h/other"}, :auth_info, %{
+        method: :api_key,
+        client_id: "c",
+        signed_in_at_site: true
+      })
+
+    {_request, [applied]} = request_side(p, signed_in)
+    assert %{outcome: :miss} = cache_outcome([applied])
+  end
+
   test "an authorized request is cached when the container allows it", %{tenant: t} do
     p = pipeline(t, %{"response" => %{"cache_authorized" => true}})
     request = %{@request | headers: %{"Authorization" => "Bearer x"}}

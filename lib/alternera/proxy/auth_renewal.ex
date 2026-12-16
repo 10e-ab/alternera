@@ -117,37 +117,49 @@ defmodule Alternera.Proxy.AuthRenewal do
   def renew(nil, _entry, _headers, _opts), do: {:error, "the request belongs to no tenant"}
 
   def renew(tenant_id, %{url: url}, headers, opts) do
-    rejected = authorization(headers)
+    case TestHook.match_auth_profile(tenant_id, url) do
+      {:ok, profile} ->
+        tenant_id
+        |> fetch_new(profile, headers, url, opts)
+        |> report(tenant_id, url)
 
-    result =
-      case TestHook.match_auth_profile(tenant_id, url) do
-        {:ok, profile} ->
-          case TestHook.authorize(headers, tenant_id, profile, nil,
-                 renew: rejected,
-                 trace_id: Keyword.get(opts, :trace_id)
-               ) do
-            {:ok, headers} ->
-              renewed(headers, url, profile)
+      :nomatch ->
+        report({:error, "no enabled auth profile applies to #{url} any more"}, tenant_id, url)
+    end
+  end
 
-            {:error, detail} ->
-              {:error, "no token from auth profile #{inspect(profile.name)}: #{detail}"}
-          end
+  defp fetch_new(tenant_id, profile, headers, url, opts) do
+    case TestHook.authorize(headers, tenant_id, profile, nil,
+           renew: authorization(headers),
+           trace_id: Keyword.get(opts, :trace_id)
+         ) do
+      {:ok, headers} ->
+        renewed(headers, url, profile)
 
-        :nomatch ->
-          {:error, "no enabled auth profile applies to #{url} any more"}
-      end
-
-    case result do
-      {:ok, _headers, _directive} ->
-        :ok
+      # Refused as too soon after the token's fetch: logged once per token
+      # by `AuthTokenCache`, so counted here and not said again for every
+      # request a client answered 401 sends.
+      {:error, {:recent, detail}} ->
+        {:recent, "no token from auth profile #{inspect(profile.name)}: #{detail}"}
 
       {:error, detail} ->
-        not_resent(
-          tenant_id,
-          %{url: url},
-          "the token was not renewed (#{detail}); the client gets the 401"
-        )
+        {:error, "no token from auth profile #{inspect(profile.name)}: #{detail}"}
     end
+  end
+
+  defp report({:ok, _headers, _directive} = result, _tenant_id, _url), do: result
+
+  defp report({:recent, detail}, tenant_id, _url) do
+    emit(tenant_id, :failed)
+    {:error, detail}
+  end
+
+  defp report({:error, detail} = result, tenant_id, url) do
+    not_resent(
+      tenant_id,
+      %{url: url},
+      "the token was not renewed (#{detail}); the client gets the 401"
+    )
 
     result
   end

@@ -495,8 +495,13 @@ variable does), as the read-only location kind
 `path` (`Plugin.Location`), and as Lua `req.path_params`
 (`Plugins.Script`). A Request step encodes a `${path.<name>}` value in
 its URL with `/` included, `x/y` as `x%2Fy`, since it was one segment;
-its other template values keep `/`. A Rewrite of the path writes the
-value unencoded.
+its other template values keep `/`. Every value is still split on `/`
+for its dot-segment check (`dot_segment?/1`): one with a `.` or `..`
+segment fails `invalid_request`, a path value too, since a service that
+decodes before it resolves reads `..%2Fadmin` as `../admin`. A Rewrite
+of the path writes the value unencoded, and refuses (`write_refused`) a
+path whose segments, decoded, hold `.` or `..` (`path_write/1`), so a
+`prefix` rewrite cannot be climbed out of.
 
 [[allowed-methods]]
 === The methods a path allows
@@ -6296,8 +6301,11 @@ endif::[]
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 hands the cache to `Store.ResponseLookup.decide/3`, the lookup the
 Response cache step's runs too (<<response-cache-step>>), which
-applies the request rules (GET or HEAD; no `Authorization` unless
-`cache_authorized`), resolves the key (without one of its own,
+applies the request rules (GET or HEAD; unless `cache_authorized`, no
+`Authorization` header and no `signed_in_at_site` on the request's
+`auth_info`, which `Proxy.ReverseSignIn` sets on a reverse site's
+signed-in client because the door has removed the credential header by
+then), resolves the key (without one of its own,
 `CacheKey.default/0`, as for every container) with the request's normalised
 `Accept-Encoding` after a line break (A4: lower case, spaces dropped,
 sorted), applies `skip_lookup_when` and looks the key up:
@@ -12006,7 +12014,11 @@ but written only for a tenant whose index has pattern-tier or any-host
 entries, the only case where the host question scans regexes; exact and
 `*.suffix` hosts are map lookups, and a row per distinct host would only
 grow. A compiled module's `:no_host_tests` is cached by the same test,
-read off the enabled tests' index. Every write, activation and the
+read off the enabled tests' index. The key is the host the client asked
+for, so a tenant keeps at most 10,000 rows
+(`TestMatcher.max_no_match_hosts/0`, counted under `{tenant_id, :count,
+:count}`, which the same `select_delete` resets); past that the answer is
+computed and not written down. Every write, activation and the
 compiled-matching toggle drop the tenant's rows
 (`TestMatcher.invalidate_for_tenant/1`, generation first, then the list,
 then the derived cache).

@@ -32,7 +32,13 @@ Each step counts on its own, apart from every other step and from the
 client's [usage plan](usage-plans.md), whose rate is counted at the site
 before any pipeline runs. A preview, a dry run and a pipeline test count
 nothing and pass. The rate is counted on each node of the installation on
-its own.
+its own. A step keeps counts for at most 100,000 keys on a node at a
+time; past that, a key it has not seen yet is not counted until older
+keys lapse, so a client sending a new key with every request cannot fill
+the node's memory, nor shut other clients out. Such a client is never
+held by a limit on that key anyway: each new key's first request passes.
+Limit on something the client cannot choose (its client, its address) to
+hold it.
 
 ```yaml
 - id: per-client

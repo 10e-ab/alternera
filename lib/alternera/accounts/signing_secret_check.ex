@@ -1,6 +1,7 @@
 defmodule Alternera.Accounts.SigningSecretCheck do
   @moduledoc """
-  Says when `TOKEN_SIGNING_SECRET` is too short to trust.
+  Says when `TOKEN_SIGNING_SECRET` is too short to trust, or is a
+  placeholder from an example file.
 
   Every session, bearer, password-reset and confirmation token is an HS256
   JWT signed with it. Session and bearer tokens must also exist in the
@@ -14,6 +15,16 @@ defmodule Alternera.Accounts.SigningSecretCheck do
   logs a warning at boot and raises an installation notification instead,
   and resolves it once the secret is long enough. A later release refuses
   short secrets too.
+
+  A placeholder is another matter: `.env.example` once shipped
+  `TOKEN_SIGNING_SECRET=generate_with_mix_phx_gen_secret`, which is exactly
+  `min_bytes/0` long and so passed as a good secret, while anyone with the
+  repository could sign a password-reset token with it. A value that reads
+  as a placeholder (`placeholder?/1`) is published, whatever its length:
+  `config/runtime.exs` refuses it at boot in production and treats it as
+  unset in development (a key is generated per checkout), with the same
+  prefixes as here, and this module reports it as an error should one reach
+  a running node all the same.
   """
 
   require Logger
@@ -27,10 +38,39 @@ defmodule Alternera.Accounts.SigningSecretCheck do
   @spec min_bytes() :: pos_integer()
   def min_bytes, do: @min_bytes
 
-  @doc "`:ok` for a long enough secret, `{:short, byte_size}` otherwise."
-  @spec classify(String.t() | nil) :: :ok | {:short, non_neg_integer()}
-  def classify(secret) when is_binary(secret) and byte_size(secret) >= @min_bytes, do: :ok
-  def classify(secret) when is_binary(secret), do: {:short, byte_size(secret)}
+  # Kept in step with `placeholder_secret?` in config/runtime.exs, which
+  # cannot call this module: a release's config provider runs before the
+  # application's modules are loadable.
+  @placeholder_prefixes ["generate_with", "change_me", "changeme", "your_secret", "replace_me"]
+
+  @doc "The prefixes, compared without case, that mark a value as a placeholder."
+  @spec placeholder_prefixes() :: [String.t()]
+  def placeholder_prefixes, do: @placeholder_prefixes
+
+  @doc """
+  Whether `secret` is a placeholder from an example file rather than a
+  secret: a value anyone with the repository or its documentation knows.
+  """
+  @spec placeholder?(term()) :: boolean()
+  def placeholder?(secret) when is_binary(secret) do
+    String.starts_with?(String.downcase(String.trim(secret)), @placeholder_prefixes)
+  end
+
+  def placeholder?(_secret), do: false
+
+  @doc """
+  `:ok` for a long enough secret, `:placeholder` for an example file's
+  placeholder of any length, `{:short, byte_size}` otherwise.
+  """
+  @spec classify(String.t() | nil) :: :ok | :placeholder | {:short, non_neg_integer()}
+  def classify(secret) when is_binary(secret) do
+    cond do
+      placeholder?(secret) -> :placeholder
+      byte_size(secret) >= @min_bytes -> :ok
+      true -> {:short, byte_size(secret)}
+    end
+  end
+
   def classify(_secret), do: {:short, 0}
 
   @doc """
@@ -43,6 +83,26 @@ defmodule Alternera.Accounts.SigningSecretCheck do
       :ok ->
         # SystemNotifications logs a failed write itself (`log_failure/3`).
         _ = SystemNotifications.resolve(@reference_id)
+        :ok
+
+      :placeholder ->
+        message =
+          "TOKEN_SIGNING_SECRET is a placeholder from an example file, not a " <>
+            "secret: anyone can sign a password-reset or confirmation token " <>
+            "with it. Set it to at least #{@min_bytes} random bytes (for example " <>
+            "`mix phx.gen.secret`) and restart; every user signs in again afterwards."
+
+        Logger.error("[SigningSecretCheck] " <> message)
+
+        # As above, a failed write is logged by SystemNotifications.
+        _ =
+          SystemNotifications.upsert(
+            @reference_id,
+            :error,
+            "Token signing secret is a published placeholder",
+            message
+          )
+
         :ok
 
       {:short, size} ->

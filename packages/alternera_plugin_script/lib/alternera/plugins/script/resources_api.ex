@@ -29,15 +29,30 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
   run's private store tenant); the host checks the licence. A record
   larger than the script's string cap is refused before it is turned
   into Lua.
+
+  The resource and action names are the script's own text and reach the
+  node log on a failure, so they are checked first: a name that is not
+  1 to 128 of `A-Z a-z 0-9 _ . -` is refused with a `resource_error` and
+  neither asks the host nor logs. A run may fail 10 calls; after that
+  every call in the run is refused the same way, so a `pcall` loop cannot
+  write the log full.
   """
 
   require Logger
 
   alias Alternera.Plugin.Host
   alias Alternera.Plugins.Script.Limits
+  alias Alternera.Plugins.Script.LogText
   alias Alternera.Plugins.Script.Lua
 
   @access :resources_access
+  @failures :resources_failures
+
+  # Calls of one run that may fail, each logged once (here and by the
+  # host), before the rest of the run's calls are refused unasked.
+  @max_failures 10
+
+  @name ~r/\A[A-Za-z0-9_.\-]{1,128}\z/
 
   @doc "Adds the `resources` table to a prepared state."
   @spec install(tuple()) :: tuple()
@@ -54,11 +69,13 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
   `%{tenant_id: id, dry_run?: boolean}` or nil (no tenant).
   """
   @spec put_access(tuple(), map() | nil) :: tuple()
-  def put_access(st, access), do: :luerl.put_private(@access, access, st)
+  def put_access(st, access),
+    do: :luerl.put_private(@failures, 0, :luerl.put_private(@access, access, st))
 
   @doc false
   def lua_get([name, key | _rest], st) when is_binary(name) do
     tenant = tenant!(st)
+    allowed!("resources.get", name, "a resource", st)
 
     case key(key) do
       nil -> {[nil], st}
@@ -72,6 +89,8 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
   @doc false
   def lua_run([name, action | rest], st) when is_binary(name) and is_binary(action) do
     tenant = tenant!(st)
+    allowed!("resources.run", name, "a resource", st)
+    allowed!("resources.run", action, "an action", st)
 
     input =
       case rest do
@@ -90,10 +109,11 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
 
       {:error, reason} ->
         Logger.warning(
-          "Lua resources.run of #{name} #{action} in tenant #{tenant} failed: #{inspect(reason)}"
+          "Lua resources.run of #{name} #{action} in tenant #{tenant} failed: " <>
+            LogText.safe(inspect(reason))
         )
 
-        raise_error("resources.run: #{describe_run(reason, name, action)}", st)
+        raise_error("resources.run: #{describe_run(reason, name, action)}", failed(st))
     end
   end
 
@@ -146,12 +166,41 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
 
       {:error, reason} ->
         Logger.warning(
-          "Lua resources.get of #{name} in tenant #{tenant} failed: #{inspect(reason)}"
+          "Lua resources.get of #{name} in tenant #{tenant} failed: " <>
+            LogText.safe(inspect(reason))
         )
 
-        raise_error("resources.get: #{describe(reason, name)}", st)
+        raise_error("resources.get: #{describe(reason, name)}", failed(st))
     end
   end
+
+  # A name the script wrote is checked before it reaches the host or the
+  # log, and a run that has used up its failures asks the host no more.
+  # Neither is logged: the script hears it as a `resource_error`.
+  defp allowed!(call, name, what, st) do
+    cond do
+      not Regex.match?(@name, name) ->
+        raise_error(
+          "#{call}: #{what} name is 1 to 128 letters, digits, `_`, `.` or `-`",
+          st
+        )
+
+      failures(st) >= @max_failures ->
+        raise_error(
+          "#{call}: #{@max_failures} resource calls of this run failed; it makes no more",
+          st
+        )
+
+      true ->
+        :ok
+    end
+  end
+
+  defp failures(st), do: :luerl.get_private(@failures, st)
+
+  # `pcall` goes on with the state the error carries, so the count is kept
+  # in the state raised with.
+  defp failed(st), do: :luerl.put_private(@failures, failures(st) + 1, st)
 
   defp dry_run?(st) do
     case :luerl.get_private(@access, st) do

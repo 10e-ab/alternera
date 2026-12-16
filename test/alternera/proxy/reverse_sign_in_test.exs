@@ -290,7 +290,9 @@ defmodule Alternera.Proxy.ReverseSignInTest do
       map_subject!(other, ctx.issuer, "other")
       token = token(ctx.key, claims(ctx, %{"sub" => "other"}))
 
-      assert {:signed_in, %{client_id: id}, ["authorization"]} =
+      # Marked, so a response cache knows the request was authorized
+      # though its credential header is gone.
+      assert {:signed_in, %{client_id: id, signed_in_at_site: true}, ["authorization"]} =
                check(ctx, bearer(token), reverse)
 
       assert id == other.id

@@ -91,6 +91,47 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
     end
   end
 
+  # F14: the WebSocket door's copy of the round count
+  # (`reverse_upgrade_headers_block/2` in websocket_upgrade.ex).
+  describe "the round count (Alternera-Hops)" do
+    test "the upgrade request goes upstream with the count it came with plus one", ctx do
+      head = ws_upgrade_head(ctx, [{"Alternera-Hops", "4"}, {"alternera-hops", "x"}])
+
+      assert head_values(head, "alternera-hops") == ["5"]
+    end
+
+    test "an upgrade that has been round the proxy 8 times is 508, never dialed", ctx do
+      {:ok, sock} =
+        :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+      upgrade =
+        "GET /ws/loop HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n" <>
+          "Alternera-Hops: 8\r\n\r\n"
+
+      :ok = :gen_tcp.send(sock, upgrade)
+      {:ok, head} = read_until_double_crlf(sock, 5_000)
+      :gen_tcp.close(sock)
+
+      assert head =~ "HTTP/1.1 508"
+      refute_receive {:upstream_ws_head, _head}, 200
+      assert :counters.get(ctx.upstream.hits, 1) == 0
+
+      assert_eventually(fn ->
+        assert [[508, "proxy_refused", "loop_detected"]] =
+                 ws_query(
+                   "SELECT status_code, termination, termination_reason " <>
+                     "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE '%/ws/loop'",
+                   [Ecto.UUID.dump!(ctx.tenant.id)]
+                 )
+      end)
+    end
+  end
+
   describe "forwarded headers (forward_headers: true)" do
     # The WebSocket door carries its own verbatim copy of the forwarded-header
     # functions (websocket_upgrade.ex), separate from H1PoolForwarder's. These

@@ -19,7 +19,16 @@ with `cert.pem` (full chain) and `key.pem` (mode 0600) alongside it, and
 `docker compose -f docker-compose.prod.yml up -d caddy app`
 
 The IP/self-signed fallback in the main Caddyfile keeps working next to any
-site added here. Certificates in this directory are managed manually —
+site added here. It issues a certificate only for a name the app allows
+(`on_demand_tls { ask }` in the main Caddyfile): an IP address of this host,
+`localhost`, and `PHX_HOST`. Any other name fails the TLS handshake until it
+has a site of its own here (`other.example.com { tls internal ... }` for a
+self-signed one).
+
+The main Caddyfile opens with the global options block, so a `*.caddyfile`
+here cannot contain one. Global options of your own (an ACME `email`, for
+example) go in a `*.global` file in this directory, written without the
+surrounding braces; it is imported into that block. Certificates in this directory are managed manually —
 track their expiry yourself.
 
 **Key file permissions:** keep `key.pem` at mode **0640**. The app container

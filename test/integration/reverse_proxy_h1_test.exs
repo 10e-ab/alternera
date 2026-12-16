@@ -293,6 +293,43 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
       assert response.status == 200
     end
 
+    # F9: a path an upstream may normalise into another one would be
+    # matched by the pipelines as written and served as resolved.
+    test "a path an upstream may read as another one is 400", ctx do
+      for target <- [
+            "/x/../admin",
+            "/x/%2E%2E/admin",
+            "/x%2F..%2Fadmin",
+            "/public/..;/admin",
+            "/admin#",
+            "/a\\b",
+            "/a%5Cb",
+            "/a%00b"
+          ] do
+        assert {:ok, response} =
+                 raw_h1_request(
+                   ctx.http_port,
+                   "GET #{target} HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+                 )
+
+        assert response.status == 400, "#{target}: expected 400, got #{response.status}"
+      end
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    test "an escaped unreserved character goes upstream decoded, as pipelines see it", ctx do
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "GET /%7Euser/%61b%2Fc?x=%61 HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+               )
+
+      assert response.status == 200
+      assert [raw] = upstream_requests(ctx.upstream)
+      assert raw |> parse_h1_head() |> elem(0) == "GET /~user/ab%2Fc?x=%61 HTTP/1.1"
+    end
+
     test "an oversized request LINE is 400; oversized header fields stay 431", ctx do
       # 431 means "Request Header Fields Too Large". While we are still reading
       # the request line there are no header fields yet, so a 200 KB method is
@@ -375,6 +412,156 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
       assert {_, host_value} = Enum.find(headers, fn {k, _v} -> k == "hOsT" end)
       assert host_value =~ "127.0.0.1"
       refute host_value =~ rewrite_host
+    end
+  end
+
+  # F14: a site whose upstream is the node's own public name or address
+  # (which SelfLoopGuard cannot see) is stopped by a round count.
+  describe "the round count (Alternera-Hops)" do
+    test "each request goes upstream with the count it came with plus one", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/hop", [{"Host", ctx.host}])
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/hop", [
+                 {"Host", ctx.host},
+                 {"Alternera-Hops", "3"},
+                 {"alternera-hops", "x"}
+               ])
+
+      assert [first, second] = upstream_requests(ctx.upstream)
+      assert first |> parse_h1_head() |> elem(1) |> values("alternera-hops") == ["1"]
+      assert second |> parse_h1_head() |> elem(1) |> values("alternera-hops") == ["4"]
+    end
+
+    test "a request that has been round the proxy 8 times is 508, never sent", ctx do
+      assert {:ok, %{status: 508}} =
+               h1_request(ctx.http_port, "GET", "/hop", [
+                 {"Host", ctx.host},
+                 {"Alternera-Hops", "8"}
+               ])
+
+      assert upstream_requests(ctx.upstream) == []
+    end
+  end
+
+  # F14 on the H1→H2 bridge (`reverse_trace_header_list/3`): the count goes
+  # in the bridge's header list, not the raw head.
+  describe "the round count on the H1-to-H2 bridge" do
+    setup ctx do
+      h2c_port = start_hops_h2_upstream!()
+      update_reverse_site!(ctx.site, %{upstream_port: h2c_port})
+      refresh_site_cache()
+      set_tenant!(ctx.tenant, %{streaming_bridge_h1_to_h2: :force_on})
+      :ok
+    end
+
+    test "the HTTP/2 upstream gets the count the request came with plus one", ctx do
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: "HTTP/2 6"}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-hop", [
+                   {"Host", ctx.host},
+                   {"Alternera-Hops", "5"}
+                 ])
+      end)
+
+      assert_received {:hops_upstream, "HTTP/2", ["6"]}
+    end
+
+    test "a request that has been round the proxy 8 times is 508, never sent", ctx do
+      # The bridge is up: a request that goes through reaches the upstream.
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-hop", [{"Host", ctx.host}])
+      end)
+
+      flush_hops_upstream()
+
+      assert {:ok, %{status: 508}} =
+               h1_request(ctx.http_port, "GET", "/bridged-hop-loop", [
+                 {"Host", ctx.host},
+                 {"Alternera-Hops", "8"}
+               ])
+
+      refute_receive {:hops_upstream, _protocol, _values}, 300
+    end
+  end
+
+  # F14: the count is read before the pipelines and written after them, so
+  # a step that sets or removes the header cannot lower it.
+  describe "a step that writes Alternera-Hops" do
+    test "setting it lowers no count: the upstream gets arrived + 1, and 8 is still 508", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "reset the round count",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "Alternera-Hops"},
+                  "value" => "0"
+                },
+                %{"to" => %{"in" => "request_headers", "name" => "X-Step-Ran"}, "value" => "1"}
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      assert_step_cannot_lower_hops(ctx)
+    end
+
+    test "removing it lowers no count: the upstream gets arrived + 1, and 8 is still 508",
+         ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "drop the round count",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{
+            "type" => "headers",
+            "remove" => ["Alternera-Hops"],
+            "add" => %{"X-Step-Ran" => "1"}
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      assert_step_cannot_lower_hops(ctx)
+    end
+
+    defp assert_step_cannot_lower_hops(ctx) do
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/step-hop", [
+                   {"Host", ctx.host},
+                   {"Alternera-Hops", "3"}
+                 ])
+
+        {_line, headers} = ctx.upstream |> upstream_requests() |> List.last() |> parse_h1_head()
+        # The step ran on this request.
+        assert values(headers, "x-step-ran") == ["1"]
+        assert values(headers, "alternera-hops") == ["4"]
+      end)
+
+      sent = upstream_request_count(ctx.upstream)
+
+      assert {:ok, %{status: 508}} =
+               h1_request(ctx.http_port, "GET", "/step-hop-loop", [
+                 {"Host", ctx.host},
+                 {"Alternera-Hops", "8"}
+               ])
+
+      assert upstream_request_count(ctx.upstream) == sent
     end
   end
 
@@ -831,6 +1018,24 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
 
       assert response.status == 200
       assert upstream_request_count(ctx.upstream) == 2
+    end
+
+    # F9: the forwarder reads the later requests itself, and judges their
+    # paths as the ingress judged the first one's.
+    test "a path an upstream may read as another one is 400 and is not forwarded", ctx do
+      request = "GET /x/%2e%2e/admin HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 400
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "an escaped unreserved character is decoded before it is forwarded", ctx do
+      request = "GET /%7Esecond HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, %{status: 200}} = second_request(ctx, request)
+      assert [_first, second] = upstream_requests(ctx.upstream)
+      assert second |> parse_h1_head() |> elem(0) == "GET /~second HTTP/1.1"
     end
 
     test "a Host that names no site is 421 and is not forwarded", ctx do
@@ -1304,5 +1509,47 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
     })
 
     Pipelines.Engine.clear_cache(ctx.tenant.id)
+  end
+
+  # An h2c upstream that tells the test the `alternera-hops` values it got,
+  # as `{:hops_upstream, protocol, values}`, and answers with them. Returns
+  # its port.
+  defp start_hops_h2_upstream! do
+    parent = self()
+
+    respond = fn conn ->
+      protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
+      hops = for {"alternera-hops", value} <- conn.req_headers, do: value
+      send(parent, {:hops_upstream, protocol, hops})
+      Plug.Conn.send_resp(conn, 200, Enum.join([protocol | hops], " "))
+    end
+
+    {:ok, bandit} =
+      Bandit.start_link(
+        plug: {Alternera.ResponderPlug, respond},
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn ->
+      try do
+        Supervisor.stop(bandit, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(bandit)
+    port
+  end
+
+  defp flush_hops_upstream do
+    receive do
+      {:hops_upstream, _protocol, _values} -> flush_hops_upstream()
+    after
+      0 -> :ok
+    end
   end
 end

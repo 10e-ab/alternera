@@ -1019,19 +1019,21 @@ arrived; a `:truncate` capture keeps the decoded prefix and is marked
 truncated.
 
 WebSocket message payloads follow the same split. `WebSocketRecorder`
-runs `DataRedactor.redact_body/2` over a printable (text) payload once,
-in `record_message_async/7`, before the `payload_preview` prefix is cut
-and before `store_payload/4` chooses inline or file storage, so the
-preview, the inline text and a spilled file all hold the redacted form
-and no size ceiling exempts them. A binary frame is stored as sent: the
-patterns are written for text. Masking is applied when a payload is
+runs `DataRedactor.redact_body/2` over every payload once, text or
+binary, in `record_message_async/7`, before the `payload_preview` prefix
+is cut and before `store_payload/4` chooses inline or file storage, so the
+preview, the inline text or binary and a spilled file all hold the
+redacted form and no size ceiling exempts them. The patterns are
+byte-mode regexes, so they apply to a payload that is not printable (a
+SignalR message ending in 0x1E, a capture prefix cut inside a multi-byte
+character) as to any other. Masking is applied when a payload is
 shown, never when it is written: the messages tab's `prepare_row/2` and
 `fetch_payload/3` (`Live.Shared.WebSocketMessageLoader`) run `DataMasker.mask_body/2` over
 `payload_preview` and `payload_text` for every row it streams, expands or
 copies, and the MCP `search_websocket_messages` tool masks the preview it
 returns. The row's `is_masked` flag is never set by the recorder and is
 always false. Body redaction is therefore complete for HTTP bodies up to
-the ceiling, absent above it, and complete for text WebSocket payloads.
+the ceiling, absent above it, and complete for WebSocket payloads.
 A tenant that must keep a secret off disk entirely should keep it out of
 the recorded traffic by scope, through `ignored_hosts` or
 `record_selected`.
@@ -1219,7 +1221,11 @@ The surfaces and where each applies the scope:
   passes as stored;
 * `DataMasker.get_displayable_body_content/3` masks a text body stored in
   a file whole and cuts the 1 KB preview from the masked form, because a
-  masked span may straddle the cut.
+  masked span may straddle the cut. A body shown as binary is masked the
+  same way before its hex preview is cut: the preview's ASCII column
+  prints the printable bytes, the patterns are byte-mode regexes, and a
+  text body in a legacy charset, or with one stray byte or NUL, is stored
+  as `inline_binary`.
 
 A test stores what was recorded, since a mock serves it and a probe
 sends it. `Testing.TestMasking.mask/2` is the masked form of a test under
@@ -1504,7 +1510,7 @@ ctx: the H1 forwarder's `emit_mock_recording/3`, and
 holder codec for a `mock_served?` stream, which a pipeline's answer on
 the request is too) or for a `refused_capacity`, `refused_policy`,
 `refused_address`, `no_upstream`, `unauthenticated`, `sign_in_blocked`,
-`source_not_allowed`, `rate_limited` or `quota_exceeded` refusal, decided before the dial; `replaced` for a completed exchange a
+`source_not_allowed`, `rate_limited`, `quota_exceeded` or `loop_detected` refusal, decided before the dial; `replaced` for a completed exchange a
 pipeline answered (`answered_by` `"pipeline"`) after the dial; `called` for any other completed one;
 and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
@@ -1672,6 +1678,13 @@ that module first, never at an emit site:
 | The caller had used its usage plan's quota for the day or month
   (<<usage-plans>>); answered 429 before any pipeline ran.
 
+| `loop_detected`
+| `proxy_refused`
+| A reverse request arrived with an `Alternera-Hops` count of 8 or more:
+  a site whose upstream leads back to the proxy (`Proxy.Hops`, Self-loop
+  protection in the reverse ingress chapter); answered 508 before sign-in
+  or any pipeline ran.
+
 | `idle_timeout`
 | `proxy_error`
 | The proxy closed a stale connection with a stream still open.
@@ -1760,10 +1773,18 @@ slice of output going to the tee as it is produced, and the tee keeps a
 copy of any slice cut from a larger binary, so a 64 KiB prefix never holds
 a 16 MiB inflate output in memory; a decompression-output ceiling of
 16 MiB per message bounds the CPU cost of a deflate bomb, and
-hitting it, or an unparseable stream, is the one condition that stops
-recording for the session, stamped on the row as `recording_stopped_reason`
-so the gap is visible. A peer can bring that about on purpose, with one
-unmasked frame, and by default the relay goes on copying what is then
+hitting it, or a frame the recorder cannot represent, stops recording for
+the session, stamped on the row as `recording_stopped_reason` (the reason
+and the direction) so the gap is visible: a wrong mask bit
+(`malformed_frame`, as is a 64-bit length with its top bit set), a control
+frame over 125 bytes or with FIN clear (`invalid_control_frame`), a
+reserved opcode (`reserved_opcode`) and a continuation with no message
+open (`orphan_continuation`). Dropping those frames while staying alive
+would let a peer relay any amount of data unrecorded. A message whose
+final frame never comes is recorded with what was captured of it, marked
+truncated, when the next data frame starts a message or the session ends
+(`WebSocketFrameRecorder.close/1`). A peer can stop recording on purpose,
+with one unmasked frame, and by default the relay goes on copying what is then
 unrecorded. A tenant that treats recording as an audit trail sets
 `websocket_close_on_recording_stop`: `WebSocketUpgrade` passes it to
 `WebSocketRelay` as `close_on_recording_stop`, the direction whose
@@ -1867,7 +1888,15 @@ cipher suite from the same call.
   type's do. A tunnel that outlives its minute has its bytes in a later
   one, so a minute is flushed when it holds connections or bytes
   (`PassthroughStatsCollector.https_passthrough_rows/3`), its hosts with
-  their connections, possibly 0, and their bytes.
+  their connections, possibly 0, and their bytes. The host is the one the
+  client asked for, counted before any upstream answers, so a tenant
+  keeps at most 1,000 hosts per type and minute; a further host is
+  counted under `(other hosts)`, which bounds both the minute's term,
+  copied out of ETS and back on every record, and the rows its flush
+  writes. A record is a cast to the one collector process, dropped (the
+  `[:alternera, :passthrough_stats, :dropped]` event) while more than
+  10,000 wait; the stats message for the Passthrough tab is built only
+  while a page watches the tenant's stream.
 
 === Storage and retention
 

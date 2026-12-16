@@ -310,7 +310,7 @@ defmodule Alternera.Testing.TestMatcher do
         :ok
 
       _ ->
-        if current_generation(tenant_id) == gen do
+        if current_generation(tenant_id) == gen and claim_no_match_slot(tenant_id) do
           :ets.insert(@no_match_cache, {{tenant_id, host, effective_version}, true})
         end
 
@@ -319,6 +319,29 @@ defmodule Alternera.Testing.TestMatcher do
   end
 
   defp cache_host_no_match(_tenant_id, _host, _effective_version, _gen), do: :ok
+
+  # The entries are keyed by the host the client asked for, so without a
+  # bound a client sending a new host name per request grew the table until
+  # the tenant's next test write. A tenant keeps at most @max_no_match_hosts
+  # of them, as `Pipelines.Evaluator` bounds its host verdicts; past that the
+  # answer is still computed and right, it is just not written down. The
+  # count sits under `{tenant_id, :count, :count}`, the shape of the entries'
+  # keys, so the `select_delete` in `invalidate_for_tenant/1` resets it.
+  @max_no_match_hosts 10_000
+
+  @doc false
+  def max_no_match_hosts, do: @max_no_match_hosts
+
+  defp claim_no_match_slot(tenant_id) do
+    key = {tenant_id, :count, :count}
+
+    # A read first: past the bound a new host would otherwise still take the
+    # table's write lock to count itself.
+    case :ets.lookup(@no_match_cache, key) do
+      [{^key, count}] when count >= @max_no_match_hosts -> false
+      _under -> :ets.update_counter(@no_match_cache, key, {2, 1}, {key, 0}) <= @max_no_match_hosts
+    end
+  end
 
   # Ensure the test list cache ETS table exists (lazy creation for hot-reload)
   defp ensure_test_list_cache do

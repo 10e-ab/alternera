@@ -64,11 +64,16 @@ defmodule Alternera.Plugins.Script.Limits do
       else: :ok
   end
 
+  # The count and the indices are read as Luerl reads them
+  # (`:luerl_lib.arg_to_integer/1`), so a count written as a string in any
+  # Lua numeral form ("1e12", "1000.0", "0x400", " 7 ") is sized as the
+  # number Luerl will use. One that does not convert is left to Luerl's own
+  # function, which raises its bad-argument error.
   @doc false
   def string_rep([s, n | rest] = args, st) do
-    count = integer(n)
+    count = lua_integer(n)
 
-    if count > 0 do
+    if is_integer(count) and count > 0 do
       sep = List.first(rest) || ""
       guard("string.rep", max(len(s) * count + len(sep) * (count - 1), count), st)
     end
@@ -127,9 +132,13 @@ defmodule Alternera.Plugins.Script.Limits do
   @doc false
   def table_concat([{:tref, _index} = table | rest] = args, st) do
     sep = Enum.at(rest, 0) || ""
-    first = integer(Enum.at(rest, 1) || 1)
+    first = lua_integer(Enum.at(rest, 1) || 1)
     last = Enum.at(rest, 2)
-    concat_size(table, len(sep), first, last && integer(last), 0, st)
+    last = if last == nil, do: nil, else: lua_integer(last)
+
+    if is_integer(first) and last != :error,
+      do: concat_size(table, len(sep), first, last, 0, st)
+
     :luerl_lib_table.concat(nil, args, st)
   end
 
@@ -164,18 +173,21 @@ defmodule Alternera.Plugins.Script.Limits do
   defp len(value) when is_number(value), do: @number_bytes
   defp len(_value), do: @number_bytes
 
-  defp integer(value) when is_integer(value), do: value
-  defp integer(value) when is_float(value), do: trunc(value)
-
-  defp integer(value) when is_binary(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, ""} -> n
-      _other -> 0
+  defp lua_integer(value) do
+    case :luerl_lib.arg_to_integer(value) do
+      n when is_integer(n) -> n
+      :error -> :error
     end
   end
 
-  defp integer(_value), do: 0
+  # Fewer replacements than asked for never cost more, so a count that
+  # does not convert counts as no bound.
+  defp max_count([n | _rest]) do
+    case lua_integer(n) do
+      n when is_integer(n) -> max(n, 0)
+      :error -> :infinity
+    end
+  end
 
-  defp max_count([n | _rest]) when is_number(n), do: max(integer(n), 0)
   defp max_count(_rest), do: :infinity
 end

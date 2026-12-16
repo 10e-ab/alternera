@@ -3276,6 +3276,23 @@ normative suites score as a pass, so a red after them is new.
   connection, or one inside an intercepted tunnel) is answered 405, as on
   the reverse door: [N4](#n4) is about the `CONNECT` that opens a
   connection, which `Proxy.Connect` serves.
+* **A path an upstream may read as another path** (security finding F9),
+  at the **reverse door only**: the target is first normalised
+  (`H1Grammar.normalize_target/1` decodes a percent-encoded unreserved
+  character, so `/%7Euser` is matched and forwarded as `/~user`), then
+  refused with 400 when it still holds a `#`, a dot segment (`.` or `..`,
+  also spelled `%2E`, before `;parameters`, or between encoded slashes,
+  `/x%2F..%2Fadmin`), a backslash, `%5C` or `%00`
+  (`H1Grammar.ambiguous_path?/1`). The ingress, the forwarder (for the
+  later requests of a connection) and the HTTP/2 holder's arrival run it,
+  and HTTP/2 answers 400 as HTTP/1.1 does. Pipelines match the path as
+  written and most upstreams resolve it, so `/x/../admin` stepped around a
+  pipeline guarding `/admin`. The forward door keeps its rule ("refuse
+  what we cannot faithfully represent") and forwards such a path as
+  written; a path a pipeline writes is not judged on either protocol.
+  Unlike the rules above, this one refuses heads that are well formed:
+  rerun `http-garden-reverse` and `http11probe-reverse`, whose fragment
+  case (`/path#frag`) it now answers 400.
 
 ## Still open from the other suites
 

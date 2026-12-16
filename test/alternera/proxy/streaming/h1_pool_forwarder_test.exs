@@ -792,6 +792,26 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       end
     end
 
+    # F9 is the reverse door's: the forward door sends a path to the origin
+    # its client named as the client wrote it (the origin here is closed, so
+    # the answer is the dial's, never the parser's 400).
+    test "the forward door does not judge a path an upstream may resolve" do
+      for target <- ["/x/../admin", "/%61dmin", "/x%2F..%2Fa", "/a%5Cb"] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET #{target} HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+        refute String.starts_with?(response, "HTTP/1.1 400"), target
+        close_and_await(client_sock, task)
+      end
+    end
+
     test "a method that is not a token is 400" do
       # RFC 9110 §9.1: `method = token`. The line is split on SP only, so a
       # tab or a bare CR stayed inside the method, which went upstream as

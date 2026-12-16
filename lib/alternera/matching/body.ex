@@ -151,7 +151,7 @@ defmodule Alternera.Matching.Body do
   # alone takes longer than this decode and the query together (0.65
   # against 0.53 ms at 64 KB, 11 against 9.4 ms at 1 MiB).
   def parse_json_body(body) when is_binary(body) do
-    case JSON.decode(body) do
+    case decode_json(body) do
       {:ok, data} -> {:ok, data}
       {:error, error} -> {:error, "JSON parse error: #{inspect(error)}"}
     end
@@ -160,6 +160,43 @@ defmodule Alternera.Matching.Body do
   def parse_json_body(_body) do
     {:error, "Invalid body type"}
   end
+
+  # JSON.decode/1, refusing a number literal over @max_number_bytes bytes:
+  # stdlib's decoder turns a literal of any length into a bignum with
+  # binary_to_integer, about 136 ms of CPU per MiB of digits, and raises
+  # system_limit past about 1.26 million digits instead of answering an
+  # error. No JSON a client means sends a number that long.
+  #
+  # The same in `Matching.Body`, `Plugins.Validate` and `ValidateApi.Check`,
+  # which reach no module in common but the SDK's, so it is copied:
+  # test/alternera/bounded_json_decode_copies_test.exs fails when the copies
+  # differ. Change all three, or move it into the SDK.
+  @max_number_bytes 400
+
+  defp decode_json(body) do
+    case JSON.decode(body, :ok, integer: &bounded_integer/1, float: &bounded_float/1) do
+      {decoded, :ok, ""} ->
+        {:ok, decoded}
+
+      {_decoded, :ok, rest} ->
+        {:error, {:invalid_byte, byte_size(body) - byte_size(rest), :binary.at(rest, 0)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  catch
+    :throw, {:number_too_long, size} -> {:error, {:number_too_long, size}}
+  end
+
+  defp bounded_integer(literal) when byte_size(literal) <= @max_number_bytes,
+    do: String.to_integer(literal)
+
+  defp bounded_integer(literal), do: throw({:number_too_long, byte_size(literal)})
+
+  defp bounded_float(literal) when byte_size(literal) <= @max_number_bytes,
+    do: String.to_float(literal)
+
+  defp bounded_float(literal), do: throw({:number_too_long, byte_size(literal)})
 
   defp evaluate_json_path(json_data, json_path, expected_value, operator) do
     case Warpath.query(json_data, json_path) do

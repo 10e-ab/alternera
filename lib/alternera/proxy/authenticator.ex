@@ -625,13 +625,13 @@ defmodule Alternera.Proxy.Authenticator do
         # as the pre-auth_methods code did on every request.
         case client_status(client_id) do
           :active ->
-            Logger.debug("✓ Auth cache HIT for username: #{username}")
+            Logger.debug("✓ Auth cache HIT for username: #{inspect(username)}")
 
             {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
 
           :inactive ->
             Logger.warning(
-              "Authentication failed - cached credentials for #{username} belong to client " <>
+              "Authentication failed - cached credentials for #{inspect(username)} belong to client " <>
                 "#{client_id}, which is no longer active — dropping the cache entry"
             )
 
@@ -651,7 +651,7 @@ defmodule Alternera.Proxy.Authenticator do
         end
 
       :miss ->
-        Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
+        Logger.debug("✗ Auth cache MISS for username: #{inspect(username)} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
           {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
@@ -661,7 +661,7 @@ defmodule Alternera.Proxy.Authenticator do
               {client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
             )
 
-            Logger.debug("✓ Cached credentials for username: #{username}")
+            Logger.debug("✓ Cached credentials for username: #{inspect(username)}")
 
             {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
 
@@ -738,13 +738,13 @@ defmodule Alternera.Proxy.Authenticator do
           {:ok, client.id, client.tenant_id, client.display_name, client.mock_version,
            client.spy_version, SignInMethods.forward(client.auth_methods), client.auth_match}
         else
-          Logger.warning("Invalid password for client: #{username}")
+          Logger.warning("Invalid password for client: #{inspect(username)}")
           {:error, :invalid_credentials}
         end
 
       {:ok, []} ->
         Bcrypt.no_user_verify()
-        Logger.warning("No active client found with username: #{username}")
+        Logger.warning("No active client found with username: #{inspect(username)}")
         {:error, :invalid_credentials}
 
       {:error, error} ->

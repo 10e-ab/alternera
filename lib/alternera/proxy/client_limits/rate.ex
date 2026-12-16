@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
 
   @table :client_limit_rate
   @unreachable :client_limit_rate_unreachable
+  @bucket_rows :client_limit_rate_bucket_rows
   @sweep_ms 60_000
   @max_attempts 16
   @never -(2 ** 63)
@@ -285,6 +286,78 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
   defp ceil_div(a, b), do: div(a + b - 1, b)
 
   @doc """
+  `key` (`{tenant_id, bucket, ref}`), or `:uncounted` when `key` has no
+  row yet and the bucket holds `max_rows` rows already.
+
+  A Rate limit step's key is resolved from the request, so the client
+  chooses how many there are, and each new one is a row kept until its
+  window has passed (up to an hour). Past the bound a new key is not
+  counted, and its request passes; the keys that have rows go on as they
+  were. Counting the new keys together instead (one shared overflow key)
+  let a client that sent enough keys shut every later client out until
+  the rows lapsed, while that client lost nothing: a new key's first
+  request passes anyway, so a client that changes its key with every
+  request is never held by a keyed limit. The count per bucket is kept in
+  `counts`, raised here and taken again from the table by every sweep
+  (`recount/2`), so it may run a little ahead of the rows between sweeps.
+  The first key past the bound is logged, once per bucket per sweep.
+  """
+  @spec bounded_key(:ets.table(), :ets.table(), {term(), term(), term()}, pos_integer()) ::
+          {term(), term(), term()} | :uncounted
+  def bounded_key(
+        table \\ @table,
+        counts \\ @bucket_rows,
+        {tenant_id, bucket, _ref} = key,
+        max_rows
+      ) do
+    cond do
+      :ets.member(table, key) ->
+        key
+
+      :ets.update_counter(counts, {tenant_id, bucket}, 1, {{tenant_id, bucket}, 0}) <= max_rows ->
+        key
+
+      true ->
+        if :ets.lookup_element(counts, {tenant_id, bucket}, 2) == max_rows + 1 do
+          Logger.warning(
+            "[ClientLimits.Rate] #{inspect(bucket)} of tenant #{tenant_id} holds " <>
+              "#{max_rows} keys; new keys pass uncounted until older ones lapse"
+          )
+        end
+
+        :uncounted
+    end
+  rescue
+    # The tables are the GenServer's; before it started there is no bound
+    # to keep, and the check that follows creates the row as it always did.
+    ArgumentError -> key
+  end
+
+  @doc """
+  Takes the per-bucket row counts `bounded_key/4` keeps in `counts` again
+  from `table`, after a sweep dropped rows.
+  """
+  @spec recount(:ets.table(), :ets.table()) :: :ok
+  def recount(table \\ @table, counts \\ @bucket_rows) do
+    totals =
+      :ets.foldl(
+        fn
+          {{tenant_id, bucket, _ref}, _cell}, acc ->
+            Map.update(acc, {tenant_id, bucket}, 1, &(&1 + 1))
+
+          _row, acc ->
+            acc
+        end,
+        %{},
+        table
+      )
+
+    :ets.delete_all_objects(counts)
+    :ets.insert(counts, Map.to_list(totals))
+    :ok
+  end
+
+  @doc """
   Drops the keys of `table` that `key_pattern` (an `:ets` match pattern,
   `:_` for any part) matches, inside ETS: a client whose counts were reset
   starts with a full burst.
@@ -348,6 +421,7 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
     ])
 
     :ets.new(@unreachable, [:named_table, :public, :set, write_concurrency: true])
+    :ets.new(@bucket_rows, [:named_table, :public, :set, write_concurrency: true])
 
     schedule_sweep()
     {:ok, %{}}
@@ -356,6 +430,7 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
   @impl GenServer
   def handle_info(:sweep, state) do
     sweep(now())
+    recount()
     schedule_sweep()
     {:noreply, state}
   end

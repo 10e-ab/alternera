@@ -45,6 +45,11 @@ defmodule Alternera.Testing.AuthTokenCache do
   # endpoint. A single force still goes through; only rapid repeats are
   # coalesced onto the last outcome.
   @force_cooldown_seconds 5
+  # A token fetched less than this long ago is not dropped for a 401: a
+  # 401 to a token the provider has just issued is the upstream's verdict
+  # on the request, not on the token, and dropping it on every such answer
+  # let a client that can provoke 401s drive one token request per request.
+  @renew_cooldown_ms 5_000
   # Refresh does an HTTP round-trip through the proxy; allow generous headroom.
   @call_timeout 35_000
   @topic "auth_profiles:changes"
@@ -105,8 +110,12 @@ defmodule Alternera.Testing.AuthTokenCache do
   `Authorization` value a call was answered 401 with, drops the cached
   token first when it is still that one, so the service's rejection gets a
   new token: a caller that renewed already leaves the newer token in
-  place, and concurrent renewals share one fetch (`ensure_token/4`). The
-  other options go to `ensure_token/4`.
+  place, and concurrent renewals share one fetch (`ensure_token/4`). A
+  token fetched less than 5 seconds ago (`:renew_cooldown_ms`) is kept and
+  the renewal answers `{:error, {:recent, detail}}`: the 401 goes to the
+  client, and a client that can provoke 401s makes at most one token
+  request per 5 seconds. That refusal is logged here once per token, so a
+  caller does not log it again. The other options go to `ensure_token/4`.
   """
   @spec authorize(
           map() | [{String.t(), String.t()}],
@@ -114,7 +123,9 @@ defmodule Alternera.Testing.AuthTokenCache do
           AuthProfile.t(),
           String.t() | nil,
           keyword()
-        ) :: {:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}
+        ) ::
+          {:ok, map() | [{String.t(), String.t()}]}
+          | {:error, String.t() | {:recent, String.t()}}
   def authorize(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
     headers |> authorize_timed(tenant_id, profile, environment_id, opts) |> elem(0)
   end
@@ -130,11 +141,35 @@ defmodule Alternera.Testing.AuthTokenCache do
           AuthProfile.t(),
           String.t() | nil,
           keyword()
-        ) :: {{:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}, non_neg_integer()}
+        ) ::
+          {{:ok, map() | [{String.t(), String.t()}]}
+           | {:error, String.t() | {:recent, String.t()}}, non_neg_integer()}
   def authorize_timed(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
     {rejected, opts} = Keyword.pop(opts, :renew)
-    if rejected, do: drop_rejected(key(tenant_id, profile.id, environment_id), rejected)
 
+    case rejected && drop_rejected(key(tenant_id, profile.id, environment_id), rejected) do
+      {:recent, first?} ->
+        # Once per fetched token: a client that provokes 401s must not
+        # write one line per request.
+        if first?,
+          do:
+            Logger.warning(
+              "[AuthTokenCache] not renewing auth profile #{profile.id} in tenant " <>
+                "#{tenant_id}: the rejected token was fetched less than " <>
+                "#{renew_cooldown_ms()} ms ago (said once for this token)"
+            )
+
+        {{:error,
+          {:recent,
+           "the rejected token was fetched less than #{renew_cooldown_ms()} ms ago, " <>
+             "so the 401 is taken as the answer to the request"}}, 0}
+
+      _dropped_or_none ->
+        timed_token_header(headers, tenant_id, profile, environment_id, opts)
+    end
+  end
+
+  defp timed_token_header(headers, tenant_id, profile, environment_id, opts) do
     case timed_token(tenant_id, profile, environment_id, opts) do
       {{:ok, %{token: token, header_prefix: prefix}}, time_us} ->
         value = AuthHeaderWriter.header_value(prefix, token)
@@ -518,18 +553,54 @@ defmodule Alternera.Testing.AuthTokenCache do
 
   # Deletes the cached entry only while it still holds the rejected token
   # (`delete_object` compares the whole entry), so a token another caller
-  # fetched since stays.
+  # fetched since stays. A rejected token fetched within
+  # `renew_cooldown_ms/0` stays too, and the answer is `{:recent, first?}`:
+  # the renewal is refused rather than fetching again.
   defp drop_rejected(key, rejected) do
     case ets_lookup(key) do
       %{token: token} = entry when is_binary(token) ->
-        if AuthHeaderWriter.header_value(Map.get(entry, :header_prefix), token) == rejected,
-          do: :ets.delete_object(@table, {key, entry})
+        cond do
+          AuthHeaderWriter.header_value(Map.get(entry, :header_prefix), token) != rejected ->
+            :ok
+
+          recently_fetched?(entry) ->
+            {:recent, first_refusal?(key, entry)}
+
+          true ->
+            :ets.delete_object(@table, {key, entry})
+            :ok
+        end
 
       _none ->
         :ok
     end
+  end
 
-    :ok
+  # Whether this is the first renewal refused for the token `entry` holds:
+  # a `{:renew_refused, key}` row remembers the fetch time of the last token
+  # one was refused for. One row per profile and environment, never more.
+  defp first_refusal?(key, entry) do
+    fetched_at = Map.get(entry, :fetched_at)
+
+    case :ets.lookup(@table, {:renew_refused, key}) do
+      [{_row, ^fetched_at}] ->
+        false
+
+      _none ->
+        :ets.insert(@table, {{:renew_refused, key}, fetched_at})
+        true
+    end
+  end
+
+  defp recently_fetched?(%{fetched_at: %DateTime{} = fetched_at}),
+    do: DateTime.diff(DateTime.utc_now(), fetched_at, :millisecond) < renew_cooldown_ms()
+
+  defp recently_fetched?(_entry), do: false
+
+  defp renew_cooldown_ms do
+    :alternera
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:renew_cooldown_ms, @renew_cooldown_ms)
   end
 
   # Only real tokens: a failure or a forced-fetch stamp also has a nil expiry, and

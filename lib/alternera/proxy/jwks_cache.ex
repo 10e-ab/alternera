@@ -17,7 +17,9 @@ defmodule Alternera.Proxy.JwksCache do
   fetch is logged; the keys fetched before stay in use for up to
   `client_jwks_max_stale_ms` (an hour by default) after the last fetch that
   succeeded, so a key the provider withdrew while its key set URL is down is
-  not trusted for ever. With none, or past that, the token is refused. The first token of an issuer waits for its fetch, which
+  not trusted for ever. With none, or past that, the token is refused, and
+  while no keys are held the set is fetched again at most once per 5 seconds
+  per issuer, so a failing key set URL is not asked once per token. The first token of an issuer waits for its fetch, which
   on HTTP/2 holds the connection's other streams for as long.
   """
 
@@ -30,6 +32,7 @@ defmodule Alternera.Proxy.JwksCache do
 
   @table :proxy_jwks_cache
   @refetch_interval_ms 30_000
+  @failed_refetch_interval_ms 5_000
   @wait_ms 5_000
   @fetch_timeout_ms 4_000
   @max_body_bytes 256 * 1024
@@ -60,6 +63,12 @@ defmodule Alternera.Proxy.JwksCache do
         if fresh_enough?(entry, now),
           do: {:ok, keys},
           else: {:error, "the key set could not be fetched for too long"}
+
+      # No keys after a failed fetch: refused without a new fetch until the
+      # back-off passes, or every token naming the issuer would start one.
+      %{url: ^url, keys: []} = entry
+      when entry.attempted_at + @failed_refetch_interval_ms > now ->
+        {:error, "the key set could not be fetched"}
 
       entry ->
         fetch(issuer, entry)

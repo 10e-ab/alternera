@@ -231,6 +231,54 @@ defmodule Alternera.Plugins.RewriteHeadTest do
       assert result.path == "/api/v2/users"
     end
 
+    # F10: a prefix that confines clients to a subtree of the upstream is
+    # not escaped with a dot segment, written or percent-encoded.
+    test "a path rewrite that leaves a dot segment fails the step" do
+      for {rewrite, path} <- [
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"},
+             "/../globex/invoices"},
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"},
+             "/%2e%2e/globex/invoices"},
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"}, "/./x"},
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"},
+             "/..%2F..%2Fglobex/x"},
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"},
+             "/..;/globex/x"},
+            {%{"type" => "path", "action" => "prefix", "value" => "/customers/acme"},
+             "/%2e%2e;jsessionid=1/globex/x"},
+            {%{"type" => "path", "action" => "strip_prefix", "value" => "/api"}, "/api/../x"},
+            {%{"type" => "path", "action" => "rewrite", "value" => "/a/../b"}, "/x"},
+            {%{"type" => "rewrite", "new_path" => "/a/%2E/b"}, "/x"}
+          ] do
+        pipeline =
+          Map.merge(
+            %{id: "p", name: "r", tenant_id: nil},
+            Runner.prepare(%{
+              on_receive: [%{"plugin" => "rewrite", "settings" => %{"rewrites" => [rewrite]}}]
+            })
+          )
+
+        request = %{url: "http://example.com" <> path, path: path}
+        result = Runner.run_request(pipeline, request)
+
+        refute match?(%Runner.Result{status: :cont}, result), inspect({rewrite, path})
+        assert inspect(result) =~ "write_refused"
+        assert inspect(result) =~ "dot segment"
+      end
+
+      # A dot inside a segment is no dot segment.
+      result =
+        apply_request_rules(%{url: "http://example.com/v1.2/..x", path: "/v1.2/..x"}, [
+          %{
+            request_transformations: [
+              %{"type" => "path", "action" => "prefix", "value" => "/customers/acme"}
+            ]
+          }
+        ])
+
+      assert result.path == "/customers/acme/v1.2/..x"
+    end
+
     test "applies path transformation with strip prefix" do
       request = %{
         url: "http://example.com/api/v1/users",

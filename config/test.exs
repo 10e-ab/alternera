@@ -150,6 +150,11 @@ config :alternera, :sign_in_throttle, enabled: false
 # tests would sleep through all of it.
 config :alternera, Alternera.Email.OAuthToken, backoff_ms: [10, 20]
 
+# A token fetched within the renewal cooldown is not renewed for a 401
+# (`Testing.AuthTokenCache`, 5 s by default); the renewal tests answer 401
+# to a token they fetched a moment ago. The cooldown's own test sets it.
+config :alternera, Alternera.Testing.AuthTokenCache, renew_cooldown_ms: 0
+
 config :bcrypt_elixir, log_rounds: 1
 # Hash each distinct user password once per BEAM (test/support/memo_hash_provider.ex).
 config :alternera, :user_hash_provider, Alternera.Test.MemoHashProvider

@@ -59,6 +59,34 @@ defmodule Alternera.Seeds do
     end
   end
 
+  @doc """
+  The addresses the seeded **Localhost Client** admits with no credential,
+  each with its description.
+
+  `127.0.0.1` always. `172.18.0.1`, the gateway of the first network Docker
+  Compose makes, only outside a release: in the development container it is
+  the address a client on the host arrives from. A release must not trust
+  it. Where a release runs on such a bridge and the published proxy port is
+  source-NATed to the gateway, every outside client arrives from that
+  address, and the entry made the installation an open forward proxy.
+
+  `release?` defaults to whether this BEAM was started by a release script,
+  which exports `RELEASE_NAME` (`bin/seed`); `mix run priv/repo/seeds.exs`
+  has none.
+  """
+  @spec localhost_client_addresses(boolean()) :: [{String.t(), String.t()}]
+  def localhost_client_addresses(release? \\ release?()) do
+    loopback = {"127.0.0.1", "Localhost"}
+
+    if release? do
+      [loopback]
+    else
+      [loopback, {"172.18.0.1", "Docker host bridge IP (development)"}]
+    end
+  end
+
+  defp release?, do: System.get_env("RELEASE_NAME") not in [nil, ""]
+
   # A tenant that exists before the seeds run did not come through the sync
   # create above. Two known sources: the multitenancy data migration, which
   # until 2026-09-26 inserted "Default Organization" into a fresh database

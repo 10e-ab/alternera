@@ -1209,10 +1209,12 @@ defmodule Alternera.Plugins.Request do
   defp shown_path(path),
     do: Regex.replace(@encoded_reference, Outbound.unstamp(path), "{{secret.\\1}}")
 
-  defp dot_segment?({:value, value}),
+  # A path value is one segment, sent with its `/` encoded, but a service
+  # that decodes before it resolves reads `..%2Fadmin` as `../admin`: it
+  # is split on `/` as any other value is.
+  defp dot_segment?({kind, value}) when kind in [:value, :segment],
     do: Enum.any?(String.split(value, "/"), &(&1 in [".", ".."]))
 
-  defp dot_segment?({:segment, value}), do: value in [".", ".."]
   defp dot_segment?({:text, _text}), do: false
 
   defp encode_value(value), do: URI.encode(value, &(URI.char_unreserved?(&1) or &1 == ?/))

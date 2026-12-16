@@ -146,6 +146,8 @@ defmodule AlterneraWeb.ConversationLiveTest do
     conn = get(ctx.conn, "/documents/#{csv.id}/download")
     assert response(conn, 200) == "a,b\n"
     assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+    assert get_resp_header(conn, "content-security-policy") == ["default-src 'none'; sandbox"]
+    assert get_resp_header(conn, "cross-origin-resource-policy") == ["same-origin"]
 
     brief = Enum.find(docs, &(&1.kind == :generated))
     {:ok, brief_page, _html} = live(ctx.conn, "/documents/#{brief.id}")

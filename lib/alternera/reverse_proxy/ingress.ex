@@ -312,6 +312,15 @@ defmodule Alternera.ReverseProxy.Ingress do
            "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>
            "origin-form, `*` or http(s) absolute-form only"}
 
+      # F9: see `H1Grammar.ambiguous_path?/1`, which the forwarder runs too,
+      # after `H1Grammar.normalize_target/1` (so `%2E%2E` is judged here as
+      # the dot segment it becomes there).
+      H1Grammar.ambiguous_path?(H1Grammar.request_target(parsed.raw_request_line)) ->
+        {:refuse, 400, :invalid_request_target,
+         "request target with a path an upstream may read as another " <>
+           "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>
+           "a dot segment, a fragment, a backslash, %5C or %00"}
+
       true ->
         :ok
     end

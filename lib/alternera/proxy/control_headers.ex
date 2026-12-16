@@ -31,6 +31,7 @@ defmodule Alternera.Proxy.ControlHeaders do
     alternera-deadline-ms
     alternera-answer-headers
     alternera-answer-headers-omitted
+    alternera-hops
   )
 
   @doc "The prefix every control header starts with, lower case."

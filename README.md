@@ -93,12 +93,14 @@ Both paths need an environment file first:
 cp .env.example .env
 ```
 
-`.env.example` ships placeholders, not secrets. In development you can leave
-`SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` as they are: `config/runtime.exs`
-generates a signing key per checkout into `.dev_secrets/` (gitignored) when the
-variable is unset, so no key is shared between clones. Set them to real values —
-`mix phx.gen.secret` — if you want to control them yourself, and note that in
-production both are **required**: the app refuses to boot without them.
+`.env.example` ships no secrets. In development you can leave
+`SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` commented out, as they are:
+`config/runtime.exs` generates a signing key per checkout into `.dev_secrets/`
+(gitignored) when the variable is unset or holds a placeholder such as
+`generate_with_mix_phx_gen_secret`, so no key is shared between clones. Set
+them to real values — `mix phx.gen.secret` — if you want to control them
+yourself, and note that in production both are **required**: the app refuses
+to boot without them, and with a placeholder for `TOKEN_SIGNING_SECRET`.
 
 > The dev endpoint binds all interfaces with origin checking off. It is a
 > development server; put it behind something before exposing port 4000.

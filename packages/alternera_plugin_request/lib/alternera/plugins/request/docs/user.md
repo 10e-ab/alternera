@@ -74,7 +74,9 @@ cannot end the path or add a query parameter. A
 [path template](pipelines.md#path-templates) value (`${path.id}`) has
 its `/` encoded too. A value with a `.` or `..` segment (`../admin`)
 fails the step with `invalid_request`, so it cannot reach another path
-of the service.
+of the service; a path value is split on its `/` for this as well,
+since a service that decodes before it resolves reads `..%2Fadmin` as
+`../admin`.
 
 A From that is a whole body the pipeline holds on disk (over the
 [spool threshold](pipelines.md#body-size)) is sent from there, so a

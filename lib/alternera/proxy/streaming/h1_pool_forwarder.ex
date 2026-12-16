@@ -60,6 +60,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.ForwardedTarget
   alias Alternera.Proxy.HeldBytesBudget
+  alias Alternera.Proxy.Hops
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.LingeringClose
@@ -254,6 +255,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # networks (`serve_source_not_allowed/3`); the H2 holder codec sends the
   # same.
   @source_not_allowed_body "Forbidden"
+  @loop_detected_body "Loop Detected"
 
   # Indices into the per-connection `:counters` ref (`state.pool_counters`).
   @ctr_requests 1
@@ -737,6 +739,19 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # A client that goes on is counted against its usage plan
   # (`limited_request/3`) before anything else runs.
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
+    hops = Hops.inbound(parsed.headers)
+
+    if Hops.loop?(hops),
+      do: serve_loop_detected(state, parsed, hops),
+      else: sign_in_request(state, Map.put(parsed, :alternera_hops, hops), reverse)
+  end
+
+  # The forward door: only a client's own plan applies, counted in the
+  # `forward` bucket (`Proxy.ClientLimits`).
+  defp forward_admitted_request(state, parsed),
+    do: limited_request(state, parsed, state.client_ip)
+
+  defp sign_in_request(state, parsed, reverse) do
     state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     limiter_key = sign_in_limiter_key(reverse, client_ip)
@@ -764,11 +779,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         serve_unauthenticated(state, parsed, detail)
     end
   end
-
-  # The forward door: only a client's own plan applies, counted in the
-  # `forward` bucket (`Proxy.ClientLimits`).
-  defp forward_admitted_request(state, parsed),
-    do: limited_request(state, parsed, state.client_ip)
 
   defp sign_in_result(reverse, parsed, tenant_id, limiter_key) do
     if ReverseSignIn.signs_in?(reverse) and AuthRateLimiter.blocked?(limiter_key),
@@ -5285,7 +5295,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     head = binary_part(buffer, 0, pos + 4)
     rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
 
-    case parse_request_head(head, state.inbound_transport) do
+    case parse_door_head(head, state) do
       {:ok, parsed} ->
         parsed = pin_reverse_scheme(parsed, state)
 
@@ -5498,6 +5508,36 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defdelegate malformed_first_line?(buffer), to: Http1Head
+
+  # F9, at the reverse door only. The target is normalised before the head
+  # is parsed (`H1Grammar.normalize_target/1`: `/%7Euser` becomes `/~user`),
+  # so the pipelines, the recording and the upstream all read the one
+  # spelling; a path that is still ambiguous (`H1Grammar.ambiguous_path?/1`:
+  # a dot segment, however spelled, a backslash, `%5C`, `%00`, a `#`) is
+  # 400. The forward door forwards a target to the origin its client named,
+  # as written.
+  defp parse_door_head(head, state) do
+    if is_nil(Map.get(state, :reverse)) do
+      parse_request_head(head, state.inbound_transport)
+    else
+      with {:ok, parsed} <-
+             parse_request_head(normalize_head_target(head), state.inbound_transport) do
+        if H1Grammar.ambiguous_path?(parsed.target),
+          do: {:error, :ambiguous_request_path},
+          else: {:ok, parsed}
+      end
+    end
+  end
+
+  defp normalize_head_target(head) do
+    with [line, rest] <- :binary.split(head, HeaderUtils.crlf()),
+         [method, target, version] <- :binary.split(line, " ", [:global]),
+         normalized when normalized != target <- H1Grammar.normalize_target(target) do
+      IO.iodata_to_binary([method, " ", normalized, " ", version, "\r\n", rest])
+    else
+      _unchanged -> head
+    end
+  end
 
   defp parse_request_head(raw, inbound_transport) do
     case :binary.split(raw, HeaderUtils.crlf()) do
@@ -6532,6 +6572,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     lines
     |> reverse_put_traceparent(parsed, reverse)
     |> reverse_put_request_start(parsed, reverse)
+    |> drop_header_lines(Hops.header())
+    |> Kernel.++(["Alternera-Hops: " <> Hops.outbound(Map.get(parsed, :alternera_hops, 0))])
   end
 
   defp reverse_put_traceparent(lines, parsed, %{send_traceparent: true}) do
@@ -6600,14 +6642,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         _ -> headers
       end
 
-    case {reverse, Map.get(parsed, :arrived_at)} do
-      {%{send_request_start: true}, %DateTime{} = at} ->
-        Enum.reject(headers, &match?({"x-request-start", _}, &1)) ++
-          [{"x-request-start", ReverseHeaders.request_start(at)}]
+    headers =
+      case {reverse, Map.get(parsed, :arrived_at)} do
+        {%{send_request_start: true}, %DateTime{} = at} ->
+          Enum.reject(headers, &match?({"x-request-start", _}, &1)) ++
+            [{"x-request-start", ReverseHeaders.request_start(at)}]
 
-      _ ->
-        headers
-    end
+        _ ->
+          headers
+      end
+
+    # The round count toward the upstream (`Proxy.Hops`, F14).
+    Hops.put(headers, Map.get(parsed, :alternera_hops, 0))
   end
 
   defp reverse_trace_header_list(headers, _parsed, _reverse), do: headers
@@ -7069,6 +7115,21 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       @source_not_allowed_body,
       :source_not_allowed
     )
+  end
+
+  # F14. A request that has been round the proxy `Hops.limit/0` times: a
+  # site whose upstream is the node's own public name or address (which
+  # `SelfLoopGuard` cannot see) is stopped here, at the first round that
+  # carries the limit, rather than when pools and timeouts run out.
+  # Recorded as `proxy_refused` / `loop_detected`.
+  defp serve_loop_detected(state, parsed, hops) do
+    Logger.warning(
+      "[H1PoolForwarder] reverse request refused: it has passed through the proxy " <>
+        "#{hops} times (tenant=#{inspect(state.tenant_id)} " <>
+        "site=#{inspect(state.reverse.site_id)} client=#{inspect(state.client_ip)}) -> 508"
+    )
+
+    serve_sign_in_refusal(state, parsed, 508, [], @loop_detected_body, :loop_detected)
   end
 
   # The 429 of a reverse site that signs clients in, for a request from an

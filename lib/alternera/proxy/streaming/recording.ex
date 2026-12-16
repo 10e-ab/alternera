@@ -1437,7 +1437,8 @@ defmodule Alternera.Proxy.Streaming.Recording do
              :sign_in_blocked,
              :source_not_allowed,
              :rate_limited,
-             :quota_exceeded
+             :quota_exceeded,
+             :loop_detected
            ] ->
         "not_called"
 

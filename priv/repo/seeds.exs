@@ -87,25 +87,22 @@ if Enum.empty?(existing_clients) do
       tenant_id: default_tenant.id
     })
 
-  # Create IP address authorization for 127.0.0.1
-  _ip_address =
-    Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
-      ip_address: "127.0.0.1",
-      client_id: client.id,
-      tenant_id: default_tenant.id,
-      active: true,
-      description: "Localhost IP for development"
-    })
+  # The addresses admitted with no credential: 127.0.0.1, and outside a
+  # release the Docker bridge gateway too. The list lives in Alternera.Seeds
+  # so that it can be tested: a release must never seed the bridge address.
+  addresses = Alternera.Seeds.localhost_client_addresses()
 
-  # Also add Docker bridge IP for container access
-  _docker_ip =
+  for {ip_address, description} <- addresses do
     Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
-      ip_address: "172.18.0.1",
+      ip_address: ip_address,
       client_id: client.id,
       tenant_id: default_tenant.id,
       active: true,
-      description: "Docker host bridge IP"
+      description: description
     })
+  end
+
+  authorized = Enum.map_join(addresses, "\n", fn {ip, text} -> "    - #{ip} (#{text})" end)
 
   IO.puts("""
 
@@ -116,10 +113,9 @@ if Enum.empty?(existing_clients) do
   Display Name: Localhost Client
   Auth Mode: IP Only
   Authorized IPs:
-    - 127.0.0.1 (localhost)
-    - 172.18.0.1 (Docker bridge)
+  #{authorized}
 
-  This allows local development without authentication.
+  A client at these addresses uses the proxy without authentication.
   =====================================
   """)
 else

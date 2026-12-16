@@ -61,14 +61,30 @@ if [ -n "$SOMAXCONN_KEY" ]; then
 fi
 
 # Start the server with distributed Erlang enabled (required for PerformanceMetrics RPC)
+#
+# Distribution listens on loopback only. The host part of a node name does not
+# choose the listen address: without the kernel flag below the distribution
+# port is open on every interface, and the cookie is the one printed in this
+# repository, so anyone who could reach the machine could run code on the
+# node. rel/env.sh.eex does the same for a single-node release. To cluster
+# dev nodes across machines, start the node by hand with your own cookie.
+DIST_LOOPBACK="-kernel inet_dist_use_interface {127,0,0,1}"
+
+# epmd likewise, but only when this node is the one that starts it: with an
+# epmd already running on every interface, ERL_EPMD_ADDRESS would start a
+# second one on loopback that hides the nodes registered with the first.
+if command -v epmd >/dev/null 2>&1 && ! epmd -names >/dev/null 2>&1; then
+    export ERL_EPMD_ADDRESS=127.0.0.1
+fi
+
 # Wraps in a restart loop: exit code 120 triggers restart, anything else stops.
 while true; do
     if [ "$1" = "iex" ]; then
         echo "Starting with iex -S mix phx.server..."
-        iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+        iex --name alternera@127.0.0.1 --cookie alternera_secret --erl "$DIST_LOOPBACK" -S mix phx.server
     else
         echo "Starting with elixir --name alternera@127.0.0.1..."
-        elixir --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+        elixir --name alternera@127.0.0.1 --cookie alternera_secret --erl "$DIST_LOOPBACK" -S mix phx.server
     fi
 
     EXIT_CODE=$?

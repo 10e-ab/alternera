@@ -175,7 +175,14 @@ answers 400 to a request whose target is neither that, origin-form nor `*`
 (`H1Grammar.served_request_target?/1`), on the forward door as on the
 reverse one. A target such as `HTTP://a/x`, `ws://a/x` or `a:80` would
 otherwise be routed, matched and recorded by `Host` and sent to that origin
-as it stands, naming another host. `CONNECT` is not judged by it: the
+as it stands, naming another host. At the reverse door only,
+`parse_door_head/2` first decodes the escaped unreserved characters of the
+target (`H1Grammar.normalize_target/1`) and then answers 400 to a path an
+upstream may resolve into another one (`H1Grammar.ambiguous_path?/1`: a
+`#`, a dot segment however spelled, a backslash, `%5C` or `%00`), since
+pipelines match the path as written; the HTTP/2 holder does the same with
+`:path` at arrival and answers 400 too. The forward door forwards such a
+path as written. `CONNECT` is not judged by `route_check/2`: the
 reverse door answers it 405, and so does the forward door when the
 forwarder reads one, which is a later request of a keep-alive connection
 or one inside an intercepted tunnel (the `CONNECT` that opens a connection
@@ -716,7 +723,11 @@ the directive there, and the request still carrying that value (a later
 step that replaced the header takes it over). Then the door holds the
 401, `AuthRenewal.renew/4` picks the profile again and calls
 `AuthTokenCache.authorize/5` with `renew:` the rejected value, and the
-request goes once more with the new token; when the renewal fails the
+request goes once more with the new token. A rejected token the cache
+fetched less than 5 seconds before (`:renew_cooldown_ms`) is kept and
+the renewal fails without a fetch, so a client that provokes 401s costs
+the token endpoint at most one request per 5 seconds per profile and
+environment. When the renewal fails the
 held 401 goes through the response path as if it had just arrived, After
 steps and recording included. Once per exchange, never under the retry
 policy (a 401 says the upstream refused the request, not that it may have

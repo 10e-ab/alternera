@@ -668,7 +668,7 @@ its time. Each failure has a **type**:
 | `deadline` | a step that ran past, or started after, the pipeline's [deadline](#timeouts-and-the-deadline) |
 | `script_error` | a Script that raised an error or went over its memory limit |
 | `invalid_result` | a step whose result its target cannot take (a Script returning a table for a header) |
-| `write_refused` | a step that wrote where its side may not |
+| `write_refused` | a step that wrote where its side may not, or a Rewrite whose path would hold a `.` or `..` segment |
 | `no_response` | an [implementation of its own](#an-implementation-of-its-own) whose steps made no response |
 | `no_upstream` | an [Upstream](#the-sections) step on a site that has no upstream any more |
 | `unsupported_encoding` | a [Request](plugin-request.md#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
@@ -1997,7 +1997,10 @@ recorded body, such as `$.user.name`. Where a name matches a recorded
 one, the value field shows the recorded value as a hint, redacted and
 masked as the preview shows it to you. Through the
 API, an MCP tool or an import a request Rewrite step can also carry a
-`path` rewrite with action `prefix`, `strip_prefix` or `rewrite`.
+`path` rewrite with action `prefix`, `strip_prefix` or `rewrite`. A
+path rewrite that would send a `.` or `..` segment (`%2e`, `..%2F` and
+`..;` included) fails the step with `write_refused`, so a prefix such as
+`/customers/acme` keeps a client inside it.
 [Plugins](reference-plugins.md) lists every field each kind of rewrite
 and body action takes.
 

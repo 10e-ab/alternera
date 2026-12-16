@@ -6,14 +6,17 @@ defmodule AlterneraWeb.HtmlFormatter do
   Uses a custom parser for HTML formatting with proper indentation.
   """
 
+  @max_prettify_bytes 1_048_576
+
   @doc """
-  Prettifies HTML content with proper indentation.
+  Prettifies HTML content with proper indentation, up to
+  #{div(@max_prettify_bytes, 1024)} KiB; a larger body is `:error`.
   Returns {:ok, prettified_html} or :error
 
   ## Examples
 
       iex> HtmlFormatter.prettify_html("<div><p>Hello</p></div>")
-      {:ok, "<div>\\n  <p>Hello</p>\\n</div>"}
+      {:ok, "\\n<div>\\n  <p>Hello\\n  </p>\\n</div>"}
 
       iex> HtmlFormatter.prettify_html("not html")
       :error
@@ -22,7 +25,10 @@ defmodule AlterneraWeb.HtmlFormatter do
     # Basic validation - check if it looks like HTML
     trimmed = String.trim(content)
 
-    if String.starts_with?(trimmed, "<") and String.contains?(trimmed, ">") do
+    # The cap is a backstop for a view that renders a recorded body in its
+    # own process; a body that is not valid UTF-8 is not prettified.
+    if byte_size(content) <= @max_prettify_bytes and String.valid?(content) and
+         String.starts_with?(trimmed, "<") and String.contains?(trimmed, ">") do
       prettified = format_html(content)
       {:ok, prettified}
     else
@@ -76,12 +82,16 @@ defmodule AlterneraWeb.HtmlFormatter do
     |> Enum.join("")
   end
 
-  # Tokenize HTML into tags and text
+  # Tokenize HTML into tags and text. Linear in the input: each delimiter
+  # is found with `:binary.match/2` from where the last one ended, and a
+  # tag or comment that is never closed makes the rest text instead of
+  # being looked for again from the next byte (which made a body of
+  # unterminated `<` cost the square of its length).
   defp tokenize_html(html) do
-    parse_html(html, [], "")
+    parse_html(html, [], "", true)
   end
 
-  defp parse_html("", tokens, current) do
+  defp parse_html("", tokens, current, _comment_end?) do
     if current != "" do
       Enum.reverse([{:text, current} | tokens])
     else
@@ -89,7 +99,7 @@ defmodule AlterneraWeb.HtmlFormatter do
     end
   end
 
-  defp parse_html(<<"<!--", rest::binary>>, tokens, current) do
+  defp parse_html(<<"<!--", rest::binary>>, tokens, current, true) do
     # Handle comments
     case find_comment_end(rest) do
       {comment, remaining} ->
@@ -100,15 +110,15 @@ defmodule AlterneraWeb.HtmlFormatter do
             [{:comment, "<!--" <> comment} | tokens]
           end
 
-        parse_html(remaining, new_tokens, "")
+        parse_html(remaining, new_tokens, "", true)
 
       nil ->
-        # Malformed comment, treat as text
-        parse_html(rest, tokens, current <> "<!--")
+        # Malformed comment, treat as text; no later comment can end either.
+        parse_html(rest, tokens, current <> "<!--", false)
     end
   end
 
-  defp parse_html(<<"<", rest::binary>>, tokens, current) do
+  defp parse_html(<<"<", rest::binary>>, tokens, current, comment_end?) do
     # Handle tags
     case find_tag_end(rest) do
       {tag_content, remaining} ->
@@ -119,45 +129,58 @@ defmodule AlterneraWeb.HtmlFormatter do
             [{:tag, "<" <> tag_content <> ">"} | tokens]
           end
 
-        parse_html(remaining, new_tokens, "")
+        parse_html(remaining, new_tokens, "", comment_end?)
 
       nil ->
-        parse_html(rest, tokens, current <> "<")
+        # A tag that never ends: the rest is text.
+        parse_html("", tokens, current <> "<" <> rest, comment_end?)
     end
   end
 
-  defp parse_html(<<char::utf8, rest::binary>>, tokens, current) do
-    parse_html(rest, tokens, current <> <<char::utf8>>)
+  # Text up to the next `<`.
+  defp parse_html(html, tokens, current, comment_end?) do
+    case :binary.match(html, "<") do
+      {at, _} ->
+        <<text::binary-size(^at), rest::binary>> = html
+        parse_html(rest, tokens, current <> text, comment_end?)
+
+      :nomatch ->
+        parse_html("", tokens, current <> html, comment_end?)
+    end
   end
 
   defp find_comment_end(html) do
-    case String.split(html, "-->", parts: 2) do
+    case :binary.split(html, "-->") do
       [comment, rest] -> {comment <> "-->", rest}
       [_] -> nil
     end
   end
 
-  defp find_tag_end(html) do
-    find_tag_end(html, "", false, nil)
-  end
+  # The tag's content up to the first `>` outside quotes, and what follows
+  # it; nil when there is none.
+  defp find_tag_end(html), do: find_tag_end(html, 0)
 
-  defp find_tag_end("", _acc, _in_quote, _quote_char), do: nil
+  defp find_tag_end(html, from) do
+    case :binary.match(html, [">", "\"", "'"], scope: {from, byte_size(html) - from}) do
+      :nomatch ->
+        nil
 
-  defp find_tag_end(<<char::utf8, rest::binary>>, acc, in_quote, quote_char) do
-    cond do
-      # Handle quotes
-      char in [?", ?'] and not in_quote ->
-        find_tag_end(rest, acc <> <<char::utf8>>, true, char)
+      {at, 1} ->
+        case :binary.at(html, at) do
+          ?> ->
+            <<content::binary-size(^at), ?>, rest::binary>> = html
+            {content, rest}
 
-      char == quote_char and in_quote ->
-        find_tag_end(rest, acc <> <<char::utf8>>, false, nil)
+          quote ->
+            after_quote = at + 1
 
-      # Found end of tag
-      char == ?> and not in_quote ->
-        {acc, rest}
-
-      true ->
-        find_tag_end(rest, acc <> <<char::utf8>>, in_quote, quote_char)
+            case :binary.match(html, <<quote>>,
+                   scope: {after_quote, byte_size(html) - after_quote}
+                 ) do
+              {close, 1} -> find_tag_end(html, close + 1)
+              :nomatch -> nil
+            end
+        end
     end
   end
 

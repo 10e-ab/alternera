@@ -380,8 +380,10 @@ field is `database_outage_policy` with the values `hold`, `pass` and
 **Close a WebSocket session when its recording stops**, the checkbox
 below the host list on the **Recording** card (off by default),
 decides what happens to a WebSocket session when its recording stops: a
-malformed frame, or compressed data that inflates past the recorder's
-ceiling.
+frame the recorder cannot follow (a malformed one, an oversized or split
+control frame, a frame type the protocol does not define, a continuation
+with nothing to continue), or compressed data that inflates past the
+recorder's ceiling.
 Off, the proxy keeps relaying the session and the rest of it goes
 unrecorded; the session row names the reason under **Recording Stopped**
 (see [WebSocket sessions](monitor-tabs.md#websocket-sessions)). On, the

@@ -491,8 +491,11 @@ show under **Changes in this draft**, and **Discard draft** undoes them.
     the stored cookie then goes to every request with the same key, so
     turn it on only for a cookie that is the same for everyone, or put
     what tells clients apart in the key;
-  * the request had no `Authorization` header, unless **Cache authorized
-    requests** is on, with the same caution;
+  * the request was not an authorized one, unless **Cache authorized
+    requests** is on, with the same caution: it had no `Authorization`
+    header, and no client signed in at a reverse site (by API key, token,
+    client certificate or address; the site removes the credential before
+    the pipeline runs, so the sign-in is what counts);
   * it is not a 206 Partial Content or an event stream;
   * its body ends within the cache's body limit (default 50 MiB).
 * Without a key of its own, the response cache keys on the default,

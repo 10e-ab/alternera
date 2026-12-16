@@ -66,7 +66,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
 
 SECURE_INGRESS_CERTFILE=/tmp/alternera_endpoint.cert.pem \
 SECURE_INGRESS_KEYFILE=/tmp/alternera_endpoint.key.pem \
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+./scripts/start_server.sh iex
 ```
 
 ### In-app generated certificate
@@ -82,7 +82,7 @@ is up, so on a first boot TLS turns on by itself moments after the listener
 logs that it has no endpoint certificate yet.
 
 ```bash
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+./scripts/start_server.sh iex
 # then, signed in, download the generated certificate for pinning:
 #   GET http://localhost:4000/api/certificates/endpoint/download
 ```

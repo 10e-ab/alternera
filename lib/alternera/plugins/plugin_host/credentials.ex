@@ -74,6 +74,12 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
              outbound_us: outbound_us
            }}
 
+        # A renewal refused as too soon after the token's fetch, logged once
+        # per token by `AuthTokenCache`: not said again for every call.
+        {{:error, {:recent, detail}}, outbound_us} ->
+          {:error, "no new token from auth profile #{inspect(profile.name)}: #{detail}",
+           outbound_us}
+
         {{:error, detail}, outbound_us} ->
           Logger.warning(
             "[Credentials] no token from auth profile #{inspect(profile.name)} for a step's call"

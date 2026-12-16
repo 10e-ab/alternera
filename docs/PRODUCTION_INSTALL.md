@@ -51,7 +51,19 @@ whole requirement.
 The app runs on the host's network, so `deploy/app.env` sets
 `WEB_BIND_ADDRESS=127.0.0.1` and the web UI is reachable only through Caddy on
 443. A value in `.env.prod` overrides it; it must be a literal IP address, and a
-blank value stops the boot.
+blank value stops the boot. The same file sets `WEB_TRUSTED_PROXIES=127.0.0.1`,
+because Caddy is then the peer of every web request: the app takes the client's
+address from the `X-Forwarded-For` header Caddy sets. Without it every visitor
+counts as `127.0.0.1`, and the sign-in throttle's limit per address (20 failed
+sign-ins in 15 minutes) would block sign-in for everyone at once. If you
+replace Caddy with a proxy on another address, set both variables in
+`.env.prod` to match.
+
+Until you add a site with a certificate of your own (`deploy/caddy.d/README.md`),
+Caddy serves the UI under a certificate from its internal CA, issued on the
+first handshake for a name. It asks the app first, and the app allows the
+host's own IP addresses, `localhost` and `PHX_HOST`: a client that uses any
+other name gets a failed handshake rather than a new certificate.
 
 ## First install
 
@@ -93,7 +105,8 @@ docker compose -f docker-compose.prod.yml up -d
 ```
 
 `bin/seed` creates the default tenant with its partitions and its CA, the
-initial admin user and a client for localhost. Running it again changes
+initial admin user and a client that admits `127.0.0.1`, and no other
+address, without credentials. Running it again changes
 nothing that exists, and repairs a default tenant that has no CA.
 
 Then open the web UI straight away: the first visitor sets the admin password

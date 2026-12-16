@@ -1198,10 +1198,6 @@ defmodule Alternera.Proxy.WebSocketRecorder do
 
   defp generate_preview(_), do: nil
 
-  # Text frames get the tenant's redact_body_patterns applied, the same call
-  # the HTTP recorder makes on a decompressed body. A binary frame is left
-  # alone: the patterns are written for text and a regex over arbitrary bytes
-  # can only corrupt them.
   # The handshake as the session row stores it: the request headers, the
   # query parameters and the URL's query redacted by the tenant's lists,
   # as an HTTP exchange's are (`Streaming.Recording`).
@@ -1221,12 +1217,14 @@ defmodule Alternera.Proxy.WebSocketRecorder do
     end
   end
 
+  # Every message gets the tenant's redact_body_patterns applied, the same
+  # call the HTTP recorder makes on a decompressed body, whatever its bytes:
+  # the patterns are byte-mode regexes. Skipping a payload that is not
+  # printable stored secrets in clear whenever a message carried one control
+  # character (SignalR ends every message with 0x1E) or its capture prefix
+  # was cut inside a multi-byte character.
   defp redact_payload(payload, tenant_id) when is_binary(payload) do
-    if String.printable?(payload) do
-      DataRedactor.redact_body(payload, tenant_id)
-    else
-      payload
-    end
+    DataRedactor.redact_body(payload, tenant_id)
   end
 
   defp redact_payload(payload, _tenant_id), do: payload
