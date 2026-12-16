@@ -25,6 +25,7 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
   import Alternera.TestHelpers
   import Alternera.ApiBackendHelpers
 
+  alias Alternera.Accounts.User
   alias Alternera.Assistant.Attachment
   alias Alternera.Assistant.Attachments
   alias Alternera.Assistant.Conversation
@@ -38,6 +39,7 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
   alias Alternera.Editing.Sessions
   alias Alternera.FakeModelApi
   alias Alternera.SystemSettings
+  alias Ash.Resource.Info, as: ResourceInfo
 
   setup :setup_api_backend
 
@@ -483,6 +485,56 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
     assert request["model"] == "tenant-model"
   end
 
+  test "the history is readable by the proxy's OS user only, an older folder included", ctx do
+    {conversation, server, _fake} =
+      open(ctx, "anthropic_api", [{:text, "Hello."}, {:text, "Again."}])
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    dir = Paths.history_dir(conversation.id)
+    assert [file] = File.ls!(dir)
+    assert Bitwise.band(File.stat!(dir).mode, 0o777) == 0o700
+    assert Bitwise.band(File.stat!(Path.join(dir, file)).mode, 0o777) == 0o600
+
+    # A folder and a file left open by an earlier version are closed by the
+    # next save.
+    File.chmod!(dir, 0o755)
+    File.chmod!(Path.join(dir, file), 0o644)
+    :ok = ConversationServer.send_message(server, "again", ctx.admin)
+    await_turn()
+
+    assert Bitwise.band(File.stat!(dir).mode, 0o777) == 0o700
+    assert Bitwise.band(File.stat!(Path.join(dir, file)).mode, 0o777) == 0o600
+  end
+
+  # A tenant switch is a context boundary: the next tenant's model server
+  # (its own backend, its recording) must not receive what the agent read in
+  # the tenant before.
+  test "a tenant switch drops the history: the next turn sends nothing from before it", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [{:text, "Read it."}, {:text, "Hello B."}])
+
+    :ok = ConversationServer.send_message(server, "SECRET OF TENANT A", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+    assert [_file] = File.ls!(Paths.history_dir(conversation.id))
+
+    other = create_tenant()
+    create_membership(ctx.admin, other, "tenant_admin")
+    assert :ok = ConversationServer.switch_tenant(server, other.id, ctx.admin)
+
+    refute File.exists?(Paths.history_dir(conversation.id))
+    assert ConversationServer.conversation(server).agent_session_id == nil
+    assert Enum.any?(rows(conversation), &(&1.kind == :context_cleared))
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+    refute Jason.encode!(second["messages"]) =~ "SECRET OF TENANT A"
+    assert [%{"role" => "system"}, %{"role" => "user"}] = second["messages"]
+  end
+
   test "deleting the conversation removes its history files", ctx do
     {conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "Hello."}])
     :ok = ConversationServer.send_message(server, "hi", ctx.admin)
@@ -493,6 +545,30 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
 
     :ok = Conversations.delete(conversation.id, ctx.admin)
     refute File.exists?(dir)
+  end
+
+  test "a user's delete forgets their conversations: server stopped, history removed", ctx do
+    {conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "Hello."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    dir = Paths.history_dir(conversation.id)
+    assert [_file] = File.ls!(dir)
+    ref = Process.monitor(server)
+
+    # The user's delete reads these ids first and forgets them once it has
+    # committed (`Assistant.Changes.ForgetConversationsOnUserDestroy`).
+    assert conversation.id in Conversations.ids_of_user(ctx.admin.id)
+    :ok = Conversations.forget([conversation.id])
+
+    assert_receive {:DOWN, ^ref, :process, ^server, _reason}
+    refute File.exists?(dir)
+
+    changes =
+      for %{change: {module, _opts}} <- ResourceInfo.changes(User),
+          do: module
+
+    assert Alternera.Assistant.Changes.ForgetConversationsOnUserDestroy in changes
   end
 
   test "OpenAI-compatible: a call sent without an id still pairs with its result", ctx do

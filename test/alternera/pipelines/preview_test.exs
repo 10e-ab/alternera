@@ -898,9 +898,13 @@ defmodule Alternera.Pipelines.PreviewTest do
     end
   end
 
-  test "a step whose plugin is not installed is unavailable, as on live traffic" do
+  test "a step whose plugin is not installed fails, as on live traffic" do
     bad = %{"plugin" => "nope", "settings" => %{}}
     result = run(pipeline([bad]), exchange())
+    assert [%{outcome: :failed, error_type: "step_unavailable"}] = result.request_outcomes
+
+    soft = Map.put(bad, "on_error", "continue")
+    result = run(pipeline([soft]), exchange())
     assert [%{outcome: :unavailable}] = result.request_outcomes
   end
 

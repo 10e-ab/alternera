@@ -23,8 +23,13 @@ defmodule Alternera.Testing.MockScript do
       one is read off disk only when the script reads `res.body`
       (`Script.Reads`) and is at most
       `Settings.Defaults.body_inspect_max_bytes_ceiling/0`, else nil;
-    * `store.*` and `tenant.var` / `tenant.secret`, as a pipeline's
-      script does; `vars`, `steps` and `input` are empty.
+    * `store.get` and `store.list`, as a pipeline's script reads them,
+      but never of a store marked secret, and no write (`store.put`,
+      `update`, `delete`): each fails the script with `store_refused`
+      (`Script.StoreApi.put_access/2`), since a test admin writes the
+      script and the stores are the tenant admin's pipelines'; and
+      `tenant.var` / `tenant.secret` (a reference, never the value), as a
+      pipeline's script does; `vars`, `steps` and `input` are empty.
 
   What it returns is the response (`Script.Lua`'s `:response` mode):
 
@@ -117,8 +122,8 @@ defmodule Alternera.Testing.MockScript do
   back as it was. The metadata gets `response_script: :ok | :skipped |
   :failed` so the recorded exchange can tell a scripted answer apart.
   `opts` goes to `Sandbox.run/4` (tests pass small limits), except
-  `dry_run: true`, which the editor's preview passes: `store.*` writes are
-  skipped, as in a pipeline preview.
+  `dry_run: true`, which the editor's preview passes (a mock script
+  writes no store in any case).
   """
   @spec apply(response(), map(), map(), String.t() | nil, keyword()) :: response()
   def apply(response, test, request, tenant_id, opts \\ []) do
@@ -192,7 +197,13 @@ defmodule Alternera.Testing.MockScript do
       # Loaded per serve, so only for a script that names `tenant`.
       tenant_vars: if(Reads.tenant_vars?(source), do: TenantVars.scope(tenant_id, nil)),
       allow_secret?: true,
-      store: if(is_binary(tenant_id), do: %{tenant_id: tenant_id, dry_run?: dry_run?})
+      # Read-only, and no store marked secret: a test admin writes this
+      # script, below the tenant admin whose pipelines keep the stores, and
+      # what it reads becomes a response the author is shown.
+      store:
+        if(is_binary(tenant_id),
+          do: %{tenant_id: tenant_id, dry_run?: dry_run?, read_only?: true, secret_stores?: false}
+        )
     }
   end
 
@@ -324,9 +335,11 @@ defmodule Alternera.Testing.MockScript do
   # `outputs` is a pipeline step's way to hand values on; a mock has
   # nothing to hand them to, and its status and headers come back in the
   # returned table instead.
-  # A mock's script that read a secret store answers with what it built:
-  # the answer is the exchange's response, recorded as any response is.
-  defp settle(response, {:secret_read, result}), do: settle(response, result)
+  # A mock's script reads no store marked secret (`env/6`'s store access
+  # refuses it); should a run still say it read one, its answer is refused
+  # rather than served and shown.
+  defp settle(_response, {:secret_read, _result}),
+    do: {:error, 500, "a mock script may not read a store marked secret"}
 
   defp settle(_response, {:outputs, _values, _result}),
     do:
@@ -354,6 +367,7 @@ defmodule Alternera.Testing.MockScript do
   defp settle(_response, {:error, {:script_fail, _type, message, status}}),
     do: {:error, fail_status(status), message}
 
+  defp settle(_response, {:error, {:store_error, _type, message}}), do: {:error, 500, message}
   defp settle(_response, {:error, {_kind, message}}), do: {:error, 500, message}
   defp settle(_response, :timeout), do: {:error, 500, "the script ran out of time"}
 

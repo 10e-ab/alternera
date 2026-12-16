@@ -93,6 +93,7 @@ defmodule Alternera.ExportImport.TenantResources do
   require Logger
 
   alias Alternera.Accounts.Client
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
@@ -394,12 +395,66 @@ defmodule Alternera.ExportImport.TenantResources do
   @spec preview(map(), String.t(), atom(), keyword()) ::
           {map(), [map()], [String.t()], [String.t()], [map()]}
   def preview(docs, tenant_id, mode, opts \\ []) do
+    actor = Keyword.get(opts, :actor)
+    {docs, left_out} = readable_groups(docs, actor, tenant_id)
+    secrets = trusted_secrets(Keyword.get(opts, :secrets, %{}), actor, tenant_id)
+
     if Enum.all?(@groups, &(Map.get(docs, &1, []) == [])) do
-      {empty_summary(), [], [], [], []}
+      {empty_summary(), [], [], left_out, []}
     else
-      do_preview(docs, tenant_id, mode, Keyword.get(opts, :secrets, %{}))
+      {summary, changes, errors, warnings, secret_items} =
+        do_preview(docs, tenant_id, mode, secrets)
+
+      {summary, changes, errors, left_out ++ warnings, secret_items}
     end
   end
+
+  # The clients a preview compares are read without policies, and a
+  # change's diff shows each stored value: for an actor who may not read
+  # clients (`Accounts.Client`: tenant admins and test admins, as the
+  # exports judge it) the file's clients are left out of the preview.
+  defp readable_groups(docs, actor, tenant_id) do
+    if Map.get(docs, :clients, []) != [] and not trusted?(actor, tenant_id) do
+      Logger.warning(
+        "Import preview: the file's clients are left out for an actor who may not read clients " <>
+          "in tenant #{tenant_id}"
+      )
+
+      {Map.delete(docs, :clients),
+       [
+         "The file's clients are left out of the preview: a tenant admin or test admin reads clients."
+       ]}
+    else
+      {docs, []}
+    end
+  end
+
+  # A supplied secret is compared with the stored one (a variable whose
+  # value is the same is `unchanged`), which answers "is this the secret?"
+  # one guess at a time. Only an actor who may write variables (a tenant
+  # admin or a test admin) supplies them; for anyone else they are dropped
+  # and the variable is planned as though none was sent.
+  defp trusted_secrets(secrets, _actor, _tenant_id) when secrets in [nil, %{}], do: %{}
+
+  defp trusted_secrets(secrets, actor, tenant_id) do
+    if trusted?(actor, tenant_id) do
+      secrets
+    else
+      Logger.warning(
+        "Import: secrets supplied by an actor who may not write variables in tenant " <>
+          "#{tenant_id} are ignored"
+      )
+
+      %{}
+    end
+  end
+
+  # No actor is an import the proxy runs itself.
+  defp trusted?(nil, _tenant_id), do: true
+  defp trusted?(%{system: true}, _tenant_id), do: true
+
+  defp trusted?(actor, tenant_id),
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
 
   defp do_preview(docs, tenant_id, mode, secrets) do
     with {:ok, stored} <- stored(tenant_id),
@@ -537,7 +592,7 @@ defmodule Alternera.ExportImport.TenantResources do
   """
   @spec apply(map(), map(), String.t(), atom(), term(), map()) :: map()
   def apply(results, docs, tenant_id, mode, actor, secrets \\ %{}) do
-    secrets = secrets || %{}
+    secrets = trusted_secrets(secrets || %{}, actor, tenant_id)
 
     Enum.reduce(@groups, results, fn group, acc ->
       case Map.get(docs, group, []) do

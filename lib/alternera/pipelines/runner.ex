@@ -4205,16 +4205,16 @@ defmodule Alternera.Pipelines.Runner do
     # `fresh_scope/2` clears a call's decisions by this key's shape.
     key = {frame.scope, node.id || node.path}
 
-    {branch, frame} =
+    {branch, first?, frame} =
       case Map.fetch(frame.ex.decisions, key) do
         {:ok, branch} ->
-          {branch, frame}
+          {branch, false, frame}
 
         :error ->
           branch = decide(node, frame)
           frame = %{frame | ex: %{frame.ex | decisions: Map.put(frame.ex.decisions, key, branch)}}
           extra = %{branch: branch_label(branch), branch_name: branch_name(node, branch)}
-          {branch, record_container(frame, node, :branched, extra)}
+          {branch, true, record_container(frame, node, :branched, extra)}
       end
 
     list =
@@ -4224,8 +4224,22 @@ defmodule Alternera.Pipelines.Runner do
         nil -> []
       end
 
-    list |> walk_nodes(frame) |> walk_result()
+    # A choice decided first in a body phase (it waited for the body) has
+    # steps the head never visited: an unavailable step there fails in this
+    # phase (`visit_step/2`). The mark lasts for this branch only.
+    outer = Map.get(frame, :unvisited_by_head?, false)
+    inner = outer or (first? and not head_phase?(frame))
+
+    list
+    |> walk_nodes(Map.put(frame, :unvisited_by_head?, inner))
+    |> walk_result()
+    |> put_frame_mark(:unvisited_by_head?, outer)
   end
+
+  defp put_frame_mark({:cont, frame}, key, value), do: {:cont, Map.put(frame, key, value)}
+
+  defp put_frame_mark({kind, value, frame}, key, mark),
+    do: {kind, value, Map.put(frame, key, mark)}
 
   defp branch_label(index) when is_integer(index), do: index
   defp branch_label(:otherwise), do: "otherwise"
@@ -5024,13 +5038,42 @@ defmodule Alternera.Pipelines.Runner do
     {:cont, frame}
   end
 
+  # A step that could not be prepared (`Runner.Prepare`: its plugin is not
+  # installed or is switched off, refuses its stored settings, raised in
+  # `load/1`, or a name it reads, an API definition or a registry schema,
+  # could not be resolved) never runs. It fails under its error policy, in
+  # the head phase where its outcome is recorded: a gate (Validate API, a
+  # rate limit, Pass client identity, a Script check) that cannot run must
+  # not let the exchange through as though it had passed. Only a step whose
+  # policy is `continue` is skipped, recorded `:unavailable`, as an explicit
+  # opt-out; a body phase visits it again and goes on, the head having
+  # decided. A step the head never visited, in a choice that waited for the
+  # body (`visit_choice/2`'s `:unvisited_by_head?`), is judged in the body
+  # phase instead.
   defp visit_step(%{error: [_ | _] = errors} = step, frame) do
-    frame =
-      if head_phase?(frame),
-        do: record(frame, outcome(step, frame, :unavailable, %{}, Enum.join(errors, "; "))),
-        else: frame
+    message = Enum.join(errors, "; ")
 
-    {:cont, frame}
+    first_visit? = head_phase?(frame) or Map.get(frame, :unvisited_by_head?, false)
+
+    cond do
+      not first_visit? ->
+        {:cont, frame}
+
+      Map.get(step, :policy, :fail) == :continue ->
+        {:cont, record(frame, outcome(step, frame, :unavailable, %{}, message))}
+
+      true ->
+        fail_step(
+          step,
+          frame,
+          step_error(
+            step,
+            frame,
+            "step_unavailable",
+            "the step could not be prepared and did not run: " <> message
+          )
+        )
+    end
   end
 
   defp visit_step(step, frame) do

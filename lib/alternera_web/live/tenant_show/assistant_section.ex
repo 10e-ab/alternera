@@ -689,6 +689,10 @@ defmodule AlterneraWeb.TenantShow.AssistantSection do
   defp fetch_error({:http, status, _body}), do: "the provider answered HTTP #{status}"
   defp fetch_error({:unreachable, _error}), do: "the provider could not be reached"
   defp fetch_error({:base_url, reason}), do: "the base URL " <> base_url_error(reason)
+
+  defp fetch_error({:openai_api_key, :reenter}),
+    do: "the base URL names another server, enter the API key again to fetch from it"
+
   defp fetch_error(other), do: inspect(other)
 
   # "a, b" -> ["a", "b"], duplicates and blanks dropped.

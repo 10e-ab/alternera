@@ -42,7 +42,8 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
           if session_id && reads_session_tenant?(api_key) do
             # A refusal at capacity is logged by the store; this request still
             # runs in the tenant it resolved, only the next one re-resolves.
-            SessionStore.set_tenant(session_id, tenant_id)
+            # So is one for a session id that is another user's.
+            SessionStore.set_tenant(session_id, actor.id, tenant_id)
           end
 
           conn
@@ -89,7 +90,7 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
 
         # Super admin key: session → default_tenant_id → first membership
         reads_session_tenant?(api_key) ->
-          (session_id && session_tenant(session_id)) ||
+          (session_id && session_tenant(session_id, actor.id)) ||
             api_key.default_tenant_id ||
             actor_tenant_fallback(actor)
 
@@ -122,8 +123,10 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
     end
   end
 
-  defp session_tenant(session_id) do
-    case SessionStore.get_tenant(session_id) do
+  # The session's tenant as this user set it: a session id of another
+  # user's reads as none (`SessionStore`).
+  defp session_tenant(session_id, owner) do
+    case SessionStore.get_tenant(session_id, owner) do
       {:ok, tenant_id} -> tenant_id
       {:error, :not_found} -> nil
     end

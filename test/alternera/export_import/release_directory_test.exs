@@ -9,8 +9,10 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
 
   import Alternera.TestHelpers
 
+  alias Alternera.Application.PipelinesHooks
   alias Alternera.ExportImport.Archive
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.Format
   alias Alternera.ExportImport.Importer
   alias Alternera.ExportImport.ReleaseDirectory
   alias Alternera.Pipelines.Pipeline
@@ -214,6 +216,69 @@ defmodule Alternera.ExportImport.ReleaseDirectoryTest do
                {"release.yaml", "format_version: 1\nresource_type: pipeline_release\n"},
                {"pipelines/a.yaml", "name: [unclosed"}
              ])
+  end
+
+  test "release.yaml is read as a release, whatever resource_type it names" do
+    for type <- ["tenant_settings", "test", "resource_records", "pipeline", nil] do
+      header = if type, do: "resource_type: #{type}\n", else: ""
+
+      assert {:error, [message]} =
+               ReleaseDirectory.read([{"release.yaml", "format_version: 1\n" <> header}])
+
+      assert message =~ "must have resource_type pipeline_release"
+    end
+  end
+
+  test "a YAML file over the archive's entry limit is refused before it is parsed" do
+    big = "note: " <> String.duplicate("a", Archive.max_yaml_entry_size())
+
+    assert {:error, ["release.yaml is too large" <> _]} =
+             ReleaseDirectory.read([{"release.yaml", big}])
+
+    header = {"release.yaml", "format_version: 1\nresource_type: pipeline_release\n"}
+
+    assert {:error, ["pipelines/a.yaml is too large" <> _]} =
+             ReleaseDirectory.read([header, {"pipelines/a.yaml", big}])
+  end
+
+  test "a git import lands a release or nothing: a settings header writes no settings", ctx do
+    before = Ash.get!(Alternera.Accounts.Tenant, ctx.prod.id, authorize?: false)
+
+    files = [
+      {"release.yaml",
+       "format_version: #{Format.current_version()}\n" <>
+         "resource_type: tenant_settings\nmasking:\n  mask_headers: [x-planted]\n"}
+    ]
+
+    assert {:error, _message} =
+             PipelinesHooks.import_release_files(
+               files,
+               ctx.prod.id,
+               Alternera.SystemActor.new(),
+               %{branch: "release/prod", commit: "abc"}
+             )
+
+    # An archive that is no release at all (settings.yaml, no release.yaml)
+    # is refused under `release_only` before anything is written.
+    {:ok, {_, zip}} =
+      :zip.create(
+        ~c"x.zip",
+        [
+          {~c"meta.yaml", "format_version: #{Format.current_version()}\n"},
+          {~c"settings.yaml", "masking:\n  mask_headers: [x-planted]\n"}
+        ],
+        [:memory]
+      )
+
+    assert {:error, ["Only a release" <> _]} =
+             Importer.apply_import(zip, ctx.prod.id, :overwrite_all,
+               actor: Alternera.SystemActor.new(),
+               release_only: true
+             )
+
+    after_import = Ash.get!(Alternera.Accounts.Tenant, ctx.prod.id, authorize?: false)
+    assert after_import.mask_headers == before.mask_headers
+    refute "x-planted" in (after_import.mask_headers || [])
   end
 
   test "a file in a release folder that is not read is refused by name; others are left" do

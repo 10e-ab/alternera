@@ -137,6 +137,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.MigrationGuides
   alias Alternera.Assistant.PageContext
   alias Alternera.Assistant.Paths
+  alias Alternera.Assistant.PermissionCard
   alias Alternera.Assistant.Permissions
   alias Alternera.Assistant.PipelineSaveCard
   alias Alternera.Assistant.Recording
@@ -681,17 +682,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
       {:reply, {:error, :not_owner}, state}
     else
-      case File.rm_rf(Paths.history_dir(state.conversation.id)) do
-        {:ok, _removed} ->
-          :ok
-
-        {:error, reason, path} ->
-          Logger.error(
-            "Assistant conversation #{state.conversation.id}: history #{path} not removed on clear: #{inspect(reason)}"
-          )
-      end
-
-      state = state |> set_session(nil) |> leave_joined() |> drop_suggestion()
+      state = state |> drop_context("clear") |> leave_joined() |> drop_suggestion()
       row = append(state, %{kind: :context_cleared})
       broadcast(state, {:message, nil, row})
       Logger.info("Assistant conversation #{state.conversation.id}: context cleared")
@@ -731,13 +722,19 @@ defmodule Alternera.Assistant.ConversationServer do
   # (`AutoApprove`), come first: the agent's parallel calls arrive while a
   # card is open, and a granted one needs no card of its own.
   def handle_call({:ask_permission, request}, from, state) do
-    {title, target, _change} = details = card_details(state, request.tool_name, request.input)
+    if other_server_tool?(request.tool_name) and state.user.is_super_admin != true do
+      # Another MCP server's tool is the proxy's OS account's, with that
+      # account's credentials: a user who is not a super admin gets no card
+      # to approve it with. Their turns load no such server (`Agent.Claude`,
+      # `--strict-mcp-config`); this refuses one that arrives all the same.
+      Logger.warning(
+        "Assistant conversation #{state.conversation.id}: #{request.tool_name} denied " <>
+          "without a card, only a super admin may use the host account's other MCP servers"
+      )
 
-    if MapSet.member?(state.session_grants, session_grant(request.tool_name, target)) do
-      record_allowed(state, request, title, target, "allowed for this session")
-      {:reply, {:ok, :allowed}, state}
+      {:reply, {:ok, :denied}, state}
     else
-      settings_or_card(state, request, details, from)
+      ask_grant_or_card(request, from, state)
     end
   end
 
@@ -1296,13 +1293,22 @@ defmodule Alternera.Assistant.ConversationServer do
     {working_dir, extra_dirs} =
       if user.is_super_admin, do: Folders.configured(), else: {nil, []}
 
+    # A turn with a folder holds file and command tools on the proxy's
+    # machine, which no tenant admin may steer: it reads nothing a tenant's
+    # admins wrote at the system prompt's authority. The shipped prompt
+    # without the tenant's template and notes, and the hints from the
+    # shipped and plugin recipes and guides only (the MCP endpoint answers
+    # the same conversation's `tools/list` with the shipped descriptions,
+    # `Folders.host_tools?/1`).
+    context_tenant_id = if working_dir, do: nil, else: tenant_id
+
     opts = [
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: working_dir,
-      recipes: recipe_hint(text, tenant_id),
-      migration_guides: migration_hint(text, tenant_id),
-      notes: TenantConfig.get(tenant_id).notes
+      recipes: recipe_hint(text, context_tenant_id),
+      migration_guides: migration_hint(text, context_tenant_id),
+      notes: if(working_dir, do: nil, else: TenantConfig.get(tenant_id).notes)
     ]
 
     # Where the user is rides on the message, as on a model API: a resumed
@@ -1328,7 +1334,10 @@ defmodule Alternera.Assistant.ConversationServer do
       stderr_path: Paths.stderr_path(state.conversation.id),
       working_dir: working_dir,
       extra_dirs: extra_dirs,
-      system_prompt: ContextOverrides.system_prompt(tenant_id, opts),
+      # Only a super admin, who runs the installation, reaches the MCP
+      # servers the proxy's OS account has configured for the agent.
+      host_mcp_servers?: user.is_super_admin == true,
+      system_prompt: ContextOverrides.system_prompt(context_tenant_id, opts),
       model: Backends.effective_model("claude_code", state.conversation.model),
       permission_mode:
         Backends.effective_permission_mode("claude_code", state.conversation.permission_mode)
@@ -1824,7 +1833,7 @@ defmodule Alternera.Assistant.ConversationServer do
     }
 
     timer = Process.send_after(self(), {:permission_timeout, req_id}, timeout)
-    grant = session_grant(request.tool_name, target)
+    grant = PermissionCard.grant(request.tool_name, target, {request.input, change})
     pending = %{req_id: req_id, from: from, timer: timer, row: row, card: card, grant: grant}
 
     Logger.info(
@@ -1835,13 +1844,30 @@ defmodule Alternera.Assistant.ConversationServer do
     %{state | pending: pending}
   end
 
-  # What Allow in this session covers: a proxy tool whole, as each call names
-  # another pipeline or setting; a command or a file only as it stands, since
-  # allowing one command must not allow every command. Held by this process
-  # only, so a grant ends with the server, and a tenant switch drops it
-  # (`do_switch_tenant/2`).
-  defp session_grant("mcp__" <> _ = tool, _target), do: tool
-  defp session_grant(tool, target), do: {tool, target}
+  defp ask_grant_or_card(request, from, state) do
+    {title, target, change} = details = card_details(state, request.tool_name, request.input)
+    grant = PermissionCard.grant(request.tool_name, target, {request.input, change})
+
+    if MapSet.member?(state.session_grants, grant) do
+      record_allowed(state, request, title, target, "allowed for this session")
+      {:reply, {:ok, :allowed}, state}
+    else
+      settings_or_card(state, request, details, from)
+    end
+  end
+
+  defp other_server_tool?("mcp__" <> _ = tool),
+    do: not String.starts_with?(tool, @proxy_tool_prefix)
+
+  defp other_server_tool?(_tool), do: false
+
+  # What Allow in this session covers (`PermissionCard.grant/3`): a proxy
+  # tool whole, as each call names another pipeline or setting, except one
+  # that sends a request or changes trust, access or routing, which is
+  # allowed for the same call only; a command or a file only as it stands,
+  # since allowing one command must not allow every command. Held by this
+  # process only, so a grant ends with the server, and a tenant switch drops
+  # it (`do_switch_tenant/2`).
 
   defp grant_session(%{pending: %{grant: grant}} = state),
     do: %{state | session_grants: MapSet.put(state.session_grants, grant)}
@@ -1931,7 +1957,7 @@ defmodule Alternera.Assistant.ConversationServer do
       end
 
     target = if args["close"] == true, do: "and leave the draft", else: nil
-    {title, target, nil}
+    {title, target, draft_changes(state, args["token"])}
   end
 
   # A pipeline's text: the pipeline by name and the lines the save changes.
@@ -1939,18 +1965,25 @@ defmodule Alternera.Assistant.ConversationServer do
        when is_map(args),
        do: PipelineSaveCard.details(state.conversation.tenant_id, args)
 
-  # A proxy tool (a delete, a settings update): its own arguments, which it
-  # takes under "input", as "key: value" pairs. A draft's token says nothing
-  # to the user and is left out.
-  defp card_details(state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
-    target =
-      args
-      |> Map.delete("token")
-      |> Enum.take(6)
-      |> Enum.map_join(", ", fn {key, value} -> "#{key}: #{card_value(value)}" end)
+  # Playing a step sends a real request, and the call names only ids: the
+  # card shows the step as the pipeline has it saved, which is what is sent.
+  defp card_details(state, @proxy_tool_prefix <> "run_pipeline_step" = tool, %{"input" => args})
+       when is_map(args) do
+    {target, change} = PermissionCard.arguments(args)
 
+    {proxy_title(tool), target,
+     PermissionCard.played_step(state.conversation.tenant_id, args) || change}
+  end
+
+  # A proxy tool (a delete, a settings update): its own arguments, which it
+  # takes under "input", as "key: value" pairs, every one of them, and the
+  # whole input below when a value is too long for its line
+  # (`PermissionCard.arguments/1`). A draft's token says nothing to the user
+  # and is left out.
+  defp card_details(state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
+    {target, change} = args |> Map.delete("token") |> PermissionCard.arguments()
     title = proxy_title(tool) <> pipeline_named(state, tool, args)
-    {title, if(target == "", do: nil, else: target), nil}
+    {title, target, change}
   end
 
   defp card_details(_state, @ask_user_question, input) do
@@ -1964,24 +1997,24 @@ defmodule Alternera.Assistant.ConversationServer do
     {title, nil, nil}
   end
 
-  defp card_details(_state, tool, input) when is_map(input) do
-    target =
+  # A command is what Bash runs, whatever else its input carries.
+  defp card_details(_state, tool, input) when is_map(input),
+    do: {builtin_title(tool), builtin_target(tool, input), builtin_change(tool, input)}
+
+  defp card_details(_state, tool, _input), do: {builtin_title(tool), nil, nil}
+
+  defp builtin_target("Bash", %{"command" => command}) when is_binary(command), do: command
+
+  defp builtin_target(_tool, input),
+    do:
       input["file_path"] || input["notebook_path"] || input["command"] || input["url"] ||
         input["path"]
 
-    change =
-      case tool do
-        "Edit" -> %{old: input["old_string"], new: input["new_string"]}
-        "MultiEdit" -> %{edits: input["edits"]}
-        "Write" -> %{content: input["content"]}
-        "ExitPlanMode" -> %{content: input["plan"]}
-        _ -> nil
-      end
-
-    {builtin_title(tool), target, change}
-  end
-
-  defp card_details(_state, tool, _input), do: {builtin_title(tool), nil, nil}
+  defp builtin_change("Edit", input), do: %{old: input["old_string"], new: input["new_string"]}
+  defp builtin_change("MultiEdit", input), do: %{edits: input["edits"]}
+  defp builtin_change("Write", input), do: %{content: input["content"]}
+  defp builtin_change("ExitPlanMode", input), do: %{content: input["plan"]}
+  defp builtin_change(_tool, _input), do: nil
 
   # The questions an AskUserQuestion call asks, as the card shows them:
   # each with its header, whether several options may be picked, and its
@@ -2039,6 +2072,17 @@ defmodule Alternera.Assistant.ConversationServer do
   defp row_summary(_request, _title, target) when is_binary(target), do: target
   defp row_summary(request, _title, _target), do: summary(request.input)
 
+  # What the draft a token names changes against the saved document; a
+  # token of another tenant is not read.
+  defp draft_changes(state, token) do
+    with {:ok, {tenant_id, _kind, _document_id} = key} <- ParticipantToken.document(token),
+         true <- tenant_id == state.conversation.tenant_id do
+      PermissionCard.draft_changes(key)
+    else
+      _ -> nil
+    end
+  end
+
   defp draft_label(state, tenant_id, kind, document_id) do
     noun = if kind == :test, do: "test", else: "pipeline"
 
@@ -2064,12 +2108,6 @@ defmodule Alternera.Assistant.ConversationServer do
   defp builtin_title("ExitPlanMode"), do: "Carry out this plan"
   defp builtin_title(tool) when is_binary(tool), do: "Use " <> tool
   defp builtin_title(_tool), do: "Use a tool"
-
-  defp card_value(value) when is_binary(value), do: truncate_inline(value)
-  defp card_value(value), do: value |> Jason.encode!() |> truncate_inline()
-
-  defp truncate_inline(text),
-    do: if(String.length(text) > 120, do: String.slice(text, 0, 119) <> "…", else: text)
 
   # --- Conversation rows and records ---------------------------------------
 
@@ -2205,6 +2243,23 @@ defmodule Alternera.Assistant.ConversationServer do
     end
   end
 
+  # What the agent remembers goes: the API backend's history files and the
+  # agent session, so the next turn starts a fresh one. `why` names the
+  # occasion in a log line.
+  defp drop_context(state, why) do
+    case File.rm_rf(Paths.history_dir(state.conversation.id)) do
+      {:ok, _removed} ->
+        :ok
+
+      {:error, reason, path} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: history #{path} not removed on #{why}: #{inspect(reason)}"
+        )
+    end
+
+    set_session(state, nil)
+  end
+
   defp do_switch_tenant(state, tenant_id) do
     with :ok <- may_work_in(state, tenant_id),
          {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: SystemActor.new()),
@@ -2215,7 +2270,18 @@ defmodule Alternera.Assistant.ConversationServer do
            ),
          state = %{state | conversation: conversation, key: nil, plaintext: nil, proposals: %{}},
          {:ok, state} <- mint_key(state) do
-      state = leave_joined(%{state | session_grants: MapSet.new()})
+      # A tenant switch is a context boundary: what the agent read in the
+      # old tenant (tool results, recorded traffic, attachments) must not
+      # reach the new tenant's backend, model server, recording, system
+      # prompt or tools. So the agent's memory goes, as on Clear context,
+      # and the transcript says so.
+      state =
+        %{state | session_grants: MapSet.new()}
+        |> leave_joined()
+        |> drop_context("tenant switch")
+
+      cleared = append(state, %{kind: :context_cleared})
+      broadcast(state, {:message, nil, cleared})
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
       broadcast(state, {:message, nil, row})
       broadcast(state, {:conversation_changed, conversation})

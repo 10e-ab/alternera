@@ -576,7 +576,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
       def describe(_settings), do: "bad init"
     end
 
-    test "is logged, the step is unavailable and never runs; the rest runs" do
+    test "is logged and the step never runs: it fails, or under continue the rest runs" do
       # `Runner.prepare/2` resolves plugins through the registry; a step built
       # with the module directly goes through the same init guard.
       log =
@@ -586,7 +586,12 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
           assert [message] = bad.error
           assert message =~ "cannot prepare"
 
-          result = Runner.run_request(pipeline(%{on_receive: [bad | header_steps()]}), @request)
+          failed = Runner.run_request(pipeline(%{on_receive: [bad | header_steps()]}), @request)
+          assert failed.error.type == "step_unavailable"
+          assert [%{outcome: :failed}] = failed.outcomes
+
+          soft = Map.put(bad, :policy, :continue)
+          result = Runner.run_request(pipeline(%{on_receive: [soft | header_steps()]}), @request)
           assert result.message.headers["X-After"] == "yes"
           assert [%{outcome: :unavailable}, %{outcome: :applied}] = result.outcomes
         end)

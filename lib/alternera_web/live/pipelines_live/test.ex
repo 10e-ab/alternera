@@ -13,6 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.Test do
   (`step_outcomes` on the applied pipelines), in evaluation order.
   """
 
+  alias Alternera.MaskingAccess
   alias Alternera.Pipelines
 
   import AlterneraWeb.Components.PipelineExecutionComponents, only: [step_outcomes: 1]
@@ -146,7 +147,8 @@ defmodule AlterneraWeb.PipelinesLive.Test do
         test_url,
         socket.assigns.test_method,
         socket.assigns.test_headers,
-        socket.assigns.tenant_id
+        socket.assigns.tenant_id,
+        socket.assigns[:current_user]
       )
 
     {:noreply, assign(socket, :test_result, result)}
@@ -155,11 +157,19 @@ defmodule AlterneraWeb.PipelinesLive.Test do
   # The tenant's enabled, saved pipelines run on the request
   # (`Pipelines.MatchTest`, which the APIs share); only the pipeline under
   # test decides `matched`.
-  defp run_pipeline_test(pipeline, url, method, headers_text, tenant_id) do
+  #
+  # The result is shown as the viewer may see it (`MatchTest.shown/3`):
+  # a header or variable a step wrote from a store or under a masked name
+  # is not in clear for a member who reads the tenant's data masked. No
+  # user (the component mounted without one) reads masked.
+  defp run_pipeline_test(pipeline, url, method, headers_text, tenant_id, user) do
     request = %{method: method, url: url, headers: parse_headers(headers_text)}
 
     case Pipelines.MatchTest.run(tenant_id, request, pipeline_id: pipeline.id) do
       {:ok, result} ->
+        result =
+          Pipelines.MatchTest.shown(result, tenant_id, MaskingAccess.scope(user, tenant_id))
+
         Logger.info(
           "Pipeline match test: pipeline=#{pipeline.id} matched=#{result.matched}, " <>
             "pipelines_applied=#{inspect(Enum.map(result.pipelines, & &1.id))}"

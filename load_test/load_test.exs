@@ -90,6 +90,18 @@
     ]
   )
 
+# The label names the report file (<label>_<timestamp>.json in the reports
+# folder): a path separator or `..` would put it anywhere.
+if (opts[:label] && not Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, opts[:label])) ||
+     opts[:label] in [".", ".."] do
+  IO.puts(
+    :stderr,
+    "Error: --label may hold only letters, digits, _ . and -: #{inspect(opts[:label])}"
+  )
+
+  System.halt(1)
+end
+
 if opts[:help] do
   IO.puts("""
   Load Test Script - Compare direct vs proxy performance
@@ -1593,8 +1605,7 @@ defmodule LoadTest.Runner do
 
       other ->
         if site,
-          do:
-            :rpc.call(node, Alternera.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
+          do: :rpc.call(node, Alternera.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
 
         abort!("could not install pipeline profile #{cfg.pipeline_profile}: #{inspect(other)}")
     end

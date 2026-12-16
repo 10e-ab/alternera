@@ -292,7 +292,8 @@ defmodule Alternera.Mcp.ObservabilityTools do
         with :ok <-
                QueryGuards.validate_bounded_query(input.arguments, [:execution_id, :pipeline_id]) do
           try do
-            {_actor, tenant_id, opts} = extract_context(context)
+            {actor, tenant_id, opts} = extract_context(context)
+            scope = MaskingAccess.scope(actor, tenant_id)
 
             import Ash.Query
 
@@ -305,7 +306,10 @@ defmodule Alternera.Mcp.ObservabilityTools do
             query = apply_id_filter(query, :id, input.arguments[:execution_id])
             query = apply_id_filter(query, :pipeline_id, input.arguments[:pipeline_id])
             query = apply_contains_filter(query, :method, input.arguments[:method])
-            query = apply_contains_filter(query, :original_url, input.arguments[:url])
+            # Matched as the row shows it: the values of masked query
+            # parameters blanked (`MaskExecutionUrls` masks the URL the
+            # answer carries), or the filter confirms them guess by guess.
+            query = apply_url_filter(query, :original_url, input.arguments[:url], scope)
 
             query =
               case input.arguments[:success] do
@@ -992,10 +996,15 @@ defmodule Alternera.Mcp.ObservabilityTools do
   # The session URL is matched whole, query string included, so the values of
   # masked query params are blanked in it first (MaskedSearch.ash_url/2) —
   # otherwise the filter confirms a value the tool returns masked.
-  defp apply_upstream_url_filter(query, nil, _scope), do: query
-  defp apply_upstream_url_filter(query, "", _scope), do: query
+  defp apply_upstream_url_filter(query, value, scope),
+    do: apply_url_filter(query, :upstream_url, value, scope)
 
-  defp apply_upstream_url_filter(query, value, scope) do
+  # A URL column matched with the values of the masked query parameters
+  # blanked (`MaskedSearch.ash_url/2`) for a viewer who reads them masked.
+  defp apply_url_filter(query, _column, nil, _scope), do: query
+  defp apply_url_filter(query, _column, "", _scope), do: query
+
+  defp apply_url_filter(query, column, value, scope) do
     terms =
       value
       |> String.split("|")
@@ -1008,7 +1017,7 @@ defmodule Alternera.Mcp.ObservabilityTools do
         query
 
       [first | rest] ->
-        url = MaskedSearch.ash_url(MaskedSearch.config(scope), Ash.Expr.ref(:upstream_url))
+        url = MaskedSearch.ash_url(MaskedSearch.config(scope), Ash.Expr.ref(column))
 
         condition =
           Enum.reduce(rest, Ash.Expr.expr(ilike(^url, ^"%#{first}%")), fn term, acc ->

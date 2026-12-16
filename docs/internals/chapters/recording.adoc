@@ -618,8 +618,12 @@ body and when reading it for the execution snapshot. Two consequences follow. Ch
 `BODY_STORAGE_DIR` makes every previously stored body unreadable, by design
 rather than by accident. And the MCP export path does not use this function
 at all: `save_to_file` resolves its destination with `Path.safe_relative/2`
-under the configured export directory, because it is writing out rather than
-reading back.
+under the tenant's folder of the configured export directory, because it is
+writing out rather than reading back. It is refused to a role below
+`test_admin` (`EffectiveRole.one_of?/3`) and to the assistant's
+conversation key, never writes over an existing file (`:exclusive`), and a
+tenant's folder holds at most 500 files and 1 GiB
+(`:mcp_export_limits`), since nothing sweeps it.
 
 One function decides where a body lives: `BodyStorage.date_dir/3`. Every
 writer uses it, HTTP and WebSocket alike, and so does
@@ -1076,8 +1080,10 @@ The masked forms:
 The same predicates exist three times and must agree, because the first
 one that matches a stored value is the whole oracle again: as Ash
 expressions (`QueryBuilder` through `gate_masked_search/2`, the WebSocket
-Messages tab, the MCP `search_websocket_messages` and
-`search_websocket_sessions` tools and `HttpExchange.PrepareSearchFilters`
+Messages tab, the MCP `search_websocket_messages`,
+`search_websocket_sessions` and `search_pipeline_executions` tools (the
+last two match their `url` argument against `upstream_url` and
+`original_url` through `MaskedSearch.ash_url/2`) and `HttpExchange.PrepareSearchFilters`
 behind the JSON:API `search` and `api_read` actions), as Ecto dynamics
 (the search timeline, which counts buckets through its own copies of the
 simple filters and matches the URL by path like the results), and in
@@ -1289,6 +1295,27 @@ Two things stay readable to a member who reads masked. A mock serves
 what it stores to any client whose request matches. And a scalar
 compared by a JSONPath or XPath assertion is not a text the body
 patterns match.
+
+A test runs on the real traffic, so what such a key may write into one
+is narrowed too, by `Testing.Validations.MaskedAuthor` on every create
+and update an actor with an API key makes with authorization on (an MCP
+client, the assistant's conversation key: text the key's holder did not
+write, a recorded request among it, can steer what such a client
+writes). A person signed in, a test admin who reads masked included, is
+trusted with what they write and is not checked. While the tenant
+masks anything, a `response_script` the write sets or changes is refused
+(the script gets the request as sent, and can move a masked value under
+another name). While `MaskedSearch.config/1` is not nil for the author's
+scope, a condition or assertion the write adds that compares a masked
+header or query parameter by part of it (any operator but `exists`,
+`not_exists`, `absent` and the whole-value `equals`, `not_equals`) is
+refused: its verdict is shown, so a few hundred of them read a value
+back one character at a time, the oracle `allow_filter_on_masked_data`
+closes for search. Entries the stored test already holds are not the
+writer's question and pass. A body is not checked: its masked spans are
+found by pattern, not by name, and the default patterns would refuse
+every partial body comparison, so a comparison aimed at a masked body
+span is still an oracle.
 
 Body patterns are PCRE for the screen and ARE for search. Where the two
 differ the danger is one-sided — Postgres matching less leaves the
@@ -1785,7 +1812,8 @@ means the thing never happened and is worth distinguishing from a zero.
 landing after the client was deleted still records who the traffic
 belonged to instead of failing. `tls_session_resumed` is stamped on both
 the inbound and the outbound row, because resumption is a property of each
-leg separately.
+leg separately; on the outbound row it is always `false`, since an upstream
+dial never resumes (<<tls>>).
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
 * Pipeline executions are written after the exchange row, one row per
   applied pipeline, into the partitioned `pipeline_executions` table

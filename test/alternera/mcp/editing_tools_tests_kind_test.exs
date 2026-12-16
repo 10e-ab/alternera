@@ -23,7 +23,18 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
   alias Alternera.Testing.Test
 
   setup do
-    tenant = create_tenant(%{name: "Test editing MCP #{System.unique_integer([:positive])}"})
+    # A tenant that masks nothing: a test admin reads such a tenant's data
+    # as it is, so may join a test's draft (see "a test admin who reads
+    # masked" below for one that masks).
+    tenant =
+      create_tenant(%{
+        name: "Test editing MCP #{System.unique_integer([:positive])}",
+        mask_headers: [],
+        mask_query_params: [],
+        mask_body_patterns: []
+      })
+
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     ada = create_user(%{name: "Ada"})
     create_membership(ada, tenant, "tenant_admin")
     bob = create_user(%{name: "Bob"})
@@ -179,6 +190,32 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
              )
 
     assert message =~ "denied" and message =~ "test_admin"
+  end
+
+  # A test's draft holds the values the test recorded, which the editor
+  # masks for such a reader and this tool would hand over as they are.
+  test "a test admin who reads masked does not join a test's draft", ctx do
+    tenant = %{ctx.tenant | mask_headers: ["authorization"]}
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    assert {:error, message} =
+             call(
+               :join_editing_session,
+               %{kind: "test", document_id: ctx.rec.id, watch: true},
+               agent(ctx.bob),
+               ctx.tenant
+             )
+
+    assert message =~ "this tenant masks for you"
+
+    # A tenant admin reads unmasked, and joins.
+    assert {:ok, _joined} =
+             call(
+               :join_editing_session,
+               %{kind: "test", document_id: ctx.rec.id},
+               agent(ctx.ada, :tenant_admin),
+               ctx.tenant
+             )
   end
 
   test "update_test is refused while the draft is open, saves with force", ctx do

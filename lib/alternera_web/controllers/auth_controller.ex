@@ -18,6 +18,27 @@ defmodule AlterneraWeb.AuthController do
     |> redirect(to: ~p"/sign-in")
   end
 
+  # Confirming an email change signs nobody in. The link goes to the NEW
+  # address, which nothing has shown belongs to the account's owner, and the
+  # confirm route needs only the token: the stock answer (store the user the
+  # confirm action hands back, with the token it minted) gave whoever received
+  # a mistyped address a session as that user, without a password. The minted
+  # token is revoked, and a browser not already signed in as the user is sent
+  # to the sign-in page.
+  def success(conn, {:confirm_change, :confirm}, user, token) do
+    revoke_token(token, "an email-change confirmation")
+
+    if owner_session?(conn, user) do
+      conn
+      |> put_flash(:info, "Your email address has been changed")
+      |> redirect(to: ~p"/settings")
+    else
+      conn
+      |> put_flash(:info, "Your new email address is confirmed. Sign in to continue.")
+      |> redirect(to: ~p"/sign-in")
+    end
+  end
+
   def success(conn, activity, user, _token) do
     guest? = GuestLogins.guest_only?(user)
 
@@ -78,6 +99,29 @@ defmodule AlterneraWeb.AuthController do
   end
 
   defp record_sign_in(_activity, user, _guest?), do: user
+
+  defp owner_session?(conn, %{id: id}) do
+    case conn.assigns[:current_user] do
+      %{id: ^id} -> true
+      _other -> false
+    end
+  end
+
+  defp owner_session?(_conn, _user), do: false
+
+  defp revoke_token(token, what) when is_binary(token) do
+    token_resource = Info.authentication_tokens_token_resource!(User)
+
+    case TokenResource.Actions.revoke(token_resource, token) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to revoke the token minted by #{what}: #{inspect(error)}")
+    end
+  end
+
+  defp revoke_token(_token, _what), do: :ok
 
   # A link by mail that has run out or was used already has a page of its
   # own on the sign-in page, which offers a new one.

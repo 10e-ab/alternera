@@ -9,6 +9,7 @@ defmodule Alternera.Mcp.ObservatoryTools do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Observatory
+  alias Alternera.Observatory.LoadMultiplier
   alias Alternera.Observatory.{PerformanceMetric, Schedule, Target, TestResult, TestRun}
   alias Alternera.Observatory.{PullWorker, TestWorker}
   require Ash.Query
@@ -452,6 +453,25 @@ defmodule Alternera.Mcp.ObservatoryTools do
           if warmup not in @warmup_options,
             do: throw({:error, "Invalid warmup: #{warmup}. Must be 0-3"})
 
+          # The script expands it unquoted: anything but a number would
+          # become further options of the load test (`LoadMultiplier`).
+          multiplier =
+            case LoadMultiplier.parse(input.arguments[:multiplier] || "1") do
+              {:ok, multiplier} ->
+                multiplier
+
+              :error ->
+                Logger.warning(
+                  "MCP run_load_test refused: multiplier #{inspect(input.arguments[:multiplier])}"
+                )
+
+                throw(
+                  {:error,
+                   "Invalid multiplier: #{inspect(input.arguments[:multiplier])}. " <>
+                     "Must be a number from #{LoadMultiplier.range()}"}
+                )
+            end
+
           if TestRun.has_active_run?(:load) do
             {:error, "A load test is already running"}
           else
@@ -466,7 +486,7 @@ defmodule Alternera.Mcp.ObservatoryTools do
                 %{
                   "preset" => preset,
                   "warmup" => warmup,
-                  "multiplier" => input.arguments[:multiplier] || "1"
+                  "multiplier" => multiplier
                 }
                 |> put_unless_default("protocols", protocols, [])
                 |> put_unless_default("payloads", payloads, ["small"])
@@ -477,7 +497,7 @@ defmodule Alternera.Mcp.ObservatoryTools do
                   "payloads" => payloads,
                   "methods" => methods,
                   "warmup" => warmup,
-                  "multiplier" => input.arguments[:multiplier] || "1"
+                  "multiplier" => multiplier
                 }
               end
 

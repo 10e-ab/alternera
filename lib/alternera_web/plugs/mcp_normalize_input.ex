@@ -27,7 +27,8 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   allowlist, so they are neither listed nor callable.
 
   `DELETE /mcp` ends a session: its entry in `Alternera.Mcp.SessionStore`
-  is removed and the answer is 200, or 400 without an `Mcp-Session-Id`.
+  is removed when it is the calling key's user's, and the answer is 200, or
+  400 without an `Mcp-Session-Id`.
   AshAi, which keeps no session state, is not asked.
   """
 
@@ -37,6 +38,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.Folders
   alias Alternera.Assistant.ToolScope
   alias Alternera.AssistantTraffic
   alias Alternera.Licensing
@@ -129,12 +131,19 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   # list. The tenant is the request's (`McpSessionTenant`). AshAi answers
   # as JSON or as one SSE `data:` frame; both are rewritten in place, and
   # an answer that does not decode is sent as it was.
+  #
+  # One list is not rewritten: that of a conversation whose agent holds the
+  # file and command tools on the proxy's machine (a super admin's, with a
+  # working folder: `Assistant.Folders.shipped_context_only?/1`). A tenant's admins
+  # write these descriptions, and their text must not steer tools they may
+  # never have, so that conversation reads the shipped ones.
   defp with_tenant_tool_descriptions(conn, params) do
     tenant_id = Ash.PlugHelpers.get_tenant(conn)
 
-    if tools_list?(params) and is_binary(tenant_id),
-      do: Plug.Conn.register_before_send(conn, &rewrite_tool_descriptions(&1, tenant_id)),
-      else: conn
+    if tools_list?(params) and is_binary(tenant_id) and
+         not Folders.shipped_context_only?(Ash.PlugHelpers.get_actor(conn)),
+       do: Plug.Conn.register_before_send(conn, &rewrite_tool_descriptions(&1, tenant_id)),
+       else: conn
   end
 
   defp tools_list?(%{"method" => "tools/list"}), do: true
@@ -228,8 +237,15 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
       nil ->
         send_resp(conn, 400, "Missing Mcp-Session-Id")
 
+      # Only the user the session belongs to ends it: the id alone, which
+      # another key's holder may have learned, removes nothing. The answer is
+      # the same either way, so it does not say whose an id is.
       session_id ->
-        SessionStore.delete(session_id)
+        case Ash.PlugHelpers.get_actor(conn) do
+          %{id: owner} -> SessionStore.delete(session_id, owner)
+          _no_actor -> :ok
+        end
+
         send_resp(conn, 200, "")
     end
   end

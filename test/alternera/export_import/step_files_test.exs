@@ -98,6 +98,25 @@ defmodule Alternera.ExportImport.StepFilesTest do
       assert [] = Ash.read!(Pipeline, tenant: ctx.target.id, authorize?: false)
     end
 
+    # Storing a module compiles it and counts against the tenant's quota,
+    # before the pipeline's own write is authorized.
+    test "an actor who may not write pipelines stores none of its modules", ctx do
+      yaml = ctx.pipeline |> export_one(ctx.source.id) |> Exporter.to_yaml()
+
+      viewer = TestHelpers.create_user(%{})
+      TestHelpers.create_membership(viewer, ctx.target, "test_admin")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, results} =
+                 Importer.apply_import(yaml, ctx.target.id, :create_only, actor: viewer)
+
+        assert results.files == StepFiles.empty_results()
+        assert results.pipelines.created == 0
+      end)
+
+      assert :not_found = Files.info(ctx.target.id, @plugin, ctx.digest)
+    end
+
     test "a pipeline the import skips stores none of its modules", ctx do
       yaml = ctx.pipeline |> export_one(ctx.source.id) |> Exporter.to_yaml()
       create_pipeline(ctx.target.id, nil)

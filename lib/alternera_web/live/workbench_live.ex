@@ -239,11 +239,13 @@ defmodule AlterneraWeb.WorkbenchLive do
           Phoenix.PubSub.subscribe(Alternera.PubSub, "user_status:#{user.id}")
           # What the user's assistant turns change (`refresh_tabs/2`).
           Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.user_topic(user.id))
-          follow_pipelines(nil, user.current_tenant_id)
         end
 
+        tenant_id = default_tenant(user)
+        if connected?(socket), do: follow_pipelines(nil, tenant_id)
+
         socket
-        |> assign(:page_tenant_id, user.current_tenant_id)
+        |> assign(:page_tenant_id, tenant_id)
         |> assign(:timezone, Map.get(user, :timezone) || "UTC")
         # Save as test on an execution a Workbench tab draws: the Workbench
         # is a LiveView of its own, which the live_session's hooks skip.
@@ -1975,13 +1977,37 @@ defmodule AlterneraWeb.WorkbenchLive do
            tenant_id: tenant_id,
            page_url: socket.assigns[:page_url]
          },
-         {:ok, state} <- module.load(id, ctx) do
+         {:ok, state} <- module.load(id, ctx),
+         :ok <- item_tenant_permitted(socket.assigns.current_user, state, tenant_id) do
       key = if implements?(module, :key, 1), do: module.key(state), else: key
 
       {:ok,
        %{key: key, type: module, tenant_id: tenant_id, title: module.title(state), state: state}}
     end
   end
+
+  # Several items (a trigger, a client, a reverse site, a schema, an
+  # example, an API definition) read their tenant out of the key, which the
+  # browser sends, rather than from `ctx.tenant_id`. A saved record is read
+  # with the user as actor and refused by the policies, but a `new` key reads
+  # no record, and the tab it built answered tenant-scoped reads (compiled
+  # versions, whether a pipeline is served, the body-transformation setting)
+  # for any tenant id the client wrote. A tab of a tenant other than the
+  # page's opens only for a user who may work in it.
+  defp item_tenant_permitted(user, %{tenant_id: item_tenant}, tenant_id)
+       when is_binary(item_tenant) and item_tenant != tenant_id do
+    # Membership and an enabled tenant, as the page's own tenant is
+    # resolved (`default_tenant/1`): a suspended tenant's item opens no tab.
+    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => item_tenant}, user) do
+      {:ok, _tenant} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, "user #{user.id} may not open tenant #{item_tenant}: #{reason}"}
+    end
+  end
+
+  defp item_tenant_permitted(_user, _state, _tenant_id), do: :ok
 
   # sessionStorage is the browser's to edit; a value that is not a list
   # restores no tabs rather than crashing the mount.
@@ -2180,7 +2206,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     :ok
   end
 
-  defp resolve_tenant(user, param) when param in [nil, ""], do: user.current_tenant_id
+  defp resolve_tenant(user, param) when param in [nil, ""], do: default_tenant(user)
 
   defp resolve_tenant(user, param) do
     case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => param}, user) do
@@ -2195,7 +2221,35 @@ defmodule AlterneraWeb.WorkbenchLive do
             "using the user's own"
         )
 
-        user.current_tenant_id
+        default_tenant(user)
+    end
+  end
+
+  # The user's stored default tenant, only while they may still work in it.
+  # The Workbench is rendered from the root layout, outside the page's
+  # `live_session`, so `LiveUserAuth`'s tenant resolution never runs on it
+  # and its `current_user` carries the persisted `current_tenant_id`, which
+  # nothing clears when a membership is removed or disabled or the tenant
+  # is disabled. Taken as is, a removed member's Workbench followed that
+  # tenant's PubSub topics and loaded its items; it is put through the same
+  # check as a `?tenant_id=` instead, and a refusal leaves no tenant.
+  defp default_tenant(%{current_tenant_id: nil}), do: nil
+
+  defp default_tenant(user) do
+    case LiveUserAuth.resolve_tenant_from_params(
+           %{"tenant_id" => user.current_tenant_id},
+           user
+         ) do
+      {:ok, tenant} ->
+        tenant.id
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Workbench] User #{user.id}'s default tenant #{user.current_tenant_id} is refused " <>
+            "(#{reason}); the Workbench has no tenant"
+        )
+
+        nil
     end
   end
 end

@@ -3,17 +3,17 @@ defmodule Alternera.Testing.ExecutionRedaction do
   Keeps the credentials of an auth-profile token fetch out of
   `test_executions`.
 
-  The fetch goes through the proxy like any other request, so a mock or a spy
-  can match it, and a test execution records what it saw: the request body in
-  its snapshot, the values each assertion compared, the values each condition
-  matched. For this one request those are the client secret and the access
-  token. The fetch marks itself (`auth_info.redact_credentials`, the same mark
-  `Proxy.CredentialRedaction` acts on for the exchange row), and for a marked
-  request an execution keeps verdicts and drops values.
-
-  Matching and assertion evaluation are not touched: they run on the real
-  request and response. This module only decides what is stored and logged
-  afterwards.
+  The fetch goes through the proxy like any other request and marks itself
+  (`auth_info.redact_credentials`, the same mark `Proxy.CredentialRedaction`
+  acts on for the exchange row). No test matches a marked request
+  (`TestMatcher`'s "A request that carries credentials"): a mock's script
+  would get the client secret, and the verdicts of conditions and
+  assertions would confirm it guess by guess. This module is the layer
+  behind that: should an execution still be evaluated for a marked request
+  (a test handed one directly), it records what it saw, the request body in
+  its snapshot, the values each assertion compared, the values each
+  condition matched; for a marked request it keeps verdicts and drops
+  values. It only decides what is stored and logged.
 
     * `TestExecutor` asks `carries_credentials?/1` where it has the request:
       the snapshot it builds has no body and says so (`body_redacted`), and

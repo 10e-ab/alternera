@@ -5,6 +5,8 @@ defmodule Alternera.Mcp.ProxyTools do
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.BodyEgress
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
@@ -306,8 +308,8 @@ defmodule Alternera.Mcp.ProxyTools do
       end
 
       argument :save_to_file, :string do
-        description "Optional relative file path, resolved inside the server's MCP export directory, " <>
-                      "to save the body content to instead of returning it. Absolute paths and `..` are rejected."
+        description "Optional relative path in the tenant's export folder to save the body to instead of " <>
+                      "returning it: no absolute path, `..` or overwrite, within a quota. test_admin or above."
 
         allow_nil? true
       end
@@ -349,7 +351,15 @@ defmodule Alternera.Mcp.ProxyTools do
 
               if save_to_file do
                 # Save to file mode
-                save_body_to_file(exchange, body_type_atom, save_to_file, scope)
+                with {:ok, export_tenant_id} <- export_tenant(actor, tenant_id) do
+                  save_body_to_file(
+                    exchange,
+                    body_type_atom,
+                    save_to_file,
+                    scope,
+                    export_tenant_id
+                  )
+                end
               else
                 # Return via MCP mode
                 retrieve_and_format_body(exchange, body_type_atom, scope)
@@ -839,7 +849,7 @@ defmodule Alternera.Mcp.ProxyTools do
   end
 
   # Save body content directly to a file, bypassing MCP size limits
-  defp save_body_to_file(exchange, body_type, requested_path, scope) do
+  defp save_body_to_file(exchange, body_type, requested_path, scope, tenant_id) do
     require Logger
     alias Alternera.BodyStorage
 
@@ -850,37 +860,144 @@ defmodule Alternera.Mcp.ProxyTools do
     else
       storage_result = build_storage_result(body_fields)
 
-      with {:ok, file_path} <- resolve_export_path(requested_path),
+      with {:ok, file_path, shown_path} <- resolve_export_path(requested_path, tenant_id),
            {:ok, body_content} <- retrieve_body_content(storage_result),
            {:ok, body_content, decompressed?} <-
              BodyEgress.decompress(body_content, body_fields, scope),
            {body_content, masked?} = BodyEgress.mask_text(body_content, body_fields, scope),
+           :ok <- export_has_room(tenant_id, byte_size(body_content)),
            :ok <- ensure_directory_exists(file_path),
            :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
         {:ok,
-         build_save_success_result(file_path, body_fields, body_content, masked?, decompressed?)}
+         build_save_success_result(shown_path, body_fields, body_content, masked?, decompressed?)}
       end
     end
   end
 
+  # Whose folder of the export directory a save goes to: the request's
+  # tenant. A save needs one, a role that writes to the tenant (test_admin
+  # or above: a log viewer only reads, and the files fill a volume every
+  # tenant shares), and no conversation key (the assistant, whose
+  # reads run without a permission card) gets none: recorded traffic it
+  # read could talk it into filling the proxy's disk.
+  defp export_tenant(actor, tenant_id) do
+    cond do
+      not is_binary(tenant_id) ->
+        Logger.warning("Refusing MCP body export without a tenant")
+        {:error, "save_to_file needs a tenant"}
+
+      not EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin]) ->
+        Logger.warning(
+          "Refusing MCP body export in tenant #{tenant_id}: the role must be test_admin or above"
+        )
+
+        {:error, "save_to_file needs the test_admin role or above: read the body without it"}
+
+      conversation_key?(actor) ->
+        Logger.warning("Refusing MCP body export in tenant #{tenant_id} to a conversation key")
+
+        {:error,
+         "save_to_file is not available to the assistant: read the body without it, " <>
+           "or ask the user to save it with their own MCP client"}
+
+      true ->
+        {:ok, tenant_id}
+    end
+  end
+
+  defp conversation_key?(actor) do
+    match?(
+      %{conversation_id: id} when is_binary(id),
+      ApiKey.from_actor(actor)
+    )
+  end
+
   # `save_to_file` comes from the MCP client, so it is untrusted: an absolute
   # path or a `../` escape would let a caller overwrite any file the node can
-  # write (API key files, seeds, config). Confine it to the export root.
-  defp resolve_export_path(requested_path) do
-    require Logger
-
-    root = mcp_export_dir()
+  # write (API key files, seeds, config). Confine it to the tenant's folder
+  # of the export root, so one tenant's key neither reads the names of nor
+  # writes over another tenant's exports. The caller is told the path under
+  # the export root, not where that root is on the server (the log says).
+  defp resolve_export_path(requested_path, tenant_id) do
+    root = Path.join(mcp_export_dir(), tenant_id)
 
     case Path.safe_relative(requested_path, root) do
-      {:ok, relative} ->
-        {:ok, Path.join(root, relative)}
+      {:ok, relative} when relative not in ["", "."] ->
+        {:ok, Path.join(root, relative), Path.join(tenant_id, relative)}
 
-      :error ->
+      _escape_or_empty ->
         Logger.error("Refusing MCP body export outside #{root}: #{inspect(requested_path)}")
 
         {:error,
-         "save_to_file must be a relative path inside the export directory (#{root}) — " <>
+         "save_to_file must be a relative path inside the export directory — " <>
            "absolute paths and `..` segments are rejected"}
+    end
+  end
+
+  # How much one tenant's folder of the export directory may hold. Nothing
+  # sweeps the folder: whoever runs the installation removes exports, and
+  # until then a full folder refuses further saves instead of filling the
+  # volume it shares with body storage.
+  @export_max_files 500
+  @export_max_bytes 1_073_741_824
+
+  defp export_has_room(tenant_id, new_bytes) do
+    limits = Application.get_env(:alternera, :mcp_export_limits, [])
+    max_files = Keyword.get(limits, :max_files, @export_max_files)
+    max_bytes = Keyword.get(limits, :max_bytes, @export_max_bytes)
+    {files, bytes} = export_usage(Path.join(mcp_export_dir(), tenant_id))
+
+    cond do
+      files >= max_files ->
+        Logger.warning(
+          "Refusing MCP body export: tenant #{tenant_id} holds #{files} exported files"
+        )
+
+        {:error,
+         "The tenant's export folder is full (#{files} files of #{max_files}): " <>
+           "ask whoever runs the installation to remove exported files"}
+
+      bytes + new_bytes > max_bytes ->
+        Logger.warning(
+          "Refusing MCP body export of #{new_bytes} bytes: tenant #{tenant_id} holds #{bytes} exported bytes"
+        )
+
+        {:error,
+         "The tenant's export folder has no room for #{new_bytes} bytes " <>
+           "(#{bytes} of #{max_bytes} used): ask whoever runs the installation to remove exported files"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # `{files, bytes}` under `dir`, links not followed.
+  defp export_usage(dir) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        Enum.reduce(names, {0, 0}, fn name, {files, bytes} ->
+          path = Path.join(dir, name)
+
+          case File.lstat(path) do
+            {:ok, %File.Stat{type: :directory}} ->
+              {more_files, more_bytes} = export_usage(path)
+              {files + more_files, bytes + more_bytes}
+
+            {:ok, %File.Stat{size: size}} ->
+              {files + 1, bytes + size}
+
+            {:error, reason} ->
+              Logger.warning("MCP export file #{path} not measured: #{inspect(reason)}")
+              {files + 1, bytes}
+          end
+        end)
+
+      {:error, :enoent} ->
+        {0, 0}
+
+      {:error, reason} ->
+        Logger.warning("MCP export folder #{dir} not listed: #{inspect(reason)}")
+        {0, 0}
     end
   end
 
@@ -939,10 +1056,15 @@ defmodule Alternera.Mcp.ProxyTools do
   defp write_body_file(file_path, body_content, body_type, body_size) do
     require Logger
 
-    case File.write(file_path, body_content) do
+    # Exclusive: a name already taken is refused, never written over.
+    case File.write(file_path, body_content, [:exclusive]) do
       :ok ->
         Logger.info("Saved #{body_type} body (#{body_size} bytes) to #{file_path}")
         :ok
+
+      {:error, :eexist} ->
+        Logger.warning("Refusing MCP body export over the existing file #{file_path}")
+        {:error, "A file of that name exists in the export folder: choose another name"}
 
       {:error, reason} ->
         Logger.error("Failed to write body to #{file_path}: #{inspect(reason)}")

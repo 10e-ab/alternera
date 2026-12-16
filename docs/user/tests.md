@@ -824,6 +824,15 @@ can replace a masked value but not read it:
 - Creating a test from an exchange stores the recorded values and shows
   them masked.
 - The compiled source cannot be masked, so its download is not offered.
+- A test runs on the real traffic, so an [API key](api.md) that reads
+  masked data, the [assistant](assistant.md)'s included, cannot write
+  what would read a masked value back through it: a mock's
+  [response script](mocks.md#a-response-script), and, while the tenant
+  does not allow filtering on masked data, a condition or assertion that
+  compares part of a masked header or query parameter: `contains`, a
+  regular expression, a prefix or a suffix. Asking whether the value is
+  there, and `equals` with a whole value, stay. Saving such a test says
+  which entry was refused. A member signed in writes them as usual.
 
 A member who may see them gets the same masked view first. The eye on a
 row shows its value, and **Show masked content** under a body shows the

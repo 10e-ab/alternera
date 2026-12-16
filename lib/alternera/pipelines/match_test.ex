@@ -11,7 +11,9 @@ defmodule Alternera.Pipelines.MatchTest do
   calling, and the steps after it run on what it left: no response. The pipeline
   editor's Test tab (`PipelinesLive.Test`), the MCP tool
   `match_test_pipelines` and the JSON:API route
-  `POST /tenants/:tenant_id/pipelines/match-test` share it.
+  `POST /tenants/:tenant_id/pipelines/match-test` share it, and each shows
+  its result through `shown/3`: `run/3` alone answers the values the
+  steps left, unmasked.
 
   `allowed_methods` lists the methods of the pipelines that match the
   request but for their method condition (`Pipelines.AllowedMethods`,
@@ -31,10 +33,13 @@ defmodule Alternera.Pipelines.MatchTest do
 
   require Logger
 
+  alias Alternera.DataMasker
   alias Alternera.Pipelines.AllowedMethods
   alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.Nesting
+  alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.Runner
+  alias Alternera.Pipelines.WireSecrets
   alias Ash.Error.Action.InvalidArgument
 
   @type view :: %{method: String.t(), url: String.t(), headers: map()}
@@ -87,6 +92,45 @@ defmodule Alternera.Pipelines.MatchTest do
          inner_parameters: inner_parameters(applied)
        }}
     end
+  end
+
+  @doc """
+  A result as a viewer is shown it: `scope` is `MaskingAccess.scope/2`'s
+  answer for the viewer. `run/3` answers what the steps left, as live
+  traffic would carry it: a header a step wrote from a store or a
+  variable, the variables after each step. Shown, the requests' headers
+  and URLs are redacted by the tenant and masked under `scope`
+  (`DataMasker.shown_headers/3`), and each step's outcome is shown as the
+  preview shows one (`Preview.shown_outcomes/3`): a variable read from a
+  store marked secret as the placeholder, one under a masked or redacted
+  name or written from such a header masked. Every surface that answers
+  a person or a key passes its result through here.
+  """
+  @spec shown(result(), String.t(), :unmasked | String.t()) :: result()
+  def shown(result, tenant_id, scope) do
+    # One set of marks for the whole run: a variable an outer pipeline's
+    # step marked is still marked where an inner one's outcome carries it.
+    outcomes = Enum.flat_map(result.pipelines, & &1.steps)
+    shown = Preview.shown_outcomes(outcomes, tenant_id, scope)
+
+    {pipelines, []} =
+      Enum.map_reduce(result.pipelines, shown, fn pipeline, rest ->
+        {steps, rest} = Enum.split(rest, length(pipeline.steps))
+        {%{pipeline | steps: steps}, rest}
+      end)
+
+    WireSecrets.unstamp_term(%{
+      result
+      | original: shown_view(result.original, tenant_id, scope),
+        transformed: shown_view(result.transformed, tenant_id, scope),
+        pipelines: pipelines
+    })
+  end
+
+  defp shown_view(view, tenant_id, scope) do
+    view
+    |> Map.update(:headers, %{}, &DataMasker.shown_headers(&1, tenant_id, scope))
+    |> Map.update(:url, nil, &DataMasker.shown_url(&1, tenant_id, scope))
   end
 
   # For each matched wrapper's inner parameter (spec 059 part 2, Q10):

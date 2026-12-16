@@ -322,6 +322,28 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
       assert inspect(message) =~ "at least one pipeline profile"
     end
 
+    # The script expands the multiplier unquoted: words after a number would
+    # become options of load_test.exs (`--label ../x` writes the report
+    # outside its folder).
+    test "a multiplier that is not a plain number is refused and queues nothing" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        for bad <- ["1 --label ../../tmp/x", "100000", "1e3", "-1", "0", "*"] do
+          assert {:error, message} =
+                   run_tool(:run_load_test, %{protocols: ["http"], multiplier: bad})
+
+          assert inspect(message) =~ "Invalid multiplier"
+        end
+
+        assert all_enqueued(worker: PullWorker) == []
+
+        assert {:ok, %{status: "queued"}} =
+                 run_tool(:run_load_test, %{protocols: ["http"], multiplier: " 0.5 "})
+
+        assert [job] = all_enqueued(worker: PullWorker)
+        assert job.args["multiplier"] == "0.5"
+      end)
+    end
+
     test "an unknown preset is refused, and so is a run with neither protocols nor preset" do
       assert {:error, message} = run_tool(:run_load_test, %{preset: "pipeline-everything"})
       assert inspect(message) =~ "Unknown preset"

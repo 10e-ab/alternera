@@ -2,8 +2,9 @@ defmodule Alternera.Accounts.SignInThrottle do
   @moduledoc """
   Failed web sign-in attempts, counted per client address and per account.
 
-  `Preparations.ThrottleSignIn` asks `check/3` before `:sign_in_with_password`
-  verifies a password and reports the outcome afterwards, so every way in —
+  `Preparations.ThrottleSignIn` takes a reservation with `begin/4` before
+  `:sign_in_with_password` verifies a password and settles it with
+  `finish/3` afterwards, so every way in —
   the sign-in LiveView (Free and licensed pages) and the no-JavaScript
   `POST /auth/user/password/sign_in` — is covered by the same counters.
   `Alternera.Proxy.AuthRateLimiter` is the proxy port's equivalent and
@@ -35,8 +36,24 @@ defmodule Alternera.Accounts.SignInThrottle do
   An attempt refused by the throttle is not counted: the counters measure
   passwords actually tried.
 
+  The check and the count are one step. `begin/4` runs in this process: it
+  refuses an attempt when the failures already counted plus the attempts
+  still being verified reach a limit, and otherwise counts the attempt as in
+  flight before the password hash is looked at. A check that only read the
+  failures let a burst of parallel requests all pass before the first of
+  them had failed: thousands of guesses per address and block instead of
+  `ip_max_failures`, and the account delay bypassed the same way. Per
+  address, at most `ip_max_failures` minus the failures counted may be in
+  flight; per account, up to `account_free_failures` minus its failures, and
+  past that one at a time, each after its delay. `finish/3` turns the
+  reservation into a failure or a success; a caller that dies first releases
+  it (the process monitors it), and one older than 60
+  seconds is dropped by the cleanup, so a lost reservation cannot hold an
+  address or account for longer.
+
   State is one ETS table per node, read directly by `check/3` and written
-  only through this process, so concurrent failures are never lost. With
+  only through this process, so concurrent failures are never lost; the
+  attempts in flight are this process's own state. With
   several instances each node counts its own attempts. It is gone on
   restart, and `clear_all/0` empties it (the console password reset does,
   so a reset is never followed by a wait).
@@ -76,6 +93,15 @@ defmodule Alternera.Accounts.SignInThrottle do
 
   @cleanup_interval_ms :timer.minutes(1)
 
+  # How long a reservation counts as in flight without being settled. A
+  # bcrypt verification takes well under a second; this only bounds a
+  # reservation whose caller neither settled it nor died.
+  @reservation_ttl_ms :timer.seconds(60)
+
+  # What a refusal for attempts still in flight tells the client to wait:
+  # long enough for the verifications ahead of it to finish.
+  @in_flight_retry_ms :timer.seconds(1)
+
   @type ip :: :inet.ip_address() | nil
   @type identity :: String.t() | nil
 
@@ -110,6 +136,42 @@ defmodule Alternera.Accounts.SignInThrottle do
       [] -> :ok
       waits -> {:throttled, Enum.max(waits)}
     end
+  end
+
+  @doc """
+  Reserves an attempt from `ip` for `identity` under `reservation`, a
+  reference the caller made: `:ok` when it may go ahead, now counted as in
+  flight, or `{:throttled, retry_after_ms}`. Settle it with `finish/3`.
+  Either argument may be nil, which skips that limit. `:ok` when the
+  throttle's process is not running (nothing is throttled then, as
+  `check/3` reads nothing).
+
+  The caller makes the reference so that it can hand it to the hook that
+  settles the attempt before it knows whether the attempt will be let
+  through, or run at all: `Preparations.ThrottleSignIn` reserves at
+  execution, in a `before_action`, because a read's preparations run
+  whenever its query is built, run or not.
+  """
+  @spec begin(reference(), ip(), identity(), keyword()) :: :ok | {:throttled, pos_integer()}
+  def begin(reservation, ip, identity, config \\ config()) when is_reference(reservation) do
+    GenServer.call(__MODULE__, {:begin, reservation, ip_key(ip), account_key(identity), config})
+  catch
+    :exit, reason ->
+      Logger.error("[SignInThrottle] attempt not reserved: #{inspect(reason)}")
+      :ok
+  end
+
+  @doc """
+  Settles a reservation from `begin/4`: `:failure` counts a failed attempt
+  against the address and the account, `:success` forgets the account's
+  failures. A reservation not held (refused, never taken because the query
+  did not run, or released already) counts nothing: the counters measure
+  passwords actually tried.
+  """
+  @spec finish(reference(), :success | :failure, keyword()) :: :ok
+  def finish(reservation, outcome, config \\ config())
+      when is_reference(reservation) and outcome in [:success, :failure] do
+    call({:finish, reservation, outcome, config})
   end
 
   @doc "Counts a failed attempt against the address and the account."
@@ -199,7 +261,7 @@ defmodule Alternera.Accounts.SignInThrottle do
   def init(_opts) do
     :ets.new(@table, [:named_table, :set, :protected, read_concurrency: true])
     schedule_cleanup()
-    {:ok, %{}}
+    {:ok, %{reservations: %{}, monitors: %{}, in_flight: %{}}}
   end
 
   @impl true
@@ -208,6 +270,40 @@ defmodule Alternera.Accounts.SignInThrottle do
     if ip_key, do: count_ip_failure(ip_key, now, config)
     if account_key, do: count_account_failure(account_key, now, config)
     {:reply, :ok, state}
+  end
+
+  def handle_call({:begin, token, ip_key, account_key, config}, {pid, _tag}, state) do
+    now = now()
+    # A query run twice reserves under the same reference; the first is
+    # released rather than left counted.
+    {_previous, state} = release(state, token)
+
+    case refusal(ip_key, account_key, now, config, state.in_flight) do
+      nil ->
+        monitor = Process.monitor(pid)
+
+        state =
+          state
+          |> put_in([:reservations, token], {monitor, ip_key, account_key, now})
+          |> put_in([:monitors, monitor], token)
+          |> move_in_flight([ip_key, account_key], 1)
+
+        {:reply, :ok, state}
+
+      wait ->
+        {:reply, {:throttled, wait}, state}
+    end
+  end
+
+  def handle_call({:finish, token, outcome, config}, _from, state) do
+    case release(state, token) do
+      {nil, state} ->
+        {:reply, :ok, state}
+
+      {{_monitor, ip_key, account_key, _started}, state} ->
+        settle(outcome, ip_key, account_key, now(), config)
+        {:reply, :ok, state}
+    end
   end
 
   def handle_call({:reset_request, key, cooldown}, _from, state) do
@@ -262,9 +358,136 @@ defmodule Alternera.Accounts.SignInThrottle do
 
   @impl true
   def handle_info(:cleanup, state) do
-    cleanup(now(), config())
+    now = now()
+    cleanup(now, config())
     schedule_cleanup()
-    {:noreply, state}
+    {:noreply, drop_stale_reservations(state, now)}
+  end
+
+  # A caller that died before settling: its attempt is no longer in flight.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) do
+    case Map.fetch(state.monitors, monitor) do
+      {:ok, token} ->
+        {_reservation, state} = release(state, token)
+        {:noreply, state}
+
+      :error ->
+        {:noreply, state}
+    end
+  end
+
+  # ── Reservations ────────────────────────────────────────────────────
+
+  # The wait an attempt is refused with, or nil when it may go ahead.
+  defp refusal(ip_key, account_key, now, config, in_flight) do
+    waits =
+      [
+        ip_wait(ip_key, now),
+        account_wait(account_key, now, config),
+        ip_in_flight_wait(ip_key, now, config, in_flight),
+        account_in_flight_wait(account_key, now, config, in_flight)
+      ]
+      |> Enum.filter(&(&1 > 0))
+
+    case waits do
+      [] -> nil
+      waits -> Enum.max(waits)
+    end
+  end
+
+  defp ip_in_flight_wait(nil, _now, _config, _in_flight), do: 0
+
+  defp ip_in_flight_wait(key, now, config, in_flight) do
+    if ip_failures(key, now, config) + Map.get(in_flight, key, 0) >=
+         Keyword.fetch!(config, :ip_max_failures),
+       do: @in_flight_retry_ms,
+       else: 0
+  end
+
+  defp account_in_flight_wait(nil, _now, _config, _in_flight), do: 0
+
+  defp account_in_flight_wait(key, now, config, in_flight) do
+    pending = Map.get(in_flight, key, 0)
+
+    if pending > 0 and
+         account_failures(key, now, config) + pending >=
+           Keyword.fetch!(config, :account_free_failures),
+       do: @in_flight_retry_ms,
+       else: 0
+  end
+
+  defp ip_failures(key, now, config) do
+    case lookup(key) do
+      {_key, count, started, nil} ->
+        if now - started < Keyword.fetch!(config, :ip_window_ms), do: count, else: 0
+
+      _none_or_blocked ->
+        0
+    end
+  end
+
+  defp account_failures(key, now, config) do
+    case lookup(key) do
+      {_key, count, last} ->
+        if now - last < Keyword.fetch!(config, :account_reset_ms), do: count, else: 0
+
+      nil ->
+        0
+    end
+  end
+
+  defp settle(:failure, ip_key, account_key, now, config) do
+    if ip_key, do: count_ip_failure(ip_key, now, config)
+    if account_key, do: count_account_failure(account_key, now, config)
+  end
+
+  defp settle(:success, _ip_key, nil, _now, _config), do: :ok
+  defp settle(:success, _ip_key, account_key, _now, _config), do: :ets.delete(@table, account_key)
+
+  defp release(state, token) do
+    case Map.pop(state.reservations, token) do
+      {nil, _reservations} ->
+        {nil, state}
+
+      {{monitor, ip_key, account_key, _started} = reservation, reservations} ->
+        Process.demonitor(monitor, [:flush])
+
+        state = %{
+          state
+          | reservations: reservations,
+            monitors: Map.delete(state.monitors, monitor)
+        }
+
+        {reservation, move_in_flight(state, [ip_key, account_key], -1)}
+    end
+  end
+
+  defp move_in_flight(state, keys, by) do
+    in_flight =
+      Enum.reduce(keys, state.in_flight, fn
+        nil, acc ->
+          acc
+
+        key, acc ->
+          case Map.get(acc, key, 0) + by do
+            n when n > 0 -> Map.put(acc, key, n)
+            _zero -> Map.delete(acc, key)
+          end
+      end)
+
+    %{state | in_flight: in_flight}
+  end
+
+  defp drop_stale_reservations(state, now) do
+    state.reservations
+    |> Enum.filter(fn {_token, {_monitor, _ip, _account, started}} ->
+      now - started >= @reservation_ttl_ms
+    end)
+    |> Enum.reduce(state, fn {token, _reservation}, acc ->
+      Logger.warning("[SignInThrottle] dropping a sign-in reservation never settled")
+      {_reservation, acc} = release(acc, token)
+      acc
+    end)
   end
 
   defp count_ip_failure({:ip, address} = key, now, config) do

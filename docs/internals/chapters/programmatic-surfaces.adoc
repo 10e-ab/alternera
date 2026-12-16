@@ -144,7 +144,22 @@ which the editor's Test tab uses too, as a dry run (its request carries
 `pipeline_dry_run`, which `Runner.exchange/1` turns into the exchange's
 `dry_run?`), so a step that reaches outside describes its call instead
 of making it; `describe` is
-`Pipelines.Catalogue.describe/0`. A pipeline's callers are the
+`Pipelines.Catalogue.describe/0`. The membership policy admits any
+member to all four, so `ApiActions` narrows two of them itself. A
+`preview` given pipeline fields or a draft (`given_fields/1`, the
+`:draft` option of `preview_editing_draft`) runs steps the caller chose
+on the exchange as recorded and on the tenant's stores, and its result
+is masked by position only; `ApiActions.preview/3` therefore asks
+`Ash.can/3` for the stored pipeline's `:save_step_output` (an update,
+tenant admin) or, with no `pipeline_id`, for `:create`, and answers
+`Forbidden` otherwise; the stored pipeline previewed as it is still asks
+only membership. `match_test` passes its result through
+`MatchTest.shown/3` under `MaskingAccess.scope/2` (headers and URLs
+masked, each step's outcome redacted and masked as
+`Preview.shown_outcomes/3` does it, a value read from a store marked
+secret as the placeholder), and the assistant's conversation key at
+`:config_only` gets each pipeline's steps as outcomes only, the changes
+by name and no `transformed`. A pipeline's callers are the
 `callers` calculation (`Pipelines.Callers`), sent only when a client
 names it in `fields[pipeline]`, since it reads the tenant's pipelines
 once per record.
@@ -839,7 +854,8 @@ decode. `export_test`, `export_pipeline` and `export_settings` return YAML as
 text.
 
 Sessions are per `MCP-Session-ID` header in `Mcp.SessionStore`, an ETS
-table holding the session's tenant and last activity. Only an unpinned
+table holding the session's owner (the id of the user whose key first
+wrote it), its tenant and its last activity. Only an unpinned
 `super_admin` key reads its session's tenant back (and only it may call
 `switch_tenant`), so `McpSessionTenant` writes the entry on every request
 from such a key that resolves a tenant, and for no other key. An entry
@@ -850,13 +866,16 @@ cannot freeze or expire an active session. A new id arriving at a full
 table first sweeps every expired entry, and is refused (logged as a
 warning, and reported by `switch_tenant`) only when the table is still
 full of live sessions. An expired entry is otherwise dropped when its
-id is read again, and `DELETE /mcp` removes the entry and answers 200, or
-400 without an `Mcp-Session-Id` (`McpNormalizeInput`). AshAi is not asked:
-it keeps no session state and answers every `DELETE` with 405. Entries are not bound to the key
-that wrote them: any authenticated key that sends another session's id
-reaches that session's entry, and can end it with `DELETE`. Session ids
-are UUIDv7 values AshAi generates at `initialize`, so this needs the id
-itself. There is no periodic sweep: the
+id is read again, and `DELETE /mcp` removes the entry when it is the
+calling key's user's and answers 200 either way, or 400 without an
+`Mcp-Session-Id` (`McpNormalizeInput`). AshAi is not asked: it keeps no
+session state and answers every `DELETE` with 405. An entry is bound to
+its owner: a key of another user that sends the same id reads no tenant
+from it (its request resolves as if there were no session), cannot change
+its tenant (`{:error, :not_owner}`, logged, and `switch_tenant` reports
+it) and cannot end it. An expired entry of another owner is taken over.
+The capacity warning names the owner, not the session id. There is no
+periodic sweep: the
 cap bounds the table, and dead entries give their slots up to the next
 new session. The store is node-local; behind a load balancer an MCP
 session must stick to one node.
@@ -1170,7 +1189,10 @@ session must stick to one node.
   (the upload's checks, compile, quota, per-tenant rate and switch,
   `StepFiles.store/5`), so a pipeline it skips or refuses stores none,
   and a refused file leaves the pipeline that pins it refused by its
-  save. It reports `files` (stored, unchanged, failed). Format version 17
+  save. An actor who may not create a pipeline (`Ash.can?/3` on
+  `Pipeline` `:create`; no actor stores) stores no file at all: its
+  pipeline writes are refused, and the files would cost a compile and
+  the tenant's quota for nothing. It reports `files` (stored, unchanged, failed). Format version 17
   adds the tenant's environments, variables, reverse sites and
   clients (`ExportImport.TenantResources`), which Export All (the
   `ExportController` route and the MCP `export_all`) passes to
@@ -1203,7 +1225,14 @@ session must stick to one node.
   `secrets` option (`"KEY"` or `"<environment>/KEY"`), the stored one is
   kept when none is given, a supplied one equal to the stored one is no
   change (`Variable.fetch_decrypted_value/1`), and a new secret without
-  one is a preview warning and an apply failure. A variable that leaves
+  one is a preview warning and an apply failure. That comparison answers
+  "is this the secret?", so `TenantResources.preview/4` and `apply/6`
+  drop the supplied secrets of an actor below test admin (the roles that
+  may write variables; no actor and the system actor keep them), and
+  `ImportController` refuses them with 403 on both routes. The preview's
+  diff shows each stored value it compares, read without policies, so
+  for the same actors it leaves the file's clients out, with a warning,
+  as the exports do. A variable that leaves
   out `secret` keeps the stored flag; a stored secret made plain without
   a `value` is refused. Hostnames are claimed
   across the installation, so the preview asks `ReverseSite`'s generic
@@ -1317,10 +1346,12 @@ session must stick to one node.
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
-  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/`,
-  `api_definitions/`, `environments/`, `variables/`, `reverse_sites/` or
-  `clients/`) declared over
-  1 MB. The exporter keeps those entries small, since a text body over
+  `settings.yaml`, `release.yaml`, or a `.yaml` entry under any directory
+  `classify_and_parse/3` parses, the keys of its `@listed_dirs`, which
+  `yaml_entry?/1` reads, so the two cannot drift apart) declared over
+  1 MB. `ReleaseDirectory.read/1` holds each YAML file of a release
+  directory to the same limit (`Archive.max_yaml_entry_size/0`), for
+  the git poll's read of a branch, which reaches it without an archive. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`, and a step's file to
   `files/`. Both mount
   `Plugs.AuthorizeTenant`, which answers through

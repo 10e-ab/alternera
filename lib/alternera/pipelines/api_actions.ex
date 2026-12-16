@@ -16,6 +16,7 @@ defmodule Alternera.Pipelines.ApiActions do
   require Logger
   require Ash.Query
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.AssistantTraffic
   alias Alternera.DataRedactor
   alias Alternera.MaskingAccess
@@ -40,6 +41,7 @@ defmodule Alternera.Pipelines.ApiActions do
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.Preparations.HideAssistantTraffic
   alias Alternera.Proxy.TrafficQuery
+  alias Alternera.Settings
   alias Ash.Error.Action.InvalidArgument
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
@@ -88,7 +90,10 @@ defmodule Alternera.Pipelines.ApiActions do
   The pipeline is the stored one (`pipeline_id`) with any of
   #{Enum.map_join(@preview_fields, ", ", &"`#{&1}`")} given replacing its
   own, or, without `pipeline_id`, those given alone (an unsaved
-  pipeline). The exchange is `exchange_id`, else the stored pipeline's
+  pipeline); either asks the right to write the pipeline (to update the
+  stored one, to create one otherwise), since the steps given run on the
+  exchange as recorded, and a preview of the stored pipeline alone asks
+  only membership. The exchange is `exchange_id`, else the stored pipeline's
   linked exchange, else the pipeline's copy of it once it is no longer
   stored. The result carries `exchange`: its id, and `copy_at` when the
   copy was used.
@@ -112,6 +117,7 @@ defmodule Alternera.Pipelines.ApiActions do
          {:ok, tenant_id} <- tenant(context),
          {:ok, stored} <-
            stored_with_copies(Map.get(arguments, :pipeline_id), tenant_id, context),
+         :ok <- may_preview(stored, draft, arguments, actor, tenant_id),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
       pipeline =
@@ -133,6 +139,22 @@ defmodule Alternera.Pipelines.ApiActions do
             marks: recorded.marks,
             recorded_outputs: outputs
           )
+    end
+  end
+
+  # A preview of the stored pipeline as it is asks no more than a read of
+  # it. One of a draft or of given fields runs steps the caller wrote on
+  # the exchange as recorded and on the tenant's stores (a Script's
+  # `store.get` reads for real in a dry run), and the result is masked by
+  # position only (`Preview.mask/3`): a step that copies a masked header to
+  # another name, or a store marked Secret into an error text, would show
+  # it. So it asks the right to write that pipeline: to update the stored
+  # one, or to create one when none is stored.
+  defp may_preview(stored, draft, arguments, actor, tenant_id) do
+    cond do
+      is_nil(draft) and given_fields(arguments) == %{} -> :ok
+      is_nil(stored) -> may_create(actor, tenant_id)
+      true -> may_save(stored, nil, actor, tenant_id)
     end
   end
 
@@ -395,16 +417,16 @@ defmodule Alternera.Pipelines.ApiActions do
 
       {:ok, false, error} ->
         Logger.warning(
-          "#{inspect(actor_id(actor))} may not call the upstream for a new pipeline " <>
-            "in tenant #{tenant_id} (the right to create pipelines is needed)"
+          "#{inspect(actor_id(actor))} may not preview or call the upstream for a new " <>
+            "pipeline in tenant #{tenant_id} (the right to create pipelines is needed)"
         )
 
         {:error, error}
 
       {:ok, false} ->
         Logger.warning(
-          "#{inspect(actor_id(actor))} may not call the upstream for a new pipeline " <>
-            "in tenant #{tenant_id} (the right to create pipelines is needed)"
+          "#{inspect(actor_id(actor))} may not preview or call the upstream for a new " <>
+            "pipeline in tenant #{tenant_id} (the right to create pipelines is needed)"
         )
 
         {:error, Forbidden.exception([])}
@@ -929,8 +951,8 @@ defmodule Alternera.Pipelines.ApiActions do
 
   defp log_refused(stored, actor) do
     Logger.warning(
-      "Pipeline #{stored.id}: #{inspect(actor_id(actor))} may not play or save step outputs " <>
-        "(the right to edit the pipeline is needed)"
+      "Pipeline #{stored.id}: #{inspect(actor_id(actor))} may not preview a draft, play or " <>
+        "save step outputs (the right to edit the pipeline is needed)"
     )
   end
 
@@ -1566,15 +1588,51 @@ defmodule Alternera.Pipelines.ApiActions do
 
   @doc """
   `Pipelines.MatchTest.run/3` on the arguments (`method`, `url`,
-  `headers`, and `pipeline_id` for `matched`), JSON-ready.
+  `headers`, and `pipeline_id` for `matched`), shown to the actor
+  (`MatchTest.shown/3` under `MaskingAccess.scope/2`: a value from a store
+  marked secret as the placeholder, masked and redacted names as the
+  tenant sets them), JSON-ready.
+
+  The assistant's conversation key at the tenant's `:config_only` data
+  access gets no value at all: a Store step's get reads the store for
+  real in this dry run, and the store's values are what that level
+  withholds (`Assistant.ToolScope`'s traffic tools). It is answered which
+  pipelines matched, each step's id, plugin and outcome, and the names of
+  what changed (`changes`), without `transformed`.
   """
   @spec match_test(map(), map()) :: {:ok, map()} | {:error, term()}
   def match_test(arguments, context) do
+    actor = Map.get(context, :actor)
+
     with {:ok, tenant_id} <- tenant(context),
          {:ok, result} <-
            MatchTest.run(tenant_id, arguments, pipeline_id: Map.get(arguments, :pipeline_id)) do
-      {:ok, Preview.external(result)}
+      shown =
+        if config_only_assistant?(actor, tenant_id),
+          do: match_outline(result),
+          else: MatchTest.shown(result, tenant_id, MaskingAccess.scope(actor, tenant_id))
+
+      {:ok, Preview.external(shown)}
     end
+  end
+
+  # A conversation key is one with a `conversation_id`
+  # (`Assistant.ToolScope.conversation_key?/1`, out of this boundary).
+  defp config_only_assistant?(actor, tenant_id) do
+    match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor)) and
+      Settings.get_assistant_data_access(tenant_id) == :config_only
+  end
+
+  # A match test's result with no value a step read or wrote: the request
+  # as the caller gave it, the changes by name, and each step as
+  # `outcomes_only/2` keeps one.
+  defp match_outline(result) do
+    result
+    |> Map.delete(:transformed)
+    |> Map.update!(:pipelines, fn pipelines ->
+      Enum.map(pipelines, &%{&1 | steps: Enum.map(&1.steps, fn step -> step_outcome(step) end)})
+    end)
+    |> Map.put(:values, "left out: this assistant may not read traffic")
   end
 
   @doc false

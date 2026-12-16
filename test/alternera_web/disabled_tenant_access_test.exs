@@ -128,9 +128,20 @@ defmodule AlterneraWeb.DisabledTenantAccessTest do
 
       socket = mount_socket(Ash.get!(Alternera.Accounts.User, user.id, authorize?: false))
 
-      refute Map.has_key?(socket.assigns, :current_tenant_id)
+      assert_no_tenant_context(socket)
     end
   end
+
+  # The verdict "no tenant" is recorded where pages read it: the assign AND the
+  # user struct, whose persisted `current_tenant_id` still names the tenant
+  # that was just refused.
+  defp assert_no_tenant_context(socket) do
+    assert Map.fetch(socket.assigns, :current_tenant_id) == {:ok, nil}
+    assert socket.assigns.current_tenant == nil
+    assert socket.assigns.current_user.current_tenant_id == nil
+  end
+
+  defp live_assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
   # Exercises the on_mount tenant resolution without a full LiveView mount:
   # :live_user_required runs load_user_with_tenant + ensure_user_has_tenant,
@@ -282,7 +293,54 @@ defmodule AlterneraWeb.DisabledTenantAccessTest do
 
       socket = mount_socket(Ash.load!(reload_user(user), [:current_tenant], authorize?: false))
 
-      refute Map.has_key?(socket.assigns, :current_tenant_id)
+      assert_no_tenant_context(socket)
+    end
+
+    # G15: pages read the tab's tenant off `@current_user.current_tenant_id`,
+    # whose persisted value still names the revoked tenant. The monitor
+    # subscribed to that tenant's live traffic and the header showed (and let
+    # the ex-member acknowledge) its notifications.
+    test "the monitor of a user whose only membership is revoked serves nothing of it",
+         %{conn: conn} do
+      revoked = create_tenant()
+      user = create_user(%{timezone: "UTC"})
+      create_membership(user, revoked)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: revoked.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      title = "Revoked tenant notice #{System.unique_integer([:positive])}"
+
+      Alternera.Accounts.Notification
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: revoked.id,
+        category: :certificate_expiry,
+        severity: :warning,
+        title: title,
+        message: "Only members may see this.",
+        reference_id: "g15_#{System.unique_integer([:positive])}"
+      })
+      |> Ash.create!(actor: Alternera.SystemActor.new(), tenant: revoked.id)
+
+      conn = log_in_user(conn, user)
+
+      # Control: while the membership holds, the notice is shown.
+      {:ok, member_view, _html} = live(conn, "/monitor?monitor_tab=http")
+      assert render(member_view) =~ title
+      assert live_assigns(member_view).current_tenant_id == revoked.id
+
+      disable_membership!(user, revoked)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      assigns = live_assigns(view)
+
+      assert assigns.current_tenant_id == nil
+      assert assigns.current_user.current_tenant_id == nil
+      assert assigns.stream_buffer_ref == nil
+      refute render(view) =~ title
     end
 
     test "the rendered tenant switcher omits it", %{conn: conn} do

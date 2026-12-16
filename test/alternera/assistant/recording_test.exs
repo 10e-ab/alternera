@@ -74,6 +74,18 @@ defmodule Alternera.Assistant.RecordingTest do
       assert SystemSettings.assistant().record_tenant_id == ctx.tenant.id
     end
 
+    # The call's body carries tool results the conversation read unmasked;
+    # as an exchange of the tenant, its masking would not reach them.
+    test "does not record a tenant whose assistant reads unmasked data", ctx do
+      record_into(ctx.tenant.id)
+      update_tenant_and_sync(ctx.tenant, %{assistant_data_access: :unmasked})
+
+      refute Recording.routed?(Recording.route(@config, ctx.tenant.id))
+
+      update_tenant_and_sync(ctx.tenant, %{assistant_data_access: :masked})
+      assert Recording.routed?(Recording.route(@config, ctx.tenant.id))
+    end
+
     test "leaves a conversation in any other tenant alone", ctx do
       record_into(ctx.tenant.id)
 

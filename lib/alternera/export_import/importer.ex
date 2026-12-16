@@ -1396,11 +1396,15 @@ defmodule Alternera.ExportImport.Importer do
 
   `:git` (`%{branch: …, commit: …}`) is where a release read from a git
   branch came from: its release keeps it in `imported_from["git"]`.
+  `:release_only` (default `false`) refuses, before anything is written,
+  a document that is not a release (`pipeline_release`): the git poll
+  imports as the system actor, and only a release waits for activation.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
 
     with {:ok, parsed} <- parse_input(data),
+         :ok <- require_release(parsed, opts),
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version),
          parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id),
@@ -2528,6 +2532,22 @@ defmodule Alternera.ExportImport.Importer do
       "Unknown resource_type #{inspect(type)}: expected test, pipeline, pipeline_release, " <>
         "resource_records or tenant_settings"
 
+  defp require_release(parsed, opts) do
+    cond do
+      not Keyword.get(opts, :release_only, false) -> :ok
+      is_map(parsed[:release]) -> :ok
+      true -> refuse_not_release()
+    end
+  end
+
+  defp refuse_not_release do
+    Logger.warning(
+      "Import: refused a document that is not a release where only a release may land"
+    )
+
+    {:error, ["Only a release (resource_type pipeline_release) can be imported here."]}
+  end
+
   defp refuse_unrecognised(%{errors: []}), do: :ok
   defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}
 
@@ -2592,7 +2612,10 @@ defmodule Alternera.ExportImport.Importer do
     {resource_summary, resource_changes, resource_errors, resource_warnings, secrets} =
       parsed
       |> included_resources(opts)
-      |> TenantResources.preview(tenant_id, mode, secrets: Keyword.get(opts, :secrets) || %{})
+      |> TenantResources.preview(tenant_id, mode,
+        secrets: Keyword.get(opts, :secrets) || %{},
+        actor: opts[:actor]
+      )
 
     # The resource packages' records (format 18): a count per resource, and
     # a refused entry for each file this build cannot take.
@@ -4203,17 +4226,46 @@ defmodule Alternera.ExportImport.Importer do
 
   # Stores a pipeline's carried files into the results' `:files`
   # (`StepFiles.store/5`), as the import's actor, when it is written.
+  # Storing a carried file hands it to its plugin (a WASM module is checked,
+  # compiled and counted against the tenant's quota), before the pipeline's
+  # own write is authorized. An actor who may not write pipelines stores
+  # none: its pipeline writes are refused anyway, and the files would only
+  # cost the node a compile and the tenant its quota. No actor (an import
+  # the proxy runs itself) stores as before.
   defp step_files_storer(parsed, tenant_id, actor) do
     carried = Map.get(parsed, :carried_files, %{})
     user_id = if is_map(actor), do: Map.get(actor, :id)
     user_id = user_id && to_string(user_id)
 
-    fn
-      pipeline_data, acc, true ->
-        Map.update!(acc, :files, &StepFiles.store(pipeline_data, carried, tenant_id, user_id, &1))
+    if writes_pipelines?(actor, tenant_id) do
+      fn
+        pipeline_data, acc, true ->
+          Map.update!(
+            acc,
+            :files,
+            &StepFiles.store(pipeline_data, carried, tenant_id, user_id, &1)
+          )
 
-      _pipeline_data, acc, false ->
-        acc
+        _pipeline_data, acc, false ->
+          acc
+      end
+    else
+      fn _pipeline_data, acc, _written? -> acc end
+    end
+  end
+
+  defp writes_pipelines?(nil, _tenant_id), do: true
+
+  defp writes_pipelines?(actor, tenant_id) do
+    if Ash.can?({Pipeline, :create}, actor, tenant: tenant_id, maybe_is: false) do
+      true
+    else
+      Logger.warning(
+        "Import: the actor may not write pipelines in tenant #{tenant_id}; " <>
+          "the files the file's pipelines carry are not stored"
+      )
+
+      false
     end
   end
 

@@ -81,7 +81,11 @@ defmodule Alternera.Application.PipelinesHooks do
   def import_release_files(files, tenant_id, actor, git) do
     with {:ok, zip} <- ReleaseDirectory.zip(files, "release"),
          {:ok, results} <-
-           Importer.apply_import(zip, tenant_id, :overwrite_all, actor: actor, git: git) do
+           Importer.apply_import(zip, tenant_id, :overwrite_all,
+             actor: actor,
+             git: git,
+             release_only: true
+           ) do
       case results do
         %{release: number} when is_integer(number) ->
           {:ok, number}

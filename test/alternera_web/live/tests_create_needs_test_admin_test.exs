@@ -246,7 +246,9 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
                    live(conn, "/tests/new?type=mock")
         end)
 
-      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
+      # A disabled membership leaves the page no tenant at all (G15), so the
+      # refusal names none.
+      assert_refusal_logged(log, "TestsLive /tests/new", nil)
       assert tests(tenant) == []
     end
   end

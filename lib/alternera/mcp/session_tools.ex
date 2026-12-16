@@ -203,7 +203,7 @@ defmodule Alternera.Mcp.SessionTools do
   defp switch_tenant_super_admin(session_id, tenant_id, actor) do
     with :ok <- verify_membership(actor, tenant_id),
          {:ok, tenant} <- load_enabled_tenant(tenant_id) do
-      record_session_tenant(session_id, tenant_id, tenant)
+      record_session_tenant(session_id, actor, tenant_id, tenant)
     end
   end
 
@@ -245,8 +245,8 @@ defmodule Alternera.Mcp.SessionTools do
 
   # A refusal is logged by the store; report it rather than claiming a switch
   # the next request would not see.
-  defp record_session_tenant(session_id, tenant_id, tenant) do
-    case SessionStore.set_tenant(session_id, tenant_id) do
+  defp record_session_tenant(session_id, actor, tenant_id, tenant) do
+    case SessionStore.set_tenant(session_id, actor.id, tenant_id) do
       :ok ->
         {:ok,
          %{
@@ -260,6 +260,12 @@ defmodule Alternera.Mcp.SessionTools do
         {:error,
          "Could not switch tenant: the MCP session store is full. " <>
            "Retry later, or end unused MCP sessions."}
+
+      # Logged by the store.
+      {:error, :not_owner} ->
+        {:error,
+         "Could not switch tenant: this MCP session id belongs to another user. " <>
+           "Start a new MCP session."}
     end
   end
 

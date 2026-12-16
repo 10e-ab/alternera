@@ -291,6 +291,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         -m|--multiplier)
             MULTIPLIER="$2"
+            # Expanded unquoted below: only a plain number, never more options.
+            if ! [[ "$MULTIPLIER" =~ ^[0-9]{1,3}(\.[0-9]{1,3})?$ ]]; then
+                echo "Error: --multiplier must be a number such as 2 or 0.5, got: $MULTIPLIER" >&2
+                exit 1
+            fi
             shift 2
             ;;
         -w|--warmup)

@@ -105,7 +105,7 @@ defmodule AlterneraWeb.Plugs.McpSessionTenantTest do
       conn = call_plug(actor, session_id)
 
       assert Ash.PlugHelpers.get_tenant(conn) == tenant.id
-      assert {:error, :not_found} = SessionStore.get_tenant(session_id)
+      assert {:error, :not_found} = SessionStore.get_tenant(session_id, user.id)
     end
 
     test "an unpinned super-admin key records its session's tenant" do
@@ -117,8 +117,26 @@ defmodule AlterneraWeb.Plugs.McpSessionTenantTest do
       conn = call_plug(actor, session_id)
 
       assert Ash.PlugHelpers.get_tenant(conn) == tenant.id
-      assert {:ok, tenant_id} = SessionStore.get_tenant(session_id)
+      assert {:ok, tenant_id} = SessionStore.get_tenant(session_id, user.id)
       assert tenant_id == tenant.id
+    end
+
+    # The header alone names no session: another super admin's key that
+    # learned the id neither reads the tenant the owner switched to nor
+    # moves it.
+    test "another user's session id is not read and not repointed" do
+      owner_tenant = TestHelpers.create_tenant()
+      other_tenant = TestHelpers.create_tenant()
+      owner = TestHelpers.create_user(%{is_super_admin: true})
+      other = TestHelpers.create_user(%{is_super_admin: true, current_tenant_id: other_tenant.id})
+      session_id = Ecto.UUID.generate()
+      :ok = SessionStore.set_tenant(session_id, owner.id, owner_tenant.id)
+
+      conn = call_plug(with_key(other, %{role: :super_admin}), session_id)
+
+      assert Ash.PlugHelpers.get_tenant(conn) == other_tenant.id
+      owner_tenant_id = owner_tenant.id
+      assert {:ok, ^owner_tenant_id} = SessionStore.get_tenant(session_id, owner.id)
     end
   end
 end

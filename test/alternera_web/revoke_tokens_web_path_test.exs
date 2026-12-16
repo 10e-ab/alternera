@@ -176,8 +176,8 @@ defmodule AlterneraWeb.RevokeTokensWebPathTest do
     end
   end
 
-  describe "API keys are a separate credential, intentionally not revoked by a password change" do
-    test "an API key issued before a password change still authenticates afterward" do
+  describe "a password change disables the user's API keys (F56)" do
+    test "an API key issued before a password change no longer authenticates afterward" do
       user = create_user(%{password: @password})
 
       tenant =
@@ -213,10 +213,9 @@ defmodule AlterneraWeb.RevokeTokensWebPathTest do
                )
 
       # sign_in_with_api_key is the read action the api_key strategy checks
-      # presence/validity through — it is untouched by RevokeTokensOnPasswordChange,
-      # which only ever calls the `log_out_everywhere` strategy (JWTs), not
-      # anything api_key-related.
-      assert {:ok, [%User{}]} =
+      # presence and validity through: RevokeTokensOnPasswordChange disabled
+      # the key with the user's tokens, so a key a thief kept stops working.
+      assert {:ok, []} =
                User
                |> Ash.Query.for_read(:sign_in_with_api_key, %{api_key: plaintext_key},
                  context: %{private: %{ash_authentication?: true}}

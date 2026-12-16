@@ -86,6 +86,134 @@ defmodule Alternera.Accounts.SignInThrottleTest do
   # A reset request is unauthenticated and mails the account, so without a
   # limit anyone who knew an address could have the installation mail it as
   # often as they liked.
+  # F55: the check used to be a read and the count came after the password
+  # check, so a parallel burst all passed before the first failure landed.
+  describe "attempts in flight" do
+    # Holds `n` reservations from a process of its own, as concurrent
+    # requests still verifying their passwords would.
+    defp hold_reservations(n, ip, identity) do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          results = for _ <- 1..n, do: SignInThrottle.begin(make_ref(), ip, identity, @config)
+          send(test, {:held, results})
+
+          receive do
+            :release -> :ok
+          end
+        end)
+
+      assert_receive {:held, results}
+      assert Enum.all?(results, &(&1 == :ok))
+      pid
+    end
+
+    defp release(pid) do
+      ref = Process.monitor(pid)
+      send(pid, :release)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    end
+
+    # The throttle hears of the holder's exit on its own; signals from two
+    # senders are not ordered, so wait for it rather than assume it.
+    defp eventually_begins(ip, identity, tries \\ 100) do
+      ref = make_ref()
+
+      case SignInThrottle.begin(ref, ip, identity, @config) do
+        :ok ->
+          ref
+
+        {:throttled, _wait} when tries > 0 ->
+          Process.sleep(10)
+          eventually_begins(ip, identity, tries - 1)
+
+        other ->
+          flunk("still refused after the holder died: #{inspect(other)}")
+      end
+    end
+
+    test "an address gets no more attempts in flight than its failure limit" do
+      ip = unique_ip()
+      holder = hold_reservations(3, ip, nil)
+
+      assert {:throttled, _wait} =
+               SignInThrottle.begin(make_ref(), ip, unique_identity(), @config)
+
+      # A caller that dies without settling releases its reservations.
+      release(holder)
+      ref = eventually_begins(ip, unique_identity())
+      assert :ok = SignInThrottle.finish(ref, :success, @config)
+    end
+
+    test "failures already counted leave fewer attempts to put in flight" do
+      ip = unique_ip()
+      for _ <- 1..2, do: SignInThrottle.record_failure(ip, unique_identity(), @config)
+
+      ref = make_ref()
+      assert :ok = SignInThrottle.begin(ref, ip, nil, @config)
+      assert {:throttled, _wait} = SignInThrottle.begin(make_ref(), ip, nil, @config)
+
+      # Settled as a failure, it is the third and blocks the address.
+      assert :ok = SignInThrottle.finish(ref, :failure, @config)
+      assert {:throttled, wait} = SignInThrottle.check(ip, nil, @config)
+      assert wait > 1_000
+    end
+
+    test "an account past its free failures has one attempt in flight at a time" do
+      identity = unique_identity()
+      holder = hold_reservations(2, nil, identity)
+
+      assert {:throttled, _wait} =
+               SignInThrottle.begin(make_ref(), unique_ip(), identity, @config)
+
+      release(holder)
+      assert is_reference(eventually_begins(unique_ip(), identity))
+    end
+
+    test "a reservation never granted counts nothing when settled" do
+      ip = unique_ip()
+      for _ <- 1..2, do: SignInThrottle.finish(make_ref(), :failure, @config)
+      assert :ok = SignInThrottle.begin(make_ref(), ip, nil, @config)
+      assert SignInThrottle.check(ip, nil, @config) == :ok
+    end
+
+    # A read's preparations run when its query is built, whether it runs or
+    # not; the sign-in page builds one without running it.
+    test "a sign-in query built but never run holds nothing" do
+      ScopedEnv.put_test_override(:sign_in_throttle, @config)
+      ip = unique_ip()
+
+      for _ <- 1..5 do
+        Ash.Query.for_read(User, :sign_in_with_password, %{email: "x@test.com", password: "p"},
+          context: %{private: %{ash_authentication?: true}, sign_in_client_ip: ip}
+        )
+      end
+
+      assert :ok = SignInThrottle.begin(make_ref(), ip, nil, @config)
+    end
+
+    test "a sign-in from an address whose attempts are all in flight is refused" do
+      ScopedEnv.put_test_override(:sign_in_throttle, @config)
+      user = create_user(%{email: unique_identity()})
+      ip = unique_ip()
+      holder = hold_reservations(3, ip, nil)
+
+      # The right password: a read-only check would have let it through.
+      assert {:error, error} =
+               User
+               |> Ash.Query.for_read(
+                 :sign_in_with_password,
+                 %{email: to_string(user.email), password: @password},
+                 context: %{private: %{ash_authentication?: true}, sign_in_client_ip: ip}
+               )
+               |> Ash.read_one(authorize?: false)
+
+      assert SignInThrottled.throttled?(error)
+      release(holder)
+    end
+  end
+
   describe "password reset requests" do
     test "an account gets one per cooldown, counted whether or not it exists" do
       config = Keyword.put(@config, :reset_cooldown_ms, 60_000)

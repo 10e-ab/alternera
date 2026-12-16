@@ -24,6 +24,7 @@ defmodule Alternera.Mcp.VersionTools do
   alias Alternera.Pipelines.Recipes
   alias Alternera.Pipelines.Schema
   alias Alternera.Testing.Test
+  alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.TestMasking
   require Ash.Query
   require Logger
@@ -55,7 +56,8 @@ defmodule Alternera.Mcp.VersionTools do
             Alternera.Testing.Test.Version,
             input.arguments.test_id,
             context.tenant,
-            input.arguments.limit
+            input.arguments.limit,
+            context.actor
           )
         else
           version_history_unlicensed()
@@ -562,7 +564,18 @@ defmodule Alternera.Mcp.VersionTools do
     {:error, "feature_not_licensed: version history requires a PRO license"}
   end
 
-  defp list_versions(version_module, source_id, tenant_id, limit) do
+  # A test's versions hold what it stored, recorded values included: shown
+  # as the test is shown, masked under the caller's scope (as the web
+  # application's version history masks them,
+  # `Testing.TestDisplayMasking.version_changes/2`). The other resources'
+  # versions hold configuration only.
+  defp shown_changes(version_module, changes, tenant_id, actor) do
+    if TestDisplayMasking.test_versions?(version_module),
+      do: TestDisplayMasking.version_changes(changes, MaskingAccess.scope(actor, tenant_id)),
+      else: changes
+  end
+
+  defp list_versions(version_module, source_id, tenant_id, limit, actor \\ nil) do
     query =
       version_module
       |> Ash.Query.filter(version_source_id == ^source_id)
@@ -582,7 +595,7 @@ defmodule Alternera.Mcp.VersionTools do
               id: v.id,
               action_type: v.version_action_type,
               action_name: v.version_action_name,
-              changes: v.changes,
+              changes: shown_changes(version_module, v.changes, tenant_id, actor),
               user_id: v.user_id,
               timestamp: v.version_inserted_at
             }
@@ -606,7 +619,17 @@ defmodule Alternera.Mcp.VersionTools do
          {:ok, version_b} <- Ash.get(version_module, id_b, read_opts),
          :ok <- validate_same_source(version_a, version_b),
          :ok <- validate_own_settings(version_module, version_a, tenant_id, actor) do
-      diff = VersionCompare.compare(version_a, version_b)
+      diff =
+        VersionCompare.compare(
+          %{
+            version_a
+            | changes: shown_changes(version_module, version_a.changes, tenant_id, actor)
+          },
+          %{
+            version_b
+            | changes: shown_changes(version_module, version_b.changes, tenant_id, actor)
+          }
+        )
 
       {:ok,
        %{

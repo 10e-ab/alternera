@@ -64,7 +64,7 @@ defmodule Alternera.Contract.PipelinesApi.PreviewPipelineTest do
     exchange = exchange(tenant)
 
     conn =
-      post_preview(conn, key(tenant, :log_viewer), tenant.id, %{
+      post_preview(conn, key(tenant, :tenant_admin), tenant.id, %{
         exchange_id: exchange.id,
         host_pattern: "preview.example.test",
         before: [@header],
@@ -76,6 +76,25 @@ defmodule Alternera.Contract.PipelinesApi.PreviewPipelineTest do
 
     assert request["after"]["headers"]["X-Added"] == "yes"
     assert id == exchange.id
+  end
+
+  # The steps given run on the exchange as recorded, so a role that may
+  # not write pipelines may not choose them.
+  test "an unsaved pipeline from a key that may not write pipelines is forbidden", %{conn: conn} do
+    tenant = TestHelpers.create_tenant()
+    exchange = exchange(tenant)
+
+    for role <- [:log_viewer, :test_admin] do
+      conn =
+        post_preview(conn, key(tenant, role), tenant.id, %{
+          exchange_id: exchange.id,
+          host_pattern: "preview.example.test",
+          before: [@header],
+          implementation: [%{"type" => "upstream"}]
+        })
+
+      assert conn.status == 403
+    end
   end
 
   test "an exchange of another tenant is not found", %{conn: conn} do

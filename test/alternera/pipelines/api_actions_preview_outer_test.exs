@@ -33,7 +33,7 @@ defmodule Alternera.Pipelines.ApiActionsPreviewOuterTest do
 
   setup do
     tenant = TestHelpers.create_tenant()
-    actor = TestHelpers.member_with_key(tenant, :log_viewer)
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     exchange =
       HttpExchange

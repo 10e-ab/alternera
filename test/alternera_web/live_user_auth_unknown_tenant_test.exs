@@ -56,17 +56,17 @@ defmodule AlterneraWeb.LiveUserAuthUnknownTenantTest do
 
     {socket, _log} = refuse(user)
 
-    # Explicit nil, not an absent key: `effective_tenant_id/1` only falls back
-    # to the user's stored default when the assign is absent, so an absent key
-    # would hand back the very tenant this branch refused.
+    # Explicit nil, not an absent key.
     assert Map.has_key?(socket.assigns, :current_tenant)
     assert Map.has_key?(socket.assigns, :current_tenant_id)
     assert socket.assigns.current_tenant == nil
     assert socket.assigns.current_tenant_id == nil
 
-    # The stored default is untouched — the refusal is for this mount only, and
-    # nothing was written back to the user.
-    assert socket.assigns.current_user.current_tenant_id == tenant_id
+    # Pages read the tab's tenant off the user struct too, so the refusal is
+    # recorded there as well. It is this mount's in-memory struct only: the
+    # user is not in the database, so a write back would have failed the test.
+    assert socket.assigns.current_user.current_tenant_id == nil
+    assert user.current_tenant_id == tenant_id
   end
 
   test "the refusal is logged with the user and the tenant" do

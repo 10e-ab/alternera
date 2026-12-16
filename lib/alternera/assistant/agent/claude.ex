@@ -36,6 +36,16 @@ defmodule Alternera.Assistant.Agent.Claude do
     and the user answers a card; the permission tool itself is listed, as
     it must not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
+  * **`--strict-mcp-config` and `--setting-sources project,local` unless
+    the turn is a super admin's** (`host_mcp_servers?`): the servers,
+    settings, hooks, plugins and allow rules the proxy's OS account
+    configured for the CLI act with that account's credentials, so a
+    tenant's user on a shared backend gets the proxy's own server only and
+    none of the account's user-scoped settings (the turn runs in the
+    proxy's scratch folder, so project and local settings are the
+    proxy's own), and
+    `ConversationServer` denies a permission request for another server's
+    tool from such a user without a card.
   * **The key never appears in the command line.** `--mcp-config` names a
     file in a 0700 folder, set to 0600 before the key is written (as the
     prompt file is) and removed when the turn ends, so another local user cannot read the conversation key from
@@ -109,6 +119,7 @@ defmodule Alternera.Assistant.Agent.Claude do
           required(:stderr_path) => String.t(),
           optional(:working_dir) => String.t() | nil,
           optional(:extra_dirs) => [String.t()],
+          optional(:host_mcp_servers?) => boolean(),
           optional(:system_prompt) => String.t() | nil,
           optional(:model) => String.t() | nil,
           optional(:permission_mode) => String.t() | nil
@@ -195,8 +206,24 @@ defmodule Alternera.Assistant.Agent.Claude do
         allowed_tools(),
         "--mcp-config",
         mcp_config_path(input)
-      ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
+      ] ++
+      strict_mcp_args(input) ++
+      tools_args(input) ++ system_prompt_args(input[:system_prompt])
   end
+
+  # The MCP servers, settings, hooks, plugins and permission allow rules the
+  # proxy's OS account configured for the agent act with that account's
+  # credentials, outside every tenant: only a turn that says it is the
+  # installation's own (`host_mcp_servers?: true`, a super admin's) loads
+  # them. Every other turn gets the proxy's server and nothing else, and
+  # no user-scoped settings: `--setting-sources project,local` reads only
+  # the settings of its working directory, which for such a turn is always
+  # `Paths.scratch_dir/0` (no folder is passed to a user who is not a
+  # super admin), a folder under the proxy's own assistant directory.
+  defp strict_mcp_args(%{host_mcp_servers?: true}), do: []
+
+  defp strict_mcp_args(_input),
+    do: ["--strict-mcp-config", "--setting-sources", "project,local"]
 
   # The model the conversation picked in the sidebar; none leaves the
   # agent's own default. A session resumed under another model goes on

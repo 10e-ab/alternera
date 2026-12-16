@@ -139,6 +139,8 @@ sign-in is the sign-in page's own, with its limit on failed attempts: a
 wrong email or password answers `401` without saying which, too many
 failures `429`, a tenant you are not a member of `403`, and an account
 whose password must be changed first `403`: sign in on the web once.
+Changing or resetting the password disables every key its owner holds,
+the ones made this way included.
 
 ### Tenants, users and members
 

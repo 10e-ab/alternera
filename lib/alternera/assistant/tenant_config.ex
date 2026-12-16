@@ -270,14 +270,25 @@ defmodule Alternera.Assistant.TenantConfig do
   # host unless the save types a new key or removes it; see `put/3`.
   defp check_key_follows(current, backends, action_params) do
     moved? =
-      endpoint(get_in(current.backends, ["openai_api", "base_url"])) !=
-        endpoint(get_in(backends, ["openai_api", "base_url"]))
+      endpoint_moved?(
+        get_in(current.backends, ["openai_api", "base_url"]),
+        get_in(backends, ["openai_api", "base_url"])
+      )
 
     if moved? and current.openai_api_key_set? and not present?(action_params.openai_api_key) and
          not action_params.clear_openai_api_key,
        do: {:error, {:openai_api_key, :reenter}},
        else: :ok
   end
+
+  @doc """
+  Whether two OpenAI-compatible base URLs name different servers (scheme,
+  host or port; blank is the default address). A stored key follows its
+  address only to the same server: `put/3` refuses a save that moves it,
+  and `Backends.fetch_models/3` an unsaved address that would.
+  """
+  @spec endpoint_moved?(String.t() | nil, String.t() | nil) :: boolean()
+  def endpoint_moved?(saved_url, new_url), do: endpoint(saved_url) != endpoint(new_url)
 
   defp endpoint(url) do
     case URI.new(blank_to_nil(url) || OpenaiApi.default_base_url()) do

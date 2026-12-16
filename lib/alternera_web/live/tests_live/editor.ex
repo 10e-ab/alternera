@@ -7645,7 +7645,12 @@ defmodule AlterneraWeb.TestsLive.Editor do
       Map.put(test, :response_headers, convert_headers_to_flat_map(test.response_headers, test))
 
     {:ok, response} = TestExecutor.preview_mock(mock, preview_request(sample), tenant_id)
-    {:ok, preview_display(response)}
+
+    # What the script answered is shown as a recorded response would be
+    # to this viewer: it may have read a file-backed body off disk as
+    # stored, or put a masked value under another name.
+    scope = MaskingAccess.scope(socket.assigns[:current_user], tenant_id)
+    {:ok, response |> masked_preview(tenant_id, scope) |> preview_display()}
   rescue
     error ->
       Logger.error(
@@ -7687,6 +7692,25 @@ defmodule AlterneraWeb.TestsLive.Editor do
       host: host,
       client_ip: "127.0.0.1"
     }
+  end
+
+  defp masked_preview(response, _tenant_id, :unmasked), do: response
+
+  defp masked_preview(response, tenant_id, scope) do
+    headers =
+      response.headers
+      |> Map.new(fn {name, value} ->
+        {to_string(name), if(is_list(value), do: Enum.join(value, ", "), else: to_string(value))}
+      end)
+      |> DataMasker.shown_headers(tenant_id, scope)
+
+    body =
+      case response.body do
+        body when is_binary(body) -> DataMasker.shown_body(body, tenant_id, scope)
+        other -> other
+      end
+
+    %{response | headers: headers, body: body}
   end
 
   defp preview_display(response) do

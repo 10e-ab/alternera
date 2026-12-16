@@ -11,6 +11,8 @@ defmodule Alternera.Pipelines.ApiActionsPreviewTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.Runner.Error
+  alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.StoreConfig
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Settings.Defaults
   alias Alternera.TestHelpers
@@ -25,7 +27,7 @@ defmodule Alternera.Pipelines.ApiActionsPreviewTest do
 
   setup do
     tenant = TestHelpers.create_tenant()
-    actor = TestHelpers.member_with_key(tenant, :log_viewer)
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     exchange =
       HttpExchange
@@ -228,6 +230,138 @@ defmodule Alternera.Pipelines.ApiActionsPreviewTest do
 
     assert result.request_outcomes == []
     refute Map.has_key?(result.request.after.headers, "X-Added")
+  end
+
+  describe "who may preview what" do
+    # A Set step that copies a masked header to a name no mask list holds:
+    # the result is masked by position, so this would show the value.
+    @copy %{
+      "plugin" => "set",
+      "settings" => %{
+        "values" => [
+          %{
+            "to" => %{"in" => "request_headers", "name" => "x-a"},
+            "value" => "${request.headers.authorization}"
+          }
+        ]
+      }
+    }
+
+    setup %{tenant: tenant} do
+      exchange =
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://preview.example.test/secret",
+          status_code: 200,
+          request_headers: %{"authorization" => "Bearer s3cr3t-token"},
+          response_headers: %{},
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, secret: exchange}
+    end
+
+    defp context_of(tenant, role, key_role \\ nil),
+      do: %{actor: TestHelpers.member_with_key(tenant, role, key_role), tenant: tenant.id}
+
+    test "an unsaved pipeline's steps: only who may create pipelines",
+         %{tenant: tenant, secret: exchange} do
+      args = %{
+        exchange_id: exchange.id,
+        host_pattern: "preview.example.test",
+        before: [@copy],
+        implementation: [@upstream]
+      }
+
+      for {role, key_role} <- [
+            {:log_viewer, nil},
+            {:test_admin, nil},
+            # The key's role is the floor, whatever its owner's.
+            {:tenant_admin, :log_viewer}
+          ] do
+        context = context_of(tenant, role, key_role)
+
+        assert {:error, %Ash.Error.Forbidden.Policy{}} = ApiActions.preview(args, context)
+
+        assert {:error, %Ash.Error.Forbidden.Policy{}} =
+                 ApiActions.preview(args, context, outcomes_only: true)
+      end
+
+      assert {:ok, _result} = ApiActions.preview(args, context_of(tenant, :tenant_admin))
+    end
+
+    test "a stored pipeline with fields or a draft given: only who may update it",
+         %{tenant: tenant, secret: exchange} do
+      pipeline = create_pipeline(tenant, %{before: [@header], implementation: [@upstream]})
+      args = %{pipeline_id: pipeline.id, exchange_id: exchange.id}
+      viewer = context_of(tenant, :log_viewer)
+
+      assert {:error, %Ash.Error.Forbidden.Policy{}} =
+               ApiActions.preview(Map.put(args, :before, [@copy]), viewer)
+
+      assert {:error, %Ash.Error.Forbidden.Policy{}} =
+               ApiActions.preview(args, viewer,
+                 draft: %{host_pattern: "preview.example.test", before: [@copy]}
+               )
+
+      assert {:error, %Ash.Error.Forbidden.Policy{}} =
+               ApiActions.preview(args, context_of(tenant, :tenant_admin, :log_viewer),
+                 draft: %{before: [@copy]}
+               )
+
+      admin = context_of(tenant, :tenant_admin)
+      assert {:ok, _result} = ApiActions.preview(Map.put(args, :before, [@copy]), admin)
+    end
+
+    test "the stored pipeline as it is: any member, masked for the caller",
+         %{tenant: tenant, secret: exchange} do
+      pipeline = create_pipeline(tenant, %{before: [@header], implementation: [@upstream]})
+      args = %{pipeline_id: pipeline.id, exchange_id: exchange.id}
+
+      assert {:ok, result} = ApiActions.preview(args, context_of(tenant, :log_viewer))
+      assert result.request.after.headers["X-Added"] == "yes"
+      refute Jason.encode!(result) =~ "s3cr3t-token"
+    end
+
+    # A Store step's get reads the store for real in a preview. What it
+    # read from a store marked secret is shown as a recording keeps it.
+    test "a stored pipeline's read of a secret store shows the placeholder",
+         %{tenant: tenant, secret: exchange} do
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      :ok =
+        Store.put(tenant.id, {:named, "tokens"}, "erp", "live-upstream-token-7f3a",
+          limits: Store.Limits.new(%{})
+        )
+
+      read = %{
+        "id" => "read",
+        "plugin" => "store",
+        "settings" => %{
+          "operation" => "get",
+          "store" => "tokens",
+          "key" => "erp",
+          "target" => %{"in" => "vars", "name" => "token"}
+        }
+      }
+
+      pipeline = create_pipeline(tenant, %{before: [read], implementation: [@upstream]})
+      args = %{pipeline_id: pipeline.id, exchange_id: exchange.id}
+
+      for role <- [:log_viewer, :tenant_admin] do
+        assert {:ok, result} = ApiActions.preview(args, context_of(tenant, role))
+        assert [%{id: "read", outcome: "applied"}] = result.request_outcomes
+        refute Jason.encode!(result) =~ "live-upstream-token-7f3a"
+      end
+    end
   end
 
   describe "Preview.external/1" do

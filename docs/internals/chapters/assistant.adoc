@@ -271,6 +271,19 @@ by `scripts/assistant_spike.sh`:
   timeout a permission card would fail after a minute. The name
   `alternera` replaces a user-scoped server of the same name, which a
   developer of the proxy usually has with their own unnarrowed key.
+* `--strict-mcp-config` and `--setting-sources project,local` on every
+  turn but a super admin's (`host_mcp_servers?`, set by `spawn_cli_turn`):
+  the other MCP servers, settings, hooks, plugins and permission allow
+  rules the proxy's OS account configured for the CLI act with that
+  account's credentials, outside every tenant, so a tenant's user on a
+  shared backend gets the `alternera` server only and none of the
+  account's user-scoped settings. Such a turn always runs in
+  `Paths.scratch_dir/0`, under the proxy's assistant directory, so the
+  project and local settings it reads are the proxy's own. `ConversationServer` also
+  answers a permission request for another server's tool (`mcp__` but not
+  `mcp__alternera__`) from a user who is not a super admin with
+  `:denied`, logged, without a card. A super admin's turn loads the
+  account's user settings as the CLI does when run by hand.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
   the working directory. The folders are the installation's
@@ -878,7 +891,16 @@ leaves `guide/1` shipped; and the MCP endpoint, where
 `tools/list` request, rewrites each listed tool's description for the
 request's tenant (`apply_to_tools/2`; the JSON or the SSE frame alike),
 so the hosted assistant, an external client and a local model read the
-same list, and `Mcp.ContextReport.tools/4` measures the same. An override
+same list, and `Mcp.ContextReport.tools/4` measures the same. One reader
+is left out: a conversation whose agent holds the file and command tools
+on the proxy's machine (a super admin's while the installation has a
+working folder, `Folders.host_tools?/1`) reads no tenant-written context,
+since a tenant's admins must not steer tools they may never have.
+`spawn_cli_turn` gives such a turn `ContextOverrides.system_prompt(nil, opts)`
+with no notes and the shipped recipe and migration hints, and for its
+conversation key (`Folders.shipped_context_only?/1`) the MCP endpoint
+leaves `tools/list` shipped and `get_pipeline_guide` calls
+`PipelineGuide.guide/3` with no tenant. An override
 is a per-tenant constant, so a provider's prefix cache holds from turn to
 turn. The rows are one entry of the settings cache
 (`SettingsCache.get_context_overrides/1`, `{:context_overrides,
@@ -1091,7 +1113,10 @@ A pipeline release carries no notes: they are the tenant's.
   history. A second cut-off in a row ends the turn with the error.
 
 The history is the provider's own message format, kept per agent session
-in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
+in `<assistant_dir>/history/<conversation_id>/<session_id>.json` (the
+conversation's folder set to 0700 at every save, the file created 0600
+before its content is written, as the coding agent's prompt file is: it
+holds every tool result), rewritten
 after every step and appended to, with one exception: before a request
 whose system prompt, tools and messages together pass
 `ContextClearing.at_bytes/1` (160,000 bytes of JSON by default, an image or
@@ -1239,7 +1264,12 @@ door's refusal. An `https` call is routed only when
 `verify: :verify_peer` for the model API's host: the proxy's upstream leg
 follows the tenant's TLS settings, and a tenant that skips verification
 there would hand the API key to whoever answers. Such a call goes direct,
-unrecorded, with a warning in the log.
+unrecorded, with a warning in the log. So does every call while the recorded
+tenant's `assistant_data_access` is `:unmasked`: the body carries the tool
+results the conversation read unmasked, and masking applies to an
+exchange's own headers, query and body patterns, not to values quoted in
+a model call's JSON, so a member who reads the tenant's traffic masked
+would read them plain.
 
 `Agent.Sse.post/6` then sends the call with
 `Proxy.InternalHttpClient.stream/7` instead of Req: Mint through
@@ -1396,8 +1426,16 @@ action's `tool_input`. The action calls `Permissions.ask/2`, which makes a
 title saying what it would do — "Delete pipeline" from a proxy tool's
 name, with the pipeline's name when it can be read, "Run a command" for `Bash`, "Save the draft of pipeline <name>" for
 `commit_editing_session`, whose token is decoded rather than shown —,
-target — the file, command, URL or the proxy tool's arguments without a
-draft token — and, for an edit, the old and new text) and
+target — the file, command (for `Bash` always its `command`), URL or every
+one of the proxy tool's arguments without a draft token, each cut to 120
+characters — and a content block (`Assistant.PermissionCard`): for an
+edit the old and new text; for a proxy tool whose argument did not fit
+its line the whole input, pretty-printed; for `commit_editing_session` the
+draft's changes against the saved document, a line per
+`Editing.DraftDiff` item, at most 40; for `run_pipeline_step`, whose call
+names only ids, the step as the stored pipeline has it, which is what is
+sent. Control, bidirectional and zero-width characters in the card's text
+are written out as `\u{HEX}` (`PermissionCard.visible/1`)) and
 replies when the user answers (`Permissions.answer/4`, the conversation's
 user only) or after 600 s
 (`config :alternera, :assistant_permission_timeout_ms`). The answer is
@@ -1426,9 +1464,12 @@ question.
 adds the card's grant to `session_grants`, and a later `ask_permission` with
 the same grant is allowed at once, with a `:permission` row
 (`outcome: :allowed`) and no card, even while another card is open. The
-grant of an MCP tool (a name that starts with `mcp__`: the proxy's, or one
-of the user's other servers) is the tool, as each call names another
-pipeline or setting; any other tool's is `{tool, target}`, so that allowing one command or file does
+grant (`PermissionCard.grant/3`) of an MCP tool (a name that starts with
+`mcp__`: the proxy's, or one of the user's other servers) is the tool, as
+each call names another pipeline or setting, except a proxy tool of the
+`:outbound` or `:trust` card group, whose grant is a hash of the call's
+arguments and the card's content, so it covers the same call only; any
+other tool's is `{tool, target}`, so that allowing one command or file does
 not allow the tool. The grants live in the server process only and a tenant switch clears
 them.
 
@@ -1636,7 +1677,13 @@ LiveView does both:
   whose backend the heading names; the tenant page names the tenant it
   administers, so there the switch follows, and a refusal (that tenant does
   not let the user in, or does not offer the conversation's backend) is
-  worded in the sidebar rather than logged only.
+  worded in the sidebar rather than logged only. A switch
+  (`ConversationServer.do_switch_tenant/2`) is a context boundary: besides
+  re-minting the key and dropping proposals, session grants and joined
+  drafts, it removes the API history folder, clears `agent_session_id` and
+  writes a `:context_cleared` row before the "Now working in tenant" row,
+  as Clear context does, so nothing read in the old tenant reaches the new
+  tenant's backend, recording, system prompt or tools.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
 * [[assistant-sidebar-history]]Up and Down in the message box walk the

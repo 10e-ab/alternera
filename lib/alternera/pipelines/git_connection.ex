@@ -12,8 +12,10 @@ defmodule Alternera.Pipelines.GitConnection do
       `username`, `git` when blank) or `none` (a public repository).
     * the credential, a private key or a token, Vault-encrypted and
       write-only (`credential` / `clear_credential` on the writes, as
-      `Assistant.TenantSettings` takes its keys). Changing `auth` drops the
-      stored one unless a new one comes with it: a key is no token.
+      `Assistant.TenantSettings` takes its keys). Changing `auth`, or moving
+      a token's repository to another protocol, host or port, drops the
+      stored one unless a new one comes with it: a key is no token, and
+      git hands a token to whichever server asks.
     * `known_hosts` — the host keys an ssh repository is checked against,
       in `known_hosts` form. Blank, the first key the host shows is taken
       and stored (`Pipelines.Git`); a write that changes the repository
@@ -121,16 +123,45 @@ defmodule Alternera.Pipelines.GitConnection do
   @doc false
   # A changed repository with no host keys given leaves the old host's
   # keys behind; a changed kind of credential leaves the old credential.
+  # So does a token's repository moved to another server
+  # (`same_server?/2`): git hands a token to whichever host asks for one,
+  # so a write that only points the connection elsewhere would send the
+  # stored token there. The write that moves it must bring the token
+  # again (`credential`, set after this change by `SetEncryptedSecret`).
+  # An SSH key stays: the server sees a signature, never the key.
   def drop_stale(changeset, _context) do
     changeset
     |> normalize_known_hosts()
     |> drop_unless_given(:repository, :known_hosts)
     |> then(fn changeset ->
-      if Ash.Changeset.changing_attribute?(changeset, :auth),
+      if Ash.Changeset.changing_attribute?(changeset, :auth) or moved_server?(changeset),
         do: Ash.Changeset.force_change_attribute(changeset, :credential_encrypted, nil),
         else: changeset
     end)
   end
+
+  defp moved_server?(changeset) do
+    Ash.Changeset.get_attribute(changeset, :auth) == :token and
+      Ash.Changeset.changing_attribute?(changeset, :repository) and
+      not same_server?(
+        changeset.data.repository,
+        Ash.Changeset.get_attribute(changeset, :repository)
+      )
+  end
+
+  # The same protocol, host and port. A repository whose server cannot be
+  # read counts as another one.
+  defp same_server?(old, new) when is_binary(old) and is_binary(new) do
+    with {:ok, from} <- Git.endpoint(old),
+         {:ok, to} <- Git.endpoint(new) do
+      Git.protocol(old) == Git.protocol(new) and
+        String.downcase(from.host) == String.downcase(to.host) and from.port == to.port
+    else
+      _other -> false
+    end
+  end
+
+  defp same_server?(_old, _new), do: false
 
   # A browser sends a textarea's lines with CRLF, and ssh would read the
   # carriage return as part of the key.

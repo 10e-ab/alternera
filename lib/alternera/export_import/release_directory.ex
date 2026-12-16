@@ -40,6 +40,7 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
 
   require Logger
 
+  alias Alternera.ExportImport.Archive
   alias Alternera.ExportImport.Exporter
   alias Alternera.Testing.StubStaleness
   alias Alternera.YamlValues
@@ -298,6 +299,7 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
 
     with :ok <- check_paths(entries, Enum.map(outside, &elem(&1, 0)), prefix),
          {:ok, header} <- yaml(entries, @release_file),
+         :ok <- check_type(header),
          {:ok, pipelines} <- documents(entries, "pipelines/"),
          {:ok, schemas} <- documents(entries, "schemas/"),
          {:ok, definitions} <- documents(entries, "api_definitions/") do
@@ -405,6 +407,26 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
     end
   end
 
+  # `release.yaml` is read as a release and nothing else: the importer
+  # picks what a document writes by its `resource_type`, and a branch the
+  # system actor imports (`Hooks.import_release_files/4`) must not turn
+  # its header into a settings, test or records document that writes at
+  # once, past the release's activation. `files/2` always writes the type.
+  defp check_type(%{"resource_type" => "pipeline_release"}), do: :ok
+
+  defp check_type(header) do
+    type = header["resource_type"]
+
+    Logger.warning(
+      "Import: a release directory's #{@release_file} has resource_type #{inspect(type)}"
+    )
+
+    {:error,
+     [
+       "#{@release_file} must have resource_type pipeline_release, not #{inspect(type)}."
+     ]}
+  end
+
   defp yaml(entries, path) do
     case List.keyfind(entries, path, 0) do
       {^path, bytes} ->
@@ -435,7 +457,24 @@ defmodule Alternera.ExportImport.ReleaseDirectory do
     end
   end
 
+  # The archive's limit on one YAML entry (`Archive.max_yaml_entry_size/0`)
+  # holds here too: a branch read by the git poll (`release_header/1`)
+  # reaches this without going through an archive.
   defp parse(path, bytes) do
+    max = Archive.max_yaml_entry_size()
+
+    if byte_size(bytes) > max do
+      Logger.warning(
+        "Import: #{path} of a release directory is #{byte_size(bytes)} bytes (max #{max})"
+      )
+
+      {:error, ["#{path} is too large: a YAML file may be at most #{div(max, 1024 * 1024)} MB."]}
+    else
+      parse_yaml(path, bytes)
+    end
+  end
+
+  defp parse_yaml(path, bytes) do
     case YamlValues.parse(bytes) do
       {:ok, %{} = doc} ->
         {:ok, doc}

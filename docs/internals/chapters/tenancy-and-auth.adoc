@@ -152,7 +152,25 @@ stranger failing once per window can still hold it at the 5-minute delay.
 Unknown identities are counted the same way (hashed, lower-cased), so the
 throttle reveals nothing about which accounts exist, and it answers with
 its own message rather than "incorrect password", since the password was
-not checked. A throttled attempt is not counted. The address comes from
+not checked. A throttled attempt is not counted. The check and the count
+are one call to the process: `SignInThrottle.begin/4`, in a
+`before_action` hook, lets an attempt through only while the failures
+counted plus the attempts still being verified stay under the limits, and
+counts it as in flight before the password hash is looked at; `finish/3`,
+in an `after_transaction` hook, turns it into a failure or a success. The
+reservation is taken at execution rather than in the preparation itself
+because a read's preparations run whenever its query is built, run or
+not, and a reservation `begin/4` never granted counts nothing when
+settled. A read-only check let a parallel
+burst all pass before the first bcrypt comparison had failed. So an
+address has at most 20 attempts in flight less its failures, and an
+account 5 less its failures, then one at a time; a refusal for attempts
+in flight asks the client to retry in 1 second. In flight counts every
+attempt not yet settled, good ones too, so more than 20 sign-ins at one
+instant from one address (an office behind one NAT address) are asked to
+retry even when none fails. A caller that dies before
+settling releases its reservation (the process monitors it), and the
+minute's cleanup drops one older than 60 seconds. The address comes from
 the socket for a LiveView submit and from AshAuthentication's
 `ash_authentication_request` context for the POST (its dispatcher replaces
 the conn's Ash context, so nothing set in the router survives), both
@@ -195,6 +213,22 @@ so whoever has it could otherwise redirect the login silently, but the
 commonest use of the feature is moving off the seeded
 `admin@example.com`, where that warning cannot be delivered and must not
 fail the confirmation.
+
+Following the link signs nobody in. The add-on's confirm action mints a
+sign-in token like every AshAuthentication action, and the stock
+controller answer stores it in the session, which made the link a
+password-free sign-in for whoever received a mistyped address.
+`AuthController.success/4` has a clause for `{:confirm_change, :confirm}`
+that revokes that token and stores nothing, and sends the browser to
+Settings. Before that, the confirm POST (`POST /auth/user/confirm_change`)
+runs only in the owner's session: `Plugs.EmailChangeByOwner`, last in the
+`:browser` pipeline after `:load_from_session`, compares the token's
+`sub` (`AshAuthentication.Jwt.peek/1`) with
+`AshAuthentication.user_to_subject/1` of the session's user, and otherwise
+halts with a redirect to the sign-in page, `:return_to` set to the
+confirmation page. Without it the recipient of a mistyped address could
+apply the change and reset the password through the address that had
+become the login.
 
 `:change_email` is not the only route, and deliberately so: its
 confirmation link is undeliverable on an installation given no mail
@@ -349,7 +383,13 @@ stored tokens, so sessions minted before the disable stay dead even if the
 account is re-enabled, and broadcasts on `"user_status:<id>"`: an
 already-connected LiveView never re-runs the session lookup, so
 `LiveUserAuth` subscribes and redirects it to sign-in immediately instead
-of waiting for a socket reconnect. The same topic carries `:access_changed`
+of waiting for a socket reconnect. Deleting a user does the same through
+`Changes.LogOutEverywhereOnDestroy` on `User`'s `:destroy`: the tokens
+are revoked inside the transaction, and `:user_disabled` is broadcast once
+the delete has committed. Without it a deleted user's mounted LiveViews
+kept the `current_user` struct they mounted with, the super-admin flag
+included, because the memberships go by the database's cascade and no
+`:access_changed` was sent either. The same topic carries `:access_changed`
 (`Changes.BroadcastAccessChanged`): a membership's role, `disabled` or
 `view_unmasked` changing, a membership removed, super-admin status
 changing, or a tenant disabled or changing what it masks. A LiveView
@@ -453,9 +493,17 @@ that changes `hashed_password` without setting `require_atomic? false` is
 forced non-atomic by it.
 
 This closes the revocation gap for password-authenticated sessions and
-bearer tokens specifically — `:api_key` credentials are a wholly separate
-mechanism (`ApiKey`/`api_key_hash`) and are never touched by a password
-change, by design.
+bearer tokens. `:api_key` credentials are a separate mechanism
+(`ApiKey`/`api_key_hash`), and the same `before_action`, once the tokens
+are revoked, disables the user's own keys (every key with no
+`conversation_id`) with a bulk `:update` setting `disabled`, failing the
+change the same way when it cannot. `POST /api/auth/api-keys` turns a
+password into a key valid up to 365 days, so a key left working would
+outlive every recovery step. The assistant's conversation keys are left
+alone: they live 24 hours, belong to one conversation's subprocess and
+are never handed to a person. An `after_transaction` hook then empties
+the user's entries in `ApiKeyCache` on every action that takes a
+`password` or `password_confirmation` argument.
 
 A refusal of these actions carries the typed secret: Ash keeps the refused
 value in an `InvalidAttribute` or `InvalidArgument` although `password`
@@ -972,7 +1020,16 @@ query — and on a LiveView mount it is the path taken, because the mount
 preloads that list for it. Re-homing also fires for the tenant a user is
 already parked on: `current_tenant_id` persists on the user row, so that
 is the branch every returning mount takes, and it re-checks the
-membership rather than only the tenant's own disabled flag.
+membership rather than only the tenant's own disabled flag. When
+`claim_enabled_tenant/3` finds no enabled membership in an enabled
+tenant, or the re-home write fails, `refuse_tenant_context/2` gives the
+mount no tenant: `:current_tenant` and `:current_tenant_id` are assigned
+nil, and so are `current_tenant_id` and `current_tenant` on the
+`:current_user` struct, because pages (the monitor, Systems, Resources,
+the Workbench) take the tab's tenant from the struct as often as from the
+assign, and the persisted column still names the tenant just refused.
+Only the in-memory struct is blanked; the column keeps its value, so a
+membership that comes back restores the default on the next mount.
 `SharesTenantWithActor` filters the actor's membership the same way; the
 target user's membership may be disabled, since an admin still sees the
 members they disabled. The one exception is the read policy on
@@ -989,11 +1046,12 @@ reads that as "not disabled", so a user parked on a disabled tenant would
 keep mounting into it. Re-homing is not the answer either, because
 `claim_enabled_tenant/3` persists its choice through
 `set_current_tenant`: one transient read failure would move a user off
-their own tenant for good. The mount gets no tenant instead, written as
-an explicit nil rather than an absent assign — `effective_tenant_id/1`
-falls back to the user's stored default only when the key is missing, so
-only the nil makes the refusal stick, and nil is the value the switcher's
-footer already guards for. The stored default is untouched, and the next
+their own tenant for good. The mount gets no tenant instead, through the
+same `refuse_tenant_context/2`: explicit nils on the assigns and on the
+user struct, and nil is the value the switcher's footer already guards
+for. `effective_tenant_id/1`, which picks the notifications the header
+loads and may acknowledge, reads the `:current_tenant_id` assign alone,
+never the stored default. The stored default is untouched, and the next
 mount that can read the tenant restores it. Both the failed load and the
 refusal are logged; nothing else marks a mount that ran without a tenant.
 
@@ -1031,7 +1089,9 @@ apply it:
   never forbids a session actor, so `forbid_if` with it puts a floor under
   a key and leaves the resource's own clause to judge everyone. Every
   JSON:API resource whose policy restricts an action to a role carries
-  that floor with the same roles. An action with no tenant
+  that floor with the same roles; an `authorize_if ApiKeyRole` alone is
+  none, since a key that fails it still passes on its owner's membership
+  clause (`test/alternera/policies/key_role_floor_writes_test.exs`). An action with no tenant
   (`list_tenants`, `switch_tenant`, the Observatory tools) is judged by
   the key's stored role, a `:super_admin` key still needing
   `SuperAdminCheck`;
@@ -1675,7 +1735,13 @@ by the next request's own re-check.
 certificate keys, auth-profile grants, Observatory target keys. Selected
 resources record version history through AshPaperTrail, and
 `PaperTrail.VersionJsonApi` exposes those versions over JSON:API only when
-the `version_history` feature is on.
+the `version_history` feature is on, through two read actions of their
+own (`:api_read`, `:api_get`). A test's versions hold the values it
+recorded, so `Testing.Test` hands the mixin
+`Testing.Preparations.MaskVersionChanges`, which masks each version's
+`changes` under `MaskingAccess.scope/2` as the version history page
+does; the MCP tools `list_test_versions` and `compare_versions` mask them
+the same way.
 
 Deleting a tenant is hard but possible, by design. `Accounts.TenantDeletion`
 refuses unless the tenant is disabled, has no other members, and holds

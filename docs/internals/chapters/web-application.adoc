@@ -966,7 +966,13 @@ checks it against the caller's tenant and asks the session
 (`Session.held_by?/3`) whether the caller joined as that participant: the
 same user with the same API key. Participant ids are listed to every
 participant, watchers included, so a token built from another agent's
-id is refused as `editing_session_gone`. The flow view
+id is refused as `editing_session_gone`. A test's draft is the test as
+stored (`TestDocument.from_stored/1`), recorded values and the values
+participants type included, which the editor masks on display; so
+`join_editing_session` refuses `kind: "test"` to an actor that reads the
+tenant masked (`MaskingAccess.unmasked?/2` false) while the tenant masks
+any header, query parameter or body pattern, and without a token the
+other tools never reach the draft. The flow view
 (`PipelinesLive.FlowState`) asks the other way round,
 `Session.participant_of/2`: the participant the signed-in user joined to edit, if
 any; it then draws that draft's document and applies a step's
@@ -3266,7 +3272,18 @@ pane; a tab whose pane is not in the layout goes to the first pane, and
 a pane whose tabs no longer open goes with its split. It also reports
 the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change (unless
-a named Workbench follows, <<workbench-named>>). The
+a named Workbench follows, <<workbench-named>>). The Workbench is
+rendered from the root layout, outside the page's `live_session`, so
+`LiveUserAuth` resolves no tenant for it: a `?tenant_id=` and, without
+one, the user's stored `current_tenant_id` both go through
+`LiveUserAuth.resolve_tenant_from_params/2` (`default_tenant/1`), and a
+refused stored default (a membership removed or disabled, a tenant
+disabled) leaves the Workbench with no tenant rather than the revoked
+one. Several items (a trigger, a client, a reverse site, a schema, an
+example, an API definition) take their tenant from the key the browser
+sends; `load_tab/3` refuses a tab whose state names a tenant other than
+the page's unless `LiveUserAuth.has_tenant_access?/2` holds for it,
+since a `new` key reads no record that a policy could refuse. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
 the second tab the frame is pinned at the top it had then
 (`alternera_modal`'s `pin`). While a tab that pins the frame

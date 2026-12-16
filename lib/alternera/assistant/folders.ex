@@ -14,7 +14,9 @@ defmodule Alternera.Assistant.Folders do
   says is ever checked or used here.
   """
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.Backends
+  alias Alternera.Assistant.ToolScope
 
   @doc "The working folder and extra folders as stored, `{nil, []}` when unset."
   @spec configured() :: {String.t() | nil, [String.t()]}
@@ -22,6 +24,32 @@ defmodule Alternera.Assistant.Folders do
     config = Backends.config("claude_code")
     {working_dir, extra_dirs} = normalize({config["working_dir"], config["extra_dirs"]})
     {working_dir, if(working_dir, do: extra_dirs, else: [])}
+  end
+
+  @doc """
+  Whether `user`'s conversations on the coding agent hold the built-in file
+  and command tools: a super admin, with a working folder set. Such a
+  conversation reads nothing a tenant's admins wrote at the system
+  prompt's authority (the tenant's system prompt, its notes, its tool
+  descriptions): `ConversationServer` gives it the shipped prompt, and the
+  MCP endpoint the shipped tool descriptions.
+  """
+  @spec host_tools?(term()) :: boolean()
+  def host_tools?(%{is_super_admin: true}), do: elem(configured(), 0) != nil
+  def host_tools?(_user), do: false
+
+  @doc """
+  Whether an MCP request by `actor` must read the shipped context only (tool
+  descriptions, the pipeline guide, recipes and migration guides) and none
+  of the tenant's edits of it: a conversation key (`ToolScope`) whose user
+  holds the file and command tools (`host_tools?/1`). Any conversation of
+  such a user counts, an API backend's too, since the key does not say
+  which backend its conversation runs on; there it only means the shipped
+  text.
+  """
+  @spec shipped_context_only?(term()) :: boolean()
+  def shipped_context_only?(actor) do
+    ToolScope.conversation_key?(ApiKey.from_actor(actor)) and host_tools?(actor)
   end
 
   @doc "Trims a working folder (blank: nil) and extra folders (blanks and repeats dropped)."

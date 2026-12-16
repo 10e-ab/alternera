@@ -331,23 +331,35 @@ defmodule Alternera.Plugins.RewriteHeadTest do
       assert result.headers["X-Forwarded-For"] == "original"
     end
 
-    test "handles invalid transformation types gracefully" do
+    # A step left with nothing usable cannot be prepared: it fails closed
+    # (`step_unavailable`) rather than crash or pass the request on as if
+    # it had run.
+    test "a step of invalid transformation types fails without changing the request" do
       request = %{
         url: "http://example.com/test",
         headers: %{}
       }
 
-      pipelines = [
+      steps = [
         %{
-          request_transformations: [
-            %{"type" => "invalid_type", "value" => "test"}
-          ]
+          "plugin" => "rewrite",
+          "settings" => %{"rewrites" => [%{"type" => "invalid_type", "value" => "test"}]}
         }
       ]
 
-      # Should not crash, just skip invalid transformation
-      result = apply_request_rules(request, pipelines)
-      assert result == request
+      pipeline =
+        Map.merge(%{id: "p", name: "r", tenant_id: nil}, Runner.prepare(%{on_receive: steps}))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert %Runner.Result{
+                 status: :error,
+                 error: %{type: "step_unavailable"},
+                 message: message
+               } =
+                 Runner.run_request(pipeline, request)
+
+        assert Map.delete(message, :pipeline_state) == request
+      end)
     end
   end
 

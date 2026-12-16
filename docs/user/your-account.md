@@ -102,8 +102,12 @@ Admin page's [**Email**](app:/admin?admin_tab=email) page; see
   correct it from your user page.
 - **Email enabled.** The button reads **Send Confirmation Link** and
   nothing changes yet. A confirmation link goes to the new address, and
-  only clicking it moves your login; until then you sign in with the old
-  address, so a typo costs nothing. The page says which address the link
+  only confirming it, in a browser signed in as you, moves your login;
+  until then you sign in with the old address. Opened anywhere else, the
+  link asks you to sign in first and then brings you back to confirm.
+  Confirming signs nobody in, and lands on Settings. A typo sends the link
+  to someone else, who cannot confirm it without your password; send a
+  new change to the right address. The page says which address the link
   went to. Your current address gets a notice too: the change needs
   your password, so a notice you did not ask for means someone else
   knows it. Change your password and tell an administrator.
@@ -127,10 +131,14 @@ which writes the new address at once, unconfirmed.
 **Confirm New Password**. A wrong current password answers "Current
 password is incorrect". The change applies to the web application login
 only: clients have their own passwords, managed by a tenant admin on
-the tenant's [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page,
-and API keys are separate credentials. Saving signs you out of every
+the tenant's [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
+Saving signs you out of every
 session, this one included, and lands you on the sign-in page with
-"Password changed — sign in with your new password".
+"Password changed — sign in with your new password". It also disables
+every API key you hold, since a key can be had for a password: the
+keys stay listed as disabled, and the
+[command-line client](cli.md) has to `login` again. A reset by email or
+by an administrator does the same.
 
 If you have forgotten the password, use **Forgot your password?** on the
 sign-in page where the installation sends email. Where it does not, the

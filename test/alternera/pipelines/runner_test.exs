@@ -438,9 +438,26 @@ defmodule Alternera.Pipelines.RunnerTest do
       end)
     end
 
-    test "an unknown plugin is unavailable and the rest runs" do
+    # A step that cannot run fails closed: a gate the node cannot run must
+    # not let the exchange through as though it had passed.
+    test "an unknown plugin fails the exchange and the rest does not run" do
       capture_log(fn ->
         pipeline = prepared(%{on_receive: [%{"plugin" => "nope"}, header_step("X-A", "1")]})
+        result = Runner.run_request(pipeline, @request)
+        assert result.status == :error
+        assert result.error.type == "step_unavailable"
+        assert result.error.message =~ ~s(plugin "nope" is not installed)
+        assert outcomes(result) == [:failed]
+      end)
+    end
+
+    test "an unknown plugin under on_error continue is unavailable and the rest runs" do
+      capture_log(fn ->
+        pipeline =
+          prepared(%{
+            on_receive: [%{"plugin" => "nope", "on_error" => "continue"}, header_step("X-A", "1")]
+          })
+
         result = Runner.run_request(pipeline, @request)
         assert result.message.headers["X-A"] == "1"
         assert outcomes(result) == [:unavailable, :applied]

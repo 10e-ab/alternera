@@ -790,11 +790,13 @@ defmodule Alternera.Mcp.SettingsTools do
   end
 
   # Disabling a tenant suspends it: the flag is a super admin's
-  # (`Tenant`'s policy), and this path runs with authorize?: false.
+  # (`Tenant`'s policy), and this path runs with authorize?: false. The
+  # check is the policy's own (`SuperAdminCheck.match?/3`): a super admin's
+  # key of a tenant role acts with that role, so it may not either.
   defp gate_disabled_flag(%{disabled: _}, context) do
     actor = Map.get(context, :actor)
 
-    if SuperAdminCheck.user?(actor) do
+    if SuperAdminCheck.match?(actor, %{}, []) do
       :ok
     else
       Logger.warning(

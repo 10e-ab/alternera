@@ -17,7 +17,8 @@ defmodule Alternera.Plugins.Script.StoreApi do
 
   A miss is nil and a failed condition is `false, err`: a script handles
   them inline. Real failures (`store_value_too_large`, `store_full`,
-  `store_invalid_value`, `store_type_mismatch`, `store_unavailable`) stop
+  `store_invalid_value`, `store_type_mismatch`, `store_unavailable`, and
+  `store_refused` for a call the run may not make, `put_access/2`) stop
   the script with `{:store_error, type, message}`, which the step fails
   with as an error of that type, so a try can catch it by name
   (`Plugins.Script`).
@@ -70,7 +71,16 @@ defmodule Alternera.Plugins.Script.StoreApi do
     put_access(st, nil)
   end
 
-  @doc "Sets what one run may reach: `%{tenant_id, dry_run?}` or nil (no tenant)."
+  @doc """
+  Sets what one run may reach: `%{tenant_id, dry_run?}` or nil (no tenant).
+  Two keys narrow it, both off unless given: `read_only?: true` refuses
+  `put`, `update` and `delete`, and `secret_stores?: false` refuses a read
+  of a store the tenant marked secret (`get`, `list`), each with a
+  `store_refused` error. A mock's response script runs with both
+  (`Testing.MockScript`): it is written by a test admin, below the tenant
+  admin who writes the pipelines that keep stores, and what it reads
+  becomes a response the author is shown.
+  """
   @spec put_access(tuple(), map() | nil) :: tuple()
   # Each run starts with nothing read from a secret store: the state is
   # cached per source and reused (`Script.Cache`).
@@ -123,6 +133,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
   @doc false
   def lua_get([store, key | rest], st) do
     access = access!(st, "get")
+    readable!(access, store, "get", st)
     default = List.first(rest)
 
     case Store.get(access.tenant_id, store, key!(key, st)) do
@@ -215,6 +226,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
   @doc false
   def lua_list([store | rest], st) do
     access = access!(st, "list")
+    readable!(access, store, "list", st)
     opts = opts!(List.first(rest), st)
 
     prefix = list_prefix!(Map.get(opts, "prefix"), st)
@@ -260,8 +272,17 @@ defmodule Alternera.Plugins.Script.StoreApi do
 
   # -- helpers ----------------------------------------------------------------
 
+  @writes ~w(put update delete)
+
   defp access!(st, op) do
     case :luerl.get_private(@access, st) do
+      %{read_only?: true, tenant_id: tenant} when is_binary(tenant) and op in @writes ->
+        raise_error(
+          :store_refused,
+          "store.#{op}: this script may read stores, not write them",
+          st
+        )
+
       %{tenant_id: tenant} = access when is_binary(tenant) ->
         Map.put_new(access, :dry_run?, false)
 
@@ -273,6 +294,22 @@ defmodule Alternera.Plugins.Script.StoreApi do
         )
     end
   end
+
+  # A read of a store marked secret, refused where the run may not read one
+  # (`put_access/2`'s `secret_stores?: false`).
+  defp readable!(%{secret_stores?: false} = access, store, op, st) when is_binary(store) do
+    if Store.secret?(access.tenant_id, store),
+      do:
+        raise_error(
+          :store_refused,
+          "store.#{op}: #{store} is marked secret, and this script may not read it",
+          st
+        )
+
+    :ok
+  end
+
+  defp readable!(_access, _store, _op, _st), do: :ok
 
   # A value just read: noted for the step's record (`secret_read?/1`), with
   # its text strings for a failure's message (`scrub/2`), when its store is
