@@ -57,8 +57,12 @@ you in their name:
   It shows when they have a mail address in People and mail is on, and is
   ticked to start with. They answer the mail if it is wrong: with mail
   forwarded to Alternera, the answer lands in the same conversation in
-  their name; without, it goes to you. A mail is never copied, since it is their own word already. One member
-  mails at most 20 copies an hour, across all their tenants.
+  their name; without, it goes to you. A mail is never copied, since it
+  is their own word already. Any member can send a copy, not only an
+  admin; the mail names you, and one member mails at most 20 copies an
+  hour, across all their tenants. When two people in People have the
+  same name, written differently, the name is kept as typed, linked to
+  neither, and no copy goes.
 
 The message shows their name. Under it, **Recorded by** says who wrote it
 down and when, and whether they were mailed a copy. A copy that cannot be

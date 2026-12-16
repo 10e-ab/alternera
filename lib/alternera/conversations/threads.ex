@@ -341,6 +341,12 @@ defmodule Alternera.Conversations.Threads do
       String.contains?(name, "@") -> person_by(tenant_id, actor, :email, name)
       true -> person_by(tenant_id, actor, :name, name) || add_person(tenant_id, actor, name)
     end
+    |> case do
+      # Two people share the name or the address: the message keeps the
+      # name as typed, linked to neither, so no copy goes to the wrong one.
+      :ambiguous -> nil
+      person -> person
+    end
   end
 
   defp person_by(tenant_id, actor, field, value) do
@@ -353,9 +359,19 @@ defmodule Alternera.Conversations.Threads do
         :name -> Ash.Query.filter(Person, fragment("lower(?)", name) == ^wanted)
       end
 
-    case query |> Ash.Query.limit(1) |> Ash.read_one(actor: actor, tenant: tenant_id) do
-      {:ok, person} ->
+    case query |> Ash.Query.limit(2) |> Ash.read(actor: actor, tenant: tenant_id) do
+      {:ok, [person]} ->
         person
+
+      {:ok, []} ->
+        nil
+
+      {:ok, _two} ->
+        Logger.warning(
+          "Conversations: more than one person in #{tenant_id} matches #{inspect(value)}; linked to neither"
+        )
+
+        :ambiguous
 
       {:error, error} ->
         Logger.error(
@@ -375,11 +391,20 @@ defmodule Alternera.Conversations.Threads do
           person
 
         {:error, error} ->
-          Logger.error(
+          # An add at the same moment may have made them first (the name is
+          # unique in the tenant): take that one.
+          Logger.warning(
             "Conversations: adding #{inspect(name)} to People failed: #{inspect(error)}"
           )
 
-          nil
+          case person_by(tenant_id, actor, :name, name) do
+            %{} = person ->
+              person
+
+            _none ->
+              Logger.error("Conversations: #{inspect(name)} is not in People after a failed add")
+              nil
+          end
       end
     end
   end

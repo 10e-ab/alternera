@@ -424,6 +424,35 @@ defmodule AlterneraWeb.SaidByTest do
     assert {:ok, _message, :not_sent} = say.(other.id, {:intake, request.id})
   end
 
+  test "a name two people share links to neither, so no copy goes to the wrong one", ctx do
+    {:ok, _other} =
+      People.create(ctx.tenant.id, ctx.admin, %{name: "SAM COLE", email: "other.sam@example.com"})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    view |> element("#request-messages-kind-said") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{"message" => %{"who" => "sam cole"}})
+    |> render_change()
+
+    assert has_element?(view, "#request-messages-who-hint", "More than one person")
+    assert has_element?(view, "#request-messages-no-copy", "more than one person")
+    refute has_element?(view, "#request-messages-copy")
+
+    assert {:ok, message, :not_sent} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+               name: "Sam Cole",
+               how: :call,
+               body: "Which Sam?",
+               copy: true
+             })
+
+    assert {message.author_name, message.author_person_id} == {"Sam Cole", nil}
+    refute_received {:email, %{subject: "What you said" <> _}}
+    {:ok, people} = People.list(ctx.tenant.id, ctx.admin)
+    assert length(people) == 2
+  end
+
   test "one member mails at most 20 copies an hour", ctx do
     subject = {:intake, ctx.request.id}
 

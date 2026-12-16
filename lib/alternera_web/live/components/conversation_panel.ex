@@ -306,7 +306,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   # The person the composer's Who names, matched case aside, or nil.
   defp named(values, people) do
     wanted = values |> Map.get("who", "") |> String.trim() |> String.downcase()
-    if wanted != "", do: Enum.find(people, &(String.downcase(&1.name) == wanted))
+
+    case wanted != "" and Enum.filter(people, &(String.downcase(&1.name) == wanted)) do
+      [person] -> person
+      [_, _ | _] -> :ambiguous
+      _none -> nil
+    end
   end
 
   # Where a copy would go: the named person's address, when mail is on and
@@ -356,6 +361,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
       {"", _} ->
         "Pick someone from People, or type a new name."
 
+      {name, :ambiguous} ->
+        "More than one person in People is called #{name}: it is kept as typed, linked to neither."
+
       {_, %{title: title}} when is_binary(title) and title != "" ->
         "In People: #{title}."
 
@@ -384,6 +392,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp no_copy_hint(%{values: values, people: people}) do
     case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
       {"", _} -> nil
+      {name, :ambiguous} -> "No copy: more than one person is called #{name}."
       {_, %{name: name}} -> "No copy: #{name} has no mail address in People."
       {name, nil} -> "No copy: #{name} has no mail address."
     end
@@ -733,7 +742,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
       {"", _} -> "What they said, in their words or yours"
       {_, %{name: name}} -> "What #{name} said, in their words or yours"
-      {name, nil} -> "What #{name} said, in their words or yours"
+      {name, _none_or_ambiguous} -> "What #{name} said, in their words or yours"
     end
   end
 

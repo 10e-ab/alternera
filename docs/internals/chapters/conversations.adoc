@@ -57,10 +57,15 @@ clears `drafted`. `:import` is the system actor's only; `:copy_sent` sets
 `add_message` with an `author` and a kind of `mail`, `chat`, `call` or
 `meeting`. It finds the person in People: by id when the name is a UUID, by
 `email` when it holds an `@`, else by `name`, each compared with case
-folded in the query; an id that matches nobody is refused ("No one in People has the id
-…"); an address that matches nobody is kept as typed and never added. When a name matches nobody, a tenant admin (`People.can_create?/2`, the `:create`
+folded in the query; an id that matches nobody is refused ("No one in
+People has the id …"); an address that matches nobody is kept as typed
+and never added. A name or an address that matches two people (names are
+unique only as written, so "Sam Cole" and "SAM COLE" can both exist) is
+kept as typed and linked to neither, so no copy goes to the wrong one.
+When a name matches nobody, a tenant admin (`People.can_create?/2`, the `:create`
 policy asked on a changeset that carries the tenant) adds one with just
-the name, and anyone else keeps the typed name with no person. The
+the name (an add that fails because another add made them first reads
+that one), and anyone else keeps the typed name with no person. The
 message is added with `kind` the way it was said.
 
 With `copy` asked and a kind other than `:mail`, a copy goes only when the
