@@ -201,8 +201,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
 
         {to_string(scope),
          %{
-           "groups" => who |> list("groups") |> Enum.map(&String.trim/1) |> Enum.uniq(),
-           "clients" => who |> list("clients") |> Enum.uniq()
+           "groups" => who |> list("groups", :groups) |> Enum.map(&String.trim/1) |> Enum.uniq(),
+           "clients" => who |> list("clients", :clients) |> Enum.uniq()
          }}
       end
       |> Map.reject(fn {_scope, who} -> who["groups"] == [] and who["clients"] == [] end)
@@ -217,8 +217,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
   def normalize_holders(_holders),
     do: {:error, "is a map of scope => {\"groups\": [...], \"clients\": [...]}"}
 
-  defp list(who, key) do
-    case Map.get(who, key) || Map.get(who, String.to_existing_atom(key)) do
+  # Holders arrive with string keys from a form or a document, atom keys
+  # from code.
+  defp list(who, key, atom_key) do
+    case Map.get(who, key) || Map.get(who, atom_key) do
       values when is_list(values) -> Enum.map(values, &to_string/1)
       _other -> []
     end
@@ -482,6 +484,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
     )
   end
 
+  # `*.suffix` matches a subdomain at any depth, as the reverse door's site
+  # lookup does (`SiteCache.match/1` tries every label suffix), so the API
+  # check covers every host the site serves under that wildcard.
   defp host_of?(entry, host) when is_binary(host) do
     Enum.any?(entry.hosts, fn
       "*." <> suffix -> String.ends_with?(host, "." <> fold_host(suffix))

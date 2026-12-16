@@ -180,6 +180,13 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTest do
                Access.decide([wild], %{request("GET", "/orders") | host: "a.example.com:8443"})
 
       assert Access.decide([wild], %{request("GET", "/orders") | host: "example.org"}) == :pass
+
+      # Any depth, as the site lookup reads `*.example.com`; the bare
+      # domain is not under it, for the site nor the API.
+      assert {:refuse, _} =
+               Access.decide([wild], %{request("GET", "/orders") | host: "a.b.example.com"})
+
+      assert Access.decide([wild], %{request("GET", "/orders") | host: "example.com"}) == :pass
     end
 
     test "a host with a trailing dot is the API's host, as it is the site's" do
