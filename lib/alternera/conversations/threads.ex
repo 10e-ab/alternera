@@ -335,9 +335,15 @@ defmodule Alternera.Conversations.Threads do
   # added when the actor may.
   defp person_named(tenant_id, actor, name) do
     cond do
-      match?({:ok, _}, Ecto.UUID.cast(name)) -> person_by(tenant_id, actor, :id, name)
-      String.contains?(name, "@") -> person_by(tenant_id, actor, :email, name)
-      true -> person_by(tenant_id, actor, :name, name) || add_person(tenant_id, actor, name)
+      match?({:ok, _}, Ecto.UUID.cast(name)) ->
+        person_by(tenant_id, actor, :id, name)
+
+      # An address, or a name that holds an @ (a team called "ops@home").
+      String.contains?(name, "@") ->
+        person_by(tenant_id, actor, :email, name) || person_by(tenant_id, actor, :name, name)
+
+      true ->
+        person_by(tenant_id, actor, :name, name) || add_person(tenant_id, actor, name)
     end
     |> case do
       # Two people share the name or the address: the message keeps the

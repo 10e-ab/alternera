@@ -361,6 +361,17 @@ defmodule AlterneraWeb.SaidByTest do
              })
 
     assert {unknown.author_name, unknown.author_person_id} == {"nobody@example.com", nil}
+
+    {:ok, team} = People.create(ctx.tenant.id, ctx.admin, %{name: "Ops@home"})
+
+    assert {:ok, %{author_person_id: team_id}, :none} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+               name: "ops@home",
+               how: :chat,
+               body: "A name with an @."
+             })
+
+    assert team_id == team.id
     assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "nobody@example.com")
 
     assert {:error, "No one in People has the id " <> _} =
@@ -371,7 +382,7 @@ defmodule AlterneraWeb.SaidByTest do
              })
 
     {:ok, people} = People.list(ctx.tenant.id, ctx.admin)
-    assert Enum.map(people, & &1.name) == ["Sam Cole"]
+    assert people |> Enum.map(& &1.name) |> Enum.sort() == ["Ops@home", "Sam Cole"]
   end
 
   test "copy_sent is never open to an actor, so no one clears their own copies", ctx do

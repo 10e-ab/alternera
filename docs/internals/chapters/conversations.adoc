@@ -56,7 +56,7 @@ clears `drafted`. `:import` is the system actor's only; `:copy_sent` sets
 `Threads.record_said/5` is the composer's **Someone said** and
 `add_message` with an `author` and a kind of `mail`, `chat`, `call` or
 `meeting`. It finds the person in People: by id when the name is a UUID, by
-`email` when it holds an `@`, else by `name`, each compared with case
+`email` when it holds an `@` (then by `name`, when no address matches), else by `name`, each compared with case
 folded in the query; an id that matches nobody is refused ("No one in
 People has the id …"); an address that matches nobody is kept as typed
 and never added. A name or an address that matches two people (names are
