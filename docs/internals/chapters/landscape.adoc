@@ -158,7 +158,10 @@ public for it), with three `GROUP BY` reads grouped by host and port:
 for the upstream direction (a tunnel's key exchange is the one the client
 agreed with the host), and the other `inbound_connections`, by
 `target_host` or else `sni_hostname`, for the inbound one. Rows without a
-TLS version are left out.
+TLS version are left out, and so are inbound rows that named no host
+(neither a target host nor an SNI, a client dialling an address). Hosts
+are read with `LOWER`, as system host patterns are stored, so a host
+spelled in two cases is one row and matches its system.
 
 Each read counts a host's connections four ways in SQL, as
 `SSL.KeyExchange.kind/2` sorts one: post-quantum (the group names ML-KEM

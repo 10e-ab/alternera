@@ -64,6 +64,33 @@ defmodule Alternera.Landscape.KeyExchangeInventoryTest do
     assert Inventory.kind(shop) == :classical
   end
 
+  test "a host spelled in two cases is one row, and matches its system", ctx do
+    {:ok, erp} =
+      Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [
+        %{host_pattern: "api.erp.example"}
+      ])
+
+    outbound(ctx, "API.Erp.example", "TLSv1.3", @pq)
+    outbound(ctx, "api.erp.example", "TLSv1.3", @pq)
+
+    rows = read!(ctx)
+    assert [%{host: "api.erp.example", post_quantum: 2}] = rows
+
+    assert [%{system: %{name: "ERP"}, post_quantum: 2}] =
+             Inventory.entries(rows, Systems.matcher_of([erp]), %{erp.id => "ERP"})
+  end
+
+  test "an inbound connection that named no host is left out", ctx do
+    create_inbound_connection(ctx.tenant, %{
+      # The fixture writes no SNI.
+      target_host: nil,
+      tls_version: "TLS 1.3",
+      key_exchange: "x25519"
+    })
+
+    assert read!(ctx) == []
+  end
+
   test "a passthrough tunnel counts upstream, by the host it reached", ctx do
     create_inbound_connection(ctx.tenant, %{
       connection_type: "passthrough",

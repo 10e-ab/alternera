@@ -20,9 +20,12 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   connections are read: one without TLS has no key exchange to weigh.
 
   Each connection is one of four, as `KeyExchange.kind/2` sorts it:
-  post-quantum, classical (TLS 1.3 with a classical group), TLS 1.2 (or
-  older, always classical), or unrecorded (TLS 1.3 from before the group
-  was recorded, which claims nothing). The hosts then go to the systems
+  post-quantum, classical (TLS 1.3 with a classical group), TLS 1.2 (any
+  recorded version other than TLS 1.3: 1.2, or an older or unknown one, all
+  of which agree only a classical key exchange), or unrecorded (TLS 1.3
+  from before the group was recorded, which claims nothing). Host names are
+  read lower-cased; an inbound connection that named no host (no target
+  host and no SNI) is left out, having no host to list. The hosts then go to the systems
   `Landscape.Matcher` gives them, a system per direction on one entry; a
   host no system claims is an entry of its own.
 
@@ -76,7 +79,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
 
   defp sql(host, port, table, only) do
     """
-    SELECT #{host}, #{port}::bigint,
+    SELECT LOWER(#{host}), #{port}::bigint,
            COUNT(*) FILTER (WHERE #{@pq})::bigint,
            COUNT(*) FILTER (WHERE NOT #{@pq} AND #{@tls13} AND key_exchange IS NOT NULL)::bigint,
            COUNT(*) FILTER (WHERE NOT #{@pq} AND NOT #{@tls13})::bigint,
@@ -93,7 +96,11 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     """
   end
 
-  # {host column, port column, table, extra condition} per source.
+  # {host column, port column, table, extra condition} per source. A host is
+  # read lower-cased, as system host patterns are stored, so `Example.com`
+  # and `example.com` are one row and both match their system. An inbound
+  # TLS connection that named no host (no target host and no SNI, a client
+  # dialling an address) has no host to list and is left out.
   @upstream_sources [
     {"host", "port", "outbound_connections", ""},
     {"target_host", "target_port", "inbound_connections", "AND connection_type = 'passthrough'"}
