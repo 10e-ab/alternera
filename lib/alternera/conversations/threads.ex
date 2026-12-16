@@ -444,7 +444,7 @@ defmodule Alternera.Conversations.Threads do
   # pass the limit; a claim over the limit, or a mail that does not go, is
   # taken back.
   defp claim_and_send(message, person, actor, address, settings, opts) do
-    with {:ok, claimed} <- set_copy(message, actor, address),
+    with {:ok, claimed} <- set_copy(message, address),
          :ok <- within_limit(claimed),
          {:ok, _} <-
            Email.deliver(copy_mail(claimed, person, actor, address, settings, opts), settings) do
@@ -455,20 +455,20 @@ defmodule Alternera.Conversations.Threads do
           "Conversations: no copy of message #{message.id}: #{Submissions.user_name(actor)} sent #{@copies_per_hour} copies in the last hour"
         )
 
-        {:not_sent, unclaim(message, actor)}
+        {:not_sent, unclaim(message)}
 
       {:error, error} ->
         Logger.error(
           "Conversations: the copy of message #{message.id} to #{address} failed: #{inspect(error)}"
         )
 
-        {:not_sent, unclaim(message, actor)}
+        {:not_sent, unclaim(message)}
     end
   end
 
   # `:copy_sent` is forbidden to every actor (a member could otherwise
   # clear their own claims and so the limit); only this module sets it.
-  defp set_copy(message, _actor, address),
+  defp set_copy(message, address),
     do:
       Ash.update(
         message,
@@ -478,8 +478,8 @@ defmodule Alternera.Conversations.Threads do
         tenant: message.tenant_id
       )
 
-  defp unclaim(message, actor) do
-    case set_copy(message, actor, nil) do
+  defp unclaim(message) do
+    case set_copy(message, nil) do
       {:ok, message} ->
         message
 
