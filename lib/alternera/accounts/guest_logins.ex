@@ -637,6 +637,262 @@ defmodule Alternera.Accounts.GuestLogins do
     :ok
   end
 
+  # ── the guest's own sign-in settings ────────────────────────────────
+
+  @doc """
+  Whether the guest chooses how they sign in on their own page
+  (`GuestLive.SignIn`): a user made for guest logins who is a member
+  nowhere and not a super admin. Anyone else signs in with the login
+  they had before the invitation and changes it where they always do.
+  """
+  @spec own_way?(User.t()) :: boolean()
+  def own_way?(%User{} = user) do
+    # A failed read is not "a member nowhere": `memberships/1` answers []
+    # then, which would hand a member these controls.
+    user.made_for_guest == true and not user.is_super_admin and
+      read_memberships(user.id) == {:ok, []}
+  end
+
+  @doc "Whether a link by mail can reach a guest here: the licence and mail are on."
+  @spec link_possible?() :: boolean()
+  def link_possible? do
+    Licensing.feature_enabled?(:multi_user) and SystemSettings.email_enabled?()
+  end
+
+  @doc """
+  The guest's way in, from a link by mail to a password they choose.
+  Refused when the user already has a password: a new one goes through
+  `change_password/2`, which asks for the current one. Setting the
+  password ends every session of the user, this one too
+  (`Changes.RevokeTokensOnPasswordChange`), so the page sends them to sign
+  in with it, and the guest is told by mail (`tell_by_mail/2`), so a
+  password set from a browser left open does not go unnoticed. The
+  password is set before the logins say so: a login that cannot be
+  updated after it is logged and leaves both ways working, never neither.
+  """
+  @spec use_password(User.t(), map()) :: :ok | {:error, String.t()}
+  def use_password(%User{} = user, params) do
+    with :ok <- own_way(user),
+         {:ok, user} <- user(user.id),
+         :ok <- no_password_yet(user),
+         {:ok, user} <- set_password(user, :password, params) do
+      broadcast_signed_out(user)
+      _ = set_way(user, :password, "chose a password instead of a link")
+      tell_by_mail(user, :password_set)
+    end
+  end
+
+  defp no_password_yet(%User{hashed_password: nil}), do: :ok
+
+  defp no_password_yet(user) do
+    Logger.warning("Guest logins: #{user.id} has a password; a new one needs the current one")
+    {:error, "You already have a password: change it with the current one."}
+  end
+
+  @doc """
+  A new password in place of the one the guest has, checked against the
+  current one as for a member (`User` action `:change_password`). Every
+  session ends, as above.
+  """
+  @spec change_password(User.t(), map()) :: :ok | {:error, String.t()}
+  def change_password(%User{} = user, params) do
+    with :ok <- own_way(user),
+         {:ok, user} <- user(user.id) do
+      user
+      |> Ash.Changeset.for_update(
+        :change_password,
+        %{
+          current_password: params["current_password"] || "",
+          password: params["password"] || "",
+          password_confirmation: params["password_confirmation"] || ""
+        },
+        actor: user
+      )
+      |> Ash.update(actor: user)
+      |> case do
+        {:ok, user} ->
+          broadcast_signed_out(user)
+          _ = set_way(user, :password, "changed their password")
+          tell_by_mail(user, :password_changed)
+
+        {:error, error} ->
+          Logger.warning(
+            "Guest logins: the new password of #{user.id} was refused: #{inspect(error)}"
+          )
+
+          {:error,
+           "The current password is wrong, or the new one is shorter than 8 characters or not typed the same twice."}
+      end
+    end
+  end
+
+  @doc """
+  The guest's way in, from a password to a link by mail: the logins say
+  so first, then the password is removed, which ends every session of
+  the user (`Changes.RevokeTokensOnPasswordChange`). Refused when no link
+  can reach them (`link_possible?/0`).
+  """
+  @spec use_link(User.t()) :: :ok | {:error, String.t()}
+  def use_link(%User{} = user) do
+    with :ok <- own_way(user),
+         :ok <- link_reaches(),
+         :ok <- set_way(user, :link, "chose a link by mail instead of a password") do
+      user
+      |> Ash.Changeset.for_update(:clear_guest_password, %{})
+      |> Ash.update(actor: SystemActor.new())
+      |> case do
+        {:ok, user} ->
+          broadcast_signed_out(user)
+          tell_by_mail(user, :link)
+
+        {:error, error} ->
+          Logger.error(
+            "Guest logins: removing the password of #{user.id} failed: #{inspect(error)}"
+          )
+
+          {:error, "Your password could not be removed. It still works; try again."}
+      end
+    end
+  end
+
+  @doc """
+  Ends every session of the guest, the one asking included; the logins
+  record that they did it themselves.
+  """
+  @spec sign_out_own(User.t()) :: :ok | {:error, String.t()}
+  def sign_out_own(%User{} = user) do
+    with :ok <- sign_out_user(user) do
+      for login <- of_user(user.id),
+          do: update(login, add_event(%{}, login, "signed out everywhere themselves"))
+
+      :ok
+    end
+  end
+
+  @doc """
+  When the guest signed in: the latest sign-in and the one before it, from
+  what the login records. Either may be nil.
+  """
+  @spec sign_ins(GuestLogin.t()) :: {DateTime.t() | nil, DateTime.t() | nil}
+  def sign_ins(%GuestLogin{} = login) do
+    earlier =
+      login.events
+      |> Enum.filter(&String.starts_with?(&1["what"] || "", "signed in"))
+      |> Enum.map(&parse_at(&1["at"]))
+      |> Enum.reject(&(is_nil(&1) or not earlier?(&1, login.last_seen_at)))
+
+    {login.last_seen_at, List.first(earlier)}
+  end
+
+  # The latest sign-in's own event is written a moment after `last_seen_at`.
+  defp earlier?(_at, nil), do: true
+  defp earlier?(at, last), do: DateTime.compare(at, last) == :lt
+
+  defp parse_at(at) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _offset} -> at
+      _ -> nil
+    end
+  end
+
+  defp parse_at(_at), do: nil
+
+  @doc "The name of whoever invited the guest into `login`'s tenant, or nil."
+  @spec invited_by_name(GuestLogin.t()) :: String.t() | nil
+  def invited_by_name(%GuestLogin{invited_by_id: nil}), do: nil
+
+  def invited_by_name(%GuestLogin{invited_by_id: id}) do
+    case user(id) do
+      {:ok, user} -> name_of(user)
+      {:error, _logged} -> nil
+    end
+  end
+
+  defp own_way(user) do
+    if own_way?(user),
+      do: :ok,
+      else: {:error, "You sign in with the login you already had; change it there."}
+  end
+
+  defp link_reaches do
+    if link_possible?(),
+      do: :ok,
+      else: {:error, "No link by mail can be sent here, so a password is the only way in."}
+  end
+
+  # Every opened login of the user signs in the same way: the way belongs
+  # to the user, not to a tenant.
+  defp set_way(user, way, what) do
+    user.id
+    |> of_user()
+    |> Enum.reject(&(&1.sign_in_with == :own))
+    |> Enum.reduce_while(:ok, fn login, :ok ->
+      case update(login, add_event(%{sign_in_with: way}, login, what)) do
+        {:ok, _login} -> {:cont, :ok}
+        {:error, _logged} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp broadcast_signed_out(user) do
+    Phoenix.PubSub.broadcast(Alternera.PubSub, "user_status:#{user.id}", :sessions_revoked)
+  end
+
+  # Tells the guest that the way they sign in changed. It is sent after the
+  # change is made and never undoes it: a mail that cannot go is logged.
+  # Without mail there is nobody to tell.
+  defp tell_by_mail(user, what) do
+    settings = SystemSettings.email()
+
+    if SystemSettings.email_enabled?(settings) do
+      {sender_name, sender_address} = Email.sender(settings)
+      {subject, said} = told(what)
+
+      text = """
+      #{said}
+
+      If this was not you, tell whoever invited you at once: they can sign you out everywhere and take the login away.
+      """
+
+      mail =
+        new()
+        |> from({sender_name, sender_address})
+        |> to(to_string(user.email))
+        |> subject(subject)
+        |> text_body(text)
+        |> html_body(
+          "<p>#{said}</p><p style=\"color:#6b7280;font-size:13px\">If this was not you, tell whoever invited you at once: they can sign you out everywhere and take the login away.</p>"
+        )
+
+      case Email.deliver(mail, settings) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Guest logins: the mail about #{what} to #{user.id} was not sent: #{inspect(error)}"
+          )
+      end
+    end
+
+    :ok
+  end
+
+  defp told(:password_set),
+    do:
+      {"A password was set for your Alternera login",
+       "A password was set for your login. From now on you sign in with it, and you were signed out everywhere."}
+
+  defp told(:password_changed),
+    do:
+      {"Your Alternera password was changed",
+       "Your password was changed, and you were signed out everywhere."}
+
+  defp told(:link),
+    do:
+      {"You now sign in to Alternera with a link",
+       "Your password was removed. From now on you sign in with a link by mail, and you were signed out everywhere."}
+
   @doc """
   Whether a link by mail may be sent to `user`: a user made for a guest
   login who signs in with a link, with the licence and mail on. Notes the
@@ -986,19 +1242,26 @@ defmodule Alternera.Accounts.GuestLogins do
   end
 
   defp memberships(user_id) do
+    case read_memberships(user_id) do
+      {:ok, rows} -> rows
+      {:error, _logged} -> []
+    end
+  end
+
+  defp read_memberships(user_id) do
     UserTenantMembership
     |> Ash.Query.filter(user_id == ^user_id and disabled == false)
     |> Ash.read(authorize?: false)
     |> case do
       {:ok, rows} ->
-        rows
+        {:ok, rows}
 
-      {:error, error} ->
+      {:error, error} = failed ->
         Logger.error(
           "Guest logins: reading the memberships of #{user_id} failed: #{inspect(error)}"
         )
 
-        []
+        failed
     end
   end
 

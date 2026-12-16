@@ -889,6 +889,14 @@ defmodule AlterneraWeb.Layouts do
           </.link>
         </:group>
         <:group>
+          <.link
+            navigate="/guest/sign-in"
+            class="alternera-menu-item"
+            id="guest-menu-sign-in"
+            aria-current={@active == :sign_in && "page"}
+          >
+            How I sign in
+          </.link>
           <.link href="/sign-out" method="delete" class="alternera-menu-item" id="guest-sign-out">
             Sign out
           </.link>

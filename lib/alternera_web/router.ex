@@ -1026,6 +1026,7 @@ defmodule AlterneraWeb.Router do
       live "/guest/requests", GuestLive.Requests, :index
       live "/guest/requests/new", GuestLive.Requests, :new
       live "/guest/requests/:id", GuestLive.Request, :show
+      live "/guest/sign-in", GuestLive.SignIn, :index
     end
   end
 

@@ -191,6 +191,19 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
   end
 
   describe "the lookup gate of a blocked address (check_blocked/4)" do
+    # A drop anywhere in the table (another async test's write) while the
+    # key is read throws away the row it stores (`TtlCache`'s generation),
+    # so the key is read until its row stays. Once there, only a drop that
+    # matches this client removes it.
+    defp cache_key!(ctx) do
+      Enum.find_value(1..20, fn _attempt ->
+        assert {:signed_in, _identity, _drop} =
+                 ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+
+        :ets.member(:proxy_api_key_sign_in, ClientApiKey.hash(ctx.key))
+      end) || flunk("the key never stayed in the cache")
+    end
+
     test "a key not yet cached is not read when the gate refuses", ctx do
       gated = Map.put(ctx.reverse, :key_lookup_gate, fn -> false end)
 
@@ -198,8 +211,7 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
     end
 
     test "a cached key signs in whatever the gate says", ctx do
-      assert {:signed_in, _identity, _drop} =
-               ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+      cache_key!(ctx)
 
       gated = Map.put(ctx.reverse, :key_lookup_gate, fn -> false end)
 
@@ -210,8 +222,7 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
     end
 
     test "a key that signed in before is read again past its TTL without asking", ctx do
-      assert {:signed_in, _identity, _drop} =
-               ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+      cache_key!(ctx)
 
       # The entry's TTL runs out; its row stays until a write drops it.
       true = :ets.update_element(:proxy_api_key_sign_in, ClientApiKey.hash(ctx.key), {3, 0})

@@ -40,6 +40,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/guest/requests"},
                     {:get, "/guest/requests/new"},
                     {:get, "/guest/requests/:id"},
+                    {:get, "/guest/sign-in"},
                     # LiveViews behind LiveUserAuth :live_user_required
                     {:get, "/"},
                     {:get, "/monitor"},

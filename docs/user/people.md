@@ -176,6 +176,17 @@ with **Send me a link**; the page says the same whether or not the address
 has a login, and a link that has run out has a page of its own that offers
 a new one.
 
+**How I sign in**, in the menu under their name, shows the address they
+sign in with (yours to change, not theirs) and when they last signed in.
+There they switch between a link by mail and a password, or change
+their password, which asks for the current one. Every switch signs them
+out everywhere, mails them what changed (so a password set by someone
+at a computer left open does not go unnoticed) and records itself in
+what they have done here, so the tab shows the new way. A link is offered only when the installation sends mail. Someone
+who already had a login here before the invitation keeps it, and the
+page says so. **Sign out everywhere** ends every session of theirs,
+the one they are in too.
+
 Afterwards the tab shows when they were last here, how they sign in and on
 how many devices, with **Sign … out everywhere**, which ends every
 session, and **Take the login away**: they are signed out at once, keep

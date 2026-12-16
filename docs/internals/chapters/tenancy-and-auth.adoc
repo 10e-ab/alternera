@@ -627,6 +627,35 @@ minutes) for an opened `:link` login, and only when `only_here?/2`
 holds, because it signs in as the user; the login's events record who
 made it.
 
+The guest changes the way they sign in on `GuestLive.SignIn`
+(`/guest/sign-in`, "How I sign in" in the menu under their name), which
+offers it only when `GuestLogins.own_way?/1` holds: a user made for a
+guest, a member nowhere and not a super admin. Anyone else keeps the
+login they had. The way belongs to the user, so it is set on every opened
+login of theirs that is not `:own`, each with an event the admin sees.
+`use_password/2` is refused once the user has a password (a new one goes
+through `change_password/2`), sets the password with
+`:set_guest_password` first and then the logins, so a login that cannot
+be updated leaves both ways working.
+`use_link/1` sets the logins first, then removes the password with
+`:clear_guest_password` (system actor, a user made for a guest only),
+and is refused when no link can reach the guest
+(`GuestLogins.link_possible?/0`: the `multi_user` feature and mail).
+`change_password/2` runs the member's `:change_password`, with the guest
+as the actor, so it checks the current password. Each of the three
+changes `hashed_password`, which revokes every token of the user
+(`Changes.RevokeTokensOnPasswordChange`), this session's too. The page
+therefore sends the guest to sign in, and `"user_status:<id>"` closes
+their other pages. Each also mails the guest what changed, when mail is
+on, so a password set from a browser left open does not go unnoticed. A
+failed send is logged and undoes nothing. `own_way?/1` refuses when the
+memberships cannot be read rather than taking that as "a member
+nowhere". `sign_out_own/1` runs `log_out_everywhere` for the
+guest themselves, whoever else the user is. The page also shows the last
+sign-in and the one before it, from the login's `last_seen_at` and
+events (`sign_ins/1`), and how many browsers hold a session
+(`devices/1`).
+
 A person may also handle a client's API keys: `Landscape.ClientPart`
 (table `client_parts`, part `:handles_keys`, versions kept), which only a
 tenant admin gives and which no other part brings along. The right is an
