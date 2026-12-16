@@ -15,8 +15,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.ValidateApiStepTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.Releases
+  alias Alternera.Pipelines.Revisions
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Schema
+  alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.TestHelpers
 
@@ -153,6 +155,28 @@ defmodule Alternera.Pipelines.ApiDefinitions.ValidateApiStepTest do
 
       assert {:ok, saved} = ApiDefinition.update(definition, %{base_path: "/v2"}, opts)
       assert saved.name == "Shop"
+    end
+
+    test "in the released revision only cannot be deleted either", ctx do
+      definition = definition!(ctx)
+      {:ok, pipeline} = create_pipeline(ctx, [step(%{"api_definition" => "Shop"})])
+      :ok = Revisions.pin(ctx.tenant.id, %{pipeline.id => pipeline.revision})
+
+      # The stored pipeline drops the step; the release still runs the
+      # revision that names the definition, and would fail without it.
+      {:ok, saved} =
+        pipeline
+        |> Ash.Changeset.for_update(:update, %{before: []}, actor: ctx.user)
+        |> Ash.update(tenant: ctx.tenant.id)
+
+      from(p in "pipelines", where: p.id == type(^saved.id, Ecto.UUID))
+      |> update([p], set: [released_revision: ^pipeline.revision])
+      |> Repo.update_all([])
+
+      assert {:error, error} =
+               ApiDefinition.destroy(definition, actor: ctx.user, tenant: ctx.tenant.id)
+
+      assert Exception.message(error) =~ "Create order (released, step check)"
     end
 
     test "unused can be deleted", ctx do

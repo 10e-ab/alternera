@@ -38,6 +38,8 @@ A plugin that is off for a tenant:
   a step fails the exchange (`step_unavailable`), so a check it makes is
   never passed by, unless its **on failure** is **go on**, when it is
   recorded as unavailable and the exchange carries on without it.
+  A Throttle or Circuit breaker of a plugin that is off refuses every
+  call inside it, as `throttled` or `circuit_open`.
 
 Turning the plugin back on restores those steps with no edit. A release
 imported into a tenant where one of its plugins is off is imported, and
@@ -55,8 +57,18 @@ changed.
 ## Turning a plugin off for every tenant
 
 On [**Admin → Plugins**](app:/admin?admin_tab=plugins), a super admin
-turns a plugin off with the switch on its row. When pipelines use it, a
-dialog lists them, with their tenants, and asks before turning it off.
+turns a plugin off with the switch on its row. When enabled steps use
+it, a dialog asks first. It lists each pipeline, with its tenant, and
+each of its steps of the plugin, and its Throttle or Circuit breaker
+containers when the plugin is one of those: **Fails requests** for one
+that will fail the requests that reach it, **Caught** for one inside a
+try whose catch takes that failure and goes on, **Skipped** for one whose
+**on failure** is **go on**. Under each pipeline it names the pipelines that
+call it, whose requests fail with it. A pipeline whose released revision
+is older than the one stored counts that revision's steps too. Disabled
+steps are left out: they do not run either way, and so are the tenants
+that turned the plugin off for themselves already. With nothing to
+list, the plugin is turned off without asking.
 
 A tenant cannot turn on what the installation turned off: on the tenant
 page its row says **Off for every tenant** and its switch is disabled.
@@ -64,8 +76,14 @@ page its row says **Off for every tenant** and its switch is disabled.
 ## Turning a plugin off for a tenant
 
 On the tenant page's **Plugins**, a tenant admin turns a plugin off for
-that tenant alone. The dialog lists the tenant's pipelines that use it.
-The other tenants keep it.
+that tenant alone. The dialog lists the tenant's pipelines and steps
+that use it, each a link to the pipeline's flow. The other tenants keep
+it.
+
+The same check is open to the assistant and other MCP clients:
+`find_pipeline_references` with kind `plugin` and the plugin's id
+answers with `if_turned_off`: the steps that would fail, be caught or be
+skipped, and the pipelines that call them.
 
 ## Plugins set by configuration
 
@@ -159,8 +177,11 @@ mix alternera.plugin remove my_plugin
 (or the version given), from a repository at a tag, or from a directory;
 fetches and compiles it; records it and the plugins it holds in
 `config/plugins.exs`; and says which installation settings it takes.
-`remove` takes it out again and names the pipelines that still use its
-plugins. `list` shows every package of the build, where it comes from,
+`remove` takes it out again. When enabled steps in this environment's
+database use its plugins, it first lists them, each marked as failing
+requests, caught or skipped, with the pipelines that call them, and asks before removing anything; `--yes` removes
+without asking. Once the new build runs, those steps fail as a turned-off
+plugin's do. `list` shows every package of the build, where it comes from,
 its plugins and its installation settings.
 
 To ship a build with plugins of your own, build an image from a checkout

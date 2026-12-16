@@ -1121,7 +1121,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
          name: name,
          settings: Guards.settings(kind, node)
        },
-       wrapper: guard_wrapper(kind, node, name),
+       wrapper: guard_wrapper(kind, node, name, Map.get(identity, :tenant_id)),
        steps: steps
      }, passed}
   end
@@ -1131,11 +1131,12 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   # here, and entered around each outbound call inside it. The save check
   # passed the settings, so a refusal here is the plugin and the check
   # disagreeing: the container then refuses every call rather than letting
-  # them through ungated. The container form has no exchange
+  # them through ungated. A plugin that is not installed, or is turned off
+  # (`PluginSwitches`), is refused the same way. The container form has no exchange
   # (`CallAdapter.enter_all/2` gives `call/3` empty inputs), so a plugin
   # whose signature reads, resolves or writes anything of it cannot be a
   # container's: it is refused the same way.
-  defp guard_wrapper(kind, node, name) do
+  defp guard_wrapper(kind, node, name, tenant_id) do
     settings =
       for key <- Guards.setting_keys(kind),
           value = node_get(node, key),
@@ -1145,7 +1146,10 @@ defmodule Alternera.Pipelines.Runner.Prepare do
 
     settings = Map.put(settings, "name", name)
 
-    with {:ok, module} <- PluginRegistry.fetch(Node.around_plugin(kind)),
+    plugin_id = Node.around_plugin(kind)
+
+    with {:ok, module} <- PluginRegistry.fetch(plugin_id),
+         :ok <- switched_on(plugin_id, tenant_id),
          :ok <- without_exchange(module, settings),
          {:ok, opts} <- module.init(settings) do
       {module, opts}
@@ -1157,6 +1161,15 @@ defmodule Alternera.Pipelines.Runner.Prepare do
         )
 
         {Alternera.Pipelines.Guards.Unprepared, kind}
+    end
+  end
+
+  # A container whose plugin is turned off (`PluginSwitches`) is prepared
+  # as one whose plugin is not installed: it refuses every call inside it.
+  defp switched_on(plugin_id, tenant_id) do
+    case PluginSwitches.off_reason(plugin_id, tenant_id) do
+      nil -> :ok
+      reason -> {:error, "plugin #{inspect(plugin_id)} is #{PluginSwitches.reason_text(reason)}"}
     end
   end
 

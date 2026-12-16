@@ -11,8 +11,10 @@ defmodule AlterneraWeb.Admin.PluginsTab do
   cannot turn on what the installation turned off: the row says so and
   its switch is disabled. A plugin the installation settings file pins
   (`enabled:`) shows "set by configuration" with its switch disabled, at
-  both scopes. Turning off a plugin that pipelines use asks first, listing
-  them; their steps stay as stored and run again once it is back on.
+  both scopes. Turning off a plugin that enabled steps use asks first,
+  listing the pipelines and the steps (`PluginUsage.unavailable_steps/2`):
+  each fails the requests that reach it, or is skipped when its policy is
+  `continue`. The steps stay as stored and run again once it is back on.
 
   At the installation the page also shows the installation settings
   (`Plugins.InstallationSettings`) read-only: each package's values, where
@@ -128,11 +130,8 @@ defmodule AlterneraWeb.Admin.PluginsTab do
 
         {:noreply, assign(socket, :result, {:error, "You may not change this plugin here."})}
 
-      row.here == nil and row.pipelines != [] ->
-        {:noreply, assign(socket, confirming: row, result: nil)}
-
       row.here == nil ->
-        turn_off(socket, row)
+        ask_or_turn_off(socket, row)
 
       true ->
         turn_on(socket, row)
@@ -141,13 +140,73 @@ defmodule AlterneraWeb.Admin.PluginsTab do
 
   def handle_event("confirm_off", _params, socket) do
     case socket.assigns.confirming do
-      nil -> {:noreply, socket}
-      row -> socket |> assign(:confirming, nil) |> turn_off(row)
+      nil ->
+        {:noreply, socket}
+
+      %{row: %{id: id}} ->
+        # Read afresh and checked again, as on the switch: the plugin may
+        # have been pinned, or turned off at the installation or here,
+        # while the dialog was open.
+        socket = socket |> assign(:confirming, nil) |> load()
+        row = Enum.find(socket.assigns.rows, &(&1.id == id))
+
+        cond do
+          row == nil or not allowed?(socket) or held?(socket, row) ->
+            Logger.warning(
+              "Plugins page: turning off #{inspect(id)} refused on confirm for " <>
+                "#{socket.assigns.current_user.email}"
+            )
+
+            {:noreply, assign(socket, :result, {:error, "You may not change this plugin here."})}
+
+          row.here != nil ->
+            {:noreply, socket}
+
+          true ->
+            turn_off(socket, row)
+        end
     end
   end
 
   def handle_event("cancel_off", _params, socket),
     do: {:noreply, assign(socket, :confirming, nil)}
+
+  # Turning a plugin off that enabled steps use asks first, naming them:
+  # each fails the requests that reach it (or is skipped, under `continue`)
+  # until the plugin is back on. Read afresh, as the switch is.
+  defp ask_or_turn_off(socket, row) do
+    opts = if tenant_id(socket), do: [tenant_id: tenant_id(socket)], else: []
+
+    case PluginUsage.unavailable_steps([row.id], opts) do
+      {:ok, affected} ->
+        affected = without_tenants_off(affected, row.id, tenant_id(socket))
+        ask_with(socket, row, affected)
+
+      {:error, _logged} ->
+        # Not knowing what it takes down, ask anyway.
+        {:noreply,
+         assign(socket, confirming: %{row: row, affected: :unknown, counts: nil}, result: nil)}
+    end
+  end
+
+  defp ask_with(socket, row, affected) do
+    case affected do
+      [] ->
+        turn_off(socket, row)
+
+      affected ->
+        confirming = %{row: row, affected: affected, counts: PluginUsage.counts(affected)}
+        {:noreply, assign(socket, confirming: confirming, result: nil)}
+    end
+  end
+
+  # At the installation, a tenant that turned the plugin off for itself
+  # loses nothing more: its steps are unavailable already.
+  defp without_tenants_off(affected, _plugin_id, tenant_id) when tenant_id != nil, do: affected
+
+  defp without_tenants_off(affected, plugin_id, nil) do
+    Enum.reject(affected, &(PluginSwitches.off_reason(plugin_id, &1.tenant_id) == :tenant))
+  end
 
   # A pin holds a plugin at both scopes; the installation's switch holds it
   # on a tenant's page.
@@ -200,6 +259,34 @@ defmodule AlterneraWeb.Admin.PluginsTab do
   defp refusal(:unknown_plugin, row), do: "#{row.name} is not a plugin of this build."
   defp refusal(_reason, row), do: "#{row.name} could not be changed; see the error log."
 
+  # The confirm's headline: how many steps in how many pipelines.
+  defp affected_title(%{affected: affected, counts: counts}) do
+    %{failing: failing, skipped: skipped, caught: caught} = counts
+    pipelines = length(affected)
+
+    parts =
+      [
+        failing > 0 && "#{failing} #{plural(failing, "step fails", "steps fail")} requests",
+        caught > 0 && "#{caught} #{plural(caught, "step's", "steps'")} failure caught",
+        skipped > 0 && "#{skipped} #{plural(skipped, "step is", "steps are")} skipped"
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.join(", ")
+
+    "#{parts} in #{pipelines} #{plural(pipelines, "pipeline", "pipelines")}"
+  end
+
+  defp effect_colour(:failing), do: "orange"
+  defp effect_colour(:caught), do: "sky"
+  defp effect_colour(:skipped), do: "gray"
+
+  defp effect_text(:failing), do: "Fails requests"
+  defp effect_text(:caught), do: "Caught"
+  defp effect_text(:skipped), do: "Skipped"
+
+  defp plural(1, one, _many), do: one
+  defp plural(_count, _one, many), do: many
+
   # What the row's state column says.
   defp state_text(%{pin: pin}) when pin != nil, do: "Set by configuration"
   defp state_text(%{here: nil}), do: "On"
@@ -230,9 +317,9 @@ defmodule AlterneraWeb.Admin.PluginsTab do
         description={
           if @tenant,
             do:
-              "The plugins this tenant's pipelines may use. One turned off is left out of the step picker and the assistant, a new step of it is refused, and the steps that pipelines hold stay as they are but do not run until it is back on.",
+              "The plugins this tenant's pipelines may use. One turned off is left out of the step picker and the assistant, a new step of it is refused, and the steps that pipelines hold stay as they are but fail the requests that reach them (or are skipped, when their error policy is continue) until it is back on.",
             else:
-              "The plugins built into this installation. One turned off here is off for every tenant: left out of the step picker and the assistant, a new step of it refused, and the steps that pipelines hold kept but not run until it is back on."
+              "The plugins built into this installation. One turned off here is off for every tenant: left out of the step picker and the assistant, a new step of it refused, and the steps that pipelines hold kept but failing the requests that reach them (or skipped, when their error policy is continue) until it is back on."
         }
       >
         <:action>
@@ -363,33 +450,68 @@ defmodule AlterneraWeb.Admin.PluginsTab do
       <.alternera_modal
         :if={@confirming}
         id="plugin-off-modal"
-        title={"Turn off #{@confirming.name}"}
+        title={"Turn off #{@confirming.row.name}"}
         on_cancel="cancel_off"
         on_cancel_target={@myself}
         size="md"
       >
         <:body>
-          <p class="text-sm text-gray-700 dark:text-gray-200 mb-3">
-            {length(@confirming.pipelines)} {if length(@confirming.pipelines) == 1,
-              do: "pipeline uses",
-              else: "pipelines use"} it. Their steps stay as they are and do not run while it is off;
-            turning it back on restores them with no edit.
-          </p>
-          <ul id="plugin-off-pipelines" class="text-sm space-y-1 max-h-64 overflow-y-auto">
-            <li :for={pipeline <- @confirming.pipelines} id={"plugin-off-pipeline-#{pipeline.id}"}>
-              <%= if @tenant do %>
-                <.link
-                  navigate={~p"/pipelines/#{pipeline.id}/flow"}
-                  class="text-blue-600 dark:text-blue-400 hover:underline"
-                >
+          <%= if @confirming.affected == :unknown do %>
+            <.callout id="plugin-off-unknown" kind={:error} class="mb-3">
+              The steps that use it could not be read. Any there are fail the requests that reach
+              them while it is off.
+            </.callout>
+          <% else %>
+            <.callout
+              id="plugin-off-warning"
+              kind={if @confirming.counts.failing > 0, do: :warning, else: :info}
+              class="mb-3"
+            >
+              <:title>{affected_title(@confirming)}</:title>
+              A step whose plugin is off cannot run. One that fails stops the request under its
+              error policy, unless a try around it catches the failure; one whose policy is
+              continue is skipped. A Throttle or Circuit breaker of the plugin refuses every call
+              inside it. Pipelines that call these fail with them. The steps stay as they are,
+              and turning the plugin back on restores them with no edit.
+            </.callout>
+            <ul id="plugin-off-pipelines" class="text-sm space-y-2 max-h-64 overflow-y-auto">
+              <li
+                :for={pipeline <- @confirming.affected}
+                id={"plugin-off-pipeline-#{pipeline.id}"}
+              >
+                <%= if @tenant do %>
+                  <.link
+                    navigate={~p"/pipelines/#{pipeline.id}/flow"}
+                    class="text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {pipeline.name}
+                  </.link>
+                <% else %>
                   {pipeline.name}
-                </.link>
-              <% else %>
-                {pipeline.name}
-                <span class="text-gray-500 dark:text-gray-300">({pipeline.tenant_name})</span>
-              <% end %>
-            </li>
-          </ul>
+                  <span class="text-gray-500 dark:text-gray-300">({pipeline.tenant_name})</span>
+                <% end %>
+                <ul class="mt-1 ml-4 space-y-0.5">
+                  <li
+                    :for={step <- pipeline.steps}
+                    class="flex items-center gap-2"
+                    data-effect={step.effect}
+                  >
+                    <span class="font-mono text-xs">{step.label}</span>
+                    <.alternera_badge color={effect_colour(step.effect)}>
+                      {effect_text(step.effect)}
+                    </.alternera_badge>
+                  </li>
+                </ul>
+                <p
+                  :if={pipeline.callers != []}
+                  class="mt-1 ml-4 text-xs text-gray-600 dark:text-gray-300"
+                  data-callers
+                >
+                  Called by {Enum.map_join(pipeline.callers, ", ", & &1.name)}
+                </p>
+              </li>
+            </ul>
+          <% end %>
         </:body>
         <:actions>
           <.alternera_button variant="secondary" phx-click="cancel_off" phx-target={@myself}>

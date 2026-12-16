@@ -3655,7 +3655,20 @@ adds one.
 ### Steps whose plugin is not available
 
 A step naming a plugin that is not installed says so and must be
-removed before the pipeline can be saved. Every installed plugin can be
+removed before the pipeline can be saved. On traffic, a step that cannot
+be prepared (its plugin is not installed or is turned off, the plugin
+refuses its stored settings, or an API definition or registry schema it
+names is gone) does not run: the request fails there with
+`step_unavailable` under the step's error policy, or the step is skipped
+when its **on failure** is **go on**. So that this does not come as a
+surprise, turning a plugin off or removing its package lists the steps
+it would stop first and asks
+([Plugins](plugins.md#turning-a-plugin-off-for-every-tenant)). An API
+definition that a step names, in the stored pipeline or in its released
+revision, cannot be deleted or renamed, and neither can a registry schema
+a stored step names: the refusal names the steps. A release keeps the
+schema revisions it pinned, so deleting a schema never stops a released
+step. Every installed plugin can be
 added whatever the installation's licensing: a step that needs
 something licensing withholds fails when it runs, as a
 [Resource lookup](plugin-resource_lookup.md) step does with

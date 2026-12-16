@@ -5,6 +5,7 @@ defmodule Alternera.Pipelines.PluginUsageTest do
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PluginUsage
+  alias Alternera.Pipelines.Revisions
   alias Alternera.Repo
   alias Alternera.TestHelpers
 
@@ -44,7 +45,7 @@ defmodule Alternera.Pipelines.PluginUsageTest do
           "steps" => [step("set", %{"values" => []})]
         }
       ],
-      after: [Map.put(step("rewrite", %{}), "disabled", true)]
+      after: [Map.put(step("rewrite", %{}), "enabled", false)]
     })
 
     {:ok, one: one, two: two}
@@ -73,5 +74,172 @@ defmodule Alternera.Pipelines.PluginUsageTest do
     }
 
     assert PluginUsage.plugins_in(pipeline) == ["set", "respond"]
+  end
+
+  describe "unavailable_steps/2" do
+    test "marks each enabled step failing, or skipped under continue; disabled ones are left out",
+         ctx do
+      create(ctx.one, "gate", %{
+        before: [
+          Map.put(step("rewrite", %{}), "id", "strict"),
+          step("rewrite", %{}) |> Map.put("id", "lenient") |> Map.put("on_error", "continue"),
+          step("rewrite", %{}) |> Map.put("id", "parked") |> Map.put("enabled", false)
+        ],
+        after: [
+          %{
+            "type" => "choice",
+            "enabled" => false,
+            "branches" => [%{"steps" => [Map.put(step("rewrite", %{}), "id", "inside-off")]}]
+          }
+        ]
+      })
+
+      assert {:ok, [%{name: "gate", steps: steps} = gate]} =
+               PluginUsage.unavailable_steps(["rewrite"], tenant_id: ctx.one.id)
+
+      assert steps == [
+               %{label: "strict", effect: :failing},
+               %{label: "lenient", effect: :skipped}
+             ]
+
+      assert PluginUsage.counts([gate]) == %{failing: 1, skipped: 1, caught: 0}
+    end
+
+    test "a pipeline with only disabled steps of the plugin is not affected", ctx do
+      # The setup's "nested" holds a disabled rewrite step, and a set step
+      # in a For each.
+      assert {:ok, []} = PluginUsage.unavailable_steps(["rewrite"], tenant_id: ctx.two.id)
+
+      assert {:ok, [%{name: "nested", steps: [%{effect: :failing}]}]} =
+               PluginUsage.unavailable_steps(["set"], tenant_id: ctx.two.id)
+    end
+
+    test "a step a try's catch takes is caught; a conditional or propagating catch takes nothing",
+         ctx do
+      try_of = fn id, catches ->
+        %{
+          "type" => "try",
+          "steps" => [Map.put(step("rewrite", %{}), "id", id)],
+          "catches" => catches
+        }
+      end
+
+      create(ctx.one, "tries", %{
+        before: [
+          try_of.("any", [%{"errors" => [], "steps" => []}]),
+          try_of.("named", [%{"errors" => ["step_unavailable"], "steps" => []}]),
+          try_of.("other", [%{"errors" => ["validation"], "steps" => []}]),
+          try_of.("when", [%{"when" => [%{"type" => "method"}], "steps" => []}]),
+          try_of.("passes", [%{"then" => "propagate", "steps" => []}]),
+          %{
+            "type" => "try",
+            "steps" => [],
+            "catches" => [%{"steps" => [Map.put(step("rewrite", %{}), "id", "handler")]}]
+          }
+        ]
+      })
+
+      assert {:ok, [%{steps: steps} = tries]} =
+               PluginUsage.unavailable_steps(["rewrite"], tenant_id: ctx.one.id)
+
+      assert Map.new(steps, &{&1.label, &1.effect}) == %{
+               "any" => :caught,
+               "named" => :caught,
+               "other" => :failing,
+               "when" => :failing,
+               "passes" => :failing,
+               "handler" => :failing
+             }
+
+      assert PluginUsage.counts([tries]) == %{failing: 4, skipped: 0, caught: 2}
+    end
+
+    test "a Throttle or Circuit breaker container counts, caught by its own refusal", ctx do
+      guard = fn kind, id ->
+        %{"type" => "around", "plugin" => kind, "id" => id, "settings" => %{}, "steps" => []}
+      end
+
+      create(ctx.one, "guarded", %{
+        before: [
+          guard.("throttle", "pace"),
+          %{
+            "type" => "try",
+            "steps" => [guard.("circuit_breaker", "breaker")],
+            "catches" => [%{"errors" => ["circuit_open"], "steps" => []}]
+          },
+          %{
+            "type" => "try",
+            "steps" => [guard.("throttle", "unavailable-only")],
+            "catches" => [%{"errors" => ["step_unavailable"], "steps" => []}]
+          }
+        ]
+      })
+
+      assert {:ok, [%{steps: steps}]} =
+               PluginUsage.unavailable_steps(["throttle", "circuit_breaker"],
+                 tenant_id: ctx.one.id
+               )
+
+      assert Map.new(steps, &{&1.label, &1.effect}) == %{
+               "pace" => :failing,
+               "breaker" => :caught,
+               "unavailable-only" => :failing
+             }
+    end
+
+    test "lists the tenant's pipelines that call an affected one", ctx do
+      target = create(ctx.one, "target", %{before: [step("rewrite", %{})]})
+
+      create(ctx.one, "by name", %{
+        before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => "target"}}]
+      })
+
+      create(ctx.one, "by id", %{
+        before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => target.id}}]
+      })
+
+      create(ctx.two, "elsewhere", %{
+        before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => "target"}}]
+      })
+
+      assert {:ok, [%{name: "target", callers: callers}]} =
+               PluginUsage.unavailable_steps(["rewrite"], tenant_id: ctx.one.id)
+
+      assert Enum.map(callers, & &1.name) == ["by id", "by name"]
+    end
+
+    test "every tenant's without a tenant id", ctx do
+      assert {:ok, affected} = PluginUsage.unavailable_steps(["set"])
+      tenants = affected |> Enum.map(& &1.tenant_id) |> MapSet.new()
+      assert MapSet.subset?(MapSet.new([ctx.one.id, ctx.two.id]), tenants)
+    end
+
+    test "counts the released revision when the stored one dropped the step", ctx do
+      pipeline =
+        create(ctx.one, "released", %{before: [Map.put(step("rewrite", %{}), "id", "old")]})
+
+      # The create's version predates the steps written to the row: drop it,
+      # so the pin copies the row as it stands into the revision's version.
+      from(v in "pipelines_versions",
+        where: v.version_source_id == type(^pipeline.id, Ecto.UUID)
+      )
+      |> Repo.delete_all()
+
+      :ok = Revisions.pin(ctx.one.id, %{pipeline.id => pipeline.revision})
+
+      # The stored draft no longer holds the step; the release still runs it.
+      from(p in "pipelines", where: p.id == type(^pipeline.id, Ecto.UUID))
+      |> update([p],
+        set: [
+          before: fragment("'[]'::jsonb"),
+          revision: ^(pipeline.revision + 1),
+          released_revision: ^pipeline.revision
+        ]
+      )
+      |> Repo.update_all([])
+
+      assert {:ok, [%{name: "released", steps: [%{label: "old", effect: :failing}]}]} =
+               PluginUsage.unavailable_steps(["rewrite"], tenant_id: ctx.one.id)
+    end
   end
 end

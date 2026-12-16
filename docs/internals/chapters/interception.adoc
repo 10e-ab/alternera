@@ -1594,9 +1594,12 @@ the lock before it runs a task of the project, copies those entries over,
 makes the current `mix.lock` the base and runs `mix deps.get`. `mix alternera.plugin add` fetches and compiles
 the package in a subprocess, finds the modules in its ebin that export
 `__plugin__/0`, writes them, and regenerates the plugin assets, restoring
-the file when a step fails; `remove` names the pipelines that still use its
-plugins (`Pipelines.PluginUsage`, which reads the stored sections and walks
-containers with `Node.steps_in/1`). `PluginRegistry.check_configured!/0`
+the file when a step fails; `remove` first lists the enabled steps of its
+plugins in this environment's database
+(`Pipelines.PluginUsage.unavailable_steps/2`, below) and asks before it
+writes anything (`--yes` does not ask; a database it cannot read is said
+and asked about too). It uses the running `Alternera.Repo` when there is
+one, else starts the repo alone. `PluginRegistry.check_configured!/0`
 refuses a configured plugin that does not name `sdk:`.
 
 [[plugin-installation-settings]]
@@ -1664,6 +1667,34 @@ editor are told, and `FlowGraph.build/2` notes its steps with the reason.
 The Plugins page counts the pipelines that hold a plugin's steps with
 `Pipelines.PluginUsage`, on mount and when its scope changes, and the
 released revision's steps too where it differs from the stored one.
+
+Since a step that cannot be prepared fails the exchange under its error
+policy (`step_unavailable`), and a Throttle or Circuit breaker whose
+plugin is off or gone refuses every call inside it (`Guards.Unprepared`),
+turning a plugin off takes down the traffic that reaches them. Before the
+switch is written, the page reads `PluginUsage.unavailable_steps/2`
+afresh for the plugin and the scope (one tenant, or every tenant at the
+installation). It walks each section with the paths `Node.flatten/3`
+gives, leaving out a disabled node with what it holds, and takes the
+enabled steps of the plugin and the guard containers whose
+`Node.around_plugin/1` is the plugin. Each is `:skipped` when
+`Step.policy/1` is `"continue"`; `:caught` when a try around it has a
+catch with no `when` that goes on and takes its error, as
+`catch_error/3` does (errors none or `*`, or naming `step_unavailable`
+for a step, `throttled` or `circuit_open` for a guard); else `:failing`.
+The released revision's entries are merged in by label, the worst effect
+winning. Each pipeline also carries the tenant's other stored pipelines
+that call it (`Callers.callers_in/2`, one level). At the installation the
+page drops the pipelines of tenants that turned the plugin off
+themselves. None turns the plugin off at once; any open a confirm
+(`plugin-off-modal`) that lists them with the counts
+(`PluginUsage.counts/1`); a failed read opens it with an error callout
+instead of the list. Confirming reads the switches again and repeats the
+role, pin and installation checks before writing. `mix alternera.plugin
+remove` asks with the same list, and `find_pipeline_references` (kind
+`plugin`, with a name, narrowed by `pipeline` as the places are) returns
+it as `if_turned_off` (`Mcp.PipelineExploreTools`). Turning a plugin on
+asks nothing.
 
 [[resource-packages]]
 ==== Resource packages
@@ -2591,11 +2622,12 @@ or path>"` when it has none) and its settings with their defaults
 (`PluginRegistry.fetch/1` of `"throttle"` or `"circuit_breaker"`), a
 holding plugin (xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and
 `leave/3`]), prepared by its `init/1` from the container's settings with
-the name resolved, as `{module, opts}` (`guard_wrapper/3`). When that
-fails, which the save's check should have prevented, it is logged and the
-wrapper is `{Pipelines.Guards.Unprepared, kind}`, which refuses every call
-with its kind's refusal, so the container never lets a call through
-ungated. `visit_guard/2` walks the steps with the wrapper pushed onto the
+the name resolved, as `{module, opts}` (`guard_wrapper/4`). When that
+fails, which the save's check should have prevented, or the plugin is not
+installed, or `PluginSwitches.off_reason/2` says it is turned off for the
+tenant, it is logged and the wrapper is `{Pipelines.Guards.Unprepared,
+kind}`, which refuses every call with its kind's refusal, so the
+container never lets a call through ungated. `visit_guard/2` walks the steps with the wrapper pushed onto the
 exchange's `guards` (innermost first) and puts the list back after them,
 so a step's context carries every guard around it (`run_step_ready/6`),
 and a callee of a Call, For each or a script's `pipeline.call` inherits
@@ -8541,7 +8573,12 @@ its `info` block. `SchemaRegistry.UsedBy` counts a definition's
 reference as a use (kind `:definition`), so it holds a schema's delete.
 In turn `ApiDefinitions.NotInUse` refuses a definition's delete, and an
 update that changes its name, while a stored pipeline's step names it
-(`StepSettings.used_by/2`, which lists them as `pipeline (step id)`).
+(`StepSettings.used_by/2`, which lists them as `pipeline (step id)`). A
+pipeline whose released revision is not its stored one has that
+revision's steps read too (`Revisions.fetch/3`), listed as `pipeline
+(released, step id)`: live traffic runs the release, and a step whose
+definition is gone cannot be prepared and fails the request. The MCP
+tool `delete_api_definition` returns the same refusal.
 
 A save is locked as a schema's is (`LockedSave` with
 `versioned: [:source, :document, :hosts, :reverse_site_id, :base_path, :namespace]`): one of

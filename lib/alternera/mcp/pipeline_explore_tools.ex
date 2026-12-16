@@ -35,6 +35,7 @@ defmodule Alternera.Mcp.PipelineExploreTools do
   alias Alternera.Pipelines.Explore.Lint
   alias Alternera.Pipelines.Explore.LintTraffic
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.PluginUsage
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestStub
 
@@ -305,15 +306,62 @@ defmodule Alternera.Mcp.PipelineExploreTools do
   @doc false
   def references(arguments, context) do
     with {:ok, pipelines} <- read_pipelines(context),
-         {:ok, tests} <- tests_for(arguments.kind, context) do
-      Explore.references(pipelines, tests, arguments.kind, arguments[:name],
-        pipeline: arguments[:pipeline],
-        transitive: arguments[:transitive],
-        role: arguments[:role],
-        limit: arguments[:limit]
-      )
+         {:ok, tests} <- tests_for(arguments.kind, context),
+         {:ok, result} <-
+           Explore.references(pipelines, tests, arguments.kind, arguments[:name],
+             pipeline: arguments[:pipeline],
+             transitive: arguments[:transitive],
+             role: arguments[:role],
+             limit: arguments[:limit]
+           ) do
+      with_impact(result, arguments, context)
     end
   end
+
+  # A plugin's places carry what turning it off (or removing its package)
+  # would do: the check the Plugins page asks with
+  # (`PluginUsage.unavailable_steps/2`), released revisions included.
+  defp with_impact(result, %{kind: "plugin", name: name} = arguments, context)
+       when is_binary(name) and name != "" do
+    case PluginUsage.unavailable_steps([name], tenant_id: context.tenant) do
+      {:ok, affected} ->
+        affected = in_pipeline(affected, arguments[:pipeline])
+        counts = PluginUsage.counts(affected)
+
+        {:ok,
+         Map.put(result, :if_turned_off, %{
+           failing_steps: counts.failing,
+           caught_steps: counts.caught,
+           skipped_steps: counts.skipped,
+           note:
+             "A step whose plugin is off or not installed cannot be prepared: it fails the " <>
+               "request under its error policy (caught: a try around it takes that), or is " <>
+               "skipped when the policy is continue. Its callers fail with it.",
+           pipelines:
+             Enum.map(affected, fn pipeline ->
+               %{
+                 pipeline: pipeline.name,
+                 pipeline_id: pipeline.id,
+                 steps:
+                   Enum.map(pipeline.steps, &%{step: &1.label, effect: to_string(&1.effect)}),
+                 called_by: Enum.map(pipeline.callers, & &1.name)
+               }
+             end)
+         })}
+
+      {:error, _logged} ->
+        {:ok, Map.put(result, :if_turned_off, :unknown)}
+    end
+  end
+
+  defp with_impact(result, _arguments, _context), do: {:ok, result}
+
+  # The `pipeline` argument (a name or an id) narrows the impact as it
+  # narrows the places.
+  defp in_pipeline(affected, scope) when is_binary(scope) and scope != "",
+    do: Enum.filter(affected, &(&1.name == scope or to_string(&1.id) == scope))
+
+  defp in_pipeline(affected, _none), do: affected
 
   # Only the kinds that answer with tests read them.
   defp tests_for(kind, context) when kind in ["pipeline", "step"] do
