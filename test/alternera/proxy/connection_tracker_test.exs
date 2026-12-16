@@ -275,7 +275,8 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
 
       assert_receive {:h2, :graceful_shutdown}
       assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
-      assert ConnectionTracker.get_info(id) == :not_found
+      # As for a tenant above: the DOWN can come before the row goes.
+      await_forgotten(id)
       assert ConnectionTracker.site_of(id) == nil
     end
 
