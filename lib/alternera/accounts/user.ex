@@ -1284,7 +1284,11 @@ defmodule Alternera.Accounts.User do
     end
 
     update :set_guest_password do
-      description "The password a guest chooses when they open the invitation."
+      description """
+      The password a guest chooses when they open the invitation, or later
+      on their own page (`GuestLogins.use_password/2`).
+      """
+
       require_atomic? false
       accept []
 
@@ -1301,6 +1305,17 @@ defmodule Alternera.Accounts.User do
 
       validate confirm(:password, :password_confirmation)
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+    end
+
+    # A guest who goes from a password to a link by mail
+    # (`GuestLogins.use_link/1`): the password stops working at once.
+    # Changing `hashed_password` ends every session of the user
+    # (`Changes.RevokeTokensOnPasswordChange`). The system actor only.
+    update :clear_guest_password do
+      require_atomic? false
+      accept []
+      validate attribute_equals(:made_for_guest, true)
+      change set_attribute(:hashed_password, nil)
     end
 
     action :request_password_reset_token do
