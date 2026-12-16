@@ -66,9 +66,15 @@ message is added with `kind` the way it was said.
 With `copy` asked and a kind other than `:mail`, a copy goes only when the
 message is the found person's (`author_person_id` matches, so an
 assistant's own word is never mailed as someone else's), they have an `email`, `SystemSettings.email_enabled?/1`, and the
-recorder (`author_user_id`) had fewer than `@copies_per_hour` (20) copies
-mailed in the last hour, counted from messages with `copy_sent_to` set
-and `updated_at` within the hour. The mail
+recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
+mailed in the last hour. The copy is claimed first (`copy_sent_to` set by
+`:copy_sent`), then the recorder's messages with `copy_sent_to` set and
+`updated_at` within the hour are counted, this one included, so adds
+running at once see each other's claims and together never pass the
+limit. A claim over the limit, a failed count or a mail that does not go
+clears `copy_sent_to` again. A message with no `author_user_id` (the
+system, a key with no user) sends no copy: there is no one to count it
+for. The mail
 (`Threads.copy_mail/6`) is from the configured sender named "…, for" the
 recorder, quotes the body, gives the time in the recorder's own `timezone`, and
 replies to `opts[:reply_to]`: the

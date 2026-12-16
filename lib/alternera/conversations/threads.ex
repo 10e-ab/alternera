@@ -375,39 +375,73 @@ defmodule Alternera.Conversations.Threads do
         Logger.warning("Conversations: no copy of message #{message.id}: mail is off")
         {:not_sent, message}
 
-      copies_lately(message) >= @copies_per_hour ->
+      is_nil(message.author_user_id) ->
+        # The limit is per member: a message nobody can be counted for
+        # sends no copy.
         Logger.warning(
-          "Conversations: no copy of message #{message.id}: #{message.recorded_by} sent #{@copies_per_hour} copies in the last hour"
+          "Conversations: no copy of message #{message.id}: no member to count it for"
         )
 
         {:not_sent, message}
 
       true ->
-        mail = copy_mail(message, person, actor, address, settings, opts)
-
-        with {:ok, _} <- Email.deliver(mail, settings),
-             {:ok, message} <-
-               Ash.update(message, %{copy_sent_to: address},
-                 action: :copy_sent,
-                 actor: actor,
-                 tenant: message.tenant_id
-               ) do
-          {:sent, message}
-        else
-          {:error, error} ->
-            Logger.error(
-              "Conversations: the copy of message #{message.id} to #{address} failed: #{inspect(error)}"
-            )
-
-            {:not_sent, message}
-        end
+        claim_and_send(message, person, actor, address, settings, opts)
     end
   end
 
-  # The copies the message's recorder had mailed in the last hour.
-  defp copies_lately(%{author_user_id: nil}), do: 0
+  # The copy is claimed (`copy_sent_to` set) before the copies are counted,
+  # so adds running at once each see the others' claims and together never
+  # pass the limit; a claim over the limit, or a mail that does not go, is
+  # taken back.
+  defp claim_and_send(message, person, actor, address, settings, opts) do
+    with {:ok, claimed} <- set_copy(message, actor, address),
+         :ok <- within_limit(claimed),
+         {:ok, _} <-
+           Email.deliver(copy_mail(claimed, person, actor, address, settings, opts), settings) do
+      {:sent, claimed}
+    else
+      {:error, :over_limit} ->
+        Logger.warning(
+          "Conversations: no copy of message #{message.id}: #{message.recorded_by} sent #{@copies_per_hour} copies in the last hour"
+        )
 
-  defp copies_lately(%{author_user_id: user_id, tenant_id: tenant_id}) do
+        {:not_sent, unclaim(message, actor)}
+
+      {:error, error} ->
+        Logger.error(
+          "Conversations: the copy of message #{message.id} to #{address} failed: #{inspect(error)}"
+        )
+
+        {:not_sent, unclaim(message, actor)}
+    end
+  end
+
+  defp set_copy(message, actor, address),
+    do:
+      Ash.update(message, %{copy_sent_to: address},
+        action: :copy_sent,
+        actor: actor,
+        tenant: message.tenant_id
+      )
+
+  defp unclaim(message, actor) do
+    case set_copy(message, actor, nil) do
+      {:ok, message} ->
+        message
+
+      {:error, error} ->
+        Logger.error(
+          "Conversations: taking back the copy claim of message #{message.id} failed: #{inspect(error)}"
+        )
+
+        message
+    end
+  end
+
+  # Within the limit: the recorder's claimed copies in the last hour, this
+  # one included, are at most `@copies_per_hour`. A count that fails is
+  # over the limit.
+  defp within_limit(%{author_user_id: user_id, tenant_id: tenant_id}) do
     since = DateTime.add(DateTime.utc_now(), -3600, :second)
 
     Message
@@ -416,12 +450,15 @@ defmodule Alternera.Conversations.Threads do
     )
     |> Ash.count(tenant: tenant_id, authorize?: false)
     |> case do
-      {:ok, count} ->
-        count
+      {:ok, count} when count <= @copies_per_hour ->
+        :ok
+
+      {:ok, _count} ->
+        {:error, :over_limit}
 
       {:error, error} ->
         Logger.error("Conversations: counting the copies of #{user_id} failed: #{inspect(error)}")
-        @copies_per_hour
+        {:error, :over_limit}
     end
   end
 

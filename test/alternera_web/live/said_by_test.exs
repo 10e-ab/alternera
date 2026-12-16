@@ -381,4 +381,39 @@ defmodule AlterneraWeb.SaidByTest do
     assert {:ok, message, :not_sent} = say.()
     assert message.copy_sent_to == nil
   end
+
+  test "a message no member can be counted for sends no copy", ctx do
+    assert {:ok, message, :not_sent} =
+             Threads.record_said(ctx.tenant.id, %{system: true}, {:intake, ctx.request.id}, %{
+               name: "Sam Cole",
+               how: :call,
+               body: "From the system.",
+               copy: true
+             })
+
+    assert message.copy_sent_to == nil
+    refute_received {:email, %{subject: "What you said" <> _}}
+  end
+
+  test "copies asked for at once never pass the limit", ctx do
+    subject = {:intake, ctx.request.id}
+
+    results =
+      1..30
+      |> Task.async_stream(
+        fn _ ->
+          Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+            name: "Sam Cole",
+            how: :call,
+            body: "At once.",
+            copy: true
+          })
+        end,
+        max_concurrency: 30,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, {:ok, _message, outcome}} -> outcome end)
+
+    assert Enum.count(results, &(&1 == :sent)) <= 20
+  end
 end
