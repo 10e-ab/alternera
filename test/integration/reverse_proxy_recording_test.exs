@@ -221,11 +221,12 @@ defmodule Alternera.Integration.ReverseProxyRecordingTest do
         fn ->
           rows =
             traffic_query(
-              "SELECT sni_hostname, local_port FROM inbound_connections WHERE id = $1",
+              "SELECT sni_hostname, local_port, tls_version, key_exchange, " <>
+                "client_offered_post_quantum FROM inbound_connections WHERE id = $1",
               [inbound_id]
             )
 
-          assert [[sni_hostname, local_port]] = rows,
+          assert [[sni_hostname, local_port, tls_version, key_exchange, offered_pq]] = rows,
                  "expected the inbound_connections row referenced by the exchanges"
 
           assert sni_hostname == ctx.host,
@@ -233,6 +234,54 @@ defmodule Alternera.Integration.ReverseProxyRecordingTest do
 
           assert local_port == ctx.tls_port,
                  "inbound connection local_port must be the reverse TLS port"
+
+          # The client is this runtime with its defaults: TLS 1.3, the
+          # post-quantum hybrid offered first and chosen.
+          assert tls_version == "TLS 1.3"
+          assert key_exchange == "X25519MLKEM768"
+          assert offered_pq == true
+        end,
+        timeout: 10_000
+      )
+    end
+
+    test "a classical-only client is recorded with its classical group and offer", ctx do
+      {:ok, %{transport: :ssl, socket: sock}} =
+        RP.open_tls_client(ctx.tls_port,
+          sni: ctx.host,
+          alpn: ["http/1.1"],
+          ssl: [supported_groups: [:x25519]]
+        )
+
+      :ok =
+        :ssl.send(
+          sock,
+          "GET /classical HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+        )
+
+      assert ssl_recv_response(sock) =~ "HTTP/1.1 200"
+      :ssl.close(sock)
+
+      inbound_id =
+        assert_eventually(
+          fn ->
+            assert [[id] | _] =
+                     exchange_rows(ctx.tenant.id, "/classical", "inbound_connection_id")
+
+            assert id != nil
+            id
+          end,
+          timeout: 10_000
+        )
+
+      assert_eventually(
+        fn ->
+          assert [["x25519", false]] =
+                   traffic_query(
+                     "SELECT key_exchange, client_offered_post_quantum " <>
+                       "FROM inbound_connections WHERE id = $1",
+                     [inbound_id]
+                   )
         end,
         timeout: 10_000
       )

@@ -16,6 +16,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   alias Alternera.Partition.UUIDv7
   alias Alternera.Repo
   alias Alternera.Search.QueryBuilder
+  alias Alternera.SSL.KeyExchange
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Live.Shared.FrozenWindow
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
@@ -294,6 +295,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       "pool_type" => assigns[:pool_type] || "",
       "status" => assigns[:status] || "",
       "close_reason" => assigns[:close_reason] || "",
+      "key_exchange" => sanitize_key_exchange_param(assigns[:key_exchange]),
       "connection_id" => connection_id,
       "client_id" => sanitize_client_param(assigns[:client])
     }
@@ -316,6 +318,18 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp sanitize_client_param(_), do: ""
+
+  @key_exchange_values ~w(post_quantum classical tls12 none)
+
+  # Only the select's values: anything else in a hand-edited URL is dropped
+  # here, with a log, so the badge and the query agree.
+  defp sanitize_key_exchange_param(value) when value in @key_exchange_values, do: value
+  defp sanitize_key_exchange_param(value) when value in [nil, ""], do: ""
+
+  defp sanitize_key_exchange_param(value) do
+    Logger.warning("Ignoring invalid key_exchange URL param: #{inspect(value)}")
+    ""
+  end
 
   # Apply cross-tab filter when already initialized and connection_id or subtab changes via URL
   defp maybe_apply_cross_tab_filter(socket, assigns) do
@@ -709,6 +723,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       "pool_type" => "",
       "status" => "",
       "close_reason" => "",
+      "key_exchange" => "",
       "connection_id" => "",
       "client_id" => ""
     }
@@ -989,6 +1004,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       within_window?(conn, window) and
       host_match?(conn, subtab, filters["host"]) and
       close_reason_match?(conn, filters["close_reason"]) and
+      key_exchange_match?(conn, filters["key_exchange"]) and
       connection_id_match?(conn, filters["connection_id"])
   end
 
@@ -1055,6 +1071,22 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
 
   defp type_match?(conn, type) do
     Map.get(conn, :connection_type) == type
+  end
+
+  # Mirrors maybe_filter_key_exchange/2 for a live row.
+  defp key_exchange_match?(_conn, value) when value in [nil, ""], do: true
+
+  defp key_exchange_match?(conn, value) do
+    kind = KeyExchange.kind(Map.get(conn, :tls_version), Map.get(conn, :key_exchange))
+
+    case value do
+      "post_quantum" -> kind == :post_quantum
+      # Every connection whose pill reads Classical, TLS 1.2 included.
+      "classical" -> kind in [:classical, :tls12]
+      "tls12" -> kind == :tls12
+      "none" -> Map.get(conn, :tls_version) in [nil, ""]
+      _ -> true
+    end
   end
 
   defp pool_type_match?(_conn, nil), do: true
@@ -1132,6 +1164,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         server_cert_issuer: c.server_cert_issuer,
         handshake_duration_us: c.handshake_duration_us,
         tls_session_resumed: c.tls_session_resumed,
+        key_exchange: c.key_exchange,
+        client_offered_post_quantum: c.client_offered_post_quantum,
         connected_at: c.connected_at,
         disconnected_at: c.disconnected_at,
         close_reason: c.close_reason,
@@ -1184,6 +1218,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         instance_id: c.instance_id,
         handshake_duration_us: c.handshake_duration_us,
         tls_session_resumed: c.tls_session_resumed,
+        key_exchange: c.key_exchange,
         max_concurrent_streams: c.max_concurrent_streams,
         initial_window_size: c.initial_window_size,
         connected_at: c.connected_at,
@@ -1266,6 +1301,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       close_initiator: c.close_initiator,
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
+      key_exchange: c.key_exchange,
+      client_offered_post_quantum: c.client_offered_post_quantum,
       client_id: type(c.client_id, :string),
       client_cert_fingerprint: c.client_cert_fingerprint,
       tls_to_proxy: c.tls_to_proxy
@@ -1318,7 +1355,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       bytes_received: c.bytes_received,
       tcp_connect_duration_us: c.tcp_connect_duration_us,
       goaway_error_code: c.goaway_error_code,
-      tls_session_resumed: c.tls_session_resumed
+      tls_session_resumed: c.tls_session_resumed,
+      key_exchange: c.key_exchange
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -1399,6 +1437,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_connection_type(filters)
     |> maybe_filter_status(filters)
     |> maybe_filter_close_reason(filters)
+    |> maybe_filter_key_exchange(filters)
     |> maybe_filter_connection_id(filters, :inbound)
     |> maybe_filter_client(filters)
   end
@@ -1409,6 +1448,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_pool_type(filters)
     |> maybe_filter_status(filters)
     |> maybe_filter_close_reason(filters)
+    |> maybe_filter_key_exchange(filters)
     |> maybe_filter_connection_id(filters, :outbound)
   end
 
@@ -1459,6 +1499,45 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp maybe_filter_connection_type(query, _), do: query
+
+  # The kinds of `Alternera.SSL.KeyExchange.kind/2`, in SQL, matching names
+  # without regard to case as `KeyExchange.post_quantum?/1` does.
+  defp maybe_filter_key_exchange(query, %{"key_exchange" => "post_quantum"}) do
+    where(query, [c], ilike(c.key_exchange, "%mlkem%") or ilike(c.key_exchange, "%kyber%"))
+  end
+
+  # Every connection whose pill reads Classical: TLS 1.3 with a classical
+  # group, and any TLS 1.2 connection.
+  defp maybe_filter_key_exchange(query, %{"key_exchange" => "classical"}) do
+    tls13 = KeyExchange.tls13_spellings()
+
+    where(
+      query,
+      [c],
+      not is_nil(c.tls_version) and c.tls_version != "" and
+        (c.tls_version not in ^tls13 or not is_nil(c.key_exchange)) and
+        (is_nil(c.key_exchange) or
+           (not ilike(c.key_exchange, "%mlkem%") and not ilike(c.key_exchange, "%kyber%")))
+    )
+  end
+
+  defp maybe_filter_key_exchange(query, %{"key_exchange" => "tls12"}) do
+    tls13 = KeyExchange.tls13_spellings()
+
+    where(
+      query,
+      [c],
+      not is_nil(c.tls_version) and c.tls_version != "" and c.tls_version not in ^tls13 and
+        (is_nil(c.key_exchange) or
+           (not ilike(c.key_exchange, "%mlkem%") and not ilike(c.key_exchange, "%kyber%")))
+    )
+  end
+
+  defp maybe_filter_key_exchange(query, %{"key_exchange" => "none"}) do
+    where(query, [c], is_nil(c.tls_version) or c.tls_version == "")
+  end
+
+  defp maybe_filter_key_exchange(query, _filters), do: query
 
   defp maybe_filter_pool_type(query, %{"pool_type" => ""}), do: query
   defp maybe_filter_pool_type(query, %{"pool_type" => nil}), do: query
@@ -1569,7 +1648,9 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       active: 0,
       total_requests: 0,
       total_bytes: 0,
-      avg_handshake_us: nil
+      avg_handshake_us: nil,
+      post_quantum: 0,
+      key_exchange_known: 0
     }
   end
 
@@ -1647,7 +1728,27 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
             c.bytes_sent,
             c.bytes_received
           ),
-        avg_handshake_us: avg(c.handshake_duration_us)
+        avg_handshake_us: avg(c.handshake_duration_us),
+        # The Post-quantum tile: connections whose group has ML-KEM, out of
+        # the TLS connections whose kind is known (see KeyExchange.kind/2: a
+        # TLS 1.3 row with no recorded group says nothing).
+        post_quantum:
+          count(
+            fragment(
+              "CASE WHEN ? ILIKE '%mlkem%' OR ? ILIKE '%kyber%' THEN 1 END",
+              c.key_exchange,
+              c.key_exchange
+            )
+          ),
+        key_exchange_known:
+          count(
+            fragment(
+              "CASE WHEN ? <> '' AND (? IS NOT NULL OR ? NOT IN ('TLS 1.3', 'TLSv1.3')) THEN 1 END",
+              c.tls_version,
+              c.key_exchange,
+              c.tls_version
+            )
+          )
       })
       |> Repo.one()
 
@@ -1656,7 +1757,9 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         active: stats.active,
         total_requests: decimal_to_integer(stats.total_requests),
         total_bytes: decimal_to_integer(stats.total_bytes),
-        avg_handshake_us: stats.avg_handshake_us
+        avg_handshake_us: stats.avg_handshake_us,
+        post_quantum: stats.post_quantum,
+        key_exchange_known: stats.key_exchange_known
       }
     else
       default_stats()
@@ -1665,6 +1768,20 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     error ->
       Logger.error("Failed to load connection stats: #{inspect(error)}")
       default_stats()
+  end
+
+  defp format_post_quantum_share(%{key_exchange_known: 0}), do: "-"
+
+  # Whole percent, except that a share above 0 never reads "0%" and one
+  # below all never reads "100%": 1 of 300 is "<1%", 299 of 300 ">99%".
+  defp format_post_quantum_share(%{post_quantum: pq, key_exchange_known: known}) do
+    share = pq * 100 / known
+
+    cond do
+      pq > 0 and share < 1 -> "<1%"
+      pq < known and share > 99 -> ">99%"
+      true -> "#{round(share)}%"
+    end
   end
 
   defp format_handshake(nil), do: "-"
@@ -1705,6 +1822,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     "host" => "conn_host",
     "status" => "conn_status",
     "close_reason" => "close_reason",
+    "key_exchange" => "key_exchange",
     "connection_id" => "connection_id",
     "client_id" => "client"
   }

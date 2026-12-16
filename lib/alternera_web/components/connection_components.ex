@@ -7,6 +7,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
   import AlterneraWeb.CoreComponents, only: [icon: 1]
   import AlterneraWeb.Components.AlterneraExpandableTable
   import AlterneraWeb.Components.AlterneraDetailsView
+  alias Alternera.SSL.KeyExchange
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   import AlterneraWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
@@ -84,8 +85,14 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       sort_restricted={@sort_restricted}
       unrestricted_sort_fields={@unrestricted_sort_fields}
     >
+      <%!-- Column widths fit their content, and the columns that matter
+           least appear only on wider screens, so the host column, the one
+           that grows, keeps room at every width: Key Exchange from lg, TLS
+           and Duration from xl, Handshake and To proxy from 2xl, Close Reason
+           from 1800 px (2xl on the outbound table, which has fewer columns).
+           The expanded row shows them all. --%>
       <:col label="Connected" class="w-60" type="datetime" field={:connected_at} sortable></:col>
-      <:col :let={conn} label="Type" class="w-32" field={:connection_type} sortable>
+      <:col :let={conn} label="Type" class="w-28" field={:connection_type} sortable>
         <.connection_type_badge type={conn.connection_type} />
       </:col>
       <:col :let={conn} label="Client IP" class="w-36">
@@ -96,8 +103,13 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
           {conn.target_host}{if conn.target_port, do: ":#{conn.target_port}", else: ""}
         </span>
       </:col>
-      <:col :let={conn} label="TLS" class="hidden md:block w-24">
+      <:col :let={conn} label="TLS" class="hidden xl:block w-20">
         {conn.tls_version || "-"}
+      </:col>
+      <%!-- Its own column, so the key exchange can be read down the list at a
+           glance; empty for a row without TLS or without a recorded group. --%>
+      <:col :let={conn} label="Key Exchange" class="hidden lg:block w-36">
+        <.key_exchange_badge tls_version={conn.tls_version} key_exchange={conn[:key_exchange]} />
       </:col>
       <%!-- Inbound only, and deliberately its OWN column rather than sharing
             the TLS one (feature 029). Two orthogonal facts were being read as
@@ -105,30 +117,30 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
             Sharing a cell rendered "mTLS 1.3", which reads as a version of
             mTLS, on rows whose upstream hop was in fact cleartext. The header
             names the hop, so the value can only be read against it. --%>
-      <:col :let={conn} label="To proxy" class="hidden lg:block w-28">
+      <:col :let={conn} label="To proxy" class="hidden 2xl:block w-28">
         <.proxy_leg_badge
           tls_to_proxy={conn[:tls_to_proxy]}
           client_cert_fingerprint={conn[:client_cert_fingerprint]}
         />
       </:col>
-      <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
+      <:col :let={conn} label="Handshake" class="hidden 2xl:block w-32">
         {format_us(conn.handshake_duration_us)}
       </:col>
-      <:col :let={conn} label="Duration" class="hidden sm:block w-28">
+      <:col :let={conn} label="Duration" class="hidden xl:block w-28">
         <.connection_duration
           id={conn.id}
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
         />
       </:col>
-      <:col :let={conn} label="Status" class="w-28">
+      <:col :let={conn} label="Status" class="w-24">
         <.connection_status_badge
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
           close_reason={conn.close_reason}
         />
       </:col>
-      <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
+      <:col :let={conn} label="Close Reason" class="hidden min-[1800px]:block w-44">
         <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
           {format_close_reason(conn.close_reason)}
         </span>
@@ -226,30 +238,35 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
           {conn.host}:{conn.port}
         </span>
       </:col>
-      <:col :let={conn} label="Type" class="w-24">
+      <:col :let={conn} label="Type" class="w-20">
         <.connection_type_badge type={conn.connection_type} />
       </:col>
-      <:col :let={conn} label="TLS" class="hidden md:block w-24">
+      <:col :let={conn} label="TLS" class="hidden xl:block w-20">
         {conn.tls_version || "-"}
       </:col>
-      <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
+      <%!-- Its own column, so the key exchange can be read down the list at a
+           glance; empty for a row without TLS or without a recorded group. --%>
+      <:col :let={conn} label="Key Exchange" class="hidden lg:block w-36">
+        <.key_exchange_badge tls_version={conn.tls_version} key_exchange={conn[:key_exchange]} />
+      </:col>
+      <:col :let={conn} label="Handshake" class="hidden 2xl:block w-32">
         {format_us(conn.handshake_duration_us)}
       </:col>
-      <:col :let={conn} label="Duration" class="hidden sm:block w-28">
+      <:col :let={conn} label="Duration" class="hidden xl:block w-28">
         <.connection_duration
           id={conn.id}
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
         />
       </:col>
-      <:col :let={conn} label="Status" class="w-28">
+      <:col :let={conn} label="Status" class="w-24">
         <.connection_status_badge
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
           close_reason={conn.close_reason}
         />
       </:col>
-      <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
+      <:col :let={conn} label="Close Reason" class="hidden 2xl:block w-44">
         <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
           {format_close_reason(conn.close_reason)}
         </span>
@@ -489,6 +506,12 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
                 label="Cipher Suite"
                 value={@conn.cipher_suite}
                 monospace
+              />
+              <.key_exchange_field conn={@conn} />
+              <.details_field
+                :if={is_boolean(@conn[:client_offered_post_quantum])}
+                label="Client Offered"
+                value={client_offer_display(@conn.client_offered_post_quantum)}
               />
               <.details_field
                 :if={@conn.alpn_protocol}
@@ -736,6 +759,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
                 value={@conn.cipher_suite}
                 monospace
               />
+              <.key_exchange_field conn={@conn} />
               <.details_field
                 :if={@conn.alpn_protocol}
                 label="ALPN Protocol"
@@ -945,6 +969,55 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
     <% end %>
     """
   end
+
+  # --- Key exchange ---
+
+  @doc """
+  How a connection's key exchange stands, in a word and a colour-blind-safe
+  colour (sky for post-quantum, orange for classical): see
+  `Alternera.SSL.KeyExchange.kind/2` and `label/1`. Nothing for a connection
+  without TLS, or one whose group was not recorded. Rendered inside stream
+  rows, so the pill classes are written out rather than `<.alternera_badge>`.
+  """
+  attr :tls_version, :string, default: nil
+  attr :key_exchange, :string, default: nil
+
+  def key_exchange_badge(assigns) do
+    kind = KeyExchange.kind(assigns.tls_version, assigns.key_exchange)
+    assigns = assign(assigns, kind: kind, label: KeyExchange.label(kind))
+
+    ~H"""
+    <span
+      :if={@kind}
+      class={[
+        "alternera-pill",
+        if(@kind == :post_quantum, do: "alternera-pill-sky", else: "alternera-pill-orange")
+      ]}
+      title={@key_exchange}
+    >
+      {@label}
+    </span>
+    """
+  end
+
+  attr :conn, :map, required: true
+
+  defp key_exchange_field(assigns) do
+    ~H"""
+    <.details_field
+      :if={@conn[:key_exchange] || KeyExchange.kind(@conn.tls_version, nil) == :tls12}
+      label="Key Exchange"
+    >
+      <span :if={@conn[:key_exchange]} class="text-sm font-mono text-gray-600 dark:text-gray-300">
+        {@conn.key_exchange}
+      </span>
+      <.key_exchange_badge tls_version={@conn.tls_version} key_exchange={@conn[:key_exchange]} />
+    </.details_field>
+    """
+  end
+
+  defp client_offer_display(true), do: "Post-quantum"
+  defp client_offer_display(false), do: "Classical only"
 
   # --- Duration with client-side timer ---
 

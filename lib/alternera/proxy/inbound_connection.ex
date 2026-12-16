@@ -323,6 +323,14 @@ defmodule Alternera.Proxy.InboundConnection do
       description "Whether the client's TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP, passthrough)"
     end
 
+    attribute :key_exchange, :string do
+      description "IANA name of the key-exchange group the TLS handshake used (X25519MLKEM768, x25519, secp256r1); a name with MLKEM is post-quantum. Nil when unknown (plain HTTP, a TLS 1.2 passthrough)"
+    end
+
+    attribute :client_offered_post_quantum, :boolean do
+      description "Whether the client's hello listed a post-quantum group (ML-KEM); nil when the proxy did not see the hello's groups (only the reverse-site door and passthrough read them)"
+    end
+
     attribute :client_cert_fingerprint, :string do
       public? true
 

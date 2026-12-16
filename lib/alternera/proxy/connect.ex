@@ -38,6 +38,7 @@ defmodule Alternera.Proxy.Connect do
   alias Alternera.RateLimiting.RateLimitChecker
   alias Alternera.Settings.Defaults
   alias Alternera.SSL.CertificateManager
+  alias Alternera.SSL.KeyExchange
   alias Alternera.SsrfProtection
 
   # File streaming chunk size for mocked SSL file responses.
@@ -534,16 +535,23 @@ defmodule Alternera.Proxy.Connect do
     case :gen_tcp.recv(client_socket, 0, 5000) do
       {:ok, client_hello_bytes} ->
         # Step 2: Forward ClientHello to upstream — MUST succeed or connection is broken
-        case :gen_tcp.send(upstream_socket, client_hello_bytes) do
-          :ok ->
+        case forward_hello(client_socket, upstream_socket, client_hello_bytes, "ClientHello") do
+          {:ok, client_hello_bytes} ->
             client_info = parse_client_hello_safe(client_hello_bytes)
 
             # Step 3: Read ServerHello from upstream
             case :gen_tcp.recv(upstream_socket, 0, 5000) do
               {:ok, server_hello_bytes} ->
-                # Step 4: Forward ServerHello to client — MUST succeed or connection is broken
-                case :gen_tcp.send(client_socket, server_hello_bytes) do
-                  :ok ->
+                # Step 4: Forward ServerHello to client — MUST succeed or connection is broken.
+                # A ServerHello with a post-quantum share is about 1.2 KB and can be
+                # split like the ClientHello, so it is collected the same way.
+                case forward_hello(
+                       upstream_socket,
+                       client_socket,
+                       server_hello_bytes,
+                       "ServerHello"
+                     ) do
+                  {:ok, server_hello_bytes} ->
                     server_info = parse_server_hello_safe(server_hello_bytes)
                     server_cert_info = extract_passthrough_server_cert(server_hello_bytes)
 
@@ -553,6 +561,11 @@ defmodule Alternera.Proxy.Connect do
                       |> maybe_put(:tls_version, server_info[:tls_version])
                       |> maybe_put(:cipher_suite, server_info[:cipher_suite])
                       |> maybe_put(:alpn_protocol, server_info[:alpn_protocol])
+                      |> maybe_put(:key_exchange, server_info[:key_exchange])
+                      |> maybe_put(
+                        :client_offered_post_quantum,
+                        KeyExchange.offers_post_quantum?(client_info[:supported_groups])
+                      )
                       |> Map.merge(server_cert_info)
 
                     {:ok, tls_info}
@@ -594,6 +607,64 @@ defmodule Alternera.Proxy.Connect do
       Logger.error("[CONNECT] TLS handshake capture crashed: #{inspect(error)}")
       {:error, :fatal}
   end
+
+  # Forwards the first read of a hello (`what`: "ClientHello" from the client,
+  # "ServerHello" from the upstream), then any further reads until its TLS
+  # record is whole, and returns every byte forwarded. A hello that carries a
+  # post-quantum key share is over a kilobyte (a ClientHello about 1.8 KB, a
+  # ServerHello about 1.2 KB) and often arrives in two TCP segments; parsing
+  # the first segment alone loses its SNI, groups, version and key exchange.
+  # Every byte read is forwarded before the next read. A later read that
+  # fails ends the collecting, not the tunnel: nothing read is held back.
+  @hello_max_bytes 16_389
+
+  @doc false
+  # Public for its test only: the collecting is the part of the passthrough
+  # path a split hello exercises, and it needs no tunnel around it.
+  def forward_hello(from_socket, to_socket, bytes, what) do
+    case :gen_tcp.send(to_socket, bytes) do
+      :ok ->
+        if hello_incomplete?(bytes),
+          do: forward_rest_of_hello(from_socket, to_socket, bytes, what),
+          else: {:ok, bytes}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp forward_rest_of_hello(from_socket, to_socket, acc, what) do
+    case :gen_tcp.recv(from_socket, 0, 5000) do
+      {:ok, more} ->
+        case :gen_tcp.send(to_socket, more) do
+          :ok ->
+            acc = acc <> more
+
+            if hello_incomplete?(acc),
+              do: forward_rest_of_hello(from_socket, to_socket, acc, what),
+              else: {:ok, acc}
+
+          {:error, _} = error ->
+            error
+        end
+
+      {:error, reason} ->
+        Logger.warning(
+          "[CONNECT] TLS handshake capture: #{what} cut short after " <>
+            "#{byte_size(acc)} bytes: #{inspect(reason)} — metadata may be missing"
+        )
+
+        {:ok, acc}
+    end
+  end
+
+  # A handshake record whose declared length has not all arrived, within the
+  # largest record TLS allows.
+  defp hello_incomplete?(<<22, _major, _minor, length::16, rest::binary>> = bytes) do
+    byte_size(rest) < length and byte_size(bytes) < @hello_max_bytes
+  end
+
+  defp hello_incomplete?(_bytes), do: false
 
   defp parse_client_hello_safe(data) do
     case TlsHandshakeParser.parse_client_hello(data) do

@@ -20,6 +20,7 @@ defmodule Alternera.Proxy.Http2Handler do
   alias Alternera.Proxy.Streaming.H2HostOverride
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
   alias Alternera.Proxy.Streaming.PathSelector
+  alias Alternera.Proxy.TlsInfoExtractor
   alias Alternera.Settings
 
   require Logger
@@ -795,12 +796,18 @@ defmodule Alternera.Proxy.Http2Handler do
       }
       |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
+      |> Map.merge(h2_tls_attrs(socket, transport))
     )
   rescue
     e ->
       Logger.error("[Http2Handler] failed to record inbound H2 connection: #{inspect(e)}")
       nil
   end
+
+  # A TLS leg records its version, cipher and key exchange like the other
+  # inbound doors; a cleartext h2c leg has none.
+  defp h2_tls_attrs(socket, :ssl), do: TlsInfoExtractor.extract_tls_info(socket)
+  defp h2_tls_attrs(_socket, _transport), do: %{}
 
   defp h2_peer_port(socket, :ssl) do
     case :ssl.peername(socket) do

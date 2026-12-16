@@ -33,6 +33,7 @@ defmodule Alternera.Search.Fields.OutboundConnection do
     "server_cert_subject" => :server_cert_subject,
     "server_cert_issuer" => :server_cert_issuer,
     "cipher_suite" => :cipher_suite,
+    "key_exchange" => :key_exchange,
     "instance_id" => :instance_id
   }
 
@@ -144,6 +145,7 @@ defmodule Alternera.Search.Fields.OutboundConnection do
     @own_fields
     |> Map.put("status", ConnectionOps.status_field())
     |> Map.merge(ConnectionOps.counter_fields())
+    |> Map.merge(ConnectionOps.key_exchange_fields())
   end
 
   @impl true
@@ -178,6 +180,9 @@ defmodule Alternera.Search.Fields.OutboundConnection do
 
   def apply_condition(query, "tls_session_resumed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :tls_session_resumed, operator, value, negate)
+
+  def apply_condition(query, "post_quantum", operator, value, negate),
+    do: ConnectionOps.apply_post_quantum(query, operator, value, negate)
 
   def apply_condition(query, field, operator, value, _negate) when field in @count_fields,
     do: FieldOps.apply_numeric_comparison(query, String.to_existing_atom(field), operator, value)

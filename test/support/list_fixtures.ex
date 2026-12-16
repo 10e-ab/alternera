@@ -286,6 +286,9 @@ defmodule Alternera.ListFixtures do
     {close_reason, attrs} = Map.pop(attrs, :close_reason)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
     {bytes, attrs} = pop_bytes(attrs)
+    # The recorder writes the TLS facts; the create action does not take them.
+    {tls_version, attrs} = Map.pop(attrs, :tls_version)
+    {key_exchange, attrs} = Map.pop(attrs, :key_exchange)
 
     attrs =
       Map.merge(
@@ -306,6 +309,8 @@ defmodule Alternera.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:close_reason, close_reason)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_attribute(:tls_version, tls_version)
+    |> force_attribute(:key_exchange, key_exchange)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
@@ -335,6 +340,8 @@ defmodule Alternera.ListFixtures do
       alpn_protocol: connection.alpn_protocol,
       sni_hostname: connection.sni_hostname,
       tls_session_resumed: connection.tls_session_resumed,
+      key_exchange: connection.key_exchange,
+      client_offered_post_quantum: connection.client_offered_post_quantum,
       proxy_cert_fingerprint: connection.proxy_cert_fingerprint,
       proxy_cert_subject: connection.proxy_cert_subject,
       proxy_cert_valid_until: connection.proxy_cert_valid_until,
@@ -406,6 +413,7 @@ defmodule Alternera.ListFixtures do
       cipher_suite: connection.cipher_suite,
       alpn_protocol: connection.alpn_protocol,
       tls_session_resumed: connection.tls_session_resumed,
+      key_exchange: connection.key_exchange,
       server_cert_fingerprint: connection.server_cert_fingerprint,
       server_cert_subject: connection.server_cert_subject,
       server_cert_issuer: connection.server_cert_issuer,

@@ -9,14 +9,16 @@ defmodule Alternera.Proxy.TlsInfoExtractor do
   require Logger
 
   alias Alternera.SSL.CertificateExtractor
+  alias Alternera.SSL.KeyExchange
 
   @proxy_cert_cache :proxy_cert_info_cache
 
   @doc """
   Extract TLS connection information from an SSL socket.
 
-  Returns a map with `:tls_version`, `:cipher_suite`, `:sni_hostname`, and
-  `:tls_session_resumed`. Returns an empty map if extraction fails.
+  Returns a map with `:tls_version`, `:cipher_suite`, `:sni_hostname`,
+  `:tls_session_resumed` and `:key_exchange` (the group's IANA name, see
+  `Alternera.SSL.KeyExchange`). Returns an empty map if extraction fails.
   """
   @spec extract_tls_info(:ssl.sslsocket()) :: map()
   def extract_tls_info(ssl_socket) do
@@ -24,14 +26,16 @@ defmodule Alternera.Proxy.TlsInfoExtractor do
            :protocol,
            :selected_cipher_suite,
            :sni_hostname,
-           :session_resumption
+           :session_resumption,
+           :selected_group
          ]) do
       {:ok, info} ->
         %{
           tls_version: format_tls_version(info[:protocol]),
           cipher_suite: format_cipher_suite(info[:selected_cipher_suite]),
           sni_hostname: format_sni_hostname(info[:sni_hostname]),
-          tls_session_resumed: normalize_session_resumption(info[:session_resumption])
+          tls_session_resumed: normalize_session_resumption(info[:session_resumption]),
+          key_exchange: KeyExchange.name(info[:selected_group])
         }
 
       {:error, reason} ->
