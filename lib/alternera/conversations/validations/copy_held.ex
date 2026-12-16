@@ -2,7 +2,10 @@ defmodule Alternera.Conversations.Validations.CopyHeld do
   @moduledoc """
   A message whose copy was mailed in the last hour is kept until the hour
   is over. The hourly copy limit (`Threads`) counts these messages, so
-  deleting them would let a member send more copies than the limit.
+  deleting them through `:delete` would let a member send more copies
+  than the limit. It guards that action only: a message removed with its
+  request, system or person (the database's cascade) still leaves the
+  count, which only a tenant admin can do.
   """
 
   use Ash.Resource.Validation

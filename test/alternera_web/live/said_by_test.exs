@@ -119,6 +119,25 @@ defmodule AlterneraWeb.SaidByTest do
     assert mail.text_body =~ "Your answer goes to the same conversation, in your name."
   end
 
+  test "a long or multi-line recorder name goes into From as one short line", ctx do
+    long = create_user(%{name: "Kim\nBerg " <> String.duplicate("x", 100)})
+    create_membership(long, ctx.tenant, "tenant_admin")
+
+    {:ok, _message, :sent} =
+      Threads.record_said(ctx.tenant.id, long, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Short From.",
+        copy: true
+      })
+
+    assert_receive {:email, %{subject: "What you said" <> _, from: {from, _address}}}
+    [_sender, recorder] = String.split(from, ", for ", parts: 2)
+    refute recorder =~ "\n"
+    assert String.length(recorder) == 60
+    assert recorder =~ ~r/^Kim Berg x+…$/
+  end
+
   test "without the copy ticked, nothing is mailed and the line says so", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
 

@@ -566,7 +566,7 @@ defmodule Alternera.Conversations.Threads do
 
     mail =
       new()
-      |> from({"#{sender_name}, for #{recorder}", sender_address})
+      |> from({"#{sender_name}, for #{display_name(recorder)}", sender_address})
       |> to({person.name, address})
       |> subject("What you said #{how} on #{day}")
       |> text_body("""
@@ -602,6 +602,13 @@ defmodule Alternera.Conversations.Threads do
   end
 
   defp local(at, _actor), do: at
+
+  # A name as it goes into the From header: one line, at most 60
+  # characters.
+  defp display_name(name) do
+    name = name |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
+    if String.length(name) > 60, do: String.slice(name, 0, 59) <> "…", else: name
+  end
 
   defp how_words(:call), do: "on a call"
   defp how_words(:meeting), do: "in a meeting"
