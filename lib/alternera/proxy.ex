@@ -24,6 +24,9 @@ defmodule Alternera.Proxy do
     resource Alternera.Proxy.ReverseSite
     resource Alternera.Proxy.ReverseSiteHostname
     resource Alternera.Proxy.ClientLimits.Usage
+    resource Alternera.Proxy.ClientUse.Minute
+    resource Alternera.Proxy.ClientUse.Refusal
+    resource Alternera.Proxy.ClientUse.UnknownKey
     resource Alternera.Testing.Test
 
     resource Alternera.Proxy.PassthroughStats

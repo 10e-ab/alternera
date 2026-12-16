@@ -168,7 +168,8 @@ member ones, cut to what their parts allow:
   request and which of their systems it is about. It reaches the team as
   a submitted request, with their words as its first message.
 - **A client** whose keys they handle (see below): its plan, what it has
-  used today, the APIs it may call, its keys and what happened with them.
+  used and had refused, the APIs it may call, its keys and what happened
+  with them.
 
 Later they sign in on the sign-in page, with their password or
 with **Send me a link**; the page says the same whether or not the address
@@ -209,6 +210,21 @@ the header, and on its page:
   stop; the old one then offers **End it now**.
 - **End it now** and **Remove** stop a key at once, after a second click
   to be sure.
+- **Last used** on each key is the minute it last signed a call in.
+- **What it has used** shows its plan's calls today against the limit,
+  the busiest minute today (against the calls a minute the plan allows)
+  and its calls a day over 30 days. **What it may call** adds each API's
+  calls in 7 days, when no other API of the client shares its site.
+- **Refused in 7 days** counts its refused calls by reason, each with
+  the last one's time and address: more calls in a minute or a day than
+  its plan allows (with **Ask for a higher limit**), a key that was
+  turned off or had ended, a site it may not call, and one of its
+  removed keys, so something still sends a key that was taken away. A
+  tenant keeps at most 1,000 unknown keys and addresses a day, so on a
+  day flooded with made-up keys a removed one may not show.
+- Every client is counted, on a plan or not. The counts are kept once a
+  minute, so the page is up to two minutes behind; calls a minute are
+  kept 31 days, refusals 90.
 - **What happened with the keys** lists who made, replaced, ended and
   removed which key, and when, to the minute; a person is named by their
   name, or else by their address. You see the same list in the client's API keys

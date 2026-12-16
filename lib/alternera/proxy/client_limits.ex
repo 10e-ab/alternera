@@ -13,7 +13,9 @@ defmodule Alternera.Proxy.ClientLimits do
   and one the quota refuses takes nothing of the rate.
 
   An internal replay (no client reference) and a client with no plan are not
-  counted.
+  counted against a plan. Every request of a client, on a plan or not, is
+  counted for its page by `Proxy.ClientUse`: a call when it passes, a
+  refusal by reason when it does not.
 
   Each refusal emits `[:alternera, :client_limits, :refused]` with
   `count: 1` and `tenant_id`, `bucket`, `plan_id` and `reason`.
@@ -29,6 +31,7 @@ defmodule Alternera.Proxy.ClientLimits do
   alias Alternera.Proxy.ClientLimits.Quota
   alias Alternera.Proxy.ClientLimits.Rate
   alias Alternera.Proxy.ClientLimits.Refusals
+  alias Alternera.Proxy.ClientUse
   alias Alternera.Repo
 
   # A client's usage in the current day and month windows, and its reset.
@@ -110,17 +113,26 @@ defmodule Alternera.Proxy.ClientLimits do
       owner = if Keyword.get(opts, :defer_remote, false) and plan.rate, do: Rate.remote_owner(key)
 
       if owner do
-        {{:deferred, %{plan: plan, key: key, scope: scope, owner: owner}}, plan.id}
+        {{:deferred, %{plan: plan, key: key, scope: scope, owner: owner, address: client_ip}},
+         plan.id}
       else
-        {run_check(plan, key, scope, opts), plan.id}
+        {run_check(plan, key, scope, Keyword.put(opts, :address, client_ip)), plan.id}
       end
     else
-      _ -> {:unlimited, nil}
+      _ ->
+        ClientUse.call(tenant_id, ClientUse.site(scope), auth_info)
+        {:unlimited, nil}
     end
   end
 
   @typedoc "A check `check_with_plan/5` left for `check_deferred/1`."
-  @opaque deferred :: %{plan: map(), key: tuple(), scope: scope(), owner: node()}
+  @opaque deferred :: %{
+            plan: map(),
+            key: tuple(),
+            scope: scope(),
+            owner: node(),
+            address: String.t() | tuple() | nil
+          }
 
   @doc """
   Runs a check that `check_with_plan/5` deferred: with `defer_remote: true`
@@ -131,15 +143,31 @@ defmodule Alternera.Proxy.ClientLimits do
   """
   @spec check_deferred(deferred()) ::
           {:ok, fields()} | {:refuse, reason(), pos_integer(), fields()}
-  def check_deferred(%{plan: plan, key: key, scope: scope, owner: owner}),
-    do: run_check(plan, key, scope, owner: owner)
+  def check_deferred(%{plan: plan, key: key, scope: scope, owner: owner} = deferred),
+    do: run_check(plan, key, scope, owner: owner, address: Map.get(deferred, :address))
 
   defp run_check(plan, {tenant_id, _bucket, _client_ref} = key, scope, opts) do
     plan
     |> count(key, opts)
     |> tap(&refused(&1, plan, tenant_id, scope))
     |> tap(&Refusals.record(&1, key))
+    |> tap(&client_use(&1, key, scope, Keyword.get(opts, :address)))
   end
+
+  # The client's page counts a passing request as a call and a refused one
+  # by its reason (`Proxy.ClientUse`); a subject or an address is no client.
+  defp client_use(
+         {:refuse, reason, _retry_ms, _fields},
+         {tenant_id, _b, "client:" <> id},
+         scope,
+         address
+       ),
+       do: ClientUse.refused(tenant_id, ClientUse.site(scope), id, reason, address)
+
+  defp client_use(_result, {tenant_id, _bucket, "client:" <> id}, scope, _address),
+    do: ClientUse.client_call(tenant_id, ClientUse.site(scope), id)
+
+  defp client_use(_result, _key, _scope, _address), do: :ok
 
   defp refused({:refuse, reason, _retry_ms, _fields}, plan, tenant_id, scope) do
     :telemetry.execute([:alternera, :client_limits, :refused], %{count: 1}, %{

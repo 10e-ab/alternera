@@ -882,6 +882,13 @@ is logged and refuses the request. A change to a key or its user drops the
 user's entries on the node that made it
 (`Authenticator.invalidate_client_cache/1`, `ApiKeySignIn.forget_user/1`),
 a tenant change drops the tenant's; other nodes follow within that TTL.
+Each attempt is also counted for the client's page (<<client-use>>): a key
+that signs in notes its minute, one turned off or past its end counts as
+the refusal `:key_ended` and one at a site its client may not use as
+`:site_not_allowed`, both with the address; a key nobody has counts for
+the tenant by its first 17 characters (`ClientApiKey.hint/1`) and the
+address. A key of another tenant, a disabled tenant and an inactive client
+are not counted.
 
 ==== JWTs from trusted issuers
 
@@ -1144,7 +1151,7 @@ methods. It signs in when `typ` is `at+jwt` or
 `kid` names in `ClientIdentityToken.key_set/1` verifies it, `exp` and `nbf`
 hold with the leeway of `JwtSignIn.check_time/1`, an `aud` whose host
 `SiteCache.match/1` resolves to this site, and
-`ApiKeySignIn.key_by_id/3` finds the key `alternera_key_id` names still
+`ApiKeySignIn.key_by_id/4` finds the key `alternera_key_id` names still
 signing in at the site as the user `sub` names. That lookup is cached in
 `:proxy_api_key_sign_in` under `{:key_id, id}` and dropped with the user's
 other entries, so a revoked key, a user turned off or a site taken from
@@ -1515,10 +1522,102 @@ broadcasts `{:client_limits_reset, tenant_id, client_ref, origin}` on the
 client limits topic, on which every other node's `ClientLimits.Plans`
 drops the client's rate, pending quota and refusal rows the same way.
 
-The four processes (`Rate`, `Refusals`, `Plans`, `Flusher`) and the `:pg`
-scope `Refusals` joins, started before it, run under
-`ClientLimits.Supervisor`, after `AuthRateLimiter` in `Proxy.Supervisor`,
-one for one; each owns its table, so a restart starts it empty.
+The five processes (`Rate`, `Refusals`, `Plans`, `Flusher`,
+`ClientUse.Flusher`) and the `:pg` scope `Refusals` joins, started before
+it, run under `ClientLimits.Supervisor`, after `AuthRateLimiter` in
+`Proxy.Supervisor`, one for one; each owns its tables, so a restart starts
+them empty.
+
+[[client-use]]
+==== What every client did
+
+`Proxy.ClientUse` counts every client, on a plan or not, for the guest's
+client page (`GuestLive.Client`). A request counts when its `auth_info`
+names a `client_id` and its method is not `"internal"`; anonymous calls,
+an issuer's subjects and replays pay one pattern match. `check_with_plan/5`
+counts a call when the client has no plan, and `run_check/4` counts the
+outcome when it has one: a call when it passes, the refusal reason
+(`:rate_limited`, `:quota_exceeded`) with the client address when it does
+not. The deferred check carries the address in its term so the second
+half counts it the same way. An HTTP/2 stream whose check was deferred
+(`limited_stream/6`) is counted when its decision task runs
+`check_deferred/1`; a stream reset before that is counted neither here
+nor against its plan, and never reaches a pipeline or the upstream.
+
+`ApiKeySignIn` counts at sign-in: a key that signs in, at a site
+(`resolve/3`), through a token minted from it (`key_by_id/4`) or at the
+token endpoint (`resolve_client/2`), notes its last use; a key turned off
+or past its end (`:key_ended`) or one whose client may not call the site
+(`:site_not_allowed`) is a refusal with the address when known; a key
+nobody has is counted for the tenant by its SHA-256 (`ClientApiKey.hash/1`,
+already computed for the lookup) and address.
+
+Four public ETS tables, owned by `ClientUse.Flusher`:
+
+* `:client_use_calls`, `{{tenant_id, client_id, site, minute}, atomics}`,
+  `site` a reverse site's id or `:forward`. A call is one `:ets.lookup/2`
+  and one `:atomics.add/3`; the first call of a client in a minute makes
+  the row with `:ets.insert_new/2`. One row per busy client would
+  serialise every scheduler on its lock under `:ets.update_counter/4`,
+  which is why the count is an array (`ClientLimits.Quota` measured it).
+* `:client_use_refusals`, `{{tenant_id, client_id, site, reason, day},
+  count, last_s, address}`, and `:client_use_unknown_keys`,
+  `{{tenant_id, key_hash, address, day}, count, last_s, nil}`: counted with
+  `:ets.update_counter/4` and the example written after it, on the refusal
+  path only.
+* `:client_use_keys`, `{key_id, minute}`: one `:ets.lookup/2` per signed-in
+  request and an insert once a minute per key.
+* `:client_use_unknown_tenants`, `{{tenant_id, day}, new_rows}`: a tenant
+  makes at most 1,000 new unknown-key rows between two flushes, so a flood
+  of made-up keys at one tenant cannot fill `:client_use_unknown_keys` for
+  the others. The flusher empties it after writing the unknown keys.
+
+The tables hold at most 200,000, 50,000, 50,000 and 100,000 rows; past
+that a new row is not made and the request is answered uncounted, and the
+flusher logs a warning once while a table stays full. A count made while
+the flusher is not running is dropped (the `ArgumentError` of a missing
+table is rescued).
+
+Every `flush_ms` under `:client_use` (60,000) the flusher writes:
+
+* the rows of minutes that are over into `client_use_minutes` (`calls =
+  calls + EXCLUDED.calls`), then deletes them; the current minute waits.
+  A call descheduled across the end of its minute between its lookup and
+  its add can be lost with the deleted row;
+* refusals into `client_refusals`, one row per tenant, client, bucket,
+  reason and UTC day with `refused` and the newest example
+  (`example_at`, `example_address`), then takes what it wrote out of each
+  row with `:ets.update_counter/3` and drops rows at 0;
+* unknown keys into `client_unknown_keys` the same way, a new key or
+  address only while the tenant has fewer than `unknown_keys_per_day`
+  (1,000) rows that day, checked per write of up to 500 rows, so one
+  write can pass it by that much; a flood of random keys can fill the day
+  first, and a removed key sent after it is then not shown that day;
+* each key's minute into `client_api_keys.last_used_at` when later than
+  the stored one.
+
+Rows of a client or tenant deleted since they were counted, or with an
+id that is no UUID (logged), are left out of the insert and dropped. Writes go in chunks of 500 rows; a failed one
+is logged and its counts kept for the next tick. Each node adds its own
+counts, so the database holds the cluster's sum. Once an hour the flusher
+deletes minutes older than `minutes_retention_days` (31) and refusals,
+unknown keys and removed keys' hashes older than `refusals_retention_days`
+(90). The flusher traps exits and, when its supervisor stops it (shutdown
+15,000 ms), writes everything it holds, the current minute's calls too, so
+a deploy or restart does not leave a gap. After a tick that
+wrote rows it emits `[:alternera, :client_use, :flush]` with `rows` and
+`duration`.
+
+The readers are SQL over those tables: `calls_a_day/4` (UTC days, missing
+days 0), `busiest_minute/3`, `calls_a_site/3`, `refusals/3` (per reason,
+the newest example) and `unknown_keys/3`, which joins the unknown keys to
+`client_api_keys_removed` by hash and keeps the client's. That table
+(`Accounts.RemovedClientApiKey`) gets a key's id, hash, hint and the time
+when the key is destroyed (`Changes.KeepRemovedClientApiKey`, in the
+destroy's transaction), because the key's versions leave the hash out.
+Matching by hash, not by the hint (the prefix and four characters), keeps
+another client's leftover traffic and its addresses off the page. What the current minute counted is not in the database until
+it is flushed, so the page lags up to two minutes.
 
 === Write errors
 

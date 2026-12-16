@@ -3035,6 +3035,12 @@ html:has([data-modal-panel]) {
   .alternera-home-log-stacked li { grid-template-columns: minmax(0, 1fr); }
   .alternera-home-log time { color: var(--alternera-page-muted); font-size: 12.5px; padding-top: 2px; }
   .alternera-home-log small { display: block; color: var(--alternera-page-muted); font-size: 12.5px; }
+  /* A client's refusals: the count, the reason with its example, an action. */
+  .alternera-home-refused li { grid-template-columns: 56px minmax(0, 1fr) auto; align-items: start; padding: 10px 0; }
+  .alternera-home-refused-n { font-size: 16px; font-weight: 650; text-align: right; }
+  /* A client's calls a day: 30 thin bars on one baseline. */
+  .alternera-home-days { display: flex; align-items: flex-end; gap: 3px; height: 48px; margin: 12px 0 4px; }
+  .alternera-home-days i { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--alternera-page-accent, #2563eb); opacity: .8; }
   /* Mail forwarded to Alternera (plan 072 phase 8) */
   .alternera-mailto { line-height: 1.7; font-size: 13.5px; color: var(--alternera-page-muted); background: var(--alternera-page-soft, transparent); border: 1px solid var(--alternera-page-line); border-radius: 8px; padding: 10px 14px; margin-bottom: 20px; max-width: 80ch; }
   .alternera-mailto code { color: var(--alternera-page-text); font-size: 13px; }

@@ -37,7 +37,7 @@ defmodule Alternera.Proxy.AccessToken do
   tenant's key set (`ClientIdentityToken.key_set/1`), `exp` and `nbf` hold
   (`JwtSignIn.check_time/1`), an `aud` names this site (its host resolves
   to the site through `SiteCache.match/1`), and its key still signs in at
-  the site (`ApiKeySignIn.key_by_id/3`) as the user `sub` names. Revoking
+  the site (`ApiKeySignIn.key_by_id/4`) as the user `sub` names. Revoking
   the key, turning the user off or taking the site from its list stops the
   token within `client_api_key_cache_ttl_ms`, as it stops the key. The
   scopes are the token's that the user still holds.
@@ -297,7 +297,7 @@ defmodule Alternera.Proxy.AccessToken do
          {:ok, claims} <- verify_signature(tenant_id, header["kid"], token),
          :ok <- JwtSignIn.check_time(claims),
          :ok <- check_audience(claims["aud"], reverse.site_id),
-         {:ok, client} <- check_key(claims, reverse.site_id, tenant_id) do
+         {:ok, client} <- check_key(claims, reverse, tenant_id) do
       {:ok,
        %{
          method: :tenant_token,
@@ -368,9 +368,9 @@ defmodule Alternera.Proxy.AccessToken do
 
   defp names_site?(_aud, _site_id), do: false
 
-  defp check_key(%{"alternera_key_id" => key_id, "sub" => sub}, site_id, tenant_id)
+  defp check_key(%{"alternera_key_id" => key_id, "sub" => sub}, reverse, tenant_id)
        when is_binary(key_id) and is_binary(sub) do
-    case ApiKeySignIn.key_by_id(key_id, site_id, tenant_id) do
+    case ApiKeySignIn.key_by_id(key_id, reverse.site_id, tenant_id, Map.get(reverse, :client_ip)) do
       {:ok, %{client_id: ^sub} = client} -> {:ok, client}
       {:ok, _other} -> {:error, "key #{key_id} is another client's"}
       {:error, detail} -> {:error, detail}
@@ -378,5 +378,5 @@ defmodule Alternera.Proxy.AccessToken do
     end
   end
 
-  defp check_key(_claims, _site_id, _tenant_id), do: {:error, "no sub or alternera_key_id"}
+  defp check_key(_claims, _reverse, _tenant_id), do: {:error, "no sub or alternera_key_id"}
 end
