@@ -110,13 +110,24 @@ defmodule AlterneraWeb.SaidByTest do
 
     assert_receive {:email, %{subject: "What you said on a call on 16 Dec"} = mail}
     assert mail.to == [{"Sam Cole", ctx.sam.email}]
-    assert mail.text_body =~ "Tom Baker wrote down what you said on a call on 16 Dec at 14:30"
+    assert mail.text_body =~ "Tom Baker wrote down what you said on a call on 16 Dec at 14:30 UTC"
     assert mail.text_body =~ "about the request Stock levels every 5 minutes"
     assert mail.text_body =~ "> Every 5 minutes is fine"
     # An answer goes to the request's own address, so it lands here.
     {"", reply_to} = mail.reply_to
     assert reply_to =~ ~r/^req-/
     assert mail.text_body =~ "Your answer goes to the same conversation, in your name."
+  end
+
+  test "a member's own name, typed in another case, is their own word", ctx do
+    {:ok, message} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :note,
+        body: "Mine.",
+        author_name: "tom baker"
+      })
+
+    assert message.recorded_by == nil
   end
 
   test "a long or multi-line recorder name goes into From as one short line", ctx do
@@ -333,7 +344,7 @@ defmodule AlterneraWeb.SaidByTest do
     assert message.said_at == ~U[2026-12-16 13:30:00.000000Z]
     assert has_element?(view, "#message-#{message.id}", "16 Dec, 14:30")
     assert_receive {:email, %{subject: "What you said on a call" <> _, text_body: text}}
-    assert text =~ "on 16 Dec at 14:30"
+    assert text =~ "on 16 Dec at 14:30 CET"
   end
 
   test "a person's tab opens on About when they said nothing yet", ctx do

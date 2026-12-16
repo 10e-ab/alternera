@@ -548,7 +548,8 @@ defmodule Alternera.Conversations.Threads do
     how = how_words(message.kind)
     said_at = local(message.said_at, actor)
     day = Calendar.strftime(said_at, "%-d %b")
-    at = Calendar.strftime(said_at, "%H:%M")
+    # With the zone, since the person may read it in another one.
+    at = Calendar.strftime(said_at, "%H:%M %Z")
 
     answer =
       if opts[:reply_to],

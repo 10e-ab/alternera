@@ -90,7 +90,7 @@ for. The result is `:sent`, `:not_sent` (a copy was asked for and did not
 go, a name with no one in People included) or `:none` (no copy asked for,
 a mail, or an assistant's word). The mail
 (`Threads.copy_mail/6`) is from the configured sender named "…, for" the
-recorder, quotes the body, gives the time in the recorder's own `timezone`, and
+recorder, quotes the body, gives the time in the recorder's own `timezone` with its abbreviation, and
 replies to `opts[:reply_to]`: the
 subject's inbound address from `Threads.copy_context/3` (a request's or a
 system's `MailAddresses` address, so an answer arrives through `Inbound`

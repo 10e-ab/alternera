@@ -36,10 +36,12 @@ defmodule Alternera.Conversations.Changes.DefaultAuthor do
   defp recorded_by(changeset, _name, nil), do: changeset
 
   defp recorded_by(changeset, name, actor) do
-    case actor_name(actor) do
-      ^name -> changeset
-      member -> Ash.Changeset.force_change_attribute(changeset, :recorded_by, member)
-    end
+    member = actor_name(actor)
+
+    # Their own name, however it was typed, is their own word.
+    if String.downcase(to_string(member)) == String.downcase(name),
+      do: changeset,
+      else: Ash.Changeset.force_change_attribute(changeset, :recorded_by, member)
   end
 
   defp actor_name(%{system: true}), do: "Alternera"
