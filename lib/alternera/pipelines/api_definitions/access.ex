@@ -344,7 +344,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
         :outside -> []
       end
     end)
-    |> Enum.max_by(fn {entry, _path} -> String.length(entry.base_path || "") end, fn -> nil end)
+    |> Enum.max_by(fn {entry, _path} -> byte_size(entry.base_path || "") end, fn -> nil end)
   end
 
   # `BasePath.strip/2`, the base path's case ignored: `/SHOP/admin` is
