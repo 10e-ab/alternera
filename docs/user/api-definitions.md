@@ -793,7 +793,10 @@ tab of the definition opened in the Workbench.
 **Check every request to this API** turns it on. The proxy then checks
 every request to one of the definition's hosts whose path is under its
 base path, before any pipeline runs and whether or not a pipeline takes
-the request:
+the request. A path outside the base path is not this definition's to
+check: with a base path of `/shop`, a request to `/admin` at the same
+host goes on to the pipelines, whose own access settings decide, unless
+another definition at that host covers it.
 
 - The request must be one of the document's operations: its method and
   path. A `HEAD` counts as the `GET` at its path, and an `OPTIONS` at a
