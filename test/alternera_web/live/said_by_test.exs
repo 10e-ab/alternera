@@ -188,6 +188,15 @@ defmodule AlterneraWeb.SaidByTest do
              {"Robin Gray", nil, "Lee Park"}
 
     assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "Robin Gray")
+
+    # A copy asked for with no one in People to send it to says so.
+    assert {:ok, _message, :not_sent} =
+             Threads.record_said(ctx.tenant.id, member, {:intake, ctx.request.id}, %{
+               name: "Robin Gray",
+               how: :call,
+               body: "Copy, please.",
+               copy: true
+             })
   end
 
   test "nothing written adds nobody to People", ctx do

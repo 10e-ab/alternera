@@ -292,12 +292,25 @@ defmodule Alternera.Conversations.Threads do
     with {:ok, message} <- add_message(tenant_id, actor, subject, message_attrs) do
       # A copy goes only to the person the message is theirs: never for an
       # assistant's own word, nor for a name with no one in People.
-      if attrs[:copy] == true and attrs.how != :mail and person != nil and
-           message.author_person_id == person.id do
-        {copy, message} = send_copy(message, person, actor, opts)
-        {:ok, message, copy}
-      else
-        {:ok, message, :none}
+      # A copy asked for that has no one to go to is `:not_sent`, so the
+      # caller can say why.
+      cond do
+        attrs[:copy] != true or attrs.how == :mail ->
+          {:ok, message, :none}
+
+        person == nil ->
+          Logger.warning(
+            "Conversations: no copy of message #{message.id}: #{inspect(message.author_name)} is not in People"
+          )
+
+          {:ok, message, :not_sent}
+
+        message.author_person_id == person.id ->
+          {copy, message} = send_copy(message, person, actor, opts)
+          {:ok, message, copy}
+
+        true ->
+          {:ok, message, :none}
       end
     end
   end

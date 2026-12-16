@@ -74,7 +74,9 @@ running at once see each other's claims and together never pass the
 limit. A claim over the limit, a failed count or a mail that does not go
 clears `copy_sent_to` and `copy_sent_at` again. A message with no `author_user_id` (the
 system, a key with no user) sends no copy: there is no one to count it
-for. The mail
+for. The result is `:sent`, `:not_sent` (a copy was asked for and did not
+go, a name with no one in People included) or `:none` (no copy asked for,
+a mail, or an assistant's word). The mail
 (`Threads.copy_mail/6`) is from the configured sender named "…, for" the
 recorder, quotes the body, gives the time in the recorder's own `timezone`, and
 replies to `opts[:reply_to]`: the
