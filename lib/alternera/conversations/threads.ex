@@ -29,6 +29,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Landscape.Person
   alias Alternera.Landscape.Systems
   alias Alternera.MailAddresses
+  alias Alternera.Repo
   alias Alternera.SystemSettings
 
   @type subject :: {:intake | :system | :person, String.t()}
@@ -268,10 +269,21 @@ defmodule Alternera.Conversations.Threads do
   @spec record_said(String.t(), term(), subject(), map(), keyword()) ::
           {:ok, Message.t(), :sent | :not_sent | :none} | {:error, term()}
   def record_said(tenant_id, actor, subject, attrs, opts \\ []) do
+    name = attrs |> Map.get(:name, "") |> to_string() |> String.trim()
+
     # Refused before anyone is added to People for it.
-    if String.trim(to_string(attrs[:body] || "")) == "",
-      do: {:error, "Write what was said"},
-      else: write_down(tenant_id, actor, subject, attrs, opts)
+    cond do
+      String.trim(to_string(attrs[:body] || "")) == "" ->
+        {:error, "Write what was said"}
+
+      # An id names someone in People; one that names nobody is refused
+      # rather than kept as the author's name.
+      match?({:ok, _}, Ecto.UUID.cast(name)) and person_named(tenant_id, actor, name) == nil ->
+        {:error, "No one in People has the id #{name}"}
+
+      true ->
+        write_down(tenant_id, actor, subject, attrs, opts)
+    end
   end
 
   defp write_down(tenant_id, actor, subject, attrs, opts) do
@@ -429,13 +441,15 @@ defmodule Alternera.Conversations.Threads do
     end
   end
 
-  defp set_copy(message, actor, address),
+  # `:copy_sent` is forbidden to every actor (a member could otherwise
+  # clear their own claims and so the limit); only this module sets it.
+  defp set_copy(message, _actor, address),
     do:
       Ash.update(
         message,
         %{copy_sent_to: address, copy_sent_at: address && DateTime.utc_now()},
         action: :copy_sent,
-        actor: actor,
+        authorize?: false,
         tenant: message.tenant_id
       )
 
@@ -456,15 +470,21 @@ defmodule Alternera.Conversations.Threads do
   # Within the limit: the recorder's claimed copies in the last hour, this
   # one included, are at most `@copies_per_hour`. A count that fails is
   # over the limit.
-  defp within_limit(%{author_user_id: user_id, tenant_id: tenant_id}) do
+  defp within_limit(%{author_user_id: user_id}) do
     since = DateTime.add(DateTime.utc_now(), -3600, :second)
 
-    Message
-    |> Ash.Query.filter(
-      author_user_id == ^user_id and not is_nil(copy_sent_to) and copy_sent_at > ^since
-    )
-    |> Ash.count(tenant: tenant_id, authorize?: false)
-    |> case do
+    # Counted across every tenant: the limit guards the installation's one
+    # sender, which a member of several tenants shares between them.
+    import Ecto.Query, only: [from: 2]
+
+    query =
+      from m in "conversation_messages",
+        where:
+          m.author_user_id == type(^user_id, :binary_id) and not is_nil(m.copy_sent_to) and
+            m.copy_sent_at > ^since,
+        select: count()
+
+    case count_copies(query) do
       {:ok, count} when count <= @copies_per_hour ->
         :ok
 
@@ -475,6 +495,13 @@ defmodule Alternera.Conversations.Threads do
         Logger.error("Conversations: counting the copies of #{user_id} failed: #{inspect(error)}")
         {:error, :over_limit}
     end
+  end
+
+  # A count that fails is reported, so the limit fails closed.
+  defp count_copies(query) do
+    {:ok, Repo.one(query)}
+  rescue
+    error -> {:error, error}
   end
 
   @doc false

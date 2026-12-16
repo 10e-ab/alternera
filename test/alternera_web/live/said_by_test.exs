@@ -363,7 +363,7 @@ defmodule AlterneraWeb.SaidByTest do
     assert {unknown.author_name, unknown.author_person_id} == {"nobody@example.com", nil}
     assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "nobody@example.com")
 
-    assert {:ok, _message, :none} =
+    assert {:error, "No one in People has the id " <> _} =
              Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
                name: Ecto.UUID.generate(),
                how: :chat,
@@ -372,6 +372,56 @@ defmodule AlterneraWeb.SaidByTest do
 
     {:ok, people} = People.list(ctx.tenant.id, ctx.admin)
     assert Enum.map(people, & &1.name) == ["Sam Cole"]
+  end
+
+  test "copy_sent is never open to an actor, so no one clears their own copies", ctx do
+    {:ok, message, :sent} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Mine.",
+        copy: true
+      })
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.update(message, %{copy_sent_to: nil, copy_sent_at: nil},
+               action: :copy_sent,
+               actor: ctx.admin,
+               tenant: ctx.tenant.id
+             )
+  end
+
+  test "the copy limit counts a member's copies in every tenant", ctx do
+    other = create_tenant(%{name: "Second tenant"})
+    create_membership(ctx.admin, other, "tenant_admin")
+    {:ok, types} = Types.list(other.id, ctx.admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+    {:ok, request} =
+      Ash.create(
+        Alternera.Intakes.Intake,
+        %{intake_type_id: type.id, title: "Elsewhere"},
+        action: :start,
+        actor: ctx.admin,
+        tenant: other.id
+      )
+
+    {:ok, _sam} =
+      People.create(other.id, ctx.admin, %{name: "Sam Cole", email: ctx.sam.email})
+
+    say = fn tenant_id, subject ->
+      Threads.record_said(tenant_id, ctx.admin, subject, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Here and there.",
+        copy: true
+      })
+    end
+
+    for _ <- 1..20,
+        do: assert({:ok, _message, :sent} = say.(ctx.tenant.id, {:intake, ctx.request.id}))
+
+    assert {:ok, _message, :not_sent} = say.(other.id, {:intake, request.id})
   end
 
   test "one member mails at most 20 copies an hour", ctx do

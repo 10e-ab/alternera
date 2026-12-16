@@ -57,8 +57,8 @@ clears `drafted`. `:import` is the system actor's only; `:copy_sent` sets
 `add_message` with an `author` and a kind of `mail`, `chat`, `call` or
 `meeting`. It finds the person in People: by id when the name is a UUID, by
 `email` when it holds an `@`, else by `name`, each compared with case
-folded in the query; an id or an address that matches nobody is kept as
-typed and never added. When a name matches nobody, a tenant admin (`People.can_create?/2`, the `:create`
+folded in the query; an id that matches nobody is refused ("No one in People has the id
+…"); an address that matches nobody is kept as typed and never added. When a name matches nobody, a tenant admin (`People.can_create?/2`, the `:create`
 policy asked on a changeset that carries the tenant) adds one with just
 the name, and anyone else keeps the typed name with no person. The
 message is added with `kind` the way it was said.
@@ -69,10 +69,14 @@ assistant's own word is never mailed as someone else's), they have an `email`, `
 recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
 mailed in the last hour. The copy is claimed first (`copy_sent_to` set by
 `:copy_sent`), then the recorder's messages with `copy_sent_to` set and
-`copy_sent_at` within the hour are counted, this one included, so adds
+`copy_sent_at` within the hour are counted across every tenant (the
+limit guards the installation's one sender), this one included, so adds
 running at once see each other's claims and together never pass the
 limit. A claim over the limit, a failed count or a mail that does not go
-clears `copy_sent_to` and `copy_sent_at` again. A message with no `author_user_id` (the
+clears `copy_sent_to` and `copy_sent_at` again. The `:copy_sent` action
+is forbidden to every actor and run only by `Threads` with
+`authorize?: false`, so no one can clear their own copies to reset the
+count. A message with no `author_user_id` (the
 system, a key with no user) sends no copy: there is no one to count it
 for. The result is `:sent`, `:not_sent` (a copy was asked for and did not
 go, a name with no one in People included) or `:none` (no copy asked for,

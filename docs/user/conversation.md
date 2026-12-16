@@ -58,7 +58,7 @@ you in their name:
   ticked to start with. They answer the mail if it is wrong: with mail
   forwarded to Alternera, the answer lands in the same conversation in
   their name; without, it goes to you. A mail is never copied, since it is their own word already. One member
-  mails at most 20 copies an hour.
+  mails at most 20 copies an hour, across all their tenants.
 
 The message shows their name. Under it, **Recorded by** says who wrote it
 down and when, and whether they were mailed a copy. A copy that cannot be

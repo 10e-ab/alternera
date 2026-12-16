@@ -158,12 +158,18 @@ defmodule Alternera.Conversations.Message do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    policy action([:add, :suggest, :settle, :copy_sent]) do
+    policy action([:add, :suggest, :settle]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: @members}
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
     policy action(:import) do
+      forbid_if always()
+    end
+
+    # Set only by `Threads` (authorize? false): a member who could clear
+    # their own copies could reset the hourly copy limit.
+    policy action(:copy_sent) do
       forbid_if always()
     end
 
