@@ -22,12 +22,22 @@ defmodule Alternera.Conversations.Threads do
 
   alias Alternera.Conversations.Document
   alias Alternera.Conversations.Message
+  alias Alternera.Email
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
+  alias Alternera.Landscape.People
+  alias Alternera.Landscape.Person
+  alias Alternera.Landscape.Systems
+  alias Alternera.MailAddresses
+  alias Alternera.SystemSettings
 
   @type subject :: {:intake | :system | :person, String.t()}
 
   @subject_field %{intake: :intake_id, system: :system_id, person: :person_id}
+  # How many copies one member may have mailed in an hour: a copy comes
+  # from the installation's own sender, so it is not a way to mail anyone
+  # anything at will.
+  @copies_per_hour 20
   @list_limit 500
 
   # ---- Reading --------------------------------------------------------------
@@ -49,6 +59,50 @@ defmodule Alternera.Conversations.Threads do
       {:ok, messages}
     end
   end
+
+  @doc """
+  A person's messages narrowed: `"said"`, what they said; `"about"`, what
+  is written about them. Any other subject or choice keeps them all.
+  """
+  @spec only([map()], subject(), String.t() | nil) :: [map()]
+  def only(messages, {:person, id}, "said"),
+    do: Enum.filter(messages, &(&1.author_person_id == id))
+
+  def only(messages, {:person, id}, "about"), do: Enum.filter(messages, &(&1.person_id == id))
+  def only(messages, _subject, _which), do: messages
+
+  @doc """
+  What a copy of a message on a subject says it is about and where its
+  answers go (`record_said/5`'s options): a request's title and address,
+  a system's name and address, nothing for a person.
+  """
+  @spec copy_context(String.t(), term(), subject()) :: keyword()
+  def copy_context(tenant_id, actor, {:intake, id}) do
+    case Submissions.get(tenant_id, actor, id) do
+      {:ok, %{} = intake} ->
+        [
+          about: "the request #{intake.title}",
+          reply_to: MailAddresses.for_request(tenant_id, intake)
+        ]
+
+      other ->
+        Logger.warning("Conversations: no copy context for request #{id}: #{inspect(other)}")
+        []
+    end
+  end
+
+  def copy_context(tenant_id, actor, {:system, id}) do
+    case Systems.get(tenant_id, actor, id) do
+      {:ok, %{} = system} ->
+        [about: "the #{system.name}", reply_to: MailAddresses.for_system(tenant_id, system)]
+
+      other ->
+        Logger.warning("Conversations: no copy context for system #{id}: #{inspect(other)}")
+        []
+    end
+  end
+
+  def copy_context(_tenant_id, _actor, _subject), do: []
 
   @doc "The documents a subject shows, newest first, each with `:on` as in `messages/3`."
   @spec documents(String.t(), term(), subject()) :: {:ok, [map()]} | {:error, term()}
@@ -183,15 +237,274 @@ defmodule Alternera.Conversations.Threads do
   # ---- Messages -------------------------------------------------------------
 
   @doc """
-  Adds a message to a subject. `attrs`: `kind` (note, question, mail, chat),
-  `body`, and for a mail `subject`, `author_name`, `author_person_id`,
-  `said_at`, `forwarded_by`.
+  Adds a message to a subject. `attrs`: `kind` (note, question, mail, chat,
+  call, meeting), `body`, and for what someone else said `author_name`,
+  `author_person_id`, `said_at`, and for a mail `subject`, `forwarded_by`.
   """
   @spec add_message(String.t(), term(), subject(), map()) :: {:ok, Message.t()} | {:error, term()}
   def add_message(tenant_id, actor, {kind, id}, attrs) do
     attrs = Map.put(attrs, Map.fetch!(@subject_field, kind), id)
     Ash.create(Message, attrs, action: :add, actor: actor, tenant: tenant_id)
   end
+
+  @doc """
+  Writes down what someone else said: on a call, in a meeting, in a chat or
+  by mail (`attrs.how`). `attrs.name` is who said it: the person in People
+  of that name (case aside), else a new person in People when the actor may
+  add one (a tenant admin), else the name as typed. The message is said by
+  them and recorded by the actor (`Changes.DefaultAuthor`).
+
+  With `attrs.copy` true, the person has a mail address and mail is on, a
+  copy goes to them so they can correct what was written in their name:
+  `opts[:about]` names what it is about ("the request Stock levels"), and
+  `opts[:reply_to]` is the address answers go to (the subject's inbound
+  address, which puts an answer in the same conversation), else the
+  actor's own. A mail that is never copied (`how: :mail`) is the person's
+  own word already.
+
+  Answers `{:ok, message, copy}`, `copy` `:sent`, `:not_sent` (asked for,
+  but it could not go: logged) or `:none`.
+  """
+  @spec record_said(String.t(), term(), subject(), map(), keyword()) ::
+          {:ok, Message.t(), :sent | :not_sent | :none} | {:error, term()}
+  def record_said(tenant_id, actor, subject, attrs, opts \\ []) do
+    # Refused before anyone is added to People for it.
+    if String.trim(to_string(attrs[:body] || "")) == "",
+      do: {:error, "Write what was said"},
+      else: write_down(tenant_id, actor, subject, attrs, opts)
+  end
+
+  defp write_down(tenant_id, actor, subject, attrs, opts) do
+    name = attrs |> Map.get(:name, "") |> to_string() |> String.trim()
+    person = person_named(tenant_id, actor, name)
+
+    message_attrs =
+      %{
+        kind: attrs.how,
+        body: attrs[:body],
+        subject: attrs[:subject],
+        said_at: attrs[:said_at],
+        author_name: (person && person.name) || blank(name),
+        author_person_id: person && person.id
+      }
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    with {:ok, message} <- add_message(tenant_id, actor, subject, message_attrs) do
+      # A copy goes only to the person the message is theirs: never for an
+      # assistant's own word, nor for a name with no one in People.
+      if attrs[:copy] == true and attrs.how != :mail and person != nil and
+           message.author_person_id == person.id do
+        {copy, message} = send_copy(message, person, actor, opts)
+        {:ok, message, copy}
+      else
+        {:ok, message, :none}
+      end
+    end
+  end
+
+  defp blank(""), do: nil
+  defp blank(name), do: name
+
+  defp person_named(_tenant_id, _actor, ""), do: nil
+
+  # A person's id or a mail address names someone already in People, and
+  # is never added as a name; anything else is matched case aside, and
+  # added when the actor may.
+  defp person_named(tenant_id, actor, name) do
+    cond do
+      match?({:ok, _}, Ecto.UUID.cast(name)) -> person_by(tenant_id, actor, :id, name)
+      String.contains?(name, "@") -> person_by(tenant_id, actor, :email, name)
+      true -> person_by(tenant_id, actor, :name, name) || add_person(tenant_id, actor, name)
+    end
+  end
+
+  defp person_by(tenant_id, actor, field, value) do
+    wanted = String.downcase(value)
+
+    query =
+      case field do
+        :id -> Ash.Query.filter(Person, id == ^value)
+        :email -> Ash.Query.filter(Person, fragment("lower(?)", email) == ^wanted)
+        :name -> Ash.Query.filter(Person, fragment("lower(?)", name) == ^wanted)
+      end
+
+    case query |> Ash.Query.limit(1) |> Ash.read_one(actor: actor, tenant: tenant_id) do
+      {:ok, person} ->
+        person
+
+      {:error, error} ->
+        Logger.error(
+          "Conversations: finding #{inspect(value)} in the people of #{tenant_id} failed: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  # Only a tenant admin adds people; for anyone else the name stays as
+  # typed, with no person behind it.
+  defp add_person(tenant_id, actor, name) do
+    if People.can_create?(tenant_id, actor) do
+      case People.create(tenant_id, actor, %{name: name}) do
+        {:ok, person} ->
+          person
+
+        {:error, error} ->
+          Logger.error(
+            "Conversations: adding #{inspect(name)} to People failed: #{inspect(error)}"
+          )
+
+          nil
+      end
+    end
+  end
+
+  defp send_copy(message, person, actor, opts) do
+    settings = SystemSettings.email()
+    address = person && person.email
+
+    cond do
+      not (is_binary(address) and address != "") ->
+        Logger.warning(
+          "Conversations: no copy of message #{message.id}: #{message.author_name} has no mail address"
+        )
+
+        {:not_sent, message}
+
+      not SystemSettings.email_enabled?(settings) ->
+        Logger.warning("Conversations: no copy of message #{message.id}: mail is off")
+        {:not_sent, message}
+
+      copies_lately(message) >= @copies_per_hour ->
+        Logger.warning(
+          "Conversations: no copy of message #{message.id}: #{message.recorded_by} sent #{@copies_per_hour} copies in the last hour"
+        )
+
+        {:not_sent, message}
+
+      true ->
+        mail = copy_mail(message, person, actor, address, settings, opts)
+
+        with {:ok, _} <- Email.deliver(mail, settings),
+             {:ok, message} <-
+               Ash.update(message, %{copy_sent_to: address},
+                 action: :copy_sent,
+                 actor: actor,
+                 tenant: message.tenant_id
+               ) do
+          {:sent, message}
+        else
+          {:error, error} ->
+            Logger.error(
+              "Conversations: the copy of message #{message.id} to #{address} failed: #{inspect(error)}"
+            )
+
+            {:not_sent, message}
+        end
+    end
+  end
+
+  # The copies the message's recorder had mailed in the last hour.
+  defp copies_lately(%{author_user_id: nil}), do: 0
+
+  defp copies_lately(%{author_user_id: user_id, tenant_id: tenant_id}) do
+    since = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+    Message
+    |> Ash.Query.filter(
+      author_user_id == ^user_id and not is_nil(copy_sent_to) and updated_at > ^since
+    )
+    |> Ash.count(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.error("Conversations: counting the copies of #{user_id} failed: #{inspect(error)}")
+        @copies_per_hour
+    end
+  end
+
+  @doc false
+  def copy_mail(message, person, actor, address, settings, opts) do
+    import Swoosh.Email
+
+    {sender_name, sender_address} = Email.sender(settings)
+    recorder = message.recorded_by || Submissions.user_name(actor)
+
+    reply_to =
+      opts[:reply_to] ||
+        (is_map(actor) && actor |> Map.get(:email) |> then(&(&1 && to_string(&1))))
+
+    about = if opts[:about], do: ", about #{opts[:about]}", else: ""
+    how = how_words(message.kind)
+    said_at = local(message.said_at, actor)
+    day = Calendar.strftime(said_at, "%-d %b")
+    at = Calendar.strftime(said_at, "%H:%M")
+
+    answer =
+      if opts[:reply_to],
+        do:
+          "If this is not what you meant, answer this mail and say what is right. Your answer goes to the same conversation, in your name.",
+        else:
+          "If this is not what you meant, answer this mail and say what is right. Your answer goes to #{recorder}."
+
+    intro = "#{recorder} wrote down what you said #{how} on #{day} at #{at}#{about}:"
+
+    fine =
+      "You get this mail because #{recorder} chose to send you a copy. Nothing is needed from you if it is right."
+
+    hello = "Hello #{first_name(person.name)},"
+
+    mail =
+      new()
+      |> from({"#{sender_name}, for #{recorder}", sender_address})
+      |> to({person.name, address})
+      |> subject("What you said #{how} on #{day}")
+      |> text_body("""
+      #{hello}
+
+      #{intro}
+
+      #{quote_lines(message.body)}
+
+      #{answer}
+
+      #{fine}
+      """)
+      |> html_body(
+        "<p>#{esc(hello)}</p><p>#{esc(intro)}</p>" <>
+          "<blockquote style=\"border-left:3px solid #d1d5db;margin:0;padding-left:12px\">#{esc(message.body) |> String.replace("\n", "<br>")}</blockquote>" <>
+          "<p>#{esc(answer)}</p><p style=\"color:#6b7280;font-size:13px\">#{esc(fine)}</p>"
+      )
+
+    if is_binary(reply_to) and reply_to != "", do: reply_to(mail, reply_to), else: mail
+  end
+
+  # When it was said, in the recorder's own zone (their user settings).
+  defp local(at, %{timezone: zone}) when is_binary(zone) and zone != "" do
+    case DateTime.shift_zone(at, zone) do
+      {:ok, local} ->
+        local
+
+      {:error, error} ->
+        Logger.warning("Conversations: time zone #{inspect(zone)} not usable: #{inspect(error)}")
+        at
+    end
+  end
+
+  defp local(at, _actor), do: at
+
+  defp how_words(:call), do: "on a call"
+  defp how_words(:meeting), do: "in a meeting"
+  defp how_words(:chat), do: "in a chat"
+  defp how_words(_kind), do: "to us"
+
+  defp first_name(name), do: name |> String.split() |> List.first() || name
+
+  defp quote_lines(text), do: text |> String.split("\n") |> Enum.map_join("\n", &("> " <> &1))
+
+  defp esc(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
   @doc """
   Keeps the text a request was started from as its first message (kind

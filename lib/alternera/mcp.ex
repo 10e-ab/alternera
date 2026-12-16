@@ -1514,13 +1514,13 @@ defmodule Alternera.Mcp do
     tool :list_messages, Alternera.Mcp.ConversationTools, :list_messages do
       description """
       What was said about a request, a system or a person (on, id), oldest
-      first: notes, questions, pasted mail and chat, each with who said it.
-      A system's include those on the requests that name it.
+      first, each with who said it; a system's include its requests'. On a
+      person, which: said (by them) or about (them).
       """
     end
 
     tool :add_message, Alternera.Mcp.ConversationTools, :add_message do
-      description "Add a note, a question, or a mail or chat someone gave you, to a request, a system or a person."
+      description "Add a note, a question, or what someone else said: kind mail, chat, call or meeting, with author; copy: true mails the author a copy to correct."
     end
 
     tool :suggest_answers, Alternera.Mcp.ConversationTools, :suggest_answers do

@@ -2,8 +2,9 @@ defmodule Alternera.Mcp.ConversationTools do
   @moduledoc """
   MCP tools for the conversation and files of a request, a system and a
   person (plan 072 phase 4): read what was said and handed over, add a
-  message, suggest the answers a message changes (a person applies them),
-  and read and write pages.
+  message or write down what someone else said (with a copy mailed to them
+  on request), suggest the answers a message changes (a person applies
+  them), and read and write pages.
 
   A subject is named by `on` (`request`, `system` or `person`) and `id`
   (a request's id, a system's id or key, a person's id or name). Each tool
@@ -28,18 +29,23 @@ defmodule Alternera.Mcp.ConversationTools do
 
   actions do
     action :list_messages, :map do
-      description "What was said about a request, a system or a person, oldest first, with where each came from and its open suggestions."
+      description "What was said about a request, system or person, with source and suggestions, oldest first."
 
       argument :on, :string, allow_nil?: false, description: @on_doc
 
       argument :id, :string,
         allow_nil?: false,
-        description: "The request's id, the system's id or key, or the person's id or name"
+        description: "Its id, or a system's key or a person's name"
+
+      argument :which, :string do
+        description "said or about"
+      end
 
       run fn input, context ->
         with_context(context, "list_messages", fn tenant_id, actor ->
           with {:ok, subject} <- subject(tenant_id, actor, input.arguments),
                {:ok, messages} <- Threads.messages(tenant_id, actor, subject) do
+            messages = Threads.only(messages, subject, input.arguments[:which])
             {:ok, %{messages: Enum.map(messages, &format_message/1), count: length(messages)}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -50,40 +56,36 @@ defmodule Alternera.Mcp.ConversationTools do
     end
 
     action :add_message, :map do
-      description "Add a message to a request, a system or a person: a note, a question for the requester, or a mail or chat someone gave you, with who said it."
+      description "Add a message to a request, a system or a person: a note, a question for the requester, or what someone else said, with who said it."
 
       argument :on, :string, allow_nil?: false, description: @on_doc
 
       argument :id, :string,
         allow_nil?: false,
-        description: "The request's id, the system's id or key, or the person's id or name"
+        description: "Its id, or a system's key or a person's name"
 
       argument :body, :string, allow_nil?: false, description: "What was said, as plain text"
 
       argument :kind, :atom do
-        description "note (default), question, mail or chat"
-        constraints one_of: [:note, :question, :mail, :chat]
+        description "note by default"
+        constraints one_of: [:note, :question, :mail, :chat, :call, :meeting]
       end
 
-      argument :author, :string,
-        description: "Who said it, for a mail or chat; a name in People links it to that person"
+      argument :author, :string, description: "Who said it: name, id or address in People"
 
       argument :subject, :string, description: "A mail's subject"
-      argument :said_at, :utc_datetime, description: "When it was said, for a mail or chat"
+
+      argument :said_at, :utc_datetime, description: "When it was said"
+
+      argument :copy, :boolean, description: "Mail the author a copy"
 
       run fn input, context ->
         with_context(context, "add_message", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, subject} <- subject(tenant_id, actor, args),
-               {:ok, message} <-
-                 Threads.add_message(
-                   tenant_id,
-                   actor,
-                   subject,
-                   message_attrs(tenant_id, actor, args)
-                 ) do
-            {:ok, format_message(message)}
+               {:ok, message, copy} <- add(tenant_id, actor, subject, args) do
+            {:ok, message |> format_message() |> Map.put(:copy, copy)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("add the message", error)
@@ -123,7 +125,7 @@ defmodule Alternera.Mcp.ConversationTools do
 
       argument :id, :string,
         allow_nil?: false,
-        description: "The request's id, the system's id or key, or the person's id or name"
+        description: "Its id, or a system's key or a person's name"
 
       run fn input, context ->
         with_context(context, "list_files", fn tenant_id, actor ->
@@ -161,8 +163,7 @@ defmodule Alternera.Mcp.ConversationTools do
 
       argument :on, :string, description: @on_doc <> "; with id, for a new page"
 
-      argument :id, :string,
-        description: "The request's id, the system's id or key, or the person's id or name"
+      argument :id, :string, description: "Its id, or a system's key or a person's name"
 
       argument :page, :string, description: "A page's id, to change it"
       argument :name, :string, description: "The page's title"
@@ -242,6 +243,39 @@ defmodule Alternera.Mcp.ConversationTools do
   defp subject(_tenant_id, _actor, _args),
     do: {:error, "Name what it is on: on (#{@on_doc}) and id"}
 
+  # What someone else said goes through `Threads.record_said/5`: People
+  # matched case aside, a new name added, a copy on request.
+  defp add(tenant_id, actor, subject, %{author: author} = args)
+       when is_binary(author) and author != "" do
+    kind = args[:kind] || :note
+
+    if kind in [:mail, :chat, :call, :meeting] do
+      Threads.record_said(
+        tenant_id,
+        actor,
+        subject,
+        %{
+          name: author,
+          how: kind,
+          body: args.body,
+          subject: args[:subject],
+          said_at: args[:said_at],
+          copy: args[:copy] == true
+        },
+        Threads.copy_context(tenant_id, actor, subject)
+      )
+    else
+      added(Threads.add_message(tenant_id, actor, subject, message_attrs(tenant_id, actor, args)))
+    end
+  end
+
+  defp add(tenant_id, actor, subject, args),
+    do:
+      added(Threads.add_message(tenant_id, actor, subject, message_attrs(tenant_id, actor, args)))
+
+  defp added({:ok, message}), do: {:ok, message, :none}
+  defp added(error), do: error
+
   defp message_attrs(tenant_id, actor, args) do
     author = args[:author]
 
@@ -318,6 +352,8 @@ defmodule Alternera.Mcp.ConversationTools do
       id: message.id,
       kind: message.kind,
       author: message.author_name,
+      recorded_by: message.recorded_by,
+      copy_sent_to: message.copy_sent_to,
       subject: message.subject,
       body: message.body,
       said_at: message.said_at,

@@ -15,12 +15,13 @@ Each is on exactly one subject: one of `intake_id`, `system_id` and
 `person_id` is set, which the `OneSubject` validation checks; the foreign
 keys delete a record with its subject.
 
-A message has a `kind` (`:note`, `:question`, `:mail`, `:chat`, `:pasted`,
-`:assistant`), an `author_name`, the person in People who said it
-(`author_person_id`, optional) and the user who added it
-(`author_user_id`, set from the actor), a `subject`, a `body` of at most
+A message has a `kind` (`:note`, `:question`, `:mail`, `:chat`, `:call`,
+`:meeting`, `:pasted`, `:assistant`), an `author_name`, the person in
+People who said it (`author_person_id`, optional) and the user who added
+it (`author_user_id`, set from the actor), a `subject`, a `body` of at most
 100,000 characters, `said_at` (when it was said, which defaults to now and
-can be earlier for a pasted mail), `forwarded_by`, and `suggestions`.
+can be earlier for a pasted mail or a call written down later),
+`forwarded_by`, `recorded_by`, `copy_sent_to`, and `suggestions`.
 
 A document has a `kind` (`:file`, `:page`, `:generated`), a `name`, a
 `media_type` and:
@@ -42,8 +43,50 @@ added, a tenant admin deletes anything. `DefaultAuthor` (messages) and
 `DocumentAuthor` (documents) name the author: a key of an assistant
 conversation (`ApiKey.from_actor/1` carries a `conversation_id`) writes
 kind `:assistant` and author "Assistant", and `MarkPageDrafted` marks its
-page drafted; anyone else writes under their name. `:edit_page` clears
-`drafted`. `:import` is the system actor's only.
+page drafted; anyone else writes under their name. A user who gives
+another `author_name` is kept in `recorded_by` (their name as
+`Submissions.user_name/1` gives it): the message is the other person's
+word, written down by the user. The system actor (inbound mail) records
+nobody, and a user who gives their own name is not recorded. `:edit_page`
+clears `drafted`. `:import` is the system actor's only; `:copy_sent` sets
+`copy_sent_to`, for any member.
+
+=== Writing down what someone said
+
+`Threads.record_said/5` is the composer's **Someone said** and
+`add_message` with an `author` and a kind of `mail`, `chat`, `call` or
+`meeting`. It finds the person in People: by id when the name is a UUID, by
+`email` when it holds an `@`, else by `name`, each compared with case
+folded in the query; an id or an address that matches nobody is kept as
+typed and never added. When a name matches nobody, a tenant admin (`People.can_create?/2`, the `:create`
+policy asked on a changeset that carries the tenant) adds one with just
+the name, and anyone else keeps the typed name with no person. The
+message is added with `kind` the way it was said.
+
+With `copy` asked and a kind other than `:mail`, a copy goes only when the
+message is the found person's (`author_person_id` matches, so an
+assistant's own word is never mailed as someone else's), they have an `email`, `SystemSettings.email_enabled?/1`, and the
+recorder (`author_user_id`) had fewer than `@copies_per_hour` (20) copies
+mailed in the last hour, counted from messages with `copy_sent_to` set
+and `updated_at` within the hour. The mail
+(`Threads.copy_mail/6`) is from the configured sender named "…, for" the
+recorder, quotes the body, gives the time in the recorder's own `timezone`, and
+replies to `opts[:reply_to]`: the
+subject's inbound address from `Threads.copy_context/3` (a request's or a
+system's `MailAddresses` address, so an answer arrives through `Inbound`
+in the same conversation, matched to the person by address), else the
+recorder's own address. After it is delivered `copy_sent_to` is set. The
+result is `{:ok, message, :sent | :not_sent | :none}`; a copy that cannot
+go is logged and leaves the message as added.
+
+The composer (`Live.Components.ConversationPanel`) reads the day and time
+typed in the member's `timezone` from user settings
+(`Settings.Shared.TimezoneHelpers.user_timezone/1`, UTC when unset), takes
+the first of two times when the clocks go back and refuses one that does
+not exist, and stores UTC; it shows every message's time in that zone.
+When the panel first renders it reads `SystemSettings.email_enabled?/0`
+once (the settings are decrypted on every read) and, on a person, opens
+on `"said"` unless they said nothing and something is written about them.
 
 === What a page shows
 
@@ -54,7 +97,9 @@ page drafted; anyone else writes under their name. `:edit_page` clears
 * a system shows its own and those of every request that names it
   (`Submissions.for_system/3`), each marked with the request it is on;
 * a person shows their own and every message whose `author_person_id` is
-  theirs.
+  theirs; `Threads.only/3` narrows that to `"said"` (`author_person_id`)
+  or `"about"` (`person_id`), the person page's two lists and
+  `list_messages`' `which`.
 
 Messages come oldest first, documents newest first. `text/2` gives a page
 its body and a generated brief `Intakes.Markdown.render/2` of its request

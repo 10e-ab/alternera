@@ -1,0 +1,384 @@
+defmodule AlterneraWeb.SaidByTest do
+  @moduledoc """
+  Writing down what someone else said ("Someone said" in a conversation):
+  who from People (a new name added by an admin, kept as typed for anyone
+  else), how and when, the "Recorded by" line, the copy mailed to them
+  with its reply address, a mail never copied, mail off, a person's page
+  split into what they said and what is about them, the member's own time
+  zone, a person named by id or address, and the hourly limit on copies.
+  """
+
+  use AlterneraWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import Alternera.TestHelpers
+
+  alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.Types
+  alias Alternera.Landscape.People
+  alias Alternera.SystemSettings
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    admin = create_user(%{current_tenant_id: tenant.id, name: "Tom Baker"})
+    {:ok, types} = Types.list(tenant.id, admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+    {:ok, request} =
+      Ash.create(
+        Alternera.Intakes.Intake,
+        %{intake_type_id: type.id, title: "Stock levels every 5 minutes"},
+        action: :start,
+        actor: admin,
+        tenant: tenant.id
+      )
+
+    {:ok, sam} =
+      People.create(tenant.id, admin, %{
+        name: "Sam Cole",
+        title: "Head of logistics systems",
+        email: "sam.cole#{System.unique_integer([:positive])}@example.com"
+      })
+
+    drain()
+
+    %{
+      conn: log_in_user(conn, admin),
+      tenant: tenant,
+      admin: admin,
+      request: request,
+      sam: sam
+    }
+  end
+
+  defp drain do
+    receive do
+      {:email, _} -> drain()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp said(view, how, message) do
+    view |> element("#request-messages-kind-said") |> render_click()
+    view |> element("#request-messages-how-#{how}") |> render_click()
+
+    # The copy box shows once Who names someone with an address.
+    view
+    |> form("#request-messages-form", %{"message" => Map.take(message, ["who"])})
+    |> render_change()
+
+    view |> form("#request-messages-form", %{"message" => message}) |> render_submit()
+  end
+
+  test "what Sam said on a call is theirs, recorded by the member, and mailed to them", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    view |> element("#request-messages-kind-said") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{"message" => %{"who" => "sam cole"}})
+    |> render_change()
+
+    assert has_element?(
+             view,
+             "#request-messages-who-hint",
+             "In People: Head of logistics systems"
+           )
+
+    assert has_element?(view, "#request-messages-copy[checked]")
+
+    said(view, "call", %{
+      "who" => "sam cole",
+      "day" => "2026-12-16",
+      "time" => "14:30",
+      "copy" => "true",
+      "body" => "Every 5 minutes is fine, but not between 01:00 and 03:00."
+    })
+
+    {:ok, [message]} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    assert message.kind == :call
+    assert message.author_name == "Sam Cole"
+    assert message.author_person_id == ctx.sam.id
+    assert message.recorded_by == "Tom Baker"
+    assert message.said_at == ~U[2026-12-16 14:30:00.000000Z]
+    assert message.copy_sent_to == ctx.sam.email
+
+    assert has_element?(view, "#message-#{message.id}", "On a call")
+    assert has_element?(view, "#message-#{message.id}", "16 Dec, 14:30")
+    assert has_element?(view, "#recorded-#{message.id}", "Recorded by Tom Baker")
+    assert has_element?(view, "#recorded-#{message.id}", "Sam Cole was mailed a copy")
+
+    assert_receive {:email, %{subject: "What you said on a call on 16 Dec"} = mail}
+    assert mail.to == [{"Sam Cole", ctx.sam.email}]
+    assert mail.text_body =~ "Tom Baker wrote down what you said on a call on 16 Dec at 14:30"
+    assert mail.text_body =~ "about the request Stock levels every 5 minutes"
+    assert mail.text_body =~ "> Every 5 minutes is fine"
+    # An answer goes to the request's own address, so it lands here.
+    {"", reply_to} = mail.reply_to
+    assert reply_to =~ ~r/^req-/
+    assert mail.text_body =~ "Your answer goes to the same conversation, in your name."
+  end
+
+  test "without the copy ticked, nothing is mailed and the line says so", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+
+    said(view, "meeting", %{
+      "who" => "Sam Cole",
+      "day" => "2026-12-15",
+      "time" => "09:00",
+      "copy" => "false",
+      "body" => "Summer at the earliest."
+    })
+
+    {:ok, [message]} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    assert message.kind == :meeting
+    assert message.copy_sent_to == nil
+    assert has_element?(view, "#recorded-#{message.id}", "Sam Cole was not sent a copy")
+    refute_received {:email, _}
+  end
+
+  test "a mail is never copied and keeps its subject", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    view |> element("#request-messages-kind-said") |> render_click()
+    view |> element("#request-messages-how-mail") |> render_click()
+    refute has_element?(view, "#request-messages-copy")
+
+    said(view, "mail", %{
+      "who" => "Sam Cole",
+      "day" => "2026-12-14",
+      "time" => "08:00",
+      "subject" => "Re: stock",
+      "body" => "Yes, every 5 minutes."
+    })
+
+    {:ok, [message]} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    assert {message.kind, message.subject, message.copy_sent_to} == {:mail, "Re: stock", nil}
+    assert has_element?(view, "#recorded-#{message.id}", "Recorded by Tom Baker")
+    refute_received {:email, _}
+  end
+
+  test "an admin's new name is added to People; a member's stays a name", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    view |> element("#request-messages-kind-said") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{"message" => %{"who" => "Jamie Fox"}})
+    |> render_change()
+
+    assert has_element?(view, "#request-messages-who-hint", "added when you press Add")
+    assert has_element?(view, "#request-messages-no-copy", "Jamie Fox has no mail address")
+
+    said(view, "chat", %{"who" => "Jamie Fox", "body" => "We can test on Friday."})
+    assert {:ok, %{} = jamie} = People.get(ctx.tenant.id, ctx.admin, "Jamie Fox")
+
+    {:ok, [message]} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    assert {message.kind, message.author_person_id} == {:chat, jamie.id}
+
+    member = create_user(%{name: "Lee Park"})
+    create_membership(member, ctx.tenant, "log_viewer")
+
+    assert {:ok, message, :none} =
+             Threads.record_said(ctx.tenant.id, member, {:intake, ctx.request.id}, %{
+               name: "Robin Gray",
+               how: :call,
+               body: "Not before January."
+             })
+
+    assert {message.author_name, message.author_person_id, message.recorded_by} ==
+             {"Robin Gray", nil, "Lee Park"}
+
+    assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "Robin Gray")
+  end
+
+  test "nothing written adds nobody to People", ctx do
+    assert {:error, "Write what was said"} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+               name: "Jamie Fox",
+               how: :call,
+               body: "  "
+             })
+
+    assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "Jamie Fox")
+  end
+
+  test "a day and time that do not read are refused", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    said(view, "call", %{"who" => "Sam Cole", "day" => "", "time" => "", "body" => "Hi"})
+    assert has_element?(view, "#request-messages-error", "When must be a day and a time")
+  end
+
+  test "without mail there is no copy to offer", ctx do
+    SystemSettings.put_test_override(:email, %{enabled: false})
+    on_exit(fn -> SystemSettings.delete_test_override(:email) end)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    view |> element("#request-messages-kind-said") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{"message" => %{"who" => "Sam Cole"}})
+    |> render_change()
+
+    refute has_element?(view, "#request-messages-copy")
+    assert has_element?(view, "#request-messages-no-copy", "mail is off")
+  end
+
+  test "Sam's page shows what Sam said, or what is about Sam", ctx do
+    {:ok, _message} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:person, ctx.sam.id}, %{
+        kind: :note,
+        body: "Prefers a call to a mail."
+      })
+
+    {:ok, _message, :none} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "The batch runs at night."
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/people/#{ctx.sam.id}?tab=conversation")
+    assert has_element?(view, "#person-messages-filter-said[aria-checked=true]")
+    assert has_element?(view, ".alternera-message", "The batch runs at night.")
+    assert has_element?(view, ".alternera-message", "On: Stock levels every 5 minutes")
+    refute has_element?(view, ".alternera-message", "Prefers a call")
+
+    view |> element("#person-messages-filter-about") |> render_click()
+    assert has_element?(view, ".alternera-message", "Prefers a call")
+    refute has_element?(view, ".alternera-message", "The batch runs at night.")
+
+    # On their own page, Someone said starts with them.
+    view |> element("#person-messages-filter-said") |> render_click()
+    view |> element("#person-messages-kind-said") |> render_click()
+    assert has_element?(view, "#person-messages-who[value='Sam Cole']")
+
+    view
+    |> form("#person-messages-form", %{
+      "message" => %{"copy" => "false", "body" => "Back on Monday."}
+    })
+    |> render_submit()
+
+    assert has_element?(view, ".alternera-message", "Back on Monday.")
+    assert has_element?(view, "#person-messages-filter-said[aria-checked=true]")
+  end
+
+  test "mail that arrives by itself is not recorded by anyone", ctx do
+    {:ok, message} =
+      Threads.add_message(
+        ctx.tenant.id,
+        Alternera.SystemActor.new(),
+        {:intake, ctx.request.id},
+        %{
+          kind: :mail,
+          author_name: "Sam Cole",
+          body: "Arrived by itself."
+        }
+      )
+
+    assert message.recorded_by == nil
+
+    {:ok, own} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :note,
+        author_name: "Tom Baker",
+        body: "My own."
+      })
+
+    assert own.recorded_by == nil
+  end
+
+  test "When is the member's own time, kept as UTC and shown back in their zone", ctx do
+    stockholm = create_user(%{name: "Kim Berg", timezone: "Europe/Stockholm"})
+    create_membership(stockholm, ctx.tenant, "tenant_admin")
+    conn = log_in_user(build_conn(), stockholm)
+
+    {:ok, view, _html} = live(conn, "/requests/#{ctx.request.id}?tab=conversation")
+
+    said(view, "call", %{
+      "who" => "Sam Cole",
+      "day" => "2026-12-16",
+      "time" => "14:30",
+      "copy" => "true",
+      "body" => "Local time."
+    })
+
+    {:ok, [message]} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    assert message.said_at == ~U[2026-12-16 13:30:00.000000Z]
+    assert has_element?(view, "#message-#{message.id}", "16 Dec, 14:30")
+    assert_receive {:email, %{subject: "What you said on a call" <> _, text_body: text}}
+    assert text =~ "on 16 Dec at 14:30"
+  end
+
+  test "a person's tab opens on About when they said nothing yet", ctx do
+    {:ok, _message} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:person, ctx.sam.id}, %{
+        kind: :note,
+        body: "Prefers a call to a mail."
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/people/#{ctx.sam.id}?tab=conversation")
+    assert has_element?(view, "#person-messages-filter-about[aria-checked=true]")
+    assert has_element?(view, ".alternera-message", "Prefers a call")
+
+    view |> element("#person-messages-filter-said") |> render_click()
+    assert has_element?(view, "#person-messages-empty", "Nothing said by Sam")
+  end
+
+  test "an id or an address names someone in People and is never added as a name", ctx do
+    subject = {:intake, ctx.request.id}
+
+    assert {:ok, by_id, :none} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+               name: ctx.sam.id,
+               how: :chat,
+               body: "By id."
+             })
+
+    assert {by_id.author_name, by_id.author_person_id} == {"Sam Cole", ctx.sam.id}
+
+    assert {:ok, by_address, :none} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+               name: String.upcase(ctx.sam.email),
+               how: :chat,
+               body: "By address."
+             })
+
+    assert by_address.author_person_id == ctx.sam.id
+
+    assert {:ok, unknown, :none} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+               name: "nobody@example.com",
+               how: :chat,
+               body: "Unknown address."
+             })
+
+    assert {unknown.author_name, unknown.author_person_id} == {"nobody@example.com", nil}
+    assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "nobody@example.com")
+
+    assert {:ok, _message, :none} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+               name: Ecto.UUID.generate(),
+               how: :chat,
+               body: "Unknown id."
+             })
+
+    {:ok, people} = People.list(ctx.tenant.id, ctx.admin)
+    assert Enum.map(people, & &1.name) == ["Sam Cole"]
+  end
+
+  test "one member mails at most 20 copies an hour", ctx do
+    subject = {:intake, ctx.request.id}
+
+    say = fn ->
+      Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Again.",
+        copy: true
+      })
+    end
+
+    for _ <- 1..20, do: assert({:ok, _message, :sent} = say.())
+    assert {:ok, message, :not_sent} = say.()
+    assert message.copy_sent_to == nil
+  end
+end

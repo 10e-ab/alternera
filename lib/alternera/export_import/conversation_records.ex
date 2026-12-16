@@ -178,6 +178,8 @@ defmodule Alternera.ExportImport.ConversationRecords do
       "body" => message.body,
       "said_at" => time(message.said_at),
       "forwarded_by" => message.forwarded_by,
+      "recorded_by" => message.recorded_by,
+      "copy_sent_to" => message.copy_sent_to,
       "suggestions" => message.suggestions,
       "added" => time(message.inserted_at)
     })
@@ -360,6 +362,8 @@ defmodule Alternera.ExportImport.ConversationRecords do
         body: doc["body"],
         said_at: parse_time(doc["said_at"]),
         forwarded_by: doc["forwarded_by"],
+        recorded_by: doc["recorded_by"],
+        copy_sent_to: doc["copy_sent_to"],
         suggestions: List.wrap(doc["suggestions"]),
         inserted_at: parse_time(doc["added"])
       })

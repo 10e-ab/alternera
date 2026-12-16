@@ -3,6 +3,10 @@ defmodule Alternera.Conversations.Changes.DefaultAuthor do
   Fills in who said a message when the caller did not: the assistant, for
   an assistant conversation's key (whose message is then of kind
   `:assistant`, whatever was asked), else the acting user's name.
+
+  When a user gives someone else's name, the user is kept as `recorded_by`:
+  the message is said by that person and written down by the user. Mail
+  that arrives by itself (the system acting) is not recorded by anyone.
   """
 
   use Ash.Resource.Change
@@ -20,11 +24,21 @@ defmodule Alternera.Conversations.Changes.DefaultAuthor do
     else
       case Ash.Changeset.get_attribute(changeset, :author_name) do
         name when is_binary(name) and name != "" ->
-          changeset
+          recorded_by(changeset, name, context.actor)
 
         _ ->
           Ash.Changeset.force_change_attribute(changeset, :author_name, actor_name(context.actor))
       end
+    end
+  end
+
+  defp recorded_by(changeset, _name, %{system: true}), do: changeset
+  defp recorded_by(changeset, _name, nil), do: changeset
+
+  defp recorded_by(changeset, name, actor) do
+    case actor_name(actor) do
+      ^name -> changeset
+      member -> Ash.Changeset.force_change_attribute(changeset, :recorded_by, member)
     end
   end
 

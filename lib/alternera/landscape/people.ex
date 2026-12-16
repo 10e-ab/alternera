@@ -94,6 +94,17 @@ defmodule Alternera.Landscape.People do
     end
   end
 
+  @doc "Whether the actor may add people (a tenant admin)."
+  @spec can_create?(String.t(), term()) :: boolean()
+  def can_create?(tenant_id, actor) do
+    # The membership check reads the record's tenant_id, which multitenancy
+    # sets only when the action runs: set it here as it would be.
+    Person
+    |> Ash.Changeset.for_create(:create, %{}, actor: actor, tenant: tenant_id)
+    |> Ash.Changeset.force_change_attribute(:tenant_id, tenant_id)
+    |> Ash.can?(actor, maybe_is: false)
+  end
+
   @doc "Changes a person's fields."
   @spec update(Person.t(), term(), map()) :: {:ok, Person.t()} | {:error, term()}
   def update(%Person{} = person, actor, attrs) do

@@ -176,6 +176,11 @@ defmodule AlterneraWeb.RequestLive.Show do
   def handle_info({:conversation_changed, _subject}, socket), do: {:noreply, reload(socket)}
   def handle_info({:tasks_changed, _scope}, socket), do: {:noreply, reload(socket)}
 
+  # Anything else (the test mail adapter tells the sending process of each
+  # mail, and a copy of what someone said is mailed from this page) is not
+  # for this page.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in @tabs do
     {:noreply,
