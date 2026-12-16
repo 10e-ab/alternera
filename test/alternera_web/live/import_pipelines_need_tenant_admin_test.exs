@@ -10,16 +10,17 @@ defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.ExportImport.Exporter
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
 
   setup do
-    # The test env runs at `level: :none`; a module-scoped level keeps the
-    # file async.
-    Logger.put_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.PipelineWriteAccess) end)
+    # The test env runs at `level: :none`. Other async files raise the same
+    # module, so the shared helper keeps the level until the last of them
+    # exits; a bare put/delete let one file's on_exit silence another's.
+    raise_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
 
     {:ok, tenant: create_tenant()}
   end
