@@ -40,6 +40,14 @@ bundle, which also turns on certificate and host name checks),
 the tenant is deleted, and a daily sweep removes any whose tenant is gone, so
 the two databases may also be backed up and restored apart.
 
+The server encrypts its own secrets under `CLOAK_KEY`, but not the recorded
+traffic: put the `postgres_data` volume, the volumes at `/app/priv` and
+`/app/logs`, and every backup on encrypted storage, and keep `CLOAK_KEY` apart
+from the backups. The app reaches PostgreSQL without TLS; the compose file
+publishes it on `127.0.0.1` only, so keep it there. The user guide's
+[Encrypting stored data](user/installing.md#encrypting-stored-data) has the
+whole requirement.
+
 The app runs on the host's network, so `deploy/app.env` sets
 `WEB_BIND_ADDRESS=127.0.0.1` and the web UI is reachable only through Caddy on
 443. A value in `.env.prod` overrides it; it must be a literal IP address, and a

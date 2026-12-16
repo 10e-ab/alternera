@@ -24,7 +24,9 @@ from there.
   Elixir 1.20.4 on OTP 29, and only that pair is tested.
 - **Disk the server can write.** Certificates, large recorded bodies and
   the rotated log files go to `priv/` and `logs/` under the working
-  directory unless you move them (see [Storage](#storage)).
+  directory unless you move them (see [Storage](#storage)). That disk, the
+  database's storage and the backups must be encrypted (see
+  [Encrypting stored data](#encrypting-stored-data)).
 
 There is no other service to run: background jobs, caches and the
 recording buffers live in the server and the database.
@@ -141,6 +143,46 @@ it does not use `bin/server`: that script changes into `bin/` first, and
 the relative paths would follow it. If you start the release another
 way, either start it from the directory that holds `priv/` or set the
 variables to absolute paths.
+
+## Encrypting stored data
+
+The server encrypts its own secrets before it stores them: private keys,
+signing keys, stored credentials, tokens and secret variables are written
+to the database with AES-256-GCM under `CLOAK_KEY`. Recorded traffic is not
+encrypted by the server. Headers and bodies are stored as recorded,
+after redaction, in the database rows and in the body files under
+`BODY_STORAGE_DIR`; the log files under `logs/` hold request details
+such as hosts and paths. Encrypting that data at rest is a requirement
+on the installation:
+
+- **Put the database's data directory, `BODY_STORAGE_DIR` and `logs/` on
+  encrypted storage**: an encrypted volume or full-disk encryption on the
+  host, or a managed database whose storage is encrypted. With the
+  production compose file that means the disk that holds the
+  `postgres_data` volume and the two volumes mounted at `/app/priv` and
+  `/app/logs`.
+- **Encrypt backups and dumps on their own.** `pg_dump` writes plain text,
+  and a copied body file is the body as recorded, whatever the disk they
+  came from.
+- **Keep `CLOAK_KEY` apart from the backups**, so that a stolen backup
+  does not carry the key to its own secrets.
+- **Limit who can query the database.** Storage encryption protects
+  against a stolen disk or snapshot; anyone who can connect to the
+  database reads the recordings in plain text.
+
+The server connects to the main database **without TLS**; only the
+resource packages' database has a switch for it (`RESOURCE_REPO_SSL`).
+Run PostgreSQL on the same host as the server, or on a private network
+that only the server and the database use, and do not send
+`DATABASE_URL`'s connection across a network others share. This applies
+to [several instances](#running-more-than-one-instance) on separate hosts
+too.
+
+Less is stored when less is recorded: **Data redaction** on a tenant's
+[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) settings removes
+values before they are stored, and
+[retention](storage-and-retention.md#retention-policies) decides how long
+the rest is kept.
 
 ## Installing with the production compose file
 
@@ -349,7 +391,9 @@ balancer in `WEB_TRUSTED_PROXIES`.
 this on one machine: two instances behind a load balancer, against a
 development database. It is an example to read, not an installation to
 copy. The repository does not say how the storage directories are to be
-shared between instances on separate hosts; plan that yourself. How
+shared between instances on separate hosts; plan that yourself, on
+encrypted storage, and keep the database connection on a private network
+(see [Encrypting stored data](#encrypting-stored-data)). How
 health findings read with several instances is under
 [several instances](system-notifications.md#several-instances).
 
