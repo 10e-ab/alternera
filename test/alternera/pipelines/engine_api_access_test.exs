@@ -182,6 +182,15 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     assert applied.result.refused
   end
 
+  test "an api_access the request arrives with is dropped, not trusted", %{tenant: tenant} do
+    forged = Map.put(request("shop.local", "GET", "/other", monitor()), :api_access, "forged")
+
+    assert {:ok, tracked, [applied]} = Pipelines.Engine.apply_pipelines(forged, tenant.id)
+
+    refute Map.has_key?(tracked, :api_access)
+    assert applied.result.refused
+  end
+
   test "an open operation passes the API, and the pipeline's own block still decides",
        %{tenant: tenant} do
     assert {:ok, tracked, [applied]} =

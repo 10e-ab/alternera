@@ -260,7 +260,11 @@ defmodule Alternera.Pipelines.Engine do
   # grant by a scope the client holds marks it (`:api_access`), and a
   # matched pipeline's own access block then steps aside
   # (`Pipelines.Access.allows?/2`).
+  #
+  # `:api_access` is this decision's alone: one the request arrives with,
+  # from wherever, is dropped before it is made.
   defp apply_served(request, tenant_id, opts) do
+    request = Map.delete(request, :api_access)
     served = Pipelines.EnvironmentReleases.served(request)
 
     case api_access(request, tenant_id, served) do
