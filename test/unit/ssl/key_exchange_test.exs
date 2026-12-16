@@ -62,6 +62,12 @@ defmodule Alternera.SSL.KeyExchangeTest do
       assert KeyExchange.offers_post_quantum?([]) == nil
       assert KeyExchange.offers_post_quantum?(nil) == nil
     end
+
+    test "reads a TLS 1.2 hello's curve OIDs as classical, without crashing" do
+      # What the reverse listener sees from a TLS 1.2-only client.
+      assert KeyExchange.offers_post_quantum?([{1, 2, 840, 10_045, 3, 1, 7}]) == false
+      assert KeyExchange.name({1, 2, 840, 10_045, 3, 1, 7}) == nil
+    end
   end
 
   describe "kind/2" do

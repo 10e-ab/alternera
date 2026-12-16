@@ -55,9 +55,12 @@ defmodule Alternera.SSL.KeyExchange do
   The IANA name of a group, from OTP's atom or the registry's id; `nil` when
   there is none (`:undefined`, `nil`). An id this module does not know is
   named by its hex value (`0x2a2a`), so a GREASE value or a new group shows
-  as what it is rather than vanishing.
+  as what it is rather than vanishing. Any other term is `nil` too: a TLS
+  1.2 ClientHello's curves reach the reverse listener as OIDs
+  (`{1, 2, 840, 10_045, 3, 1, 7}`), none of them post-quantum, and naming
+  must not crash the handshake that offered them.
   """
-  @spec name(atom() | non_neg_integer() | nil) :: String.t() | nil
+  @spec name(term()) :: String.t() | nil
   def name(nil), do: nil
   def name(:undefined), do: nil
   def name(group) when is_atom(group), do: Map.get(@groups_by_atom, group, Atom.to_string(group))
@@ -65,8 +68,10 @@ defmodule Alternera.SSL.KeyExchange do
   def name(id) when is_integer(id) and id >= 0,
     do: Map.get(@groups_by_id, id, "0x" <> String.pad_leading(Integer.to_string(id, 16), 4, "0"))
 
+  def name(_other), do: nil
+
   @doc "Whether a group (an IANA name, OTP atom or registry id) includes ML-KEM or Kyber."
-  @spec post_quantum?(String.t() | atom() | non_neg_integer() | nil) :: boolean()
+  @spec post_quantum?(term()) :: boolean()
   def post_quantum?(nil), do: false
 
   def post_quantum?(group) when is_binary(group) do
@@ -77,7 +82,7 @@ defmodule Alternera.SSL.KeyExchange do
   def post_quantum?(group), do: post_quantum?(name(group))
 
   @doc "Whether any group of a client's offer is post-quantum; `nil` for no offer."
-  @spec offers_post_quantum?([atom() | non_neg_integer()] | nil) :: boolean() | nil
+  @spec offers_post_quantum?([term()] | nil) :: boolean() | nil
   def offers_post_quantum?(groups) when is_list(groups) and groups != [],
     do: Enum.any?(groups, &post_quantum?/1)
 
