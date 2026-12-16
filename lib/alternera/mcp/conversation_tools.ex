@@ -71,8 +71,7 @@ defmodule Alternera.Mcp.ConversationTools do
         constraints one_of: [:note, :question, :mail, :chat, :call, :meeting]
       end
 
-      argument :author, :string,
-        description: "Who said it: name, id or address in People; an admin key adds a new name"
+      argument :author, :string, description: "Who said it: name, id or address in People"
 
       argument :subject, :string, description: "A mail's subject"
 

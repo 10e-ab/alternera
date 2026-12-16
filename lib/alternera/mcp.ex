@@ -1520,7 +1520,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :add_message, Alternera.Mcp.ConversationTools, :add_message do
-      description "Add a note, a question, or what someone else said: kind mail, chat, call or meeting, with author; copy: true mails the author a copy to correct."
+      description "Add a note, a question, or what someone else said: kind mail, chat, call or meeting, with author; copy mails the author a copy to correct."
     end
 
     tool :suggest_answers, Alternera.Mcp.ConversationTools, :suggest_answers do
