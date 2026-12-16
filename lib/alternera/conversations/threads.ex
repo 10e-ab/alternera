@@ -402,7 +402,7 @@ defmodule Alternera.Conversations.Threads do
     else
       {:error, :over_limit} ->
         Logger.warning(
-          "Conversations: no copy of message #{message.id}: #{message.recorded_by} sent #{@copies_per_hour} copies in the last hour"
+          "Conversations: no copy of message #{message.id}: #{Submissions.user_name(actor)} sent #{@copies_per_hour} copies in the last hour"
         )
 
         {:not_sent, unclaim(message, actor)}
@@ -418,7 +418,9 @@ defmodule Alternera.Conversations.Threads do
 
   defp set_copy(message, actor, address),
     do:
-      Ash.update(message, %{copy_sent_to: address},
+      Ash.update(
+        message,
+        %{copy_sent_to: address, copy_sent_at: address && DateTime.utc_now()},
         action: :copy_sent,
         actor: actor,
         tenant: message.tenant_id
@@ -446,7 +448,7 @@ defmodule Alternera.Conversations.Threads do
 
     Message
     |> Ash.Query.filter(
-      author_user_id == ^user_id and not is_nil(copy_sent_to) and updated_at > ^since
+      author_user_id == ^user_id and not is_nil(copy_sent_to) and copy_sent_at > ^since
     )
     |> Ash.count(tenant: tenant_id, authorize?: false)
     |> case do

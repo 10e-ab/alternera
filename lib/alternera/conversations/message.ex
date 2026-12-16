@@ -19,8 +19,8 @@ defmodule Alternera.Conversations.Message do
   be before it was added. When a member writes down what someone else said
   (a call, a meeting, a chat, a pasted mail), `author_name` is that person
   and `recorded_by` the member (`Changes.DefaultAuthor`); `copy_sent_to` is
-  the address a copy went to, so the person could correct it
-  (`Threads.record_said/5`).
+  the address a copy went to, so the person could correct it, and
+  `copy_sent_at` when (`Threads.record_said/5`).
 
   `suggestions` are the assistant's proposed changes to the request a
   message is on: `%{"id", "answer", "value", "reason", "state"}`, `state`
@@ -105,6 +105,7 @@ defmodule Alternera.Conversations.Message do
         :forwarded_by,
         :recorded_by,
         :copy_sent_to,
+        :copy_sent_at,
         :suggestions,
         :inserted_at
       ]
@@ -126,7 +127,7 @@ defmodule Alternera.Conversations.Message do
 
     update :copy_sent do
       description "Note the address a copy of the message was mailed to."
-      accept [:copy_sent_to]
+      accept [:copy_sent_to, :copy_sent_at]
     end
 
     update :settle do
@@ -241,6 +242,11 @@ defmodule Alternera.Conversations.Message do
       constraints max_length: 320
 
       description "The address a copy was mailed to, so the person could correct what was written in their name."
+    end
+
+    attribute :copy_sent_at, :utc_datetime_usec do
+      public? true
+      description "When the copy was mailed; the hourly copy limit counts by it."
     end
 
     attribute :suggestions, {:array, :map} do

@@ -125,8 +125,10 @@ tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
 is marked as the assistant's, and its suggestions wait for a person to
 apply them. Another MCP client writes down what someone said with
 `add_message` (`kind` call, meeting, chat or mail, `author` as a name, a
-person's id or their address, `said_at`, and `copy` to mail them a copy), and reads a person's two lists with
-`list_messages`' `which` (`said` or `about`).
+person's id or their address, `said_at`, and `copy` to mail them a copy),
+and reads a person's two lists with `list_messages`' `which` (`said` or
+`about`). As in the composer, a name nobody in People has is added to
+People when the key belongs to a tenant admin, so check the spelling.
 
 ## Moving them between installations
 
