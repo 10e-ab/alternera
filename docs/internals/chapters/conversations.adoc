@@ -81,7 +81,8 @@ limit. A claim over the limit, a failed count or a mail that does not go
 clears `copy_sent_to` and `copy_sent_at` again. The `:copy_sent` action
 is forbidden to every actor and run only by `Threads` with
 `authorize?: false`, so no one can clear their own copies to reset the
-count. A message with no `author_user_id` (the
+count, and `:delete` refuses a message whose `copy_sent_at` is less than
+an hour old (`Validations.CopyHeld`), so deleting it gives no copy back. A message with no `author_user_id` (the
 system, a key with no user) sends no copy: there is no one to count it
 for. The result is `:sent`, `:not_sent` (a copy was asked for and did not
 go, a name with no one in People included) or `:none` (no copy asked for,

@@ -140,6 +140,8 @@ defmodule Alternera.Conversations.Message do
 
     destroy :delete do
       primary? true
+      require_atomic? false
+      validate Validations.CopyHeld
     end
   end
 

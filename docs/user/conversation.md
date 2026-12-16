@@ -60,7 +60,8 @@ you in their name:
   their name; without, it goes to you. A mail is never copied, since it
   is their own word already. Any member can send a copy, not only an
   admin; the mail names you, and one member mails at most 20 copies an
-  hour, across all their tenants. When two people in People have the
+  hour, across all their tenants. A message whose copy went can be
+  deleted only once the hour is over. When two people in People have the
   same name, written differently, the name is kept as typed, linked to
   neither, and no copy goes.
 

@@ -453,6 +453,38 @@ defmodule AlterneraWeb.SaidByTest do
     assert length(people) == 2
   end
 
+  test "a message whose copy went is kept for the hour, so deleting it gives no copies back",
+       ctx do
+    {:ok, copied, :sent} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Kept.",
+        copy: true
+      })
+
+    assert {:error, error} = Threads.delete_message(copied, ctx.admin)
+    assert Exception.message(error) =~ "less than an hour ago"
+
+    {:ok, uncopied, :none} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "No copy."
+      })
+
+    assert :ok = Threads.delete_message(uncopied, ctx.admin)
+
+    {:ok, old} =
+      Ash.update(copied, %{copy_sent_at: DateTime.add(DateTime.utc_now(), -3601, :second)},
+        action: :copy_sent,
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    assert :ok = Threads.delete_message(old, ctx.admin)
+  end
+
   test "one member mails at most 20 copies an hour", ctx do
     subject = {:intake, ctx.request.id}
 
