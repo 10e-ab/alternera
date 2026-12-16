@@ -1,0 +1,335 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  alerts_count={assigns[:alerts_count]}
+  current_uri={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
+  active_section={:systems}
+>
+  <div class="alternera-page" id="quantum-readiness-page">
+    <div phx-hook="Download" id="quantum-readiness-download" style="display: none;"></div>
+    <div class="alternera-page-titlebar">
+      <div>
+        <h1 class="alternera-page-title flex items-center gap-2">
+          Quantum readiness <.help_link topic={:quantum_readiness} />
+        </h1>
+        <p class="alternera-page-lede">
+          Which systems and hosts still agree a classical key exchange, the one a future quantum computer could break, read from the connections the proxy recorded.
+        </p>
+      </div>
+      <div class="alternera-page-actions">
+        <.actions_menu
+          id="inventory-export"
+          palette_scope="Quantum readiness"
+          trigger_id="inventory-export-trigger"
+          trigger_class="alternera-btn alternera-btn-secondary"
+          width="w-48"
+        >
+          <:trigger>
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Export inventory
+          </:trigger>
+          <:group>
+            <button
+              id="inventory-export-csv"
+              type="button"
+              class="alternera-menu-item"
+              phx-click="export"
+              phx-value-format="csv"
+              disabled={not match?({:ok, _}, @inventory)}
+            >
+              <span>CSV, one line per host</span>
+            </button>
+            <button
+              id="inventory-export-json"
+              type="button"
+              class="alternera-menu-item"
+              phx-click="export"
+              phx-value-format="json"
+              disabled={not match?({:ok, _}, @inventory)}
+            >
+              <span>JSON, one object per host</span>
+            </button>
+          </:group>
+        </.actions_menu>
+      </div>
+    </div>
+
+    <div class="alternera-page-toolbar">
+      <div
+        class="alternera-segmented"
+        role="group"
+        aria-label="Systems, people or quantum readiness"
+      >
+        <.link
+          id="quantum-to-systems"
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={SystemsComponents.href(@tenant_query, "/systems")}
+          aria-pressed="false"
+        >
+          Systems <span class="alternera-count">{length(@systems)}</span>
+        </.link>
+        <.link
+          id="quantum-to-people"
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={SystemsComponents.href(@tenant_query, "/people")}
+          aria-pressed="false"
+        >
+          People <span class="alternera-count">{@people_count}</span>
+        </.link>
+        <.link
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
+          aria-pressed="true"
+        >
+          Quantum readiness
+        </.link>
+      </div>
+      <span class="grow"></span>
+      <span class="alternera-page-note" id="quantum-window-note">Traffic for the last 7 days</span>
+    </div>
+
+    <.callout :if={@list_error} id="quantum-list-error" kind={:error} class="mb-4">
+      {@list_error}
+    </.callout>
+    <.callout :if={@inventory == :failed} id="quantum-read-error" kind={:error} class="mb-4">
+      The recorded connections could not be read, so no figures are shown.
+    </.callout>
+
+    <%= if match?({:ok, _}, @inventory) do %>
+      <% {:ok, inventory} = @inventory %>
+      <% t = inventory.totals %>
+      <% known = t.post_quantum + t.classical + t.tls12 %>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4" id="quantum-tiles">
+        <div class="alternera-card p-4" id="quantum-tile-connections">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
+            Connections post-quantum
+          </div>
+          <div class="text-2xl font-bold text-gray-900 dark:text-white" data-field="share">
+            {share(t.post_quantum, known)}
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-300">
+            {number(t.post_quantum)} of {number(known)} whose key exchange was recorded
+          </div>
+          <div
+            :if={known > 0}
+            class="flex h-2 mt-3 rounded overflow-hidden bg-gray-200 dark:bg-gray-700"
+            role="img"
+            aria-label={"#{t.post_quantum} post-quantum, #{t.classical} classical, #{t.tls12} TLS 1.2"}
+          >
+            <span class="bg-sky-500" style={width(t.post_quantum, known)}></span>
+            <span class="bg-orange-400" style={width(t.classical, known)}></span>
+            <span class="bg-orange-700" style={width(t.tls12, known)}></span>
+          </div>
+          <div
+            :if={known > 0}
+            class="flex flex-wrap gap-x-3 mt-2 text-xs text-gray-600 dark:text-gray-300"
+          >
+            <span><i class="inline-block w-2 h-2 rounded-sm bg-sky-500 mr-1"></i>Post-quantum</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm bg-orange-400 mr-1"></i>Classical</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm bg-orange-700 mr-1"></i>TLS 1.2</span>
+          </div>
+          <div :if={t.unrecorded > 0} class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            {number(t.unrecorded)} more were recorded before the key exchange was.
+          </div>
+        </div>
+        <div class="alternera-card p-4" id="quantum-tile-upstreams">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
+            Upstream hosts, classical
+          </div>
+          <div class="text-2xl font-bold text-gray-900 dark:text-white" data-field="count">
+            {t.upstream_classical}
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-300">
+            of {t.upstream_hosts} upstream {if t.upstream_hosts == 1, do: "host", else: "hosts"} reached over TLS{if t.upstream_tls12 >
+                                                                                                                       0,
+                                                                                                                     do:
+                                                                                                                       "; #{t.upstream_tls12} still on TLS 1.2",
+                                                                                                                     else:
+                                                                                                                       ""}
+          </div>
+        </div>
+        <div class="alternera-card p-4" id="quantum-tile-clients">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
+            Clients, classical only
+          </div>
+          <div class="text-2xl font-bold text-gray-900 dark:text-white" data-field="count">
+            {inventory.clients.classical_only}
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-300">
+            <%= if inventory.clients.known == 0 do %>
+              No client's offer is known yet: the proxy reads it on reverse sites and passthrough.
+            <% else %>
+              of {inventory.clients.known} whose hello the proxy read offered no post-quantum group
+            <% end %>
+          </div>
+        </div>
+      </div>
+    <% end %>
+
+    <% all = entries(@inventory) %>
+    <% kept = keep(all, @filters) %>
+    <.alternera_filter_panel
+      id="quantum-filters"
+      collapsed={@filters_collapsed}
+      active_filter_count={filter_count(@filters)}
+      displayed_count={length(kept)}
+      total_count={length(all)}
+      item_type="rows"
+      filter_description="Filter by system or host, direction and key exchange"
+      toggle_event="toggle_filters"
+      clear_event="clear_filters"
+      filter_event="filters"
+      refresh_event="refresh"
+      loading={@inventory == :loading}
+      grid_class="grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+      class="mb-4"
+    >
+      <.alternera_filter_text_input
+        label="Search"
+        name="filters[find]"
+        value={@filters["find"]}
+        placeholder="Search by system or host"
+        phx-debounce="150"
+      />
+      <.alternera_filter_select
+        label="Direction"
+        name="filters[direction]"
+        value={@filters["direction"]}
+        prompt="Both"
+        options={[{"Upstreams", "upstream"}, {"Inbound", "inbound"}]}
+      />
+      <.alternera_filter_select
+        label="Key exchange"
+        name="filters[kind]"
+        value={@filters["kind"]}
+        prompt="All"
+        options={[
+          {"Post-quantum", "post_quantum"},
+          {"Mixed", "mixed"},
+          {"Classical, TLS 1.2 included", "classical"},
+          {"TLS 1.2", "tls12"},
+          {"Not recorded", "unrecorded"}
+        ]}
+      />
+      <.alternera_filter_select
+        label="System"
+        name="filters[named]"
+        value={@filters["named"]}
+        prompt="All"
+        options={[{"Named", "named"}, {"Not named yet", "unnamed"}]}
+      />
+      <:action>
+        <.refresh_button
+          id="quantum-refresh"
+          phx-click="refresh"
+          loading={@inventory == :loading}
+        />
+      </:action>
+    </.alternera_filter_panel>
+
+    <%= cond do %>
+      <% @inventory == :loading -> %>
+        <div
+          id="quantum-loading"
+          class="alternera-prose-empty"
+          style="max-width:none;cursor:default"
+        >
+          Reading the recorded connections…
+        </div>
+      <% @inventory == :failed -> %>
+      <% all == [] -> %>
+        <div
+          id="quantum-empty"
+          class="alternera-prose-empty"
+          style="max-width:none;cursor:default"
+        >
+          No connection over TLS was recorded in the last 7 days.
+        </div>
+      <% kept == [] -> %>
+        <div
+          id="quantum-empty"
+          class="alternera-prose-empty"
+          style="max-width:none;cursor:default"
+        >
+          No system or host matches.
+          <button type="button" class="alternera-link-btn" phx-click="clear_filters">
+            Clear the filter
+          </button>
+        </div>
+      <% true -> %>
+        <div class="alternera-card overflow-x-auto">
+          <table class="alternera-table" id="quantum-table">
+            <thead>
+              <tr>
+                <th>System / host</th>
+                <th>Direction</th>
+                <th>Key exchange</th>
+                <th class="hidden lg:table-cell">Best seen</th>
+                <th class="hidden md:table-cell">TLS</th>
+                <th class="text-right">Connections</th>
+                <th class="hidden md:table-cell">Last classical</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={entry <- kept} id={"quantum-row-#{entry.id}"} data-kind={entry.kind}>
+                <td>
+                  <%= if entry.system do %>
+                    <.link
+                      navigate={
+                        SystemsComponents.href(@tenant_query, "/systems/#{entry.system.id}")
+                      }
+                      class="font-medium"
+                    >
+                      {entry.system.name}
+                    </.link>
+                  <% else %>
+                    <span class="text-gray-500 dark:text-gray-400 text-xs">Not named yet</span>
+                  <% end %>
+                  <div class="font-mono text-xs text-gray-600 dark:text-gray-300 break-all">
+                    {entry.hosts |> Enum.take(hosts_shown()) |> Enum.map_join(", ", & &1.host)}<span :if={
+                      length(entry.hosts) > hosts_shown()
+                    }> and {length(entry.hosts) - hosts_shown()} more</span>
+                  </div>
+                </td>
+                <td>{direction_label(entry.direction)}</td>
+                <td>
+                  <.alternera_badge color={kind_color(entry.kind)} data-field="kind">
+                    {kind_label(entry.kind)}
+                  </.alternera_badge>
+                  <div
+                    :if={entry.kind == :mixed}
+                    class="text-xs text-gray-600 dark:text-gray-300 mt-1"
+                  >
+                    {share(entry.post_quantum, Inventory.known(entry))} post-quantum
+                  </div>
+                </td>
+                <td
+                  class="hidden lg:table-cell font-mono text-xs"
+                  title={group_title(entry.groups)}
+                >
+                  <%= case best(entry) do %>
+                    <% nil -> %>
+                      <span class="text-gray-500 dark:text-gray-400">-</span>
+                    <% group -> %>
+                      <span class={post_quantum_group?(group) && "font-semibold"}>{group}</span>
+                  <% end %>
+                </td>
+                <td class="hidden md:table-cell text-xs">{versions(entry.versions)}</td>
+                <td class="text-right tabular-nums">{number(Inventory.connections(entry))}</td>
+                <td class="hidden md:table-cell text-xs">
+                  {SystemsComponents.ago(entry.last_classical_at)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+    <% end %>
+  </div>
+</Layouts.app>

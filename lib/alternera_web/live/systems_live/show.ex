@@ -38,6 +38,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
   alias Alternera.Landscape.Calls
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Guess
+  alias Alternera.Landscape.KeyExchangeInventory
   alias Alternera.Landscape.Links
   alias Alternera.Landscape.Overview
   alias Alternera.Landscape.People
@@ -82,6 +83,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
      |> assign(:tab, "about")
      |> assign(:period, "7d")
      |> assign(:overview, :loading)
+     |> assign(:key_exchange, :loading)
      |> assign(:period_calls, :loading)
      |> assign(:detailed, true)
      |> assign(:modal, nil)
@@ -100,7 +102,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
     socket =
       if socket.assigns.system && id in [socket.assigns.system.id, socket.assigns.system.key],
         do: socket,
-        else: socket |> load_system(id) |> read_overview()
+        else: socket |> load_system(id) |> read_overview() |> read_key_exchange()
 
     tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
     period = if Map.has_key?(@periods, params["period"]), do: params["period"], else: "7d"
@@ -164,6 +166,27 @@ defmodule AlterneraWeb.SystemsLive.Show do
   def handle_async(:overview, {:exit, reason}, socket) do
     Logger.error("Systems: the traffic read of #{system_id(socket)} exited: #{inspect(reason)}")
     {:noreply, assign(socket, :overview, :failed)}
+  end
+
+  # The rows of every host: the system's own are picked when drawn, with the
+  # matcher of the moment, so a host added on this page moves at once.
+  def handle_async(:key_exchange, {:ok, {:ok, rows}}, socket),
+    do: {:noreply, assign(socket, :key_exchange, {:ok, rows})}
+
+  def handle_async(:key_exchange, {:ok, {:error, error}}, socket) do
+    Logger.error(
+      "System page: failed to read the key exchange of #{socket.assigns.tenant_id}: #{inspect(error)}"
+    )
+
+    {:noreply, assign(socket, :key_exchange, :failed)}
+  end
+
+  def handle_async(:key_exchange, {:exit, reason}, socket) do
+    Logger.error(
+      "System page: the key exchange read of #{socket.assigns.tenant_id} exited: #{inspect(reason)}"
+    )
+
+    {:noreply, assign(socket, :key_exchange, :failed)}
   end
 
   def handle_async(:period_calls, {:ok, {:ok, calls}}, socket),
@@ -528,6 +551,24 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
   # ── data ────────────────────────────────────────────────────────────
 
+  # Every TLS host row of the tenant, once per system shown: a write on the
+  # page changes only the matcher, which `key_exchange/3` applies when drawn,
+  # so `reload/1` does not read them again.
+  defp read_key_exchange(%{assigns: %{system: nil}} = socket), do: socket
+
+  defp read_key_exchange(socket) do
+    if connected?(socket) do
+      tenant_id = socket.assigns.tenant_id
+      {from, to} = Overview.window(7)
+
+      socket
+      |> assign(:key_exchange, :loading)
+      |> start_async(:key_exchange, fn -> KeyExchangeInventory.read(tenant_id, from, to) end)
+    else
+      socket
+    end
+  end
+
   defp reload(socket) do
     socket
     |> load_system(socket.assigns.system.id)
@@ -676,6 +717,40 @@ defmodule AlterneraWeb.SystemsLive.Show do
   end
 
   # ── what the template shows ─────────────────────────────────────────
+
+  @doc """
+  The system's key exchange over the last seven days for its facts strip,
+  as `{kind, detail}`: `{:loading, …}` while read, `{:failed, …}` when the
+  read failed, `{nil, …}` when no TLS connection reached its hosts, else the
+  kind (`KeyExchangeInventory.kind/1`, drawn as a pill) and the hosts
+  behind it, "2 hosts not post-quantum, 1 on TLS 1.2".
+  """
+  def key_exchange(:loading, _matcher, _system), do: {:loading, "Reading…"}
+  def key_exchange(:failed, _matcher, _system), do: {:failed, "Could not be read"}
+
+  def key_exchange({:ok, rows}, matcher, system) do
+    case KeyExchangeInventory.for_system(rows, matcher, system.id) do
+      nil -> {nil, "No TLS in 7 days"}
+      %{kind: :unrecorded} = summary -> {:unrecorded, hosts(summary.hosts)}
+      %{kind: :post_quantum} = summary -> {:post_quantum, hosts(summary.known_hosts)}
+      %{kind: :tls12} = summary -> {:tls12, hosts(summary.tls12_hosts)}
+      summary -> {summary.kind, classical_detail(summary)}
+    end
+  end
+
+  # Mixed or classical: the hosts not wholly post-quantum (a host counts when
+  # either direction agreed a classical key exchange), and of those the ones
+  # that still used TLS 1.2. Said as such, so "5 hosts" never reads as all
+  # of them; "TLS 1.2" keeps a no-break space so a narrow card never splits
+  # the version from its name.
+  defp classical_detail(%{classical_hosts: hosts, tls12_hosts: 0}),
+    do: "#{hosts(hosts)} not post-quantum"
+
+  defp classical_detail(%{classical_hosts: hosts, tls12_hosts: tls12}),
+    do: "#{hosts(hosts)} not post-quantum, #{tls12} on TLS\u00A01.2"
+
+  defp hosts(1), do: "1 host"
+  defp hosts(n), do: "#{n} hosts"
 
   @doc false
   def summary({:ok, overview}, system), do: Calls.for_system(overview.calls, system.id)

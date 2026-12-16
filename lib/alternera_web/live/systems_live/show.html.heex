@@ -136,6 +136,24 @@
           <% end %>
         </strong>
       </div>
+      <%!-- Both directions over 7 days, as the Quantum readiness page reads
+           them; the link opens that page found to this system. --%>
+      <% {kx_kind, kx_detail} = key_exchange(@key_exchange, @matcher, @system) %>
+      <div id="system-key-exchange" data-kind={kx_kind}>
+        <span class="alternera-facts-label">Key exchange</span>
+        <.link
+          class="alternera-row-link"
+          navigate={href(@tenant_query, "/quantum-readiness", %{"find" => @system.name})}
+        >
+          <.alternera_badge
+            :if={kx_kind not in [nil, :loading, :failed]}
+            color={AlterneraWeb.QuantumReadinessLive.kind_color(kx_kind)}
+          >
+            {AlterneraWeb.QuantumReadinessLive.kind_label(kx_kind)}
+          </.alternera_badge>
+          <strong>{kx_detail}</strong>
+        </.link>
+      </div>
     </div>
 
     <div class="alternera-page-grid">

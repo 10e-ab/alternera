@@ -1,0 +1,271 @@
+defmodule AlterneraWeb.QuantumReadinessLive do
+  @moduledoc """
+  The Quantum readiness page, `/quantum-readiness`, the third view under
+  Systems: the tenant's crypto inventory, which systems and hosts still
+  agree a classical key exchange, read from the recorded connections of the
+  last seven days (`Landscape.KeyExchangeInventory`).
+
+  Three figures head it (the share of connections that were post-quantum,
+  the upstream hosts that were not, and the clients whose hello offered no
+  post-quantum group), then one row per system and direction, a host no
+  system claims on a row of its own. The rows can be filtered and exported
+  as CSV or JSON. The figures are read once connected, off the process; a
+  failed read says so and shows none.
+  """
+
+  use AlterneraWeb, :live_view
+
+  require Logger
+
+  alias Alternera.Landscape.KeyExchangeInventory, as: Inventory
+  alias Alternera.Landscape.Overview
+  alias Alternera.Landscape.People
+  alias Alternera.Landscape.Systems
+  alias Alternera.SSL.KeyExchange
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+
+  on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+
+  @days 7
+  @hosts_shown 3
+  @empty_filters %{"find" => "", "direction" => "", "kind" => "", "named" => ""}
+
+  @impl true
+  def mount(params, _session, socket) do
+    user = socket.assigns.current_user
+    tenant_id = user && user.current_tenant_id
+
+    tenant_query =
+      if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
+
+    {:ok,
+     socket
+     |> assign(:page_title, "Quantum readiness")
+     |> assign(:current_scope, user)
+     |> assign(:tenant_id, tenant_id)
+     |> assign(:tenant_query, tenant_query)
+     |> assign(:systems, [])
+     |> assign(:people_count, 0)
+     |> assign(:list_error, nil)
+     |> assign(:inventory, :loading)
+     |> assign(:filters, Map.put(@empty_filters, "find", find_param(params)))
+     |> assign(:filters_collapsed, false)
+     |> load_registry()
+     |> read_inventory()}
+  end
+
+  # `?find=` from a system's page, which links here found to that system.
+  defp find_param(%{"find" => find}) when is_binary(find), do: String.slice(find, 0, 200)
+  defp find_param(_params), do: ""
+
+  defp load_registry(%{assigns: %{tenant_id: nil}} = socket),
+    do: assign(socket, list_error: "Pick a tenant to see its key exchange.")
+
+  defp load_registry(socket) do
+    %{tenant_id: tenant_id, current_user: actor} = socket.assigns
+
+    with {:ok, systems} <- Systems.list(tenant_id, actor),
+         {:ok, people} <- People.list(tenant_id, actor) do
+      assign(socket, systems: systems, people_count: length(people), list_error: nil)
+    else
+      {:error, error} ->
+        Logger.error(
+          "Quantum readiness: failed to read the systems of #{tenant_id}: #{inspect(error)}"
+        )
+
+        assign(socket, systems: [], list_error: "The systems could not be read.")
+    end
+  end
+
+  defp read_inventory(%{assigns: %{tenant_id: nil}} = socket), do: socket
+
+  defp read_inventory(socket) do
+    if connected?(socket) do
+      tenant_id = socket.assigns.tenant_id
+      systems = socket.assigns.systems
+      {from, to} = Overview.window(@days)
+
+      socket
+      |> assign(:inventory, :loading)
+      |> start_async(:inventory, fn -> inventory(tenant_id, systems, from, to) end)
+    else
+      socket
+    end
+  end
+
+  defp inventory(tenant_id, systems, from, to) do
+    with {:ok, rows} <- Inventory.read(tenant_id, from, to),
+         {:ok, clients} <- Inventory.clients(tenant_id, from, to) do
+      names = Map.new(systems, &{&1.id, &1.name})
+
+      {:ok,
+       %{
+         entries: Inventory.entries(rows, Systems.matcher_of(systems), names),
+         totals: Inventory.totals(rows),
+         clients: clients
+       }}
+    end
+  end
+
+  @impl true
+  def handle_async(:inventory, {:ok, {:ok, inventory}}, socket),
+    do: {:noreply, assign(socket, :inventory, {:ok, inventory})}
+
+  def handle_async(:inventory, {:ok, {:error, error}}, socket) do
+    Logger.error(
+      "Quantum readiness: failed to read the key exchange of #{socket.assigns.tenant_id}: #{inspect(error)}"
+    )
+
+    {:noreply, assign(socket, :inventory, :failed)}
+  end
+
+  def handle_async(:inventory, {:exit, reason}, socket) do
+    Logger.error(
+      "Quantum readiness: the key exchange read of #{socket.assigns.tenant_id} exited: #{inspect(reason)}"
+    )
+
+    {:noreply, assign(socket, :inventory, :failed)}
+  end
+
+  @impl true
+  def handle_event("filters", %{"filters" => filters}, socket),
+    do:
+      {:noreply,
+       assign(
+         socket,
+         :filters,
+         Map.merge(@empty_filters, Map.take(filters, Map.keys(@empty_filters)))
+       )}
+
+  def handle_event("clear_filters", _params, socket),
+    do: {:noreply, assign(socket, :filters, @empty_filters)}
+
+  def handle_event("toggle_filters", _params, socket),
+    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+
+  def handle_event("refresh", _params, socket),
+    do: {:noreply, socket |> load_registry() |> read_inventory()}
+
+  def handle_event("export", %{"format" => format}, socket) when format in ~w(csv json) do
+    case socket.assigns.inventory do
+      {:ok, inventory} ->
+        format = String.to_existing_atom(format)
+        entries = keep(inventory.entries, socket.assigns.filters)
+        date = Date.to_iso8601(Date.utc_today())
+
+        {:noreply,
+         push_event(socket, "download", %{
+           filename: "key-exchange-inventory-#{date}.#{format}",
+           content: Base.encode64(Inventory.export(entries, format)),
+           content_type: if(format == :csv, do: "text/csv", else: "application/json")
+         })}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "The inventory has not been read yet.")}
+    end
+  end
+
+  # The menu sends only csv or json; anything else is a crafted event.
+  def handle_event("export", params, socket) do
+    Logger.warning("Quantum readiness: export with an unknown format: #{inspect(params)}")
+    {:noreply, put_flash(socket, :error, "That export format is not offered.")}
+  end
+
+  # ── filters ─────────────────────────────────────────────────────────
+
+  @doc """
+  The entries that pass `filters`: a text found in a system's name or one
+  of its hosts, a direction, a key exchange (Classical takes TLS 1.2 too, as
+  in the Monitor), and named or not.
+  """
+  def keep(entries, filters) do
+    needle = (filters["find"] || "") |> String.trim() |> String.downcase()
+
+    Enum.filter(entries, fn entry ->
+      found?(entry, needle) and direction?(entry, filters["direction"]) and
+        kind?(entry, filters["kind"]) and named?(entry, filters["named"])
+    end)
+  end
+
+  defp found?(_entry, ""), do: true
+
+  defp found?(entry, needle) do
+    names = [entry.system && entry.system.name | Enum.map(entry.hosts, & &1.host)]
+    Enum.any?(names, &(is_binary(&1) and String.contains?(String.downcase(&1), needle)))
+  end
+
+  defp direction?(_entry, value) when value in [nil, ""], do: true
+  defp direction?(entry, value), do: Atom.to_string(entry.direction) == value
+
+  defp kind?(_entry, value) when value in [nil, ""], do: true
+  defp kind?(entry, "classical"), do: entry.kind in [:classical, :tls12]
+  defp kind?(entry, value), do: Atom.to_string(entry.kind) == value
+
+  defp named?(_entry, value) when value in [nil, ""], do: true
+  defp named?(entry, "named"), do: entry.system != nil
+  defp named?(entry, "unnamed"), do: entry.system == nil
+
+  defp filter_count(filters),
+    do: Enum.count(filters, fn {_key, value} -> value not in [nil, ""] end)
+
+  defp entries(:loading), do: []
+  defp entries(:failed), do: []
+  defp entries({:ok, inventory}), do: inventory.entries
+
+  # ── presentation ───────────────────────────────────────────────────
+
+  @doc false
+  def kind_label(:post_quantum), do: "Post-quantum"
+  def kind_label(:mixed), do: "Mixed"
+  def kind_label(:classical), do: "Classical"
+  def kind_label(:tls12), do: "TLS 1.2"
+  def kind_label(:unrecorded), do: "Not recorded"
+
+  @doc """
+  The pill colour of a kind: sky for post-quantum, orange for classical and
+  TLS 1.2, with the word in the pill (`ObservatoryLive.StatusColours`'s
+  colour-blind-safe pair). The system page's facts strip uses it too.
+  """
+  def kind_color(:post_quantum), do: "sky"
+  def kind_color(:mixed), do: "indigo"
+  def kind_color(:classical), do: "orange"
+  def kind_color(:tls12), do: "orange"
+  def kind_color(:unrecorded), do: "gray"
+
+  defp direction_label(:upstream), do: "Upstream"
+  defp direction_label(:inbound), do: "Inbound"
+
+  @doc false
+  def share(0, whole) when whole > 0, do: "0%"
+
+  def share(part, whole) when whole > 0 do
+    case part / whole * 100 do
+      value when value < 1 -> "<1%"
+      value when value > 99 and part < whole -> ">99%"
+      value -> "#{round(value)}%"
+    end
+  end
+
+  def share(_part, _whole), do: "-"
+
+  defp width(part, whole) when whole > 0, do: "width:#{Float.round(part / whole * 100, 2)}%"
+  defp width(_part, _whole), do: "width:0"
+
+  defp versions(versions),
+    do:
+      versions
+      |> Enum.map(&String.replace(&1, "TLSv", ""))
+      |> Enum.map(&String.replace(&1, "TLS ", ""))
+      |> Enum.uniq()
+      |> Enum.join(", ")
+
+  defp best(entry), do: Inventory.best_group(entry)
+
+  defp hosts_shown, do: @hosts_shown
+
+  defp number(value), do: SystemsComponents.compact(value)
+
+  defp group_title(groups), do: Enum.join(groups, ", ")
+
+  defp post_quantum_group?(group), do: KeyExchange.post_quantum?(group)
+end

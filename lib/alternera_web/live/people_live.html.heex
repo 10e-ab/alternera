@@ -35,7 +35,11 @@
     </div>
 
     <div class="alternera-page-toolbar">
-      <div class="alternera-segmented" role="group" aria-label="Systems or people">
+      <div
+        class="alternera-segmented"
+        role="group"
+        aria-label="Systems, people or quantum readiness"
+      >
         <.link
           id="people-to-systems"
           class="alternera-segment px-3"
@@ -52,6 +56,15 @@
           aria-pressed="true"
         >
           People <span class="alternera-count">{length(@people)}</span>
+        </.link>
+        <.link
+          id="people-to-quantum"
+          class="alternera-segment px-3"
+          style="text-decoration:none"
+          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/quantum-readiness")}
+          aria-pressed="false"
+        >
+          Quantum readiness
         </.link>
       </div>
       <div class="alternera-segmented" role="group" aria-label="Which people">

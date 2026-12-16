@@ -58,6 +58,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/systems"},
                     {:get, "/systems/:id"},
                     {:get, "/people"},
+                    {:get, "/quantum-readiness"},
                     {:get, "/home"},
                     {:get, "/people/:id"},
                     {:get, "/work"},

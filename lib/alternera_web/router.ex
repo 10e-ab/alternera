@@ -285,6 +285,7 @@ defmodule AlterneraWeb.Router do
       # Home for one person (plan 072 phase 9): what waits for them
       live "/home", HomeLive, :index
       live "/people", PeopleLive, :index
+      live "/quantum-readiness", QuantumReadinessLive, :index
       live "/people/:id", PeopleLive.Show, :show
       # Work: requests (plan 072 phase 3), their types, one request
       live "/work", WorkLive, :index

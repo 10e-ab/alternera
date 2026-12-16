@@ -289,6 +289,8 @@ defmodule Alternera.ListFixtures do
     # The recorder writes the TLS facts; the create action does not take them.
     {tls_version, attrs} = Map.pop(attrs, :tls_version)
     {key_exchange, attrs} = Map.pop(attrs, :key_exchange)
+    {offered_pq, attrs} = Map.pop(attrs, :client_offered_post_quantum)
+    {client_id, attrs} = Map.pop(attrs, :client_id)
 
     attrs =
       Map.merge(
@@ -311,6 +313,8 @@ defmodule Alternera.ListFixtures do
     |> force_attribute(:disconnected_at, disconnected_at)
     |> force_attribute(:tls_version, tls_version)
     |> force_attribute(:key_exchange, key_exchange)
+    |> force_attribute(:client_offered_post_quantum, offered_pq)
+    |> force_attribute(:client_id, client_id)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
@@ -375,6 +379,8 @@ defmodule Alternera.ListFixtures do
     {close_reason, attrs} = Map.pop(attrs, :close_reason)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
     {bytes, attrs} = pop_bytes(attrs)
+    # Written by the recorder from the handshake; not on the create action.
+    {key_exchange, attrs} = Map.pop(attrs, :key_exchange)
 
     attrs =
       Map.merge(
@@ -393,6 +399,7 @@ defmodule Alternera.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:close_reason, close_reason)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_attribute(:key_exchange, key_exchange)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end

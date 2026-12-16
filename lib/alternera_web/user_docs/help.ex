@@ -35,6 +35,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     systems: {"systems", nil},
     system_page: {"systems", "a-systems-page"},
     people: {"people", nil},
+    quantum_readiness: {"quantum-readiness", nil},
     person_page: {"people", "a-persons-page"},
     seen_in_mail: {"people", "seen-in-mail"},
     home: {"people", "home"},
