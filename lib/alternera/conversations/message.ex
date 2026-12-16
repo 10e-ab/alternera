@@ -61,6 +61,12 @@ defmodule Alternera.Conversations.Message do
       index [:tenant_id, :system_id]
       index [:tenant_id, :person_id]
       index [:tenant_id, :author_person_id]
+
+      # The hourly copy limit (`Threads`) counts a member's copies across
+      # every tenant.
+      index [:author_user_id, :copy_sent_at],
+        where: "copy_sent_to IS NOT NULL",
+        all_tenants?: true
     end
   end
 

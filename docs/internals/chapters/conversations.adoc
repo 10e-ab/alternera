@@ -75,7 +75,9 @@ recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
 mailed in the last hour. The copy is claimed first (`copy_sent_to` set by
 `:copy_sent`), then the recorder's messages with `copy_sent_to` set and
 `copy_sent_at` within the hour are counted across every tenant (the
-limit guards the installation's one sender), this one included, so adds
+limit guards the installation's one sender; a partial index on
+`author_user_id, copy_sent_at` where `copy_sent_to` is set, in every
+tenant, keeps it cheap), this one included, so adds
 running at once see each other's claims and together never pass the
 limit. A claim over the limit, a failed count or a mail that does not go
 clears `copy_sent_to` and `copy_sent_at` again. The `:copy_sent` action
