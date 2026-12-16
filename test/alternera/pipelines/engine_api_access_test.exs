@@ -120,6 +120,12 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     assert tracked.api_access
   end
 
+  test "a tenant id that is no UUID has no APIs to check, even one 16 bytes long" do
+    # 16 bytes is what `Ecto.UUID.cast/1` takes for a raw UUID.
+    assert AccessTable.entries("h1pf-drop-599714", :live) == {:ok, []}
+    assert AccessTable.entries("not-a-tenant", :live) == {:ok, []}
+  end
+
   describe "coverage of a pipeline under the API" do
     @health %{
       host_pattern: "shop.local",

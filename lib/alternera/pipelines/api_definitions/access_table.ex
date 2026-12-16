@@ -47,6 +47,16 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
   """
   @spec entries(String.t(), served()) :: {:ok, [Access.entry()]} | :error
   def entries(tenant_id, served) do
+    # No API definition can name a tenant id that is not a UUID in its text
+    # form, so there is nothing to read, and a failed read must not turn
+    # into a 503. (`Ecto.UUID.cast/1` alone would take any 16 bytes as a
+    # raw UUID.)
+    if byte_size(tenant_id) == 36 and match?({:ok, _uuid}, Ecto.UUID.cast(tenant_id)),
+      do: entries_of_tenant(tenant_id, served),
+      else: {:ok, []}
+  end
+
+  defp entries_of_tenant(tenant_id, served) do
     case kept(tenant_id, served) do
       {:ok, entries} ->
         {:ok, entries}
