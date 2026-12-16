@@ -260,20 +260,24 @@ defmodule AlterneraWeb.Admin.PluginsTab do
   defp refusal(_reason, row), do: "#{row.name} could not be changed; see the error log."
 
   # The confirm's headline: how many steps in how many pipelines.
+  # "3 steps in 2 pipelines stop running: 2 fail requests, 1 is skipped"
   defp affected_title(%{affected: affected, counts: counts}) do
     %{failing: failing, skipped: skipped, caught: caught} = counts
+    steps = failing + caught + skipped
     pipelines = length(affected)
 
     parts =
       [
-        failing > 0 && "#{failing} #{plural(failing, "step fails", "steps fail")} requests",
-        caught > 0 && "#{caught} #{plural(caught, "step's", "steps'")} failure caught",
-        skipped > 0 && "#{skipped} #{plural(skipped, "step is", "steps are")} skipped"
+        failing > 0 && "#{failing} #{plural(failing, "fails", "fail")} requests",
+        caught > 0 && "#{caught} #{plural(caught, "is", "are")} caught by a try",
+        skipped > 0 && "#{skipped} #{plural(skipped, "is", "are")} skipped"
       ]
       |> Enum.filter(& &1)
       |> Enum.join(", ")
 
-    "#{parts} in #{pipelines} #{plural(pipelines, "pipeline", "pipelines")}"
+    "#{steps} #{plural(steps, "step", "steps")} in #{pipelines} " <>
+      "#{plural(pipelines, "pipeline", "pipelines")} " <>
+      "#{plural(steps, "stops", "stop")} running: #{parts}"
   end
 
   defp effect_colour(:failing), do: "orange"
@@ -468,13 +472,11 @@ defmodule AlterneraWeb.Admin.PluginsTab do
               class="mb-3"
             >
               <:title>{affected_title(@confirming)}</:title>
-              A step whose plugin is off cannot run. One that fails stops the request under its
-              error policy, unless a try around it catches the failure; one whose policy is
-              continue is skipped. A Throttle or Circuit breaker of the plugin refuses every call
-              inside it. Pipelines that call these fail with them. The steps stay as they are,
-              and turning the plugin back on restores them with no edit.
+              A request that reaches one fails, unless a try around it catches the failure or
+              its on failure is go on. Pipelines that call these fail with them. Turning the
+              plugin back on restores them with no edit.
             </.callout>
-            <ul id="plugin-off-pipelines" class="text-sm space-y-2 max-h-64 overflow-y-auto">
+            <ul id="plugin-off-pipelines" class="text-sm space-y-2 max-h-80 overflow-y-auto">
               <li
                 :for={pipeline <- @confirming.affected}
                 id={"plugin-off-pipeline-#{pipeline.id}"}

@@ -88,7 +88,12 @@ defmodule AlterneraWeb.Admin.PluginsTabTest do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
     view |> element("#plugin-fail-switch") |> render_click()
 
-    assert has_element?(view, "#plugin-off-warning", "1 step fails requests, 1 step is skipped")
+    assert has_element?(
+             view,
+             "#plugin-off-warning",
+             "2 steps in 1 pipeline stop running: 1 fails requests, 1 is skipped"
+           )
+
     assert has_element?(view, "#plugin-off-pipelines li[data-effect='failing']", "must")
     assert has_element?(view, "#plugin-off-pipelines li[data-effect='failing']", "Fails requests")
     assert has_element?(view, "#plugin-off-pipelines li[data-effect='skipped']", "may")
@@ -159,7 +164,7 @@ defmodule AlterneraWeb.Admin.PluginsTabTest do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=plugins")
     view |> element("#plugin-fail-switch") |> render_click()
 
-    assert has_element?(view, "#plugin-off-warning", "1 step's failure caught")
+    assert has_element?(view, "#plugin-off-warning", "1 is caught by a try")
     assert has_element?(view, "#plugin-off-pipelines li[data-effect='caught']", "Caught")
     assert has_element?(view, "#plugin-off-pipelines [data-callers]", "Called by front")
   end
