@@ -36,6 +36,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   import AlterneraWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.CallInputs
   alias Alternera.Pipelines.ContextDeclarations
   alias Alternera.Pipelines.ContextRefs
@@ -138,7 +139,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
         # For the fields, and for the names of a block's clients: read once,
         # when the flow state is built (`FlowState.build/3`), not per render.
         access_roster:
-          Map.get(assigns.flow, :access_roster) || %{users: [], groups: [], complete?: false}
+          Map.get(assigns.flow, :access_roster) || %{users: [], groups: [], complete?: false},
+        # An API that checks access and covers the pipeline (an ETS read).
+        api_coverage:
+          AccessTable.coverage(Map.get(assigns.flow, :tenant_id), %{
+            host_pattern: assigns.host_pattern,
+            conditions: assigns.conditions
+          })
       )
 
     ~H"""
@@ -318,6 +325,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
             >
               <AccessFields.fields
                 dom_prefix={"#{@id}-"}
+                api_coverage={@api_coverage}
+                tenant_id={@flow.tenant_id}
                 groups={@access_groups}
                 clients={@access_clients}
                 scopes={@access_scopes}
@@ -332,18 +341,28 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
         <% else %>
           <section id={"#{@id}-pipeline-access"}>
             <h3 class="alternera-flow-details-heading">Access</h3>
+            <AccessFields.api_note
+              id={"#{@id}-pipeline-access-api"}
+              coverage={@api_coverage}
+              tenant_id={@flow.tenant_id}
+            />
             <AccessFields.live_note
+              :if={not AccessFields.covered_whole?(@api_coverage)}
               id={"#{@id}-pipeline-access-live"}
               live={@flow.access_live}
               roster={@access_roster}
             />
             <AccessFields.summary
+              :if={not AccessFields.covered_whole?(@api_coverage)}
               id={"#{@id}-pipeline-access-summary"}
               blocks={@access_blocks}
               roster={@access_roster}
             />
             <.alternera_detail_list
-              :if={@access_groups != [] or @access_clients != [] or @access_scopes != []}
+              :if={
+                not AccessFields.covered_whole?(@api_coverage) and
+                  (@access_groups != [] or @access_clients != [] or @access_scopes != [])
+              }
               layout="rows"
               size="xs"
             >

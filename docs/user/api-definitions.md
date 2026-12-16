@@ -616,7 +616,9 @@ What each fact can be fixed with:
   or responses that pass today may then fail. A check that a shared,
   wrapping pipeline holds is not changed, since it checks other operations
   too.
-- **Scopes**, **Answers** and **Parameters** change the definition only:
+- **Scopes** (not compared when the definition
+  [checks access](#who-may-call-each-operation)), **Answers** and
+  **Parameters** change the definition only:
   the scopes go on the operation's security scheme, a status the
   pipelines answer becomes a response, and a header or query parameter
   they read becomes a parameter.
@@ -780,6 +782,119 @@ it names, the rest of the file as it was. Its `servers`
 say the base path: the document's own are kept when they give the same
 one, and otherwise replaced by the base path (or dropped, with none), so
 the file imports with the base path the definition has now.
+
+## Who may call each operation
+
+An API definition can decide who may call each of its operations, in
+the **Access** section of its row on the
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab and on the **Access**
+tab of the definition opened in the Workbench.
+
+**Check every request to this API** turns it on. The proxy then checks
+every request to one of the definition's hosts whose path is under its
+base path, before any pipeline runs and whether or not a pipeline takes
+the request:
+
+- The request must be one of the document's operations: its method and
+  path. A `HEAD` counts as the `GET` at its path, and an `OPTIONS` at a
+  path the document lists passes (a browser's preflight carries no
+  credentials). Any other request is answered `403 Forbidden`. The base
+  path is matched in any case (`/SHOP/users` is under `/shop`), the
+  operation's path as written. The host is read as the site reads it,
+  its case and a trailing dot ignored (`shop.example.com.` is
+  `shop.example.com`).
+- A path an upstream could read as another path is answered
+  `403 Forbidden` at any of the definition's hosts: one with a `.` or
+  `..` segment (also with a `;` after it, `..;x`, which some servers
+  read as `..`), an empty segment (`//`), a segment that decodes to `/`
+  or `\`, or a `%` that starts no escape. A trailing slash is allowed.
+- An operation whose security asks for nothing (no `security`, an empty
+  list, or `{}`) is open to anyone.
+- A requirement that names a scheme with no scopes, such as
+  `bearerAuth: []`, lets in any signed-in client.
+- Otherwise the client must hold one of the scopes ticked on its row.
+  No signed-in client is answered `401 Unauthorized`, with the
+  `WWW-Authenticate` challenge the site's own sign-in sends, a client
+  without the scope `403 Forbidden`, each with the
+  [error answer](pipelines.md#the-error-answer) of type
+  `unauthenticated` or `forbidden`. No pipeline runs, and the exchange
+  records the refusal.
+
+With several definitions at one host, the one with the longest base path
+the request is under decides. Off (the default), nothing is checked
+here and each pipeline's own access settings decide.
+
+### Scopes per operation
+
+The grid has a row per operation and a column per scope. Ticking a box
+lets a client with that scope call the operation, so a row reads "any
+one of these". A row with no tick is open. **+ Scope** adds a column.
+For example, a monitor that may call only the health check gets a
+`health:read` scope ticked on `GET /health` alone, and a client that may
+read users but not change them gets `users:read` on `GET /users` and
+not on `PUT /users`.
+
+The ticks are written into the document, as each operation's
+`security`: one requirement per scope, under the document's security
+scheme when it has exactly one, else under an OAuth 2 client-credentials
+scheme named `alternera` that the save adds. A requirement of another
+shape, such as two scopes that must both be held or a scheme with no
+scopes, is shown under **Also** and kept as written, and a scope an
+operation already asked for keeps its scheme. A save writes only the
+rows whose ticks changed, in place, keeping the document's comments;
+adding the scheme rewrites the whole text.
+
+### Who holds each scope
+
+Under the grid, each scope lists the **Groups** and **Clients** that
+hold it, picked as in a pipeline's
+[access settings](pipelines.md#who-may-run-a-pipeline). A client holds
+a scope when it, or one of its [groups](members-and-clients.md#groups),
+is listed. A client that signs in with a token also holds the scopes the
+token carries. A group no active client is in is marked.
+
+The holders are the tenant's and are not written into the document. An
+export carries them, with clients by id, so in another tenant a client
+shows as unknown until it is removed.
+
+### Pipelines under the API
+
+A request the definition lets in because the client holds a scope is
+decided for the pipelines too: the access settings of the pipelines it
+reaches are not checked. A request it lets in without a scope (an open
+operation, a preflight, a requirement any signed-in client meets) still
+meets the pipelines' own access settings.
+
+A pipeline whose every request the definition covers (its host is one of
+the definition's and its path is under the base path), and whose every
+operation asks for a scope, needs no access settings of its own: its
+**Access** section says **Covered by the API** and links to the
+definition. Its card on the canvas carries a blue shield and the API's
+name. Settings it already has are kept, unused. Where some of its
+operations are open or let any signed-in client in, the section says so
+and keeps the settings, which still apply to those. A pipeline the
+definition covers only in part, such as one for every path at the host,
+keeps its settings for the requests outside the API. In both cases the
+card's shield is grey, and "(partly)" follows the name of an API that
+covers it in part; hovering the shield says which. A covered pipeline whose path is none of the
+document's operations is warned about: the API refuses everything it
+would take. With [release control](pipelines.md#releases) on, a pipeline
+is shown as covered only once the releases in force hold the
+definition's access, Live's and those of every environment with
+releases of its own; until then the section says so and the settings
+decide.
+
+Drift does not compare an operation's scopes with a covered pipeline's
+access scopes, since the definition decides them.
+
+### When it goes live
+
+Turning the check on, the grid and the holders are part of the
+definition's revision. Without [release control](pipelines.md#releases)
+a save is in force on the next request. With it, the proxy checks what
+the active release pinned, so a change is in force once a release that
+holds it is activated; an [environment](variables-and-auth-profiles.md#environments) with releases
+of its own checks what its release pinned.
 
 ## Settings
 

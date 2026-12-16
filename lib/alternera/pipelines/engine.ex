@@ -10,6 +10,7 @@ defmodule Alternera.Pipelines.Engine do
 
   alias Alternera.HttpUtils
   alias Alternera.Pipelines
+  alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.CalledExecutions
@@ -25,6 +26,8 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Proxy.ClientGroups
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
+  alias Alternera.Proxy.ReverseSignIn
+  alias Alternera.Proxy.SiteCache
   alias Alternera.SingleFlight
   alias Alternera.TrafficRepo
   alias Ecto.Adapters.SQL.Sandbox
@@ -250,12 +253,113 @@ defmodule Alternera.Pipelines.Engine do
   # What the environment the request runs in serves
   # (`Pipelines.EnvironmentReleases`): the tenant's live list, what is
   # saved, or the set of the release last made live in it.
+  #
+  # An API that checks access (`ApiDefinition.access_check`) decides first,
+  # on every request to it, whether a pipeline names its host or not
+  # (`api_access/3`): a refusal stops the request with no pipeline run, a
+  # grant by a scope the client holds marks it (`:api_access`), and a
+  # matched pipeline's own access block then steps aside
+  # (`Pipelines.Access.allows?/2`).
   defp apply_served(request, tenant_id, opts) do
-    case Pipelines.EnvironmentReleases.served(request) do
-      :default -> apply_live(request, tenant_id, opts)
-      :saves -> apply_saved(request, tenant_id, opts)
-      {:releases, environment_id} -> apply_environment(request, tenant_id, environment_id, opts)
+    served = Pipelines.EnvironmentReleases.served(request)
+
+    case api_access(request, tenant_id, served) do
+      {:refuse, error} ->
+        refuse_before_pipelines(request, error)
+
+      request ->
+        case served do
+          :default ->
+            apply_live(request, tenant_id, opts)
+
+          :saves ->
+            apply_saved(request, tenant_id, opts)
+
+          {:releases, environment_id} ->
+            apply_environment(request, tenant_id, environment_id, opts)
+        end
     end
+  end
+
+  # The request as the APIs that check access let it through (marked with
+  # the API it is to), or `{:refuse, error}`.
+  defp api_access(request, tenant_id, served) do
+    case ApiDefinitions.AccessTable.entries(tenant_id, access_table(served)) do
+      {:ok, []} ->
+        request
+
+      {:ok, entries} ->
+        decide_api(request, entries)
+
+      # Logged by `AccessTable`: with no table this node ever served, an
+      # API's request is not let through unchecked.
+      :error ->
+        {:refuse,
+         Error.new(
+           "pipelines_unavailable",
+           "the API access of tenant #{tenant_id} could not be read and none was served " <>
+             "on this node yet",
+           status: 503
+         )}
+    end
+  end
+
+  defp access_table(:default), do: :live
+  defp access_table(:saves), do: :saved
+  defp access_table({:releases, environment_id}), do: {:environment, environment_id}
+
+  defp decide_api(request, entries) do
+    case ApiDefinitions.Access.hosted(entries, request) do
+      [] ->
+        request
+
+      hosted ->
+        # Its client's groups, which a scope's holders name: stamped here
+        # once (`stamp/1` leaves a stamped request as it is).
+        request = ClientGroups.stamp(request)
+
+        # Only a scope it holds decides for the pipelines; an open
+        # operation leaves their access blocks in force.
+        case ApiDefinitions.Access.decide(hosted, request) do
+          {:granted, entry} ->
+            Map.put(request, :api_access, entry.id)
+
+          :pass ->
+            request
+
+          {:refuse, %Error{type: "unauthenticated"} = error} ->
+            {:refuse, challenge(error, request)}
+
+          {:refuse, error} ->
+            {:refuse, error}
+        end
+    end
+  end
+
+  # A 401 tells the client how to sign in, as its site's own 401 does
+  # (`ReverseSignIn.www_authenticate/1`): the site the request's host is.
+  defp challenge(error, request) do
+    site =
+      case SiteCache.match(ApiDefinitions.Access.request_host(request)) do
+        {:ok, site} -> site
+        :no_match -> nil
+      end
+
+    %{error | challenge: ReverseSignIn.www_authenticate(site)}
+  end
+
+  defp refuse_before_pipelines(request, error) do
+    tracked_request =
+      Map.merge(request, %{
+        pipeline_result: Runner.fail_closed_stop(error, request),
+        compiled_pipelines_version: nil,
+        pipeline_evaluation_time_us: 0,
+        pipeline_evaluation_mode: :api_access,
+        record_execution: true,
+        directives: %{}
+      })
+
+    {:ok, tracked_request, []}
   end
 
   # A request in an environment that follows saves: what is stored,

@@ -71,7 +71,16 @@ defmodule Alternera.Pipelines.ApiDefinition do
   @max_document_bytes 2_097_152
   @max_source_bytes 2 * @max_document_bytes
   @max_hosts 50
-  @versioned_attributes [:source, :document, :hosts, :reverse_site_id, :base_path, :namespace]
+  @versioned_attributes [
+    :source,
+    :document,
+    :hosts,
+    :reverse_site_id,
+    :base_path,
+    :namespace,
+    :access_check,
+    :scope_holders
+  ]
 
   @doc "The largest document, in bytes as JSON."
   @spec max_document_bytes() :: pos_integer()
@@ -201,10 +210,13 @@ defmodule Alternera.Pipelines.ApiDefinition do
         :reverse_site_id,
         :base_path,
         :source,
-        :document
+        :document,
+        :access_check,
+        :scope_holders
       ]
 
       change &ApiDefinitions.normalize_base_path/2
+      change &ApiDefinitions.Access.put_holders/2
       change {YamlSource.Change, value: :document, max_bytes: @max_source_bytes}
       validate {ApiDefinitions.Validate, []}, before_action?: true
       change before_action(&ApiDefinitions.record_schema_revisions/2)
@@ -224,7 +236,9 @@ defmodule Alternera.Pipelines.ApiDefinition do
         :reverse_site_id,
         :base_path,
         :source,
-        :document
+        :document,
+        :access_check,
+        :scope_holders
       ]
 
       argument :expected_updated_at, :utc_datetime_usec do
@@ -235,6 +249,7 @@ defmodule Alternera.Pipelines.ApiDefinition do
       end
 
       change &ApiDefinitions.normalize_base_path/2
+      change &ApiDefinitions.Access.put_holders/2
       change {YamlSource.Change, value: :document, max_bytes: @max_source_bytes}
       validate {ApiDefinitions.Validate, []}, before_action?: true
       validate {ApiDefinitions.NotInUse, []}, before_action?: true
@@ -360,6 +375,28 @@ defmodule Alternera.Pipelines.ApiDefinition do
       description "The path the document's paths are written after, as OpenAPI's servers " <>
                     "url (/v1: the document's /orders is the request path /v1/orders); none " <>
                     "when its paths are the request paths."
+    end
+
+    attribute :access_check, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether the proxy checks every request to the API (a host of it, a path " <>
+                    "under its base path) before any pipeline runs: the request must be one " <>
+                    "of the document's operations, and its client must hold a scope the " <>
+                    "operation's security asks for (scope_holders, or the token it signed " <>
+                    "in with). An operation whose security asks for nothing is open."
+    end
+
+    attribute :scope_holders, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description "Who holds each scope of the API: scope => {\"groups\": [group names], " <>
+                    "\"clients\": [client ids]}. A client holds a scope when it, or one of " <>
+                    "its groups, is listed under it; a token's own scopes count as well."
     end
 
     attribute :source, :string do

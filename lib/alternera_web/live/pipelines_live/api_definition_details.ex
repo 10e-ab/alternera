@@ -76,6 +76,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
   attr :tenant_id, :string, required: true
   attr :timezone, :string, required: true
   attr :myself, :any, required: true
+  attr :current_user, :any, required: true, doc: "the actor of the Access section's save"
 
   @doc """
   An opened row: the definition to read. Its facts and actions, its
@@ -185,6 +186,16 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           </.alternera_button>
         </div>
       </div>
+
+      <.live_component
+        module={AlterneraWeb.PipelinesLive.ApiDefinitionAccess}
+        id={"pipelines-api-access-component-#{@definition.id}"}
+        definition={@definition}
+        can_write={@can_write}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        parent={@myself}
+      />
 
       <div :if={@operations != []} class="space-y-1">
         <h4 class="font-medium text-gray-900 dark:text-white">

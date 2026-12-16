@@ -3005,6 +3005,12 @@ block. `ErrorAnswer.status/1` keeps 403 for `forbidden`. Pipelines
 entered before it in a Continue cascade keep their outcomes.
 
 A Call step's pipeline is not checked; the pipeline that calls it was.
+Nor is any pipeline of a request an API that checks access granted by
+a scope the client holds (<<api-access>>): the engine marks it
+`:api_access`, and the first clause of `allows?/2` lets it through
+without reading the block. A request the API passed without a scope (an
+open operation, a preflight, a requirement any signed-in client meets)
+is not marked and meets the block.
 
 Under release control the block in force is the released revision's, as
 the rest of the pipeline is. `Releases.live_access/1` compares the saved
@@ -3017,6 +3023,144 @@ handed a pipeline, and `AccessFields.live_note/1` turns it into the
 `access_client_names` beside `access_clients`, which the importer
 uses to re-point an id the target tenant does not have
 (<<programmatic-surfaces>>).
+
+[[api-access]]
+==== An API's access check
+
+An API definition with `access_check` on decides who may call each of
+its operations, for every request to it, before any pipeline is tried
+(`ApiDefinitions.Access`). `Engine.apply_served/3` asks first, for
+every request it serves (not for `apply_given/3`'s named pipelines),
+ahead of the host fast path, so a host no pipeline names is checked
+too.
+
+*The table.* `ApiDefinitions.AccessTable.entries/2` gives the APIs that
+check access as the request's traffic reads them, one `Access.entry/2`
+each (id, name, hosts, base path, the operations with what each
+requires, the holders):
+
+* Live (`:live`): as stored without release control; with it, each
+  definition at the revision the active release pinned
+  (`ApiDefinitions.pinned/1`, `revision_snapshot/3`), a definition it
+  did not pin not served;
+* an environment that follows saves (`:saved`): as stored;
+* an environment with releases of its own (`{:environment, id}`): its
+  active release's pins (`EnvironmentReleases.active/2`), or Live's
+  while it has none.
+
+The hosts are the definition's, or its reverse site's hostnames
+(`ApiDefinitions.hosts/2`). The table is kept in `:pipelines_cache`
+under `{tenant_id, :api_access, served}`, which `Cache.clear/2` drops
+with the tenant's pipelines (a definition saved, a release activated, a
+site saved), and copied under `{tenant_id, :api_access_served, served}`,
+which it spares. A read first puts a claim under
+`{tenant_id, :api_access, {:claim, served}}`, which `Cache.clear/2`
+deletes before the tables; the table it read is stored stamped with the
+claim, and a lookup counts it only while that claim still stands
+(`kept/2`), so a table read before a save is never seen after the save's
+clear, however late it is stored. The copy is written only for a read
+no clear overtook. A read that fails (logged) answers
+with the copy, and
+with none the request is refused 503 `pipelines_unavailable`, since
+serving it unchecked would open the API. `Cache.forget_tenant/1` drops
+the copies too.
+
+*The decision.* `Access.hosted/2` keeps the entries whose host matches
+the request's (an exact name, or `*.suffix`; `Access.request_host/1`
+reads the request's as `Proxy.SiteCache.Matcher.normalize/1` reads it
+for the site: port, case and a trailing dot dropped, so a host the
+reverse door routes to the site is the API's too); a request to none
+passes untouched. At such a host `Access.decide/2`
+first refuses 403 `forbidden` a path an upstream could read as another
+(`unsafe_path?/1`: a `.` or `..` segment, percent-encoded too, or
+before a `;` (`..;x`, which Tomcat, Jetty and Spring read as `..`), an empty
+segment but the last, a segment that decodes to `/` or `\`, a `%` that
+starts no escape), since the check matches the path as sent and an
+upstream that normalizes it would serve another. It then picks the
+entry whose base path the path is under, its case ignored
+(`strip_folded/2`), the longest when several are; a path under none
+passes. For that one it finds the operation: the templates that match
+the path below the base path (`PathTemplate.match/2`) and have the
+method, the one with the fewest parameters first (`/users/me` before
+`/users/{id}`, `DELETE /users/{id}` for a `/users/me` with no DELETE),
+a `HEAD` falling back to the `GET`. An `OPTIONS` at a path some
+operation has passes (a browser's preflight carries no credentials).
+No operation is 403 `forbidden`. What the operation requires is its
+`security` (`Operations.list/1`: the operation's, else the document's)
+read by `Access.requirements/1`: any one requirement object is enough,
+each needing every scope it names. A requirement that names a scheme
+and no scope (`{bearerAuth: []}`) is `[]`, a signed-in client; an empty
+list or an empty object (`{}`) is `:open`. The client holds the scopes
+its `scope_holders` give it (the scope lists its id, or one of its
+groups) and its token's (`auth_info.scopes`); `held/2` gives none to a
+request no client signed in (`signed_in?/1`, as `Pipelines.Access`
+decides it). A request no client signed in to an operation that is not
+open is 401 `unauthenticated`. A signed-in client holding every scope of
+a requirement that names some is `{:granted, entry}`; one meeting a `[]`
+requirement only, an open operation and a preflight are `:pass`; any
+other is 403 `forbidden`. The client's groups are stamped first, at a
+host with an API (`Proxy.ClientGroups.stamp/1`, which leaves a stamped
+request as it is), as the pipelines' later stamp would be too late.
+
+A refusal stops the request with no pipeline run
+(`refuse_before_pipelines/2`): `pipeline_result` is
+`Runner.fail_closed_stop/2`'s, so the error answer and the recorded
+exchange are those of any fail-closed stop, and the evaluation mode is
+`:api_access`. `ErrorAnswer.status/1` keeps 401 for `unauthenticated`
+and 403 for `forbidden`. A 401's error carries the challenge
+(`Runner.Error`'s `challenge`) the request's site sends on its own 401
+(`ReverseSignIn.www_authenticate/1` of `SiteCache.match/1`, `Bearer
+realm="api"` without a site), which `ErrorAnswer.build/4` writes as
+`WWW-Authenticate`. A grant puts the entry's id in the request's
+`:api_access`, and the pipelines' blocks step aside (<<pipeline-access>>);
+a pass leaves the request as it was.
+
+*Writing it.* The grid on the definition's Access section
+(`PipelinesLive.ApiDefinitionAccess`, in the APIs tab's row and the
+Workbench item's Access sub-tab) shows each operation's one-scope
+requirements as ticks (`Access.grid/2`) and writes them back with
+`Access.put_requirements_source/4`: each changed operation's `security`
+is written in place (`SourceText.put_operation_fields/4`), as one
+requirement per ticked scope under the document's only security scheme,
+or under an `alternera` OAuth 2 client-credentials scheme added when it
+has none or several, whose scopes list is kept to the ones the
+operations name. A scope an operation already asked for alone keeps its
+requirement and scheme; a requirement that names no scope or several,
+and the operations whose ticks did not change (the component passes
+only those that did), are kept as written. An operation with no
+`security` of its own starts from the document's, which is what the
+grid showed for it, so writing its own keeps those requirements. A text whose
+result does not read back as the document (the scheme added, which is
+not an operation's) is written whole from the document. The holders
+are stored apart, in `scope_holders`, normalized on save
+(`Access.put_holders/2`: scope tokens, group names as `Client.groups`
+takes them, client ids). `access_check` and `scope_holders` are
+versioned attributes, so a change takes a revision and a release pins
+it.
+
+*Pipelines under it.* `Access.coverage/2` says whether an API covers a
+pipeline whole (a literal host of the API's, a path condition under the
+base path), in part, or not. `AccessTable.coverage/2` reads it from the
+`:saved` table and adds, to a whole cover, `documented?`
+(`Access.documented?/2`, a path some operation has), `decides?`
+(`Access.decides?/2`: every operation the pipeline can take names a
+scope in every requirement, so a request reaching it was granted) and
+`live?` (the `:live` table covers it the same way, and so does the
+`{:environment, id}` table of every environment whose source is not
+saves, false while a release in force there has yet to hold the change
+or when the environments cannot be read). The environments are read
+with SQL, as `EnvironmentReleases` reads them, and kept under
+`{tenant_id, :api_access, :environments}`, dropped with the tables and
+by `AccessTable.forget_environments/1` when an environment is created,
+changed or deleted, so coverage asked for while rendering reads ETS. The editor and the flow's panel
+show `AccessFields.api_note/1` from it, and the canvas's Pipeline card
+`FlowComponents`' `api_shield/1`; `AccessFields.covered_whole?/1`
+(`decides?` and `live?`) hides the block's fields, posting the stored
+block unchanged. Drift skips the `:security`
+fact for a definition with `access_check` on. The Clients tab's
+**What it can call** (`TenantShow.ClientAccess`) lists each such API's
+operations by what the client holds and leaves the pipelines an API
+decides for (`decides?/2`) out of the block judgement.
 
 [[pipeline-nesting]]
 ==== How matched pipelines nest
@@ -6479,7 +6623,8 @@ process. A caller that names the pipelines itself, with
 `Pipelines.Triggers.Run`, whose forward call carries them and which
 `H1PoolForwarder.pipeline_opts/1` passes on), gets `apply_given/3`: the
 pipelines it gave run interpreted, with no host check, whatever the
-request's host. Any other request resolves the tenant's evaluation mode
+request's host. Any other request is first checked by the APIs that check access
+(<<api-access>>), then resolves the tenant's evaluation mode
 once (`Evaluator.get_evaluation_mode/2`, honouring a
 `:compiled_version_override` option when a caller passes one) and hands
 it

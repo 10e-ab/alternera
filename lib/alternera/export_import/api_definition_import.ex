@@ -65,6 +65,24 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   @spec empty_results() :: map()
   def empty_results, do: @empty_results
 
+  # Who may call what (`ApiDefinitions.Access`): written only when set. A
+  # client is named by its id, which another tenant does not have:
+  # imported there it shows as an unknown client to remove.
+  defp put_access(base, definition) do
+    base =
+      if Map.get(definition, :access_check) == true,
+        do: Map.put(base, "access_check", true),
+        else: base
+
+    case Map.get(definition, :scope_holders) do
+      holders when is_map(holders) and map_size(holders) > 0 ->
+        Map.put(base, "scope_holders", holders)
+
+      _none ->
+        base
+    end
+  end
+
   @doc """
   The export document of `definition`; `site_names` is `%{site id =>
   name}` of its tenant (`site_names/1`).
@@ -83,6 +101,8 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
 
     base =
       if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
+
+    base = put_access(base, definition)
 
     base = if examples == [], do: base, else: Map.put(base, "examples", examples)
 
@@ -746,7 +766,11 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
           {data["labels"] != nil and not is_map(data["labels"]),
            "the labels must be an object of key to value"},
           {data["base_path"] != nil and not is_binary(data["base_path"]),
-           "the base path must be text"}
+           "the base path must be text"},
+          {data["access_check"] != nil and not is_boolean(data["access_check"]),
+           "access_check must be true or false"},
+          {data["scope_holders"] != nil and not is_map(data["scope_holders"]),
+           "scope_holders must be an object of scope to its groups and clients"}
         ],
         fn {failed?, message} -> if failed?, do: message end
       )
@@ -764,7 +788,10 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
           examples: examples,
           document: data["document"],
           # A file without one stands for a definition without one.
-          base_path: BasePath.normalize(data["base_path"])
+          base_path: BasePath.normalize(data["base_path"]),
+          # Likewise: no check, nobody holding a scope.
+          access_check: data["access_check"] == true,
+          scope_holders: data["scope_holders"] || %{}
         }
         |> Map.merge(place)
         |> then(
@@ -880,7 +907,18 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   end
 
   defp field_diff(attrs, existing) do
-    [:description, :namespace, :source, :document, :hosts, :reverse_site_id, :base_path, :labels]
+    [
+      :description,
+      :namespace,
+      :source,
+      :document,
+      :hosts,
+      :reverse_site_id,
+      :base_path,
+      :labels,
+      :access_check,
+      :scope_holders
+    ]
     |> Enum.filter(&Map.has_key?(attrs, &1))
     |> Enum.reduce(%{}, fn key, acc ->
       from = Map.get(existing, key)

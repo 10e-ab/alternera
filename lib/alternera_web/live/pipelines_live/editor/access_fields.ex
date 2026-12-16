@@ -26,6 +26,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   alias Alternera.Accounts.Client
   alias Alternera.Pipelines.Access
   alias AlterneraWeb.PipelinesLive.EditingPresence
+  alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.ApiDefinitionItem
 
   @help "Empty: anyone may run this pipeline. Otherwise a client outside it is answered 403, " <>
           "and no other pipeline runs instead. A Call step that runs this pipeline does not " <>
@@ -161,6 +163,113 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   def scopes_text(_none), do: ""
 
   @doc """
+  The mark of a pipeline an API that checks access covers
+  (`AccessTable.coverage/2`): all of its requests (the API decides, its
+  own block steps aside) or some of them (the rest meet its own block).
+  Nothing without one.
+  """
+  attr :id, :string, required: true
+  attr :coverage, :any, required: true
+  attr :tenant_id, :string, default: nil
+
+  def api_note(%{coverage: {kind, entry}} = assigns) do
+    assigns = assign(assigns, kind: kind, entry: entry)
+
+    ~H"""
+    <.callout
+      id={@id}
+      kind={:info}
+      size={:sm}
+      icon="hero-shield-check"
+      class="mb-2"
+      data-api-coverage={@kind}
+    >
+      <span>
+        <%= cond do %>
+          <% @kind == :all and not Map.get(@entry, :live?, true) -> %>
+            Covered by the API <.api_link id={@id <> "-link"} entry={@entry} tenant_id={@tenant_id} />
+            once the releases in force hold its access, Live's and those of environments with
+            releases of their own: until then the block below decides who may run this
+            pipeline.
+          <% @kind == :all and Map.get(@entry, :decides?, true) -> %>
+            Covered by the API
+            <.api_link id={@id <> "-link"} entry={@entry} tenant_id={@tenant_id} />:
+            it decides who may call each of its operations before this pipeline runs, so this
+            pipeline needs no access block of its own.
+          <% @kind == :all -> %>
+            Covered by the API
+            <.api_link id={@id <> "-link"} entry={@entry} tenant_id={@tenant_id} />,
+            which checks every request first. Some operations this pipeline takes are open or
+            let any signed-in client in, so the block below still applies to them.
+          <% true -> %>
+            Partly covered by the API
+            <.api_link id={@id <> "-link"} entry={@entry} tenant_id={@tenant_id} />:
+            requests under <span class="font-mono">{@entry.base_path || "/"}</span> at its
+            hosts that hold a scope are decided by the API; the block below decides the rest.
+        <% end %>
+        <span
+          :if={@kind == :all and Map.get(@entry, :documented?) == false}
+          id={@id <> "-undocumented"}
+          class="mt-1 block text-amber-700 dark:text-amber-400"
+        >
+          <.icon name="hero-exclamation-triangle-mini" class="h-3.5 w-3.5 align-[-2px]" />
+          Its path is none of the API's operations, so the API refuses every request this
+          pipeline would take. Add the operation to the document, or turn the check off.
+        </span>
+      </span>
+    </.callout>
+    """
+  end
+
+  def api_note(assigns), do: ~H""
+
+  @doc """
+  Whether `coverage` (`AccessTable.coverage/2`) makes the pipeline's own
+  block unused: an API decides every request it takes, for Live traffic
+  too. Its fields are then hidden and kept as stored.
+  """
+  @spec covered_whole?(term()) :: boolean()
+  def covered_whole?({:all, entry}),
+    do: Map.get(entry, :decides?, true) and Map.get(entry, :live?, true)
+
+  def covered_whole?(_coverage), do: false
+
+  # The API's name, opening it in the Workbench where it is on (its Access
+  # sub-tab says who may call what), else plain.
+  attr :id, :string, required: true
+  attr :entry, :map, required: true
+  attr :tenant_id, :string, default: nil
+
+  defp api_link(assigns) do
+    assigns = assign(assigns, :workbench?, Workbench.enabled?() and is_binary(assigns.tenant_id))
+
+    ~H"""
+    <button
+      :if={@workbench?}
+      type="button"
+      id={@id}
+      data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
+      class="font-medium text-blue-700 hover:underline dark:text-blue-300"
+    >
+      {@entry.name}
+    </button><span :if={not @workbench?} id={@id} class="font-medium">{@entry.name}</span>
+    """
+  end
+
+  @doc false
+  def own_block_text(groups, clients, scopes, roster) do
+    names = Map.new(roster.users, &{&1.id, &1.label})
+
+    [
+      groups != [] && "groups " <> Enum.join(groups, ", "),
+      clients != [] && "clients " <> Enum.map_join(clients, ", ", &Map.get(names, &1, &1)),
+      scopes != [] && "scopes " <> Enum.join(scopes, " ")
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join("; ")
+  end
+
+  @doc """
   Says when the saved block is not what clients meet yet: with release
   control on, the active release holds an older revision with another block,
   or no release holds the pipeline at all (`Releases.live_access/1`, read by
@@ -240,6 +349,11 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   attr :errors, :list, default: []
   attr :variant, :string, default: "editor", values: ~w(editor flow)
   attr :live, :any, default: :saved, doc: "`Releases.live_access/1`, for `live_note/1`"
+  attr :tenant_id, :string, default: nil, doc: "for the link to the API"
+
+  attr :api_coverage, :any,
+    default: nil,
+    doc: "`AccessTable.coverage/2`: an API that checks access covering the pipeline"
 
   attr :wrappers, :list,
     default: [],
@@ -281,94 +395,117 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
         Access
       </h3>
       <p
+        :if={not covered_whole?(@api_coverage)}
         id={@dom_prefix <> "pipeline-access-help"}
         class="mb-2 text-xs text-gray-500 dark:text-gray-400"
       >
         {help()}
       </p>
-      <.live_note id={@dom_prefix <> "pipeline-access-live"} live={@live} roster={@roster} />
-
-      <.summary
-        id={@dom_prefix <> "pipeline-access-summary"}
-        blocks={@blocks}
-        roster={@roster}
+      <.api_note
+        id={@dom_prefix <> "pipeline-access-api"}
+        coverage={@api_coverage}
+        tenant_id={@tenant_id}
       />
-
-      <.picker
-        id={@dom_prefix <> "pipeline-access-groups"}
-        name="pipeline[access_groups][]"
-        field="access_groups"
-        legend="Groups"
-        noun="group"
-        chosen={@group_choice.chosen}
-        options={@group_choice.options}
-        warnings={@group_choice.warnings}
-        none="No group."
-        addable
-        disabled={@disabled}
-        input_class={@input_class}
-        collab={@collab}
-        hint="A client in one of these groups may run it."
-      />
-
-      <.picker
-        id={@dom_prefix <> "pipeline-access-clients"}
-        name="pipeline[access_clients][]"
-        field="access_clients"
-        legend="Clients"
-        noun="client"
-        chosen={@client_choice.chosen}
-        options={@client_choice.options}
-        warnings={@client_choice.warnings}
-        none={
-          if(@roster.users == [] and Map.get(@roster, :complete?, true),
-            do: "This tenant has no clients.",
-            else: "No client."
-          )
-        }
-        disabled={@disabled}
-        input_class={@input_class}
-        collab={@collab}
-        hint="These clients may run it, whatever their groups."
-      />
-
-      <div class="relative mt-3 space-y-1">
-        <label
-          for={@dom_prefix <> "pipeline_access_scopes"}
-          class="block text-xs font-medium text-gray-700 dark:text-gray-300"
-        >
-          Scopes
-        </label>
-        <input
-          type="text"
-          id={@dom_prefix <> "pipeline_access_scopes"}
-          name="pipeline[access_scopes]"
-          value={scopes_text(@scopes)}
-          disabled={@disabled}
-          data-editing-node="meta"
-          data-editing-field="access_scopes"
-          phx-debounce="400"
-          autocomplete="off"
-          placeholder="e.g., orders:read orders:write"
-          aria-describedby={@dom_prefix <> "pipeline_access_scopes-hint"}
-          class={[@input_class, "w-full font-mono"]}
-        />
-        <input
-          :if={@disabled}
-          type="hidden"
-          name="pipeline[access_scopes]"
-          value={scopes_text(@scopes)}
-        />
-        <EditingPresence.in_field :if={@collab} collab={@collab} node="meta" field="access_scopes" />
+      <%= if covered_whole?(@api_coverage) do %>
+        <%!-- The API decides: the stored block is kept, unused. --%>
+        <input type="hidden" name="pipeline[access_groups][]" value="" />
+        <input :for={g <- @groups} type="hidden" name="pipeline[access_groups][]" value={g} />
+        <input type="hidden" name="pipeline[access_clients][]" value="" />
+        <input :for={c <- @clients} type="hidden" name="pipeline[access_clients][]" value={c} />
+        <input type="hidden" name="pipeline[access_scopes]" value={scopes_text(@scopes)} />
         <p
-          id={@dom_prefix <> "pipeline_access_scopes-hint"}
-          class="text-xs text-gray-500 dark:text-gray-400"
+          :if={@groups != [] or @clients != [] or @scopes != []}
+          id={@dom_prefix <> "pipeline-access-unused"}
+          class="mt-2 text-xs text-gray-500 dark:text-gray-400"
         >
-          Space- or comma-separated. A client must carry every scope listed, as well as pass
-          the groups or clients when those are set. Clients get scopes only from the token
-          (JWT) they signed in with.
+          Its own block ({own_block_text(@groups, @clients, @scopes, @roster)}) is kept but
+          not used while the API covers it.
         </p>
-      </div>
+      <% else %>
+        <.live_note id={@dom_prefix <> "pipeline-access-live"} live={@live} roster={@roster} />
+
+        <.summary
+          id={@dom_prefix <> "pipeline-access-summary"}
+          blocks={@blocks}
+          roster={@roster}
+        />
+
+        <.picker
+          id={@dom_prefix <> "pipeline-access-groups"}
+          name="pipeline[access_groups][]"
+          field="access_groups"
+          legend="Groups"
+          noun="group"
+          chosen={@group_choice.chosen}
+          options={@group_choice.options}
+          warnings={@group_choice.warnings}
+          none="No group."
+          addable
+          disabled={@disabled}
+          input_class={@input_class}
+          collab={@collab}
+          hint="A client in one of these groups may run it."
+        />
+
+        <.picker
+          id={@dom_prefix <> "pipeline-access-clients"}
+          name="pipeline[access_clients][]"
+          field="access_clients"
+          legend="Clients"
+          noun="client"
+          chosen={@client_choice.chosen}
+          options={@client_choice.options}
+          warnings={@client_choice.warnings}
+          none={
+            if(@roster.users == [] and Map.get(@roster, :complete?, true),
+              do: "This tenant has no clients.",
+              else: "No client."
+            )
+          }
+          disabled={@disabled}
+          input_class={@input_class}
+          collab={@collab}
+          hint="These clients may run it, whatever their groups."
+        />
+
+        <div class="relative mt-3 space-y-1">
+          <label
+            for={@dom_prefix <> "pipeline_access_scopes"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Scopes
+          </label>
+          <input
+            type="text"
+            id={@dom_prefix <> "pipeline_access_scopes"}
+            name="pipeline[access_scopes]"
+            value={scopes_text(@scopes)}
+            disabled={@disabled}
+            data-editing-node="meta"
+            data-editing-field="access_scopes"
+            phx-debounce="400"
+            autocomplete="off"
+            placeholder="e.g., orders:read orders:write"
+            aria-describedby={@dom_prefix <> "pipeline_access_scopes-hint"}
+            class={[@input_class, "w-full font-mono"]}
+          />
+          <input
+            :if={@disabled}
+            type="hidden"
+            name="pipeline[access_scopes]"
+            value={scopes_text(@scopes)}
+          />
+          <EditingPresence.in_field :if={@collab} collab={@collab} node="meta" field="access_scopes" />
+          <p
+            id={@dom_prefix <> "pipeline_access_scopes-hint"}
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            Space- or comma-separated. A client must carry every scope listed, as well as pass
+            the groups or clients when those are set. Clients get scopes only from the token
+            (JWT) they signed in with.
+          </p>
+        </div>
+      <% end %>
 
       <p
         :for={message <- @errors}
@@ -659,7 +796,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   # removes it); the offers are unchecked ones under a search box that the
   # `AccessPicker` hook filters in the browser. Each tick posts the form,
   # so the chosen and offered lists are always the server's.
-  defp picker(assigns) do
+  def picker(assigns) do
     assigns =
       assign(assigns,
         show_all: @show_all,

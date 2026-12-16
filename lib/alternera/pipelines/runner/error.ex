@@ -93,6 +93,7 @@ defmodule Alternera.Pipelines.Runner.Error do
             outbound_us: nil,
             calls: nil,
             retry_after_ms: nil,
+            challenge: nil,
             error_detail: nil,
             summary: nil
 
@@ -116,6 +117,7 @@ defmodule Alternera.Pipelines.Runner.Error do
           outbound_us: non_neg_integer() | nil,
           calls: [map()] | nil,
           retry_after_ms: pos_integer() | nil,
+          challenge: String.t() | nil,
           error_detail: :none | :pipeline | :full | nil,
           summary: map() | nil
         }
@@ -150,7 +152,13 @@ defmodule Alternera.Pipelines.Runner.Error do
       type: "forbidden",
       source: "proxy",
       description:
-        "The pipeline's access block (access_groups, access_clients) does not allow the client, so the request was refused (403) before any of its steps ran. No On error or catch sees it, and no other pipeline runs instead."
+        "The pipeline's access block (access_groups, access_clients) does not allow the client, so the request was refused (403) before any of its steps ran; or the request is to an API that checks access (access_check) and is none of its operations, or its client holds no scope the operation asks for, refused (403) before any pipeline ran. No On error or catch sees it, and no other pipeline runs instead."
+    },
+    %{
+      type: "unauthenticated",
+      source: "proxy",
+      description:
+        "The request is to an API that checks access (access_check), for an operation whose security asks for a scope, and no client signed in, so it was refused (401) before any pipeline ran."
     },
     %{
       type: "memory_limit",
@@ -435,7 +443,8 @@ defmodule Alternera.Pipelines.Runner.Error do
       request: Keyword.get(opts, :request),
       response: Keyword.get(opts, :response),
       cause: Keyword.get(opts, :cause),
-      retry_after_ms: Keyword.get(opts, :retry_after_ms)
+      retry_after_ms: Keyword.get(opts, :retry_after_ms),
+      challenge: Keyword.get(opts, :challenge)
     }
   end
 

@@ -453,7 +453,7 @@
             phx-value-id={user.id}
             class="mt-1 flex items-center gap-1 text-blue-700 dark:text-blue-300 hover:underline"
           >
-            <.icon name="hero-lock-open" class="w-3.5 h-3.5" /> Pipelines it can run
+            <.icon name="hero-lock-open" class="w-3.5 h-3.5" /> What it can call
           </button>
         </div>
       </:col>
@@ -860,7 +860,7 @@
   <.alternera_modal
     id="client-access-modal"
     show={@access_user != nil}
-    title={"Pipelines #{if @access_user, do: @access_user.display_name, else: ""} can run"}
+    title={"What #{if @access_user, do: @access_user.display_name, else: ""} can call"}
     on_cancel="close_access"
     on_cancel_target={@myself}
     size="lg"

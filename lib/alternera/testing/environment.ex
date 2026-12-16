@@ -53,6 +53,7 @@ defmodule Alternera.Testing.Environment do
   require Ash.Query
   require Logger
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.Git
@@ -139,6 +140,7 @@ defmodule Alternera.Testing.Environment do
           _changeset, {:ok, environment} = result ->
             RequestEnvironment.clear()
             EnvironmentSettings.forget(environment.id)
+            AccessTable.forget_environments(to_string(environment.tenant_id))
             __MODULE__.clean_up(environment)
             result
 
@@ -190,6 +192,18 @@ defmodule Alternera.Testing.Environment do
 
       # A new environment goes last.
       change Alternera.Testing.Changes.AppendEnvironmentPosition
+
+      # The environments the API access coverage weighs (`AccessTable`).
+      change fn changeset, _context ->
+        Ash.Changeset.after_transaction(changeset, fn
+          _changeset, {:ok, environment} = result ->
+            AccessTable.forget_environments(to_string(environment.tenant_id))
+            result
+
+          _changeset, result ->
+            result
+        end)
+      end
     end
 
     create :create_saved do
@@ -263,6 +277,7 @@ defmodule Alternera.Testing.Environment do
         Ash.Changeset.after_transaction(changeset, fn
           _changeset, {:ok, environment} = result ->
             EnvironmentSettings.forget(environment.id)
+            AccessTable.forget_environments(to_string(environment.tenant_id))
             result
 
           _changeset, result ->

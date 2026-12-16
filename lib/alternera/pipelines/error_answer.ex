@@ -70,7 +70,9 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   @doc """
   The answer for `error` at `level`, its body in the kind `content_type`
   names (XML or JSON): status (`status/1`), `Content-Type` and
-  `Content-Language: en` headers, the body, the content type.
+  `Content-Language: en` headers (with `Retry-After` and, on a 401,
+  `WWW-Authenticate` when the error carries them), the body, the content
+  type.
   """
   @spec build(Error.t(), level(), String.t(), String.t()) :: LocalAnswer.answer()
   def build(%Error{} = error, level, request_id, content_type) when level in @levels do
@@ -83,7 +85,9 @@ defmodule Alternera.Pipelines.ErrorAnswer do
 
     %{
       status: status(error),
-      headers: [{"Content-Type", content_type}, {"Content-Language", "en"}] ++ retry_after(error),
+      headers:
+        [{"Content-Type", content_type}, {"Content-Language", "en"}] ++
+          retry_after(error) ++ challenge(error),
       body: body,
       content_type: content_type
     }
@@ -96,6 +100,15 @@ defmodule Alternera.Pipelines.ErrorAnswer do
     do: [{"Retry-After", Integer.to_string(div(ms + 999, 1000))}]
 
   defp retry_after(%Error{}), do: []
+
+  # How to sign in, on a 401 that says (RFC 9110 §11.6.1 requires it):
+  # an API that checks access refusing a request no client signed in
+  # (`Pipelines.Engine`), with the challenge its site's own 401 sends.
+  defp challenge(%Error{challenge: challenge} = error) when is_binary(challenge) do
+    if status(error) == 401, do: [{"WWW-Authenticate", challenge}], else: []
+  end
+
+  defp challenge(%Error{}), do: []
 
   @doc """
   The answer's status: the `status` a Fail step or a script's `fail(...)`
@@ -178,6 +191,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
 
   defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
+  defp keeps_status?(%Error{type: "unauthenticated"}, status), do: status == 401
 
   defp keeps_status?(%Error{}, _status), do: false
 
@@ -197,6 +211,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   def sentence("crashed", _status), do: "A pipeline step failed unexpectedly."
   def sentence("pipelines_unavailable", _status), do: "The pipelines could not be read."
   def sentence("forbidden", _status), do: "The caller may not use this resource."
+  def sentence("unauthenticated", _status), do: "The caller must sign in to use this resource."
   def sentence("memory_limit", 503), do: "The proxy is busy; try again later."
   def sentence("memory_limit", _status), do: "A pipeline step ran out of memory."
   def sentence("body_too_large", _status), do: "The body is too large for the pipeline."

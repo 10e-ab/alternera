@@ -77,6 +77,9 @@ defmodule AlterneraWeb.ObservatoryRunsFilterOracleTest do
     {:ok, conn: log_in_user(conn, admin)}
   end
 
+  # Up to 20 runs of up to 11 page mounts each: about 3 s on an idle machine,
+  # but past the default 60 s when four test partitions share the cores.
+  @tag timeout: 240_000
   property "listed and live runs agree for any filter", %{conn: conn} do
     check all(
             rows <- list_of(observatory_run_gen(), min_length: 5, max_length: 10),

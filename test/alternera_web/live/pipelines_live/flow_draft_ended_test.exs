@@ -75,6 +75,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
     wait_down(pid)
   end
 
+  # A session already gone (the 100 ms idle timeout can run out before a
+  # loaded run looks it up) is down: nil has nothing to wait for.
+  defp wait_down(nil), do: :ok
+
   defp wait_down(pid) do
     ref = Process.monitor(pid)
     assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 2_000

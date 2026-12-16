@@ -1,0 +1,272 @@
+defmodule Alternera.Pipelines.EngineApiAccessTest do
+  @moduledoc """
+  An API that checks access (`ApiDefinition.access_check`) decides every
+  request to it before any pipeline runs (`Pipelines.Engine`,
+  `ApiDefinitions.Access`): a refusal stops the request with no pipeline
+  run, at a host no pipeline names as well, and a pass lets a matched
+  pipeline run with its own access block stepping aside.
+  """
+
+  # async: false — clears node-wide :pipelines_cache entries.
+  use Alternera.DataCase, async: false
+
+  import Alternera.TestHelpers
+  import Alternera.PipelineFactory
+
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.ApiDefinition
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
+  alias Alternera.Testing.Environment
+
+  @monitor "6f1c3c1e-0000-4000-8000-000000000001"
+
+  setup do
+    tenant = create_tenant(%{name: "API access #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "api-access-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    {:ok, definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: tenant.id,
+          name: "Shop",
+          namespace: "shop",
+          hosts: ["shop.local", "bare.local"],
+          base_path: "/shop",
+          access_check: true,
+          scope_holders: %{"health:read" => %{"groups" => ["monitoring"]}},
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => %{
+              "/health" => %{"get" => %{"security" => [%{"oauth" => ["health:read"]}]}},
+              "/users" => %{"get" => %{"security" => [%{"oauth" => ["users:read"]}]}},
+              "/status" => %{"get" => %{"security" => []}}
+            },
+            "components" => %{"securitySchemes" => %{"oauth" => %{"type" => "oauth2"}}}
+          }
+        },
+        actor: user,
+        tenant: tenant.id
+      )
+
+    # Its own block names a group the monitor is not in: under the API it
+    # steps aside.
+    insert_pipeline(%{
+      tenant_id: tenant.id,
+      name: "shop",
+      host_pattern: "shop.local",
+      enabled: true,
+      priority: 100,
+      conditions: [],
+      access_groups: ["partners"]
+    })
+
+    Pipelines.Cache.clear(tenant.id, :test)
+    on_exit(fn -> Pipelines.Cache.clear(tenant.id, :test) end)
+
+    {:ok, tenant: tenant, definition: definition, user: user}
+  end
+
+  defp request(host, method, path, auth_info \\ nil) do
+    %{
+      method: method,
+      path: path,
+      host: host,
+      headers: %{"host" => host},
+      query_string: "",
+      scheme: "http",
+      port: 80,
+      auth_info: auth_info
+    }
+  end
+
+  defp monitor, do: %{client_id: @monitor, groups: ["monitoring"], scopes: []}
+
+  defp refusal(tenant, request) do
+    assert {:ok, tracked, []} = Pipelines.Engine.apply_pipelines(request, tenant.id)
+    assert tracked.pipeline_evaluation_mode == :api_access
+    tracked.pipeline_result.error
+  end
+
+  test "the monitor reaches health, and the pipeline's own block steps aside", %{tenant: tenant} do
+    assert {:ok, tracked, [applied]} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/shop/health", monitor()),
+               tenant.id
+             )
+
+    assert tracked.api_access
+    refute get_in(applied, [:result, :refused])
+  end
+
+  test "a client's groups are read for it when the request does not carry them", ctx do
+    client =
+      create_client(ctx.tenant, %{display_name: "Uptime", groups: ["monitoring"]})
+
+    auth_info = %{client_id: to_string(client.id), method: :api_key}
+
+    assert {:ok, tracked, [_applied]} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/shop/health", auth_info),
+               ctx.tenant.id
+             )
+
+    assert tracked.api_access
+  end
+
+  describe "coverage of a pipeline under the API" do
+    @health %{
+      host_pattern: "shop.local",
+      conditions: [%{"type" => "path", "operator" => "equals", "pattern" => "/shop/health"}]
+    }
+
+    test "a pipeline every request of which the API grants by a scope is covered whole", ctx do
+      assert {:all, %{decides?: true, live?: true, documented?: true}} =
+               AccessTable.coverage(ctx.tenant.id, @health)
+    end
+
+    test "not while an environment with its own releases serves the API without the check",
+         ctx do
+      environment =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Staging"}, tenant: ctx.tenant.id)
+        |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+      # Before any release there it serves Live's: covered.
+      assert {:all, %{live?: true}} = AccessTable.coverage(ctx.tenant.id, @health)
+
+      # Its release pinned a revision of the API from before the check: its
+      # table, stored as a read stores it, under a standing claim.
+      served = {:environment, to_string(environment.id)}
+      claim = make_ref()
+      :ets.insert(:pipelines_cache, {{ctx.tenant.id, :api_access, {:claim, served}}, claim})
+      :ets.insert(:pipelines_cache, {{ctx.tenant.id, :api_access, served}, {claim, []}})
+
+      assert {:all, %{live?: false}} = AccessTable.coverage(ctx.tenant.id, @health)
+    end
+  end
+
+  test "the monitor is refused the rest of the API, 403", %{tenant: tenant} do
+    error = refusal(tenant, request("shop.local", "GET", "/shop/users", monitor()))
+    assert error.type == "forbidden" and error.status == 403
+  end
+
+  test "no client is 401, an undocumented path 403", %{tenant: tenant} do
+    # With the challenge a site's own 401 sends (no site here: the default).
+    assert %{type: "unauthenticated", status: 401, challenge: ~s(Bearer realm="api")} =
+             refusal(tenant, request("shop.local", "GET", "/shop/health"))
+
+    assert %{type: "forbidden", status: 403} =
+             refusal(tenant, request("shop.local", "GET", "/shop/orders", monitor()))
+  end
+
+  test "a host no pipeline names is checked too", %{tenant: tenant} do
+    assert %{type: "forbidden"} =
+             refusal(tenant, request("bare.local", "GET", "/shop/users", monitor()))
+  end
+
+  test "outside the base path the pipeline's own block decides", %{tenant: tenant} do
+    assert {:ok, tracked, [applied]} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/other", monitor()),
+               tenant.id
+             )
+
+    refute Map.has_key?(tracked, :api_access)
+    assert applied.result.refused
+  end
+
+  test "an open operation passes the API, and the pipeline's own block still decides",
+       %{tenant: tenant} do
+    assert {:ok, tracked, [applied]} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/shop/status", monitor()),
+               tenant.id
+             )
+
+    refute Map.has_key?(tracked, :api_access)
+    assert applied.result.refused
+  end
+
+  test "a save takes effect on the next request, the table read before it dropped", ctx do
+    assert {:ok, %{api_access: _}, _applied} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/shop/health", monitor()),
+               ctx.tenant.id
+             )
+
+    {:ok, _} =
+      ApiDefinition.update(ctx.definition, %{scope_holders: %{}},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert %{type: "forbidden"} =
+             refusal(ctx.tenant, request("shop.local", "GET", "/shop/health", monitor()))
+  end
+
+  test "a clear takes a read's claim with the table, so a read across it keeps nothing", ctx do
+    assert {:ok, [_entry]} = AccessTable.entries(ctx.tenant.id, :saved)
+    claim_key = {ctx.tenant.id, :api_access, {:claim, :saved}}
+    assert [{^claim_key, _claim}] = :ets.lookup(:pipelines_cache, claim_key)
+
+    Pipelines.Cache.clear(ctx.tenant.id, :test)
+
+    assert :ets.lookup(:pipelines_cache, claim_key) == []
+    assert :ets.lookup(:pipelines_cache, {ctx.tenant.id, :api_access, :saved}) == []
+  end
+
+  test "a table stored after a clear took its claim never counts", ctx do
+    served = :saved
+    stale = make_ref()
+
+    # A read claimed, a clear came in, the read stored late.
+    :ets.insert(:pipelines_cache, {{ctx.tenant.id, :api_access, {:claim, served}}, stale})
+    Pipelines.Cache.clear(ctx.tenant.id, :test)
+    :ets.insert(:pipelines_cache, {{ctx.tenant.id, :api_access, served}, {stale, []}})
+
+    # The stale empty table would let everything through; it is read again.
+    assert {:ok, [%{name: "Shop"}]} = AccessTable.entries(ctx.tenant.id, served)
+  end
+
+  test "switched off, nothing is checked", ctx do
+    {:ok, _} =
+      ApiDefinition.update(ctx.definition, %{access_check: false},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert {:ok, tracked, []} =
+             Pipelines.Engine.apply_pipelines(
+               request("bare.local", "GET", "/shop/users"),
+               ctx.tenant.id
+             )
+
+    assert tracked.pipeline_evaluation_mode == :no_host_pipelines
+  end
+
+  test "a pinned revision carries its access, as a release reads it", ctx do
+    alias Alternera.Pipelines.ApiDefinitions
+
+    pinned = ctx.definition.revision
+
+    {:ok, later} =
+      ApiDefinition.update(ctx.definition, %{access_check: false},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert later.revision == pinned + 1
+
+    assert {:ok, %{"access_check" => true, "scope_holders" => holders}} =
+             ApiDefinitions.revision_snapshot(ctx.tenant.id, ctx.definition.id, pinned)
+
+    assert holders["health:read"]["groups"] == ["monitoring"]
+  end
+end

@@ -23,6 +23,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.ContextDeclarations
   alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Flow
@@ -38,6 +39,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.ClampBox
   alias AlterneraWeb.PipelinesLive.EditingPresence
+  alias AlterneraWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
   alias AlterneraWeb.PipelinesLive.ExchangePairs
   alias AlterneraWeb.PipelinesLive.FlowAddPanel
@@ -925,6 +927,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                   <.pipeline_box
                     pipeline={@state.drawn_from}
                     linked={FlowState.linked_exchange_id(@state)}
+                    api_coverage={
+                      if(not @ctx.private?,
+                        do: AccessTable.coverage(@state.tenant_id, access_subject(@state.drawn_from))
+                      )
+                    }
                     ctx={@ctx}
                   />
                   <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
@@ -1198,6 +1205,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     default: nil,
     doc: "the exchange it links (`FlowState.linked_exchange_id/1`)"
 
+  attr :api_coverage, :any,
+    default: nil,
+    doc: "an API that checks access and covers the pipeline (`AccessTable.coverage/2`)"
+
   attr :ctx, :map, required: true
 
   defp pipeline_box(assigns) do
@@ -1238,6 +1249,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         <span class="alternera-flow-sheet-kind">
           <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
           <span :if={@ctx.private?}>· Private</span>
+          <.api_shield
+            :if={@api_coverage}
+            id={"#{@ctx.id}-pipeline-api-shield"}
+            coverage={@api_coverage}
+          />
         </span>
         <span class="alternera-flow-sheet-name">{@name}</span>
         <FlowHistoryPanel.diff_badge
@@ -1283,6 +1299,74 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     </button>
     """
   end
+
+  attr :id, :string, required: true
+  attr :coverage, :any, required: true
+
+  # The Pipeline card's mark for an API that checks access ahead of it
+  # (`AccessFields.api_note/1` says the same in the Pipeline panel): a
+  # sky shield when the API decides every request the pipeline takes, a
+  # grey one when its own block still decides some (an open operation, a
+  # change not released yet, or a pipeline the API covers in part); the
+  # API named in words either way.
+  defp api_shield(%{coverage: {kind, entry}} = assigns) do
+    whole? = AccessFields.covered_whole?(assigns.coverage)
+
+    {state, title} =
+      cond do
+        whole? ->
+          {"all", "Covered by the API #{entry.name}: it decides who may run this pipeline"}
+
+        kind == :all and not Map.get(entry, :live?, true) ->
+          {"pending",
+           "Covered by the API #{entry.name} once the releases in force hold its access; until then " <>
+             "this pipeline's own block decides"}
+
+        kind == :all ->
+          {"open",
+           "Covered by the API #{entry.name}, which checks every request first; its open " <>
+             "operations still meet this pipeline's own block"}
+
+        true ->
+          {"some",
+           "Partly covered by the API #{entry.name}: it decides some of the requests this " <>
+             "pipeline takes; its own block decides the rest"}
+      end
+
+    assigns =
+      assign(assigns,
+        name: entry.name,
+        whole?: whole?,
+        state: state,
+        title: title,
+        suffix: if(kind == :some, do: " (partly)", else: "")
+      )
+
+    ~H"""
+    <span
+      id={@id}
+      data-api-shield={@state}
+      title={@title}
+      class={[
+        "ml-1 inline-flex min-w-0 items-center gap-0.5 normal-case tracking-normal",
+        if(@whole?,
+          do: "text-sky-700 dark:text-sky-300",
+          else: "text-gray-600 dark:text-gray-300"
+        )
+      ]}
+    >
+      · <.icon name="hero-shield-check" class="h-3.5 w-3.5 shrink-0" />
+      <span class="max-w-[12rem] truncate">
+        <span class="sr-only">{@title}.</span>
+        <span aria-hidden="true">API {@name}{@suffix}</span>
+      </span>
+    </span>
+    """
+  end
+
+  # The pipeline as `AccessTable.coverage/2` reads it: its host and path.
+  defp access_subject(pipeline),
+    do: %{host_pattern: field(pipeline, :host_pattern), conditions: field(pipeline, :conditions)}
 
   # The names as a row shows them: a row of a draft may have none yet, or
   # one a second row repeats until the save refuses it.

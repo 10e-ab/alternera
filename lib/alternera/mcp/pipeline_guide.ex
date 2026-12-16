@@ -1509,6 +1509,11 @@ defmodule Alternera.Mcp.PipelineGuide do
     its steps runs; no On error or catch sees it, and no lower-priority
     pipeline runs instead. Both empty (default): anyone. A condition picks a pipeline; an access block
     refuses, so use it where a miss must not reach another pipeline.
+    Under an API definition with access_check on, the API decides
+    instead, per operation and before any pipeline runs
+    (save_api_definition's scope_holders and the document's security),
+    and a pipeline's own block steps aside for its requests: leave it
+    empty there.
 
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,

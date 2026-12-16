@@ -376,9 +376,20 @@ The list shows a client's groups under its badges.
 
 ### Which pipelines a client can run
 
-**Pipelines it can run**, under a client's usage in the
+**What it can call**, under a client's usage in the
 [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) list, opens
-the tenant's enabled pipelines from that client's side:
+the tenant's APIs and enabled pipelines from that client's side:
+
+- For each [API definition that checks
+  access](api-definitions.md#who-may-call-each-operation): the
+  operations it can call and the scope that lets it (and whether it holds
+  the scope by name or through a group), those it can call only with a
+  token that carries a scope its token endpoint grants, how many are
+  open, and those it is refused. The API lets anyone through to an open
+  operation, and any signed-in client to one that asks only for signing
+  in; the access settings of the pipelines that serve those still
+  apply. The pipelines such an API covers are left out of the lists
+  below and counted.
 
 - **Let in by an access block**: the pipelines whose
   [access settings](pipelines.md#who-may-run-a-pipeline), or those of a

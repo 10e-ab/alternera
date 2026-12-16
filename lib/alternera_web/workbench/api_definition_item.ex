@@ -11,7 +11,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Eight sub-tabs (`<.alternera_tabs>`), History only with version history
+  Nine sub-tabs (`<.alternera_tabs>`), History only with version history
   licensed:
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
@@ -132,6 +132,12 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
       selected and again on every definition write in the page's tenant
       (`{:api_definitions_changed, tenant_id}`, which the Workbench hands
       every tab), a release included.
+    * **Access**: `PipelinesLive.ApiDefinitionAccess`, whether the proxy
+      checks every request to the API, a grid of its operations by scopes
+      (written to the document as each operation's `security`) and who
+      holds each scope; saved on its own from the stored definition, so
+      only while the tab has no unsaved changes. The APIs tab's opened
+      row shows the same section.
     * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
       namespace, description, labels, a reverse site or a host list).
     * **History**: the definition's versions, `ApiDefinitionHistoryItem`
@@ -213,7 +219,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document docs schemas examples releases settings history)
+  @views ~w(drift document docs schemas examples releases access settings history)
 
   @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
   @empty_release_form %{"version" => "", "notes" => ""}
@@ -3153,6 +3159,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
         <:tab id="schemas" label="Schemas" />
         <:tab id="examples" label="Examples" />
         <:tab id="releases" label="Releases" />
+        <:tab id="access" label="Access" />
         <:tab id="settings" label="Settings" />
         <:tab :if={history?()} id="history" label="History" />
       </.alternera_tabs>
@@ -3176,6 +3183,30 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
           }
           current_user={@current_user}
           embedded
+        />
+      </div>
+
+      <%!-- Who may call each operation (`PipelinesLive.ApiDefinitionAccess`):
+           saved on its own, from the stored definition, so it waits while
+           the tab has unsaved changes, as Fix drifts does. --%>
+      <div :if={@state.view == "access"} id={@dom_prefix <> "api-definition-access"}>
+        <.callout
+          :if={dirty?(@state) and @state.can_write?}
+          id={@dom_prefix <> "api-definition-access-unsaved"}
+          kind={:info}
+          size={:sm}
+          class="mb-3"
+        >
+          Save or discard the other changes first: Access is saved from the stored definition.
+        </.callout>
+        <.live_component
+          module={AlterneraWeb.PipelinesLive.ApiDefinitionAccess}
+          id={@dom_prefix <> "api-definition-access-panel"}
+          definition={@state.definition}
+          can_write={@state.can_write? and not dirty?(@state)}
+          tenant_id={@state.tenant_id}
+          current_user={@current_user}
+          parent={nil}
         />
       </div>
 

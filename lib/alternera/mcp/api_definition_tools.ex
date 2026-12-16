@@ -138,9 +138,9 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
       components.schemas into the registry. Its schemas are registry
       references ($ref: registry:<name>) to stored schemas. Pass a document
       you wrote through format_yaml first.
-      A change to the document, hosts, site, base path or namespace makes a new
-      revision; with release control on, the live drift report reads it only
-      after a release.
+      A change makes a new revision, live after a release under release control.
+      access_check: requests must be documented operations whose scopes the
+      client holds.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
@@ -164,6 +164,10 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
 
       argument :labels, :map,
         description: "Key-value labels (text keys and values); left out keeps them as they are"
+
+      argument :access_check, :boolean, description: "Check access"
+
+      argument :scope_holders, :map, description: "scope => {groups, clients}"
 
       run fn input, context ->
         with_context(context, "save_api_definition", fn tenant_id, opts ->
@@ -944,7 +948,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   # The list leaves the document, its YAML text and the pinned schema
   # revisions unread: get_api_definition reads them.
   @listed ~w(id tenant_id name description labels namespace hosts reverse_site_id base_path
-             revision active_version updated_at)a
+             access_check scope_holders revision active_version updated_at)a
 
   defp list(tenant_id, opts) do
     query = Ash.Query.select(ApiDefinition, @listed)
@@ -984,7 +988,9 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
         :reverse_site_id,
         :base_path,
         :description,
-        :labels
+        :labels,
+        :access_check,
+        :scope_holders
       ])
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.put(:tenant_id, tenant_id)
@@ -1010,7 +1016,9 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
         :reverse_site_id,
         :base_path,
         :description,
-        :labels
+        :labels,
+        :access_check,
+        :scope_holders
       ])
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> switch_hosts()
@@ -1046,6 +1054,8 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
       hosts: definition.hosts,
       reverse_site_id: definition.reverse_site_id,
       base_path: definition.base_path,
+      access_check: definition.access_check,
+      scope_holders: definition.scope_holders,
       revision: definition.revision,
       active_version: definition.active_version,
       updated_at: definition.updated_at
