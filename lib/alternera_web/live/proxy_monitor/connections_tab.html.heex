@@ -9,7 +9,7 @@
         else: "Outbound connection metrics"
     }
     collapsed={@stats_collapsed}
-    grid_cols="4"
+    grid_cols="5"
   >
     <:stat>
       <.alternera_stat_card
@@ -40,6 +40,15 @@
     <:stat>
       <.alternera_stat_card id="conn-stat-handshake" label="Avg Handshake" unit="TLS negotiation">
         {format_handshake(@conn_stats.avg_handshake_us)}
+      </.alternera_stat_card>
+    </:stat>
+    <:stat>
+      <.alternera_stat_card
+        id="conn-stat-post-quantum"
+        label="Post-quantum"
+        unit={"of #{format_number(@conn_stats.key_exchange_known)} TLS connections"}
+      >
+        {format_post_quantum_share(@conn_stats)}
       </.alternera_stat_card>
     </:stat>
   </.statistics_panel>
@@ -269,6 +278,20 @@
                 id="conn-pool-type-filter"
               />
             <% end %>
+            <%!-- Key Exchange Filter (both subtabs) --%>
+            <.alternera_filter_select
+              label="Key exchange"
+              name="conn_filters[key_exchange]"
+              value={@conn_filters["key_exchange"] || ""}
+              options={[
+                {"All", ""},
+                {"Post-quantum", "post_quantum"},
+                {"Classical", "classical"},
+                {"TLS 1.2", "tls12"},
+                {"No TLS", "none"}
+              ]}
+              id="conn-key-exchange-filter"
+            />
             <%!-- Status Filter --%>
             <.alternera_filter_select
               label="Status"

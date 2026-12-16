@@ -95,6 +95,29 @@ defmodule Alternera.Search.Fields.ConnectionTest do
     test "the counters compare whole numbers", ctx do
       assert in_ids(ctx, [cond("bytes_sent", "gt", "100")]) == [ctx.closed_in.id]
     end
+
+    test "post_quantum reads ML-KEM in the group, in any case", ctx do
+      tls = fn group ->
+        ListFixtures.create_inbound_connection(ctx.tenant, %{
+          tls_version: "TLS 1.3",
+          key_exchange: group
+        })
+      end
+
+      pq = tls.("X25519MLKEM768")
+      pq_lower = tls.("x25519mlkem768")
+      classical = tls.("x25519")
+
+      assert in_ids(ctx, [cond("post_quantum", "eq", "true")]) == Enum.sort([pq.id, pq_lower.id])
+
+      assert in_ids(ctx, [cond("post_quantum", "eq", "false")]) ==
+               Enum.sort([classical.id, ctx.open_in.id, ctx.closed_in.id])
+
+      assert in_ids(ctx, [cond("post_quantum", "not_eq", "true")]) ==
+               in_ids(ctx, [cond("post_quantum", "eq", "false")])
+
+      assert in_ids(ctx, [cond("key_exchange", "eq", "x25519")]) == [classical.id]
+    end
   end
 
   describe "the outbound catalogue" do

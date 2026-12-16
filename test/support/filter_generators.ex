@@ -627,6 +627,19 @@ defmodule Alternera.FilterGenerators do
   @conn_types ~w(http https http2 websocket passthrough)
   # Words shared with the close-reason filter.
   @conn_close_reasons ["client closed", "idle timeout", "upstream reset"]
+  # {tls_version, key_exchange} as the doors record them: both version
+  # spellings, a post-quantum and a classical group, TLS 1.2, a TLS 1.3 row
+  # with no group (claims nothing), and no TLS.
+  @conn_key_exchanges [
+    {"TLS 1.3", "X25519MLKEM768"},
+    {"TLSv1.3", "SecP256r1MLKEM768"},
+    {"TLS 1.3", "x25519"},
+    {"TLSv1.3", "secp384r1"},
+    {"TLS 1.2", "secp256r1"},
+    {"TLSv1.2", nil},
+    {"TLS 1.3", nil},
+    {nil, nil}
+  ]
 
   @doc """
   Generates the attributes for one inbound connection.
@@ -639,17 +652,20 @@ defmodule Alternera.FilterGenerators do
           host <- member_of(@conn_hosts),
           type <- member_of(@conn_types),
           closed? <- boolean(),
-          close_reason <- member_of(@conn_close_reasons)
+          close_reason <- member_of(@conn_close_reasons),
+          {tls_version, key_exchange} <- member_of(@conn_key_exchanges)
         ) do
+      tls = %{tls_version: tls_version, key_exchange: key_exchange}
+
       if closed? do
-        %{
+        Map.merge(tls, %{
           target_host: host,
           connection_type: type,
           close_reason: close_reason,
           disconnected_at: DateTime.utc_now()
-        }
+        })
       else
-        %{target_host: host, connection_type: type}
+        Map.merge(tls, %{target_host: host, connection_type: type})
       end
     end
   end
@@ -677,7 +693,7 @@ defmodule Alternera.FilterGenerators do
     end
   end
 
-  defp conn_filter_fields, do: ~w(host connection_type status close_reason)
+  defp conn_filter_fields, do: ~w(host connection_type status close_reason key_exchange)
 
   defp conn_value_gen("host") do
     one_of([
@@ -691,6 +707,7 @@ defmodule Alternera.FilterGenerators do
   # "all_http" is its own bucket in both the query and the predicate.
   defp conn_value_gen("connection_type"), do: member_of(["all_http" | @conn_types])
   defp conn_value_gen("status"), do: member_of(~w(active closed))
+  defp conn_value_gen("key_exchange"), do: member_of(~w(post_quantum classical tls12 none))
 
   defp conn_value_gen("close_reason"),
     do: member_of(["client", "timeout", "reset", "upstream reset"])

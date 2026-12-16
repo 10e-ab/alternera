@@ -921,12 +921,22 @@ and records a *failed CONNECT exchange* so the attempt is visible in the
 monitor even though no request body ever existed. A successful dial relays
 bytes in both directions in one loop and, without decrypting anything,
 captures the ClientHello and ServerHello so the connection row can carry
-the SNI, the negotiated version and the upstream's certificate.
+the SNI, the negotiated version, the key-exchange group the server's
+`key_share` names, whether the client's `supported_groups` offered a
+post-quantum one, and the upstream's certificate.
 `capture_passthrough_tls_handshake/2` waits 5 s for each: a client that
 sends no ClientHello in that time gets the tunnel without the metadata,
 while a ServerHello that does not arrive, or a hello that cannot be
 forwarded, closes both sockets, since bytes already consumed cannot be
-put back.
+put back. A hello with a post-quantum key share is over a kilobyte (a
+ClientHello about 1.8 KB, a ServerHello about 1.2 KB) and often arrives in
+two TCP segments, so `forward_hello/4` forwards the first read of each
+and keeps reading and forwarding until the TLS record's declared length
+has arrived (at most 16,389 bytes, one record) before it parses; parsed
+from its first segment alone, a ClientHello lost its SNI and groups and a
+ServerHello its version and key exchange. A later read that fails ends
+the collecting with a warning, not the tunnel: everything read has
+already been forwarded.
 
 Checking the passthrough target at the dial and the intercepted target in
 the codec has a visible consequence for a tenant that intercepts. A

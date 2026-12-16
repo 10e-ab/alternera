@@ -39,6 +39,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   alias Alternera.Proxy.TlsInfoExtractor
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
+  alias Alternera.SSL.KeyExchange
   alias Alternera.SsrfProtection
 
   @recv_timeout_default 60_000
@@ -701,7 +702,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   ## ── outbound connection recording ─────────────────────────────────────
 
   defp record_outbound_open(conn, socket, transport, handshake_us, tcp_connect_us) do
-    {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, transport)
+    {tls_version, cipher_suite, alpn, session_resumed, key_exchange} = tls_info(socket, transport)
 
     ConnectionRecorder.record_outbound_open(%{
       # Protocol-shape value the monitor / API consumers can filter on
@@ -718,21 +719,23 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
       tls_version: tls_version,
       cipher_suite: cipher_suite,
       alpn_protocol: alpn,
-      tls_session_resumed: session_resumed
+      tls_session_resumed: session_resumed,
+      key_exchange: key_exchange
     })
   end
 
   defp connection_type_for(:http), do: :http
   defp connection_type_for(:https), do: :https1
 
-  defp tls_info(_socket, :tcp), do: {nil, nil, nil, nil}
+  defp tls_info(_socket, :tcp), do: {nil, nil, nil, nil, nil}
 
   defp tls_info(socket, :tls) do
     case :ssl.connection_information(socket, [
            :protocol,
            :selected_cipher_suite,
            :alpn_negotiated_protocol,
-           :session_resumption
+           :session_resumption,
+           :selected_group
          ]) do
       {:ok, info} ->
         proto = info[:protocol] |> protocol_string()
@@ -742,10 +745,10 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         resumed =
           TlsInfoExtractor.normalize_session_resumption(info[:session_resumption])
 
-        {proto, cipher, alpn, resumed}
+        {proto, cipher, alpn, resumed, KeyExchange.name(info[:selected_group])}
 
       _ ->
-        {nil, nil, nil, nil}
+        {nil, nil, nil, nil, nil}
     end
   end
 

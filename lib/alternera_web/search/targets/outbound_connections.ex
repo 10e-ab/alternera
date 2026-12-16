@@ -67,6 +67,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
     :tcp_connect_duration_us,
     :goaway_error_code,
     :tls_session_resumed,
+    :key_exchange,
     :max_concurrent_streams,
     :instance_id
   ]
@@ -342,6 +343,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
       %{key: "host", label: "Host", display: "block", fill: true},
       %{key: "type", label: "Type", display: "block"},
       %{key: "tls", label: "TLS", display: "block"},
+      %{key: "key-exchange", label: "Key Exchange", display: "block"},
       %{key: "handshake", label: "Handshake", display: "block"},
       %{key: "duration", label: "Duration", display: "block"},
       %{key: "status", label: "Status", display: "block"},
@@ -354,6 +356,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
       ExtraColumns.column("Cipher Suite", :cipher_suite, :mono, "w-64"),
       ExtraColumns.column("ALPN", :alpn_protocol, :text, "w-24"),
       ExtraColumns.column("TLS Resumed", :tls_session_resumed, :bool, "w-28"),
+      ExtraColumns.column("Key Exchange Group", :key_exchange, :mono, "w-44"),
       ExtraColumns.column("Server Cert Subject", :server_cert_subject, :text, "w-64"),
       ExtraColumns.column("Server Cert Issuer", :server_cert_issuer, :text, "w-64"),
       ExtraColumns.column("Cert Valid Until", :server_cert_valid_until, :datetime, "w-48"),

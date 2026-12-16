@@ -32,6 +32,7 @@ defmodule Alternera.Search.Fields.InboundConnection do
     "auth_method" => :auth_method,
     "connection_number" => :connection_id,
     "cipher_suite" => :cipher_suite,
+    "key_exchange" => :key_exchange,
     "client_cert_fingerprint" => :client_cert_fingerprint,
     "goaway_error_code" => :goaway_error_code,
     "instance_id" => :instance_id
@@ -141,6 +142,12 @@ defmodule Alternera.Search.Fields.InboundConnection do
       values: ["true", "false"],
       label: "TLS Session Resumed"
     },
+    "client_offered_post_quantum" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "Client Offered Post-quantum"
+    },
     "client_cert_fingerprint" => %{
       type: :string,
       operators: [:eq, :not_eq, :contains, :not_contains],
@@ -185,6 +192,7 @@ defmodule Alternera.Search.Fields.InboundConnection do
     @own_fields
     |> Map.put("status", ConnectionOps.status_field())
     |> Map.merge(ConnectionOps.counter_fields())
+    |> Map.merge(ConnectionOps.key_exchange_fields())
   end
 
   @impl true
@@ -216,6 +224,19 @@ defmodule Alternera.Search.Fields.InboundConnection do
 
   def apply_condition(query, "tls_session_resumed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :tls_session_resumed, operator, value, negate)
+
+  def apply_condition(query, "post_quantum", operator, value, negate),
+    do: ConnectionOps.apply_post_quantum(query, operator, value, negate)
+
+  def apply_condition(query, "client_offered_post_quantum", operator, value, negate),
+    do:
+      FieldOps.apply_boolean_field(
+        query,
+        :client_offered_post_quantum,
+        operator,
+        value,
+        negate
+      )
 
   def apply_condition(query, "type", operator, value, negate),
     do: FieldOps.apply_atom_field(query, :connection_type, @types, operator, value, negate)

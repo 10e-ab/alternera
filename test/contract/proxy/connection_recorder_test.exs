@@ -50,7 +50,9 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         tls_version: c.tls_version,
         cipher_suite: c.cipher_suite,
         alpn_protocol: c.alpn_protocol,
-        sni_hostname: c.sni_hostname
+        sni_hostname: c.sni_hostname,
+        key_exchange: c.key_exchange,
+        client_offered_post_quantum: c.client_offered_post_quantum
       }
     )
     |> TrafficRepo.one()
@@ -83,7 +85,8 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         bytes_sent: c.bytes_sent,
         bytes_received: c.bytes_received,
         tls_version: c.tls_version,
-        max_concurrent_streams: c.max_concurrent_streams
+        max_concurrent_streams: c.max_concurrent_streams,
+        key_exchange: c.key_exchange
       }
     )
     |> TrafficRepo.one()
@@ -154,7 +157,9 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
           tls_version: "TLSv1.3",
           cipher_suite: "TLS_AES_256_GCM_SHA384",
           alpn_protocol: "h2",
-          sni_hostname: "secure.example.com"
+          sni_hostname: "secure.example.com",
+          key_exchange: "X25519MLKEM768",
+          client_offered_post_quantum: true
         })
 
       assert_eventually(fn ->
@@ -164,6 +169,8 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         assert conn.cipher_suite == "TLS_AES_256_GCM_SHA384"
         assert conn.alpn_protocol == "h2"
         assert conn.sni_hostname == "secure.example.com"
+        assert conn.key_exchange == "X25519MLKEM768"
+        assert conn.client_offered_post_quantum == true
       end)
     end
 
@@ -379,6 +386,7 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
           connection_type: :https,
           tenant_id: tenant.id,
           tls_version: "TLSv1.3",
+          key_exchange: "x25519",
           max_concurrent_streams: 100
         })
 
@@ -386,6 +394,7 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         conn = get_outbound(id)
         assert conn != nil
         assert conn.tls_version == "TLSv1.3"
+        assert conn.key_exchange == "x25519"
         assert conn.max_concurrent_streams == 100
       end)
     end

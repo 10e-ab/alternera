@@ -38,11 +38,11 @@ defmodule Alternera.Search.FieldsTableColumnsTest do
       {InboundConnection,
        ~w(client_port local_port cipher_suite tls_session_resumed client_cert_fingerprint
           time_to_first_request_ms idle_ms_at_close goaway_error_code streams_refused_count
-          instance_id)},
+          instance_id key_exchange post_quantum client_offered_post_quantum)},
     Fields.OutboundConnection =>
       {OutboundConnection,
        ~w(server_cert_issuer cipher_suite tcp_connect_duration_us max_concurrent_streams
-          instance_id)},
+          instance_id key_exchange post_quantum)},
     Fields.CertificateError => {CertificateError, ~w(instance_id)}
   }
 

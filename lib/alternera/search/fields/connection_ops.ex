@@ -52,6 +52,57 @@ defmodule Alternera.Search.Fields.ConnectionOps do
     }
   end
 
+  @doc """
+  Picker entries for the key exchange every TLS connection records: the
+  group by name (`key_exchange`, a string condition in each catalogue) and
+  whether it was post-quantum (`post_quantum`, see `apply_post_quantum/4`).
+  """
+  @spec key_exchange_fields() :: map()
+  def key_exchange_fields do
+    %{
+      "key_exchange" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Key Exchange"
+      },
+      "post_quantum" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: ["true", "false"],
+        label: "Post-quantum"
+      }
+    }
+  end
+
+  @doc """
+  `post_quantum eq true` is a key-exchange group with ML-KEM in it (or the
+  pre-standard Kyber hybrid), as `Alternera.SSL.KeyExchange.post_quantum?/1`
+  reads it; `false` is every other connection, classical TLS and plain
+  alike. Names match without regard to case, as `post_quantum?/1` reads them.
+  """
+  def apply_post_quantum(query, operator, value, negate)
+      when value in ["true", "false"] and operator in ["eq", "not_eq"],
+      do: filter_post_quantum(query, value == "true" != FieldOps.negated?(operator, negate))
+
+  def apply_post_quantum(query, _operator, _value, _negate), do: query
+
+  defp filter_post_quantum(query, true) do
+    filter(
+      query,
+      contains(string_downcase(key_exchange), "mlkem") or
+        contains(string_downcase(key_exchange), "kyber")
+    )
+  end
+
+  defp filter_post_quantum(query, false) do
+    filter(
+      query,
+      is_nil(key_exchange) or
+        not (contains(string_downcase(key_exchange), "mlkem") or
+               contains(string_downcase(key_exchange), "kyber"))
+    )
+  end
+
   @doc "Whether `field` is one of `counter_fields/0`."
   def counter_field?(field), do: field in ["total_request_count", "bytes_sent", "bytes_received"]
 end

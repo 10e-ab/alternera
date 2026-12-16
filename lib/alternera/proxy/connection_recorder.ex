@@ -57,6 +57,8 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:local_ip, attrs[:local_ip])
       |> maybe_put(:local_port, attrs[:local_port])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
+      |> maybe_put(:key_exchange, attrs[:key_exchange])
+      |> maybe_put(:client_offered_post_quantum, attrs[:client_offered_post_quantum])
       |> maybe_put(:client_id, dump_uuid(attrs[:client_id]))
       # Feature 029 (secure ingress): proxy-leg TLS + pinned client cert.
       |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
@@ -90,6 +92,8 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          alpn_protocol: attrs[:alpn_protocol],
          sni_hostname: attrs[:sni_hostname],
          tls_session_resumed: attrs[:tls_session_resumed],
+         key_exchange: attrs[:key_exchange],
+         client_offered_post_quantum: attrs[:client_offered_post_quantum],
          proxy_cert_fingerprint: attrs[:proxy_cert_fingerprint],
          proxy_cert_subject: attrs[:proxy_cert_subject],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
@@ -396,6 +400,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:tcp_connect_duration_us, attrs[:tcp_connect_duration_us])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
+      |> maybe_put(:key_exchange, attrs[:key_exchange])
 
     spawn_open_writer(id, "outbound connection insert", fn ->
       # on_conflict: :nothing — same retry-idempotence rationale as the inbound
@@ -420,6 +425,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
          tls_session_resumed: attrs[:tls_session_resumed],
+         key_exchange: attrs[:key_exchange],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
          server_cert_subject: attrs[:server_cert_subject],
          server_cert_issuer: attrs[:server_cert_issuer],

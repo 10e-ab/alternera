@@ -659,8 +659,10 @@ defmodule Alternera.ReverseProxy.Ingress do
         tenant_id: entry.tenant_id,
         auth_method: "reverse_site"
       }
+      |> Map.merge(Map.get(meta, :tls_info, %{}))
       |> maybe_put(:sni_hostname, meta[:sni_hostname])
       |> maybe_put(:alpn_protocol, meta[:alpn_protocol])
+      |> maybe_put(:client_offered_post_quantum, meta[:client_offered_post_quantum])
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue

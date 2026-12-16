@@ -67,8 +67,10 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ProxyHelpers
   alias Alternera.Proxy.SiteCache
+  alias Alternera.Proxy.TlsInfoExtractor
   alias Alternera.ReverseProxy.Ingress
   alias Alternera.SSL.ClientIdentity
+  alias Alternera.SSL.KeyExchange
   alias Alternera.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000
@@ -353,7 +355,10 @@ defmodule Alternera.ReverseProxy.Listener do
 
         case SiteCache.match(sni) do
           {:ok, entry} ->
-            continue_handshake(hello_socket, entry, sni, token, started_us)
+            # The hello's groups say whether the client could have done a
+            # post-quantum key exchange; only this door pauses at the hello.
+            offered_pq = KeyExchange.offers_post_quantum?(extensions[:elliptic_curves])
+            continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us)
 
           :no_match ->
             Logger.warning(
@@ -374,10 +379,17 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp continue_handshake(hello_socket, entry, sni, token, started_us) do
+  defp continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us) do
     with {:ok, cert_opts} <- site_cert_options(entry),
          {:ok, client_opts} <- client_certificate_options(entry) do
-      do_continue_handshake(hello_socket, entry, sni, token, started_us, cert_opts ++ client_opts)
+      do_continue_handshake(
+        hello_socket,
+        entry,
+        {sni, offered_pq},
+        token,
+        started_us,
+        cert_opts ++ client_opts
+      )
     else
       {:error, reason} ->
         # Already logged with context by site_cert_options/1 or
@@ -392,7 +404,7 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp do_continue_handshake(hello_socket, entry, sni, token, started_us, site_opts) do
+  defp do_continue_handshake(hello_socket, entry, {sni, offered_pq}, token, started_us, site_opts) do
     continue_opts =
       site_opts ++
         [
@@ -433,7 +445,11 @@ defmodule Alternera.ReverseProxy.Listener do
           sni_hostname: SiteCache.Matcher.normalize(sni),
           alpn_protocol: alpn,
           client_cert: client_identity(ssl_socket, entry),
-          client_certificate_der: peer_certificate(ssl_socket)
+          client_certificate_der: peer_certificate(ssl_socket),
+          # Version, cipher, key exchange and resumption, recorded on the
+          # inbound connection row like the other doors' TLS legs.
+          tls_info: TlsInfoExtractor.extract_tls_info(ssl_socket),
+          client_offered_post_quantum: offered_pq
         }
 
         emit_reverse(

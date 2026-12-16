@@ -1814,6 +1814,22 @@ belonged to instead of failing. `tls_session_resumed` is stamped on both
 the inbound and the outbound row, because resumption is a property of each
 leg separately; on the outbound row it is always `false`, since an upstream
 dial never resumes (<<tls>>).
++
+`key_exchange` is likewise per leg: the IANA name of the group the TLS
+handshake agreed on (`X25519MLKEM768`, `x25519`), from
+`ssl:connection_information/2`'s `selected_group` on a leg the proxy
+terminates (the secure ingress, an intercepted `CONNECT`, the HTTP/2
+handler, a reverse site, an upstream dial) and from the ServerHello's
+`key_share` in a passthrough tunnel. `Alternera.SSL.KeyExchange` names
+both the same way and classifies a row from its version and group, which
+the Monitor's pill, filter and Post-quantum tile share; a TLS 1.3 row with
+no group claims nothing, rather than counting as classical. The inbound row
+adds `client_offered_post_quantum`, written only where the proxy reads the
+client's groups before answering: the reverse listener's paused handshake
+(`handshake: :hello`) and the passthrough ClientHello. Elsewhere it stays
+`nil`; the group the server chose does not say what the client offered.
+The reverse site and HTTP/2 handler rows record the TLS version and
+cipher suite from the same call.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
 * Pipeline executions are written after the exchange row, one row per
   applied pipeline, into the partitioned `pipeline_executions` table

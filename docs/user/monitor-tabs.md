@@ -171,15 +171,18 @@ per sub-tab; the page is not, and switching sub-tab starts the other list
 on page 1. A filter both sub-tabs offer carries over when you switch.
 The **Connection Statistics** panel shows **Active** connections (green,
 amber above 100, red above 1000), **Requests**, **Data Transferred** and
-**Avg Handshake** (TLS negotiation time; a dash without TLS rows) for
-the sub-tab, narrowed by its filters. It is read from the database when
+**Avg Handshake** (TLS negotiation time; a dash without TLS rows) and
+**Post-quantum** (the share of TLS connections whose key exchange was
+post-quantum, see [Key exchange](#key-exchange)) for the sub-tab,
+narrowed by its filters. It is read from the database when
 the list loads and again every 30 seconds (see
 [how the cards refresh](recording.md#how-the-cards-refresh)). There is
 no scan cap on this tab.
 
 Inbound columns: **Connected**, **Type** (HTTP, HTTPS, HTTP/2, WebSocket
 or Passthrough), **Client IP**, **Target Host**, **TLS** (the version
-negotiated with the client, a dash for plain), **To proxy** (**plain**,
+negotiated with the client; a dash for plain), **Key Exchange** (see
+[Key exchange](#key-exchange)), **To proxy** (**plain**,
 **TLS** or **mTLS** — how the client reached the proxy port itself, see
 [TLS to the proxy](connecting-clients.md#tls-to-the-proxy)),
 **Handshake**, **Duration** (ticking in yellow while the connection is
@@ -188,13 +191,22 @@ updates the row even under a **Status: Active** filter) and **Close
 Reason** in words.
 
 Outbound columns: **Connected**, **Pool** (HTTP/1 or HTTP/2), **Host**,
-**Type** (the scheme, `http` or `https`), **TLS**, **Handshake**,
-**Duration**, **Status** and **Close Reason**.
+**Type** (the scheme, `http` or `https`), **TLS**, **Key Exchange**,
+**Handshake**, **Duration**, **Status** and **Close Reason**.
+
+On a narrower window the columns that matter least step aside so the host
+keeps room: **Key Exchange** shows from 1024 pixels wide, **TLS** and
+**Duration** from 1280, **Handshake** and **To proxy** from 1536, and the
+inbound **Close Reason** from 1800 (the outbound one from 1536). Expand a
+row to see every one of them.
 
 Filters: **Target Host** / **Host**, **Connection ID** (the numeric id
 shown in an inbound row's details, which finds inbound rows only, or a
 full UUID), **Close Reason** (matched against the raw reason), **Status**
-(**Active** / **Closed**) and, on the inbound side, **Type** (with **All
+(**Active** / **Closed**), **Key exchange** (**Post-quantum**,
+**Classical**, which includes TLS 1.2, **TLS 1.2** alone, or **No TLS**)
+and, on the inbound side,
+**Type** (with **All
 HTTP** for the three HTTP kinds together) and **Client**; on the
 outbound side, **Pool Type**.
 
@@ -207,8 +219,8 @@ certificate was presented; the group is omitted when nothing was
 identified), **Traffic** (requests, bytes in each direction, the
 client's **Client Max Streams** and **Client Window Size** for HTTP/2,
 and **Streams Refused** with its reasons on a closed HTTP/2 connection)
-and **TLS Details** (**TLS Version**, **Cipher Suite**, **ALPN
-Protocol**, **SNI Hostname**, **Handshake Duration**, **Session
+and **TLS Details** (**TLS Version**, **Cipher Suite**, **Key
+Exchange**, **Client Offered**, **ALPN Protocol**, **SNI Hostname**, **Handshake Duration**, **Session
 Resumption** as **Resumed (abbreviated handshake)** or **Full
 handshake**, the proxy's certificate subject, fingerprint and validity
 and the client's certificate subject, issuer and fingerprint; a plain
@@ -217,6 +229,34 @@ adds **TCP Connect**, **Connection Reuses**, the upstream's **Max
 Concurrent Streams** and **Initial Window Size**, and the server
 certificate's subject, issuer, fingerprint, validity, **Subject Alt
 Names** and **Key**.
+
+### Key exchange
+
+The key exchange is how the two ends of a TLS connection agreed on the
+keys that encrypt it. Traffic recorded today can be stored and decrypted
+later by anyone who breaks that exchange, so a classical exchange is the
+part of TLS a future quantum computer threatens first. A post-quantum
+exchange mixes a classical group with ML-KEM, a method designed to
+resist that.
+
+The **Key Exchange** column says in a word how each TLS connection
+stands: **Post-quantum** (sky) or **Classical** (orange; a
+classical TLS 1.3 group, or any TLS 1.2 connection, since TLS 1.2 has no
+post-quantum exchange). A connection recorded before the proxy kept the
+group, or a connection without TLS, leaves it empty. Hover the pill for the group's
+name, which the expanded row's **Key Exchange** field also shows, such as
+`X25519MLKEM768` (X25519 together with ML-KEM-768).
+
+**Client Offered** says whether the client offered a post-quantum group
+at all (**Post-quantum**) or only classical ones (**Classical only**).
+It is shown where the proxy reads the client's hello before answering:
+reverse sites and passthrough tunnels. A client listed as **Classical
+only** needs an update on its side before its connections can be
+post-quantum.
+
+The proxy offers the post-quantum group first on both legs, and an
+upstream or client that supports it gets it. The outbound side shows
+which of your upstreams do not.
 
 ### Following a connection
 

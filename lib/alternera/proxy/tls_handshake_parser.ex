@@ -8,6 +8,7 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
   """
 
   alias Alternera.SSL.CertificateExtractor
+  alias Alternera.SSL.KeyExchange
 
   # TLS content types
   @handshake 22
@@ -19,8 +20,10 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
 
   # Extension types
   @ext_sni 0
+  @ext_supported_groups 10
   @ext_alpn 16
   @ext_supported_versions 43
+  @ext_key_share 51
 
   @doc """
   Parse a TLS ClientHello from raw bytes.
@@ -31,6 +34,8 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
   - `:sni_hostname` - Server Name Indication hostname (or nil)
   - `:supported_versions` - List of TLS version strings (e.g. ["TLS 1.3", "TLS 1.2"])
   - `:alpn_protocols` - List of ALPN protocol strings (e.g. ["h2", "http/1.1"])
+  - `:supported_groups` - The key-exchange groups offered, by IANA name, GREASE
+    values left out (e.g. ["X25519MLKEM768", "x25519"])
   """
   @spec parse_client_hello(binary()) :: {:ok, map()} | :error
   def parse_client_hello(data) do
@@ -51,6 +56,9 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
   - `:tls_version` - Negotiated TLS version string (e.g. "TLS 1.3")
   - `:cipher_suite` - Cipher suite name string
   - `:alpn_protocol` - Negotiated ALPN protocol (or nil)
+  - `:key_exchange` - The key-exchange group the server chose, by IANA name,
+    from its key_share (TLS 1.3 only; nil for TLS 1.2, whose group travels in
+    the later ServerKeyExchange)
   """
   @spec parse_server_hello(binary()) :: {:ok, map()} | :error
   def parse_server_hello(data) do
@@ -153,7 +161,8 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
      %{
        sni_hostname: extensions[:sni_hostname],
        supported_versions: extensions[:supported_versions] || [],
-       alpn_protocols: extensions[:alpn_protocols] || []
+       alpn_protocols: extensions[:alpn_protocols] || [],
+       supported_groups: Enum.map(extensions[:supported_groups] || [], &KeyExchange.name/1)
      }}
   end
 
@@ -195,7 +204,8 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
      %{
        tls_version: tls_version,
        cipher_suite: cipher_name,
-       alpn_protocol: extensions[:alpn_protocol]
+       alpn_protocol: extensions[:alpn_protocol],
+       key_exchange: server_key_share_group(extensions[:key_share_data])
      }}
   end
 
@@ -285,7 +295,31 @@ defmodule Alternera.Proxy.TlsHandshakeParser do
     end
   end
 
+  # Supported Groups extension (type 10), sent by the client: the groups it
+  # can use for the key exchange. GREASE values (RFC 8701, 0x?A?A) say
+  # nothing about the client and are dropped.
+  defp parse_extension(@ext_supported_groups, data, acc) do
+    case data do
+      <<list_len::16, groups::binary-size(list_len), _::binary>> ->
+        ids = for <<id::16 <- groups>>, not grease?(id), do: id
+        Map.put(acc, :supported_groups, ids)
+
+      _ ->
+        acc
+    end
+  end
+
+  # Key Share extension (type 51). Kept raw: a ClientHello's is a list of
+  # shares, a ServerHello's (and a HelloRetryRequest's) starts with the one
+  # group the server chose, so only the ServerHello parse reads it.
+  defp parse_extension(@ext_key_share, data, acc), do: Map.put(acc, :key_share_data, data)
+
   defp parse_extension(_type, _data, acc), do: acc
+
+  defp server_key_share_group(<<group::16, _::binary>>), do: KeyExchange.name(group)
+  defp server_key_share_group(_), do: nil
+
+  defp grease?(id), do: Bitwise.band(id, 0x0F0F) == 0x0A0A and div(id, 256) == rem(id, 256)
 
   # --- ALPN List Parsing ---
 
