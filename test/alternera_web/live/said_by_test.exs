@@ -464,7 +464,7 @@ defmodule AlterneraWeb.SaidByTest do
       })
 
     assert {:error, error} = Threads.delete_message(copied, ctx.admin)
-    assert Exception.message(error) =~ "less than an hour ago"
+    assert Exception.message(error) =~ ~r"less than an hour ago; it can be deleted in \d+ min"
 
     {:ok, uncopied, :none} =
       Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{

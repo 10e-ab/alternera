@@ -272,23 +272,21 @@ defmodule Alternera.Conversations.Threads do
     name = attrs |> Map.get(:name, "") |> to_string() |> String.trim()
 
     # Refused before anyone is added to People for it.
-    cond do
-      String.trim(to_string(attrs[:body] || "")) == "" ->
-        {:error, "Write what was said"}
+    if String.trim(to_string(attrs[:body] || "")) == "" do
+      {:error, "Write what was said"}
+    else
+      person = person_named(tenant_id, actor, name)
 
       # An id names someone in People; one that names nobody is refused
       # rather than kept as the author's name.
-      match?({:ok, _}, Ecto.UUID.cast(name)) and person_named(tenant_id, actor, name) == nil ->
-        {:error, "No one in People has the id #{name}"}
-
-      true ->
-        write_down(tenant_id, actor, subject, attrs, opts)
+      if person == nil and match?({:ok, _}, Ecto.UUID.cast(name)),
+        do: {:error, "No one in People has the id #{name}"},
+        else: write_down(tenant_id, actor, subject, attrs, person, opts)
     end
   end
 
-  defp write_down(tenant_id, actor, subject, attrs, opts) do
+  defp write_down(tenant_id, actor, subject, attrs, person, opts) do
     name = attrs |> Map.get(:name, "") |> to_string() |> String.trim()
-    person = person_named(tenant_id, actor, name)
 
     message_attrs =
       %{

@@ -13,14 +13,15 @@ defmodule Alternera.Conversations.Validations.CopyHeld do
   def validate(changeset, _opts, _context) do
     case changeset.data do
       %{copy_sent_at: %DateTime{} = sent} ->
-        until = DateTime.add(sent, @hour, :second)
+        left = @hour - DateTime.diff(DateTime.utc_now(), sent, :second)
 
-        if DateTime.compare(DateTime.utc_now(), until) == :lt,
+        # Said as minutes from now, so it reads the same in every zone.
+        if left > 0,
           do:
             {:error,
              field: :copy_sent_at,
              message:
-               "a copy of it was mailed less than an hour ago; it can be deleted after #{Calendar.strftime(until, "%H:%M")} UTC"},
+               "a copy of it was mailed less than an hour ago; it can be deleted in #{div(left + 59, 60)} min"},
           else: :ok
 
       _not_copied ->
