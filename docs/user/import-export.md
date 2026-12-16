@@ -241,7 +241,9 @@ and `alternera import release/` brings it in as a ready release, the same
 steps as for a single file. A file in one of the release's folders that
 is not a release file, such as `pipelines/orders.yml`, stops the import
 with its name, as does a `pipelines` folder beside the folder that holds
-`release.yaml` instead of in it. Other files, such as a README, and the
+`release.yaml` instead of in it, and so does a `release.yaml` whose
+`resource_type` is not `pipeline_release`, or any YAML file of the
+release over 1 MB. Other files, such as a README, and the
 files your system adds (`.DS_Store`, `__MACOSX`) are ignored.
 
 ## Exporting
@@ -505,7 +507,11 @@ this tenant". The writes need the roles the resources demand:
   unticked and disabled.
 
 Over the API an import by a key without the test role counts each test
-as failed; MCP's `import_apply` needs the Administrator role.
+as failed; MCP's `import_apply` needs the Administrator role. Below Test
+Admin, the preview leaves the file's clients out (with a warning), the
+values of secret variables cannot be supplied (`secrets` is refused with
+403). Without the Administrator role an import stores none of the module
+files the pipelines carry, since it may not write the pipelines.
 
 ### The file
 

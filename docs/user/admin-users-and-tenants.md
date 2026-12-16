@@ -98,7 +98,8 @@ instead of the buttons.
 
 **Delete User** removes the account after "Are you sure you want to
 delete this user? This action cannot be undone." Cached API-key
-authentications for that user are revoked at the same time.
+authentications for that user are revoked at the same time, and every
+session of the user ends: an open page goes to the sign-in screen.
 
 ## Signing in and passwords
 
@@ -396,6 +397,7 @@ They must choose a new one at next sign-in." Then:
   is enabled again);
 - every session of that user has ended, and an open page goes to the
   sign-in screen;
+- every API key of that user is disabled;
 - the password is temporary, because you know it: the next sign-in is
   forced through **Change password** first, and the user's page shows
   **Must change at next sign-in** until then.

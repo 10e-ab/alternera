@@ -5,7 +5,8 @@ defmodule Alternera.Accounts.Preparations.ThrottleSignIn do
   Runs after `Preparations.FreeModeAdminSignIn`, so the account it counts is
   the one the action will look up (`admin` has become the super admin's
   address by then), and before `AshAuthentication`'s `SignInPreparation`, so
-  a throttled attempt never reaches the password hash. The outcome is
+  its `before_action` refuses a throttled attempt before the password hash
+  is looked at. The outcome is
   recorded in an `after_transaction` hook, which sees the action's final
   result: the stock preparation reports a wrong password as an error from
   its `after_action` hook.
@@ -39,35 +40,43 @@ defmodule Alternera.Accounts.Preparations.ThrottleSignIn do
     end
   end
 
+  # The reservation is taken in a `before_action`, at execution, not here: a
+  # read's preparations run whenever its query is built, and the sign-in
+  # page builds the query without always running it, which left a
+  # reservation nothing settled. The reference ties the two hooks together;
+  # `finish/3` counts nothing for a reservation `begin/4` never granted.
   defp throttle(query, config) do
     ip = client_ip(query)
     identity = identity(query)
+    reservation = make_ref()
 
-    case SignInThrottle.check(ip, identity, config) do
-      :ok ->
-        Ash.Query.after_transaction(query, fn _query, result ->
-          record(result, ip, identity, config)
-          result
-        end)
+    query
+    |> Ash.Query.before_action(fn query ->
+      # `begin/4`, not `check/3`: the attempt is counted as in flight in the
+      # same step that lets it through, so a parallel burst cannot all pass
+      # before the first password check has failed.
+      case SignInThrottle.begin(reservation, ip, identity, config) do
+        :ok ->
+          query
 
-      {:throttled, retry_after_ms} ->
-        Logger.warning(
-          "Sign-in attempt from #{format_ip(ip)} refused by the throttle " <>
-            "(retry in #{retry_after_ms}ms)"
-        )
+        {:throttled, retry_after_ms} ->
+          Logger.warning(
+            "Sign-in attempt from #{format_ip(ip)} refused by the throttle " <>
+              "(retry in #{retry_after_ms}ms)"
+          )
 
-        Ash.Query.add_error(query, SignInThrottled.exception(retry_after_ms: retry_after_ms))
-    end
+          Ash.Query.add_error(query, SignInThrottled.exception(retry_after_ms: retry_after_ms))
+      end
+    end)
+    |> Ash.Query.after_transaction(fn _query, result ->
+      SignInThrottle.finish(reservation, outcome(result), config)
+      result
+    end)
   end
 
-  defp record({:ok, [_user | _]}, _ip, identity, _config),
-    do: SignInThrottle.record_success(identity)
-
-  defp record({:ok, _none}, ip, identity, config),
-    do: SignInThrottle.record_failure(ip, identity, config)
-
-  defp record({:error, _error}, ip, identity, config),
-    do: SignInThrottle.record_failure(ip, identity, config)
+  defp outcome({:ok, [_user | _]}), do: :success
+  defp outcome({:ok, _none}), do: :failure
+  defp outcome({:error, _error}), do: :failure
 
   defp client_ip(query) do
     case query.context do

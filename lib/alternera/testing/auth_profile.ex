@@ -254,6 +254,39 @@ defmodule Alternera.Testing.AuthProfile do
              end)
     end
 
+    update :forget_secrets do
+      description """
+      Forget every stored secret and switch the profile off: a variable its
+      token_url names was moved by someone who may not enter its secrets
+      (`Testing.Changes.ForgetMovedTokenUrlSecrets`). Called with
+      authorization off; a tenant admin enters the secrets again.
+      """
+
+      primary? false
+      require_atomic? false
+      accept []
+      skip_global_validations? true
+
+      change fn changeset, _context ->
+        changeset
+        |> Ash.Changeset.force_change_attribute(:encrypted_client_secret, nil)
+        |> Ash.Changeset.force_change_attribute(:encrypted_password, nil)
+        |> Ash.Changeset.force_change_attribute(:encrypted_refresh_token, nil)
+        |> Ash.Changeset.force_change_attribute(:encrypted_static_token, nil)
+        |> Ash.Changeset.force_change_attribute(:static_token_expires_at, nil)
+        |> Ash.Changeset.force_change_attribute(:enabled, false)
+      end
+
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
+    end
+
     update :rotate_refresh_token do
       description """
       Persist a refresh token rotated by the IdP in a token response. Deliberately
@@ -299,6 +332,8 @@ defmodule Alternera.Testing.AuthProfile do
     # intentionally stricter than Variable (no :test_admin) because auth
     # profiles hold live credentials for upstream systems.
     policy action_type([:create, :update, :destroy]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,
@@ -559,6 +594,13 @@ defmodule Alternera.Testing.AuthProfile do
 
   defp mask_if_present(nil), do: nil
   defp mask_if_present(_encrypted), do: @masked_value
+
+  @doc """
+  Drops the caches that hold `record` (its tokens, the tenant's host
+  matcher), on this node and the others. For a write that changed a profile
+  inside a larger transaction, called again once that has committed.
+  """
+  def forget_cached(record), do: invalidate_caches(record)
 
   # Drop cached tokens and the matcher's enabled-profile list for this tenant
   # whenever a profile is created, updated, retokened, or destroyed (FR-015).

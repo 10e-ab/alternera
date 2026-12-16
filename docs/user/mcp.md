@@ -100,7 +100,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release` (`environment_id` for one environment), `promote_pipeline_release`, `roll_back_pipeline_release`, `list_environments`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin`; `create_pipeline_tests_from_traffic` `test_admin` or above |
+| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes, `run_pipeline_step` and a `preview_pipeline` given steps (rather than a saved pipeline as it is) `tenant_admin`; `create_pipeline_tests_from_traffic` `test_admin` or above |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -713,7 +713,11 @@ see its changes as they happen, under the name of its API key:
    activity and who is there. Joining a draft the assistant is already in
    gives back its place and token, so it shows once however often it
    joins; another assistant conversation shows on its own. Editing a pipeline needs `tenant_admin`, a
-   test `test_admin` or above; watching any role. `focus_editing_session`
+   test `test_admin` or above; watching any role. A test's draft holds
+   the values the test recorded, so a key that reads the tenant's data
+   masked (the assistant below the **Traffic, unmasked** data access included)
+   does not join one while the tenant masks anything: it reads and
+   changes the test with `get_test` and `update_test`. `focus_editing_session`
    tells the others what the assistant is about to work on.
 3. `apply_editing_ops` applies a list of changes, each on its own:
    applied, gone (removed in the meantime) or refused with a reason. It

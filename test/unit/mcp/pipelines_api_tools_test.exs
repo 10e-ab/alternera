@@ -82,9 +82,14 @@ defmodule Alternera.Mcp.PipelinesApiToolsTest do
         implementation: [%{"type" => "upstream"}]
       }
 
-      assert {:ok, result} = run(:preview_pipeline, args, tenant, :log_viewer)
+      assert {:ok, result} = run(:preview_pipeline, args, tenant, :tenant_admin)
       assert result.match.matched? == true
       assert Jason.encode!(result)
+
+      # Steps the caller gives run on the exchange as recorded: only a
+      # role that may write pipelines may give them.
+      assert {:error, error} = run(:preview_pipeline, args, tenant, :log_viewer)
+      assert Exception.message(error) =~ "forbidden"
     end
   end
 

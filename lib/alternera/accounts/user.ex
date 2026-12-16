@@ -1555,6 +1555,11 @@ defmodule Alternera.Accounts.User do
     change {Alternera.Accounts.Changes.InvalidateApiKeyCache, field: :id},
       on: [:destroy]
 
+    # And their sessions: stored tokens revoked, connected LiveViews sent to
+    # the sign-in page, as on disable (see the change's moduledoc).
+    change Alternera.Accounts.Changes.LogOutEverywhereOnDestroy, on: [:destroy]
+    change Alternera.Assistant.Changes.ForgetConversationsOnUserDestroy, on: [:destroy]
+
     # Revokes stored tokens whenever `hashed_password` changes, on EVERY
     # :update action — replaces the (inert, see the `log_out_everywhere`
     # add-on's `apply_on_password_change?` comment above) library mechanism.

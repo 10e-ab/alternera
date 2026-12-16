@@ -119,7 +119,20 @@ defmodule AlterneraWeb.ImportAccessTest do
           "secrets" => %{"KEY" => "guess"}
         })
 
-      assert %{"error" => "secrets can be previewed" <> _} = json_response(conn, 403)
+      assert %{"error" => "secrets can be supplied" <> _} = json_response(conn, 403)
+    end
+
+    # An apply counts a variable whose supplied value equals the stored
+    # secret as unchanged: the same oracle as the preview.
+    test "an apply with secrets is refused for a log viewer", %{home: home, document: document} do
+      conn =
+        key_conn(home, "log_viewer")
+        |> post("/api/tenants/#{home.id}/import/apply", %{
+          "data" => document,
+          "secrets" => %{"KEY" => "guess"}
+        })
+
+      assert %{"error" => "secrets can be supplied" <> _} = json_response(conn, 403)
     end
 
     test "is answered for a log viewer without secrets, and for a test admin with",

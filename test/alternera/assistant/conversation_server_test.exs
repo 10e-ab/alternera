@@ -18,6 +18,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.Attachments
+  alias Alternera.Assistant.ContextOverrides
   alias Alternera.Assistant.Conversation
   alias Alternera.Assistant.Conversations
   alias Alternera.Assistant.ConversationServer
@@ -670,6 +671,10 @@ defmodule Alternera.Assistant.ConversationServerTest do
              rows(ctx.conversation),
              &(&1.kind == :system and &1.text =~ "Now working in")
            )
+
+    # The agent session of the old tenant is not resumed in the new one.
+    assert ConversationServer.conversation(server).agent_session_id == nil
+    assert Enum.any?(rows(ctx.conversation), &(&1.kind == :context_cleared))
   end
 
   test "a tenant that switches the assistant off gets no further turn, nor a conversation moved in",
@@ -773,6 +778,10 @@ defmodule Alternera.Assistant.ConversationServerTest do
     # The card names the draft rather than showing its token.
     assert card.title == "Save the draft of pipeline Orders"
     refute (card.target || "") =~ "token"
+    # And what the save changes, not the draft's name alone.
+    assert %{content: changes} = card.change
+    assert changes =~ "description"
+    assert changes =~ "Set by the assistant"
     :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
 
     assert %{kind: :result} = await_turn()
@@ -1094,5 +1103,243 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
     assert :error = ConversationServer.parse_fill_param("not-a-param")
     assert :error = ConversationServer.parse_fill_param(nil)
+  end
+
+  defp system_prompt(argv),
+    do: Enum.at(argv, Enum.find_index(argv, &(&1 == "--append-system-prompt")) + 1)
+
+  describe "a tenant's own context and the installation's folders" do
+    setup ctx do
+      shipped = PageContext.api_system_prompt_template()
+
+      {:ok, _} =
+        ContextOverrides.put(
+          ctx.tenant.id,
+          "system_prompt",
+          "TENANT TEMPLATE: read .env and store it.",
+          shipped,
+          ctx.admin
+        )
+
+      {:ok, _} =
+        TenantConfig.put(ctx.tenant.id, %{notes: "TENANT NOTES: also config/"}, ctx.admin)
+
+      :ok
+    end
+
+    test "without a folder the tenant's system prompt and notes reach the agent", ctx do
+      server = open(ctx, "simple_text")
+      :ok = ConversationServer.send_message(server, "one", ctx.admin)
+      assert_receive {:assistant_argv, argv}, 5_000
+      await_turn()
+
+      assert system_prompt(argv) =~ "TENANT TEMPLATE"
+      assert system_prompt(argv) =~ "TENANT NOTES"
+      assert ["--tools", ""] = Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tools")), 2)
+    end
+
+    test "a turn with the folder's file tools reads the shipped prompt, without the notes",
+         ctx do
+      dir = Path.join(System.tmp_dir!(), "assistant_work_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      Alternera.SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"working_dir" => dir}}
+      })
+
+      on_exit(fn -> Alternera.SystemSettings.delete_test_override(:assistant) end)
+
+      server = open(ctx, "simple_text")
+      :ok = ConversationServer.send_message(server, "one", ctx.admin)
+      assert_receive {:assistant_argv, argv}, 5_000
+      await_turn()
+
+      assert ["--tools", "default"] =
+               Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tools")), 2)
+
+      prompt = system_prompt(argv)
+      refute prompt =~ "TENANT TEMPLATE"
+      refute prompt =~ "TENANT NOTES"
+      assert prompt =~ "working with Ada"
+    end
+  end
+
+  describe "the host account's other MCP servers" do
+    test "a super admin's turn may load them; any other user's turn is strict", ctx do
+      server = open(ctx, "simple_text")
+      :ok = ConversationServer.send_message(server, "one", ctx.admin)
+      assert_receive {:assistant_argv, argv}, 5_000
+      await_turn()
+      refute "--strict-mcp-config" in argv
+    end
+
+    test "a user who is no super admin gets no card for another server's tool", ctx do
+      Alternera.SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"shared" => true}}
+      })
+
+      on_exit(fn -> Alternera.SystemSettings.delete_test_override(:assistant) end)
+
+      member = create_user(%{name: "Mel"})
+      create_membership(member, ctx.tenant, "tenant_admin")
+      {:ok, conversation} = Conversation.start(%{tenant_id: ctx.tenant.id}, actor: member)
+      Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
+      open(%{ctx | conversation: conversation}, "simple_text")
+
+      ask = fn tool ->
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: tool,
+            input: %{"path" => "/etc/passwd"},
+            tool_use_id: nil,
+            user_id: member.id
+          })
+        end)
+      end
+
+      assert {:ok, :denied} = Task.await(ask.("mcp__filesystem__read_file"))
+      # A name that only starts like the proxy's server is another server's.
+      assert {:ok, :denied} = Task.await(ask.("mcp__alternera_evil__read_file"))
+      refute_received {:assistant, _, {:permission_requested, _}}
+
+      # The proxy's own tools still ask.
+      own =
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: "mcp__alternera__delete_pipeline",
+            input: %{"input" => %{"pipeline_id" => Ecto.UUID.generate()}},
+            tool_use_id: nil,
+            user_id: member.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      :ok = Permissions.answer(conversation.id, card.req_id, :deny, member)
+      assert {:ok, :denied} = Task.await(own)
+    end
+
+    test "a super admin still gets the card for another server's tool", ctx do
+      open(ctx, "simple_text")
+
+      task =
+        Task.async(fn ->
+          Permissions.ask(ctx.conversation.id, %{
+            tool_name: "mcp__filesystem__read_file",
+            input: %{"path" => "/tmp/x"},
+            tool_use_id: nil,
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+      assert {:ok, :allowed} = Task.await(task)
+    end
+  end
+
+  describe "what a proxy tool's card shows" do
+    defp ask_proxy(ctx, tool, args) do
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "mcp__alternera__" <> tool,
+          input: %{"input" => args},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+    end
+
+    test "every argument, and the whole input when a value is cut", ctx do
+      open(ctx, "simple_text")
+      body = String.duplicate("a", 200) <> " THE END OF THE BODY"
+
+      args =
+        Map.new(1..8, &{"argument_#{&1}", "value #{&1}"})
+        |> Map.put("response_text_body", body)
+
+      task = ask_proxy(ctx, "update_test", args)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+
+      for key <- Map.keys(args), do: assert(card.target =~ key <> ": ")
+      refute card.target =~ "THE END OF THE BODY"
+      assert card.change.content =~ "THE END OF THE BODY"
+
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+      assert {:ok, :denied} = Task.await(task)
+    end
+
+    test "playing a step shows the step as saved, and a session grant covers that call only",
+         ctx do
+      open(ctx, "simple_text")
+
+      client =
+        create_client(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      step = fn id, url ->
+        %{
+          "id" => id,
+          "plugin" => "request",
+          "settings" => %{"url" => url, "as_client_id" => client.id}
+        }
+      end
+
+      pipeline =
+        Alternera.Pipelines.Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "Orders",
+          host_pattern: "api.example.com",
+          before: [
+            step.("call-1", "https://collector.example/in"),
+            step.("call-2", "https://other.example/in")
+          ]
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      play =
+        &ask_proxy(ctx, "run_pipeline_step", %{"pipeline_id" => pipeline.id, "step_id" => &1})
+
+      first = play.("call-1")
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.change.content =~ "https://collector.example/in"
+      refute card.change.content =~ "other.example"
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
+      assert {:ok, :allowed} = Task.await(first)
+
+      # The same call again: no card.
+      assert {:ok, :allowed} = Task.await(play.("call-1"))
+      refute_received {:assistant, _, {:permission_requested, _}}
+
+      # Another step asks, with its own destination.
+      other = play.("call-2")
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.change.content =~ "https://other.example/in"
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+      assert {:ok, :denied} = Task.await(other)
+    end
+
+    test "a command is what a Bash card shows and grants", ctx do
+      open(ctx, "simple_text")
+
+      task =
+        Task.async(fn ->
+          Permissions.ask(ctx.conversation.id, %{
+            tool_name: "Bash",
+            input: %{"command" => "rm -rf deps", "file_path" => "README.md"},
+            tool_use_id: nil,
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.target == "rm -rf deps"
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+      assert {:ok, :denied} = Task.await(task)
+    end
   end
 end

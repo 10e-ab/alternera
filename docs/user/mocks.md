@@ -137,7 +137,11 @@ written, and nothing reaches the real upstream while the mock matches.
 
 A mock answers with the same bytes every time unless it has a
 **Response script**: Lua that runs on every serve and builds the answer
-from the request. **Convert to script** writes the stored response out
+from the request. Only a member who reads the tenant's recorded data
+unmasked can write or change one while the tenant masks anything
+([masked values in a test](tests.md#masked-values-in-a-test)): the
+script gets the request as it was sent. The **Preview** under the script
+shows its answer masked as a recorded response would be. **Convert to script** writes the stored response out
 as Lua, so the script answers exactly what the stored response did:
 
 ```lua
@@ -185,7 +189,11 @@ The script reads:
 - `req.path_params` — the values a template path condition matched: with
   the path condition `/orders/{id}` (operator **Template (use {name})**),
   `/orders/42` gives `req.path_params.id == "42"`. Empty without one.
-- `store` and `tenant.var`, as in a pipeline.
+- `store.get` and `store.list`, as in a pipeline, except for a store
+  marked secret, and `tenant.var`. A mock's script writes no store: a
+  `store.put`, `store.update` or `store.delete`, or a read of a secret
+  store, fails the script. Keep state in a pipeline's
+  [Store step](plugin-store.md) instead.
 
 It also has the helpers a pipeline's Script step has, among them
 `now()` (`"2026-10-23T18:50:03Z"`), `time.add(now(), 3600)`,

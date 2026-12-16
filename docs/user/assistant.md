@@ -54,7 +54,11 @@ A super admin may always use the installation's backends. Anyone else
 may use one only when the super admin ticks its **Share with every
 tenant**: the coding agent then runs on the proxy's machine, signed in
 as whoever signed it in there, and an API backend spends the
-installation's key. A tenant can also bring API backends of its own,
+installation's key. For anyone but a super admin it starts without the
+machine account's own coding-agent settings (its user settings file:
+hooks, plugins, permission rules, environment values), so sign the coding
+agent in with its login, or give it its key in the proxy's environment,
+not in that settings file. A tenant can also bring API backends of its own,
 with its own keys; see [Tenant settings](#tenant-settings).
 
 Each user picks a backend in their own
@@ -585,7 +589,10 @@ machine, which the proxy does not manage.
 
 A conversation works in the tenant that was current when it started.
 When you switch tenants, the conversation switches with you between
-answers, and says so.
+answers, and says so. The switch clears the agent's context, as **Clear
+context** does: the agent starts afresh in the new tenant, so nothing it
+read in the old tenant reaches the new tenant's model, recording or
+instructions. The transcript above the separator stays for you to read.
 
 ## Attachments
 
@@ -664,7 +671,11 @@ through the proxy and appears in that tenant's
 the request with the system prompt, the tool definitions and the
 conversation so far, and the streamed answer. Conversations in other
 tenants still call their model directly, so no tenant's conversations
-end up in another tenant's traffic. The **Coding agent (local CLI)**
+end up in another tenant's traffic. Nor is anything recorded while the
+tenant lets the assistant read unmasked data (**What it may read of
+recorded traffic** set to **Traffic, unmasked**): the conversation would then hold values its members
+may only see masked, and masking does not reach them inside a recorded
+model call. The **Coding agent (local CLI)**
 makes its own calls and is not recorded.
 
 - **The keys are always masked.** The `Authorization`, `x-api-key`,
@@ -718,7 +729,13 @@ with the tool's name, the file or the command, and, for an edit, the
 change. **Allow** lets that one action run. **Allow in this session**
 also stops asking for that kind of action: every further use of the
 same proxy tool (allowing one pipeline's delete allows the next ones),
-or that exact command or file for a command or file tool. It lasts
+or that exact command or file for a command or file tool. A tool that
+sends a request from the proxy, or changes trust, access or routing, is
+allowed again only for the very same call. The card shows every
+argument of the call, and the whole input below when a value is too
+long for its line; saving a draft shows what the save changes, and
+playing a pipeline step shows the step as it is saved, with the address
+it calls. It lasts
 until the conversation stops running or moves to another tenant, and
 the sidebar still lists each action it let through. **Deny** refuses it
 and the agent continues without it. A card not answered within ten

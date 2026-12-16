@@ -974,11 +974,22 @@ defmodule Alternera.Assistant.Turn.Api do
     )
   end
 
+  # The history holds the whole conversation, tool results included
+  # (recorded traffic, settings, at the unmasked level credentials), so it
+  # is kept as the turn's prompt file is (`Turn`): its folder 0700, set
+  # again on every save so one made before this rule is closed too, and the
+  # file created fresh and set to 0600 before the content is written. The
+  # rename keeps that mode.
   defp save(spec, messages, pending) do
     path = spec.history_path
     tmp = path <> ".tmp"
+    dir = Path.dirname(path)
 
-    with :ok <- File.mkdir_p(Path.dirname(path)),
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.chmod(dir, 0o700),
+         :ok <- remove_stale(tmp),
+         :ok <- File.write(tmp, "", [:exclusive]),
+         :ok <- File.chmod(tmp, 0o600),
          :ok <- File.write(tmp, Jason.encode!(%{"messages" => messages, "pending" => pending})),
          :ok <- File.rename(tmp, path) do
       :ok
@@ -986,6 +997,14 @@ defmodule Alternera.Assistant.Turn.Api do
       {:error, reason} ->
         Logger.error("[Assistant] history #{path} could not be written: #{inspect(reason)}")
         {:error, {:history_not_written, reason}}
+    end
+  end
+
+  defp remove_stale(path) do
+    case File.rm(path) do
+      :ok -> :ok
+      {:error, :enoent} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 end

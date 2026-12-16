@@ -131,4 +131,126 @@ defmodule Alternera.Pipelines.MatchTestTest do
     assert {:ok, %{original: %{url: ^url}}} =
              MatchTest.run(tenant.id, %{method: "GET", url: url})
   end
+
+  describe "shown/3: what a viewer gets" do
+    alias Alternera.Pipelines.ApiActions
+    alias Alternera.Pipelines.Preview
+    alias Alternera.Pipelines.StepVars
+    alias Alternera.Pipelines.Store
+    alias Alternera.Pipelines.StoreConfig
+    alias Alternera.TestHelpers
+
+    @token "live-upstream-token-7f3a"
+    @request %{method: "GET", url: "https://erp.example.test/orders?api_key=k-123"}
+
+    # The token-cache pattern: a Store step reads a store marked secret
+    # into a variable, a Set step writes it to the upstream's header.
+    setup %{tenant: tenant} do
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      :ok = Store.put(tenant.id, {:named, "tokens"}, "erp", @token, limits: Store.Limits.new(%{}))
+
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "erp",
+        host_pattern: "erp.example.test",
+        enabled: true,
+        before: [
+          %{
+            "id" => "read",
+            "plugin" => "store",
+            "settings" => %{
+              "operation" => "get",
+              "store" => "tokens",
+              "key" => "erp",
+              "target" => %{"in" => "vars", "name" => "token"}
+            }
+          },
+          %{
+            "id" => "auth",
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "Authorization"},
+                  "value" => "Bearer ${var.token}"
+                }
+              ]
+            }
+          }
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      :ok
+    end
+
+    defp encoded(result), do: result |> Preview.external() |> Jason.encode!()
+
+    test "run/3 alone holds the values the steps left", %{tenant: tenant} do
+      assert {:ok, result} = MatchTest.run(tenant.id, @request)
+      assert result.transformed.headers["Authorization"] == "Bearer " <> @token
+      assert encoded(result) =~ @token
+    end
+
+    test "masked: no secret store value, no masked header or query value", %{tenant: tenant} do
+      assert {:ok, result} = MatchTest.run(tenant.id, @request)
+      shown = MatchTest.shown(result, tenant.id, tenant.id)
+
+      refute encoded(shown) =~ @token
+      refute encoded(shown) =~ "k-123"
+      assert Map.has_key?(shown.transformed.headers, "Authorization")
+      assert encoded(shown) =~ StepVars.secret_placeholder()
+      # What the configuration decided is still there.
+      assert [%{name: "erp", steps: [%{id: "read"}, %{id: "auth"}]}] = shown.pipelines
+      assert shown.changes == result.changes
+    end
+
+    test "unmasked: the header as written, the secret store's variable still hidden",
+         %{tenant: tenant} do
+      assert {:ok, result} = MatchTest.run(tenant.id, @request)
+      shown = MatchTest.shown(result, tenant.id, :unmasked)
+
+      assert shown.transformed.headers["Authorization"] == "Bearer " <> @token
+
+      for %{vars: %{"token" => value}} <- Enum.flat_map(shown.pipelines, & &1.steps),
+          do: assert(value == StepVars.secret_placeholder())
+    end
+
+    test "ApiActions.match_test shows it to the actor", %{tenant: tenant} do
+      for role <- [:log_viewer, :test_admin] do
+        context = %{actor: TestHelpers.member_with_key(tenant, role), tenant: tenant.id}
+        assert {:ok, result} = ApiActions.match_test(@request, context)
+        refute Jason.encode!(result) =~ @token
+        refute Jason.encode!(result) =~ "k-123"
+        assert [%{name: "erp"}] = result.pipelines
+      end
+    end
+
+    test "the assistant at config_only gets the outline, no value", %{tenant: tenant} do
+      user = TestHelpers.create_user(%{})
+      TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      key = %{role: :tenant_admin, conversation_id: Ecto.UUID.generate()}
+      actor = %{user | __metadata__: Map.put(user.__metadata__ || %{}, :api_key, key)}
+
+      assert {:ok, result} = ApiActions.match_test(@request, %{actor: actor, tenant: tenant.id})
+
+      refute Jason.encode!(result) =~ @token
+      refute Map.has_key?(result, :transformed)
+      assert Enum.any?(result.changes, &(&1 =~ "Authorization"))
+
+      assert [%{steps: [read, auth]}] = result.pipelines
+      assert %{id: "read", plugin: "store"} = read
+      assert %{id: "auth", plugin: "set"} = auth
+      refute Map.has_key?(read, :vars)
+      refute Map.has_key?(read, :summary)
+    end
+  end
 end

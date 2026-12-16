@@ -34,12 +34,15 @@ A plugin that is off for a tenant:
   editor, the API or the MCP tools, with the message that it is turned
   off;
 - keeps the steps pipelines already hold, with their settings. They are
-  drawn greyed out with the reason, and at run time they are recorded as
-  unavailable instead of running.
+  drawn greyed out with the reason, and at run time they do not run: such
+  a step fails the exchange (`step_unavailable`), so a check it makes is
+  never passed by, unless its **on failure** is **go on**, when it is
+  recorded as unavailable and the exchange carries on without it.
 
 Turning the plugin back on restores those steps with no edit. A release
 imported into a tenant where one of its plugins is off is imported, and
-its steps of that plugin show as unavailable.
+its steps of that plugin show as unavailable and fail as above when they
+would run.
 
 A change reaches every node of the installation within a second where the
 nodes form a cluster, and within a minute where they only share the

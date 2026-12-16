@@ -217,6 +217,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   def sentence("input_error", _status), do: "A value a pipeline takes is missing or not valid."
   def sentence("not_configured", _status), do: "A pipeline step is missing a setting."
   def sentence("invalid_config", _status), do: "A pipeline step's settings are not valid."
+  def sentence("step_unavailable", _status), do: "A pipeline step is not available."
   def sentence("failed", _status), do: "The pipeline failed."
   def sentence("no_response", _status), do: "The pipeline made no response."
   def sentence("no_upstream", _status), do: "The site has no upstream to call."

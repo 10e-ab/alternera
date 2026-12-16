@@ -245,7 +245,10 @@ repository up:
   to read and write the repository. It is stored encrypted and never
   shown again: the field stays empty, an empty one on **Save** keeps the
   stored one, and **Remove stored key** or **Remove stored token** takes
-  it away. Picking another kind of authentication drops the stored one.
+  it away. Picking another kind of authentication drops the stored one,
+  and so does pointing a token's repository at another server (host,
+  port or protocol): give the token again with that change, since git
+  would hand the stored one to whichever server asks for it.
 - **Host keys**, the ssh host's keys as in a `known_hosts` file. Left
   empty, the first key the host shows is stored, and every later
   connection checks it; changing the repository without giving keys
@@ -497,7 +500,15 @@ underscores". The same key may exist once globally and once in each
 environment; a second copy in the same scope is refused with "Global
 variable with this key already exists" or "Variable with this key
 already exists in this environment". Only tenant admins and test admins
-may write; a log viewer sees the lists.
+may write; a log viewer sees the lists. A variable an auth profile's
+**Token URL** names decides where the profile's credentials are sent. A
+test admin may change it, but a change that can send the token request to
+another server (another host, port or protocol; creating the variable in
+an environment, or renaming, moving or making it secret, counts as such)
+makes the profile forget its client secret, password, refresh token and
+static token and switches it off. A tenant admin then enters them again
+and switches the profile back on. A change that keeps the server, such as
+a new path, and any change by a tenant admin, keep them.
 
 ### Choosing the environment a test uses
 
@@ -664,7 +675,11 @@ goes.
 
 For the OAuth2 grants the token request is a form-encoded `POST` to the
 **Token URL**; a static token needs no request and fails with "static
-token is not set" or "static token expired" when it cannot serve.
+token is not set" or "static token expired" when it cannot serve. The
+token request goes through the proxy, but no [mock or spy](mocks.md)
+matches it: it carries the profile's secret, which whoever writes tests
+must not be able to read back, so it always reaches the real token
+endpoint.
 Tokens are kept in memory per profile and environment:
 
 - a token counts as valid until 30 seconds before its expiry; a response

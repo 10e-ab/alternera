@@ -413,6 +413,29 @@ defmodule Alternera.Mcp.SettingsToolsTest do
       refute reload(tenant).disabled
     end
 
+    test "a super admin's tenant_admin key cannot change it; a super_admin key can", %{
+      tenant: tenant
+    } do
+      super_admin = TestHelpers.create_user(%{is_super_admin: true})
+      TestHelpers.create_membership(super_admin, tenant, "tenant_admin")
+
+      as = fn role ->
+        SettingsTools
+        |> Ash.ActionInput.for_action(:update_tenant_basic, %{disabled: true},
+          actor: TestHelpers.with_api_key(super_admin, role),
+          tenant: tenant.id
+        )
+        |> Ash.run_action()
+      end
+
+      assert {:error, error} = as.(:tenant_admin)
+      assert Exception.message(error) =~ "super admin"
+      refute reload(tenant).disabled
+
+      assert {:ok, _} = as.(:super_admin)
+      assert reload(tenant).disabled
+    end
+
     test "the name still can be changed", %{tenant: tenant} do
       assert {:ok, _} = run(:update_tenant_basic, %{name: "Renamed"}, tenant)
       assert reload(tenant).name == "Renamed"

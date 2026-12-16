@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.Mcp.ProxyTools
 
   @secret "sup3r-s3cret-value"
@@ -61,17 +62,17 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
   # MCP API-key authentication resolves the actor to the real User the key
   # belongs to, with the key in its Ash metadata
-  # (`Alternera.Accounts.ApiKey.from_actor/1`): the ProxyTools policy
+  # (`ApiKey.from_actor/1`): the ProxyTools policy
   # checks the actor's EFFECTIVE role (`Alternera.Accounts.EffectiveRole`,
   # the lower of the key's role and the user's current membership role), and
   # HttpExchange's read policy matches the user against `tenant.memberships`.
-  defp run(action, args, tenant) do
+  defp run(action, args, tenant, role \\ :log_viewer) do
     # log_viewer, not tenant_admin: this tool authorizes any real tenant
     # role, but a tenant_admin has UNMASKED view of recorded values
     # (Alternera.MaskingAccess) — this file is about masking being
     # applied, so the actor must qualify for the tool without also
     # qualifying to see the raw bodies.
-    actor = member_with_key(tenant, :log_viewer)
+    actor = member_with_key(tenant, role)
 
     ProxyTools
     |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)
@@ -113,19 +114,135 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
   test "save_to_file writes the masked body", %{tenant: tenant, exchange: exchange} do
     relative = "mcp_masking_test_#{System.unique_integer([:positive])}"
-    expected = Path.join(export_dir(), relative)
-    on_exit(fn -> File.rm(expected) end)
+    expected = Path.join([export_dir(), tenant.id, relative])
+    on_exit(fn -> File.rm_rf(Path.join(export_dir(), tenant.id)) end)
 
-    assert {:ok, %{saved: true}} =
+    assert {:ok, %{saved: true, file_path: shown}} =
              run(
                :get_http_exchange_body,
                %{exchange_id: exchange.id, body_type: "request", save_to_file: relative},
-               tenant
+               tenant,
+               :test_admin
              )
+
+    # The path under the export root, in the tenant's own folder; where the
+    # root is on the server is not said.
+    assert shown == Path.join(tenant.id, relative)
 
     content = File.read!(expected)
     refute content =~ @secret
     assert content =~ "grant_type=client_credentials"
+  end
+
+  describe "save_to_file keeps to its tenant's folder and its limits" do
+    setup %{tenant: tenant} do
+      limits = Application.get_env(:alternera, :mcp_export_limits)
+
+      on_exit(fn ->
+        File.rm_rf(Path.join(export_dir(), tenant.id))
+
+        if limits,
+          do: Application.put_env(:alternera, :mcp_export_limits, limits),
+          else: Application.delete_env(:alternera, :mcp_export_limits)
+      end)
+
+      :ok
+    end
+
+    defp save(tenant, exchange, name, body_type \\ "request") do
+      run(
+        :get_http_exchange_body,
+        %{exchange_id: exchange.id, body_type: body_type, save_to_file: name},
+        tenant,
+        :test_admin
+      )
+    end
+
+    # A log viewer only reads; the files land on a volume all tenants share.
+    test "a log viewer may not save a file", %{tenant: tenant, exchange: exchange} do
+      assert {:error, error} =
+               run(
+                 :get_http_exchange_body,
+                 %{exchange_id: exchange.id, body_type: "request", save_to_file: "lv.txt"},
+                 tenant
+               )
+
+      assert Exception.message(error) =~ "test_admin role or above"
+      refute File.exists?(Path.join([export_dir(), tenant.id, "lv.txt"]))
+    end
+
+    test "a name already taken is refused, not written over", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      assert {:ok, %{saved: true}} = save(tenant, exchange, "taken.txt")
+      path = Path.join([export_dir(), tenant.id, "taken.txt"])
+      before = File.read!(path)
+
+      assert {:error, error} = save(tenant, exchange, "taken.txt", "response")
+      assert Exception.message(error) =~ "A file of that name exists"
+      assert File.read!(path) == before
+    end
+
+    test "another tenant's file of the same name is another file", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      other = Path.join([export_dir(), Ecto.UUID.generate(), "shared-name.txt"])
+      File.mkdir_p!(Path.dirname(other))
+      File.write!(other, "the other tenant's export")
+      on_exit(fn -> File.rm_rf(Path.dirname(other)) end)
+
+      assert {:ok, %{saved: true}} = save(tenant, exchange, "shared-name.txt")
+      assert File.read!(other) == "the other tenant's export"
+      assert File.exists?(Path.join([export_dir(), tenant.id, "shared-name.txt"]))
+      refute File.exists?(Path.join(export_dir(), "shared-name.txt"))
+    end
+
+    test "a full folder refuses further saves, by files and by bytes", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      Application.put_env(:alternera, :mcp_export_limits, max_files: 2)
+      assert {:ok, _} = save(tenant, exchange, "a/1.txt")
+      assert {:ok, _} = save(tenant, exchange, "b/2.txt")
+      assert {:error, error} = save(tenant, exchange, "c/3.txt")
+      assert Exception.message(error) =~ "export folder is full"
+      refute File.exists?(Path.join([export_dir(), tenant.id, "c/3.txt"]))
+
+      Application.put_env(:alternera, :mcp_export_limits, max_bytes: 10)
+      assert {:error, error} = save(tenant, exchange, "d.txt")
+      assert Exception.message(error) =~ "no room"
+      refute File.exists?(Path.join([export_dir(), tenant.id, "d.txt"]))
+    end
+
+    test "the assistant's conversation key may not save a file", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      actor = member_with_key(tenant, :tenant_admin)
+      key = ApiKey.from_actor(actor)
+
+      as_assistant =
+        Ash.Resource.put_metadata(
+          actor,
+          :api_key,
+          Map.put(key, :conversation_id, Ecto.UUID.generate())
+        )
+
+      assert {:error, error} =
+               ProxyTools
+               |> Ash.ActionInput.for_action(
+                 :get_http_exchange_body,
+                 %{exchange_id: exchange.id, body_type: "request", save_to_file: "x.txt"},
+                 actor: as_assistant,
+                 tenant: tenant.id
+               )
+               |> Ash.run_action()
+
+      assert Exception.message(error) =~ "not available to the assistant"
+      refute File.exists?(Path.join([export_dir(), tenant.id, "x.txt"]))
+    end
   end
 
   # save_to_file is client-supplied: an absolute path or a `..` escape used to
@@ -142,10 +259,13 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
                run(
                  :get_http_exchange_body,
                  %{exchange_id: exchange.id, body_type: "request", save_to_file: path},
-                 tenant
+                 tenant,
+                 :test_admin
                )
 
       assert Exception.message(error) =~ "must be a relative path inside the export directory"
+      # Where the export directory is on the server is not disclosed.
+      refute Exception.message(error) =~ Path.expand(export_dir())
       refute File.exists?(Path.expand(path, export_dir()))
     end
   end

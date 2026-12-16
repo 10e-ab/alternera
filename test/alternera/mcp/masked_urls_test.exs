@@ -116,4 +116,50 @@ defmodule Alternera.Mcp.MaskedUrlsTest do
                run(ObservabilityTools, :search_websocket_sessions, %{hours: 1, url: @secret}, t)
     end
   end
+
+  # The executions' `original_url` is answered masked (`MaskExecutionUrls`);
+  # its `url` filter matched the stored URL, query string included, so it
+  # confirmed a masked value one guess at a time.
+  describe "search_pipeline_executions" do
+    setup %{tenant: t} do
+      url = "https://api.example.test/cb?token=#{@secret}&page=2"
+
+      Alternera.Pipelines.PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: t.id,
+        pipeline_id: Ecto.UUID.generate(),
+        exchange_id: Ecto.UUID.generate(),
+        method: "GET",
+        original_url: url,
+        transformed_url: url,
+        conditions_matched: true,
+        success: true
+      })
+      |> Ash.create!(authorize?: false, tenant: t.id)
+
+      :ok
+    end
+
+    defp executions(t, args) do
+      assert {:ok, %{executions: executions}} =
+               run(ObservabilityTools, :search_pipeline_executions, Map.put(args, :hours, 1), t)
+
+      executions
+    end
+
+    test "the url filter cannot confirm a masked value", %{tenant: t} do
+      assert [%{original_url: shown}] = executions(t, %{})
+      refute shown =~ @secret
+
+      assert [] = executions(t, %{url: "token=tok-5"})
+      assert [] = executions(t, %{url: @secret})
+      assert [_] = executions(t, %{url: "page=2"})
+    end
+
+    test "the switch restores matching on the stored URL", %{tenant: t} do
+      SettingsCache.update_tenant_settings_sync(t.id, %{t | allow_filter_on_masked_data: true})
+
+      assert [_] = executions(t, %{url: @secret})
+    end
+  end
 end

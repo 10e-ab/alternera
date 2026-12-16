@@ -494,6 +494,10 @@ defmodule Alternera.ExportImport.Archive do
 
   defp declared_size(zip_file(info: info)), do: file_info(info, :size)
 
+  @doc "The most bytes one YAML entry may hold (`ReleaseDirectory.read/1` holds a release's files to it too)."
+  @spec max_yaml_entry_size() :: pos_integer()
+  def max_yaml_entry_size, do: @max_yaml_entry_size
+
   # On the declared size, like the limits above: an entry cannot inflate past
   # it (`read_entry/2`).
   defp check_yaml_entries(entries) do
@@ -521,19 +525,43 @@ defmodule Alternera.ExportImport.Archive do
     end
   end
 
+  # The directories whose `.yaml` entries `classify_and_parse/3` parses,
+  # and the key each goes under. `yaml_entry?/1` size-checks exactly these,
+  # so a directory added here is checked with no second list to keep in
+  # step.
+  @listed_dirs %{
+    "pipelines" => :pipelines,
+    "tests" => :tests,
+    "recipes" => :recipes,
+    "schemas" => :schemas,
+    "api_definitions" => :api_definitions,
+    "environments" => {:tenant_resources, :environments},
+    "variables" => {:tenant_resources, :tenant_variables},
+    "reverse_sites" => {:tenant_resources, :reverse_sites},
+    "clients" => {:tenant_resources, :clients},
+    "systems" => {:tenant_resources, :systems},
+    "dismissed_hosts" => {:tenant_resources, :dismissed_hosts},
+    "people" => {:tenant_resources, :people},
+    "intake_types" => :intake_types,
+    "intakes" => :intakes,
+    "conversation_messages" => :conversation_messages,
+    "conversation_files" => :conversation_files,
+    "work_tasks" => :work_tasks,
+    "alerts" => :alerts,
+    "alert_rules" => :alert_rules,
+    "alert_entries" => :alert_entries
+  }
+
   # The entries `classify_and_parse/3` hands to the YAML parser.
   defp yaml_entry?("meta.yaml"), do: true
   defp yaml_entry?("settings.yaml"), do: true
   defp yaml_entry?("release.yaml"), do: true
 
   defp yaml_entry?(filename) do
-    (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
-       String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/") or
-       String.starts_with?(filename, "api_definitions/") or
-       String.starts_with?(filename, "intake_types/") or
-       String.starts_with?(filename, "intakes/") or
-       Enum.any?(TenantResources.groups(), &String.starts_with?(filename, "#{&1}/"))) and
-      String.ends_with?(filename, ".yaml")
+    case String.split(filename, "/", parts: 2) do
+      [dir, _rest] -> is_map_key(@listed_dirs, dir) and String.ends_with?(filename, ".yaml")
+      [_top] -> false
+    end
   end
 
   # A release directory zipped with its folder (`release-1.0.0/release.yaml`,
@@ -692,31 +720,6 @@ defmodule Alternera.ExportImport.Archive do
       acc
     end
   end
-
-  # A name that parses YAML here must also be one `yaml_entry?/1` knows, or
-  # its size goes unchecked.
-  @listed_dirs %{
-    "pipelines" => :pipelines,
-    "tests" => :tests,
-    "recipes" => :recipes,
-    "schemas" => :schemas,
-    "api_definitions" => :api_definitions,
-    "environments" => {:tenant_resources, :environments},
-    "variables" => {:tenant_resources, :tenant_variables},
-    "reverse_sites" => {:tenant_resources, :reverse_sites},
-    "clients" => {:tenant_resources, :clients},
-    "systems" => {:tenant_resources, :systems},
-    "dismissed_hosts" => {:tenant_resources, :dismissed_hosts},
-    "people" => {:tenant_resources, :people},
-    "intake_types" => :intake_types,
-    "intakes" => :intakes,
-    "conversation_messages" => :conversation_messages,
-    "conversation_files" => :conversation_files,
-    "work_tasks" => :work_tasks,
-    "alerts" => :alerts,
-    "alert_rules" => :alert_rules,
-    "alert_entries" => :alert_entries
-  }
 
   defp classify_and_parse(filename, content, acc) do
     case String.split(filename, "/", parts: 2) do

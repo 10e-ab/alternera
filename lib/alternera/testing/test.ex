@@ -143,7 +143,8 @@ defmodule Alternera.Testing.Test do
          [
            type: "test-version",
            base: "/tenants/:tenant_id/test-versions",
-           table: "tests_versions"
+           table: "tests_versions",
+           prepare: Alternera.Testing.Preparations.MaskVersionChanges
          ]
        ]}
     )
@@ -818,6 +819,11 @@ defmodule Alternera.Testing.Test do
     validate {Alternera.Testing.Validations.BodyConditionNeedsOtherCondition, []}
     validate Alternera.Testing.Validations.ResponseScript
     validate Alternera.Testing.Validations.StatusCode
+
+    # A key that reads the tenant's data masked writes no response script
+    # and no comparison of a masked value (`MaskedAuthor`); a person
+    # signed in is not checked.
+    validate Alternera.Testing.Validations.MaskedAuthor
 
     # A json_schema assertion's registry names exist (`AssertionSchemas`).
     validate {Alternera.Testing.Validations.AssertionSchemas, field: :assertions},

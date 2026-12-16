@@ -400,20 +400,17 @@ defmodule Alternera.Assistant.BackendsTest do
     test "a tenant's typed key and base URL are used, the address checked", %{fake: fake} do
       tenant = Alternera.TestHelpers.create_tenant()
       admin = Alternera.TestHelpers.create_user(%{is_super_admin: true})
+      fake_url = String.replace(fake.url, "127.0.0.1", "localhost")
 
       {:ok, _} =
         TenantConfig.put(
           tenant.id,
           %{
-            backends: %{
-              "openai_api" => %{"enabled" => true, "base_url" => "http://localhost:1/v1"}
-            },
+            backends: %{"openai_api" => %{"enabled" => true, "base_url" => fake_url}},
             openai_api_key: "tenant-stored-key"
           },
           admin
         )
-
-      fake_url = String.replace(fake.url, "127.0.0.1", "localhost")
 
       assert {:ok, ["model-new", "model-old"]} =
                Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
@@ -430,8 +427,51 @@ defmodule Alternera.Assistant.BackendsTest do
 
       assert {:error, {:base_url, _reason}} =
                Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
-                 "openai_api" => %{base_url: "http://169.254.169.254/v1"}
+                 "openai_api" => %{api_key: "typed", base_url: "http://169.254.169.254/v1"}
                })
+    end
+
+    test "a tenant's stored key is not sent to an unsaved address on another server", %{
+      fake: fake
+    } do
+      tenant = Alternera.TestHelpers.create_tenant()
+      admin = Alternera.TestHelpers.create_user(%{is_super_admin: true})
+
+      {:ok, _} =
+        TenantConfig.put(
+          tenant.id,
+          %{
+            backends: %{
+              "openai_api" => %{"enabled" => true, "base_url" => "http://localhost:1/v1"}
+            },
+            openai_api_key: "tenant-stored-key"
+          },
+          admin
+        )
+
+      # The fake stands for a server the form names and nobody saved.
+      elsewhere = String.replace(fake.url, "127.0.0.1", "localhost")
+
+      for form <- [%{base_url: elsewhere}, %{api_key: "  ", base_url: elsewhere}] do
+        assert {:error, {:openai_api_key, :reenter}} =
+                 Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{"openai_api" => form})
+      end
+
+      assert Alternera.FakeModelApi.listed_with(fake) == []
+
+      # A key typed in goes there, and so does a request without one when
+      # the form removes the stored key; the stored key never does.
+      assert {:ok, _} =
+               Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
+                 "openai_api" => %{api_key: "typed-key", base_url: elsewhere}
+               })
+
+      Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
+        "openai_api" => %{clear_api_key: true, base_url: elsewhere}
+      })
+
+      refute "tenant-stored-key" in Alternera.FakeModelApi.listed_with(fake)
+      assert "typed-key" in Alternera.FakeModelApi.listed_with(fake)
     end
   end
 

@@ -297,6 +297,19 @@ defmodule Alternera.Pipelines.SharedErrorHandlingTest do
       assert body.answer.body == "7"
     end
 
+    test "fails on a step that could not be prepared, which the head never visited (G5)" do
+      unknown = %{"plugin" => "future_plugin", "settings" => %{}}
+      sections = %{on_receive: [body_step("size"), choice([{[], [unknown, respond(200, "ok")]}])]}
+
+      p = pipeline("api", sections)
+      assert [_body, %{type: :choice, waits?: true}] = p.flow.request
+
+      {head, body} = head_then_body(p, ~s({"a":1}))
+      assert head.status == :cont
+      refute body.status == :respond
+      assert %Error{type: "step_unavailable"} = body.error
+    end
+
     test "still strands a head-only step" do
       rewrite = %{
         "plugin" => "rewrite",

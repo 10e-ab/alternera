@@ -368,16 +368,14 @@ defmodule AlterneraWeb.LiveUserAuth do
   # Notification loading and hooks
 
   # The tenant this mount is actually working in. Tenant resolution assigns
-  # `:current_tenant_id` whenever it reached a verdict — including the verdict
-  # "no tenant", which it records as an explicit nil. So the fallback to the
-  # user's stored default is keyed on the assign being ABSENT (the state before
-  # resolution runs, and the degraded paths that never assign it) rather than on
-  # it being nil: an explicit nil is a refusal, and reading the stored default
-  # over it would hand back the very tenant that was just refused — including to
-  # `authorize_acknowledge/2`, which is a permission check.
-  defp effective_tenant_id(socket) do
-    Map.get(socket.assigns, :current_tenant_id, socket.assigns.current_user.current_tenant_id)
-  end
+  # `:current_tenant_id` on every path — including the verdict "no tenant",
+  # which it records as an explicit nil — and this reads only that assign. It
+  # used to fall back to the user's stored default when the assign was absent,
+  # and the path that re-homed a user with no usable membership left it absent:
+  # a removed member kept loading, and could acknowledge, the notifications of
+  # the tenant just refused. `authorize_acknowledge/2` is a permission check, so
+  # anything short of a resolved tenant is no tenant.
+  defp effective_tenant_id(socket), do: socket.assigns[:current_tenant_id]
 
   defp load_and_subscribe_notifications(socket) do
     tenant_id = effective_tenant_id(socket)
@@ -777,10 +775,7 @@ defmodule AlterneraWeb.LiveUserAuth do
           "User #{user.id} default tenant #{user.current_tenant_id} could not be loaded — refusing tenant context for this mount"
         )
 
-        socket
-        |> assign(:current_user, user)
-        |> assign(:current_tenant, nil)
-        |> assign(:current_tenant_id, nil)
+        refuse_tenant_context(socket, user)
 
       tenant_disabled?(user.current_tenant) ->
         Logger.info(
@@ -828,8 +823,7 @@ defmodule AlterneraWeb.LiveUserAuth do
   end
 
   # Picks the first membership whose tenant is enabled. When the user has none,
-  # the socket is returned without tenant assigns — the same state a user with
-  # no memberships at all has always landed in.
+  # the mount gets no tenant: see `refuse_tenant_context/2`.
   #
   # This is the `:enabled_in_enabled_tenants` read action's question — enabled
   # membership, enabled tenant — asked of the mount's already-loaded list,
@@ -838,9 +832,27 @@ defmodule AlterneraWeb.LiveUserAuth do
   # first; the choice is "any usable membership", not a particular one.
   defp claim_enabled_tenant(socket, user, memberships) do
     case Enum.find(memberships, &enabled_tenant?/1) do
-      nil -> socket
+      nil -> refuse_tenant_context(socket, user)
       membership -> set_user_tenant(socket, user, membership.tenant_id)
     end
+  end
+
+  # The verdict "no tenant", recorded where every reader looks. Pages take the
+  # tab's tenant from `@current_user.current_tenant_id` as often as from
+  # `:current_tenant_id`, and the persisted column still names the tenant just
+  # refused (a disabled tenant, a removed or disabled membership): nothing
+  # clears it when access goes. Returning the socket untouched used to leave
+  # that stale id on the struct, and the monitor subscribed to the revoked
+  # tenant's live traffic, the notification hooks loaded and acknowledged its
+  # notifications, and Systems and Resources read its hosts and record
+  # history, all for a user who no longer belonged to it. Only this mount's
+  # in-memory struct is blanked; the column keeps its value, so a membership
+  # that comes back restores the default on the next mount.
+  defp refuse_tenant_context(socket, user) do
+    socket
+    |> assign(:current_user, %{user | current_tenant_id: nil, current_tenant: nil})
+    |> assign(:current_tenant, nil)
+    |> assign(:current_tenant_id, nil)
   end
 
   defp enabled_tenant?(%{tenant: %{disabled: false}}), do: true
@@ -868,14 +880,15 @@ defmodule AlterneraWeb.LiveUserAuth do
         |> assign(:current_tenant_id, updated_user.current_tenant_id)
 
       {:error, error} ->
-        # The socket is returned without tenant assigns and the mount completes
-        # anyway, rendering a tenant-less page — so this log is the only trace a
-        # persistently failing re-home leaves behind.
+        # The mount completes tenant-less — the user's stored default is the
+        # one being re-homed away from, so it must not survive on the struct —
+        # and this log is the only trace a persistently failing re-home leaves
+        # behind.
         Logger.error(
           "Failed to set current tenant #{tenant_id} for user #{user.id}: #{inspect(error)}"
         )
 
-        socket
+        refuse_tenant_context(socket, user)
     end
   end
 end

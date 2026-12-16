@@ -27,6 +27,20 @@ defmodule Alternera.Testing.TestMatcher do
   watches an answer a mock or a pipeline gave is looked up on its own
   (`find_matching_spy/3`).
 
+  ## A request that carries credentials
+
+  No test matches a request the proxy marked as carrying credentials
+  (`ExecutionRedaction.carries_credentials?/1`: an auth profile's token
+  fetch, a sign-in's introspection, an Authorize step's fetch). Such a
+  request holds a client secret, a password or a refresh token that no
+  member is shown, and whoever writes tests (a test admin, below the
+  tenant admin who keeps those credentials) would otherwise read it back:
+  through a mock's response script, which gets the request, or through
+  the verdicts of conditions and assertions that compare it, one guess at
+  a time. `find_matching_test_with_mode/3`, `find_matching_spy/3` and
+  `find_switched_mock/3` answer `{:error, :no_match}` for it, so it goes
+  to its upstream untouched.
+
   ## Hosts
 
   A test's `host_pattern` (`Alternera.HostPattern`, `nil` = any host)
@@ -739,7 +753,14 @@ defmodule Alternera.Testing.TestMatcher do
   """
   @spec find_matching_test_with_mode(map(), term(), keyword()) ::
           {{:ok, map(), map()} | {:error, term()}, :compiled | :interpreted | :no_host_tests}
-  def find_matching_test_with_mode(request, tenant_id, opts \\ []) do
+  def find_matching_test_with_mode(request, tenant_id, opts \\ [])
+
+  def find_matching_test_with_mode(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
+    log_credentials_request(tenant_id)
+    {{:error, :no_match}, :no_host_tests}
+  end
+
+  def find_matching_test_with_mode(request, tenant_id, opts) do
     host = request[:host] || ""
 
     # Extract version overrides from auth_info (if present)
@@ -788,7 +809,14 @@ defmodule Alternera.Testing.TestMatcher do
   """
   @spec find_matching_spy(map(), term(), keyword()) ::
           {:ok, map(), map()} | {:error, term()}
-  def find_matching_spy(request, tenant_id, opts \\ []) do
+  def find_matching_spy(request, tenant_id, opts \\ [])
+
+  def find_matching_spy(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
+    log_credentials_request(tenant_id)
+    {:error, :no_match}
+  end
+
+  def find_matching_spy(request, tenant_id, opts) do
     host = request[:host] || ""
     auth_info = request[:auth_info] || %{}
     mock_version = Map.get(auth_info, :mock_version)
@@ -816,6 +844,14 @@ defmodule Alternera.Testing.TestMatcher do
             result
         end
     end
+  end
+
+  # See "A request that carries credentials" in the moduledoc.
+  defp log_credentials_request(tenant_id) do
+    Logger.debug(
+      "[TestMatcher] Tenant #{inspect(tenant_id)}: a request that carries credentials " <>
+        "is matched by no test"
+    )
   end
 
   # The request `prepare` makes, when a test of the tenant could match its
@@ -1368,6 +1404,11 @@ defmodule Alternera.Testing.TestMatcher do
   def find_switched_mock(request, tenant_id, opts \\ [])
 
   def find_switched_mock(_request, nil, _opts), do: {:error, :no_match}
+
+  def find_switched_mock(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
+    log_credentials_request(tenant_id)
+    {:error, :no_match}
+  end
 
   def find_switched_mock(request, tenant_id, opts) do
     index = load_host_index(tenant_id)

@@ -511,4 +511,47 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     refute preview.valid
     assert Enum.any?(preview.errors, &(&1 =~ "move round a cycle"))
   end
+
+  # A supplied secret is compared with the stored one, and the clients a
+  # preview shows are read without policies: neither answers to a role
+  # that may not write variables or read clients.
+  describe "an actor below test admin" do
+    setup ctx do
+      viewer = TestHelpers.create_user(%{})
+      TestHelpers.create_membership(viewer, ctx.source, "log_viewer")
+      %{viewer: TestHelpers.with_api_key(viewer, :log_viewer)}
+    end
+
+    test "learns nothing from a supplied secret", ctx do
+      docs = %{tenant_variables: [%{"key" => "TOKEN", "global" => true, "secret" => true}]}
+      {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+      answer = fn guess ->
+        {:ok, results} =
+          Importer.apply_import(zip, ctx.source.id, :update_existing,
+            secrets: %{"TOKEN" => guess},
+            actor: ctx.viewer
+          )
+
+        Map.take(results.tenant_variables, [:created, :updated, :unchanged, :failed])
+      end
+
+      assert answer.("s3cret") == answer.("wrong guess")
+    end
+
+    test "is shown no client in a preview", ctx do
+      docs = %{clients: [%{"display_name" => "billing", "groups" => ["other"]}]}
+      {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+      {:ok, preview} =
+        Importer.validate(zip, ctx.source.id, mode: :update_existing, actor: ctx.viewer)
+
+      refute Enum.any?(preview.changes, &(&1[:group] == :clients or &1[:type] == "client"))
+      refute inspect(preview.changes) =~ "finance"
+      assert Enum.any?(preview.warnings, &(&1 =~ "clients are left out"))
+
+      {:ok, admin_view} = Importer.validate(zip, ctx.source.id, mode: :update_existing)
+      assert inspect(admin_view.changes) =~ "finance"
+    end
+  end
 end

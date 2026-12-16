@@ -112,6 +112,36 @@ defmodule Alternera.Pipelines.GitConnectionTest do
       assert token.has_credential
     end
 
+    test "a token's repository moved to another server drops the token", ctx do
+      {:ok, _} =
+        put(ctx, %{
+          "repository" => "https://git.example.com/team/releases.git",
+          "auth" => "token",
+          "credential" => "T"
+        })
+
+      # Another repository on the same server keeps it.
+      assert {:ok, %{has_credential: true}} =
+               put(ctx, %{"repository" => "https://GIT.example.com/team/other.git"})
+
+      # Another host or port needs the token again: git would send the
+      # stored one to whichever server asks.
+      for elsewhere <- ~w(https://attacker.example.com/x.git
+                         https://git.example.com:8443/team/releases.git) do
+        assert {:error, error} = put(ctx, %{"repository" => elsewhere})
+        assert Exception.message(error) =~ "a token is needed"
+        assert {:ok, "T"} = Alternera.Vault.safe_decrypt(stored(ctx).credential_encrypted)
+      end
+
+      assert {:ok, %{has_credential: true}} =
+               put(ctx, %{
+                 "repository" => "https://attacker.example.com/x.git",
+                 "credential" => "NEW"
+               })
+
+      assert {:ok, "NEW"} = Alternera.Vault.safe_decrypt(stored(ctx).credential_encrypted)
+    end
+
     test "only a tenant admin, and only with the licence; removing needs no licence", ctx do
       test_admin = create_user()
       create_membership(test_admin, ctx.tenant, "test_admin")

@@ -3315,6 +3315,15 @@ says there are none. The MCP
 tool `match_test_pipelines` and the API route `POST
 /tenants/:tenant_id/pipelines/match-test` run the same check.
 
+The steps run on the request for real, short of sending it: a Store
+step reads the store, a variable is filled in. The result shows what
+they left as a recorded execution shows it to you: a value read from a
+store marked secret as `[secret store value]`, and the headers, query
+values and variables the tenant masks masked unless you read the
+tenant's data unmasked. The assistant at the **Configuration only**
+data access gets which pipelines matched, each step's outcome and the
+names of what changed, without the values.
+
 ## Drafts and saving
 
 The editor keeps what you change as a draft of the pipeline, on the
@@ -3785,6 +3794,13 @@ tab), **Save as pipeline test**
 - **What else uses it.** It also gives the step editors their
   suggestions (JSON paths, header and query names) and a new Rewrite or
   Transform step its starting side.
+- **Who may run it.** Any member may preview a saved pipeline as it
+  is. Previewing other steps (an edited, unsaved pipeline, or steps
+  given to the MCP tool `preview_pipeline` or the API route
+  `POST /tenants/:tenant_id/pipelines/preview`) needs the right to save
+  the pipeline, or to create one when it is not saved: those steps run
+  on the exchange as it was recorded, unmasked, and can read the
+  tenant's stores.
 
 **Preview against:** names the exchange and offers the others; only the
 active one shows its time, the rest have it as a tooltip:
@@ -5091,7 +5107,7 @@ not recorded.
 | Outcome       | Meaning |
 |---------------|---------|
 | `applied`     | The plugin ran. Below it, what it changed: each header, query parameter, part of the URL, variable or body it set, added or removed, with the value before and after (masked as the exchange's are); and what it recorded, such as a Configuration step's **overrides** |
-| `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
+| `unavailable` | The plugin is not installed or is turned off, or the stored settings could not be prepared (an API definition or schema it names could not be read, for one), and the step's **on failure** is **go on**: it did not run and the exchange carried on; the error is shown. Otherwise such a step is `failed` with type `step_unavailable`, and the exchange fails closed |
 | `failed`      | The step failed; its error type and message are shown. Under **on failure: go on** the exchange carried on without it, otherwise [the error was handled or the exchange failed closed](#when-a-step-fails) |
 | `branched`    | A choice; the branch it took (its number and its description or id, `otherwise`, or none) |
 | `caught`      | A try's catch ran for a failure in it |

@@ -53,9 +53,11 @@ defmodule Alternera.Mcp.EditingTools do
   alias Alternera.Editing.RenamePlan
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
+  alias Alternera.MaskingAccess
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.PipelineTextTools
   alias Alternera.Pipelines.ApiActions
+  alias Alternera.Settings
   alias Alternera.Testing.PipelineTestApi
 
   @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
@@ -541,7 +543,8 @@ defmodule Alternera.Mcp.EditingTools do
         _ -> Sessions.new_key(tenant_id, kind)
       end
 
-    with :ok <- known_document(key, actor),
+    with :ok <- reads_test_drafts(kind, actor, tenant_id),
+         :ok <- known_document(key, actor),
          {:ok, _pid, participant_id, snapshot} <- open_and_join(key, actor, mode, kind) do
       {_tenant, kind, document_id} = key
 
@@ -583,6 +586,34 @@ defmodule Alternera.Mcp.EditingTools do
 
   # An existing document's id must be one of the tenant's: a session for a
   # foreign or invented id would otherwise be started and fail to load.
+  # A test's draft is the test as stored, the recorded headers, query
+  # values and bodies it was made from included, and the operations of the
+  # people in it carry the values they type. The editor masks what it
+  # shows; this tool would hand them over as they are. So an actor who
+  # reads the tenant's data masked (`MaskingAccess.scope/2`, the
+  # assistant's conversation key below `:unmasked` included) does not
+  # join one while the tenant masks anything: the test tools
+  # (`get_test`, `update_test`) read and write it masked.
+  defp reads_test_drafts(:test, actor, tenant_id) do
+    if MaskingAccess.unmasked?(actor, tenant_id) or not masks_anything?(tenant_id) do
+      :ok
+    else
+      ErrorLog.log("join test draft", {:masked_reader, tenant_id})
+
+      {:error,
+       "forbidden: a test's draft holds the values it recorded, which this tenant masks " <>
+         "for you; read and change the test with get_test and update_test instead"}
+    end
+  end
+
+  defp reads_test_drafts(_kind, _actor, _tenant_id), do: :ok
+
+  defp masks_anything?(tenant_id) do
+    Settings.get_mask_headers(tenant_id) != [] or
+      Settings.get_mask_query_params(tenant_id) != [] or
+      Settings.get_mask_body_patterns(tenant_id) != []
+  end
+
   defp known_document({tenant_id, _kind, "new:" <> _}, _actor) when is_binary(tenant_id),
     do: :ok
 

@@ -33,6 +33,7 @@ defmodule Alternera.Observatory.TestWorker do
   alias Alternera.Download
   alias Alternera.Observatory
   alias Alternera.Observatory.LiveOutput
+  alias Alternera.Observatory.LoadMultiplier
   alias Alternera.Observatory.LocalTargetSeeder
   alias Alternera.Observatory.MetricsParser
   alias Alternera.Observatory.OutputParser
@@ -1989,7 +1990,10 @@ defmodule Alternera.Observatory.TestWorker do
 
     scenarios = Map.get(args, "scenarios") || configured_scenarios()
     warmup = Map.get(args, "warmup") || configured_warmup_rounds()
-    multiplier = Map.get(args, "multiplier") || configured_multiplier()
+
+    multiplier =
+      checked_multiplier(Map.get(args, "multiplier") || configured_multiplier(), run_id)
+
     methods = methods_from_args(args)
 
     Logger.info(
@@ -2891,6 +2895,27 @@ defmodule Alternera.Observatory.TestWorker do
       nil -> @default_warmup_rounds
       "" -> @default_warmup_rounds
       rounds -> rounds
+    end
+  end
+
+  # A job's multiplier goes to the script as `-m`, which expands it
+  # unquoted: one that is not a plain number (a schedule's, a job inserted
+  # by hand, the environment's) is dropped, logged, and the run goes on
+  # without one, never with extra options (`LoadMultiplier`).
+  defp checked_multiplier(nil, _run_id), do: nil
+
+  defp checked_multiplier(multiplier, run_id) do
+    case LoadMultiplier.parse(multiplier) do
+      {:ok, multiplier} ->
+        multiplier
+
+      :error ->
+        Logger.error(
+          "Observatory: load run #{run_id} multiplier #{inspect(multiplier)} refused, " <>
+            "not a number from #{LoadMultiplier.range()}; running without one"
+        )
+
+        nil
     end
   end
 

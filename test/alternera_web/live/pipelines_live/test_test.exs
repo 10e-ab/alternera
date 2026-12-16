@@ -409,6 +409,90 @@ defmodule AlterneraWeb.PipelinesLive.TestTest do
     end
   end
 
+  describe "the result as the viewer may see it" do
+    # The token-cache pattern: a Store step reads a store marked secret,
+    # a Set step writes it to the upstream's Authorization header.
+    test "a member who reads masked sees no store value and no masked header", %{conn: conn} do
+      alias Alternera.Pipelines.Store
+      alias Alternera.Pipelines.StoreConfig
+
+      tenant = create_tenant()
+      token = "live-upstream-token-7f3a"
+
+      # `current_tenant_id` on create makes a tenant admin: the membership
+      # first, then the current tenant.
+      user = create_user(%{password: "Password123!", password_confirmation: "Password123!"})
+      create_membership(user, tenant, "log_viewer")
+
+      user =
+        Ash.update!(user, %{current_tenant_id: tenant.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      :ok = Store.put(tenant.id, {:named, "tokens"}, "erp", token, limits: Store.Limits.new(%{}))
+
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Token Pipeline",
+            host_pattern: "erp.example.com",
+            priority: 10,
+            before: [
+              %{
+                "id" => "read",
+                "plugin" => "store",
+                "settings" => %{
+                  "operation" => "get",
+                  "store" => "tokens",
+                  "key" => "erp",
+                  "target" => %{"in" => "vars", "name" => "token"}
+                }
+              },
+              %{
+                "id" => "auth",
+                "plugin" => "set",
+                "settings" => %{
+                  "values" => [
+                    %{
+                      "to" => %{"in" => "request_headers", "name" => "Authorization"},
+                      "value" => "Bearer ${var.token}"
+                    }
+                  ]
+                }
+              }
+            ],
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!()
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/pipelines?pipelines_view=table")
+      open_test_dialog(view, pipeline.id)
+
+      view
+      |> element("button[phx-click=\"run_test\"]")
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Pipeline matched and applied"
+      assert has_element?(view, "#pipeline-test-matching-1", "Token Pipeline")
+      assert html =~ "Authorization"
+      refute html =~ token
+    end
+  end
+
   describe "test component integration" do
     setup %{conn: conn} do
       tenant = create_tenant()

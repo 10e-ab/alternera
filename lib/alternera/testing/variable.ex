@@ -153,6 +153,10 @@ defmodule Alternera.Testing.Variable do
       end
 
       change Alternera.Testing.Changes.InvalidateVariableCache
+
+      # A variable a profile's token_url names decides where its credentials
+      # go: moving it below tenant admin makes the profile forget them.
+      change Alternera.Testing.Changes.ForgetMovedTokenUrlSecrets
     end
 
     update :update do
@@ -210,6 +214,7 @@ defmodule Alternera.Testing.Variable do
       end
 
       change Alternera.Testing.Changes.InvalidateVariableCache
+      change Alternera.Testing.Changes.ForgetMovedTokenUrlSecrets
     end
 
     read :api_read do

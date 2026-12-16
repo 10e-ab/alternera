@@ -44,6 +44,15 @@ defmodule Alternera.PaperTrail.VersionJsonApi do
     type = Keyword.fetch!(opts, :type)
     base = Keyword.fetch!(opts, :base)
 
+    # `prepare:` names a preparation for the two API reads: a test's
+    # versions hold the values it recorded and are masked for the caller
+    # (`Testing.Preparations.MaskVersionChanges`).
+    prepare =
+      case Keyword.get(opts, :prepare) do
+        nil -> nil
+        module -> quote(do: prepare(unquote(module)))
+      end
+
     quote do
       postgres do
         custom_indexes do
@@ -67,7 +76,7 @@ defmodule Alternera.PaperTrail.VersionJsonApi do
         routes do
           base unquote(base)
           index :api_read
-          get :read
+          get :api_get
         end
       end
 
@@ -79,6 +88,13 @@ defmodule Alternera.PaperTrail.VersionJsonApi do
           description "Paginated API read for version history"
 
           pagination offset?: true, keyset?: true, default_limit: 100, max_page_size: 1000
+
+          unquote(prepare)
+        end
+
+        read :api_get do
+          description "One version record, for the API"
+          unquote(prepare)
         end
       end
 

@@ -1090,7 +1090,8 @@ the key on every call, one `Application.get_env/3`, so it needs no
 recompile. With the key off an experimental plugin is a plugin that is
 not installed: not offered, a write that adds or changes
 one of its steps refused as not installed, a stored step of it shown as
-not installed and recorded `unavailable` when it would run. The
+not installed and failing with `step_unavailable` when it would run
+(`unavailable` under `continue`, <<pipeline-phases>>). The
 generated `reference-plugins` page lists `shipped/0`, so it never
 documents one.
 
@@ -2060,7 +2061,9 @@ and `error` holds why a step cannot run: not installed or settings with
 nothing usable left, each logged at warning, or a `load/1`,
 `signature/2` or construct callback that raised, threw or exited, logged
 at error. Preparing never re-raises, so one plugin cannot stop a cache fill
-or a compile; the step is unavailable and the pipeline's other steps run.
+or a compile; the step is unavailable, and at run time it fails the
+exchange under its error policy (`step_unavailable`), or under
+`continue` is skipped while the pipeline's other steps run.
 The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context.
 
@@ -2138,7 +2141,11 @@ phases (`section_nodes/2`). In a head phase every node of the side gets an outco
 that runs in the body phase is `:skipped` there), in a body phase only the
 steps that run in it. A disabled node is recorded as `:disabled` in the
 head phase and not visited by the body phase; it logs nothing per
-request. A step with an `error` is skipped as `:unavailable`; a step
+request. A step with an `error` fails in the head phase with
+`step_unavailable` under its error policy, so a gate (Validate API, a
+rate limit, Pass client identity, a Script check) that cannot run never
+lets the exchange through as though it had passed; under `continue` it
+is skipped and recorded `:unavailable`, and a body phase passes it; a step
 that starts with the pipeline's budget spent fails with `deadline`
 (<<pipeline-time>>). Otherwise the phase is called inside a `catch` of
 every kind. A plugin's `{:error, type, message}` (or `{…, status}`) is a
@@ -7865,7 +7872,10 @@ write-only, set through the `credential` and `clear_credential`
 arguments by `Accounts.Changes.SetEncryptedSecret`; the `has_credential`
 calculation is all a reader sees. On update, `drop_stale/2` empties
 `known_hosts` when the repository changes and no host keys come with it,
-and the credential when `auth` changes. `validate_connection/2` refuses a
+and the credential when `auth` changes or, for a token, when the
+repository moves to another protocol, host or port (`Git.endpoint/1`)
+and no new token comes with it: git hands a token to whichever server
+asks. An SSH key stays, since the server sees only a signature. `validate_connection/2` refuses a
 repository `Git.repository_error/1` refuses, an SSH key for a repository
 that is not ssh, a token for one that is not http(s), and a missing
 credential for `:ssh_key` or `:token`. Creating and updating need the
@@ -8088,7 +8098,13 @@ row's `digest` is `skipped`: the commit changed only files beside it.
 
 `Hooks.import_release_files/4` imports the rest as the system actor
 through `Importer.apply_import/4` on a ZIP of the files, in
-`:overwrite_all` with `git:` set: the pipelines saved as they stand on
+`:overwrite_all` with `git:` and `release_only: true` set. A branch
+lands a release or nothing: `ReleaseDirectory.read/1` refuses a
+`release.yaml` whose `resource_type` is not `pipeline_release` (the
+importer picks what a document writes by that key, and a header naming
+`tenant_settings` or `test` would otherwise write settings or a live
+mock at once, past activation), and `release_only` refuses, before any
+write, a parsed document that is not a release. Then the pipelines saved as they stand on
 the branch, then a ready release with the directory's `source`, and
 `git` (`branch`, `commit`), in `imported_from`. The
 row is `imported` with the release, or `failed` with the reason; an
@@ -11431,7 +11447,8 @@ installation's current licence on every read. A step loaded with
 skipped entries is embedded with the usable rest and its `skipped` list,
 so compiled and interpreted evaluation apply and record the same; a step
 with nothing usable at compile time is embedded with its error and runs
-as `:unavailable`.
+as an interpreted one does: `step_unavailable`, or `:unavailable` under
+`continue`.
 
 Measured on a tenant with 33 real pipelines, exact hosts and path
 prefixes, a request matching the last takes 47 µs interpreted and 1.7
@@ -12153,6 +12170,17 @@ wall clock and heap limit, and the same helpers (`json`, `xml`, `obj`,
 loaded per serve, and only for a script whose source names
 `tenant` (`Script.Reads.tenant_vars?/1`).
 
+Its store access is narrower than a Script step's: `MockScript` hands
+`Script.StoreApi.put_access/2` `read_only?: true` and
+`secret_stores?: false`, so `store.put`, `store.update` and
+`store.delete` fail the script with `store_refused`, and so do
+`store.get` and `store.list` on a store the tenant marked secret
+(`Plugin.Provisional.Store.secret?/2`). A test admin writes the script;
+the stores belong to the tenant admin's pipelines, and what the script
+reads becomes a response its author is shown, recorded as any response
+is. A run that still reports a secret read (`{:secret_read, _}`) is
+answered as a failed script, never served.
+
 `req` is the request the matcher held: headers in lower case, the query
 from `query_params` (else `query_string`), the decoded body, and the
 request facts `HttpUtils.request_facts/0` reads.
@@ -12215,7 +12243,7 @@ or `:failed`) and `response_script_us`.
 
 The editor's preview calls `TestExecutor.preview_mock/3` with its
 unsaved working copy and a sample request: the stored response with the
-script applied, `dry_run: true` (`store.*` writes skipped), and no
+script applied, `dry_run: true`, and no
 assertions, delay, re-compression or execution record.
 
 The editor's *Convert to script* writes the starter with
@@ -12542,9 +12570,19 @@ redaction. A Request step's call with `authorize` is marked the same
 way, through the `auth_info` `ForwardCall` builds for it
 (<<request-steps>>).
 
-A test execution is a second record of the same request, and a mock or a
-spy on the token endpoint would otherwise store what the exchange row
-does not. `TestExecutionRecorder` builds every `test_executions` row and
+No test matches a marked request: `TestMatcher.find_matching_test_with_mode/3`,
+`find_matching_spy/3` and `find_switched_mock/3` answer
+`{:error, :no_match}` for one whose `auth_info` carries
+`redact_credentials: true`, so the fetch reaches its upstream untouched.
+Tests are written by a test admin, below the tenant admin who keeps an
+auth profile's credentials: a mock's response script gets `req.body` and
+`req.headers`, and the verdicts of a condition or an assertion that
+compares the body confirm a secret guess by guess, so letting tests see
+the request would hand the credential to the lower role.
+
+A test execution is a second record of the same request, and an execution
+evaluated for a marked request anyway (a test handed one directly) would
+otherwise store what the exchange row does not. `TestExecutionRecorder` builds every `test_executions` row and
 the live broadcast through `Testing.ExecutionRedaction.execution/1`, which
 for a marked request (`request_snapshot.body_redacted`, set by
 `TestExecutor` from `auth_info`) keeps what is the test's own (the
@@ -12554,7 +12592,7 @@ assertion's `actual`, `details` and `message`, the `actual` of each
 matched condition, and the response body of a spy's snapshot. A failure
 reason becomes one fixed sentence, since the assertion modules write
 values into theirs. It is an allow-list, so a field a new assertion adds
-is withheld until it is listed. Matching and evaluation still run on the
+is withheld until it is listed. Evaluation still runs on the
 real bytes; the results are also redacted where they are evaluated, so
 the failure log and the `alternera-test-failure-reason` header carry
 no value either. On the spy path the mark rides on the map `execute_spy/3`
@@ -12641,7 +12679,21 @@ with the tenant id, profile id and grant type as metadata.
 Reading a profile is open to any member of the tenant. Creating,
 updating and destroying one needs the `tenant_admin` role, stricter than
 variables, which `test_admin` may also write, because a profile holds
-live credentials for an upstream system. Spending those credentials needs
+live credentials for an upstream system. A variable the profile's
+`token_url` names decides where those credentials are sent, so a write
+of such a variable below `tenant_admin` that can move the token URL to
+another origin (`Testing.Changes.ForgetMovedTokenUrlSecrets`) runs
+`AuthProfile`'s `:forget_secrets` on every profile naming it, in the
+variable's transaction: the four encrypted secrets and the static token's
+expiry become nil and the profile is switched off, and the profile's
+caches are dropped again after the commit, since its own hook dropped them
+before it, where a reader could have cached it again. A plain value change
+is a move when the URL's scheme, host or port, with this variable filled
+in, differs (an origin that still holds another placeholder compares by
+value); creating the variable and changing its key, scope, environment or
+secret flag, or the value of a secret variable, always are. A read or
+update failure rolls the write back, logged. Writes by a tenant admin,
+without an actor or without authorization are not checked. Spending those credentials needs
 `test_admin` or above (`TestWriteAccess` in the pages, `ApiKeyRole` on the
 MCP tools): running a probe or a scenario by hand, re-authorising a
 replay, and a forced fetch from the button or from

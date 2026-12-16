@@ -103,6 +103,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
     # tenant admin create one.
     policy action_type(:create) do
       forbid_unless {Alternera.Policies.SingleTenantInstallation, []}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 
       authorize_if expr(
                      exists(
@@ -111,6 +112,13 @@ defmodule Alternera.Accounts.ProxyIpAddress do
                          role in [:tenant_admin, :test_admin]
                      )
                    )
+    end
+
+    # A key acts with the lower of its role and its owner's, so a log_viewer
+    # key of a tenant admin does not toggle or release an address.
+    policy action_type([:update, :destroy]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if always()
     end
 
     # Tenant admins can read, toggle and release IP addresses in their tenant:

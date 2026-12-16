@@ -85,4 +85,49 @@ defmodule Alternera.Mcp.VersionToolsMaskingTest do
     [exported] = contents.tests
     assert exported["request"]["headers"]["authorization"] == @mask
   end
+
+  # A test's version records hold what it stored; the version history in
+  # the browser masks them, and these tools returned them as stored.
+  describe "list_test_versions and compare_versions" do
+    setup %{tenant: tenant, test_record: test_record} do
+      test_record
+      |> Ash.Changeset.for_update(:update, %{
+        request_headers: %{"authorization" => "Bearer second-secret"}
+      })
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+      :ok
+    end
+
+    defp versions(tenant, test_record, actor) do
+      assert {:ok, %{versions: versions}} =
+               run(:list_test_versions, %{test_id: test_record.id}, tenant, actor)
+
+      versions
+    end
+
+    test "are masked for an actor who reads masked", %{tenant: tenant, test_record: record} do
+      actor = TestHelpers.member_with_key(tenant, :log_viewer)
+      [newer, older] = versions(tenant, record, actor)
+
+      refute inspect(newer) =~ "second-secret"
+      refute inspect(older) =~ @bearer
+
+      assert {:ok, %{changed: changed}} =
+               run(
+                 :compare_versions,
+                 %{version_a_id: older.id, version_b_id: newer.id, resource_type: "test"},
+                 tenant,
+                 actor
+               )
+
+      refute inspect(changed) =~ "second-secret"
+      refute inspect(changed) =~ @bearer
+    end
+
+    test "are as stored for a tenant admin", %{tenant: tenant, test_record: record} do
+      actor = TestHelpers.member_with_key(tenant, :tenant_admin)
+      assert inspect(versions(tenant, record, actor)) =~ "second-secret"
+    end
+  end
 end

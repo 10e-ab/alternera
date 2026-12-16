@@ -67,9 +67,10 @@ defmodule AlterneraWeb.ImportController do
     end
   end
 
-  # The preview reports a secret variable as unchanged when the supplied value
-  # equals the stored one, so a preview with `secrets` answers "is this the
-  # secret?" one guess at a time. Only a role that may write the variable gets
+  # The preview (and an apply, whose results count the variable unchanged)
+  # reports a secret variable as unchanged when the supplied value equals
+  # the stored one, so `secrets` answer "is this the secret?" one guess at
+  # a time (`TenantResources` drops them for such an actor too). Only a role that may write the variable gets
   # to ask; a preview without secrets stays open to every role with reach.
   defp may_preview_secrets(_actor, _tenant_id, secrets) when secrets in [nil, %{}], do: :ok
 
@@ -79,7 +80,7 @@ defmodule AlterneraWeb.ImportController do
          :test_admin
        ]),
        do: :ok,
-       else: {:forbidden, "secrets can be previewed by a tenant admin or test admin only"}
+       else: {:forbidden, "secrets can be supplied by a tenant admin or test admin only"}
   end
 
   @doc """
@@ -138,7 +139,8 @@ defmodule AlterneraWeb.ImportController do
          {:ok, data} <- read_upload(params),
          {:ok, includes} <- include_opts(params),
          {:ok, leave_outs} <- leave_out_opts(params),
-         {:ok, secrets} <- secrets_param(params) do
+         {:ok, secrets} <- secrets_param(params),
+         :ok <- may_preview_secrets(conn.assigns[:current_user], tenant_id, secrets) do
       opts =
         [
           actor: conn.assigns[:current_user],
@@ -155,6 +157,9 @@ defmodule AlterneraWeb.ImportController do
           refuse(conn, tenant_id, 422, %{errors: errors})
       end
     else
+      {:forbidden, reason} ->
+        refuse(conn, tenant_id, 403, %{error: reason})
+
       {:error, reason} ->
         refuse(conn, tenant_id, 400, %{error: reason})
     end

@@ -486,6 +486,86 @@ defmodule Alternera.Testing.MockScriptTest do
     assert MockScript.scripted?(%{response_script: "return nil"})
   end
 
+  # A test admin writes a mock's script; the stores are kept by the tenant
+  # admin's pipelines, and a store marked secret is shown to no one. The
+  # script reads stores, never a secret one, and writes none.
+  describe "store" do
+    alias Alternera.Pipelines.Store
+    alias Alternera.Pipelines.StoreConfig
+
+    @token "live-upstream-token-7f3a"
+
+    setup do
+      tenant = create_tenant()
+
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      limits = Store.Limits.new(%{})
+      :ok = Store.put(tenant.id, {:named, "tokens"}, "erp", @token, limits: limits)
+      :ok = Store.put(tenant.id, {:named, "lookup"}, "erp", "plain-value", limits: limits)
+      {:ok, tenant: tenant.id}
+    end
+
+    defp preview(script, tenant) do
+      working_copy = %{
+        status_code: 200,
+        response_headers: %{},
+        response_text_body: "stored",
+        response_storage_type: :inline_text,
+        response_script: script
+      }
+
+      {:ok, response} = TestExecutor.preview_mock(working_copy, %{path: "/x"}, tenant)
+      response
+    end
+
+    test "reads a store not marked secret", %{tenant: tenant} do
+      response = preview(~S|return store.get("lookup", "erp")|, tenant)
+      assert response.status_code == 200
+      assert response.body == "plain-value"
+    end
+
+    test "a store marked secret is refused, by get and by list", %{tenant: tenant} do
+      for script <- [
+            ~S|return store.get("tokens", "erp")|,
+            ~S|return json.encode(store.list("tokens"))|
+          ] do
+        response = preview(script, tenant)
+        refute inspect(response) =~ @token
+        assert response.metadata.response_script == :failed
+        assert response.body =~ "tokens is marked secret, and this script may not read it"
+      end
+
+      # Caught, the refusal still hands the script no value.
+      response =
+        preview(~S|local ok, v = pcall(store.get, "tokens", "erp"); return tostring(v)|, tenant)
+
+      refute inspect(response) =~ @token
+    end
+
+    test "writes are refused, on a serve too", %{tenant: tenant} do
+      data =
+        compiled_mock(tenant, %{"response_script" => ~S|store.put("lookup", "erp", "planted")|})
+
+      response = serve(data, tenant)
+      assert response.status_code == 500
+      assert response.body =~ "may read stores, not write them"
+
+      for script <- [
+            ~S|store.update("lookup", "erp", {mode = "replace", value = "x"})|,
+            ~S|store.delete("lookup", "erp")|
+          ] do
+        assert preview(script, tenant).metadata.response_script == :failed
+      end
+
+      assert {:ok, "plain-value", _meta} = Store.get(tenant, {:named, "lookup"}, "erp")
+    end
+  end
+
   describe "saving a script" do
     setup do
       {:ok, tenant: create_tenant()}

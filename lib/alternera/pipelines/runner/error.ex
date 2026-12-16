@@ -212,6 +212,12 @@ defmodule Alternera.Pipelines.Runner.Error do
         "A step left a required setting empty for a Configuration step to fill (plugins), and no Configuration step that ran before it in the exchange set it; the step did not run."
     },
     %{
+      type: "step_unavailable",
+      source: "step",
+      description:
+        "The step could not be prepared, so it did not run: its plugin is not installed on this node or is switched off, the plugin refused its stored settings, or an API definition or registry schema it names could not be read or does not exist. A step whose error policy is continue is skipped instead and recorded unavailable."
+    },
+    %{
       type: "invalid_config",
       source: "step",
       description:

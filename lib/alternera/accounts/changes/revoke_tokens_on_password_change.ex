@@ -11,6 +11,19 @@ defmodule Alternera.Accounts.Changes.RevokeTokensOnPasswordChange do
   automatically — nothing needs to be added to a new action's own `changes`
   list.
 
+  ## API keys too
+
+  The same step disables the user's own API keys (every key without a
+  `conversation_id`). A key is not a token, and `POST /api/auth/api-keys`
+  trades an email and password for one valid up to 365 days with the user's
+  role, so a password learned once became a credential that every recovery
+  step (a password change, a reset by mail, an administrator's or the
+  console's reset) left working. Disabled rather than deleted, so the user
+  sees on the API keys page what was cut off and a CLI signs in again. The
+  assistant's conversation keys are left alone: they are minted for one
+  conversation's subprocess, live 24 hours and are never handed to a
+  person. The key cache is emptied for the user once the change commits.
+
   ## Why not `apply_on_password_change?`
 
   That option installs a change guarded by `where: [{Changing,
@@ -83,21 +96,42 @@ defmodule Alternera.Accounts.Changes.RevokeTokensOnPasswordChange do
   """
   use Ash.Resource.Change
 
+  require Ash.Query
   require Logger
+
+  alias Alternera.Accounts.{ApiKey, ApiKeyCache}
 
   @doc false
   def actions_that_fail_open, do: [:console_reset_password]
 
   @impl true
   def change(changeset, _opts, context) do
-    Ash.Changeset.before_action(changeset, fn changeset ->
+    changeset
+    |> Ash.Changeset.before_action(fn changeset ->
       if Ash.Changeset.changing_attribute?(changeset, :hashed_password) do
         revoke_and_handle(changeset, context)
       else
         changeset
       end
     end)
+    |> Ash.Changeset.after_transaction(fn
+      changeset, {:ok, _user} = result ->
+        # The keys disabled above may sit in the authentication cache.
+        # Unconditional: the hook cannot see whether the password changed,
+        # and an emptied cache costs one database read per key.
+        if password_action?(changeset), do: ApiKeyCache.invalidate_user(changeset.data.id)
+        result
+
+      _changeset, result ->
+        result
+    end)
   end
+
+  # Only the actions that can change the password empty the cache; the
+  # ordinary updates this change also rides on (`record_sign_in`, preference
+  # writes) must not flush it.
+  defp password_action?(changeset),
+    do: Enum.any?(changeset.action.arguments, &(&1.name in [:password, :password_confirmation]))
 
   @impl true
   def atomic(changeset, _opts, _context) do
@@ -125,7 +159,31 @@ defmodule Alternera.Accounts.Changes.RevokeTokensOnPasswordChange do
 
     strategy
     |> AshAuthentication.Strategy.action(:log_out_everywhere, %{user: changeset.data}, opts)
+    |> then(fn
+      :ok -> disable_api_keys(changeset.data.id)
+      error -> error
+    end)
     |> handle_revocation_result(changeset)
+  end
+
+  defp disable_api_keys(user_id) do
+    result =
+      ApiKey
+      |> Ash.Query.filter(user_id == ^user_id and is_nil(conversation_id) and disabled == false)
+      |> Ash.bulk_update(:update, %{disabled: true},
+        authorize?: false,
+        strategy: [:stream],
+        return_errors?: true,
+        stop_on_error?: true
+      )
+
+    case result do
+      %Ash.BulkResult{status: :success} ->
+        :ok
+
+      %Ash.BulkResult{errors: errors} ->
+        {:error, Ash.Error.to_error_class(errors || "disabling API keys failed")}
+    end
   end
 
   @doc false

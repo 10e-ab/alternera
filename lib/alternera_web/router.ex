@@ -43,6 +43,7 @@ defmodule AlterneraWeb.Router do
     plug AlterneraWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug :require_password_changed
+    plug AlterneraWeb.Plugs.EmailChangeByOwner
   end
 
   pipeline :api_public do

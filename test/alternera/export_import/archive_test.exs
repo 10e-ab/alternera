@@ -239,6 +239,24 @@ defmodule Alternera.ExportImport.ArchiveTest do
       end
     end
 
+    # Every directory the parser reads YAML from is held to the limit, by
+    # its archive name: `variables/`, not its group's `tenant_variables`.
+    test "refuses an oversized YAML entry in every directory the parser reads" do
+      oversized = "key: " <> String.duplicate("a", 1024 * 1024)
+
+      dirs = ~w(pipelines tests recipes schemas api_definitions environments variables
+                reverse_sites clients systems dismissed_hosts people intake_types intakes
+                conversation_messages conversation_files work_tasks alerts alert_rules
+                alert_entries)
+
+      for dir <- dirs, name = "#{dir}/big.yaml" do
+        zip = zip!([{~c"meta.yaml", "format_version: 1\n"}, {to_charlist(name), oversized}])
+
+        assert {:error, message} = Archive.extract_archive(zip), name
+        assert message =~ name
+      end
+    end
+
     test "a body file is not held to the YAML limit" do
       body = :binary.copy(<<0>>, 2 * 1024 * 1024)
       zip = zip!([{~c"bodies/abc.bin", body}])

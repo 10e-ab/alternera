@@ -408,4 +408,40 @@ defmodule AlterneraWeb.JsonApi.TrafficMaskingTest do
       assert test_record.response_headers["authorization"] == @bearer
     end
   end
+
+  # A test's version records hold the values it stored, so the
+  # `test-versions` routes mask them as the tests' own routes do.
+  describe "test versions" do
+    defp version_attrs(conn, tenant) do
+      index =
+        conn
+        |> get("/api/json/tenants/#{tenant.id}/test-versions")
+        |> json_response(200)
+
+      [version | _] = index["data"]
+
+      single =
+        conn
+        |> get("/api/json/tenants/#{tenant.id}/test-versions/#{version["id"]}")
+        |> json_response(200)
+
+      {version["attributes"], single["data"]["attributes"]}
+    end
+
+    test "a log-viewer key reads them masked", ctx do
+      {listed, single} = version_attrs(authed_conn(ctx.conn, ctx.viewer, :log_viewer), ctx.tenant)
+
+      for attrs <- [listed, single] do
+        refute Jason.encode!(attrs) =~ @bearer
+        refute Jason.encode!(attrs) =~ @secret
+      end
+    end
+
+    test "a tenant-admin key reads the stored values", ctx do
+      {listed, _single} =
+        version_attrs(authed_conn(ctx.conn, ctx.admin, :tenant_admin), ctx.tenant)
+
+      assert Jason.encode!(listed) =~ @bearer
+    end
+  end
 end

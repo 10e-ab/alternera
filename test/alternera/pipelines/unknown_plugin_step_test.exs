@@ -83,7 +83,11 @@ defmodule Alternera.Pipelines.UnknownPluginStepTest do
     end
   end
 
+  # A step that cannot run fails closed (`step_unavailable`); a step whose
+  # error policy is `continue` is skipped instead and the others run.
   describe "running" do
+    @unknown_continue Map.put(@unknown, "on_error", "continue")
+
     @request %{
       method: "GET",
       host: "api.example.com",
@@ -108,7 +112,7 @@ defmodule Alternera.Pipelines.UnknownPluginStepTest do
         "continue" => false,
         "host_pattern" => "api.example.com",
         "conditions" => [],
-        "on_receive" => [@unknown, @header]
+        "on_receive" => [@unknown_continue, @header]
       }
 
       capture_log(fn ->
@@ -125,6 +129,33 @@ defmodule Alternera.Pipelines.UnknownPluginStepTest do
       end)
     end
 
+    test "without continue the step fails the exchange" do
+      tenant = Ecto.UUID.generate()
+
+      pipeline = %{
+        "id" => Ecto.UUID.generate(),
+        "name" => "Has an unknown step",
+        "tenant_id" => tenant,
+        "enabled" => true,
+        "priority" => 100,
+        "continue" => false,
+        "host_pattern" => "api.example.com",
+        "conditions" => [],
+        "on_receive" => [@unknown, @header]
+      }
+
+      capture_log(fn ->
+        assert {:ok, result} =
+                 Pipelines.Compiler.compile_pipelines(tenant, [pipeline], version: 1)
+
+        assert {request, [matched]} = result.module_name.evaluate_cascade(@request)
+        refute request.headers["X-A"]
+
+        assert [%{outcome: :failed, error_type: "step_unavailable", plugin: "future_plugin"}] =
+                 matched.step_outcomes
+      end)
+    end
+
     test "interpreted evaluation runs the other steps" do
       tenant = Ecto.UUID.generate()
 
@@ -135,7 +166,7 @@ defmodule Alternera.Pipelines.UnknownPluginStepTest do
         continue: false,
         host_pattern: "api.example.com",
         conditions: [],
-        on_receive: [@unknown, @header]
+        on_receive: [@unknown_continue, @header]
       }
 
       capture_log(fn ->

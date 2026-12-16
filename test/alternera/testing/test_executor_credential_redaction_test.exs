@@ -2,10 +2,11 @@ defmodule Alternera.Testing.TestExecutorCredentialRedactionTest do
   @moduledoc """
   An auth-profile token fetch goes through the proxy marked
   `auth_info.redact_credentials`: its form body holds the client secret and
-  its response the access token. A mock or a spy can match that request like
-  any other, and the execution it records must then hold nothing taken from
-  the request body, a credential header or the response body — matching and
-  assertion evaluation still run on the real bytes, only what is stored and
+  its response the access token. No test matches that request
+  (`TestMatcher`'s "A request that carries credentials"). Behind that, an
+  execution evaluated for a marked request (a spy the codec scores on its
+  own, a test handed one directly) holds nothing taken from the request
+  body, a credential header or the response body: only what is stored and
   logged changes.
   """
 
@@ -24,7 +25,6 @@ defmodule Alternera.Testing.TestExecutorCredentialRedactionTest do
   alias Alternera.Testing.{
     ExecutionRedaction,
     Test,
-    TestExecutionBuffer,
     TestExecutor,
     TestMatcher
   }
@@ -496,38 +496,67 @@ defmodule Alternera.Testing.TestExecutorCredentialRedactionTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
     end
 
-    test "still matches, and the recorded execution holds no matched value", %{tenant: tenant} do
-      mock = create_token_mock(tenant)
+    # A test admin writes tests; the credentials belong to an auth profile
+    # only a tenant admin may write. A mock matching the token fetch would
+    # hand its response script the body, and its conditions' verdicts
+    # would confirm the secret one guess at a time (`TestMatcher`'s
+    # "A request that carries credentials").
+    test "no test matches it, while the same request unmarked is matched", %{tenant: tenant} do
+      create_token_mock(tenant)
 
-      request =
+      marked =
         [marked: true]
         |> token_request()
         |> Map.merge(%{url: "https://idp.example.com/oauth/token", tenant_id: tenant.id})
 
-      # The body condition is evaluated against the real body.
-      assert {:ok, response} = TestExecutor.execute(request, tenant.id)
+      unmarked = %{marked | auth_info: %{method: "internal", redact_credentials: false}}
+
+      assert {:ok, response} = TestExecutor.execute(unmarked, tenant.id)
       assert response.body == ~s({"access_token":"mocked"})
 
-      assert {:error, _} =
-               TestExecutor.execute(Map.put(request, :body, "grant_type=password"), tenant.id)
+      assert {:error, :no_match} = TestExecutor.execute(marked, tenant.id)
 
-      # A mock without assertions is recorded through the buffer.
-      {:ok, _} = TestExecutionBuffer.flush()
+      assert {{:error, :no_match}, _us, _mode} =
+               TestExecutor.find_match_measured(marked, tenant.id)
 
-      row = stored(mock.id)
+      assert nil == TestExecutor.watching_spy(marked, tenant.id)
+      assert {{:error, :no_match}, _us} = TestExecutor.find_switched_mock(marked, tenant.id)
+    end
 
-      assert row.execution_type == "mock"
-      assert row.request_snapshot["body"] == nil
-      assert row.request_snapshot["body_redacted"] == true
+    test "a spy or a scripted mock never sees it", %{tenant: tenant} do
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "spy on the token endpoint",
+        type: :spy,
+        enabled: true,
+        priority: 100,
+        status_code: 200,
+        conditions: %{"0" => %{"type" => "method", "operator" => "equals", "value" => "POST"}}
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-      # A matched condition records what the test asked for, not the header
-      # value it found.
-      assert row.matched_conditions["header"]["name"] == "authorization"
-      assert row.matched_conditions["header"]["expected"] == "Basic "
-      assert row.matched_conditions["header"]["actual"] == @marker
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "scripted token mock",
+        type: :mock,
+        enabled: true,
+        priority: 50,
+        status_code: 200,
+        response_text_body: "{}",
+        response_script: "return req.body",
+        conditions: %{"0" => %{"type" => "method", "operator" => "equals", "value" => "POST"}}
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-      refute dump(row) =~ @secret
-      refute dump(row) =~ @basic
+      marked =
+        [marked: true]
+        |> token_request()
+        |> Map.merge(%{url: "https://idp.example.com/oauth/token", tenant_id: tenant.id})
+
+      assert {:error, :no_match} = TestExecutor.execute(marked, tenant.id)
+      assert nil == TestExecutor.watching_spy(marked, tenant.id)
     end
   end
 

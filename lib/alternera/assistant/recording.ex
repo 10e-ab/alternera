@@ -19,13 +19,19 @@ defmodule Alternera.Assistant.Recording do
   certificate (`SSL.CertificateVerifier`): the proxy's upstream leg follows
   the tenant's TLS settings, and a tenant that skips verification for that
   host would send the API key to whoever answers. Such a call goes direct,
-  unrecorded, as with the setting off, and says so in the log.
+  unrecorded, as with the setting off, and says so in the log. So is
+  every call while the tenant's `assistant_data_access` is `:unmasked`:
+  the request body carries the tool results the conversation read
+  unmasked, and an exchange's masking applies to its own headers, query
+  and body patterns, not to values quoted inside a model call, so a
+  member who reads the tenant's traffic masked would read them plain.
 
   The coding agent CLI is not routed: it makes its own calls.
   """
 
   require Logger
 
+  alias Alternera.Settings
   alias Alternera.SSL.CertificateVerifier
   alias Alternera.SystemSettings
 
@@ -58,9 +64,26 @@ defmodule Alternera.Assistant.Recording do
         config
 
       record ->
-        routed = through_proxy(config, record)
-        if verified_upstream?(routed.base_url, record), do: routed, else: config
+        if Settings.get_assistant_data_access(record) == :unmasked do
+          # The call's body holds the conversation's tool results, read
+          # unmasked; recorded, it would be an ordinary exchange whose
+          # body the tenant's masking (by header name, by body pattern)
+          # does not reach, readable by a member who reads masked.
+          Logger.warning(
+            "[Assistant] not recording the model call: tenant #{record} lets the " <>
+              "assistant read unmasked data, so it is called directly"
+          )
+
+          config
+        else
+          route_verified(config, record)
+        end
     end
+  end
+
+  defp route_verified(config, record) do
+    routed = through_proxy(config, record)
+    if verified_upstream?(routed.base_url, record), do: routed, else: config
   end
 
   @doc "Whether `config` is routed through the proxy (`route/2`)."

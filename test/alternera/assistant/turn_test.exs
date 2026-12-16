@@ -210,6 +210,31 @@ defmodule Alternera.Assistant.TurnTest do
       assert ["--append-system-prompt", "ctx"] == Enum.take(argv, -2)
     end
 
+    test "only the installation's own turn loads the OS account's other MCP servers", %{
+      dir: dir
+    } do
+      setting_sources = fn argv ->
+        case Enum.find_index(argv, &(&1 == "--setting-sources")) do
+          nil -> nil
+          i -> Enum.at(argv, i + 1)
+        end
+      end
+
+      for argv <- [
+            Claude.argv(input(dir, %{})),
+            Claude.argv(input(dir, %{host_mcp_servers?: false}))
+          ] do
+        assert "--strict-mcp-config" in argv
+        # No user scope: the account's settings, hooks, plugins and allow
+        # rules stay out.
+        assert setting_sources.(argv) == "project,local"
+      end
+
+      own = Claude.argv(input(dir, %{host_mcp_servers?: true}))
+      refute "--strict-mcp-config" in own
+      assert setting_sources.(own) == nil
+    end
+
     test "the key is passed in a file only the proxy's user can read, never in the argv", %{
       dir: dir
     } do

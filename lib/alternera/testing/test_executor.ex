@@ -865,9 +865,9 @@ defmodule Alternera.Testing.TestExecutor do
     {:ok, response_body} = retrieve_response_body(test, tenant_id)
 
     # A response script (`MockScript`) runs on the stored response before
-    # it is compressed: what it returns is the body that is served. A serve
-    # passes no opts, so the script's `store.*` writes happen; only the
-    # editor's preview (`preview_mock/3`) passes `dry_run: true`.
+    # it is compressed: what it returns is the body that is served. Its
+    # store access is read-only and leaves out stores marked secret
+    # (`MockScript`'s `store`).
     response =
       test
       |> build_mock_response(response_body)
@@ -906,7 +906,7 @@ defmodule Alternera.Testing.TestExecutor do
   would answer `request` with: its stored response with the response
   script applied (`MockScript`), for the editor's preview. Nothing is
   recorded, no assertion runs, the delay is not slept, the body is not
-  re-compressed and the script's `store.*` writes are skipped. A
+  re-compressed (the script writes no store in any case). A
   file-backed body comes back as `{:stream_file, path, size}`.
   """
   @spec preview_mock(map(), map(), String.t() | nil) :: {:ok, map()}

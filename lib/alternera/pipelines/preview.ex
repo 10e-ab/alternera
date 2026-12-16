@@ -1508,6 +1508,26 @@ defmodule Alternera.Pipelines.Preview do
     end)
   end
 
+  @doc """
+  Step outcomes as a recorded execution's are shown: redacted as the
+  recording redacts them (`StepVars.redact_summary/3`: the variables,
+  context, inputs and outputs each carries, by their names and marks, a
+  value read from a store marked secret as the placeholder), then masked
+  under `scope` as `mask/3` masks a result's. The marks are those the
+  outcomes themselves hold. For outcomes shown outside a preview result
+  (`Pipelines.MatchTest.shown/3`).
+  """
+  @spec shown_outcomes([map()], String.t() | nil, :unmasked | String.t()) :: [map()]
+  def shown_outcomes(outcomes, tenant_id, scope) do
+    marks = Map.merge(StepVars.header_marks(outcomes), StepVars.step_output_marks(outcomes))
+
+    # First as a recording keeps them (`StepVars.redact_summary/3`, which
+    # also covers a step's `outputs`: a secret store's `value`, a call's
+    # headers and body), then as a viewer is shown a recorded one.
+    %{steps: redacted} = StepVars.redact_summary(%{steps: outcomes}, tenant_id, marks)
+    mask_outcomes(redacted, tenant_id, scope, marks)
+  end
+
   # -- the request -----------------------------------------------------------
 
   # The request as the codecs build it for the engine
@@ -2897,6 +2917,7 @@ defmodule Alternera.Pipelines.Preview do
     |> Enum.map(&mask_trace(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_vars(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
+    |> Enum.map(&mask_outputs(&1, tenant_id, scope))
     |> Enum.map(&mask_changes(&1, tenant_id, scope, marks))
     |> Enum.map(fn
       # A called pipeline's outcomes are masked like the caller's.
@@ -3157,6 +3178,61 @@ defmodule Alternera.Pipelines.Preview do
     do: %{outcome | summary: mask_summary_call(outcome.summary, tenant_id, scope)}
 
   defp mask_saved_output(outcome, _tenant_id, _scope), do: outcome
+
+  # A step's outputs (`Plugin.StepOutputs`), which the outcome carries as
+  # the step left them: first as a recording keeps them
+  # (`StepVars.redact_entry_outputs/2`: a secret store's `value` as the
+  # placeholder, whatever the scope), then masked under `scope`: `headers`
+  # as headers, `body` as a body, and an output a header mark names
+  # (`StepVars.output_marks/1`) as that header.
+  defp mask_outputs(%{outputs: %{}} = outcome, tenant_id, scope) do
+    %{outputs: outputs} = redacted = StepVars.redact_entry_outputs(outcome, tenant_id)
+
+    outputs =
+      redacted
+      |> StepVars.output_marks()
+      |> Enum.reduce(outputs, fn {name, mark}, acc ->
+        update_present(acc, name, &mask_marked_output(&1, mark, tenant_id, scope))
+      end)
+      |> update_present("headers", &DataMasker.shown_headers(&1, tenant_id, scope))
+      |> update_present("body", &mask_output_body(&1, tenant_id, scope))
+
+    %{redacted | outputs: outputs}
+  end
+
+  defp mask_outputs(outcome, _tenant_id, _scope), do: outcome
+
+  defp mask_marked_output(%{} = value, "*", tenant_id, scope),
+    do: DataMasker.shown_headers(value, tenant_id, scope)
+
+  defp mask_marked_output(value, mark, tenant_id, scope)
+       when is_binary(value) and is_binary(mark) and mark != "*",
+       do: Map.fetch!(DataMasker.shown_headers(%{mark => value}, tenant_id, scope), mark)
+
+  defp mask_marked_output(value, _mark, _tenant_id, _scope), do: value
+
+  # A body output is text, a cut one's head (`StepVars.cut/1`), or a
+  # decoded value: that one is masked as the JSON text it came as, and a
+  # mask that changed it leaves that text.
+  defp mask_output_body(body, tenant_id, scope) when is_binary(body),
+    do: DataMasker.shown_body(body, tenant_id, scope)
+
+  defp mask_output_body(%{"$cut" => true, "head" => head} = body, tenant_id, scope)
+       when is_binary(head),
+       do: %{body | "head" => DataMasker.shown_body(head, tenant_id, scope)}
+
+  defp mask_output_body(body, tenant_id, scope) when is_map(body) or is_list(body) do
+    case Jason.encode(body) do
+      {:ok, text} ->
+        shown = DataMasker.shown_body(text, tenant_id, scope)
+        if shown == text, do: body, else: shown
+
+      {:error, _not_json} ->
+        body
+    end
+  end
+
+  defp mask_output_body(body, _tenant_id, _scope), do: body
 
   # A dry run's resolved call (`:call`) shows its URL as the exchange's is.
   defp mask_summary_call(summary, tenant_id, scope),

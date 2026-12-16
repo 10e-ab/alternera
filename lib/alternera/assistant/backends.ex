@@ -401,7 +401,10 @@ defmodule Alternera.Assistant.Backends do
   works before **Save**. `unsaved` maps an API backend id to its form's
   values: `:api_key`, a key typed in (nil or blank keeps the stored one),
   `:clear_api_key`, true when the form removes the stored key, and
-  `:base_url` (nil keeps the saved address, blank is the default). A key
+  `:base_url` (nil keeps the saved address, blank is the default). A
+  tenant's stored OpenAI-compatible key is not sent to an unsaved address
+  on another server: `{:error, {:openai_api_key, :reenter}}` unless a key
+  is typed or the stored one removed. A key
   from the environment wins over a typed one, as it does over a stored
   one. The coding agent reads the Anthropic API backend's entry.
   """
@@ -429,11 +432,36 @@ defmodule Alternera.Assistant.Backends do
   def fetch_models(id, {:tenant, _tenant_id} = source, unsaved)
       when id in ["anthropic_api", "openai_api"] do
     config = overlaid_config(id, source, unsaved[id])
-    key = api_key(id, source, unsaved[id])
 
-    with {:ok, config} <- tenant_api_config(id, source, config, key),
+    with :ok <- stored_key_stays(id, source, config, unsaved[id]),
+         key = api_key(id, source, unsaved[id]),
+         {:ok, config} <- tenant_api_config(id, source, config, key),
          do: adapter(id).list_models(config)
   end
+
+  # A tenant's stored OpenAI-compatible key is write-only and goes only to
+  # the server it was saved for: an unsaved base URL on another scheme,
+  # host or port is asked with a key typed in the form, or with none when
+  # the form removes the stored one, never with the stored key. The rule
+  # `TenantConfig.put/3` holds a save to (`{:openai_api_key, :reenter}`).
+  defp stored_key_stays("openai_api", {:tenant, tenant_id} = source, config, form) do
+    moved? =
+      TenantConfig.endpoint_moved?(config("openai_api", source)["base_url"], config["base_url"])
+
+    if moved? and typed_key(form) == nil and not clearing?(form) and
+         TenantConfig.api_key(tenant_id, "openai_api") != nil do
+      Logger.warning(
+        "[Assistant] tenant #{tenant_id}'s stored openai_api key not sent to the unsaved " <>
+          "address #{config["base_url"]}: the key must be entered again"
+      )
+
+      {:error, {:openai_api_key, :reenter}}
+    else
+      :ok
+    end
+  end
+
+  defp stored_key_stays(_id, _source, _config, _form), do: :ok
 
   # The saved config of `id` with the form's unsaved base URL over it.
   defp overlaid_config(id, source, %{base_url: url}) when is_binary(url),

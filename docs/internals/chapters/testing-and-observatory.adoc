@@ -366,7 +366,14 @@ file and an ASCII table; `Observatory.MetricsParser` reads either. The
 scenarios under `load_test/scenarios/` cover connection bursts, slow
 clients and slow upstreams (backpressure in both directions) and mixed
 mock and keep-alive traffic. One scenario at a time, `-s 1`, is the way
-to iterate. A run passes only when the runner exited cleanly *and* the
+to iterate. The script expands its option string unquoted, so the request
+multiplier is checked in three places: `Observatory.LoadMultiplier.parse/1`
+admits a plain decimal number from 0.1 to 100 (the MCP tool
+`run_load_test` refuses any other, and `TestWorker` drops one a job
+carries, logged, and runs without), the script exits 1 on a `-m` that is
+not a number, and `load_test.exs` halts 1 on a `--label` with anything
+but letters, digits, `_`, `.` and `-`, since the label names the report
+file. A run passes only when the runner exited cleanly *and* the
 traffic succeeded. `load_test.exs` computes its own verdict, the lowest
 proxy-side success rate across the scenarios numbered below five, which
 must be 100%, prints it, and halts 1 when it fails, so the exit code

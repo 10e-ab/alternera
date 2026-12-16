@@ -247,6 +247,16 @@ defmodule Alternera.Pipelines.StepVars do
   defp redact_outputs(entry, _tenant_id), do: entry
 
   @doc """
+  A step's entry (an outcome as the runner leaves it) with its `outputs`
+  redacted for `tenant_id` as a record keeps them: a `secret_outputs`
+  step's `value` as the placeholder, a marked output (`output_marks/1`) by
+  the header it came from, `headers` as headers and `body` as a body. For
+  an outcome shown without being recorded (`Pipelines.Preview.mask/3`).
+  """
+  @spec redact_entry_outputs(map(), Alternera.DataRedactor.scope()) :: map()
+  def redact_entry_outputs(entry, tenant_id), do: redact_outputs(entry, tenant_id)
+
+  @doc """
   The marks a step's summary puts on its outputs (`header_outputs`, output
   name to the header's lower-case name or `"*"`, as `header_vars` marks
   variables): a Transform whose source is a header leaves that header in

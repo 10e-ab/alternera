@@ -259,6 +259,43 @@ defmodule Alternera.Assistant.Conversations do
     end
   end
 
+  @doc """
+  The ids of `user_id`'s conversations. Read before the user is deleted:
+  the database's cascade then removes the rows without
+  `delete/2` (`forget/1`).
+  """
+  @spec ids_of_user(String.t()) :: [String.t()]
+  def ids_of_user(user_id) do
+    require Ash.Query
+
+    Conversation
+    |> Ash.Query.filter(user_id == ^user_id)
+    |> Ash.Query.select([:id])
+    |> Ash.read(actor: SystemActor.new())
+    |> case do
+      {:ok, conversations} ->
+        Enum.map(conversations, & &1.id)
+
+      {:error, error} ->
+        Logger.error("Assistant conversations of user #{user_id} not read: #{inspect(error)}")
+        []
+    end
+  end
+
+  @doc """
+  What a database cascade leaves of conversations it deleted: stops each
+  running server, which would otherwise finish its turn for a user who is
+  gone, and removes its history files, which hold every tool result the
+  conversation read.
+  """
+  @spec forget([String.t()]) :: :ok
+  def forget(conversation_ids) do
+    Enum.each(conversation_ids, fn conversation_id ->
+      stop_server(conversation_id)
+      remove_history(conversation_id)
+    end)
+  end
+
   # The messages an API backend kept for the conversation, tool results
   # included (`Paths.history_dir/1`). A failure is logged; the conversation
   # is already gone.

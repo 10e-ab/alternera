@@ -180,7 +180,10 @@ defmodule Alternera.Pipelines.StoreConfig do
 
     # Only tenant admins write them.
     policy action_type([:create, :update, :destroy]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      # A key acts with the lower of its role and its owner's: a
+      # log_viewer key of a tenant admin must not pass on the owner's
+      # membership (`ApiKeyRole` only fails to authorize, it never forbids).
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
                      exists(

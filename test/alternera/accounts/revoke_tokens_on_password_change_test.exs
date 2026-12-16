@@ -187,6 +187,111 @@ defmodule Alternera.Accounts.RevokeTokensOnPasswordChangeTest do
     end
   end
 
+  # F56: an API key is not a token. `POST /api/auth/api-keys` trades a
+  # password for a key valid up to a year, and every recovery step left it
+  # working.
+  describe "each password-changing action disables the user's API keys" do
+    alias Alternera.Accounts.{ApiKey, ApiKeyCache}
+
+    defp key_for(user) do
+      tenant = create_tenant()
+      create_membership(user, tenant)
+      create_api_key(user, tenant, %{role: :log_viewer})
+    end
+
+    defp disabled?(key), do: Ash.get!(ApiKey, key.id, authorize?: false).disabled
+
+    test ":change_password" do
+      user = create_user(%{password: @password})
+      key = key_for(user)
+      other = key_for(create_user(%{}))
+
+      # A cached authentication must not outlive the change either.
+      ApiKeyCache.put("f56-raw-key-#{key.id}", user)
+      assert {:ok, _} = ApiKeyCache.lookup("f56-raw-key-#{key.id}", 60_000)
+
+      assert {:ok, _} =
+               Ash.update(
+                 user,
+                 %{
+                   current_password: @password,
+                   password: "brand-new-password-1",
+                   password_confirmation: "brand-new-password-1"
+                 },
+                 action: :change_password,
+                 actor: user
+               )
+
+      assert disabled?(key)
+      refute disabled?(other)
+      assert ApiKeyCache.lookup("f56-raw-key-#{key.id}", 60_000) == :miss
+    end
+
+    test ":console_reset_password" do
+      user = create_user(%{password: @password})
+      key = key_for(user)
+
+      assert {:ok, _} =
+               Ash.update(user, %{password: "brand-new-password-2"},
+                 action: :console_reset_password,
+                 authorize?: false
+               )
+
+      assert disabled?(key)
+    end
+
+    test ":admin_set_password" do
+      admin = create_user(%{is_super_admin: true})
+      target = create_user(%{password: @password})
+      key = key_for(target)
+
+      assert {:ok, _} =
+               Ash.update(
+                 target,
+                 %{
+                   password: "brand-new-password-3",
+                   password_confirmation: "brand-new-password-3"
+                 },
+                 action: :admin_set_password,
+                 actor: admin
+               )
+
+      assert disabled?(key)
+    end
+
+    test ":reset_password_with_token" do
+      user = create_user(%{password: @password})
+      key = key_for(user)
+
+      {:ok, reset_token, _claims} =
+        Jwt.token_for_user(user, %{"act" => "reset_password_with_token"},
+          purpose: :password_reset
+        )
+
+      assert {:ok, _} =
+               Ash.update(
+                 user,
+                 %{
+                   reset_token: reset_token,
+                   password: "brand-new-password-5",
+                   password_confirmation: "brand-new-password-5"
+                 },
+                 action: :reset_password_with_token,
+                 authorize?: false
+               )
+
+      assert disabled?(key)
+    end
+
+    test "an update that does not change the password leaves them alone" do
+      user = create_user(%{password: @password})
+      key = key_for(user)
+
+      assert {:ok, _} = Ash.update(user, %{}, action: :record_sign_in, actor: user)
+      refute disabled?(key)
+    end
+  end
+
   describe ":reset_password_with_token — ordering: revocation must precede the fresh token" do
     test "the old token dies AND the action's own returned token verifies" do
       user = create_user(%{password: @password})
