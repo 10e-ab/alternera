@@ -1655,8 +1655,17 @@ some of them), then its own. A request must pass each block of every
 pipeline it enters, wrappers included. It also counts how many of the
 tenant's active clients pass the groups and clients, and warns when
 none does. Scopes are not counted, as a client carries them only in its
-token. A client's own view is **Pipelines it can run** on the
+token. A client's own view is **What it can call** on the
 [Clients](members-and-clients.md#which-pipelines-a-client-can-run) tab.
+
+A pipeline under an [API definition that checks
+access](api-definitions.md#who-may-call-each-operation) does not need
+these settings: the definition decides who may call each of its
+operations before any pipeline runs, and the section says **Covered by
+the API** instead. For the requests the definition lets through because
+the client holds a scope, the settings of the pipeline and of its
+wrappers are not checked; a request it lets through without one (an open
+operation) still meets them.
 
 With all three empty, the default, anyone may. Otherwise a request that
 picks the pipeline and whose client the settings do not allow is

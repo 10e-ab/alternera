@@ -7,6 +7,7 @@ defmodule Alternera.Pipelines.Cache do
   scan of the table (`clear/2`'s `select_delete`) walks every one of them.
   """
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.Evaluator
 
@@ -68,6 +69,11 @@ defmodule Alternera.Pipelines.Cache do
     # The registry schemas test assertions resolved
     # (`Testing.AssertionSchemas`), which change with what a pipeline reads.
     :ets.delete(@pipelines_cache_table, {tenant_id, :assertion_schemas})
+    # The APIs that check access, per traffic (`ApiDefinitions.AccessTable`):
+    # the claims of reads in flight first, so a read that started before
+    # this clear finds its claim gone and does not keep what it read.
+    :ets.match_delete(@pipelines_cache_table, {{tenant_id, :api_access, {:claim, :_}}, :_})
+    :ets.match_delete(@pipelines_cache_table, {{tenant_id, :api_access, :_}, :_})
     # The list the row named lives in `:persistent_term`: it goes too, unless
     # it is the one the engine falls back on (`{tenant_id, :pipelines_served}`).
     Engine.erase_pipelines(tenant_id)
@@ -90,6 +96,7 @@ defmodule Alternera.Pipelines.Cache do
   def forget_tenant(tenant_id) when is_binary(tenant_id) do
     clear(tenant_id, :tenant_deleted)
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_served})
+    AccessTable.forget(tenant_id)
     Engine.erase_pipelines(tenant_id)
   end
 end

@@ -17,6 +17,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
 
   import AlterneraWeb.Components.Icon, only: [icon: 1]
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.PathLabel
   alias Alternera.Pipelines.Private
@@ -453,6 +454,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
         <%!-- Who may run the pipeline once it is picked (`AccessFields`). --%>
         <AccessFields.fields
           dom_prefix={@dom_prefix}
+          api_coverage={access_coverage(@tenant_id, @pipeline, @sections, @form)}
+          tenant_id={@tenant_id}
           groups={access_value(@form, :access_groups)}
           clients={access_value(@form, :access_clients)}
           scopes={access_value(@form, :access_scopes)}
@@ -737,6 +740,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   defp access_wrappers(pipeline, sections, form, nesting_pipelines) do
     stored = Draft.stored_sections(sections)
     Nesting.wrappers(Draft.nesting_subject(pipeline, stored, form), nesting_pipelines)
+  end
+
+  # An API that checks access and covers the pipeline as the form holds
+  # it (`AccessTable.coverage/2`, an ETS read once the table is kept).
+  defp access_coverage(tenant_id, pipeline, sections, form) do
+    AccessTable.coverage(
+      tenant_id,
+      Draft.nesting_subject(pipeline, Draft.stored_sections(sections), form)
+    )
   end
 
   # The block as the form holds it: the cast value, else the pipeline's.

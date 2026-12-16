@@ -3085,7 +3085,13 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
     do: :no_host_pipelines
 
   def normalize_pipeline_mode(mode)
-      when mode in ["compiled", "interpreted", "interpreted_cached", "no_host_pipelines"],
+      when mode in [
+             "compiled",
+             "interpreted",
+             "interpreted_cached",
+             "no_host_pipelines",
+             "api_access"
+           ],
       do: String.to_existing_atom(mode)
 
   def normalize_pipeline_mode(mode) when is_atom(mode), do: mode
@@ -3097,6 +3103,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
     case normalize_pipeline_mode(mode) do
       :no_host_pipelines -> "No pipeline for this host"
       :interpreted_cached -> "Interpreted (cached)"
+      :api_access -> "Refused by API access"
       nil -> "Unknown"
       other -> other |> to_string() |> String.capitalize()
     end

@@ -1185,10 +1185,11 @@ defmodule Alternera.Proxy.HttpExchange do
                     :interpreted,
                     :interpreted_cached,
                     :no_host_pipelines,
-                    :no_host_rules
+                    :no_host_rules,
+                    :api_access
                   ]
 
-      description "Whether pipelines were evaluated in compiled or interpreted mode (with optional caching), or skipped because no pipeline's host pattern matched"
+      description "Whether pipelines were evaluated in compiled or interpreted mode (with optional caching), or skipped because no pipeline's host pattern matched, or because an API that checks access refused the request (api_access)"
     end
 
     attribute :test_matching_time_us, :integer do

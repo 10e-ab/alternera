@@ -263,6 +263,13 @@ defmodule AlterneraWeb.Components.PipelineStepOutcomesTest do
              HttpExchangeComponents.pipeline_mode_label(:no_host_pipelines)
   end
 
+  test "a request the API's access check refused reads as that, also read back as JSON" do
+    assert HttpExchangeComponents.normalize_pipeline_mode("api_access") == :api_access
+
+    assert HttpExchangeComponents.pipeline_mode_label(:api_access) == "Refused by API access"
+    assert HttpExchangeComponents.pipeline_mode_label("api_access") == "Refused by API access"
+  end
+
   test "a step's response outcome shows on a line of its own, live or read back" do
     doc =
       render_steps([

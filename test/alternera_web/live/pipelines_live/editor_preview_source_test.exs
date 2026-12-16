@@ -140,7 +140,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewSourceTest do
       view = edit(conn, pipeline(tenant, %{source_exchange_id: linked.id}))
 
       assert has_element?(view, "#pipeline-preview-match-badge", "matched")
-      assert has_element?(view, "#pipeline-preview-match-time", "µs")
+      # µs on a quiet machine, ms when a busy one takes a millisecond.
+      assert has_element?(view, "#pipeline-preview-match-time", ~r/\d+(\.\d+)? ?(µs|ms)/)
     end
 
     test "with no linked exchange, the linked option is listed disabled and the last match is the default",

@@ -261,6 +261,23 @@ defmodule Alternera.Pipelines.ErrorAnswerTest do
       assert {"Retry-After", "2"} in answer.headers
     end
 
+    test "a 401 with a challenge carries WWW-Authenticate; another status does not" do
+      challenge = ~s(Bearer realm="api")
+      error = Error.new("unauthenticated", "x", status: 401, challenge: challenge)
+
+      answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
+      assert answer.status == 401
+      assert {"WWW-Authenticate", challenge} in answer.headers
+
+      forbidden = Error.new("forbidden", "x", status: 403, challenge: challenge)
+
+      refute List.keymember?(
+               ErrorAnswer.build(forbidden, :none, "r", "application/json").headers,
+               "WWW-Authenticate",
+               0
+             )
+    end
+
     test "memory_limit keeps 503 and 502, a claim the budget refused for its load" do
       error = Error.new("memory_limit", "x", status: 503, retry_after_ms: 2_000)
       assert ErrorAnswer.status(error) == 503

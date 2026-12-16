@@ -224,4 +224,54 @@ defmodule AlterneraWeb.TenantShow.ClientAccessTest do
     view |> element("#client-access-close") |> render_click()
     refute has_element?(view, "#client-access")
   end
+
+  describe "APIs that check access" do
+    alias Alternera.Pipelines.ApiDefinitions.Access, as: ApiAccess
+
+    defp api(holders) do
+      ApiAccess.entry(
+        %{
+          id: "api-1",
+          name: "Shop",
+          base_path: "/shop",
+          scope_holders: holders,
+          document: %{
+            "paths" => %{
+              "/health" => %{"get" => %{"security" => [%{"o" => ["health:read"]}]}},
+              "/orders" => %{"get" => %{"security" => [%{"o" => ["orders:read"]}]}},
+              "/admin" => %{"post" => %{"security" => [%{"o" => ["admin"]}]}},
+              "/docs" => %{"get" => %{}}
+            }
+          }
+        },
+        ["shop.example.com"]
+      )
+    end
+
+    test "lists what the client can call, and leaves covered pipelines to the API", %{
+      tenant: tenant,
+      ada: ada
+    } do
+      covered =
+        pipeline(tenant, %{
+          name: "covered",
+          access_groups: ["ops"],
+          conditions: [%{"type" => "path", "pattern" => "/shop/health", "operator" => "equals"}]
+        })
+
+      elsewhere = pipeline(tenant, %{name: "elsewhere", host_pattern: "other.example.com"})
+      holders = %{"health:read" => %{"groups" => ["partners"], "clients" => []}}
+
+      access = ClientAccess.evaluate(ada, [covered, elsewhere], [api(holders)])
+
+      assert access.api_covered == 1
+      assert access.open == 1
+      assert [%{name: "Shop"} = shop] = access.apis
+      assert [%{path: "/health", via: "health:read (group partners)"}] = shop.callable
+      # Its token endpoint may grant orders:read.
+      assert [%{path: "/orders", scopes: ["orders:read"]}] = shop.with_token
+      assert [%{path: "/admin"}] = shop.refused
+      assert shop.open == 1
+    end
+  end
 end

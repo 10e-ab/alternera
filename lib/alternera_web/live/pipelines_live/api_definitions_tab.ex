@@ -2014,6 +2014,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
                 tenant_id={@tenant_id}
                 timezone={@timezone}
                 myself={@myself}
+                current_user={@current_user}
               />
             </:expanded>
           </.alternera_expandable_table>

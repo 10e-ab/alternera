@@ -34,7 +34,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
     * `:security`: the scopes the operation's security requirements name
       against the pipeline's access scopes; it can only be applied to the
       definition (OpenAPI's any-of sets, sign-in methods per site and client
-      conditions have no pipeline form);
+      conditions have no pipeline form); not compared for an API that
+      checks access (`access_check`), which decides the scopes itself;
     * `:answers`: the statuses, content types and literal bodies the
       chain's own Respond and Fail steps can answer with against the
       operation's `responses` (`ApiDefinitions.Answers`);
@@ -187,7 +188,11 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
       document: document,
       lookup: lookup,
       name: definition.name,
-      same?: same?
+      same?: same?,
+      # An API that checks access decides its operations' scopes itself
+      # (`ApiDefinitions.Access`): its pipelines' access scopes are not
+      # compared with them.
+      access_check?: Map.get(definition, :access_check) == true
     }
 
     rows = Enum.map(links, fn {operation, link} -> row(operation, link, seen) end)
@@ -229,7 +234,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
             Map.fetch!(seen.contracts, endpoint.id),
             Contract.chain_sides(link.chain),
             endpoint,
-            {seen.name, seen.same?}
+            {seen.name, seen.same?},
+            seen.access_check?
           ) ++
             Enum.reject(
               [
@@ -293,7 +299,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
 
   # The bodies come from the whole chain (`Contract.chain_sides/1`); every
   # other fact from the endpoint.
-  defp facts(operation, contract, sides, endpoint, {name, same?}) do
+  defp facts(operation, contract, sides, endpoint, {name, same?}, access_check?) do
     {request, request_owner} = sides.request
     {response, response_owner} = sides.response
 
@@ -311,7 +317,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
       responses(operation, response, holder(response_owner, endpoint), name, same?),
       text_fact(:name, "Name", operation.operation_id, contract.name),
       text_fact(:summary, "Summary", operation.summary, contract.description),
-      security(operation, contract)
+      if(access_check?, do: nil, else: security(operation, contract))
     ]
     |> Enum.reject(&is_nil/1)
   end

@@ -59,7 +59,7 @@ defmodule Alternera.ExportImport.ReleaseClosure do
   alias Alternera.Testing.AssertionSchemas
 
   @definition_fields ~w(id name description labels namespace source document base_path
-                        reverse_site_id hosts)a
+                        reverse_site_id hosts access_check scope_holders)a
   @schema_fields ~w(name description labels format source body)a
 
   @doc """

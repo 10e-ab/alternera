@@ -114,8 +114,15 @@ defmodule Alternera.Pipelines.Access do
   def restricted?(pipeline),
     do: groups(pipeline) != [] or clients(pipeline) != [] or scopes(pipeline) != []
 
-  @doc "Whether the caller of `request` may run `pipeline`."
+  @doc """
+  Whether the caller of `request` may run `pipeline`. A request an API
+  that checks access let through (`:api_access`, set by
+  `Pipelines.Engine`) has been decided there: the pipeline's own block
+  steps aside.
+  """
   @spec allows?(map(), map()) :: boolean()
+  def allows?(_pipeline, %{api_access: api}) when is_binary(api), do: true
+
   def allows?(pipeline, request) do
     auth_info = Map.get(request, :auth_info)
 

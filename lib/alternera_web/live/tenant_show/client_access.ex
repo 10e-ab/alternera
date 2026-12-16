@@ -17,6 +17,14 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
   in the token it signs in with, which may come from the tenant's token
   endpoint (`token_scopes`) or from a trusted issuer.
 
+  An API that checks access (`ApiDefinition.access_check`) decides its
+  operations itself (`ApiDefinitions.Access`): a pipeline it covers whole
+  (`Access.coverage/2`) is left out of the blocks above and counted as
+  the API's, and each such API lists the operations the client can call,
+  through the scopes it holds there (its groups or itself named under a
+  scope) or that its token may carry (`token_scopes`), and those it is
+  refused.
+
   Read when the modal opens, never per row of the list.
   """
 
@@ -24,6 +32,8 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
 
   require Logger
 
+  alias Alternera.Pipelines.ApiDefinitions.Access, as: ApiAccess
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.Pipeline
@@ -38,10 +48,21 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
           unless: [String.t()]
         }
 
+  @type api :: %{
+          id: String.t(),
+          name: String.t(),
+          callable: [%{method: String.t(), path: String.t(), via: String.t()}],
+          with_token: [%{method: String.t(), path: String.t(), scopes: [String.t()]}],
+          refused: [%{method: String.t(), path: String.t()}],
+          open: non_neg_integer()
+        }
+
   @type t :: %{
           allowed: [row()],
           refused: [%{id: String.t(), name: String.t(), by: [String.t()]}],
           open: non_neg_integer(),
+          apis: [api()],
+          api_covered: non_neg_integer(),
           active?: boolean()
         }
 
@@ -51,19 +72,37 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
   """
   @spec load(map(), String.t(), term()) :: {:ok, t()} | :error
   def load(client, tenant_id, actor) do
-    case read_pipelines(tenant_id, actor) do
-      {:ok, pipelines} -> {:ok, evaluate(client, pipelines)}
+    with {:ok, pipelines} <- read_pipelines(tenant_id, actor),
+         {:ok, apis} <- read_apis(tenant_id) do
+      {:ok, evaluate(client, pipelines, apis)}
+    end
+  end
+
+  # The saved APIs that check access, as the pipelines are read saved.
+  defp read_apis(tenant_id) do
+    case AccessTable.entries(tenant_id, :saved) do
+      {:ok, entries} -> {:ok, entries}
+      # Logged by `AccessTable`.
       :error -> :error
     end
   end
 
-  @doc "What `client` may run among `pipelines` (see the module doc)."
-  @spec evaluate(map(), [map()]) :: t()
-  def evaluate(client, pipelines) do
-    enabled =
+  @doc """
+  What `client` may run among `pipelines`, and call of the APIs that check
+  access `apis` (`AccessTable.entries/2`), as the module doc says.
+  """
+  @spec evaluate(map(), [map()], [ApiAccess.entry()]) :: t()
+  def evaluate(client, pipelines, apis \\ []) do
+    {covered, enabled} =
       pipelines
       |> Enum.filter(&(&1.enabled != false and Map.get(&1, :private) != true))
       |> Enum.sort_by(&sort_key/1)
+      |> Enum.split_with(fn pipeline ->
+        case ApiAccess.coverage(apis, pipeline) do
+          {:all, entry} -> ApiAccess.decides?(entry, pipeline)
+          _other -> false
+        end
+      end)
 
     rows =
       Enum.map(enabled, fn pipeline ->
@@ -81,12 +120,74 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
       allowed: Enum.map(allowed, &elem(&1, 1)),
       refused: Enum.map(refused, &elem(&1, 1)),
       open: length(open),
+      apis: Enum.map(apis, &api(client, &1)),
+      api_covered: length(covered),
       # An inactive client cannot sign in, so no block lets it in now.
       active?: Map.get(client, :active) != false
     }
   end
 
   defp sort_key(pipeline), do: String.downcase(pipeline.name || "")
+
+  # One API's operations as the client meets them.
+  defp api(client, entry) do
+    auth = %{client_id: to_string(client.id), groups: client.groups || [], scopes: []}
+    held = ApiAccess.held(entry.holders, auth)
+    token = MapSet.new(Map.get(client, :token_scopes) || [])
+
+    rows =
+      Enum.map(entry.operations, fn operation ->
+        case operation.requires do
+          :open ->
+            {:open, operation}
+
+          lists ->
+            cond do
+              found = Enum.find(lists, &Enum.all?(&1, fn s -> MapSet.member?(held, s) end)) ->
+                {:callable, Map.put(operation, :via, via_scopes(found, entry.holders, client))}
+
+              found =
+                  Enum.find(
+                    lists,
+                    &Enum.all?(&1, fn s -> MapSet.member?(MapSet.union(held, token), s) end)
+                  ) ->
+                {:with_token, Map.put(operation, :scopes, found -- MapSet.to_list(held))}
+
+              true ->
+                {:refused, operation}
+            end
+        end
+      end)
+
+    pick = fn kind -> for {^kind, row} <- rows, do: row end
+
+    %{
+      id: entry.id,
+      name: entry.name,
+      callable: pick.(:callable),
+      with_token: pick.(:with_token),
+      refused: pick.(:refused),
+      open: length(pick.(:open))
+    }
+  end
+
+  # Why the client holds a requirement's scopes: named, or a group. A
+  # requirement with none (`{bearerAuth: []}`) asks only that it sign in.
+  defp via_scopes([], _holders, _client),
+    do: "signing in (any client may; its pipelines' access blocks still apply)"
+
+  defp via_scopes(scopes, holders, client) do
+    Enum.map_join(scopes, ", ", fn scope ->
+      who = Map.get(holders, scope, %{})
+
+      if to_string(client.id) in List.wrap(who["clients"]) do
+        "#{scope} (named)"
+      else
+        groups = Enum.filter(client.groups || [], &(&1 in List.wrap(who["groups"])))
+        "#{scope} (group #{Enum.join(groups, ", ")})"
+      end
+    end)
+  end
 
   defp judge(client, pipeline, blocks) do
     # A wrapper that takes only some requests refuses the client only for
@@ -198,8 +299,46 @@ defmodule AlterneraWeb.TenantShow.ClientAccess do
         This client is inactive, so it cannot sign in and no access block lets it in.
         The lists below say what it could run once it is active again.
       </.callout>
+      <section
+        :for={api <- Map.get(@access, :apis, [])}
+        id={@id <> "-api-" <> api.id}
+        class="space-y-1"
+      >
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          <.icon name="hero-shield-check" class="h-4 w-4 align-[-2px] text-sky-600 dark:text-sky-400" />
+          API {api.name}: can call {length(api.callable) + api.open} of {length(api.callable) +
+            length(api.with_token) + length(api.refused) + api.open} operations
+        </h3>
+        <ul class="space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
+          <li :for={op <- api.callable}>
+            <span class="font-mono">{op.method} {op.path}</span>
+            <span class="text-gray-500 dark:text-gray-400">through {op.via}</span>
+          </li>
+          <li :for={op <- api.with_token}>
+            <span class="font-mono">{op.method} {op.path}</span>
+            <span class="text-gray-500 dark:text-gray-400">
+              only with a token carrying <span class="font-mono">{Enum.join(op.scopes, " ")}</span>
+            </span>
+          </li>
+          <li :if={api.open > 0} class="text-gray-500 dark:text-gray-400">
+            {api.open} open {if(api.open == 1, do: "operation", else: "operations")}: the API lets
+            anyone through, and the access blocks of the pipelines that serve them still apply.
+          </li>
+          <li :if={api.refused != []} class="text-gray-500 dark:text-gray-400">
+            Refused: {Enum.map_join(api.refused, ", ", &"#{&1.method} #{&1.path}")}.
+          </li>
+        </ul>
+      </section>
+
       <p id={@id <> "-open"} class="text-gray-700 dark:text-gray-300">
         {open_text(@access.open)}
+      </p>
+      <p
+        :if={Map.get(@access, :api_covered, 0) > 0}
+        id={@id <> "-api-covered"}
+        class="text-xs text-gray-500 dark:text-gray-400"
+      >
+        {@access.api_covered} {if(@access.api_covered == 1, do: "pipeline is", else: "pipelines are")} left out below: an API that checks access covers them and decides who may call them.
       </p>
 
       <section id={@id <> "-allowed"}>
