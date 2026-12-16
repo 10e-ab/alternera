@@ -124,6 +124,7 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     # 16 bytes is what `Ecto.UUID.cast/1` takes for a raw UUID.
     assert AccessTable.entries("h1pf-drop-599714", :live) == {:ok, []}
     assert AccessTable.entries("not-a-tenant", :live) == {:ok, []}
+    assert AccessTable.entries(nil, :live) == {:ok, []}
   end
 
   describe "coverage of a pipeline under the API" do
@@ -192,6 +193,17 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     forged = Map.put(request("shop.local", "GET", "/other", monitor()), :api_access, "forged")
 
     assert {:ok, tracked, [applied]} = Pipelines.Engine.apply_pipelines(forged, tenant.id)
+
+    refute Map.has_key?(tracked, :api_access)
+    assert applied.result.refused
+  end
+
+  test "a trigger's run drops a forged api_access too", %{tenant: tenant} do
+    {:ok, candidates} = Pipelines.Releases.candidate_pipelines(tenant.id)
+    forged = Map.put(request("shop.local", "GET", "/other", monitor()), :api_access, "forged")
+
+    assert {:ok, tracked, [applied]} =
+             Pipelines.Engine.apply_pipelines(forged, tenant.id, candidate_pipelines: candidates)
 
     refute Map.has_key?(tracked, :api_access)
     assert applied.result.refused

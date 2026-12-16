@@ -136,6 +136,10 @@ defmodule Alternera.Pipelines.Engine do
   This avoids pipeline evaluation for hosts that don't match any pipeline's host_pattern.
   """
   def apply_pipelines(request, tenant_id, opts \\ []) do
+    # `:api_access` is `apply_served/3`'s decision alone: one the request
+    # arrives with, from wherever, is dropped on either path.
+    request = Map.delete(request, :api_access)
+
     if Keyword.has_key?(opts, :candidate_pipelines) do
       steps_possible!(opts)
       apply_given(request, tenant_id, opts)
@@ -187,6 +191,10 @@ defmodule Alternera.Pipelines.Engine do
   # run, `Pipelines.Triggers.Run`): they run interpreted, with no host
   # check, whatever the request's host. Their Call steps find their
   # callees in the set the request's environment serves (`served_set/2`).
+  # No API checks access here: the request is the trigger's own (a
+  # schedule, a queue message), not a client's to one of the API's hosts,
+  # and the H1 forwarder passes candidates only for such a run
+  # (`pipeline_opts/1`).
   defp apply_given(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
     opts = Keyword.put(opts, :evaluation_mode, :interpreted)
@@ -260,11 +268,7 @@ defmodule Alternera.Pipelines.Engine do
   # grant by a scope the client holds marks it (`:api_access`), and a
   # matched pipeline's own access block then steps aside
   # (`Pipelines.Access.allows?/2`).
-  #
-  # `:api_access` is this decision's alone: one the request arrives with,
-  # from wherever, is dropped before it is made.
   defp apply_served(request, tenant_id, opts) do
-    request = Map.delete(request, :api_access)
     served = Pipelines.EnvironmentReleases.served(request)
 
     case api_access(request, tenant_id, served) do
