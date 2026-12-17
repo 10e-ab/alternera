@@ -515,6 +515,9 @@ defmodule Alternera.Conversations.Threads do
         tenant: message.tenant_id
       )
 
+  # A claim that cannot be taken back stays: it counts against the
+  # member's and the person's limits until its hour is over, though no
+  # mail went. That errs toward fewer copies, never more.
   defp unclaim(message) do
     case set_copy(message, nil) do
       {:ok, message} ->
