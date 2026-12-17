@@ -164,6 +164,21 @@ defmodule AlterneraWeb.SaidByTest do
     assert recorder =~ ~r/^Kim Berg x+…$/
   end
 
+  test "a CRLF body is quoted line by line in both parts of the copy", ctx do
+    {:ok, _message, :sent} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "First line.\r\nSecond line.",
+        copy: true
+      })
+
+    assert_receive {:email, %{subject: "What you said" <> _} = mail}
+    assert mail.text_body =~ "> First line.\n> Second line."
+    refute mail.text_body =~ "\r"
+    assert mail.html_body =~ "First line.<br>Second line."
+  end
+
   test "without the copy ticked, nothing is mailed and the line says so", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
 

@@ -62,7 +62,7 @@ you in their name:
   copy; a log viewer can write down what was said but not mail it. The
   mail names you. One member mails at most 20 copies an hour, and one
   person is mailed at most 5 an hour from everyone together, across all
-  tenants. A message whose copy went can be
+  tenants, so copies from another tenant can use up their hour. A message whose copy went can be
   deleted only once the hour is over. When two people in People have the
   same name, written differently, the name is kept as typed, linked to
   neither, and no copy goes.

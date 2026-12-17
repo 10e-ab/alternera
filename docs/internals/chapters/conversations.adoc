@@ -79,7 +79,10 @@ recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
 mailed in the last hour, and the address had at most
 `@copies_per_person_hour` (5) from anyone, counted across every tenant
 with the address case-folded (`lower(copy_sent_to)` on both sides, in SQL, with its own partial
-index). The copy is claimed first (`copy_sent_to` set by
+index). Counting across tenants is deliberate: it caps
+unsolicited mail to one address, at the price that an admin of any
+tenant who records 5 copies to an address uses up that hour for every
+other tenant. The copy is claimed first (`copy_sent_to` set by
 `:copy_sent`), then the recorder's messages with `copy_sent_to` set and
 `copy_sent_at` within the hour are counted across every tenant (the
 limit guards the installation's one sender; a partial index on

@@ -694,7 +694,8 @@ defmodule Alternera.Conversations.Threads do
 
   defp first_name(name), do: name |> String.split() |> List.first() || name
 
-  defp quote_lines(text), do: text |> String.split("\n") |> Enum.map_join("\n", &("> " <> &1))
+  defp quote_lines(text),
+    do: text |> String.split(["\r\n", "\n"]) |> Enum.map_join("\n", &("> " <> &1))
 
   defp esc(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
