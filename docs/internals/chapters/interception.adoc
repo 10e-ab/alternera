@@ -1660,7 +1660,9 @@ was built under (`plugin_pins` in its metadata,
 each tenant whose active version was built under other pins, so a restart
 with unchanged settings recompiles nothing. Under test a write
 puts the test's own rows into a `ScopedEnv` override (`:plugin_switches`)
-of the calling process tree instead.
+of the calling process tree instead, and an installation switch drops
+the prepared pipelines of only the tenants the test's sandbox can read,
+not those of the async tests beside it.
 
 A plugin that is off takes the path of one that is not installed, with
 its own message (`PluginSwitches.reason_text/1`): `Runner.Prepare` marks
