@@ -164,6 +164,18 @@ defmodule AlterneraWeb.SaidByTest do
     assert recorder =~ ~r/^Kim Berg x+…$/
   end
 
+  test "a person's id names them however it is cased", ctx do
+    {:ok, message, :none} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        name: String.upcase(ctx.sam.id),
+        how: :call,
+        body: "By id."
+      })
+
+    assert message.author_person_id == ctx.sam.id
+    assert message.author_name == "Sam Cole"
+  end
+
   test "a CRLF body is quoted line by line in both parts of the copy", ctx do
     {:ok, _message, :sent} =
       Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
