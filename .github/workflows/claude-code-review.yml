@@ -128,7 +128,13 @@ jobs:
       # The action succeeds whenever the session ends, whether or not anything
       # reached the PR. The prompt requires one top-level comment on every run,
       # so none means the review was lost; fail so the check says so.
+      #
+      # An action that skips itself writes no transcript: it refuses to review a
+      # PR whose copy of this file differs from the default branch's, exits
+      # successfully, and starts no session. Nothing was lost then, so the check
+      # is skipped rather than failing every PR that edits this workflow.
       - name: Check that the review was posted
+        if: steps.claude-review.outputs.execution_file != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
