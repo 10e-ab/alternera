@@ -13,6 +13,8 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
+  alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.StreamTypes
   alias Alternera.TrafficRepo
 
@@ -26,6 +28,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   def record_inbound_open(attrs) do
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
+    would_refuse = inbound_would_refuse(attrs)
 
     db_record =
       %{
@@ -59,6 +62,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
       |> maybe_put(:key_exchange, attrs[:key_exchange])
       |> maybe_put(:client_offered_post_quantum, attrs[:client_offered_post_quantum])
+      |> maybe_put(:key_exchange_would_refuse, would_refuse)
       |> maybe_put(:client_id, dump_uuid(attrs[:client_id]))
       # Feature 029 (secure ingress): proxy-leg TLS + pinned client cert.
       |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
@@ -94,6 +98,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          tls_session_resumed: attrs[:tls_session_resumed],
          key_exchange: attrs[:key_exchange],
          client_offered_post_quantum: attrs[:client_offered_post_quantum],
+         key_exchange_would_refuse: would_refuse,
          proxy_cert_fingerprint: attrs[:proxy_cert_fingerprint],
          proxy_cert_subject: attrs[:proxy_cert_subject],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
@@ -370,6 +375,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   defp do_record_outbound_open(attrs, tenant_id) do
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
+    would_refuse = outbound_would_refuse(attrs)
 
     db_record =
       %{
@@ -401,6 +407,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
       |> maybe_put(:key_exchange, attrs[:key_exchange])
+      |> maybe_put(:key_exchange_would_refuse, would_refuse)
 
     spawn_open_writer(id, "outbound connection insert", fn ->
       # on_conflict: :nothing — same retry-idempotence rationale as the inbound
@@ -426,6 +433,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          alpn_protocol: attrs[:alpn_protocol],
          tls_session_resumed: attrs[:tls_session_resumed],
          key_exchange: attrs[:key_exchange],
+         key_exchange_would_refuse: would_refuse,
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
          server_cert_subject: attrs[:server_cert_subject],
          server_cert_issuer: attrs[:server_cert_issuer],
@@ -694,6 +702,34 @@ defmodule Alternera.Proxy.ConnectionRecorder do
        do: known_tenant_id
 
   defp ensure_string_uuid(_known, db_tenant_id), do: Ecto.UUID.cast!(db_tenant_id)
+
+  # `true` when the tenant's key exchange policy for the host is Require in
+  # report-only mode and the connection is not post-quantum, else `nil` (no
+  # column written). An outbound row names its host; an inbound one its SNI,
+  # else the host it was for. An inbound leg the policy cannot act on is
+  # never marked: passthrough (the client's TLS is with the upstream) and the
+  # secure ingress's own TLS (its tenant is known only after the handshake).
+  defp outbound_would_refuse(attrs),
+    do: would_refuse(attrs[:tenant_id], :upstream, attrs[:host], attrs)
+
+  defp inbound_would_refuse(%{connection_type: :passthrough}), do: nil
+  defp inbound_would_refuse(%{tls_to_proxy: true}), do: nil
+
+  defp inbound_would_refuse(attrs),
+    do:
+      would_refuse(attrs[:tenant_id], :client, attrs[:sni_hostname] || attrs[:target_host], attrs)
+
+  defp would_refuse(tenant_id, direction, host, attrs) when is_binary(tenant_id) do
+    mode = KeyExchangePolicy.mode(tenant_id, direction, host)
+
+    if KeyExchangePolicy.would_refuse?(
+         mode,
+         KeyExchange.kind(attrs[:tls_version], attrs[:key_exchange])
+       ),
+       do: true
+  end
+
+  defp would_refuse(_tenant_id, _direction, _host, _attrs), do: nil
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

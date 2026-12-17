@@ -125,6 +125,29 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
 
   @kind_order [:tls12, :classical, :mixed, :post_quantum, :unrecorded]
 
+  # The connections the key exchange policy marked as would refuse
+  # (`key_exchange_would_refuse`, written by the recorder under Require in
+  # report-only mode), by host. An inbound row's host is its SNI, else the
+  # host it asked for: the name the policy looked up.
+  defp would_refuse_sql(host, table, direction) do
+    """
+    SELECT LOWER(#{host}), '#{direction}', COUNT(*)::bigint,
+           COUNT(*) FILTER (WHERE NOT #{@tls13})::bigint,
+           MODE() WITHIN GROUP (ORDER BY key_exchange),
+           MAX(connected_at)
+    FROM #{table}
+    WHERE #{HostTrafficSummary.window_sql()}
+      AND key_exchange_would_refuse
+      AND #{host} IS NOT NULL AND #{host} <> ''
+    GROUP BY 1
+    """
+  end
+
+  @would_refuse_sources [
+    {"host", "outbound_connections", "upstream"},
+    {"COALESCE(NULLIF(sni_hostname, ''), target_host)", "inbound_connections", "client"}
+  ]
+
   @doc """
   The tenant's TLS hosts over `from..to`, one row per direction and host,
   with their connections counted by key exchange (`host_row/0`). Returns
@@ -190,6 +213,57 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
       })
     end)
     |> Enum.sort_by(&{&1.direction, &1.host})
+  end
+
+  @doc """
+  The hosts whose connections over `from..to` the key exchange policy
+  marked as would refuse (Require in report-only mode, and the connection
+  was not post-quantum), most connections first: per host its direction
+  (`:upstream` or `:client`), connections, how many of them were TLS 1.2,
+  the group most of them used and the last one's time.
+  """
+  @spec would_refuse(binary(), DateTime.t(), DateTime.t()) ::
+          {:ok,
+           [
+             %{
+               host: String.t(),
+               direction: :upstream | :client,
+               connections: pos_integer(),
+               tls12: non_neg_integer(),
+               group: String.t() | nil,
+               last_at: DateTime.t() | nil
+             }
+           ]}
+          | {:error, term()}
+  def would_refuse(tenant_id, %DateTime{} = from, %DateTime{} = to) do
+    params = HostTrafficSummary.window_params(tenant_id, from, to)
+
+    @would_refuse_sources
+    |> Enum.reduce_while({:ok, []}, fn {host, table, direction}, {:ok, acc} ->
+      case Repo.query(would_refuse_sql(host, table, direction), params) do
+        {:ok, %{rows: rows}} ->
+          {:cont, {:ok, acc ++ Enum.map(rows, &would_refuse_row/1)}}
+
+        {:error, error} ->
+          Logger.error("Failed to read the would-refuse #{table}: #{inspect(error)}")
+          {:halt, {:error, error}}
+      end
+    end)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.sort_by(rows, &{-&1.connections, &1.host})}
+      error -> error
+    end
+  end
+
+  defp would_refuse_row([host, direction, connections, tls12, group, last]) do
+    %{
+      host: host,
+      direction: String.to_existing_atom(direction),
+      connections: connections,
+      tls12: tls12,
+      group: group,
+      last_at: utc(last)
+    }
   end
 
   @doc """

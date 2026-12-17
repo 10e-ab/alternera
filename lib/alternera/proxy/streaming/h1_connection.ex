@@ -40,6 +40,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
   alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SsrfProtection
 
   @recv_timeout_default 60_000
@@ -1210,7 +1211,12 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         # No session is resumed, whatever the options say: OTP's ticket
         # store and session cache are shared by every tenant and client
         # identity on the node (see `UpstreamTlsResumption`).
-        opts = UpstreamTlsResumption.enforce(base_opts ++ tenant_opts ++ explicit_tls_opts)
+        # The tenant's options replace a base option of the same key
+        # (`versions` under a key exchange policy): `:ssl` reads the first.
+        opts =
+          UpstreamTlsResumption.enforce(
+            KeyExchangePolicy.over_base(base_opts, tenant_opts) ++ explicit_tls_opts
+          )
 
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
         # is measured separately from TLS negotiation for the outbound row's
@@ -1302,6 +1308,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
 
         reason
         |> CertificateVerifier.scrub_connect_error()
+        |> KeyExchangePolicy.explain_dial_error(opts)
         |> classify_tls_connect_error(host, expected_fp)
     end
   end

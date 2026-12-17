@@ -39,6 +39,7 @@ defmodule Alternera.Proxy.Connect do
   alias Alternera.Settings.Defaults
   alias Alternera.SSL.CertificateManager
   alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SsrfProtection
 
   # File streaming chunk size for mocked SSL file responses.
@@ -1059,6 +1060,18 @@ defmodule Alternera.Proxy.Connect do
       if alpn_protocols,
         do: [{:alpn_preferred_protocols, alpn_protocols} | ssl_opts],
         else: ssl_opts
+
+    # The tenant's key exchange policy for this host: under Require the
+    # groups narrow to the hybrids, so a client that offers none fails the
+    # handshake; a Classical only exception takes them out.
+    ssl_opts =
+      KeyExchangePolicy.over_base(
+        ssl_opts,
+        KeyExchangePolicy.server_ssl_options(
+          KeyExchangePolicy.mode(tenant_id, :client, host),
+          KeyExchangePolicy.minimum_tls(tenant_id)
+        )
+      )
 
     handshake_start = System.monotonic_time(:microsecond)
 

@@ -50,6 +50,19 @@ defmodule Alternera.ExportImport.SettingsRoundTripTest do
     ssl_verification_mode: :verify_none,
     ssl_skip_verification_hostnames: ["*.internal.example.com"],
     trusted_roots_dropped_policy: :disable,
+    key_exchange_upstream: :require,
+    key_exchange_upstream_report_only: false,
+    key_exchange_client: :require,
+    key_exchange_client_report_only: false,
+    minimum_tls_version: :tls13,
+    key_exchange_exceptions: [
+      %{
+        "pattern" => "legacy.example.com",
+        "direction" => "upstream",
+        "setting" => "allow_classical",
+        "reason" => "Old appliance"
+      }
+    ],
     body_inspect_max_bytes: 4096,
     body_matching_enabled: true,
     body_transformations_enabled: true,

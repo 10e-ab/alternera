@@ -12,6 +12,7 @@ defmodule Alternera.Accounts.Tenant do
     extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
   alias Alternera.Accounts.Hooks
+  alias Alternera.Accounts.KeyExchangeExceptions
   alias Alternera.HostPattern
   alias Alternera.Monitoring.SystemNotifications
   alias Alternera.Settings.Defaults
@@ -59,6 +60,13 @@ defmodule Alternera.Accounts.Tenant do
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
     :trusted_roots_dropped_policy,
+    # Post-quantum key exchange policy (Alternera.SSL.KeyExchangePolicy).
+    :key_exchange_upstream,
+    :key_exchange_upstream_report_only,
+    :key_exchange_client,
+    :key_exchange_client_report_only,
+    :minimum_tls_version,
+    :key_exchange_exceptions,
     # Streaming inspection cap — operator-tunable.
     :body_inspect_max_bytes,
     # Operator switch + cap for matching tests on the request body.
@@ -734,6 +742,12 @@ defmodule Alternera.Accounts.Tenant do
              end)
            end,
            on: [:update]
+
+    # Key exchange exceptions are stored as `KeyExchangeExceptions.validate/1`
+    # returns them (patterns lower-cased, text trimmed), whichever door they
+    # came through (the tab, MCP, an import): the proxy matches the stored
+    # pattern as it is, so `"legacy.example.com "` would never match.
+    change &__MODULE__.normalise_key_exchange_exceptions/2, on: [:create, :update]
   end
 
   validations do
@@ -989,6 +1003,52 @@ defmodule Alternera.Accounts.Tenant do
     attribute :ssl_skip_verification_hostnames, {:array, :string} do
       description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
       default []
+      public? true
+    end
+
+    # Post-quantum key exchange policy, read by Alternera.SSL.KeyExchangePolicy
+    attribute :key_exchange_upstream, :atom do
+      description "Key exchange on connections the proxy dials: prefer (offer the post-quantum hybrid first, fall back to classical) or require (only the hybrid groups and TLS 1.3)"
+      default :prefer
+      allow_nil? false
+      public? true
+      constraints one_of: [:prefer, :require]
+    end
+
+    attribute :key_exchange_upstream_report_only, :boolean do
+      description "With key_exchange_upstream require: mark a connection that is not post-quantum as would refuse instead of refusing it"
+      default true
+      allow_nil? false
+      public? true
+    end
+
+    attribute :key_exchange_client, :atom do
+      description "Key exchange on connections clients open to the proxy (sites and the forward proxy's TLS toward the client): prefer or require (refuse a client that offers no hybrid group)"
+      default :prefer
+      allow_nil? false
+      public? true
+      constraints one_of: [:prefer, :require]
+    end
+
+    attribute :key_exchange_client_report_only, :boolean do
+      description "With key_exchange_client require: mark a client that is not post-quantum as would refuse instead of refusing it"
+      default true
+      allow_nil? false
+      public? true
+    end
+
+    attribute :minimum_tls_version, :atom do
+      description "The lowest TLS version the proxy uses on a connection it dials or terminates for this tenant: tls12 or tls13"
+      default :tls12
+      allow_nil? false
+      public? true
+      constraints one_of: [:tls12, :tls13]
+    end
+
+    attribute :key_exchange_exceptions, {:array, :map} do
+      description "Per-host exceptions to the key exchange policy: maps with pattern (exact host or *.domain), direction (upstream or client), setting (allow_classical, classical_only or require) and reason"
+      default []
+      allow_nil? false
       public? true
     end
 
@@ -2341,6 +2401,23 @@ defmodule Alternera.Accounts.Tenant do
     :save_large_payload_to_file_domains,
     :ssl_skip_verification_hostnames
   ]
+
+  @doc false
+  def normalise_key_exchange_exceptions(changeset, _context) do
+    if Ash.Changeset.changing_attribute?(changeset, :key_exchange_exceptions) do
+      exceptions = Ash.Changeset.get_attribute(changeset, :key_exchange_exceptions) || []
+
+      case KeyExchangeExceptions.validate(exceptions) do
+        {:ok, normalised} ->
+          Ash.Changeset.force_change_attribute(changeset, :key_exchange_exceptions, normalised)
+
+        {:error, message} ->
+          Ash.Changeset.add_error(changeset, field: :key_exchange_exceptions, message: message)
+      end
+    else
+      changeset
+    end
+  end
 
   @doc false
   def validate_host_lists(changeset, _context) do

@@ -331,6 +331,10 @@ defmodule Alternera.Proxy.InboundConnection do
       description "Whether the client's hello listed a post-quantum group (ML-KEM); nil when the proxy did not see the hello's groups (only the reverse-site door and passthrough read them)"
     end
 
+    attribute :key_exchange_would_refuse, :boolean do
+      description "True when the tenant's key exchange policy is Require in report-only mode for this host and the connection was not post-quantum: enforced, it would have been refused. Nil otherwise"
+    end
+
     attribute :client_cert_fingerprint, :string do
       public? true
 

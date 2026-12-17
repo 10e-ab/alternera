@@ -216,6 +216,7 @@
         <:tab id="certificates" label="Domain" group="Certificates" />
         <:tab id="client_certificates" label="Upstream identity" group="Certificates" />
         <:tab id="ssl_verification" label="Verification" group="Certificates" />
+        <:tab id="key_exchange" label="Key exchange" group="Certificates" />
         <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
         <:tab
           id="variables"
@@ -369,6 +370,15 @@
             show_extract_form={@show_extract_cert_form}
             extract_form_data={@extract_form_data}
             viewer_params={@viewer_params}
+          />
+        <% "key_exchange" -> %>
+          <.live_component
+            module={KeyExchangeTab}
+            id="key-exchange-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+            timezone={@timezone}
+            leave_to={@leave_to}
           />
         <% "client_certificates" -> %>
           <.live_component

@@ -77,6 +77,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.WebSocketRecorder
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SsrfProtection
 
   @upstream_handshake_recv_timeout_ms 10_000
@@ -1358,7 +1359,10 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
             # client identity on the node (see `UpstreamTlsResumption`).
             tls_opts =
               UpstreamTlsResumption.enforce(
-                base_opts ++ Keyword.merge(tenant_opts, explicit_tls_opts)
+                KeyExchangePolicy.over_base(
+                  base_opts,
+                  Keyword.merge(tenant_opts, explicit_tls_opts)
+                )
               )
 
             upgrade_to_tls(tcp_sock, tls_opts, tls_timeout)
@@ -1384,7 +1388,13 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
       {:error, reason} ->
         _ = :gen_tcp.close(tcp_sock)
-        {:error, {:upstream_connect, CertificateVerifier.scrub_connect_error(reason)}}
+
+        reason =
+          reason
+          |> CertificateVerifier.scrub_connect_error()
+          |> KeyExchangePolicy.explain_dial_error(opts)
+
+        {:error, {:upstream_connect, reason}}
     end
   end
 

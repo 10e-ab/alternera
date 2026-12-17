@@ -860,6 +860,78 @@ the node.
 Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
 early data is the only thing a replayed ticket could replay.
 
+[[key-exchange-policy]]
+=== Key exchange policy
+
+A tenant's post-quantum policy is six `Tenant` attributes, cached in
+`SettingsCache` with its other settings: `key_exchange_upstream` and
+`key_exchange_client` (`:prefer` or `:require`), a report-only flag for
+each (`key_exchange_upstream_report_only`,
+`key_exchange_client_report_only`, `true` by default),
+`minimum_tls_version` (`:tls12` or `:tls13`) and `key_exchange_exceptions`,
+a list of maps with `pattern`, `direction` (`upstream` or `client`),
+`setting` (`allow_classical`, `classical_only` or `require`) and `reason`.
+`Accounts.KeyExchangeExceptions.validate/1` checks the list when it is
+saved: a pattern the verification skip list accepts (exact or
+`*.domain`), lower-cased, a reason, and one exception per pattern and
+direction.
+
+`SSL.KeyExchangePolicy.mode/3` turns the settings, a direction and a host
+into one of four modes. An exception for the host decides first (an exact
+pattern over a wildcard, a longer wildcard over a shorter one):
+`allow_classical` is `:prefer`, `classical_only` is `:classical_only`,
+`require` is `:require` whatever the report-only flag says. Otherwise the
+direction's setting gives `:prefer`, or for Require `:report` with
+report-only on and `:require` with it off. A leg with no tenant is
+`:prefer`.
+
+The modes become `:ssl` options. `:prefer` and `:report` keep OTP's
+groups, which offer `x25519mlkem768` first; `:require` sets
+`versions: [:"tlsv1.3"]` and `supported_groups` to the hybrids OTP has of
+`x25519mlkem768`, `secp256r1mlkem768` and `secp384r1mlkem1024`;
+`:classical_only` sets `supported_groups` to OTP's default groups with
+every ML-KEM one taken out. A `minimum_tls_version` of `:tls13` adds
+`versions: [:"tlsv1.3"]` to every mode. `:ssl` reads the first of two
+options with one key, so the options go in through
+`KeyExchangePolicy.over_base/2`, which drops the base's option of the same
+key, and, where the result is TLS 1.3 alone, the TLS 1.2 options `:ssl`
+refuses beside it (`reuse_sessions`, `secure_renegotiate` and the like;
+`{:options, :incompatible, …}` otherwise). `UpstreamTlsResumption.enforce/1`
+likewise leaves `reuse_sessions: false` out of a TLS 1.3 only dial.
+
+Where each direction is applied:
+
+* *Upstream*: `CertificateVerifier.get_ssl_options_with_identity/3` appends
+  `KeyExchangePolicy.upstream_options/2` to the tenant's verification
+  options, so `H1Connection`, `H2Connector`, the WebSocket upstream and a
+  direct replay all dial under it. A dial that fails with an alert the
+  narrowing explains (`insufficient_security`; a `handshake_failure` the
+  server sent; `protocol_version`) is renamed by
+  `KeyExchangePolicy.explain_dial_error/2` to `{:key_exchange_refused, _}`
+  or `{:tls_version_refused, _}`, which `UpstreamFailure` words in the 502
+  body. The four policy keys other than the client ones are in
+  `SettingsCache`'s `@upstream_trust_keys`, so a change retires the
+  tenant's pools and holders like a verification change.
+* *Client*, reverse site: `ReverseProxy.Listener` already pauses at the
+  hello. Under `:require` a hello whose groups include no post-quantum one
+  is cancelled before a certificate is served, with
+  `[:alternera, :reverse_proxy, :handshake_refused]` and reason
+  `:key_exchange_required`; otherwise the mode's options join the
+  `:ssl.handshake_continue/3` options, which OTP applies to the server's
+  choice of version and group.
+* *Client*, intercepted `CONNECT`: `Connect.perform_ssl_handshake` and the
+  secure ingress's inner handshake (`inner_tls_options/4`) take the mode
+  for the `CONNECT` host, so under `:require` a client with no hybrid group
+  fails the handshake with `insufficient_security`.
+* Not covered: the secure ingress's outer handshake, whose tenant is known
+  only from the client certificate after it, and passthrough, where the
+  client's TLS is with the upstream.
+
+Under `:report` nothing changes on the wire; `ConnectionRecorder` marks the
+row (<<recording>>), and `Landscape.KeyExchangeInventory.would_refuse/3`
+reads the marked rows of the last 7 days, by host and direction, for the
+tenant page's *Would be refused* list.
+
 === Recording failures and expiry
 
 `Proxy.CertificateError` records verification failures in both

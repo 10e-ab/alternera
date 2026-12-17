@@ -97,6 +97,14 @@ defmodule Alternera.Proxy.UpstreamFailure do
     "TLS handshake failed - #{message}"
   end
 
+  def describe({:key_exchange_refused, _alert}),
+    do:
+      "the server refused a handshake that offered only a post-quantum key exchange, " <>
+        "which the tenant's key exchange policy requires"
+
+  def describe({:tls_version_refused, _alert}),
+    do: "the server cannot use TLS 1.3, which the tenant's minimum TLS version requires"
+
   def describe(:econnrefused), do: "connection refused"
   def describe(:nxdomain), do: "DNS name not found"
   def describe(:etimedout), do: "connection timed out"
@@ -141,6 +149,9 @@ defmodule Alternera.Proxy.UpstreamFailure do
       {:tls_alert, _} = alert ->
         {_type, message} = classify_tls_error(alert)
         "TLS handshake failed for #{host}:#{port} - #{message}"
+
+      {kind, _alert} = reason when kind in [:key_exchange_refused, :tls_version_refused] ->
+        "TLS handshake failed for #{host}:#{port} - #{describe(reason)}"
 
       # F14: the connect succeeded and the origin answered; it speaks only
       # HTTP/1.1. "Connect failed" would name the wrong step.

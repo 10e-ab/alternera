@@ -16,6 +16,10 @@ key exchange is the part to move first. The figures come from the key
 exchange the proxy records on every connection (see
 [Key exchange](monitor-tabs.md#key-exchange) in the Monitor).
 
+To act on what you find, a tenant admin can make the proxy require a
+post-quantum key exchange, with exceptions by host, on the tenant's
+[**Key exchange**](certificates.md#post-quantum-key-exchange) page.
+
 ## The figures
 
 - **Connections post-quantum**: the share of TLS connections whose key

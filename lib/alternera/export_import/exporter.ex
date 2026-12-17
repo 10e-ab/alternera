@@ -1092,7 +1092,13 @@ defmodule Alternera.ExportImport.Exporter do
     %{
       "ssl_verification_mode" => atom_to_string(tenant.ssl_verification_mode),
       "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || [],
-      "trusted_roots_dropped_policy" => atom_to_string(tenant.trusted_roots_dropped_policy)
+      "trusted_roots_dropped_policy" => atom_to_string(tenant.trusted_roots_dropped_policy),
+      "key_exchange_upstream" => atom_to_string(tenant.key_exchange_upstream),
+      "key_exchange_upstream_report_only" => tenant.key_exchange_upstream_report_only,
+      "key_exchange_client" => atom_to_string(tenant.key_exchange_client),
+      "key_exchange_client_report_only" => tenant.key_exchange_client_report_only,
+      "minimum_tls_version" => atom_to_string(tenant.minimum_tls_version),
+      "key_exchange_exceptions" => tenant.key_exchange_exceptions || []
     }
   end
 

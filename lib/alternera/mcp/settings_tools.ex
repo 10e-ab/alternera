@@ -171,6 +171,8 @@ defmodule Alternera.Mcp.SettingsTools do
       allowed_inbound_protocols, allowed_outbound_protocols, protocol_bridging,
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
       ssl_verification_mode, ssl_skip_verification_hostnames, trusted_roots_dropped_policy,
+      key_exchange_upstream, key_exchange_client (+ _report_only), minimum_tls_version,
+      key_exchange_exceptions,
       body_inspect_max_bytes,
       body_matching_enabled, body_transformations_enabled, body_match_max_bytes,
       spool_threshold_bytes, script_cache_max_entries, pipeline_error_detail,
@@ -247,6 +249,30 @@ defmodule Alternera.Mcp.SettingsTools do
       argument :trusted_roots_dropped_policy, :atom do
         description "What happens, for this tenant, to a root Mozilla removed from its root store: inherit (as the installation says) or disable (turned off for this tenant). Setting it here turns nothing off at once; set_tenant_trust_options also turns off the removed roots the tenant trusts now."
         constraints one_of: [:inherit, :disable]
+      end
+
+      argument :key_exchange_upstream, :atom do
+        description "Post-quantum key exchange when dialing: prefer or require"
+        constraints one_of: [:prefer, :require]
+      end
+
+      argument :key_exchange_upstream_report_only, :boolean do
+        description "Require only marks, does not refuse"
+      end
+
+      argument :key_exchange_client, :atom do
+        description "Same, for clients connecting to the proxy"
+        constraints one_of: [:prefer, :require]
+      end
+
+      argument :key_exchange_client_report_only, :boolean
+
+      argument :minimum_tls_version, :atom do
+        constraints one_of: [:tls12, :tls13]
+      end
+
+      argument :key_exchange_exceptions, {:array, :map} do
+        description "Whole list of {pattern, direction: upstream|client, setting: allow_classical|classical_only|require, reason}"
       end
 
       argument :body_inspect_max_bytes, :integer do

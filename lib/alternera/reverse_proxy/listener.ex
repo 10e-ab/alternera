@@ -71,6 +71,7 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.ReverseProxy.Ingress
   alias Alternera.SSL.ClientIdentity
   alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000
@@ -358,7 +359,29 @@ defmodule Alternera.ReverseProxy.Listener do
             # The hello's groups say whether the client could have done a
             # post-quantum key exchange; only this door pauses at the hello.
             offered_pq = KeyExchange.offers_post_quantum?(extensions[:elliptic_curves])
-            continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us)
+
+            mode =
+              KeyExchangePolicy.mode(entry.tenant_id, :client, SiteCache.Matcher.normalize(sni))
+
+            if KeyExchangePolicy.refuse_client_hello?(mode, offered_pq) do
+              refuse_classical_client(hello_socket, entry, sni)
+            else
+              policy_opts =
+                KeyExchangePolicy.server_ssl_options(
+                  mode,
+                  KeyExchangePolicy.minimum_tls(entry.tenant_id)
+                )
+
+              continue_handshake(
+                hello_socket,
+                entry,
+                sni,
+                offered_pq,
+                token,
+                started_us,
+                policy_opts
+              )
+            end
 
           :no_match ->
             Logger.warning(
@@ -379,7 +402,25 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us) do
+  # The tenant's key exchange policy is Require (enforced) for this site's
+  # host and the client's hello lists no post-quantum group: refused before
+  # any certificate is served, like an unmatched SNI.
+  defp refuse_classical_client(hello_socket, entry, sni) do
+    Logger.warning(
+      "[ReverseProxy.Listener] TLS client for #{inspect(SiteCache.Matcher.normalize(sni))} " <>
+        "offered no post-quantum key exchange and the tenant requires one — aborting"
+    )
+
+    emit_reverse(:handshake_refused, %{count: 1}, %{
+      reason: :key_exchange_required,
+      site_id: entry.site_id,
+      tenant_id: entry.tenant_id
+    })
+
+    _ = :ssl.handshake_cancel(hello_socket)
+  end
+
+  defp continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us, policy_opts) do
     with {:ok, cert_opts} <- site_cert_options(entry),
          {:ok, client_opts} <- client_certificate_options(entry) do
       do_continue_handshake(
@@ -388,7 +429,7 @@ defmodule Alternera.ReverseProxy.Listener do
         {sni, offered_pq},
         token,
         started_us,
-        cert_opts ++ client_opts
+        cert_opts ++ client_opts ++ policy_opts
       )
     else
       {:error, reason} ->

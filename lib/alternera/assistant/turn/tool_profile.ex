@@ -116,6 +116,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
     "certificates" => :certificates,
     "client_certificates" => :certificates,
     "ssl_verification" => :certificates,
+    "key_exchange" => :certificates,
     "authorization" => :authorization,
     "variables" => :variables,
     "members" => :members,

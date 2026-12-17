@@ -38,6 +38,7 @@ defmodule AlterneraWeb.TenantShowLive do
     ClientsTab,
     EnvironmentsTab,
     GitConnectionSection,
+    KeyExchangeTab,
     MembersTab,
     NotificationsTab,
     ReverseSiteForm,
@@ -91,6 +92,7 @@ defmodule AlterneraWeb.TenantShowLive do
     "certificates" => "Domain certificates",
     "client_certificates" => "Upstream identity",
     "ssl_verification" => "Verification",
+    "key_exchange" => "Key exchange",
     "automock" => "Auto-mock and staleness",
     "environments" => "Environments",
     "git_repository" => "Git repository",
@@ -683,7 +685,7 @@ defmodule AlterneraWeb.TenantShowLive do
   # nothing unsaved, or the navigation's leave question would hold every
   # click while no bar shows it.
   defp forget_dirty_off_settings(socket) do
-    if socket.assigns.active_tab in ["assistant" | SettingsTab.pages()],
+    if socket.assigns.active_tab in ["assistant", "key_exchange" | SettingsTab.pages()],
       do: socket,
       else: assign(socket, :settings_dirty, 0)
   end
@@ -978,6 +980,17 @@ defmodule AlterneraWeb.TenantShowLive do
   def handle_info({:settings_tab_notify, {:dirty, count}}, socket) do
     socket = assign(socket, :settings_dirty, count)
     {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
+  end
+
+  # The key exchange policy form counts its unsaved changes like the
+  # settings pages, so the side navigation asks before it is left.
+  def handle_info({:key_exchange_tab_notify, {:dirty, count}}, socket) do
+    socket = assign(socket, :settings_dirty, count)
+    {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
+  end
+
+  def handle_info({:key_exchange_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
   end
 
   # A tenant saved here can change which entries exist (a rate-limit reset).
