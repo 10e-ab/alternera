@@ -136,6 +136,7 @@ person's id or their address, `said_at`, and `copy` to mail them a copy),
 and reads a person's two lists with `list_messages`' `which` (`said` or
 `about`). As in the composer, a name nobody in People has is added to
 People when the key belongs to a tenant admin, so check the spelling.
+An id that matches no one in People is refused, not kept as a name.
 
 ## Moving them between installations
 
