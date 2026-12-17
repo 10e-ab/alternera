@@ -40,6 +40,7 @@ defmodule Alternera.Resources.Records do
   require Ash.Sort
   require Logger
 
+  alias Alternera.CSVFormula
   alias Alternera.Resource.Verifiers.Expose
   alias Alternera.Resources.Registry
   alias Ash.Resource.Info, as: ResourceInfo
@@ -781,32 +782,16 @@ defmodule Alternera.Resources.Records do
 
   defp csv_text(nil), do: ""
   defp csv_text(%Decimal{} = value), do: Decimal.to_string(value, :normal)
-  defp csv_text(value) when is_binary(value), do: neutralise_formula(value)
+  # A text a tenant member wrote could run as a formula in the spreadsheet
+  # of whoever exports it: `CSVFormula` writes it as text, the import reads
+  # it back.
+  defp csv_text(value) when is_binary(value), do: CSVFormula.neutralise(value)
   defp csv_text(value) when is_atom(value), do: Atom.to_string(value)
   defp csv_text(value) when is_number(value), do: to_string(value)
   defp csv_text(%Date{} = value), do: Date.to_iso8601(value)
   defp csv_text(%DateTime{} = value), do: DateTime.to_iso8601(value)
   defp csv_text(%Time{} = value), do: Time.to_iso8601(value)
   defp csv_text(value), do: Jason.encode!(value)
-
-  # A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, a tab or a
-  # carriage return as a formula, so a text that a tenant member wrote could
-  # run in the spreadsheet of whoever exports it. Such a text is written with
-  # a leading `'`, which the spreadsheet shows as text, and an import takes
-  # the `'` off again (`restore_formula/1`). A text already starting with
-  # `'`s before such a character gets one more, so the round trip gives back
-  # every value exactly. Numbers, dates and the like are never prefixed.
-  @formula_like ~r/\A'*[=+\-@\t\r]/
-
-  defp neutralise_formula(text) do
-    if Regex.match?(@formula_like, text), do: "'" <> text, else: text
-  end
-
-  defp restore_formula("'" <> rest = text) do
-    if Regex.match?(@formula_like, rest), do: rest, else: text
-  end
-
-  defp restore_formula(text), do: text
 
   defp belongs_to(entry, attribute) do
     Enum.find(ResourceInfo.relationships(entry.module), fn rel ->
@@ -860,7 +845,7 @@ defmodule Alternera.Resources.Records do
                 Enum.all?(values, &(String.trim(&1) == ""))
               end)
               |> Enum.map(fn {values, line} ->
-                {line, Enum.map(values, &restore_formula/1)}
+                {line, Enum.map(values, &CSVFormula.restore/1)}
               end)
 
             {:ok, columns, lines}

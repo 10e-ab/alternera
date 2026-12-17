@@ -61,7 +61,10 @@ endpoints.
 
 The page shows the tenant's systems as a **List** or as a **Map**, and
 under them the hosts the traffic reached that no system has named yet. The
-figures cover the last 7 days.
+figures cover the last 7 days. Beside it, [**People**](people.md) lists
+who has a say about the systems, and
+[**Quantum readiness**](quantum-readiness.md) which of them still agree a
+classical key exchange.
 
 One filter above the list and the map narrows both:
 
@@ -138,7 +141,13 @@ says so and shows no figures rather than zeros.
 The name and the line under it are edited in place: click, type, and the
 page saves when you leave the field and shows **Saved**. Under the tabs, on
 every tab, a card shows its **Stage**, **Importance**, **Kind** (click it
-to change it), **Owner** and **Last call**.
+to change it), **Owner**, **Last call** and **Key exchange**: whether its
+hosts agreed a post-quantum key exchange over the last 7 days, and how
+many did not ("Classical, 2 hosts not post-quantum, 1 on TLS 1.2"). A host
+counts as not post-quantum when either direction, the proxy's call to it
+or a client's connection to the proxy for it, agreed a classical one.
+Click it to open [**Quantum readiness**](app:/quantum-readiness) found to
+the system.
 
 **About** holds three short texts, **What it is**, **What we use it for**
 and **Good to know**, each edited in place the same way, and **How it is

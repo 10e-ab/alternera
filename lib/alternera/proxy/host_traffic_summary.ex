@@ -76,6 +76,14 @@ defmodule Alternera.Proxy.HostTrafficSummary do
     AND (id >= $2 OR disconnected_at IS NULL OR disconnected_at >= $4)
   """
 
+  @doc """
+  The window's `WHERE` clause over a connection table, with `$1` to `$4`
+  bound by `window_params/3`: the rows alive during the window. Shared with
+  `Landscape.KeyExchangeInventory`, so both count the same connections.
+  """
+  @spec window_sql() :: String.t()
+  def window_sql, do: @window_sql
+
   defp outbound_sql(group) do
     """
     SELECT host, #{port_column(group, "port")},
@@ -154,7 +162,9 @@ defmodule Alternera.Proxy.HostTrafficSummary do
     end
   end
 
-  defp window_params(tenant_id, from, to) do
+  @doc "The four parameters `window_sql/0` binds, for `tenant_id` over `from..to`."
+  @spec window_params(binary(), DateTime.t(), DateTime.t()) :: [term()]
+  def window_params(tenant_id, from, to) do
     [
       Ecto.UUID.dump!(to_string(tenant_id)),
       Ecto.UUID.dump!(UUIDv7.from_datetime(from)),

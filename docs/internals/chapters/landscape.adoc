@@ -146,6 +146,56 @@ per host, and the partitioned exchange index on `outbound_connection_id`
 does not lead with the tenant. The flows come from the recorded calls
 instead (<<landscape-calls>>).
 
+=== Key exchange inventory
+
+`Landscape.KeyExchangeInventory` is the crypto inventory behind the
+Quantum readiness view (`AlterneraWeb.QuantumReadinessLive`,
+`/quantum-readiness`). It reads the `key_exchange` and `tls_version`
+the recorder writes on every connection row, over the same window as the
+traffic (`HostTrafficSummary.window_sql/0` and `window_params/3`, made
+public for it), with three `GROUP BY` reads grouped by host and port:
+`outbound_connections` and the passthrough rows of `inbound_connections`
+for the upstream direction (a tunnel's key exchange is the one the client
+agreed with the host), and the other `inbound_connections`, by
+`target_host` or else `sni_hostname`, for the inbound one. Rows without a
+TLS version are left out, and so are inbound rows that named no host
+(neither a target host nor an SNI, a client dialling an address). Hosts
+are read with `LOWER`, as system host patterns are stored, so a host
+spelled in two cases is one row and matches its system.
+
+Each read counts a host's connections four ways in SQL, as
+`SSL.KeyExchange.kind/2` sorts one: post-quantum (the group names ML-KEM
+or Kyber, any case), classical (TLS 1.3 with another group), TLS 1.2 (any
+version other than TLS 1.3, which agrees no post-quantum group), and
+unrecorded (TLS 1.3 with no group, recorded before the group was). It
+also gathers the groups, the TLS versions and the last `connected_at` of
+a classical connection. `entries/3` gives the hosts to systems with the
+matcher, trying the bare host and then each port, and makes one entry per
+system and direction, a host no system claims one of its own. An entry
+is post-quantum, mixed, classical, TLS 1.2 or unrecorded by `kind/1`,
+which ignores unrecorded connections unless there is nothing else.
+`clients/3` counts the clients whose `client_offered_post_quantum` was
+never true, a client being its `client_id`, else its address. `export/2`
+writes the entries as CSV (`NimbleCSV.RFC4180`) or JSON, one line per
+host. A host name comes from what a client sent and a system's name from a
+tenant member, so a CSV text cell that a spreadsheet would run as a formula
+gets a leading `'` (`Alternera.CSVFormula`, shared with the resource
+records' CSV).
+
+A system's page (`SystemsLive.Show`) shows the same facts as one field of
+its facts strip. It reads every host row of the tenant with `read/3`,
+beside the overview, and `for_system/3` picks the system's own with the
+matcher of the moment, both directions together: the kind of their summed
+counts, and the hosts in all, with a recorded key exchange, not wholly
+post-quantum, and on TLS 1.2, a host seen in both directions once. The
+field links to the view with `?find=` set to the system's name, which the
+view takes as its Search filter.
+
+A failed read is logged and returned as an error, and the view says so
+and shows no figures. Measured on a development database: about 9 ms
+warm, 38 ms cold, for the inventory and the client count of a tenant with
+6,507 outbound and 13,344 inbound connections, 7 days.
+
 [[landscape-calls]]
 === Calls
 

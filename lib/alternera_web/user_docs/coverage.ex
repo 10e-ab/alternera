@@ -210,6 +210,13 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "systems_live/show.html.heex"
     ),
     page.(:people, AlterneraWeb.PeopleLive, "/people", :people, "people_live.html.heex"),
+    page.(
+      :quantum_readiness,
+      AlterneraWeb.QuantumReadinessLive,
+      "/quantum-readiness",
+      :quantum_readiness,
+      "quantum_readiness_live.html.heex"
+    ),
     page.(:home, AlterneraWeb.HomeLive, "/home", :home, "home_live.html.heex"),
     page.(
       :person_page,
