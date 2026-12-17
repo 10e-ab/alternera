@@ -104,8 +104,8 @@ defmodule Alternera.DeployDefaultsTest do
       assert length(clones) == 2
       assert dockerfile =~ ~r/ARG H2SPEC_COMMIT=[0-9a-f]{40}\n/
       assert dockerfile =~ ~r/ARG TESTSSL_COMMIT=[0-9a-f]{40}\n/
-      assert dockerfile =~ ~S(test "$(git rev-parse HEAD\)" = "${H2SPEC_COMMIT}")
-      assert dockerfile =~ ~S(test "$(git -C /src/testssl rev-parse HEAD\)" = "${TESTSSL_COMMIT}")
+      assert dockerfile =~ ~S|test "$(git rev-parse HEAD)" = "${H2SPEC_COMMIT}"|
+      assert dockerfile =~ ~S|test "$(git -C /src/testssl rev-parse HEAD)" = "${TESTSSL_COMMIT}"|
     end
   end
 end

@@ -521,7 +521,8 @@ defmodule Alternera.Mcp.PipelineRefactorToolsTest do
                )
 
       created = Enum.find(changes, &(&1[:create] == true))
-      assert created.text =~ "as_client_id: #{client.id}"
+      # The YAML writer quotes an id that reads as a number (`0b7e…`, `12e4…`).
+      assert created.text =~ ~r/as_client_id: '?#{client.id}'?\n/
       assert created.text =~ "as_client_name: stock pipelines"
       refute created.text =~ "tenant_id"
     end
