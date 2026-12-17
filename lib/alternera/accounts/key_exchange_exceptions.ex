@@ -40,10 +40,10 @@ defmodule Alternera.Accounts.KeyExchangeExceptions do
   def validate(_), do: {:error, "Exceptions must be a list."}
 
   defp validate_exception(exception) when is_map(exception) do
-    pattern = exception |> get("pattern") |> trim() |> String.downcase()
-    direction = exception |> get("direction") |> trim()
-    setting = exception |> get("setting") |> trim()
-    reason = exception |> get("reason") |> trim()
+    pattern = exception |> get("pattern", :pattern) |> trim() |> String.downcase()
+    direction = exception |> get("direction", :direction) |> trim()
+    setting = exception |> get("setting", :setting) |> trim()
+    reason = exception |> get("reason", :reason) |> trim()
 
     cond do
       pattern == "" ->
@@ -93,7 +93,8 @@ defmodule Alternera.Accounts.KeyExchangeExceptions do
     Alternera.HostPattern.validate(pattern, tiers: [:exact, :suffix]) == :ok
   end
 
-  defp get(map, key), do: Map.get(map, key) || Map.get(map, String.to_existing_atom(key))
+  # From a form or an import the keys are strings; from code, atoms.
+  defp get(map, key, atom_key), do: Map.get(map, key) || Map.get(map, atom_key)
   defp trim(value) when is_binary(value), do: String.trim(value)
   defp trim(_), do: ""
 end
