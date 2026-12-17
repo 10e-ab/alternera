@@ -175,7 +175,9 @@ travels as a request's id, type, title and submission time, a system's key
 or a person's name, a file's bytes as base64. The import runs after the
 requests, finds an imported request by type, title and submission time,
 leaves a record it already has, and refuses one whose subject is nowhere,
-as a warning.
+as a warning. A copy's `copy_sent_at` within the last hour is moved back
+to just over an hour ago: the copy limits count it across every tenant,
+and a copy an import brings was not mailed from here.
 
 === Mail
 
