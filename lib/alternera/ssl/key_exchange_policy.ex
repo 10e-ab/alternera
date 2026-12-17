@@ -34,6 +34,8 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   under `:report` would have been refused.
   """
 
+  require Logger
+
   alias Alternera.Accounts.KeyExchangeExceptions
   alias Alternera.SSL.HostnameMatcher
   alias Alternera.SSL.KeyExchange
@@ -221,8 +223,16 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   @spec server_ssl_options(mode(), :tls12 | :tls13) :: keyword()
   def server_ssl_options(mode, minimum_tls), do: ssl_options(mode, minimum_tls)
 
-  defp ssl_options(:require, _minimum_tls),
-    do: [versions: [:"tlsv1.3"], supported_groups: hybrid_groups()]
+  # On a runtime without the ML-KEM groups (OTP before 28, or an OpenSSL
+  # without them) the list is empty: `:ssl` then refuses the options
+  # (`{:options, {:supported_groups, :none_valid}}`), so the leg fails closed
+  # rather than falling back to a classical group, and
+  # `explain_dial_error/2` names why.
+  defp ssl_options(:require, _minimum_tls) do
+    groups = hybrid_groups()
+    if groups == [], do: warn_no_hybrid_groups()
+    [versions: [:"tlsv1.3"], supported_groups: groups]
+  end
 
   defp ssl_options(:classical_only, minimum_tls),
     do: [versions: versions(minimum_tls), supported_groups: classical_groups()]
@@ -233,11 +243,27 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   defp versions(:tls13), do: [:"tlsv1.3"]
   defp versions(_tls12), do: [:"tlsv1.3", :"tlsv1.2"]
 
-  @doc "The hybrid groups this OTP offers, best first."
-  @spec hybrid_groups() :: [atom()]
-  def hybrid_groups do
-    available = :ssl.groups()
-    Enum.filter(@hybrid_groups, &(&1 in available))
+  @doc """
+  The hybrid groups this OTP offers, best first; `available` is for tests.
+  Empty on a runtime without ML-KEM.
+  """
+  @spec hybrid_groups([atom()]) :: [atom()]
+  def hybrid_groups(available \\ :ssl.groups()),
+    do: Enum.filter(@hybrid_groups, &(&1 in available))
+
+  # Once per node: every Require leg fails until the runtime changes, and a
+  # log line per dial would drown the rest.
+  defp warn_no_hybrid_groups do
+    unless :persistent_term.get({__MODULE__, :no_hybrid_warned}, false) do
+      :persistent_term.put({__MODULE__, :no_hybrid_warned}, true)
+
+      Logger.error(
+        "Key exchange policy: this runtime offers no post-quantum group " <>
+          "(#{Enum.join(@hybrid_groups, ", ")}); every connection under Require is refused"
+      )
+    end
+
+    :ok
   end
 
   @doc "OTP's default groups with every post-quantum one taken out."
@@ -250,7 +276,10 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   minimum version), and the server answered with the alert a server sends
   when it shares no group (`insufficient_security`, or a `handshake_failure`
   it sent) or no version (`protocol_version`). Then `{:key_exchange_refused, alert}` or
-  `{:tls_version_refused, alert}`; any other error is returned as it is.
+  `{:tls_version_refused, alert}`. A Require dial on a runtime without the
+  ML-KEM groups, refused by `:ssl` before a byte was sent, is
+  `{:key_exchange_refused, :no_post_quantum_group}`. Any other error is
+  returned as it is.
   """
   @spec explain_dial_error(term(), list()) :: term()
   def explain_dial_error({:tls_alert, {:insufficient_security, _}} = alert, opts) do
@@ -272,6 +301,16 @@ defmodule Alternera.SSL.KeyExchangePolicy do
       tls13_only?(opts) -> {:tls_version_refused, alert}
       true -> alert
     end
+  end
+
+  # Require on a runtime without ML-KEM: `:ssl` refused the empty group
+  # list before a byte was sent (see `ssl_options/2`). The dialers scrub
+  # the error first (`CertificateVerifier.scrub_connect_error/1` redacts an
+  # option's value), so only the key is matched.
+  def explain_dial_error({:options, {:supported_groups, _}} = reason, opts) do
+    if List.keyfind(opts, :supported_groups, 0) == {:supported_groups, []},
+      do: {:key_exchange_refused, :no_post_quantum_group},
+      else: reason
   end
 
   def explain_dial_error(reason, _opts), do: reason

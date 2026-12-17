@@ -61,6 +61,24 @@ defmodule Alternera.SSL.KeyExchangePolicyDialersTest do
              "offered only a post-quantum key exchange"
   end
 
+  # `supported_groups: []` is what Require hands `:ssl` on a runtime
+  # without ML-KEM; the dial must fail closed and say so.
+  test "an HTTP/2 dial on a runtime with no hybrid group says so", %{
+    tenant: tenant,
+    port: port
+  } do
+    assert {:error, reason} =
+             H2Connector.open("localhost", port, :https,
+               tenant_id: tenant.id,
+               reverse_trusted?: true,
+               connect_timeout_ms: 2_000,
+               tls_opts: [verify: :verify_none, supported_groups: []]
+             )
+
+    assert UpstreamFailure.dial_failure_body("localhost", port, reason) =~
+             "runtime offers no post-quantum key exchange"
+  end
+
   test "a WebSocket upgrade answers 502 with the policy named", %{tenant: tenant, port: port} do
     {proxy_inbound, client} = socket_pair()
 

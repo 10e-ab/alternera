@@ -909,7 +909,12 @@ Where each direction is applied:
   server sent; `protocol_version`) is renamed by
   `KeyExchangePolicy.explain_dial_error/2` to `{:key_exchange_refused, _}`
   or `{:tls_version_refused, _}`, which `UpstreamFailure` words in the 502
-  body. The four policy keys other than the client ones are in
+  body. On a runtime without the ML-KEM groups `hybrid_groups/0` is empty
+  and Require hands `:ssl` `supported_groups: []`, which it refuses
+  (`{:options, {:supported_groups, :none_valid}}`): the leg fails closed,
+  never falls back to a classical group, and is renamed
+  `{:key_exchange_refused, :no_post_quantum_group}`; the node logs it once
+  at error level. The four policy keys other than the client ones are in
   `SettingsCache`'s `@upstream_trust_keys`, so a change retires the
   tenant's pools and holders like a verification change.
 * *Client*, reverse site: `ReverseProxy.Listener` already pauses at the

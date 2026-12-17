@@ -194,6 +194,39 @@ defmodule Alternera.SSL.KeyExchangePolicyTest do
              ) == unknown_ca
     end
 
+    # A runtime without ML-KEM (OTP before 28, an OpenSSL without it):
+    # Require offers no group, `:ssl` refuses the options, and the leg fails
+    # closed with the policy named rather than an options error.
+    test "names Require on a runtime with no post-quantum group" do
+      assert KeyExchangePolicy.hybrid_groups([:x25519, :secp256r1]) == []
+      assert KeyExchangePolicy.hybrid_groups(:ssl.groups()) != []
+
+      empty = [versions: [:"tlsv1.3"], supported_groups: []]
+
+      assert {:error, {:options, {:supported_groups, :none_valid}} = refused} =
+               :ssl.connect(~c"localhost", 1, [verify: :verify_none] ++ empty, 1_000)
+
+      assert {:key_exchange_refused, :no_post_quantum_group} =
+               KeyExchangePolicy.explain_dial_error(refused, empty)
+
+      # The dialers redact the option's value before asking.
+      assert {:key_exchange_refused, :no_post_quantum_group} =
+               KeyExchangePolicy.explain_dial_error(
+                 {:options, {:supported_groups, :redacted}},
+                 empty
+               )
+
+      # The same error from options the policy did not empty is left alone.
+      assert KeyExchangePolicy.explain_dial_error(refused, supported_groups: [:nonsense]) ==
+               refused
+
+      assert UpstreamFailure.dial_failure_body(
+               "erp.example",
+               443,
+               {:tls_connect_failed, {:key_exchange_refused, :no_post_quantum_group}}
+             ) =~ "runtime offers no post-quantum key exchange"
+    end
+
     test "the 502 body says the policy refused it" do
       body =
         UpstreamFailure.dial_failure_body(

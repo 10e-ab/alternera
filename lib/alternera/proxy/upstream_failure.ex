@@ -97,6 +97,11 @@ defmodule Alternera.Proxy.UpstreamFailure do
     "TLS handshake failed - #{message}"
   end
 
+  def describe({:key_exchange_refused, :no_post_quantum_group}),
+    do:
+      "this proxy's runtime offers no post-quantum key exchange, which the tenant's " <>
+        "key exchange policy requires"
+
   def describe({:key_exchange_refused, _alert}),
     do:
       "the server refused a handshake that offered only a post-quantum key exchange, " <>
