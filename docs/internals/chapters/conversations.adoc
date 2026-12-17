@@ -101,7 +101,8 @@ for. The result is `:sent`, `{:not_sent, reason}` (a copy was asked for
 and did not go: `:no_person`, `:no_address`, `:mail_off`, `:no_member`,
 `:may_not_copy`, `:member_limit`, `:person_limit` or `:failed`) or
 `:none` (no copy asked for, a mail, or an assistant's word). The panel
-says the reason in its notice, and MCP `add_message` returns it as
+says the reason in a notice above the composer, where Add was pressed
+(a "Not added" error shows there too), and MCP `add_message` returns it as
 `copy_reason`. The mail
 (`Threads.copy_mail/6`) is from the configured sender named "…, for" the
 recorder, quotes the body, gives the time in the recorder's own `timezone` with its abbreviation, and

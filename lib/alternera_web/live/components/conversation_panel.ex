@@ -42,6 +42,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
        filter: "said",
        values: nil,
        error: nil,
+       add_error: nil,
        notice: nil,
        messages: [],
        people: [],
@@ -173,6 +174,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
          socket
          |> assign(
            error: nil,
+           add_error: nil,
            notice: copy_notice(copy, message),
            kind: "note",
            filter: filter_for(socket.assigns.subject, message, socket.assigns.filter)
@@ -185,7 +187,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           "Conversation: failed to add a message to #{inspect(socket.assigns.subject)}: #{inspect(error)}"
         )
 
-        {:noreply, assign(socket, error: "Not added: " <> ErrorMessage.human(error), notice: nil)}
+        {:noreply,
+         assign(socket, add_error: "Not added: " <> ErrorMessage.human(error), notice: nil)}
     end
   end
 
@@ -459,7 +462,6 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     ~H"""
     <div id={@id} class="alternera-conversation">
       <.callout :if={@error} kind={:error} id={"#{@id}-error"} class="mb-3">{@error}</.callout>
-      <.callout :if={@notice} kind={:warning} id={"#{@id}-notice"} class="mb-3">{@notice}</.callout>
 
       <p :if={@mail_address} class="alternera-mailto" id={"#{@id}-mailto"}>
         Mail about {@label} can be forwarded to
@@ -626,6 +628,13 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           </button>
         </div>
       </article>
+
+      <%!-- What became of the last Add shows by the composer, where Add was
+           pressed: at the top of a long conversation it was out of view. --%>
+      <.callout :if={@add_error} kind={:error} id={"#{@id}-add-error"} class="mb-3">
+        {@add_error}
+      </.callout>
+      <.callout :if={@notice} kind={:warning} id={"#{@id}-notice"} class="mb-3">{@notice}</.callout>
 
       <form
         id={"#{@id}-form"}

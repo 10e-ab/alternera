@@ -285,7 +285,7 @@ defmodule AlterneraWeb.SaidByTest do
   test "a day and time that do not read are refused", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
     said(view, "call", %{"who" => "Sam Cole", "day" => "", "time" => "", "body" => "Hi"})
-    assert has_element?(view, "#request-messages-error", "When must be a day and a time")
+    assert has_element?(view, "#request-messages-add-error", "When must be a day and a time")
   end
 
   test "without mail there is no copy to offer", ctx do

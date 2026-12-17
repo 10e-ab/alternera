@@ -69,7 +69,8 @@ you in their name:
 
 The message shows their name. Under it, **Recorded by** says who wrote it
 down and when, and whether they were mailed a copy. A copy that cannot be
-mailed leaves the message added and says why above the list.
+mailed leaves the message added and says why just above the box you
+wrote it in.
 
 ### Suggestions from the assistant
 
