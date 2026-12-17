@@ -70,25 +70,36 @@ message is added with `kind` the way it was said.
 
 With `copy` asked and a kind other than `:mail`, a copy goes only when the
 message is the found person's (`author_person_id` matches, so an
-assistant's own word is never mailed as someone else's), they have an `email`, `SystemSettings.email_enabled?/1`, and the
+assistant's own word is never mailed as someone else's), they have an `email`, `SystemSettings.email_enabled?/1`, the
+actor may send copies (`Threads.may_copy?/2`: `Message`'s generic
+`:may_copy` action, whose policy allows a `tenant_admin` or `test_admin`
+membership and holds a key to its role, so a log viewer records but
+never mails), the
 recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
-mailed in the last hour. The copy is claimed first (`copy_sent_to` set by
+mailed in the last hour, and the address had at most
+`@copies_per_person_hour` (5) from anyone, counted across every tenant
+with the address case-folded (`lower(copy_sent_to)` on both sides, in SQL, with its own partial
+index). The copy is claimed first (`copy_sent_to` set by
 `:copy_sent`), then the recorder's messages with `copy_sent_to` set and
 `copy_sent_at` within the hour are counted across every tenant (the
 limit guards the installation's one sender; a partial index on
 `author_user_id, copy_sent_at` where `copy_sent_to` is set, in every
 tenant, keeps it cheap), this one included, so adds
 running at once see each other's claims and together never pass the
-limit. A claim over the limit, a failed count or a mail that does not go
+limit; the person's count follows the member's in the same way. A claim
+over either limit, a failed count or a mail that does not go
 clears `copy_sent_to` and `copy_sent_at` again. The `:copy_sent` action
 is forbidden to every actor and run only by `Threads` with
 `authorize?: false`, so no one can clear their own copies to reset the
 count, and `:delete` refuses a message whose `copy_sent_at` is less than
 an hour old (`Validations.CopyHeld`), so deleting it gives no copy back. A message with no `author_user_id` (the
 system, a key with no user) sends no copy: there is no one to count it
-for. The result is `:sent`, `:not_sent` (a copy was asked for and did not
-go, a name with no one in People included) or `:none` (no copy asked for,
-a mail, or an assistant's word). The mail
+for. The result is `:sent`, `{:not_sent, reason}` (a copy was asked for
+and did not go: `:no_person`, `:no_address`, `:mail_off`, `:no_member`,
+`:may_not_copy`, `:member_limit`, `:person_limit` or `:failed`) or
+`:none` (no copy asked for, a mail, or an assistant's word). The panel
+says the reason in its notice, and MCP `add_message` returns it as
+`copy_reason`. The mail
 (`Threads.copy_mail/6`) is from the configured sender named "…, for" the
 recorder, quotes the body, gives the time in the recorder's own `timezone` with its abbreviation, and
 replies to `opts[:reply_to]`: the

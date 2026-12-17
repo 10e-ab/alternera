@@ -85,7 +85,7 @@ defmodule Alternera.Mcp.ConversationTools do
 
           with {:ok, subject} <- subject(tenant_id, actor, args),
                {:ok, message, copy} <- add(tenant_id, actor, subject, args) do
-            {:ok, message |> format_message() |> Map.put(:copy, copy)}
+            {:ok, message |> format_message() |> Map.merge(copy_fields(copy))}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("add the message", error)
@@ -375,4 +375,8 @@ defmodule Alternera.Mcp.ConversationTools do
       added: document.inserted_at
     }
   end
+
+  # A copy that did not go says why (`Threads.record_said/5`).
+  defp copy_fields({:not_sent, reason}), do: %{copy: :not_sent, copy_reason: reason}
+  defp copy_fields(copy), do: %{copy: copy}
 end

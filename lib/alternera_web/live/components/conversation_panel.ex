@@ -80,7 +80,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
       end
 
     socket
-    |> assign(mail_on?: SystemSettings.email_enabled?(), filter: filter)
+    |> assign(
+      mail_on?: SystemSettings.email_enabled?(),
+      may_copy?: Threads.may_copy?(socket.assigns.tenant_id, socket.assigns.current_user),
+      filter: filter
+    )
     |> then(&assign(&1, :values, fresh(&1)))
   end
 
@@ -293,10 +297,24 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp about(%{subject: {:system, _}, label: label}), do: label
   defp about(_assigns), do: nil
 
-  defp copy_notice(:not_sent, message),
-    do: "Added. The copy to #{message.author_name} could not be mailed; the log says why."
+  defp copy_notice({:not_sent, reason}, message),
+    do: "Added. No copy: " <> not_sent_words(reason, message.author_name) <> "."
 
   defp copy_notice(_copy, _message), do: nil
+
+  defp not_sent_words(:no_person, name), do: "#{name} is not one person in People"
+  defp not_sent_words(:no_address, name), do: "#{name} has no mail address"
+  defp not_sent_words(:mail_off, _name), do: "mail is off"
+  defp not_sent_words(:no_member, _name), do: "no member to count it for"
+  defp not_sent_words(:may_not_copy, _name), do: "only an admin can mail one"
+
+  defp not_sent_words(:member_limit, _name),
+    do: "you mailed #{Threads.copy_limits().member} copies in the last hour"
+
+  defp not_sent_words(:person_limit, name),
+    do: "#{name} was mailed #{Threads.copy_limits().person} copies in the last hour"
+
+  defp not_sent_words(:failed, name), do: "the mail to #{name} did not go; the log says why"
 
   # After an add, a person's page shows the list the new message is in.
   defp filter_for({:person, id}, %{author_person_id: id}, _filter), do: "said"
@@ -314,9 +332,10 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     end
   end
 
-  # Where a copy would go: the named person's address, when mail is on and
-  # what was said is not a mail of their own.
-  defp copy_to(%{mail_on?: true, how: how, values: values, people: people}) when how != "mail" do
+  # Where a copy would go: the named person's address, when mail is on, the
+  # member may send copies and what was said is not a mail of their own.
+  defp copy_to(%{mail_on?: true, may_copy?: true, how: how, values: values, people: people})
+       when how != "mail" do
     case named(values, people) do
       %{email: email} when is_binary(email) and email != "" -> email
       _ -> nil
@@ -389,12 +408,22 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp no_copy_hint(%{mail_on?: false}), do: "No copy can be mailed: mail is off."
 
-  defp no_copy_hint(%{values: values, people: people}) do
+  defp no_copy_hint(%{values: values, people: people} = assigns) do
     case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
-      {"", _} -> nil
-      {name, :ambiguous} -> "No copy: more than one person is called #{name}."
-      {_, %{name: name}} -> "No copy: #{name} has no mail address in People."
-      {name, nil} -> "No copy: #{name} has no mail address."
+      {"", _} ->
+        nil
+
+      {_, %{email: email}} when is_binary(email) and email != "" and not assigns.may_copy? ->
+        "No copy: only an admin can mail one."
+
+      {name, :ambiguous} ->
+        "No copy: more than one person is called #{name}."
+
+      {_, %{name: name}} ->
+        "No copy: #{name} has no mail address in People."
+
+      {name, nil} ->
+        "No copy: #{name} has no mail address."
     end
   end
 

@@ -79,20 +79,26 @@ defmodule Alternera.Mcp.ConversationToolsTest do
         email: "sam#{System.unique_integer([:positive])}@example.com"
       })
 
+    call = %{
+      on: "request",
+      id: ctx.request.id,
+      kind: :call,
+      author: "sam cole",
+      said_at: ~U[2026-12-16 14:30:00Z],
+      copy: true,
+      body: "Not between 01:00 and 03:00."
+    }
+
+    # A log viewer's key records it but mails no copy; an admin's mails one.
+    assert {:ok, %{copy: :not_sent, copy_reason: :may_not_copy, copy_sent_to: nil}} =
+             run(:add_message, call, ctx)
+
+    refute_received {:email, %{subject: "What you said" <> _}}
+
+    admin = TestHelpers.member_with_key(ctx.tenant, :tenant_admin)
+
     assert {:ok, %{kind: :call, author: "Sam Cole", copy: :sent} = said} =
-             run(
-               :add_message,
-               %{
-                 on: "request",
-                 id: ctx.request.id,
-                 kind: :call,
-                 author: "sam cole",
-                 said_at: ~U[2026-12-16 14:30:00Z],
-                 copy: true,
-                 body: "Not between 01:00 and 03:00."
-               },
-               ctx
-             )
+             run(:add_message, call, ctx, admin)
 
     assert said.recorded_by
     assert said.copy_sent_to == sam.email
@@ -115,14 +121,14 @@ defmodule Alternera.Mcp.ConversationToolsTest do
     assert {:ok, %{copy: :none}} =
              run(:add_message, %{on: "person", id: "Sam Cole", body: "Prefers a call."}, ctx)
 
-    assert {:ok, %{count: 2}} =
+    assert {:ok, %{count: 3}} =
              run(:list_messages, %{on: "person", id: "Sam Cole", which: "said"}, ctx)
 
     assert {:ok, %{count: 2, messages: messages}} =
              run(:list_messages, %{on: "person", id: "Sam Cole", which: "about"}, ctx)
 
     assert Enum.map(messages, & &1.body) == ["Summer.", "Prefers a call."]
-    assert {:ok, %{count: 3}} = run(:list_messages, %{on: "person", id: "Sam Cole"}, ctx)
+    assert {:ok, %{count: 4}} = run(:list_messages, %{on: "person", id: "Sam Cole"}, ctx)
   end
 
   test "the assistant's own word is never mailed as someone's", ctx do

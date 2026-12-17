@@ -42,6 +42,9 @@ defmodule Alternera.Conversations.Message do
 
   @kinds [:note, :question, :mail, :chat, :call, :meeting, :pasted, :assistant]
   @members [:tenant_admin, :test_admin, :log_viewer]
+  # Who may mail a person a copy: a log viewer may record what was said,
+  # not mail an outsider in the tenant's name.
+  @copy_senders [:tenant_admin, :test_admin]
 
   postgres do
     table "conversation_messages"
@@ -65,6 +68,13 @@ defmodule Alternera.Conversations.Message do
       # The hourly copy limit (`Threads`) counts a member's copies across
       # every tenant.
       index [:author_user_id, :copy_sent_at],
+        where: "copy_sent_to IS NOT NULL",
+        all_tenants?: true
+
+      # The hourly limit per person counts the copies to one address
+      # across every tenant.
+      index ["lower(copy_sent_to)", :copy_sent_at],
+        name: "conversation_messages_copy_recipient_index",
         where: "copy_sent_to IS NOT NULL",
         all_tenants?: true
     end
@@ -136,6 +146,11 @@ defmodule Alternera.Conversations.Message do
       accept [:copy_sent_to, :copy_sent_at]
     end
 
+    action :may_copy, :boolean do
+      description "Whether the actor may mail a person a copy of what they said."
+      run fn _input, _context -> {:ok, true} end
+    end
+
     update :settle do
       description "Mark one suggestion applied or dismissed."
       require_atomic? false
@@ -179,6 +194,11 @@ defmodule Alternera.Conversations.Message do
     # their own copies could reset the hourly copy limit.
     policy action(:copy_sent) do
       forbid_if always()
+    end
+
+    policy action(:may_copy) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: @copy_senders}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: @copy_senders}
     end
 
     # Their own, any member; anyone's, a tenant admin.

@@ -58,16 +58,18 @@ you in their name:
   ticked to start with. They answer the mail if it is wrong: with mail
   forwarded to Alternera, the answer lands in the same conversation in
   their name; without, it goes to you. A mail is never copied, since it
-  is their own word already. Any member can send a copy, not only an
-  admin; the mail names you, and one member mails at most 20 copies an
-  hour, across all their tenants. A message whose copy went can be
+  is their own word already. A tenant admin or test admin can send a
+  copy; a log viewer can write down what was said but not mail it. The
+  mail names you. One member mails at most 20 copies an hour, and one
+  person is mailed at most 5 an hour from everyone together, across all
+  tenants. A message whose copy went can be
   deleted only once the hour is over. When two people in People have the
   same name, written differently, the name is kept as typed, linked to
   neither, and no copy goes.
 
 The message shows their name. Under it, **Recorded by** says who wrote it
 down and when, and whether they were mailed a copy. A copy that cannot be
-mailed leaves the message added and says so above the list.
+mailed leaves the message added and says why above the list.
 
 ### Suggestions from the assistant
 

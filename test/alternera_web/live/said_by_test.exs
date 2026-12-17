@@ -5,7 +5,8 @@ defmodule AlterneraWeb.SaidByTest do
   else), how and when, the "Recorded by" line, the copy mailed to them
   with its reply address, a mail never copied, mail off, a person's page
   split into what they said and what is about them, the member's own time
-  zone, a person named by id or address, and the hourly limit on copies.
+  zone, a person named by id or address, and the hourly limits on copies:
+  per member, per person, and none from a log viewer.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -56,6 +57,20 @@ defmodule AlterneraWeb.SaidByTest do
       {:email, _} -> drain()
     after
       0 -> :ok
+    end
+  end
+
+  # `count` people in People with an address each, so one member's copies
+  # are not held back by any one person's limit.
+  defp people(tenant_id, actor, count) do
+    for n <- 1..count do
+      {:ok, person} =
+        People.create(tenant_id, actor, %{
+          name: "Person #{n}",
+          email: "person#{n}.#{System.unique_integer([:positive])}@example.com"
+        })
+
+      person
     end
   end
 
@@ -220,7 +235,7 @@ defmodule AlterneraWeb.SaidByTest do
     assert {:ok, nil} = People.get(ctx.tenant.id, ctx.admin, "Robin Gray")
 
     # A copy asked for with no one in People to send it to says so.
-    assert {:ok, _message, :not_sent} =
+    assert {:ok, _message, {:not_sent, :no_person}} =
              Threads.record_said(ctx.tenant.id, member, {:intake, ctx.request.id}, %{
                name: "Robin Gray",
                how: :call,
@@ -447,22 +462,26 @@ defmodule AlterneraWeb.SaidByTest do
         tenant: other.id
       )
 
-    {:ok, _sam} =
-      People.create(other.id, ctx.admin, %{name: "Sam Cole", email: ctx.sam.email})
+    {:ok, _robin} =
+      People.create(other.id, ctx.admin, %{name: "Robin Gray", email: "robin.gray@example.com"})
 
-    say = fn tenant_id, subject ->
+    say = fn tenant_id, subject, name ->
       Threads.record_said(tenant_id, ctx.admin, subject, %{
-        name: "Sam Cole",
+        name: name,
         how: :call,
         body: "Here and there.",
         copy: true
       })
     end
 
-    for _ <- 1..20,
-        do: assert({:ok, _message, :sent} = say.(ctx.tenant.id, {:intake, ctx.request.id}))
+    for person <- people(ctx.tenant.id, ctx.admin, 20),
+        do:
+          assert(
+            {:ok, _message, :sent} = say.(ctx.tenant.id, {:intake, ctx.request.id}, person.name)
+          )
 
-    assert {:ok, _message, :not_sent} = say.(other.id, {:intake, request.id})
+    assert {:ok, _message, {:not_sent, :member_limit}} =
+             say.(other.id, {:intake, request.id}, "Robin Gray")
   end
 
   test "a name two people share links to neither, so no copy goes to the wrong one", ctx do
@@ -480,7 +499,7 @@ defmodule AlterneraWeb.SaidByTest do
     assert has_element?(view, "#request-messages-no-copy", "more than one person")
     refute has_element?(view, "#request-messages-copy")
 
-    assert {:ok, message, :not_sent} =
+    assert {:ok, message, {:not_sent, :no_person}} =
              Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
                name: "Sam Cole",
                how: :call,
@@ -528,23 +547,120 @@ defmodule AlterneraWeb.SaidByTest do
 
   test "one member mails at most 20 copies an hour", ctx do
     subject = {:intake, ctx.request.id}
+    [last | people] = people(ctx.tenant.id, ctx.admin, 21)
 
-    say = fn ->
+    say = fn name ->
       Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
-        name: "Sam Cole",
+        name: name,
         how: :call,
         body: "Again.",
         copy: true
       })
     end
 
-    for _ <- 1..20, do: assert({:ok, _message, :sent} = say.())
-    assert {:ok, message, :not_sent} = say.()
+    for person <- people, do: assert({:ok, _message, :sent} = say.(person.name))
+    assert {:ok, message, {:not_sent, :member_limit}} = say.(last.name)
     assert message.copy_sent_to == nil
   end
 
+  test "one person is mailed at most 5 copies an hour, from every member together", ctx do
+    subject = {:intake, ctx.request.id}
+    other_admin = create_user(%{name: "Kim Lane"})
+    create_membership(other_admin, ctx.tenant, "test_admin")
+
+    say = fn actor ->
+      Threads.record_said(ctx.tenant.id, actor, subject, %{
+        name: "Sam Cole",
+        how: :call,
+        body: "Once more.",
+        copy: true
+      })
+    end
+
+    for _ <- 1..3, do: assert({:ok, _message, :sent} = say.(ctx.admin))
+    for _ <- 1..2, do: assert({:ok, _message, :sent} = say.(other_admin))
+    drain()
+
+    assert {:ok, message, {:not_sent, :person_limit}} = say.(other_admin)
+    assert message.copy_sent_to == nil
+    refute_received {:email, %{subject: "What you said" <> _}}
+
+    # The composer says which limit held the copy back.
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+
+    said(view, "call", %{
+      "who" => "Sam Cole",
+      "copy" => "true",
+      "body" => "One more time."
+    })
+
+    assert has_element?(
+             view,
+             "#request-messages-notice",
+             "No copy: Sam Cole was mailed 5 copies in the last hour."
+           )
+
+    # The address is the person, whatever its case and in any tenant.
+    other = create_tenant(%{name: "Third tenant"})
+    create_membership(ctx.admin, other, "tenant_admin")
+    {:ok, types} = Types.list(other.id, ctx.admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+    {:ok, request} =
+      Ash.create(
+        Alternera.Intakes.Intake,
+        %{intake_type_id: type.id, title: "Elsewhere"},
+        action: :start,
+        actor: ctx.admin,
+        tenant: other.id
+      )
+
+    {:ok, _sam} =
+      People.create(other.id, ctx.admin, %{name: "Sam Cole", email: String.upcase(ctx.sam.email)})
+
+    assert {:ok, _message, {:not_sent, :person_limit}} =
+             Threads.record_said(other.id, ctx.admin, {:intake, request.id}, %{
+               name: "Sam Cole",
+               how: :call,
+               body: "Elsewhere.",
+               copy: true
+             })
+  end
+
+  test "a log viewer records what was said but mails no copy", ctx do
+    viewer = create_user(%{name: "Lee Park"})
+    create_membership(viewer, ctx.tenant, "log_viewer")
+    refute Threads.may_copy?(ctx.tenant.id, viewer)
+    assert Threads.may_copy?(ctx.tenant.id, ctx.admin)
+
+    assert {:ok, message, {:not_sent, :may_not_copy}} =
+             Threads.record_said(ctx.tenant.id, viewer, {:intake, ctx.request.id}, %{
+               name: "Sam Cole",
+               how: :call,
+               body: "Viewed, not mailed.",
+               copy: true
+             })
+
+    assert {message.author_person_id, message.recorded_by, message.copy_sent_to} ==
+             {ctx.sam.id, "Lee Park", nil}
+
+    refute_received {:email, %{subject: "What you said" <> _}}
+
+    {:ok, view, _html} =
+      live(log_in_user(build_conn(), viewer), "/requests/#{ctx.request.id}?tab=conversation")
+
+    view |> element("#request-messages-kind-said") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{"message" => %{"who" => "Sam Cole"}})
+    |> render_change()
+
+    refute has_element?(view, "#request-messages-copy")
+    assert has_element?(view, "#request-messages-no-copy", "only an admin can mail one")
+  end
+
   test "a message no member can be counted for sends no copy", ctx do
-    assert {:ok, message, :not_sent} =
+    assert {:ok, message, {:not_sent, :no_member}} =
              Threads.record_said(ctx.tenant.id, %{system: true}, {:intake, ctx.request.id}, %{
                name: "Sam Cole",
                how: :call,
@@ -575,6 +691,30 @@ defmodule AlterneraWeb.SaidByTest do
       )
       |> Enum.map(fn {:ok, {:ok, _message, outcome}} -> outcome end)
 
+    # One person: their limit of 5 holds however many ask at once.
+    assert Enum.count(results, &(&1 == :sent)) <= 5
+  end
+
+  test "copies to many people asked for at once never pass the member's limit", ctx do
+    subject = {:intake, ctx.request.id}
+
+    results =
+      people(ctx.tenant.id, ctx.admin, 30)
+      |> Task.async_stream(
+        fn person ->
+          Threads.record_said(ctx.tenant.id, ctx.admin, subject, %{
+            name: person.name,
+            how: :call,
+            body: "At once, to many.",
+            copy: true
+          })
+        end,
+        max_concurrency: 30,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, {:ok, _message, outcome}} -> outcome end)
+
     assert Enum.count(results, &(&1 == :sent)) <= 20
+    assert Enum.all?(results, &(&1 in [:sent, {:not_sent, :member_limit}]))
   end
 end
