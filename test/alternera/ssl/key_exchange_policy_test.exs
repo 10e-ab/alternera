@@ -117,6 +117,11 @@ defmodule Alternera.SSL.KeyExchangePolicyTest do
       assert opts[:versions] == [:"tlsv1.3", :"tlsv1.2"]
       assert :x25519 in opts[:supported_groups]
       refute Enum.any?(opts[:supported_groups], &KeyExchange.post_quantum?/1)
+
+      # A TLS 1.3 minimum narrows the versions and keeps the classical groups.
+      tls13 = KeyExchangePolicy.upstream_ssl_options(:classical_only, :tls13)
+      assert tls13[:versions] == [:"tlsv1.3"]
+      assert tls13[:supported_groups] == opts[:supported_groups]
     end
 
     test "over_base/2 lets the added options replace the base's" do
