@@ -291,6 +291,7 @@ defmodule Alternera.ListFixtures do
     {key_exchange, attrs} = Map.pop(attrs, :key_exchange)
     {offered_pq, attrs} = Map.pop(attrs, :client_offered_post_quantum)
     {client_id, attrs} = Map.pop(attrs, :client_id)
+    {would_refuse, attrs} = Map.pop(attrs, :key_exchange_would_refuse)
 
     attrs =
       Map.merge(
@@ -315,6 +316,7 @@ defmodule Alternera.ListFixtures do
     |> force_attribute(:key_exchange, key_exchange)
     |> force_attribute(:client_offered_post_quantum, offered_pq)
     |> force_attribute(:client_id, client_id)
+    |> force_attribute(:key_exchange_would_refuse, would_refuse)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
@@ -381,6 +383,7 @@ defmodule Alternera.ListFixtures do
     {bytes, attrs} = pop_bytes(attrs)
     # Written by the recorder from the handshake; not on the create action.
     {key_exchange, attrs} = Map.pop(attrs, :key_exchange)
+    {would_refuse, attrs} = Map.pop(attrs, :key_exchange_would_refuse)
 
     attrs =
       Map.merge(
@@ -400,6 +403,7 @@ defmodule Alternera.ListFixtures do
     |> force_attribute(:close_reason, close_reason)
     |> force_attribute(:disconnected_at, disconnected_at)
     |> force_attribute(:key_exchange, key_exchange)
+    |> force_attribute(:key_exchange_would_refuse, would_refuse)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end

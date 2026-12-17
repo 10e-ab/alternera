@@ -1849,6 +1849,13 @@ adds `client_offered_post_quantum`, written only where the proxy reads the
 client's groups before answering: the reverse listener's paused handshake
 (`handshake: :hello`) and the passthrough ClientHello. Elsewhere it stays
 `nil`; the group the server chose does not say what the client offered.
+Both rows carry `key_exchange_would_refuse`, set by
+`ConnectionRecorder` itself (`true`, else left `nil`) when the tenant's key
+exchange policy for the row's host is Require in report-only mode and
+`KeyExchange.kind/2` puts the row at classical or TLS 1.2 (<<key-exchange-policy>>).
+An inbound row is looked up by its SNI, else its target host, and a
+passthrough row or one of the secure ingress's own TLS (`tls_to_proxy`)
+is never marked: the policy cannot act on those legs.
 The reverse site and HTTP/2 handler rows record the TLS version and
 cipher suite from the same call.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.

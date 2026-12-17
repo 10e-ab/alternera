@@ -31,6 +31,7 @@ defmodule Alternera.SSL.CertificateVerifier do
   alias Alternera.SSL.{
     ClientIdentityStore,
     HostnameMatcher,
+    KeyExchangePolicy,
     TrustStore,
     UpstreamCaCertificate,
     X509
@@ -129,6 +130,7 @@ defmodule Alternera.SSL.CertificateVerifier do
 
     with {:ok, ssl_settings} <- load_ssl_settings(tenant_id, cache_ssl_settings?),
          {:ok, ssl_opts} <- build_ssl_options(ssl_settings, hostname, tenant_id),
+         ssl_opts = ssl_opts ++ KeyExchangePolicy.upstream_options(tenant_id, hostname),
          {:ok, ssl_opts, fingerprint} <- attach_client_identity(ssl_opts, tenant_id, hostname) do
       {:ok, ssl_opts, fingerprint}
     else

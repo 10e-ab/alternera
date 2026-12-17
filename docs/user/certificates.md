@@ -7,7 +7,7 @@ verified: "0.9.0"
 ---
 
 This page covers the certificates that let the proxy read HTTPS and talk
-to upstreams, on the three pages of the
+to upstreams, on the four pages of the
 [tenant page](app:/tenants/{tenant})'s **Certificates** group:
 
 - the tenant CA, which signs the certificates the proxy shows to
@@ -18,13 +18,16 @@ to upstreams, on the three pages of the
   ([**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification));
 - upstream client certificates, the identities the proxy presents to
   servers that demand mutual TLS
-  ([**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)).
+  ([**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates));
+- the post-quantum key exchange policy, which decides whether a TLS
+  connection may fall back to a classical key exchange
+  ([**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange)).
 
 The certificate a client presents to the proxy is covered under
 [access certificates](members-and-clients.md#access-certificates),
 and the reverse proxy's own under
 [server certificates](reverse-proxy.md#server-certificates). None of
-the three tabs is gated. Every write on them needs the `tenant_admin`
+the four tabs is gated. Every write on them needs the `tenant_admin`
 role, and an upstream client certificate can only be changed on the
 tenant you are currently switched to: on another tenant's page the
 controls render but the save fails with a toast.
@@ -468,3 +471,61 @@ that holds it; the notification is resolved once the certificate is
 replaced, deleted or deactivated. What is checked and how the
 notification behaves is described under
 [notifications](notifications.md#tenant-notifications).
+
+## Post-quantum key exchange
+
+A TLS connection agrees a key with a *key exchange*. A classical one
+(X25519, P-256) could be broken by a future quantum computer, so traffic
+recorded today could be read later; a hybrid one (X25519 plus ML-KEM,
+`X25519MLKEM768`) stays safe. The proxy offers the hybrid first on every
+connection already, and the [Quantum readiness](quantum-readiness.md)
+page shows which hosts still end up classical. The
+[**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange) page
+decides what happens to those connections, for each side of the proxy:
+
+- **Upstream connections**, the ones the proxy dials (forward and
+  reverse traffic, pipeline calls, WebSockets).
+- **Client connections**, the TLS clients open to the proxy: a reverse
+  site's, and the forward proxy's own TLS toward a client whose HTTPS it
+  reads (on the plain listener and inside the secure ingress). The secure
+  ingress's own outer TLS and a passthrough tunnel are not covered: the
+  first is agreed before the proxy knows the tenant, and in the second the
+  client's TLS is with the upstream, not with the proxy.
+
+Each side is **Prefer post-quantum**, what the proxy has always done
+(the hybrid when the other end can, classical when it cannot), or
+**Require post-quantum**: only the hybrid groups and TLS 1.3. Require
+starts in **Report only**: connections still go through, and one that
+was not post-quantum is marked *would refuse* and listed under **Would
+be refused** for the last 7 days, with the reason (the group the server
+or client chose, or TLS 1.2). Turn report-only off when that list is
+empty or every host on it has an exception. Enforced, an upstream that
+cannot use the hybrid is answered with 502 *the server refused a
+handshake that offered only a post-quantum key exchange, which the
+tenant's key exchange policy requires*, and a reverse-site client whose hello offers no hybrid group
+is refused before any certificate is sent; the forward proxy's handshake
+with such a client fails.
+
+**Minimum TLS version** applies to both sides. At **TLS 1.3** an
+upstream that speaks only TLS 1.2 is answered with 502 *the server cannot
+use TLS 1.3*, and a TLS 1.2 client is refused.
+
+### Exceptions by host
+
+An exception names a host pattern (`legacy.example.com`, or
+`*.example.com` for every host below example.com), a direction and a
+reason, and replaces the side's setting for the hosts it matches. An
+exact host wins over a wildcard, and a longer wildcard over a shorter one.
+
+- **Allow classical**: Prefer for this host, exempt from Require.
+- **Classical only**: never offer the hybrid. For a server or client
+  that fails on the larger hello the hybrid needs. This is the only way
+  to turn post-quantum off, and only for a host.
+- **Require, enforced**: Require for this host even while the side is
+  report-only, for hosts that must already be post-quantum.
+
+**Add exception** on a row of **Would be refused** fills the new row in
+for that host. Exceptions are saved as soon as they are added or
+removed; the policy above is saved with the bar under it. A change
+applies to new connections: the upstream connections the proxy keeps
+open are closed and dialled again.

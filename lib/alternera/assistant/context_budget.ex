@@ -175,8 +175,8 @@ defmodule Alternera.Assistant.ContextBudget do
     # operations (`ApiDefinitions.Access`), with their descriptions cut to
     # the minimum; about 350 bytes (199,878 and 238,282 measured locally,
     # 199,925 and 238,330 in CI on the same commit).
-    config_only: %{tools: 199_950, count: 279},
-    masked: %{tools: 238_350, count: 321},
+    config_only: %{tools: 200_700, count: 279},
+    masked: %{tools: 239_100, count: 321},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

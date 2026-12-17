@@ -142,6 +142,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     access_certificates: {"members-and-clients", "access-certificates"},
     tenant_certificates: {"certificates", "tenant-ca"},
     ssl_verification: {"certificates", "ssl-verification"},
+    key_exchange: {"certificates", "post-quantum-key-exchange"},
     ssl_trusted_roots: {"certificates", "trusted-roots-for-a-tenant"},
     upstream_client_certificates: {"certificates", "upstream-client-certificates"},
     reverse_sites: {"reverse-proxy", "sites"},

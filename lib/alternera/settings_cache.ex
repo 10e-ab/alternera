@@ -702,7 +702,14 @@ defmodule Alternera.SettingsCache do
   # tenant's pools (`Hooks.retire_upstream_pools/1`). Every write of a tenant's
   # settings comes through `put_settings/4`: the save on this node, and the
   # periodic reload that brings in a save made on another node.
-  @upstream_trust_keys [:ssl_verification_mode, :ssl_skip_verification_hostnames]
+  @upstream_trust_keys [
+    :ssl_verification_mode,
+    :ssl_skip_verification_hostnames,
+    :key_exchange_upstream,
+    :key_exchange_upstream_report_only,
+    :minimum_tls_version,
+    :key_exchange_exceptions
+  ]
 
   defp put_settings(table, normalized_id, new_settings, op) do
     old_settings =
@@ -1004,7 +1011,13 @@ defmodule Alternera.SettingsCache do
       retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
       ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,
-      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || []
+      ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
+      key_exchange_upstream: tenant.key_exchange_upstream || :prefer,
+      key_exchange_upstream_report_only: tenant.key_exchange_upstream_report_only != false,
+      key_exchange_client: tenant.key_exchange_client || :prefer,
+      key_exchange_client_report_only: tenant.key_exchange_client_report_only != false,
+      minimum_tls_version: tenant.minimum_tls_version || :tls12,
+      key_exchange_exceptions: tenant.key_exchange_exceptions || []
     }
   end
 

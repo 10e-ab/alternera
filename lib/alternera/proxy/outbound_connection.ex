@@ -296,6 +296,10 @@ defmodule Alternera.Proxy.OutboundConnection do
       description "IANA name of the key-exchange group the TLS handshake used (X25519MLKEM768, x25519, secp256r1); a name with MLKEM is post-quantum. Nil when unknown (plain HTTP, a TLS 1.2 passthrough)"
     end
 
+    attribute :key_exchange_would_refuse, :boolean do
+      description "True when the tenant's key exchange policy is Require in report-only mode for this host and the connection was not post-quantum: enforced, it would have been refused. Nil otherwise"
+    end
+
     attribute :instance_id, :string do
       description "Stable identity of the proxy instance that owns this connection (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live rows. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
       default &Alternera.InstanceIdentity.id/0

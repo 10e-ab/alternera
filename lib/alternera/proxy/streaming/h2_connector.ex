@@ -19,6 +19,7 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
   alias Alternera.Proxy.Streaming.UpstreamTlsResumption
   alias Alternera.SelfLoopGuard
   alias Alternera.SSL.CertificateVerifier
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SsrfProtection
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -338,6 +339,7 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
 
                 reason
                 |> CertificateVerifier.scrub_connect_error()
+                |> KeyExchangePolicy.explain_dial_error(tls_opts)
                 |> classify_connect_error(host, Keyword.get(opts, :client_identity_fp))
             end
 

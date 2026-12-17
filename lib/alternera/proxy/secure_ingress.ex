@@ -56,6 +56,7 @@ defmodule Alternera.Proxy.SecureIngress do
   alias Alternera.Proxy.SecureIngress.TlsInTls
   alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.SSL.EndpointCertificateProvisioner
+  alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.SSL.ProxyClientCertStore
   alias Alternera.SSL.TLSConfig
   alias Alternera.SSL.UpstreamClientCertificateValidation
@@ -1782,7 +1783,7 @@ defmodule Alternera.Proxy.SecureIngress do
   defp mitm_inner_tls(ssl_socket, host, port, leftover, ctx, cert_file, key_file) do
     case TlsInTls.handshake(
            ssl_socket,
-           inner_tls_options(ctx.tenant_id, cert_file, key_file),
+           inner_tls_options(ctx.tenant_id, host, cert_file, key_file),
            leftover,
            @inner_handshake_timeout_ms
          ) do
@@ -1813,7 +1814,9 @@ defmodule Alternera.Proxy.SecureIngress do
     end
   end
 
-  defp inner_tls_options(tenant_id, cert_file, key_file) do
+  # The tenant's key exchange policy for the CONNECT host applies to the
+  # inner TLS as to the plain leg's (`Connect.perform_ssl_handshake`).
+  defp inner_tls_options(tenant_id, host, cert_file, key_file) do
     base = [
       certfile: cert_file,
       keyfile: key_file,
@@ -1827,6 +1830,15 @@ defmodule Alternera.Proxy.SecureIngress do
       # TLS 1.3 session tickets need a listen socket; there is none here.
       session_tickets: :disabled
     ]
+
+    base =
+      KeyExchangePolicy.over_base(
+        base,
+        KeyExchangePolicy.server_ssl_options(
+          KeyExchangePolicy.mode(tenant_id, :client, host),
+          KeyExchangePolicy.minimum_tls(tenant_id)
+        )
+      )
 
     case Connect.mitm_alpn_protocols(tenant_id) do
       nil -> base

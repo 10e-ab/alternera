@@ -954,6 +954,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/ssl_verification_tab.html.heex"
     ),
     tab.(
+      :tenant_key_exchange,
+      @tenant_bar,
+      "key_exchange",
+      "/tenants/:id?tenants_tab=key_exchange",
+      :key_exchange,
+      "tenant_show/key_exchange_tab.html.heex"
+    ),
+    tab.(
       :tenant_client_certificates,
       @tenant_bar,
       "client_certificates",

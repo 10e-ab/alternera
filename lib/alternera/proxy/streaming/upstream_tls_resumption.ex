@@ -40,6 +40,11 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumption do
   dropped and `options/0` put in their place. Applied to the final option
   list of a dial, after the tenant's and the caller's options are merged in.
   """
+  #
+  # A dial limited to TLS 1.3 (a key exchange policy's Require, or a minimum
+  # version of TLS 1.3) gets no `reuse_sessions`: `:ssl` refuses that TLS 1.2
+  # option beside `versions: [:"tlsv1.3"]`, and there is no TLS 1.2 session
+  # to resume anyway.
   @spec enforce(list()) :: list()
   def enforce(opts) when is_list(opts) do
     kept =
@@ -48,7 +53,12 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumption do
         _flag -> false
       end)
 
+    off =
+      if List.keyfind(kept, :versions, 0) == {:versions, [:"tlsv1.3"]},
+        do: [session_tickets: :disabled],
+        else: options()
+
     {flags, pairs} = Enum.split_with(kept, &is_atom/1)
-    flags ++ options() ++ pairs
+    flags ++ off ++ pairs
   end
 end

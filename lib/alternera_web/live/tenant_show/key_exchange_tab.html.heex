@@ -1,0 +1,397 @@
+<div id="key-exchange-tab" class="space-y-6">
+  <.form
+    for={%{}}
+    as={:policy}
+    id="key-exchange-policy-form"
+    phx-change="change"
+    phx-submit="save"
+    phx-target={@myself}
+    class="space-y-4"
+  >
+    <section
+      class="alternera-card px-4 py-5 sm:p-6"
+      data-palette-section="Post-quantum key exchange"
+    >
+      <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+        Post-quantum key exchange <.help_link topic={:key_exchange} />
+      </h2>
+      <p class="text-sm text-gray-600 dark:text-gray-300 mb-5 max-w-3xl">
+        A hybrid key exchange (X25519 plus ML-KEM) keeps recorded traffic safe from a future
+        quantum computer. Each side of the proxy is negotiated on its own, so an upstream can be
+        post-quantum while an older client stays as it is.
+      </p>
+
+      <div class="grid gap-6 lg:grid-cols-2">
+        <fieldset id="key-exchange-upstream" role="radiogroup" aria-label="Upstream connections">
+          <legend class="text-sm font-semibold text-gray-900 dark:text-white mb-3">
+            Upstream connections
+            <span class="font-normal text-gray-500 dark:text-gray-400">
+              (the proxy calls out)
+            </span>
+          </legend>
+          <div class="space-y-3">
+            <label class="flex items-start">
+              <input
+                type="radio"
+                id="key-exchange-upstream-prefer"
+                name="policy[upstream]"
+                value="prefer"
+                checked={@draft.key_exchange_upstream == :prefer}
+                class="alternera-radio mt-1"
+              />
+              <span class="ml-3">
+                <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                  Prefer post-quantum (Recommended)
+                </span>
+                <span class="block text-sm text-gray-600 dark:text-gray-300">
+                  What the proxy has always done: offer the hybrid first, and fall back to
+                  classical when the server cannot use it.
+                </span>
+              </span>
+            </label>
+            <label class="flex items-start">
+              <input
+                type="radio"
+                id="key-exchange-upstream-require"
+                name="policy[upstream]"
+                value="require"
+                checked={@draft.key_exchange_upstream == :require}
+                class="alternera-radio mt-1"
+              />
+              <span class="ml-3">
+                <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                  Require post-quantum
+                </span>
+                <span class="block text-sm text-gray-600 dark:text-gray-300">
+                  Only the hybrid groups and TLS 1.3. A server that cannot use them is refused
+                  with 502.
+                </span>
+              </span>
+            </label>
+            <div :if={@draft.key_exchange_upstream == :require} class="ml-7">
+              <.input
+                type="checkbox"
+                id="key-exchange-upstream-report-only"
+                name="policy[upstream_report_only]"
+                value={@draft.key_exchange_upstream_report_only}
+                label="Report only: mark the connection, do not refuse it"
+              />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset id="key-exchange-client" role="radiogroup" aria-label="Client connections">
+          <legend class="text-sm font-semibold text-gray-900 dark:text-white mb-3">
+            Client connections
+            <span class="font-normal text-gray-500 dark:text-gray-400">
+              (sites and the forward proxy's TLS to clients)
+            </span>
+          </legend>
+          <div class="space-y-3">
+            <label class="flex items-start">
+              <input
+                type="radio"
+                id="key-exchange-client-prefer"
+                name="policy[client]"
+                value="prefer"
+                checked={@draft.key_exchange_client == :prefer}
+                class="alternera-radio mt-1"
+              />
+              <span class="ml-3">
+                <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                  Prefer post-quantum (Recommended)
+                </span>
+                <span class="block text-sm text-gray-600 dark:text-gray-300">
+                  What the proxy has always done: accept the hybrid from clients that offer it;
+                  classical clients keep working.
+                </span>
+              </span>
+            </label>
+            <label class="flex items-start">
+              <input
+                type="radio"
+                id="key-exchange-client-require"
+                name="policy[client]"
+                value="require"
+                checked={@draft.key_exchange_client == :require}
+                class="alternera-radio mt-1"
+              />
+              <span class="ml-3">
+                <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                  Require post-quantum
+                </span>
+                <span class="block text-sm text-gray-600 dark:text-gray-300">
+                  Refuse a client that offers no hybrid group. Breaks older clients.
+                </span>
+              </span>
+            </label>
+            <div :if={@draft.key_exchange_client == :require} class="ml-7">
+              <.input
+                type="checkbox"
+                id="key-exchange-client-report-only"
+                name="policy[client_report_only]"
+                value={@draft.key_exchange_client_report_only}
+                label="Report only: mark the connection, do not refuse it"
+              />
+            </div>
+          </div>
+        </fieldset>
+      </div>
+
+      <div class="mt-5 pt-5 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3">
+        <span
+          id="key-exchange-minimum-tls-label"
+          class="text-sm font-medium text-gray-900 dark:text-white"
+        >
+          Minimum TLS version
+        </span>
+        <div
+          id="key-exchange-minimum-tls"
+          class="alternera-segmented"
+          role="radiogroup"
+          aria-labelledby="key-exchange-minimum-tls-label"
+        >
+          <button
+            :for={{value, label} <- [{"tls12", "TLS 1.2"}, {"tls13", "TLS 1.3"}]}
+            type="button"
+            id={"key-exchange-minimum-tls-#{value}"}
+            role="radio"
+            aria-checked={to_string(Atom.to_string(@draft.minimum_tls_version) == value)}
+            phx-click="set_minimum_tls"
+            phx-value-version={value}
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            {label}
+          </button>
+        </div>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Post-quantum key exchange needs TLS 1.3; a TLS 1.2 connection is always classical.
+        </span>
+      </div>
+    </section>
+
+    <.save_bar
+      prefix="key-exchange"
+      changed={changed(assigns)}
+      leave_to={@leave_to}
+      discard="discard"
+      target={@myself}
+      guard_message="The key exchange policy has unsaved changes. Leave anyway?"
+    />
+  </.form>
+
+  <section
+    id="key-exchange-exceptions"
+    class="alternera-card px-4 py-5 sm:p-6"
+    data-palette-section="Key exchange exceptions"
+  >
+    <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-1">Exceptions by host</h2>
+    <p class="text-sm text-gray-600 dark:text-gray-300 mb-4 max-w-3xl">
+      A host that matches an exception uses its setting instead of the one above. A pattern is a
+      host (<code>legacy.example.com</code>) or <code>*.example.com</code>, every host below
+      example.com; an exact host wins over a wildcard. Turning post-quantum off is only possible
+      here, for a host, and every exception needs a reason.
+    </p>
+
+    <.form
+      for={@exception_form}
+      id="key-exchange-exception-form"
+      phx-change="exception_change"
+      phx-submit="add_exception"
+      phx-target={@myself}
+    >
+      <div class="overflow-x-auto">
+        <table class="alternera-table alternera-table-compact text-sm">
+          <thead>
+            <tr>
+              <th>Host pattern</th>
+              <th>Direction</th>
+              <th>Setting</th>
+              <th>Reason</th>
+              <th><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              :for={{exception, index} <- Enum.with_index(@tenant.key_exchange_exceptions || [])}
+              id={"key-exchange-exception-#{index}"}
+            >
+              <td class="font-mono">{exception["pattern"]}</td>
+              <td>{direction_label(exception["direction"])}</td>
+              <td>
+                {setting_label(exception["setting"])}
+                <div class="text-xs text-gray-500 dark:text-gray-400">
+                  {setting_note(exception["setting"])}
+                </div>
+              </td>
+              <td class="max-w-md">{exception["reason"]}</td>
+              <td class="text-right">
+                <.alternera_button
+                  id={"key-exchange-exception-remove-#{index}"}
+                  variant="danger-outline"
+                  size="xs"
+                  phx-click="remove_exception"
+                  phx-value-pattern={exception["pattern"]}
+                  phx-value-direction={exception["direction"]}
+                  phx-target={@myself}
+                  data-confirm={"Remove the exception for #{exception["pattern"]}?"}
+                >
+                  Remove
+                </.alternera_button>
+              </td>
+            </tr>
+            <tr id="key-exchange-exception-new">
+              <td class="min-w-[8rem]">
+                <.input
+                  field={@exception_form[:pattern]}
+                  id="key-exchange-exception-pattern"
+                  control_size="xs"
+                  class="w-full font-mono"
+                  placeholder="*.example.com"
+                  aria-label="Host pattern"
+                />
+              </td>
+              <td>
+                <.input
+                  field={@exception_form[:direction]}
+                  id="key-exchange-exception-direction"
+                  type="select"
+                  control_size="xs"
+                  class=""
+                  options={[{"Upstream", "upstream"}, {"Client", "client"}]}
+                  aria-label="Direction"
+                />
+              </td>
+              <td>
+                <.input
+                  field={@exception_form[:setting]}
+                  id="key-exchange-exception-setting"
+                  type="select"
+                  control_size="xs"
+                  class=""
+                  options={setting_options()}
+                  aria-label="Setting"
+                />
+              </td>
+              <td class="min-w-[8rem] w-full">
+                <.input
+                  field={@exception_form[:reason]}
+                  id="key-exchange-exception-reason"
+                  control_size="xs"
+                  class="w-full"
+                  placeholder="Why (required)"
+                  aria-label="Reason"
+                />
+              </td>
+              <td class="text-right">
+                <.alternera_button type="submit" id="key-exchange-exception-add" size="xs">
+                  Add
+                </.alternera_button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p
+        :if={@exception_error}
+        id="key-exchange-exception-error"
+        role="alert"
+        class="mt-2 text-sm text-red-700 dark:text-red-300"
+      >
+        {@exception_error}
+      </p>
+    </.form>
+  </section>
+
+  <section
+    id="key-exchange-would-refuse"
+    class="alternera-card px-4 py-5 sm:p-6"
+    data-palette-section="Would be refused"
+  >
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+          Would be refused
+          <.alternera_badge :if={report_only?(@tenant)} color="amber">
+            Report only
+          </.alternera_badge>
+        </h2>
+        <p class="text-sm text-gray-600 dark:text-gray-300 max-w-3xl">
+          Hosts whose connections Require would have refused in the last 7 days, marked while
+          report-only is on. Turn report-only off when this list is empty or every host on it has
+          an exception.
+        </p>
+      </div>
+      <.link
+        navigate={~p"/quantum-readiness?#{%{tenant_id: @tenant.id}}"}
+        id="key-exchange-open-readiness"
+        class="alternera-btn alternera-btn-outline alternera-btn-sm"
+      >
+        Open in Quantum readiness
+      </.link>
+    </div>
+
+    <%= case @would_refuse do %>
+      <% :loading -> %>
+        <p id="key-exchange-would-refuse-loading" class="text-sm text-gray-500 dark:text-gray-400">
+          Reading the recorded connections…
+        </p>
+      <% :failed -> %>
+        <.callout kind={:error} id="key-exchange-would-refuse-failed">
+          The recorded connections could not be read.
+        </.callout>
+      <% [] -> %>
+        <p id="key-exchange-would-refuse-empty" class="text-sm text-gray-500 dark:text-gray-400">
+          No connection was marked in the last 7 days.
+        </p>
+      <% rows -> %>
+        <div class="overflow-x-auto">
+          <table
+            id="key-exchange-would-refuse-table"
+            class="alternera-table alternera-table-compact text-sm"
+          >
+            <thead>
+              <tr>
+                <th>Host</th>
+                <th>Direction</th>
+                <th>Why</th>
+                <th class="text-right">Connections</th>
+                <th>Last</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={row <- rows} id={"key-exchange-would-refuse-#{row.direction}-#{row.host}"}>
+                <td class="font-mono">{row.host}</td>
+                <td>{direction_label(row.direction)}</td>
+                <td>{why(row)}</td>
+                <td class="text-right tabular-nums">{format_count(row.connections)}</td>
+                <td class="whitespace-nowrap">{ago(row.last_at)}</td>
+                <td class="text-right">
+                  <span
+                    :if={covered?(@tenant, row)}
+                    class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap"
+                  >
+                    Has an exception
+                  </span>
+                  <.alternera_button
+                    :if={!covered?(@tenant, row)}
+                    variant="outline"
+                    size="xs"
+                    class="whitespace-nowrap"
+                    phx-click="prefill_exception"
+                    phx-value-host={row.host}
+                    phx-value-direction={row.direction}
+                    phx-target={@myself}
+                  >
+                    Add exception
+                  </.alternera_button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+    <% end %>
+  </section>
+</div>
