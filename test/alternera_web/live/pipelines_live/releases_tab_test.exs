@@ -111,7 +111,10 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
     # The tab hears of it through a broadcast and then a `send_update`, which
     # can land after the first render this test asks for.
-    assert_eventually(fn -> has_element?(view, "#release-status-#{ready.id}", "Active") end)
+    assert_eventually(fn ->
+      assert has_element?(view, "#release-status-#{ready.id}", "Active")
+    end)
+
     refute has_element?(view, "#release-activate-#{ready.id}")
   end
 
