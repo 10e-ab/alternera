@@ -535,6 +535,8 @@ defmodule Alternera.Conversations.Threads do
 
     # Counted across every tenant: the limit guards the installation's one
     # sender, which a member of several tenants shares between them.
+    # (Imported here, not for the module: Swoosh.Email's `from/2` is
+    # imported in `copy_mail/6`.)
     import Ecto.Query, only: [from: 2]
 
     query =
@@ -657,7 +659,7 @@ defmodule Alternera.Conversations.Threads do
       """)
       |> html_body(
         "<p>#{esc(hello)}</p><p>#{esc(intro)}</p>" <>
-          "<blockquote style=\"border-left:3px solid #d1d5db;margin:0;padding-left:12px\">#{esc(message.body) |> String.replace("\n", "<br>")}</blockquote>" <>
+          "<blockquote style=\"border-left:3px solid #d1d5db;margin:0;padding-left:12px\">#{esc(message.body) |> String.replace(["\r\n", "\n"], "<br>")}</blockquote>" <>
           "<p>#{esc(answer)}</p><p style=\"color:#6b7280;font-size:13px\">#{esc(fine)}</p>"
       )
 
