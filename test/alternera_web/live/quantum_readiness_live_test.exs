@@ -128,8 +128,20 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
     outbound(ctx, "old.erp.example", "TLSv1.2", nil)
     outbound(ctx, "api.bank.example", "TLSv1.3", "X25519MLKEM768")
 
-    {:ok, view, _html} = live(ctx.conn, "/systems/erp")
-    assert has_element?(view, "#system-key-exchange[data-kind=loading]", "Reading")
+    # The read starts once the page is connected, and can be done before the
+    # live view is first looked at: only the disconnected render is sure to
+    # show it loading.
+    conn = get(ctx.conn, "/systems/erp")
+
+    loading =
+      conn
+      |> html_response(200)
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("#system-key-exchange[data-kind=loading]")
+
+    assert LazyHTML.text(loading) =~ "Reading"
+
+    {:ok, view, _html} = live(conn)
     render_async(view)
 
     assert has_element?(view, "#system-key-exchange[data-kind=classical]", "Classical")
