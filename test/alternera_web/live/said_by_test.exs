@@ -286,6 +286,8 @@ defmodule AlterneraWeb.SaidByTest do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
     said(view, "call", %{"who" => "Sam Cole", "day" => "", "time" => "", "body" => "Hi"})
     assert has_element?(view, "#request-messages-add-error", "When must be a day and a time")
+    # By the composer, where Add was pressed, and read out.
+    assert has_element?(view, "#request-messages-add-error[role=alert] + #request-messages-form")
   end
 
   test "without mail there is no copy to offer", ctx do
@@ -626,6 +628,8 @@ defmodule AlterneraWeb.SaidByTest do
              "#request-messages-notice",
              "No copy: Sam Cole was mailed 5 copies in the last hour."
            )
+
+    assert has_element?(view, "#request-messages-notice[role=status] + #request-messages-form")
 
     # The address is the person, whatever its case and in any tenant.
     other = create_tenant(%{name: "Third tenant"})

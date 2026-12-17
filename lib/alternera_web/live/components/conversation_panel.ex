@@ -188,7 +188,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         )
 
         {:noreply,
-         assign(socket, add_error: "Not added: " <> ErrorMessage.human(error), notice: nil)}
+         assign(socket,
+           error: nil,
+           add_error: "Not added: " <> ErrorMessage.human(error),
+           notice: nil
+         )}
     end
   end
 
@@ -631,10 +635,18 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
       <%!-- What became of the last Add shows by the composer, where Add was
            pressed: at the top of a long conversation it was out of view. --%>
-      <.callout :if={@add_error} kind={:error} id={"#{@id}-add-error"} class="mb-3">
+      <.callout
+        :if={@add_error}
+        kind={:error}
+        id={"#{@id}-add-error"}
+        role="alert"
+        class="mb-3"
+      >
         {@add_error}
       </.callout>
-      <.callout :if={@notice} kind={:warning} id={"#{@id}-notice"} class="mb-3">{@notice}</.callout>
+      <.callout :if={@notice} kind={:warning} id={"#{@id}-notice"} role="status" class="mb-3">
+        {@notice}
+      </.callout>
 
       <form
         id={"#{@id}-form"}
