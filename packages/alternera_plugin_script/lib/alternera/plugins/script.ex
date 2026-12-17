@@ -119,6 +119,7 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugin.Variables
   alias Alternera.Plugins.Script.DeclaredOutputs
   alias Alternera.Plugins.Script.Filter
+  alias Alternera.Plugins.Script.LogText
   alias Alternera.Plugins.Script.Lua
   alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
@@ -1133,8 +1134,10 @@ defmodule Alternera.Plugins.Script do
         warn(context, "went over its memory limit and was stopped")
         {:error, :script_error, "the script went over its memory limit and was stopped"}
 
+      # The message is the script's own `error()` text: cut and escaped
+      # for the log, whole in the step's error.
       {:error, {kind, message}} when kind in [:lua, :crash] ->
-        warn(context, "failed: #{message}")
+        warn(context, "failed: #{LogText.safe(message)}")
         {:error, :script_error, message}
 
       {:error, {:result, message}} ->

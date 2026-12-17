@@ -119,6 +119,21 @@ defmodule Alternera.Plugins.ValidateTest do
                check("not json")
     end
 
+    # stdlib's decoder makes a bignum of any integer literal and raises
+    # system_limit past about 1.26 million digits: a step error, not the
+    # client's "not JSON", and 0.13 s of CPU per MiB of digits before that.
+    test "a number literal too long to be meant is not JSON, refused at once" do
+      body = ~s({"texts": [], "n": ) <> String.duplicate("9", 1_300_000) <> "}"
+
+      {us, result} = :timer.tc(fn -> check(body) end)
+
+      assert {:error, "validation", "the request body is not JSON", %{status: 400}} = result
+      assert us < 100_000, "took #{div(us, 1000)} ms"
+
+      assert {:ok, _, %{validated: true}, _} =
+               check(~s({"texts": ["a"], "n": 12345678901234567890, "f": 1.5e10}))
+    end
+
     test "a body the proxy did not hold fails with the reason, 502: not the client's fault" do
       context = %{unheld: "body transformations are off for this tenant"}
 

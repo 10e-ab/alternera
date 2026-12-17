@@ -211,6 +211,29 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       assert [] == Plug.Conn.get_resp_header(conn, "x-injected")
     end
 
+    test "a script or page type is served as octet-stream, sandboxed", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      payload = "alert(document.domain);" <> String.duplicate("//pad\n", 20_000)
+
+      for stored <- ["text/javascript", "text/html; charset=utf-8", "image/svg+xml"] do
+        mock = create_mock(tenant, %{response_text_body: payload, response_content_type: stored})
+        assert mock.response_storage_type == :file
+
+        resp = get(conn, "/tests/#{mock.id}/response-body")
+
+        assert resp.status == 200
+        assert [ct] = Plug.Conn.get_resp_header(resp, "content-type")
+        assert ct =~ "application/octet-stream", "#{stored} was served as #{ct}"
+
+        assert ["default-src 'none'; sandbox"] ==
+                 Plug.Conn.get_resp_header(resp, "content-security-policy")
+
+        assert ["same-origin"] == Plug.Conn.get_resp_header(resp, "cross-origin-resource-policy")
+      end
+    end
+
     test "another tenant's mock is not reachable", %{conn: conn} do
       other = create_tenant(%{name: "Other #{System.unique_integer([:positive])}"})
       mock = create_mock(other, %{response_text_body: big_json_body()})

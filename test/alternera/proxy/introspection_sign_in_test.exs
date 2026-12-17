@@ -202,6 +202,97 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
       assert_received {:asked, _}
     end
 
+    test "an endpoint that keeps failing is not asked for every new token", ctx do
+      test_pid = self()
+
+      Stub.stub(fn _req ->
+        send(test_pid, {:asked, nil})
+        Stub.text(500, "down")
+      end)
+
+      for n <- 1..20, do: assert({:refuse, _} = check(ctx, bearer("random-#{n}")))
+
+      # Five failures in a row open the breaker; the rest are refused unasked.
+      asked = Stream.repeatedly(fn -> receive do: ({:asked, _} -> 1), after: (0 -> nil) end)
+      assert asked |> Enum.take_while(& &1) |> length() == 5
+
+      # An issuer write resets it.
+      IntrospectionCache.forget(ctx.issuer.id)
+      assert {:refuse, _} = check(ctx, bearer("random-after"))
+      assert_received {:asked, _}
+    end
+
+    test "a 4xx or a body that is no answer does not open the breaker", ctx do
+      test_pid = self()
+
+      Stub.stub(fn req ->
+        send(test_pid, {:asked, nil})
+
+        if req.body =~ "junk",
+          do: Stub.text(413, "too large"),
+          else: Stub.json(%{"ok" => true})
+      end)
+
+      # What one client's tokens provoke: never the issuer's failure.
+      for n <- 1..12, do: assert({:refuse, _} = check(ctx, bearer("junk-#{n}")))
+      for n <- 1..6, do: assert({:refuse, _} = check(ctx, bearer("odd-#{n}")))
+
+      asked = Stream.repeatedly(fn -> receive do: ({:asked, _} -> 1), after: (0 -> nil) end)
+      assert asked |> Enum.take_while(& &1) |> length() == 18
+    end
+
+    test "calls in flight when the breaker opens leave it open", ctx do
+      test_pid = self()
+
+      Stub.stub(fn _req ->
+        send(test_pid, {:asked, nil})
+        Process.sleep(100)
+        Stub.text(503, "down")
+      end)
+
+      # Twelve fail together: the fifth opens the breaker, the seven after
+      # it end while it is open and must not close it.
+      1..12
+      |> Enum.map(fn n -> Task.async(fn -> check(ctx, bearer("together-#{n}")) end) end)
+      |> Task.await_many(5_000)
+
+      asked = Stream.repeatedly(fn -> receive do: ({:asked, _} -> 1), after: (0 -> nil) end)
+      assert asked |> Enum.take_while(& &1) |> length() == 12
+
+      assert {:refuse, detail} = check(ctx, bearer("after"))
+      assert detail =~ "failed repeatedly"
+      refute_received {:asked, _}
+    end
+
+    test "at most 20 calls to one issuer are in flight", ctx do
+      test_pid = self()
+
+      Stub.stub(fn _req ->
+        send(test_pid, {:asked, nil})
+        Process.sleep(300)
+        Stub.json(answer(ctx))
+      end)
+
+      # The test build logs nothing (`config/test.exs`); this module is serial.
+      previous_level = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous_level) end)
+
+      {results, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          1..30
+          |> Enum.map(fn n -> Task.async(fn -> check(ctx, bearer("parallel-#{n}")) end) end)
+          |> Task.await_many(5_000)
+        end)
+
+      assert Enum.count(results, &match?({:signed_in, _, _}, &1)) == 20
+      assert Enum.count(results, &match?({:refuse, _}, &1)) == 10
+
+      # Ten refusals, one line for this issuer.
+      line = "issuer #{ctx.issuer.id}: 20 calls in flight"
+      assert length(String.split(log, line)) == 2
+    end
+
     test "an answer that is no RFC 7662 answer refuses, uncounted", ctx do
       Stub.stub(fn _req -> Stub.json(%{"ok" => true}) end)
       assert {:refuse, detail} = check(ctx, bearer("opaque-1"))

@@ -78,8 +78,7 @@ defmodule Alternera.Pipelines.Store.ResponseLookup do
       method not in ["GET", "HEAD"] ->
         {{:bypass, "method"}, %{}}
 
-      not cache.response.cache_authorized and
-          HeaderUtils.get_header_case_insensitive(headers, "authorization") != nil ->
+      not cache.response.cache_authorized and authorized?(request, headers) ->
         {{:bypass, "authorization"}, %{}}
 
       true ->
@@ -97,6 +96,17 @@ defmodule Alternera.Pipelines.Store.ResponseLookup do
             })
         end
     end
+  end
+
+  # An authorized request: one with an `Authorization` header, or one a
+  # reverse site signed in (`Proxy.ReverseSignIn`). The door removes the
+  # credential it signed in with (an API key always, a token unless the
+  # site passes it on) and a certificate or address sign-in has none, so
+  # the header alone would miss exactly the requests whose answer may be
+  # the client's own.
+  defp authorized?(request, headers) do
+    match?(%{signed_in_at_site: true}, Map.get(request, :auth_info)) or
+      HeaderUtils.get_header_case_insensitive(headers, "authorization") != nil
   end
 
   # The key, with the request's `Accept-Encoding` after it (A4): a body

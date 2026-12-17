@@ -261,11 +261,30 @@ defmodule Alternera.Plugins.PluginHost do
 
   defp bounded_rate_key(key), do: key
 
+  # How many keys one Rate limit step may hold rows for on a node before
+  # its new keys pass uncounted (`Rate.bounded_key/4`); the client limits
+  # config's `:step_rate_max_keys` changes it.
+  @max_step_rate_keys 100_000
+
+  defp max_step_rate_keys do
+    :alternera
+    |> Application.get_env(:client_limits, [])
+    |> Keyword.get(:step_rate_max_keys, @max_step_rate_keys)
+  end
+
   # A step's rate (`Plugin.Provisional.Rate`), on the counter a usage
-  # plan's rate uses, keyed apart under the tenant and the step's bucket.
+  # plan's rate uses, keyed apart under the tenant and the step's bucket,
+  # the number of its keys bounded.
   @impl true
   def rate_check(tenant_id, bucket, key, rate) do
-    case Rate.check({tenant_id, bucket, bounded_rate_key(key)}, rate, Rate.now()) do
+    case Rate.bounded_key({tenant_id, bucket, bounded_rate_key(key)}, max_step_rate_keys()) do
+      :uncounted -> :ok
+      key -> step_rate(Rate.check(key, rate, Rate.now()))
+    end
+  end
+
+  defp step_rate(checked) do
+    case checked do
       {:ok, _state} -> :ok
       {:refuse, retry_ms, _state} -> {:refuse, retry_ms}
     end

@@ -124,11 +124,15 @@ RUN for dir in packages/*/ deps/alternera_*/; do \
 # linux binaries for amd64 only. Only built when the runner stage is.
 FROM docker.io/golang:1.23-alpine AS h2spec-build
 ARG H2SPEC_VERSION=v2.6.0
+# The commit that tag names. A tag can be moved; the build fails if this one
+# no longer points here. Change both together.
+ARG H2SPEC_COMMIT=70ac2294010887f48b18e2d64f5cccd48421fad1
 # Cloned + built rather than `go install …@v2.6.0`: upstream's go.mod keeps the
 # v1 module path on a v2 tag, which `go install` refuses.
 RUN apk add --no-cache git \
   && git clone --depth 1 --branch ${H2SPEC_VERSION} https://github.com/summerwind/h2spec /src/h2spec \
   && cd /src/h2spec \
+  && test "$(git rev-parse HEAD)" = "${H2SPEC_COMMIT}" \
   && CGO_ENABLED=0 go build -ldflags "-X main.VERSION=${H2SPEC_VERSION#v} -X main.COMMIT=$(git rev-parse --short HEAD)" \
        -o /go/bin/h2spec ./cmd/h2spec
 
@@ -143,8 +147,11 @@ RUN apk add --no-cache git \
 # both run the same scanner, so these two versions move together or not at all.
 FROM docker.io/alpine:3.20 AS testssl-src
 ARG TESTSSL_VERSION=v3.2.4
+# The commit that tag names, checked as for h2spec above.
+ARG TESTSSL_COMMIT=97763a411c525720a5f9bd9d2cded416b10f210a
 RUN apk add --no-cache git \
   && git clone --depth 1 --branch ${TESTSSL_VERSION} https://github.com/testssl/testssl.sh /src/testssl \
+  && test "$(git -C /src/testssl rev-parse HEAD)" = "${TESTSSL_COMMIT}" \
   && rm -rf /src/testssl/.git /src/testssl/t /src/testssl/bin
 
 # Observatory runner bundle (027): the system_test/ + load_test/ +

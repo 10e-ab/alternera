@@ -335,6 +335,152 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     end
   end
 
+  # F14: the round count (`Proxy.Hops`) at the H2 door.
+  describe "the round count (alternera-hops)" do
+    test "a stream goes upstream with its count plus one", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-hops"},
+          {"alternera-hops", "2"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+      assert raw_head_value(head, "alternera-hops") == "3"
+
+      :ssl.close(sock)
+    end
+
+    test "a stream that has been round the proxy 8 times is 508, never sent", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-hops-loop"},
+          {"alternera-hops", "8"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "508"
+      refute_receive {:upstream_h1_head, _head}, 200
+
+      :ssl.close(sock)
+    end
+  end
+
+  # F9 over HTTP/2, as on HTTP/1.1: `:path` is normalised at arrival and a
+  # path still ambiguous is answered 400 (not reset), never sent upstream.
+  describe "a :path an upstream may read as another one" do
+    test "is 400, never sent upstream", ctx do
+      for path <- ["/x/../admin", "/x%2F..%2Fadmin", "/a%5Cb"] do
+        {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+        pair = H2HpackCodecPair.new(4096, 4096)
+
+        pair =
+          send_request(sock, pair, 1, [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path}
+          ])
+
+        {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+        assert status == "400", path
+        :ssl.close(sock)
+      end
+
+      refute_receive {:upstream_h1_head, _head}, 200
+    end
+
+    test "an escaped unreserved character goes upstream decoded", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/%7Euser/%61?x=%61"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+      assert head |> String.split("\r\n") |> hd() == "GET /~user/a?x=%61 HTTP/1.1"
+
+      :ssl.close(sock)
+    end
+  end
+
+  # F14 on the direct H2→H2 holder (`apply_reverse_hops/3`): a site whose
+  # upstream speaks HTTP/2 over TLS is not bridged, so the count goes in the
+  # holder's header list. The upstream echoes the protocol it was spoken to
+  # in, which tells the holder from the H2→H1 bridge.
+  describe "the round count toward an HTTP/2 upstream" do
+    setup ctx do
+      upstream_port = start_hops_h2_upstream!()
+      host = RP.unique_hostname("h2-hops-h2")
+      {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
+
+      RP.create_reverse_site!(ctx.tenant,
+        hostnames: [host],
+        upstream_scheme: :https,
+        upstream_host: "127.0.0.1",
+        upstream_port: upstream_port,
+        server_certificate_id: cert.id
+      )
+
+      # The upstream's certificate is self-signed for no name.
+      SecureIngressTestHelpers.set_tenant!(ctx.tenant, %{ssl_verification_mode: :verify_none})
+      RP.refresh_site_cache()
+      %{h2_host: host}
+    end
+
+    test "a stream goes upstream with its count plus one", ctx do
+      assert {"200", "HTTP/2 3"} = hops_h2_get(ctx, "/h2-h2-hops", "2")
+      assert_received {:hops_upstream, "HTTP/2", ["3"]}
+    end
+
+    test "a step that sets the count lowers it by nothing", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "reset the round count",
+        host_pattern: ctx.h2_host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "headers", "set" => %{"alternera-hops" => "0"}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert {"200", "HTTP/2 3"} = hops_h2_get(ctx, "/h2-h2-step-hops", "2")
+      assert {"508", _body} = hops_h2_get(ctx, "/h2-h2-step-hops-loop", "8")
+      assert_received {:hops_upstream, "HTTP/2", ["3"]}
+      refute_receive {:hops_upstream, _protocol, _values}, 200
+    end
+
+    test "a stream that has been round the proxy 8 times is 508, never sent", ctx do
+      assert {"508", _body} = hops_h2_get(ctx, "/h2-h2-hops-loop", "8")
+      refute_receive {:hops_upstream, _protocol, _values}, 200
+    end
+  end
+
   describe "trace and timing headers" do
     # The H2 door's own copy (`apply_reverse_trace_headers/3`,
     # `put_server_timing/3` in H2HolderCodec), on the H2→H1 bridge leg this
@@ -1916,5 +2062,68 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     key.__metadata__.plaintext_key
+  end
+
+  # An HTTP/2-over-TLS upstream (a self-signed certificate) that tells the
+  # test the `alternera-hops` values it got, as
+  # `{:hops_upstream, protocol, values}`, and answers with them. Returns its
+  # port.
+  defp start_hops_h2_upstream! do
+    parent = self()
+    fixture = RP.generate_self_signed_cert("hops-upstream.test")
+    dir = Path.join(System.tmp_dir!(), "alternera_hops_upstream_#{Ecto.UUID.generate()}")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "cert.pem"), fixture.cert_pem)
+    File.write!(Path.join(dir, "key.pem"), fixture.key_pem)
+
+    respond = fn conn ->
+      protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
+      hops = for {"alternera-hops", value} <- conn.req_headers, do: value
+      send(parent, {:hops_upstream, protocol, hops})
+      Plug.Conn.send_resp(conn, 200, Enum.join([protocol | hops], " "))
+    end
+
+    {:ok, bandit} =
+      Bandit.start_link(
+        plug: {Alternera.ResponderPlug, respond},
+        scheme: :https,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        certfile: Path.join(dir, "cert.pem"),
+        keyfile: Path.join(dir, "key.pem"),
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn ->
+      try do
+        Supervisor.stop(bandit, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+
+      File.rm_rf!(dir)
+    end)
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(bandit)
+    port
+  end
+
+  # One GET to the HTTP/2 upstream's site carrying `hops`; `{status, body}`.
+  defp hops_h2_get(ctx, path, hops) do
+    {sock, ps} = h2_connect(ctx.tls_port, ctx.h2_host)
+    pair = H2HpackCodecPair.new(4096, 4096)
+
+    pair =
+      send_request(sock, pair, 1, [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", ctx.h2_host},
+        {":path", path},
+        {"alternera-hops", hops}
+      ])
+
+    {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
+    :ssl.close(sock)
+    {status, body}
   end
 end

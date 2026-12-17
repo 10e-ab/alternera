@@ -72,6 +72,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.HeldBytesBudget
+  alias Alternera.Proxy.Hops
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.RecordingOutage
@@ -103,6 +104,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # The body of a reverse site's 403 to a client outside its allowed
   # networks, as the HTTP/1.1 door's.
   @source_not_allowed_body "Forbidden"
+  @ambiguous_path_body "Bad Request: a path an upstream may read as another path\n"
+  @loop_detected_body "Loop Detected"
 
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
@@ -1462,7 +1465,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     # (pipelines, test matching, the recorded URL, the dial) takes it from
     # `:authority`, and must not disagree about which host that is.
     decoded =
-      state |> resolve_forward_target(decoded) |> pin_reverse_scheme(reverse_scheme(state))
+      state
+      |> resolve_forward_target(decoded)
+      |> pin_reverse_scheme(reverse_scheme(state))
+      |> normalize_reverse_path(state)
 
     # A malformed request is refused before anything reads it. It used to be
     # validated only when an upstream stream was opened, so the pipelines, the
@@ -1471,7 +1477,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     # again at upstream open (`do_open_holder_stream/8`, the bridge).
     case HeaderTranslator.validate_request(decoded) do
       :ok ->
-        dispatch_valid_stream(state, sid, decoded, end_stream?, arrival)
+        if reverse_ambiguous_path?(state, decoded),
+          do: refuse_ambiguous_path(state, sid, decoded, end_stream?),
+          else: dispatch_valid_stream(state, sid, decoded, end_stream?, arrival)
 
       {:error, reason} ->
         Logger.warning(
@@ -1490,6 +1498,43 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # `refuse_bridge_capacity/3` does. Nothing of the stream was stashed yet,
   # and nothing is recorded: the row would be shed at the same mark; the
   # refusal is counted against the tenant instead.
+  # F9, at the reverse door only, as on HTTP/1.1 (`H1PoolForwarder`'s
+  # `parse_door_head/2`): `:path` is normalised before anything reads it
+  # (`H1Grammar.normalize_target/1`), and a path that is still ambiguous
+  # (`H1Grammar.ambiguous_path?/1`) is answered 400, as HTTP/1.1 answers it,
+  # rather than reset. Only what the client sent is judged: a path a
+  # pipeline writes is the pipeline's, on both protocols.
+  defp normalize_reverse_path(decoded, %{reverse: %{}}) do
+    Enum.map(decoded, fn
+      {":path", path} when is_binary(path) -> {":path", H1Grammar.normalize_target(path)}
+      other -> other
+    end)
+  end
+
+  defp normalize_reverse_path(decoded, _state), do: decoded
+
+  defp reverse_ambiguous_path?(%{reverse: %{}}, decoded) do
+    case List.keyfind(decoded, ":path", 0) do
+      {":path", path} -> H1Grammar.ambiguous_path?(path)
+      nil -> false
+    end
+  end
+
+  defp reverse_ambiguous_path?(_state, _decoded), do: false
+
+  defp refuse_ambiguous_path(state, sid, decoded, end_stream?) do
+    {":path", path} = List.keyfind(decoded, ":path", 0)
+
+    Logger.warning(
+      "[H2HolderCodec] refusing stream #{sid} on reverse site #{state.reverse.site_id}: " <>
+        "path #{inspect(path, printable_limit: 200)} an upstream may read as another " <>
+        "(a dot segment, a fragment, a backslash, %5C or %00): 400"
+    )
+
+    state = send_bridge_refused(state, sid, 400, @ambiguous_path_body)
+    if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+  end
+
   defp dispatch_valid_stream(state, sid, decoded, end_stream?, arrival) do
     if ExchangeBuffer.refusing?(state.tenant_id) do
       RecordingOutage.count_shed(state.tenant_id, :refused)
@@ -1501,9 +1546,35 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
     else
-      sign_in_stream(state, sid, decoded, end_stream?, arrival)
+      hop_checked_stream(state, sid, decoded, end_stream?, arrival)
     end
   end
+
+  # F14. On the reverse door, a stream that has been round the proxy
+  # `Hops.limit/0` times is refused 508 (`Proxy.Hops`); the count it came
+  # with rides in its arrival to the upstream open (`apply_reverse_hops/3`).
+  defp hop_checked_stream(%{reverse: %{}} = state, sid, decoded, end_stream?, arrival) do
+    hops = Hops.inbound(decoded)
+
+    if Hops.loop?(hops) do
+      Logger.warning(
+        "[H2HolderCodec] refusing stream #{sid} on reverse site #{state.reverse.site_id}: " <>
+          "it has passed through the proxy #{hops} times: 508"
+      )
+
+      refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+        508,
+        @loop_detected_body,
+        [],
+        :loop_detected
+      })
+    else
+      sign_in_stream(state, sid, decoded, end_stream?, Map.put(arrival, :alternera_hops, hops))
+    end
+  end
+
+  defp hop_checked_stream(state, sid, decoded, end_stream?, arrival),
+    do: sign_in_stream(state, sid, decoded, end_stream?, arrival)
 
   # A reverse site that signs clients in (`Proxy.ReverseSignIn`): per stream,
   # since one connection carries the streams of different clients (a load
@@ -3965,7 +4036,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       trace_flags: Map.get(arrival, :trace_flags),
       tracestate: Map.get(arrival, :tracestate),
       auth_info: Map.get(arrival, :auth_info),
-      client_limit_fields: Map.get(arrival, :client_limit_fields)
+      client_limit_fields: Map.get(arrival, :client_limit_fields),
+      alternera_hops: Map.get(arrival, :alternera_hops, 0)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -9650,6 +9722,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           decoded_headers
           |> apply_reverse_request_headers(state)
           |> apply_reverse_trace_headers(state, pending_meta_for(state, inbound_sid))
+          |> apply_reverse_hops(state, pending_meta_for(state, inbound_sid))
 
         # The upstream's wait in a reverse site's `Server-Timing` runs from here.
         state = note_upstream_sent(state, inbound_sid)
@@ -11897,6 +11970,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp apply_reverse_trace_headers(headers, _state, _meta), do: headers
+
+  # The round count toward a site's upstream (`Proxy.Hops`), from the count
+  # the stream arrived with, whatever a step wrote under the name since.
+  defp apply_reverse_hops(headers, %{reverse: %{}}, meta),
+    do: Hops.put(headers, Map.get(meta, :alternera_hops, 0))
+
+  defp apply_reverse_hops(headers, _state, _meta), do: headers
 
   defp note_upstream_sent(state, sid) do
     case state.pending_meta do

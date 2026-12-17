@@ -9,7 +9,11 @@ defmodule AlterneraWeb.DocumentController do
   the user under its own policy, so one the user cannot read is a 404, as
   one that does not exist. A file is always sent as an attachment with
   `x-content-type-options: nosniff`, so an uploaded page is never shown in
-  the product's origin.
+  the product's origin; should a browser render one anyway, it runs
+  sandboxed with nothing allowed (`content-security-policy: default-src
+  'none'; sandbox`), and no other site may embed it
+  (`cross-origin-resource-policy: same-origin`), as the test body
+  downloads and the assistant's attachments are served.
   """
 
   use AlterneraWeb, :controller
@@ -27,6 +31,8 @@ defmodule AlterneraWeb.DocumentController do
       conn
       |> put_resp_content_type(type, nil)
       |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
+      |> put_resp_header("cross-origin-resource-policy", "same-origin")
       |> put_resp_header("content-disposition", disposition(filename))
       |> send_resp(200, body)
     else

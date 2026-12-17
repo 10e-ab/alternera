@@ -238,7 +238,11 @@ defmodule AlterneraWeb.RouteProtectionTest do
     # The command-line client's sign-in: an email and password for an API
     # key (ApiKeySignInController). An empty anonymous request is answered
     # 400, a wrong password 401 — the credentials are the payload.
-    {:post, "/api/auth/api-keys"}
+    {:post, "/api/auth/api-keys"},
+    # The web server's question before it issues a certificate for a name
+    # during a handshake (OnDemandTlsController): no pipeline, no session.
+    # 200 or 403 for the name in `domain`; with none, as here, 400.
+    {:get, "/on-demand-tls"}
   ]
 
   @classified @sign_in_routes ++ @api_routes ++ @public_routes ++ @open_routes

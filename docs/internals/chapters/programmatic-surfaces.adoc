@@ -29,7 +29,7 @@ test-mode flag, rather than by resource policies.
   keeps a session through the `MCP-Session-ID` header.
 
 | Plain controllers
-| `/api/system`, `/api/test`, `/api/webhooks`, `/export`, `/health`, `/up`
+| `/api/system`, `/api/test`, `/api/webhooks`, `/export`, `/health`, `/up`, `/on-demand-tls`
 | Operational endpoints that do not map to a resource action.
 
 | Tenant token endpoint
@@ -1450,3 +1450,12 @@ session must stick to one node.
   deep and the shallow health answers described in <<observability>>.
   Keep them apart: one is a body an operator reads, the other a verdict a
   load balancer acts on.
+* `OnDemandTlsController` at `GET /on-demand-tls` answers the web server
+  in front of the UI. The fallback site of `deploy/Caddyfile` issues a
+  certificate from Caddy's internal CA during the handshake, and its
+  `on_demand_tls { ask }` calls this route first with the name in
+  `domain`: 200 for an address of one of this host's interfaces
+  (`:inet.getifaddrs/0`, read per call) or a loopback address, for
+  `localhost` and for the endpoint's `url` host, 403 for any other name,
+  400 with no `domain`. It sits outside every pipeline, like `/up`, and
+  logs no refusal.

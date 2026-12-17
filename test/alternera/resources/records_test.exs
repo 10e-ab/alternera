@@ -513,6 +513,21 @@ defmodule Alternera.Resources.RecordsTest do
       assert {:error, {:unknown_columns, ["colour"]}} =
                Records.preview_csv(currency, ctx, "code,colour\nSEK,blue\n")
     end
+
+    # nimble_csv before 1.3.1 appended each quoted field with `++`, so a line
+    # of empty quoted fields cost the square of its length (80,000 of them,
+    # 240 KB, took about 15 s), in the LiveView process of the Resources page.
+    test "a line of many empty quoted fields is read in linear time", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      csv = String.duplicate(~s("",), 200_000) <> "\nSEK\n"
+
+      {us, result} = :timer.tc(fn -> Records.preview_csv(currency, ctx, csv) end)
+
+      assert {:error, {:unknown_columns, _}} = result
+      assert us < 2_000_000, "took #{div(us, 1000)} ms"
+    end
   end
 
   # AAA, AAB, …: distinct three-letter codes.

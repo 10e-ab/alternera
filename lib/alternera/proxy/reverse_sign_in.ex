@@ -308,9 +308,15 @@ defmodule Alternera.Proxy.ReverseSignIn do
       signed_in |> Enum.map(&caller(elem(&1, 0))) |> Enum.uniq() |> length() > 1 ->
         {:refuse, "credentials of different clients"}
 
+      # `signed_in_at_site` stays on the request's `auth_info`: the
+      # credential headers are gone from the head, so this is what tells a
+      # response cache the request was an authorized one
+      # (`Pipelines.Store.ResponseLookup.decide/3`).
       true ->
         [{identity, _} | _] = signed_in
-        {:signed_in, identity, signed_in |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()}
+
+        {:signed_in, Map.put(identity, :signed_in_at_site, true),
+         signed_in |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()}
     end
   end
 

@@ -75,7 +75,9 @@ defmodule Alternera.Proxy.Streaming.Termination do
   # address outside its client's allowed networks
   # (`Proxy.ClientNetworks`).
   # `rate_limited` and `quota_exceeded` are the 429 of a client over its
-  # usage plan's rate or quota (`Proxy.ClientLimits`). `refused_address` is the SSRF guard
+  # usage plan's rate or quota (`Proxy.ClientLimits`). `loop_detected` is
+  # the 508 of a reverse request that has been round the proxy too often
+  # (`Proxy.Hops`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
   # metadata, reserved); it is its own reason, not `refused_policy`, because
   # the monitor tells the operator how to allow it. Correct
@@ -93,7 +95,8 @@ defmodule Alternera.Proxy.Streaming.Termination do
     :sign_in_blocked,
     :source_not_allowed,
     :rate_limited,
-    :quota_exceeded
+    :quota_exceeded,
+    :loop_detected
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us

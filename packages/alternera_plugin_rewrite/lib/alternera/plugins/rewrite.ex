@@ -327,12 +327,12 @@ defmodule Alternera.Plugins.Rewrite do
         "rewrite" -> if(value == "", do: "/", else: value)
       end
 
-    {:ok, [{url("path"), origin_form(new_path)}]}
+    path_write(origin_form(new_path))
   end
 
   defp rewrite_writes(%{"type" => "rewrite"} = rewrite, _index, _inputs, _direction) do
     case Map.get(rewrite, "new_path") do
-      path when is_binary(path) and path != "" -> {:ok, [{url("path"), origin_form(path)}]}
+      path when is_binary(path) and path != "" -> path_write(origin_form(path))
       _none -> {:ok, []}
     end
   end
@@ -412,6 +412,37 @@ defmodule Alternera.Plugins.Rewrite do
       {:ok, value} when is_binary(value) -> value
       _other -> nil
     end
+  end
+
+  # A path with a dot segment is refused: an upstream that resolves it
+  # would serve what lies past the prefix a rewrite put in front (prefix
+  # `/customers/acme` and `/../globex/x`), so the step fails
+  # `write_refused` rather than send it. Segments are read as the
+  # reverse door reads a client's path (`H1Grammar.ambiguous_path?/1`): set
+  # off by `/` or an encoded one (`..%2F`, which a server that decodes
+  # before it resolves reads as `../`), before any `;parameters` (`..;`,
+  # which Tomcat and its kin resolve), and compared decoded, so `%2e%2e`
+  # counts.
+  defp path_write(path) do
+    if dot_segment?(path),
+      do: {:error, "the path #{inspect(path)} holds a dot segment (`.` or `..`)"},
+      else: {:ok, [{url("path"), path}]}
+  end
+
+  defp dot_segment?(path) do
+    path
+    |> :binary.split("?")
+    |> hd()
+    |> :binary.split(["/", "%2F", "%2f"], [:global])
+    |> Enum.any?(fn segment ->
+      segment |> :binary.split(";") |> hd() |> decoded_segment() |> then(&(&1 in [".", ".."]))
+    end)
+  end
+
+  defp decoded_segment(segment) do
+    URI.decode(segment)
+  rescue
+    ArgumentError -> segment
   end
 
   # A path is sent in origin form: a rewrite that leaves it without its

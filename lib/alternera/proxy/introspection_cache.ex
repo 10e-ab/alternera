@@ -30,6 +30,14 @@ defmodule Alternera.Proxy.IntrospectionCache do
   answer kept from before is never served past its time while the provider
   is down: an introspection answer is about revocation.
 
+  Because a failure is not kept, each new token would otherwise cost one
+  call while the provider fails. So after 5 calls in a row that found the
+  endpoint down (no answer, a 5xx or a 429) an issuer is not asked for 5
+  seconds: its tokens are refused as unavailable without a call. A 4xx or
+  a body that is no RFC 7662 answer is not counted: it may follow from the
+  token one client sent, and must not stop the calls for every other. And at most 20 calls to one issuer are in flight at once;
+  a token past that is refused as unavailable without one.
+
   A request that misses the cache waits for the call in the codec process,
   which on HTTP/2 holds the connection's other streams for as long.
   """
@@ -47,6 +55,16 @@ defmodule Alternera.Proxy.IntrospectionCache do
   @wait_ms 4_000
   @call_timeout_ms 3_500
   @max_body_bytes 64 * 1024
+  # A breaker per issuer: this many failed calls in a row stop the calls for
+  # @breaker_open_ms. Its row in the table is `{{issuer_id, :failures},
+  # failures_in_a_row, open_until | :closed}`, so `forget/1` and `clear/0`
+  # reset it.
+  @breaker_failures 5
+  @breaker_open_ms 5_000
+  @max_in_flight_per_issuer 20
+
+  # The in-flight refusal is logged at most this often per issuer.
+  @full_warning_ms 10_000
 
   @typedoc "What a call is made for: the issuer's id, endpoint, auth profile, tenant and cache time."
   @type issuer :: %{
@@ -73,8 +91,20 @@ defmodule Alternera.Proxy.IntrospectionCache do
     now = System.monotonic_time(:millisecond)
 
     case lookup(key) do
-      {answer, expires_at} when expires_at > now -> answer
-      _ -> call(issuer, token, key)
+      {answer, expires_at} when expires_at > now ->
+        answer
+
+      _ ->
+        if breaker_open?(issuer.id, now),
+          do: {:unavailable, "the introspection endpoint failed repeatedly; not asked for now"},
+          else: call(issuer, token, key)
+    end
+  end
+
+  defp breaker_open?(issuer_id, now) do
+    case table?() && :ets.lookup(@table, {issuer_id, :failures}) do
+      [{_key, _failures, open_until}] when is_integer(open_until) -> open_until > now
+      _ -> false
     end
   end
 
@@ -139,7 +169,10 @@ defmodule Alternera.Proxy.IntrospectionCache do
     if not table?(),
       do: :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
 
-    {:ok, %{calls: %{}}}
+    # calls: key => {task ref, waiters, issuer}; refs: task ref => key;
+    # in_flight: issuer id => calls running.
+    # full_warned: issuer id => {last warning, refused since}.
+    {:ok, %{calls: %{}, refs: %{}, in_flight: %{}, full_warned: %{}}}
   end
 
   @impl true
@@ -149,40 +182,88 @@ defmodule Alternera.Proxy.IntrospectionCache do
         {:noreply, put_in(state.calls[key], {ref, [from | waiters], issuer})}
 
       _ ->
-        # Not linked: a call that crashes arrives as `:DOWN` and fails that
-        # token's waiters, not this process and its table.
-        task =
-          Task.Supervisor.async_nolink(Alternera.TaskSupervisor, fn ->
-            {key, ask(issuer, token)}
-          end)
-
-        {:noreply, put_in(state.calls[key], {task.ref, [from], issuer})}
+        if Map.get(state.in_flight, issuer.id, 0) >= @max_in_flight_per_issuer do
+          {:reply, {:unavailable, "too many introspection calls in flight"},
+           warn_full(state, issuer.id)}
+        else
+          {:noreply, start_call(state, issuer, token, key, from)}
+        end
     end
+  end
+
+  # Said at most once per issuer every @full_warning_ms, with how many were
+  # refused since: a flood of tokens must not write one line each.
+  defp warn_full(state, issuer_id) do
+    now = System.monotonic_time(:millisecond)
+    {last, refused} = Map.get(state.full_warned, issuer_id, {nil, 0})
+
+    if is_nil(last) or now - last >= @full_warning_ms do
+      Logger.warning(
+        "[IntrospectionCache] issuer #{issuer_id}: #{@max_in_flight_per_issuer} calls " <>
+          "in flight, a token is refused without one (#{refused} more refused since " <>
+          "the last warning)"
+      )
+
+      put_in(state.full_warned[issuer_id], {now, 0})
+    else
+      put_in(state.full_warned[issuer_id], {last, refused + 1})
+    end
+  end
+
+  defp start_call(state, issuer, token, key, from) do
+    # Not linked: a call that crashes arrives as `:DOWN` and fails that
+    # token's waiters, not this process and its table.
+    task =
+      Task.Supervisor.async_nolink(Alternera.TaskSupervisor, fn ->
+        {answer, health} = ask(issuer, token)
+        {key, answer, health}
+      end)
+
+    %{
+      state
+      | calls: Map.put(state.calls, key, {task.ref, [from], issuer}),
+        refs: Map.put(state.refs, task.ref, key),
+        in_flight: Map.update(state.in_flight, issuer.id, 1, &(&1 + 1))
+    }
+  end
+
+  # The call of `ref` is over: its waiters, and the state without it.
+  defp finish_call(state, ref) do
+    {key, refs} = Map.pop(state.refs, ref)
+    {{_ref, waiters, issuer}, calls} = Map.pop(state.calls, key)
+
+    in_flight =
+      case Map.get(state.in_flight, issuer.id, 1) do
+        n when n <= 1 -> Map.delete(state.in_flight, issuer.id)
+        n -> Map.put(state.in_flight, issuer.id, n - 1)
+      end
+
+    {key, waiters, issuer, %{state | calls: calls, refs: refs, in_flight: in_flight}}
   end
 
   @impl true
-  def handle_info({ref, {key, answer}}, state) when is_reference(ref) do
+  def handle_info({ref, {_key, answer, health}}, state)
+      when is_reference(ref) and is_map_key(state.refs, ref) do
     Process.demonitor(ref, [:flush])
-    {{_ref, waiters, issuer}, calls} = Map.pop(state.calls, key)
+    {key, waiters, issuer, state} = finish_call(state, ref)
     keep(key, issuer, answer)
+    count_failure(issuer, health)
     Enum.each(waiters, &GenServer.reply(&1, answer))
-    {:noreply, %{state | calls: calls}}
+    {:noreply, state}
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
-    case Enum.find(state.calls, fn {_key, {r, _, _}} -> r == ref end) do
-      {key, {_ref, waiters, issuer}} ->
-        Logger.error(
-          "[IntrospectionCache] call to issuer #{issuer.id}'s endpoint crashed: #{inspect(reason)}"
-        )
+  def handle_info({:DOWN, ref, :process, _pid, reason}, state)
+      when is_map_key(state.refs, ref) do
+    {_key, waiters, issuer, state} = finish_call(state, ref)
 
-        answer = {:unavailable, "the introspection call failed"}
-        Enum.each(waiters, &GenServer.reply(&1, answer))
-        {:noreply, %{state | calls: Map.delete(state.calls, key)}}
+    Logger.error(
+      "[IntrospectionCache] call to issuer #{issuer.id}'s endpoint crashed: #{inspect(reason)}"
+    )
 
-      nil ->
-        {:noreply, state}
-    end
+    answer = {:unavailable, "the introspection call failed"}
+    count_failure(issuer, :down)
+    Enum.each(waiters, &GenServer.reply(&1, answer))
+    {:noreply, state}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -196,6 +277,44 @@ defmodule Alternera.Proxy.IntrospectionCache do
       _ ->
         :ok
     end
+  end
+
+  # A call that found the endpoint down (`health` :down: no answer, a 5xx or
+  # a 429, the proxy's credentials for it unusable) adds one to the
+  # issuer's failures in a row and, at @breaker_failures, stops its calls
+  # for @breaker_open_ms. Any other answer, a 4xx or a body that is no RFC
+  # 7662 answer included, resets them: those follow from the token a
+  # client sent, and must not let one client stop the calls for every
+  # other. A call that ends while the breaker is open, one that was in
+  # flight when it opened, changes nothing: it would otherwise close it.
+  defp count_failure(issuer, :down) do
+    key = {issuer.id, :failures}
+    now = System.monotonic_time(:millisecond)
+
+    failures =
+      case :ets.lookup(@table, key) do
+        [{^key, _failures, open_until}] when is_integer(open_until) and open_until > now -> nil
+        [{^key, failures, _open_until}] -> failures + 1
+        _ -> 1
+      end
+
+    cond do
+      is_nil(failures) -> true
+      failures >= @breaker_failures -> open_breaker(issuer, key, failures, now)
+      # :closed, not a time: monotonic time can be negative.
+      true -> :ets.insert(@table, {key, failures, :closed})
+    end
+  end
+
+  defp count_failure(issuer, :up), do: :ets.delete(@table, {issuer.id, :failures})
+
+  defp open_breaker(issuer, key, failures, now) do
+    Logger.error(
+      "[IntrospectionCache] issuer #{issuer.id}: #{failures} failed calls in a row, " <>
+        "not asked for #{@breaker_open_ms} ms"
+    )
+
+    :ets.insert(@table, {key, 0, now + @breaker_open_ms})
   end
 
   defp ttl_ms(_issuer, :inactive), do: @inactive_ms
@@ -237,7 +356,8 @@ defmodule Alternera.Proxy.IntrospectionCache do
             "#{issuer.introspection_auth_profile_id}: #{detail}"
         )
 
-        {:unavailable, "the proxy's credentials for the introspection endpoint: #{detail}"}
+        {{:unavailable, "the proxy's credentials for the introspection endpoint: #{detail}"},
+         :down}
     end
   end
 
@@ -257,15 +377,20 @@ defmodule Alternera.Proxy.IntrospectionCache do
            max_body_bytes: @max_body_bytes
          ) do
       {:ok, %{status: 200, body: body}} ->
-        parse(issuer, body)
+        {parse(issuer, body), :up}
 
       {:ok, %{status: status}} ->
-        unavailable(issuer, "the introspection endpoint answered #{status}")
+        {unavailable(issuer, "the introspection endpoint answered #{status}"), health(status)}
 
       {:error, reason} ->
-        unavailable(issuer, InternalHttpClient.format_error(reason))
+        {unavailable(issuer, InternalHttpClient.format_error(reason)), :down}
     end
   end
+
+  # The endpoint is down for a 5xx or a 429; a 4xx is its answer to the
+  # token or the request this proxy built from it.
+  defp health(status) when status >= 500 or status == 429, do: :down
+  defp health(_status), do: :up
 
   # RFC 7662 §2.1: the client id and secret, each form-encoded, joined.
   defp basic(%{client_id: id, client_secret: secret}),

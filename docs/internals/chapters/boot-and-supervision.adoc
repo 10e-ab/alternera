@@ -540,7 +540,9 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
 `Task` unless noted.
 
 * `Accounts.SigningSecretCheck.run/0` reports a `TOKEN_SIGNING_SECRET`
-  that is too short.
+  that is too short, or that is an example file's placeholder (production
+  refuses that one in `config/runtime.exs` already, and development
+  generates a key in its place).
 * Close WebSocket sessions that *this* instance's previous run left open.
   The sweep is scoped to this instance id, so booting here never closes
   another instance's live sessions; dead instances are handled by the

@@ -47,6 +47,19 @@ if [ -n "$ERLANG_COOKIE" ]; then
     *@*) ;;
     *) echo "ERROR: NODE_NAME must contain '@host' suffix (got: $NODE_NAME)" >&2; exit 1 ;;
   esac
+  # The host part of a node name does not choose the listen address: by
+  # default epmd and the distribution port listen on every interface, and
+  # this container usually runs on the host's network. A node named by
+  # loopback can only be reached from this host anyway, so bind both there.
+  # A NODE_NAME with another host is the operator asking for a cluster, and
+  # stays open on that network, guarded by ERLANG_COOKIE.
+  case "$NODE_NAME" in
+    *@127.0.0.1)
+      export ERL_EPMD_ADDRESS=127.0.0.1
+      exec elixir --name "$NODE_NAME" \
+        --erl "-kernel inet_dist_use_interface {127,0,0,1}" -S mix phx.server
+      ;;
+  esac
   exec elixir --name "$NODE_NAME" -S mix phx.server
 else
   exec mix phx.server

@@ -150,8 +150,25 @@ boot rather than run unclustered unnoticed, while other release commands such as
 The cookie is the cluster's only guard: a node that holds it can call any
 function of any member, the synchronized store's owner calls (`Store.call/2`
 and the `*_here` functions, reached over `:erpc`) among them, so it is kept
-as secret as the database password.
-Under Fly the file sets all of this itself. `deploy/ha-example/` clusters this
+as secret as the database password. `mix release` writes a cookie to
+`releases/COOKIE` at build time, so every installation of a published image
+holds the same one and anyone who can pull the image can read it: a node
+open to the network never falls back to it. Whenever `RELEASE_DISTRIBUTION` or
+`RELEASE_NODE` is set (by the operator, by the DNS naming above or under
+Fly) and `RELEASE_DISTRIBUTION` is not `none`, `start` and `daemon` exit
+with status 1 unless `RELEASE_COOKIE` is set; other release commands carry
+on. A single node, with neither variable set, is named
+`alternera_server@127.0.0.1` with epmd and the distribution port bound to
+loopback, and takes its cookie from the file `ALTERNERA_RELEASE_COOKIE_FILE`
+names (`$RELEASE_ROOT/priv/release_cookie` by default, on the `app_priv`
+volume of `docker-compose.prod.yml`): `start` and `daemon` write 32 random
+bytes as hex there with mode 0600 when the file is missing or empty, and
+`rpc` and `remote` read the same file. The file is linked into place, so
+two first starts on one volume keep the first one's cookie. Where the file
+cannot be written, or exists but cannot be read by the release's user, the
+node warns on stderr and boots with the built-in cookie, which on loopback
+only the host's own accounts and containers can use.
+Under Fly the file sets the node's name and the query itself. `deploy/ha-example/` clusters this
 way, over a Docker network alias. The license snapshot needs each node restarted.
 
 === Rolling deploys
@@ -321,7 +338,9 @@ on a Docker bridge, so all interfaces means the container's own, and
 HAProxy reaches them there. The single-host `docker-compose.prod.yml` runs
 on the host's network, where all interfaces would be the host's and the
 plain-HTTP port would be open beside Caddy, so `deploy/app.env` sets
-`127.0.0.1`, the address `deploy/Caddyfile` dials. That compose file loads
+`127.0.0.1`, the address `deploy/Caddyfile` dials, and
+`WEB_TRUSTED_PROXIES=127.0.0.1` beside it, since Caddy is then the peer of
+every web request. That compose file loads
 `.env.prod` after it, so instances on separate hosts name their private
 address there and keep the port closed elsewhere. The value applies to
 production only: the development endpoint always binds `0.0.0.0`.

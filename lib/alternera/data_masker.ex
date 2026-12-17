@@ -604,8 +604,9 @@ defmodule Alternera.DataMasker do
   A text body is masked by the patterns of `tenant_id` (a `t:scope/0`)
   wherever it is stored: inline, or in a file, where the whole body is masked
   before the preview is cut from it, since a masked span may straddle the
-  cut. A binary body is shown as a hex preview, unmasked: patterns cannot be
-  applied to it.
+  cut. A binary body is shown as a hex preview of its bytes masked the same
+  way: the patterns are byte-mode regexes, and a text body in a legacy
+  charset or with one stray byte is stored as binary.
 
   Accepts an optional body_type to specify which body content to retrieve
   (for HttpExchange records that have both request and response bodies).
@@ -623,10 +624,14 @@ defmodule Alternera.DataMasker do
     end
   rescue
     error ->
-      require Logger
-
+      # Only what identifies the record: the record itself holds the stored
+      # headers and bodies, unmasked, and the exception's message may quote
+      # them, so neither goes to the log.
       Logger.error(
-        "Error displaying body content: #{inspect(error)}, record: #{inspect(record, limit: :infinity)}"
+        "Error displaying body content: #{inspect(error.__struct__)}, " <>
+          "record id=#{inspect(Map.get(record, :id))} " <>
+          "tenant=#{inspect(Map.get(record, :tenant_id))} body_type=#{inspect(body_type)}\n" <>
+          format_stacktrace_without_args(__STACKTRACE__)
       )
 
       {:error, :display_error}
@@ -638,8 +643,8 @@ defmodule Alternera.DataMasker do
   `get_displayable_body_content/3` with whether the masking changed what is
   shown: `{result, masked?}`. `masked?` is what decides that a body gets a
   control to show the stored form (the monitor's peek button); it is false
-  for a binary or empty body, under `:unmasked`, and when the patterns match
-  nothing in the part that is shown. A file-stored body is read once.
+  for an empty body, under `:unmasked`, and when the patterns match nothing
+  in the part that is shown, text or hex preview. A file-stored body is read once.
   """
   @spec get_displayable_body_content_flagged(term(), scope(), String.t() | nil) ::
           {{:ok, atom(), binary()} | {:error, term()}, boolean()}
@@ -659,11 +664,29 @@ defmodule Alternera.DataMasker do
     end
   rescue
     error ->
-      Logger.error("Error displaying body content: #{inspect(error)}")
+      # As in get_displayable_body_content/3: no record, no exception message.
+      Logger.error(
+        "Error displaying body content: #{inspect(error.__struct__)}, " <>
+          "record id=#{inspect(Map.get(record, :id))} " <>
+          "tenant=#{inspect(Map.get(record, :tenant_id))} body_type=#{inspect(body_type)}\n" <>
+          format_stacktrace_without_args(__STACKTRACE__)
+      )
+
       {{:error, :display_error}, false}
   end
 
   def get_displayable_body_content_flagged(_, _, _), do: {{:ok, :empty, ""}, false}
+
+  # A stacktrace entry of a BIF carries its arguments, which here are stored
+  # values: keep the arity only.
+  defp format_stacktrace_without_args(stacktrace) do
+    stacktrace
+    |> Enum.map(fn
+      {mod, fun, args, location} when is_list(args) -> {mod, fun, length(args), location}
+      entry -> entry
+    end)
+    |> Exception.format_stacktrace()
+  end
 
   defp flag_inline_text_body(record, scope, body_type) do
     case Map.get(record, body_type_field(body_type, :text_body)) do
@@ -682,8 +705,9 @@ defmodule Alternera.DataMasker do
         masked = mask_body(text, scope)
         {{:ok, :text, masked}, masked != text}
 
-      {:binary, preview} ->
-        {{:ok, :binary, preview}, false}
+      {:binary, body, content_type} ->
+        shown = binary_preview(body, content_type, scope)
+        {{:ok, :binary, shown}, shown != BodyStorage.create_preview(body, content_type)}
 
       :empty ->
         {{:ok, :empty, ""}, false}
@@ -697,7 +721,8 @@ defmodule Alternera.DataMasker do
     with true <- is_binary(path),
          {:ok, content} <- BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
       if BodyStorage.is_binary_content?(content, content_type) do
-        {{:ok, :binary, BodyStorage.create_preview(content, content_type)}, false}
+        shown = binary_preview(content, content_type, scope)
+        {{:ok, :binary, shown}, shown != BodyStorage.create_preview(content, content_type)}
       else
         shown = content |> mask_body(scope) |> BodyStorage.create_preview(content_type)
         {{:ok, :text, shown}, shown != BodyStorage.create_preview(content, content_type)}
@@ -751,9 +776,14 @@ defmodule Alternera.DataMasker do
 
   defp handle_inline_binary_body(record, tenant_id, body_type) do
     case inline_binary_body(record, body_type) do
-      {:text, text} -> {:ok, :text, mask_body(text, tenant_id)}
-      {:binary, preview} -> {:ok, :binary, preview}
-      :empty -> {:ok, :empty, ""}
+      {:text, text} ->
+        {:ok, :text, mask_body(text, tenant_id)}
+
+      {:binary, body, content_type} ->
+        {:ok, :binary, binary_preview(body, content_type, tenant_id)}
+
+      :empty ->
+        {:ok, :empty, ""}
     end
   end
 
@@ -761,7 +791,8 @@ defmodule Alternera.DataMasker do
   # one `BodyStorage` now reads as text and the bytes are clean UTF-8 (a row
   # recorded before the type was known as text, such as
   # `application/x-amz-json-1.0`), so it is masked and shown like any text
-  # body; otherwise `{:binary, hex_preview}`.
+  # body; otherwise `{:binary, body, content_type}`, shown as a hex preview
+  # (`binary_preview/3`).
   defp inline_binary_body(record, body_type) do
     case Map.get(record, body_type_field(body_type, :binary_body)) do
       body when is_binary(body) ->
@@ -771,12 +802,21 @@ defmodule Alternera.DataMasker do
              not BodyStorage.is_binary_content?(body, content_type) do
           {:text, body}
         else
-          {:binary, BodyStorage.create_preview(body, content_type)}
+          {:binary, body, content_type}
         end
 
       _none ->
         :empty
     end
+  end
+
+  # The hex preview of a body that is not shown as text, masked first. The
+  # preview's ASCII column prints the body's printable bytes, and a body in a
+  # legacy charset (Latin-1 form fields) or with one stray byte is stored as
+  # binary, yet the patterns, byte-mode regexes, match it as they would text.
+  # Masked whole, then cut: a match may straddle the preview's end.
+  defp binary_preview(body, content_type, scope) do
+    body |> mask_body(scope) |> BodyStorage.create_preview(content_type)
   end
 
   defp handle_file_body(record, tenant_id, body_type) do
@@ -799,7 +839,7 @@ defmodule Alternera.DataMasker do
         content_type = get_content_type(record, body_type)
 
         if Alternera.BodyStorage.is_binary_content?(content, content_type) do
-          {:ok, :binary, Alternera.BodyStorage.create_preview(content, content_type)}
+          {:ok, :binary, binary_preview(content, content_type, tenant_id)}
         else
           # Masked whole, then cut: a span the patterns match may straddle
           # the preview's end.

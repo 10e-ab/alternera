@@ -341,7 +341,7 @@ defmodule Alternera.Plugins.Validate do
   defp whole(inputs, opts, side) do
     checked =
       Inputs.with_text(inputs, own_body(opts.direction), fn body ->
-        case JSON.decode(body) do
+        case decode_json(body) do
           {:ok, value} -> validate(opts.schema, value, side)
           {:error, _not_json} -> unchecked("the #{side} body is not JSON")
         end
@@ -366,6 +366,43 @@ defmodule Alternera.Plugins.Validate do
         unread("the #{side} body could not be read: #{reason}")
     end
   end
+
+  # JSON.decode/1, refusing a number literal over @max_number_bytes bytes:
+  # stdlib's decoder turns a literal of any length into a bignum with
+  # binary_to_integer, about 136 ms of CPU per MiB of digits, and raises
+  # system_limit past about 1.26 million digits instead of answering an
+  # error. No JSON a client means sends a number that long.
+  #
+  # The same in `Matching.Body`, `Plugins.Validate` and `ValidateApi.Check`,
+  # which reach no module in common but the SDK's, so it is copied:
+  # test/alternera/bounded_json_decode_copies_test.exs fails when the copies
+  # differ. Change all three, or move it into the SDK.
+  @max_number_bytes 400
+
+  defp decode_json(body) do
+    case JSON.decode(body, :ok, integer: &bounded_integer/1, float: &bounded_float/1) do
+      {decoded, :ok, ""} ->
+        {:ok, decoded}
+
+      {_decoded, :ok, rest} ->
+        {:error, {:invalid_byte, byte_size(body) - byte_size(rest), :binary.at(rest, 0)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  catch
+    :throw, {:number_too_long, size} -> {:error, {:number_too_long, size}}
+  end
+
+  defp bounded_integer(literal) when byte_size(literal) <= @max_number_bytes,
+    do: String.to_integer(literal)
+
+  defp bounded_integer(literal), do: throw({:number_too_long, byte_size(literal)})
+
+  defp bounded_float(literal) when byte_size(literal) <= @max_number_bytes,
+    do: String.to_float(literal)
+
+  defp bounded_float(literal), do: throw({:number_too_long, byte_size(literal)})
 
   # An exact status, else its class, else `default`.
   defp status_schema(by_status, status) do

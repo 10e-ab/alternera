@@ -30,11 +30,48 @@ defmodule Alternera.Proxy.PassthroughStatsCollector do
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
+  # The host of a record is the one the client asked for, and is counted
+  # before any upstream answers, so a client sending a new name per request
+  # could grow one minute's term without bound: every record copied the
+  # whole term out of ETS and back, and the minute's flush wrote one row per
+  # host. A tenant keeps at most @max_hosts_per_minute hosts per type and
+  # minute; the rest are counted under @other_host.
+  @max_hosts_per_minute 1_000
+  @other_host "(other hosts)"
+
+  # Records are casts to this one process; past this many waiting a record
+  # is dropped (and counted in telemetry) rather than queued without end.
+  @max_queued_records 10_000
+
+  @doc false
+  def max_hosts_per_minute, do: @max_hosts_per_minute
+
+  @doc false
+  def other_host, do: @other_host
+
   @doc """
-  Records a passthrough request for a specific tenant.
+  Records a passthrough request for a specific tenant. Dropped, with a
+  `[:alternera, :passthrough_stats, :dropped]` telemetry event, while the
+  collector has more than #{@max_queued_records} records waiting.
   """
   def record_passthrough_request(tenant_id, metrics) do
-    GenServer.cast(__MODULE__, {:record, tenant_id, metrics})
+    case Process.whereis(__MODULE__) do
+      nil ->
+        :ok
+
+      pid ->
+        case Process.info(pid, :message_queue_len) do
+          {:message_queue_len, queued} when queued > @max_queued_records ->
+            :telemetry.execute([:alternera, :passthrough_stats, :dropped], %{count: 1}, %{
+              tenant_id: tenant_id
+            })
+
+            :ok
+
+          _ ->
+            GenServer.cast(pid, {:record, tenant_id, metrics})
+        end
+    end
   end
 
   @doc """
@@ -204,9 +241,14 @@ defmodule Alternera.Proxy.PassthroughStatsCollector do
     # Store back in ETS
     :ets.insert(@ets_table, {key, updated_stats})
 
-    # Broadcast the update immediately
-    broadcast_host_update(tenant_id, metrics)
-    broadcast_stats_update(tenant_id)
+    # Broadcast the update immediately, to a page that watches: the stats
+    # message copies the minute's term out of ETS once more.
+    tenant_id_str = Alternera.StreamTypes.normalize_tenant_id(tenant_id)
+
+    if Alternera.StreamBuffer.watched?(Alternera.StreamTypes.passthrough_stats(tenant_id_str)) do
+      broadcast_host_update(tenant_id, metrics)
+      broadcast_stats_update(tenant_id)
+    end
   end
 
   defp initialize_stats(tenant_id, period_start) do
@@ -313,7 +355,16 @@ defmodule Alternera.Proxy.PassthroughStatsCollector do
 
   defp update_host_count(type_stats, nil, _reason, _metrics, _count), do: type_stats.hosts
 
-  defp update_host_count(type_stats, host, reason, metrics, count) do
+  defp update_host_count(type_stats, host, reason, metrics, count)
+       when map_size(type_stats.hosts) >= @max_hosts_per_minute and
+              not is_map_key(type_stats.hosts, host) do
+    do_update_host_count(type_stats, @other_host, reason, metrics, count)
+  end
+
+  defp update_host_count(type_stats, host, reason, metrics, count),
+    do: do_update_host_count(type_stats, host, reason, metrics, count)
+
+  defp do_update_host_count(type_stats, host, reason, metrics, count) do
     bytes_sent = Map.get(metrics, :bytes_sent, 0)
     bytes_received = Map.get(metrics, :bytes_received, 0)
 

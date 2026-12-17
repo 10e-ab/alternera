@@ -500,7 +500,14 @@ key `nil`, any other answer logged and raised as `{:resource_error,
 table as `StoreApi` decodes a value and runs the action through
 `Plugin.Host.resource_run/5` in the same tenant, with the context's
 `dry_run?`, so in a preview an action that may write answers `nil` unrun,
-a failure raised the same way); `now`, `time.add`, `uuid` and `random.*`
+a failure raised the same way. Both check the names first
+(`allowed!/4`): a resource or action name that is not 1 to 128 of
+`A-Za-z0-9_.-` is raised without asking the host or logging, and after
+10 failed calls in a run (a count in the Luerl private state, which
+`pcall` keeps, reset by `put_access/2`) every further call is raised the
+same way, so a `pcall` loop cannot fill the node log; the logged reason
+and the step's logged `failed:` text go through `Script.LogText.safe/1`,
+cut to 1024 bytes with control characters escaped); `now`, `time.add`, `uuid` and `random.*`
 (`Script.Helpers.install/1`: the clock and IDs `os` would have given,
 drawing from the call process's `:rand` generator, or from the
 `:exsss` state `random.seed/1` keeps under a private key, reset per call
@@ -890,7 +897,10 @@ allocation that is already too large, and Luerl's string library builds
 results in one call: `string.rep("x", 1e12)`, or `table.concat` of a
 table holding one long string many times. `Script.Limits` works out the
 largest result from the arguments first and raises a Lua error above a
-cap of a quarter of the limit, counting a function or table `gsub`
+cap of a quarter of the limit. It reads a count or an index as Luerl
+does (`:luerl_lib.arg_to_integer/1`), so a count written as a string in
+any Lua numeral form (`"1e12"`, `"1000.0"`, `"0x400"`) is sized as the
+number Luerl builds. It counts a function or table `gsub`
 replacement as it is produced; `json.encode` counts string bytes against
 the same cap, and the string the script returns is checked against it. Both limits are
 module attributes, not tenant settings. A body is in the call too, as

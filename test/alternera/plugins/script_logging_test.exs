@@ -50,6 +50,23 @@ defmodule Alternera.Plugins.ScriptLoggingTest do
     refute log =~ "s3cr3t"
   end
 
+  # The step's error keeps the script's text whole; the log line gets it
+  # cut to 1024 bytes with its line breaks escaped, so it is one line.
+  test "a failed script's own error text is logged as one short line" do
+    source = ~s|error("boom\\n12:00:00.000 [warning] FORGED " .. string.rep("A", 8192), 0)|
+
+    {result, log} = with_log(fn -> run(source, "{}") end)
+
+    assert {:error, :script_error, message} = result
+    assert message =~ "\n12:00:00.000 [warning] FORGED"
+    assert byte_size(message) > 8192
+
+    [line] = log |> String.split("\n") |> Enum.filter(&(&1 =~ "the script failed"))
+    assert line =~ "boom\\n12:00:00.000 [warning] FORGED"
+    assert byte_size(line) < 1400
+    refute log =~ ~r/^12:00:00.000 \[warning\] FORGED/m
+  end
+
   test "a result that is not a string fails the step, logged without the body" do
     identity = %{
       tenant_id: @context.tenant_id,

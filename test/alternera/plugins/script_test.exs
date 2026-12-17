@@ -1115,6 +1115,15 @@ defmodule Alternera.Plugins.ScriptTest do
             {"return string.rep('x', 1e12)", "string.rep"},
             {"return ('x'):rep(1e12)", "string.rep"},
             {"return string.rep('', 1e12)", "string.rep"},
+            # A count written as a string is read as Luerl reads it, every
+            # Lua numeral form included.
+            {"return string.rep('x', '1e12')", "string.rep"},
+            {"return string.rep('x', ' 1e12 ')", "string.rep"},
+            {"return string.rep('x', '1000000000000.0')", "string.rep"},
+            {"return string.rep('x', '0x10000000000')", "string.rep"},
+            {"return ('x'):rep('1e12')", "string.rep"},
+            {"local s = string.rep('x', 2^20) local t = {} for i = 1, 100 do t[i] = s end " <>
+               "return table.concat(t, '', '1.0')", "table.concat"},
             {"local s = string.rep('x', 2^20) local t = {} for i = 1, 100 do t[i] = s end " <>
                "return table.concat(t)", "table.concat"},
             {"local s = string.rep('x', 2^16) return string.gsub(s, '', s)", "string.gsub"},
@@ -1133,6 +1142,9 @@ defmodule Alternera.Plugins.ScriptTest do
 
       # Below the cap they work as Lua's own.
       assert result("return string.rep('ab', 3, ',')") == "ab,ab,ab"
+      assert result("return string.rep('ab', '3.0')") == "ababab"
+      assert result("return string.rep('ab', '0x2')") == "abab"
+      assert result("return table.concat({'a', 'b', 'c'}, '', '2.0')") == "bc"
       assert result("return (string.gsub('hello', 'l', {l = 'L'}))") == "heLLo"
       assert result("return (string.gsub('abc', '%w', '%0%0'))") == "aabbcc"
       assert result("return string.format('%s=%d', 'a', 1)") == "a=1"

@@ -1,12 +1,29 @@
 # TLS termination for the Alternera web UI.
 #
 # Default setup: self-signed certificate from Caddy's internal CA, served
-# for any name/IP the client uses. Browsers will show a certificate warning.
+# for this host's IP addresses, localhost and PHX_HOST. Browsers will show a
+# certificate warning.
 #
 # To serve a real domain with a real certificate, don't edit this file —
 # drop an installation-specific site config into deploy/caddy.d/ (git-ignored,
 # mounted at /etc/caddy/caddy.d — see deploy/caddy.d/README.md). Also update
 # PHX_HOST in .env.prod to match the domain.
+
+# Global options. The fallback site below issues a certificate during the
+# handshake for whatever name the client asks for; without a gate that is a
+# key, a signature and stored files for every name anyone sends. Caddy asks
+# the app first (GET /on-demand-tls?domain=<name>), which says yes to an
+# address of this host, to localhost and to PHX_HOST, and no to the rest.
+#
+# This block has to come first in the file, so a drop-in under caddy.d/
+# cannot hold a global options block of its own: put further global options
+# in a caddy.d/*.global file, imported here.
+{
+	on_demand_tls {
+		ask http://127.0.0.1:4000/on-demand-tls
+	}
+	import /etc/caddy/caddy.d/*.global
+}
 
 import /etc/caddy/caddy.d/*.caddyfile
 
@@ -16,7 +33,8 @@ import /etc/caddy/caddy.d/*.caddyfile
 
 # Fallback for clients using the raw IP (no SNI hostname): self-signed cert
 # from Caddy's internal CA, issued at handshake time (on_demand — required
-# because no hostname is known up front).
+# because no hostname is known up front), for the names the app allows (see
+# the global options above).
 :443 {
 	tls internal {
 		on_demand

@@ -363,7 +363,8 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
     started = System.monotonic_time(:millisecond)
     Process.exit(mock_task(), :kill)
     {_conn, "200", "upstream", _headers} = read_response(conn, 1)
-    assert elapsed_ms(started) < 1_000
+    # Well under the mock's 5 s delay; a loaded CI runner took 1.3 s.
+    assert elapsed_ms(started) < 2_500
 
     usage_reaches(mock, %{active: 0, queued: 0})
   end

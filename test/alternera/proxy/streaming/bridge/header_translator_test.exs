@@ -518,6 +518,22 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       end
     end
 
+    # F9 is judged at the reverse door's arrival (`H2HolderCodec`), on what
+    # the client sent; the validator, which also checks the path a pipeline
+    # wrote at upstream open, leaves a well-formed path alone.
+    test "leaves a well-formed :path alone, dot segments included" do
+      for path <- ["/x/../admin", "/%61dmin", "/a%2Fb", "/a?x=../y"] do
+        decoded = [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":path", path},
+          {":authority", "h.test"}
+        ]
+
+        assert HeaderTranslator.validate_request_pseudo(decoded) == :ok, path
+      end
+    end
+
     test "rejects absolute-form / non-origin :path (RFC 9113 §8.3.1, SSRF guard)" do
       # An absolute-URI :path would be injected into the H1 request line as
       # `GET http://evil/... HTTP/1.1` — a request-line/SSRF vector against

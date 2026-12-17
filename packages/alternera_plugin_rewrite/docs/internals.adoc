@@ -31,7 +31,10 @@ cast kept and `indexed`, each with its stored place in the list
 writes: a header added or set as its value, removed as `:remove`,
 modified as `{:put_if_present, value}`; a query parameter added or
 modified as its value, removed as `:remove`; a path computed from the
-`url.path` it reads, given a leading `/`; a `rewrite_host` target as
+`url.path` it reads, given a leading `/`, and refused (`write_refused`)
+when it holds a dot segment: segments set off by `/`, `%2F` or `%2f`,
+read before any `;parameters` and decoded, as the reverse door reads a
+client's path; a `rewrite_host` target as
 `url.host` (with its port, or `url.port` removed when it names none)
 and, for an internal name (`localhost`, `.internal`, `.local`) on a
 TLS port (443 or one above 8000 ending in 443), `url.scheme` `https`,

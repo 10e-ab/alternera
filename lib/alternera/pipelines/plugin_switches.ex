@@ -309,6 +309,25 @@ defmodule Alternera.Pipelines.PluginSwitches do
       do:
         if(Process.whereis(Alternera.Pipelines.CompilationSupervisor), do: :ok, else: :not_ready)
 
+    # An installation switch reaches this process tree alone, so it drops
+    # only the tenants this test's sandbox can read: clearing every tenant
+    # took the pipelines an async test beside it had just prepared.
+    defp changed(nil, edit) do
+      ScopedEnv.put_test_override(:plugin_switches, after_write(edit))
+
+      case Ash.read(Alternera.Accounts.Tenant, actor: %{system: true}) do
+        {:ok, tenants} ->
+          Enum.each(tenants, &clear_prepared(&1.id))
+
+        {:error, error} ->
+          Logger.error(
+            "Tenants could not be read to follow a plugin switch; clearing all: #{inspect(error)}"
+          )
+
+          clear_prepared(nil)
+      end
+    end
+
     defp changed(tenant_id, edit) do
       ScopedEnv.put_test_override(:plugin_switches, after_write(edit))
       clear_prepared(tenant_id)

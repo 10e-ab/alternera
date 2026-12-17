@@ -92,6 +92,58 @@ defmodule Alternera.Plugins.ScriptResourcesTest do
     assert message =~ "no resource finance.vat_cod"
   end
 
+  # The name is the script's text and reaches the log on a failure: one
+  # that could forge a line or fill one is refused unlogged, and a pcall
+  # loop gets 10 failures logged before the run's calls are refused.
+  test "a script cannot write its own text into the log", %{tenant: t} do
+    # The test build logs nothing (`level: :none`); this module is serial.
+    previous_level = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: previous_level) end)
+
+    {:ok, opts} =
+      ScriptStep.init(%{
+        "direction" => "response",
+        "language" => "lua",
+        "source" => """
+        local forged = "x\\n12:00:00.000 [warning] FORGED LINE " .. string.rep("A", 4096)
+        assert(not pcall(resources.get, forged, "k"))
+        assert(not pcall(resources.run, "finance.exchange_rate", forged, {}))
+        for i = 1, 200 do pcall(resources.get, "finance.no_such_" .. i, "k") end
+        return resources.get("finance.vat_code", "SE25").code
+        """
+      })
+
+    context = %{
+      tenant_id: t,
+      pipeline_id: "00000000-0000-0000-0000-000000000001",
+      pipeline_name: "script",
+      step: 1,
+      phase: :response_body,
+      content_type: "application/json"
+    }
+
+    {result, log} = with_log(fn -> ScriptStep.run("{}", opts, context, []) end)
+
+    assert {:error, "resource_error", message} = result
+    assert message =~ "10 resource calls of this run failed"
+
+    refute log =~ "FORGED"
+    refute log =~ "AAAA"
+    logged = log |> String.split("finance.no_such_") |> length() |> Kernel.-(1)
+    assert logged in 10..20
+
+    assert {:error, "resource_error", message} =
+             run(t, ~s|return resources.get("finance.vat_code\\nforged", "SE25")|)
+
+    assert message =~ "a resource name is 1 to 128"
+
+    assert {:error, "resource_error", message} =
+             run(t, ~s|return resources.run("finance.exchange_rate", "convert\\n", {})|)
+
+    assert message =~ "an action name is 1 to 128"
+  end
+
   # The test override is the calling process's, which the sandbox worker
   # does not see: the host is asked directly.
   test "without the :resources feature the host refuses", %{tenant: t} do

@@ -59,6 +59,29 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
     refute row.payload_text =~ "hunter2"
   end
 
+  # One byte outside the printable set (SignalR ends every message with
+  # 0x1E), or a capture prefix cut inside a multi-byte character, used to
+  # switch redaction off for the whole message.
+  for {name, payload} <- [
+        {"a trailing 0x1E", ~s({"password": "hunter2"}\x1E)},
+        {"an embedded NUL", ~s({"a": 1,\0 "password": "hunter2"})},
+        {"a multi-byte character cut at the end", ~s({"password": "hunter2", "n": "\xC3)}
+      ] do
+    test "a payload with #{name} is stored redacted", %{ctx: ctx, db_id: db_id} do
+      payload = unquote(payload)
+      refute String.printable?(payload)
+
+      :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, payload)
+
+      row = await_stored(db_id)
+      stored = row.payload_text || row.payload_binary
+
+      assert stored =~ @redacted
+      refute stored =~ "hunter2"
+      refute (row.payload_preview || "") =~ "hunter2"
+    end
+  end
+
   test "masking patterns never reach storage", %{ctx: ctx, db_id: db_id} do
     payload = ~s({"card": "4111"})
 
@@ -127,6 +150,7 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
         where: m.session_id == type(^db_id, :binary_id),
         select: %{
           payload_text: m.payload_text,
+          payload_binary: m.payload_binary,
           payload_preview: m.payload_preview,
           is_masked: m.is_masked
         },

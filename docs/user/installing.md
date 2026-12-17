@@ -58,7 +58,7 @@ them, and that includes `bin/migrate` and `bin/seed`.
 | `DATABASE_URL` | The database, as `ecto://USER:PASS@HOST/DATABASE`. The password is part of a URL, so use characters that need no escaping | — |
 | `SECRET_KEY_BASE` | Signs and encrypts the session cookie | `openssl rand -base64 48` |
 | `LIVE_VIEW_SIGNING_SALT` | Signs the live connection of the web UI | `openssl rand -base64 8` |
-| `TOKEN_SIGNING_SECRET` | Signs every sign-in, API bearer, password-reset and confirmation token. An empty value stops the start; one under 32 bytes starts, with a warning in the log and an installation notification | `openssl rand -base64 48` |
+| `TOKEN_SIGNING_SECRET` | Signs every sign-in, API bearer, password-reset and confirmation token. An empty value, or a placeholder from an example file (`generate_with_…`, `change_me…`), stops the start; one under 32 bytes starts, with a warning in the log and an installation notification | `openssl rand -base64 48` |
 | `CLOAK_KEY` | Encrypts the secrets stored in the database. A Base64-encoded 32-byte key | `openssl rand -base64 32` |
 
 Keep `CLOAK_KEY` with the database backups. It must be the same at every
@@ -190,9 +190,16 @@ the rest is kept.
 `127.0.0.1:5433`; the app, on the host's network so that the proxy sees
 each client's real address; and a web server on ports 80 and 443 that
 terminates TLS for the web UI with a self-signed certificate until you
-give it a real one (`deploy/caddy.d/`). `deploy/app.env` sets
+give it a real one (`deploy/caddy.d/`). The self-signed certificate is
+issued for the server's own IP addresses, `localhost` and `PHX_HOST`; a
+browser that uses any other name gets a failed TLS handshake until the
+name has a site of its own in `deploy/caddy.d/`. `deploy/app.env` sets
 `WEB_BIND_ADDRESS=127.0.0.1`, so port 4000 is reachable only through
-that web server, while the proxy port is open on every interface.
+that web server, while the proxy port is open on every interface. It
+also sets `WEB_TRUSTED_PROXIES=127.0.0.1`: the web server is the peer of
+every request, and with it named the app reads each visitor's own
+address from `X-Forwarded-For`, so that the limit on failed sign-ins
+per address counts visitors apart.
 
 Create `.env.prod` next to the compose file. It is not in version
 control and holds the secrets, so back it up:
@@ -278,7 +285,7 @@ and no setup page. It creates:
   of that tenant as administrator. It has no usable password: the seeds
   set a random one that is never printed;
 - one client, **Localhost Client**, identified by address alone
-  and admitting `127.0.0.1` and `172.18.0.1`. It is what lets `curl` on
+  and admitting `127.0.0.1`. It is what lets `curl` on
   the server's own machine use the proxy with no credentials.
 
 Running the seeds again changes nothing that exists: the account is
@@ -286,13 +293,15 @@ created only when there are no users, the client only when there are
 no clients, and a default tenant that lacks a CA or partitions is
 repaired.
 
-`172.18.0.1` is a container bridge's gateway address, there for a client
-that reaches the proxy from a container network. Where the proxy port is
-reachable through such a bridge, every client behind it arrives from
-that address and is admitted. Remove the address, or the whole
-client, on the tenant's
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page if that
-is not what you want; see
+The development setup's seeds (`mix run priv/repo/seeds.exs`, which the
+development container runs at every start) also admit `172.18.0.1`, a
+container bridge's gateway address, for a client that reaches the proxy
+from the host through that bridge. A release's `bin/seed` does not:
+where the proxy port is reachable through such a bridge, every client
+behind it arrives from that address and would be admitted. An
+installation seeded by an earlier version has the address; remove it,
+or the whole client, on the tenant's
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page; see
 [allowing a client by IP address](members-and-clients.md#allowing-a-client-by-ip-address).
 
 Now open the web UI. While the seeded account is unclaimed, the sign-in
@@ -373,10 +382,17 @@ and, set per instance:
   nodes find each other through it and connect, which is what carries
   the live views' traffic rows from the instance that served a request
   to the one a browser is connected to.
-- `RELEASE_DISTRIBUTION=name` and a shared `RELEASE_COOKIE`. The release
-  names the node by the IPv4 address of this host that the query
-  returns, and refuses to start when the query returns none of them.
-  Set `RELEASE_NODE` yourself to choose the name.
+- `RELEASE_DISTRIBUTION=name` and a shared `RELEASE_COOKIE`, a long
+  random value (`openssl rand -hex 32`) kept as secret as the database
+  password: a node that holds it can run any code on the others. The
+  release names the node by the IPv4 address of this host that the query
+  returns, and refuses to start when the query returns none of them, or
+  when `RELEASE_COOKIE` is not set. Set `RELEASE_NODE` yourself to choose
+  the name; a node with `RELEASE_NODE` or `RELEASE_DISTRIBUTION` set
+  always needs `RELEASE_COOKIE` to start, unless
+  `RELEASE_DISTRIBUTION=none`. A single instance sets none of these: it
+  is reachable from its own host only, under a cookie it makes on its
+  first start and keeps in `priv/release_cookie`.
 - `INSTANCE_ID`: a name that stays the same across restarts of the same
   instance, so that a restarted instance closes the connection rows its
   previous run left open.

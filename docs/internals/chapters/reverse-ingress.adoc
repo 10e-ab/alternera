@@ -194,6 +194,22 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   pass the check unread and reach the upstream naming a host the client
   chose. The forwarder applies the same rule to the later requests of a
   keep-alive connection.
+* A target whose path an upstream may read as another path is 400
+  (`H1Grammar.ambiguous_path?/1`): a `#` anywhere, a dot segment (`.` or
+  `..`, also spelled `%2E`, before `;parameters`, or between encoded
+  slashes as in `/x%2F..%2Fadmin`), a backslash, `%5C` or `%00`. Pipelines
+  match the path as written while most upstreams resolve it first, so
+  `/x/../admin` would miss a pipeline that guards `/admin` (its access
+  block, Fail, Rate limit, Validate API) and still be served `/admin`. An
+  escaped unreserved character is not refused but decoded by the
+  forwarder before anything reads the head (`H1Grammar.normalize_target/1`,
+  `/%7Euser` becomes `/~user`), so the pipelines, the recording and the
+  upstream read one spelling. The query is not judged, and `%2F` inside a
+  segment and doubled slashes pass. The ingress judges the first request,
+  the forwarder's `parse_door_head/2` the later ones of the connection,
+  and the HTTP/2 holder judges `:path` at arrival and answers 400 as well;
+  a path a pipeline writes is not judged. The forward door runs none of
+  this.
 * On TLS the `Host`-resolved site must also equal the SNI-pinned site,
   else 421.
 * No match at all is a generic 421. Disabled sites, the sites of a
@@ -957,7 +973,9 @@ keys fetched before stay in use for `client_jwks_max_stale_ms` under
 `:cache_ttls` after the last fetch that succeeded, an hour by default
 (`ALTERNERA_CLIENT_JWKS_MAX_STALE_MS`): a key the provider withdrew
 while its key set URL is down is trusted that long and no longer. With
-none, or past that, the token is refused. The first token of an
+none, or past that, the token is refused, and the set is not fetched
+again within 5 seconds of the failed fetch, so tokens naming an issuer
+whose key set URL fails do not each start a fetch. The first token of an
 issuer waits for its fetch, which on HTTP/2 holds the connection's other
 streams for as long, as an API key's first lookup does. `jwks_url` must be
 `https://`, or `http://` on a loopback host (`Validations.JwksUrl`).
@@ -1012,9 +1030,19 @@ issuer's tenant, 3.5 seconds, a body of at most 64 KiB,
 credential nor the `token` field). It runs unlinked under
 `Alternera.TaskSupervisor`; every request waiting on the same issuer
 and token waits on that one call, for up to 4 seconds. Any status but 200,
-or a body without a boolean `active`, is logged and unavailable. A write
-to an issuer drops its answers with its other entries
-(`JwtSignIn.forget_issuer/1`). A request that misses the cache waits for
+or a body without a boolean `active`, is logged and unavailable. Since a
+failure is not kept, two bounds keep a failing provider from costing one
+call per new token: after 5 calls in a row that found the endpoint down
+(no answer, a crash, a 5xx or a 429, or credentials the proxy cannot use)
+the issuer is not asked for 5 seconds (its tokens are unavailable without
+a call). A 4xx or a body that is no RFC 7662 answer resets the count
+instead, since it may follow from the token one client sent, and a call
+that ends while the breaker is open, one already in flight when it opened,
+leaves it open. At
+most 20 calls to one issuer run at once (a token past that is unavailable
+without one). A write
+to an issuer drops its answers with its other entries and resets that
+count (`JwtSignIn.forget_issuer/1`). A request that misses the cache waits for
 the call in the codec process, which on HTTP/2 holds the connection's
 other streams for as long.
 
@@ -1698,6 +1726,23 @@ that allowlists loopback for its sites lets a loopback upstream through
 the SSRF guard. The loopback test is a
 literal string match, not a resolution: a DNS name that merely resolves to
 loopback is not caught by this guard.
+
+What the guard cannot see, a site whose upstream is the node's own public
+hostname or address, or a balancer in front of it, is stopped by a round
+count (`Proxy.Hops`). Every request the reverse door sends to a site's
+upstream carries `Alternera-Hops`, the count it arrived with plus one,
+written after the pipelines in place of any line of that name
+(`reverse_apply_trace_headers/3` and `reverse_trace_header_list/3` in
+`H1PoolForwarder`, `reverse_upgrade_headers_block/2` in
+`WebSocketUpgrade`, `apply_reverse_hops/3` in `H2HolderCodec`). The count
+is read from the head as it arrived, before sign-in and the pipelines
+(`forward_admitted_request/2`, `hop_checked_stream/5`), so a step cannot
+lower it, and a request that arrives with 8 or more is answered 508 Loop
+Detected, recorded as `proxy_refused` / `loop_detected`, and never sent.
+Several lines count as their largest number, and a value that is not one
+as 0: a client can only raise its own count. The header is one of the
+proxy's own (`ControlHeaders`), so it is no client control header. The
+forward door neither reads nor writes it.
 
 === Upstream check
 

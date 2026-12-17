@@ -154,6 +154,55 @@ defmodule Alternera.Proxy.AuthRenewalTest do
       assert new_hash == :crypto.hash(:sha256, "Bearer tok-2")
     end
 
+    # G6: a 401 to a token the provider has just issued is the upstream's
+    # verdict on the request; renewing for each one let a client drive one
+    # token request per request.
+    test "a token fetched moments ago is not renewed, and nothing is fetched", %{
+      tenant_id: tenant_id,
+      profile: profile
+    } do
+      {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+      Stub.stub(fn _req ->
+        n = Agent.get_and_update(counter, &{&1 + 1, &1 + 1})
+        Stub.json(%{"access_token" => "tok-#{n}", "expires_in" => 3600})
+      end)
+
+      # The test build turns the cooldown off; this module is serial.
+      previous = Application.get_env(:alternera, AuthTokenCache)
+      Application.put_env(:alternera, AuthTokenCache, renew_cooldown_ms: 5_000)
+      on_exit(fn -> Application.put_env(:alternera, AuthTokenCache, previous || []) end)
+
+      {:ok, headers} = AuthTokenCache.authorize([{"Authorization", "x"}], tenant_id, profile, nil)
+      entry = %{url: @url, value_hash: :crypto.hash(:sha256, "Bearer tok-1")}
+
+      # The test build logs nothing (`config/test.exs`); this module is serial.
+      previous_level = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous_level) end)
+
+      {results, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          for _ <- 1..20, do: AuthRenewal.renew(tenant_id, entry, headers, [])
+        end)
+
+      # Twenty refusals, one line: a client cannot fill the log with them,
+      # and the door does not say each one again.
+      assert length(String.split(log, "not renewing auth profile")) == 2
+      refute log =~ "[AuthRenewal]"
+
+      for result <- results do
+        assert {:error, message} = result
+        assert message =~ "fetched less than 5000 ms ago"
+      end
+
+      assert Agent.get(counter, & &1) == 1
+
+      # The cached token stays in use.
+      assert {:ok, [{"Authorization", "Bearer tok-1"}]} =
+               AuthTokenCache.authorize([{"Authorization", "x"}], tenant_id, profile, nil)
+    end
+
     test "a token endpoint that fails is an error, naming the profile", %{
       tenant_id: tenant_id
     } do

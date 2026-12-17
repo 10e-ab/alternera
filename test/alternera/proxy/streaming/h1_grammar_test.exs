@@ -195,6 +195,78 @@ defmodule Alternera.Proxy.Streaming.H1GrammarTest do
     end
   end
 
+  describe "ambiguous_path?/1" do
+    test "refuses a path an upstream may read as another one" do
+      for target <- [
+            "/x/../admin",
+            "/admin/./u",
+            "/admin/..",
+            "/.",
+            "/%2e%2e/admin",
+            "/%2E/admin",
+            "/x%2F..%2Fadmin",
+            "/x%2f.%2fadmin",
+            "/public/..;/admin",
+            "/public/.;x=1/admin",
+            "/a\\b",
+            "/a%5cb",
+            "/a%00b",
+            "/%%5Cb",
+            "/admin#",
+            "/a?b#c",
+            "http://h.example/x/../admin"
+          ] do
+        assert H1Grammar.ambiguous_path?(target), target
+      end
+    end
+
+    test "admits ordinary paths, escapes, an encoded slash and anything in the query" do
+      for target <- [
+            "/",
+            "/admin/users",
+            "/%61dmin",
+            "/a%7Eb",
+            "/a%2Fb",
+            "/a%20b",
+            "/caf%C3%A9",
+            "/a..b/.c/d.",
+            "/x;p=1/y",
+            "/..x;/y",
+            "//admin",
+            "/%Z1",
+            "/a?next=/x/../y&v=%5C",
+            "*",
+            "http://h.example",
+            "http://h.example/a/b"
+          ] do
+        refute H1Grammar.ambiguous_path?(target), target
+      end
+
+      refute H1Grammar.ambiguous_path?(nil)
+    end
+  end
+
+  describe "normalize_target/1" do
+    test "decodes escaped unreserved characters of the path, and nothing else" do
+      for {target, normalized} <- [
+            {"/%7Euser/", "/~user/"},
+            {"/%61dmin", "/admin"},
+            {"/%2D%2e%5F%7e", "/-._~"},
+            {"/%2E%2E/admin", "/../admin"},
+            {"/a%2Fb%20c%C3%A9%5C", "/a%2Fb%20c%C3%A9%5C"},
+            {"/%61?x=%61", "/a?x=%61"},
+            {"/%Z%61dmin", "/%Zadmin"},
+            {"/%6", "/%6"},
+            {"http://h.example:80/%61?q", "http://h.example:80/a?q"},
+            {"http://h%61.example", "http://h%61.example"},
+            {"*", "*"},
+            {"/plain", "/plain"}
+          ] do
+        assert H1Grammar.normalize_target(target) == normalized, target
+      end
+    end
+  end
+
   describe "forbidden_trailer_field?/1" do
     # One list, two answers: `H1ChunkedDecoder` REFUSES a message carrying one
     # of these in a trailer section (the H1 -> H1 path replays raw bytes, so

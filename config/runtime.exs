@@ -988,9 +988,28 @@ if config_env() != :test do
     openai: System.get_env("ASSISTANT_CHAT_API_KEY") || System.get_env("ASSISTANT_OPENAI_API_KEY")
 end
 
+# A placeholder from an example file (`.env.example` shipped
+# `TOKEN_SIGNING_SECRET=generate_with_mix_phx_gen_secret`) is a published
+# value, not a secret, and that one is exactly the 32 bytes a signing secret
+# must have, so the length check passed it. Development treats one as unset
+# and generates a key; production refuses to boot. The prefixes are those of
+# `Alternera.Accounts.SigningSecretCheck.placeholder_prefixes/0`, restated
+# because a release's config provider runs before the application's modules
+# are loadable (test/alternera/accounts/signing_secret_check_test.exs holds
+# the two lists together).
+placeholder_secret? = fn value ->
+  String.starts_with?(
+    String.downcase(String.trim(value)),
+    ["generate_with", "change_me", "changeme", "your_secret", "replace_me"]
+  )
+end
+
 if config_env() == :dev do
   dev_secret = fn env_var, filename, bytes ->
     from_env = System.get_env(env_var) || ""
+    # `cp .env.example .env` and the Docker dev stack (env_file: .env) hand
+    # the placeholder over as if it were set.
+    from_env = if placeholder_secret?.(from_env), do: "", else: from_env
     path = Path.join([File.cwd!(), ".dev_secrets", filename])
 
     stored =
@@ -1161,7 +1180,8 @@ if config_env() == :prod do
     secret_key_base: secret_key_base,
     live_view: [signing_salt: live_view_signing_salt]
 
-  # An empty secret signs every token with a key anyone can reproduce. A
+  # An empty secret signs every token with a key anyone can reproduce, and so
+  # does an example file's placeholder: both stop the boot. A
   # short one is reported at boot and as an installation notification
   # (`Alternera.Accounts.SigningSecretCheck`) rather than refused, so an
   # installation that runs with one is not stopped by this deploy.
@@ -1171,9 +1191,18 @@ if config_env() == :prod do
         raise "Missing environment variable `TOKEN_SIGNING_SECRET`!"
 
       secret ->
-        if String.trim(secret) == "",
-          do: raise("`TOKEN_SIGNING_SECRET` is empty; set it to at least 32 random bytes"),
-          else: secret
+        cond do
+          String.trim(secret) == "" ->
+            raise "`TOKEN_SIGNING_SECRET` is empty; set it to at least 32 random bytes"
+
+          placeholder_secret?.(secret) ->
+            raise "`TOKEN_SIGNING_SECRET` is a placeholder from an example file, which " <>
+                    "anyone can sign a token with; set it to at least 32 random bytes " <>
+                    "(openssl rand -base64 48)"
+
+          true ->
+            secret
+        end
     end
 
   config :alternera, token_signing_secret: token_signing_secret

@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ExchangeMetadata
+  alias Alternera.Proxy.Hops
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.RecordedClient
@@ -983,6 +984,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
         |> reverse_put_traceparent(parsed, reverse)
         |> reverse_put_request_start(parsed, reverse)
+        # The round count, as `H1PoolForwarder` writes it (`Proxy.Hops`).
+        |> drop_header_lines(Hops.header())
+        |> Kernel.++(["Alternera-Hops: " <> Hops.outbound(Map.get(parsed, :alternera_hops, 0))])
         |> Kernel.++(tail)
         |> Enum.join("\r\n")
 

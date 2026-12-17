@@ -31,6 +31,14 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
+    # As the dashboard: with the Observatory off, its runs (raw runner
+    # output included) are not shown either.
+    if Alternera.Features.observatory_enabled?(),
+      do: mount_run(id, socket),
+      else: {:ok, push_navigate(socket, to: "/")}
+  end
+
+  defp mount_run(id, socket) do
     current_user = socket.assigns[:current_user]
     actor = Alternera.SystemActor.new()
 

@@ -65,7 +65,8 @@ defmodule Alternera.Proxy.Streaming.TerminationTest do
     :sign_in_blocked,
     :source_not_allowed,
     :rate_limited,
-    :quota_exceeded
+    :quota_exceeded,
+    :loop_detected
   ]
 
   @proxy_error_reasons [

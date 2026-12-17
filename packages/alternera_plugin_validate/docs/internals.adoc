@@ -43,8 +43,10 @@ takes a To list (`targets`) and `on_invalid`, `:fail` by default.
 the message the step fails with (`JsonSchema` paths and schema words, at
 most 2,000 bytes) and the list the `errors` output holds
 (`error_entries/1`: `%{"path", "message"}`, at most 50, each message at
-most 500 bytes, plus one counting the rest); a body that is not JSON or
-not held (`context.unheld`) is invalid with one entry naming why, and
+most 500 bytes, plus one counting the rest); a body that is not JSON
+(a number literal over 400 bytes counts as not JSON: stdlib's decoder
+makes a bignum of any literal and raises past about 1.26 million digits)
+or not held (`context.unheld`) is invalid with one entry naming why, and
 one not held or not read fails with 502 on either side (`{:unread, …}`):
 the host's fault, not the client's. A match,
 and a mismatch under `:continue`, answer `{:ok, [], summary, %{outputs:

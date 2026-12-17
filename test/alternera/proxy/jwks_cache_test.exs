@@ -74,4 +74,52 @@ defmodule Alternera.Proxy.JwksCacheTest do
       assert {:error, _detail} = JwksCache.keys(issuer)
     end
   end
+
+  describe "a key set URL that fails with no keys held" do
+    setup do
+      on_exit(&JwksCache.clear/0)
+
+      issuer = %{
+        id: Ecto.UUID.generate(),
+        jwks_url: "https://127.0.0.1:1/jwks.json",
+        tenant_id: nil
+      }
+
+      {:ok, issuer: issuer}
+    end
+
+    defp attempted_at(issuer) do
+      [{_id, %{attempted_at: attempted_at}}] = :ets.lookup(:proxy_jwks_cache, issuer.id)
+      attempted_at
+    end
+
+    defp age_attempt(issuer, ms) do
+      [{id, entry}] = :ets.lookup(:proxy_jwks_cache, issuer.id)
+      :ets.insert(:proxy_jwks_cache, {id, %{entry | attempted_at: entry.attempted_at - ms}})
+    end
+
+    test "is not fetched again on every token within the back-off", %{issuer: issuer} do
+      capture_log(fn -> assert {:error, _} = JwksCache.keys(issuer) end)
+      first = attempted_at(issuer)
+
+      for _ <- 1..5, do: assert({:error, _} = JwksCache.keys(issuer, "some-kid"))
+      assert attempted_at(issuer) == first
+
+      # Past the back-off it is tried again.
+      age_attempt(issuer, 6_000)
+      aged = attempted_at(issuer)
+      capture_log(fn -> assert {:error, _} = JwksCache.keys(issuer) end)
+      assert attempted_at(issuer) > aged
+    end
+
+    test "a changed key set URL is fetched at once", %{issuer: issuer} do
+      capture_log(fn -> assert {:error, _} = JwksCache.keys(issuer) end)
+      first = attempted_at(issuer)
+      Process.sleep(2)
+
+      moved = %{issuer | jwks_url: "https://127.0.0.1:1/other.json"}
+      capture_log(fn -> assert {:error, _} = JwksCache.keys(moved) end)
+      assert attempted_at(issuer) > first
+    end
+  end
 end

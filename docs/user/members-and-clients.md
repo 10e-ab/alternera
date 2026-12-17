@@ -238,10 +238,10 @@ itself needs no licence. A row's actions are **Edit**,
 An installation whose first-install seed was run (`bin/seed` on a
 release, also part of the development setup) starts with one client
 in its default tenant, **Localhost Client**. Its only method is
-**IP address**, with `127.0.0.1` and `172.18.0.1` (a container bridge's
-host address) reserved, so a client on the proxy's own machine is served
-without a credential. Delete the addresses, or deactivate the client,
-where that is not wanted.
+**IP address**, with `127.0.0.1` reserved (the development setup adds
+`172.18.0.1`, a container bridge's host address; a release does not), so
+a client on the proxy's own machine is served without a credential.
+Delete the addresses, or deactivate the client, where that is not wanted.
 
 The **Authentication** column shows one badge per method (**Password**,
 **API key**, **Issuer token**, **IP**, **Cert**), an **any of** / **all of** badge when there is more

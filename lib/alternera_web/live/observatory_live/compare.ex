@@ -22,6 +22,13 @@ defmodule AlterneraWeb.ObservatoryLive.Compare do
 
   @impl true
   def mount(_params, _session, socket) do
+    # As the dashboard: with the Observatory off, its runs are not shown.
+    if Alternera.Features.observatory_enabled?(),
+      do: mount_compare(socket),
+      else: {:ok, push_navigate(socket, to: "/")}
+  end
+
+  defp mount_compare(socket) do
     current_user = socket.assigns[:current_user]
 
     {:ok,

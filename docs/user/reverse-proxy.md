@@ -493,7 +493,8 @@ it fetch the set again, at most twice a minute, which is how a provider's
 new key is picked up. If the provider cannot be reached, the keys fetched
 before stay in use for up to an hour after the last fetch that worked;
 after that its tokens are refused until the provider answers again, so a
-key it withdrew is not trusted for ever.
+key it withdrew is not trusted for ever. While no keys are held, the set
+is fetched again at most once every 5 seconds.
 
 An introspection issuer is asked about a JWT whose `iss` is its issuer,
 and, in turn with the site's other introspection issuers, about a token
@@ -504,7 +505,10 @@ that is this one. The call goes through the tenant's own outbound traffic
 and is recorded, without the token and the proxy's client secret. If the
 provider cannot be reached or answers with an error, the request is
 refused with 401 and the next one asks again: an answer kept from before
-is not used past its time.
+is not used past its time. After 5 such failures in a row the provider is
+left alone for 5 seconds, and its tokens are refused without a call in
+that time; and at most 20 calls to one provider are made at once, a token
+past that being refused without a call.
 
 Turning an issuer off stops its tokens signing anyone in; deleting it
 also removes its token subjects. Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
@@ -859,11 +863,13 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `ALTERNERA_REVERSE_PROXY_ENABLED=true` is set. Whoever runs the installation restarts it after changing it; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. Over HTTP/2 a request that names no host at all (neither `:authority` nor `Host`) gets it too. |
+| `400 Bad Request` for a path | The path holds a dot segment (`/x/../admin`, also spelled `%2E%2E`, followed by `;…` or set off by an encoded `/`), a backslash, `%5C`, `%00` or a `#`. A pipeline matches the path as written and many servers resolve such a path into another one first, so the request is refused rather than let past a pipeline that guards the other path. Escaped letters, digits and `-._~` are fine: `/%7Euser` is passed on, and matched, as `/~user`. Only the reverse ports judge paths this way. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
 | `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks clients to sign in](#asking-clients-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no client, a certificate not registered, or a client that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |
 | `429 Too Many Requests`, recorded as **Proxy refused** · `sign_in_blocked` | The address sent [too many credentials that did not sign in](#asking-clients-to-sign-in) and is blocked; `Retry-After` says for how long. Fix the client's key or token and wait it out. When every client without a good key gets it at once, they reach the proxy through one address, such as a load balancer's, and one of them is sending a wrong key. |
 | `429 Too Many Requests`, recorded as **Proxy refused** · `rate_limited` or `quota_exceeded` | The client is over its [usage plan](usage-plans.md)'s rate or has used its quota; `Retry-After` says when it may call again. Raise the plan, give the client another, or wait. Anonymous clients behind one load balancer share one count. |
+| `508 Loop Detected`, recorded as **Proxy refused** · `loop_detected` | The request has been round the proxy 8 times: the site's upstream, or a service behind it, leads back to the proxy under its public name or address. Every request the proxy sends to an upstream carries `Alternera-Hops`, the number of times it has passed through. Point the upstream at the service itself. |
 | `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the client: anonymous, or a client in none of its groups. Sign the client in with a key of a client it allows, or add the client or one of its groups. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |

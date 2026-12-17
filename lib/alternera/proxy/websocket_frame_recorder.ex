@@ -27,6 +27,12 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
 
     * `direction` is `:client_to_server` or `:server_to_client`.
     * Control frames (ping/pong/close) are consumed but not recorded.
+    * A frame it cannot represent (a 64-bit length with its top bit set, a
+      control frame over 125 bytes or fragmented, a reserved opcode, a
+      continuation with no message open) stops recording for the session,
+      stamped like the other stops. A message whose final frame never
+      comes is recorded, marked truncated, when the next message starts or
+      the session ends.
     * Failure here MUST NOT affect forwarding — the relay's `safe_record`
       contract wraps every callback.
   """
@@ -149,12 +155,19 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   def stopped?(%__MODULE__{dead: dead}), do: dead == true
 
   @doc """
-  Release zlib resources. Call when the session ends.
+  Records a message still open (its final frame never came) as a truncated
+  row, so a message relayed in full without a FIN is not lost, and
+  releases zlib resources. Call when the session ends.
   """
   @spec close(t()) :: :ok
-  def close(%__MODULE__{inflate: nil}), do: :ok
+  def close(%__MODULE__{} = state) do
+    _ = record_open_message(state)
+    release_inflate(state)
+  end
 
-  def close(%__MODULE__{inflate: z}) do
+  defp release_inflate(%{inflate: nil}), do: :ok
+
+  defp release_inflate(%{inflate: z}) do
     try do
       :zlib.close(z)
     catch
@@ -162,6 +175,31 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
     end
 
     :ok
+  end
+
+  # The message whose final frame has not come, recorded with what was
+  # captured of it and marked truncated: its bytes were relayed whether or
+  # not a FIN follows. A compressed one is recorded as inflated so far.
+  defp record_open_message(%{message: nil} = state), do: state
+
+  defp record_open_message(%{message: msg} = state) do
+    Logger.warning(
+      "WebSocketFrameRecorder: a #{msg.type} message on #{state.direction} never got its " <>
+        "final frame; recording what was captured, marked truncated"
+    )
+
+    case BodyTee.finalize(msg.tee) do
+      {:inline, captured, total_size, _truncated?} ->
+        safe_record(state, msg.type, captured, %{total_size: total_size, truncated?: true})
+
+      other ->
+        Logger.error(
+          "WebSocketFrameRecorder: unexpected tee finalize #{inspect(other)} " <>
+            "on #{state.direction}; open message not recorded"
+        )
+    end
+
+    %{state | message: nil}
   end
 
   # ---- incremental parse/consume loop ----
@@ -232,6 +270,10 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   defp parse_header(_, _), do: :need_more
 
   defp extract_length(<<l::16, rest::binary>>, 126), do: {:ok, l, rest}
+  # RFC 6455 §5.2: the most significant bit of a 64-bit length is 0. One
+  # header with it set would make every later byte of the direction the
+  # payload of a frame that never ends, parsed and recorded by no one.
+  defp extract_length(<<1::1, _::63, _rest::binary>>, 127), do: :malformed
   defp extract_length(<<l::64, rest::binary>>, 127), do: {:ok, l, rest}
   defp extract_length(rest, len) when len < 126, do: {:ok, len, rest}
   defp extract_length(_, _), do: :need_more
@@ -240,21 +282,49 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   defp extract_mask(<<key::binary-size(4), rest::binary>>, 1), do: {:ok, {key, 0}, rest}
   defp extract_mask(_, 1), do: :need_more
 
-  # Decide what the arriving frame's payload feeds.
+  # Decide what the arriving frame's payload feeds. A frame the recorder
+  # cannot represent stops recording for the direction (stamped on the
+  # session, and closing it under `websocket_close_on_recording_stop`)
+  # rather than being relayed unrecorded: a control frame longer than 125
+  # bytes or fragmented, a reserved opcode, a continuation with no message
+  # open (RFC 6455 §5.2, §5.4, §5.5).
+  defp begin_frame(state, %{opcode: op, len: len, fin: fin})
+       when op in 0x8..0xA and (len > 125 or fin == 0) do
+    Logger.warning(
+      "WebSocketFrameRecorder: control frame #{op} of #{len} bytes, fin #{fin}, on " <>
+        "#{state.direction}; stopping recording for this session"
+    )
+
+    go_dead(state, "invalid_control_frame")
+  end
+
+  defp begin_frame(state, %{opcode: op}) when op in 0x3..0x7 or op in 0xB..0xF do
+    Logger.warning(
+      "WebSocketFrameRecorder: reserved opcode #{op} on #{state.direction}; " <>
+        "stopping recording for this session"
+    )
+
+    go_dead(state, "reserved_opcode")
+  end
+
+  defp begin_frame(%{message: nil} = state, %{opcode: 0x0}) do
+    Logger.warning(
+      "WebSocketFrameRecorder: continuation frame with no message open on " <>
+        "#{state.direction}; stopping recording for this session"
+    )
+
+    go_dead(state, "orphan_continuation")
+  end
+
   defp begin_frame(state, %{fin: fin, rsv1: rsv1, opcode: op, len: len, mask: mask}) do
     {state, kind} =
       cond do
         op in [0x1, 0x2] ->
           # New data message. An already-open fragmented message at this
-          # point is an RFC violation from the peer — drop the stale
-          # fragment (its bytes were only ever a bounded prefix) and keep
-          # recording from this fresh message.
-          if state.message != nil do
-            Logger.debug(
-              "WebSocketFrameRecorder: new data frame with a fragmented message " <>
-                "in progress on #{state.direction}; dropping the stale fragment"
-            )
-          end
+          # point is an RFC violation from the peer; what was captured of
+          # it is recorded, marked truncated, since its bytes were relayed,
+          # and recording goes on from this fresh message.
+          state = record_open_message(state)
 
           compressed? = rsv1 == 1 and state.pmd?
           state = if compressed?, do: ensure_inflate(state), else: state
@@ -269,15 +339,14 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
           {%{state | message: message}, :data}
 
         op == 0x0 ->
-          # Continuation. With no message in progress (orphan) it is
-          # consumed and ignored — recording stays alive.
-          {state, if(state.message != nil, do: :data, else: :skip)}
+          # Continuation of the open message (an orphan stopped above).
+          {state, :data}
 
         true ->
-          # Control (8-10) and reserved opcodes: consumed, never recorded.
-          # Control frames legally interleave with fragmented messages and
-          # always carry fin=1 — kind :skip keeps them from finalizing the
-          # open data message in end_frame/1.
+          # Control frames (8-10, at most 125 bytes, fin=1): consumed, never
+          # recorded. They legally interleave with fragmented messages —
+          # kind :skip keeps them from finalizing the open data message in
+          # end_frame/1.
           {state, :skip}
       end
 
@@ -398,8 +467,10 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
     end
   end
 
+  # The open message is not recorded here: the stop is stamped on the
+  # session instead, which says what the recorder could not follow.
   defp go_dead(state, reason) do
-    close(state)
+    release_inflate(state)
     safe_notify_stopped(state, reason)
     %{state | dead: true, buffer: <<>>, frame: nil, message: nil, inflate: nil}
   end

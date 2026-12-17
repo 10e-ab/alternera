@@ -1455,8 +1455,13 @@ defmodule AlterneraWeb.ResourcesLive do
 
   defp file_error(:empty), do: "The file is empty."
 
-  defp file_error({:unknown_columns, columns}),
-    do: "Unknown columns: #{Enum.join(columns, ", ")}."
+  # The header is the uploaded file's, so at most 20 of its unknown columns
+  # are named.
+  defp file_error({:unknown_columns, columns}) do
+    {named, rest} = Enum.split(columns, 20)
+    more = if rest == [], do: "", else: " and #{length(rest)} more"
+    "Unknown columns: #{Enum.join(named, ", ")}#{more}."
+  end
 
   defp file_error({:unreadable, message}), do: "The file could not be read as CSV: #{message}"
 

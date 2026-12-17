@@ -422,6 +422,145 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   def served_request_target?(_), do: false
 
   @doc """
+  Whether the path of a request-target is one two hops may read as
+  different paths, at the reverse door (security finding F9). Pipelines
+  match the path as written, while an upstream that normalises (most
+  servers and frameworks do) resolves it first, so `/x/../admin` would miss
+  a pipeline guarding `/admin` and still reach `/admin` upstream. A target
+  is ambiguous when it holds:
+
+    * a `#` (a fragment is never part of a request-target, RFC 9112 §3.2);
+    * a dot segment, `.` or `..` (RFC 3986 §5.2.4), also spelled `%2E`,
+      followed by `;parameters` (`/..;/admin`, which Tomcat and its kin
+      resolve), or set off by an encoded slash (`/x%2F..%2Fadmin`, which a
+      server that decodes before it resolves reads as `../admin`);
+    * a backslash, `%5C` or `%00`, which some servers read as `/` or as the
+      end of the path.
+
+  An escaped unreserved character (`%61`, `%7E`) is not ambiguous: the
+  reverse door decodes it first (`normalize_target/1`). The query is not
+  judged, except for `#`. `*` has no path. An absolute-form target is
+  judged by the path after its authority. `%2F` inside a segment and
+  doubled slashes pass. The forward door does not run this: it forwards
+  what a client sends to the origin the client named.
+  """
+  @spec ambiguous_path?(term) :: boolean
+  def ambiguous_path?(target) when is_binary(target) do
+    String.contains?(target, "#") or
+      target |> target_path() |> path_ambiguous?()
+  end
+
+  def ambiguous_path?(_target), do: false
+
+  @doc """
+  `target` with every percent-encoded unreserved character of its path
+  (ALPHA, DIGIT, `-`, `.`, `_`, `~`) decoded: RFC 3986 §2.3 and §6.2.2.2
+  make `/%7Euser` and `/~user` the same URI, so the reverse door hands the
+  pipelines and the upstream the one spelling and both read one path. The
+  query, the authority and every other escape are kept as they are; an
+  escape that is not one (`%Z1`) is left alone. `%2E` becomes `.`, which
+  `ambiguous_path?/1` then judges as a dot segment.
+  """
+  @spec normalize_target(String.t()) :: String.t()
+  def normalize_target(target) when is_binary(target) do
+    if String.contains?(target, "%") do
+      {prefix, path, query} = split_target(target)
+      prefix <> decode_unreserved(path, <<>>) <> query
+    else
+      target
+    end
+  end
+
+  defp split_target("http://" <> rest), do: split_absolute("http://", rest)
+  defp split_target("https://" <> rest), do: split_absolute("https://", rest)
+
+  defp split_target("/" <> _ = target) do
+    case :binary.split(target, "?") do
+      [path, query] -> {"", path, "?" <> query}
+      [path] -> {"", path, ""}
+    end
+  end
+
+  defp split_target(target), do: {target, "", ""}
+
+  defp split_absolute(scheme, rest) do
+    case :binary.match(rest, "/") do
+      {at, _} ->
+        {"", path, query} = split_target(binary_part(rest, at, byte_size(rest) - at))
+        {scheme <> binary_part(rest, 0, at), path, query}
+
+      :nomatch ->
+        {scheme <> rest, "", ""}
+    end
+  end
+
+  defp decode_unreserved(<<>>, acc), do: acc
+
+  defp decode_unreserved(<<?%, h1, h2, rest::binary>> = all, acc) do
+    case hex_byte(h1, h2) do
+      byte when byte in ?a..?z or byte in ?A..?Z or byte in ?0..?9 or byte in ~c"-._~" ->
+        decode_unreserved(rest, <<acc::binary, byte>>)
+
+      _other ->
+        <<_percent, more::binary>> = all
+        decode_unreserved(more, <<acc::binary, ?%>>)
+    end
+  end
+
+  defp decode_unreserved(<<byte, rest::binary>>, acc),
+    do: decode_unreserved(rest, <<acc::binary, byte>>)
+
+  defp hex_byte(h1, h2) do
+    with d1 when is_integer(d1) <- hex_digit(h1),
+         d2 when is_integer(d2) <- hex_digit(h2),
+         do: d1 * 16 + d2
+  end
+
+  defp hex_digit(c) when c in ?0..?9, do: c - ?0
+  defp hex_digit(c) when c in ?a..?f, do: c - ?a + 10
+  defp hex_digit(c) when c in ?A..?F, do: c - ?A + 10
+  defp hex_digit(_c), do: nil
+
+  defp target_path(target) do
+    {_prefix, path, _query} = split_target(target)
+    path
+  end
+
+  defp path_ambiguous?(path) do
+    String.contains?(path, "\\") or escaped_separator?(path) or
+      path |> segments() |> Enum.any?(&dot_segment?/1)
+  end
+
+  # Segments as a server that decodes `%2F` before it resolves would see
+  # them.
+  defp segments(path), do: :binary.split(path, ["/", "%2F", "%2f"], [:global])
+
+  # `.` or `..`, spelled with `%2E` or not, before any `;parameters`.
+  defp dot_segment?(segment) do
+    segment
+    |> :binary.split(";")
+    |> hd()
+    |> :binary.replace(["%2E", "%2e"], ".", [:global])
+    |> then(&(&1 in [".", ".."]))
+  end
+
+  # `%5C` (a backslash) or `%00` (the end of the path to a C server).
+  defp escaped_separator?(<<>>), do: false
+
+  defp escaped_separator?(<<?%, h1, h2, _rest::binary>> = all) do
+    case hex_byte(h1, h2) do
+      byte when byte in [0x00, ?\\] ->
+        true
+
+      _other ->
+        <<_percent, more::binary>> = all
+        escaped_separator?(more)
+    end
+  end
+
+  defp escaped_separator?(<<_byte, rest::binary>>), do: escaped_separator?(rest)
+
+  @doc """
   True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.
 
   `ext` is the part of a chunk-size line AFTER the first `;` — the caller has

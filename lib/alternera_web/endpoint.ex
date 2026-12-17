@@ -25,8 +25,15 @@ defmodule AlterneraWeb.Endpoint do
   # WebSocket only — no longpoll transport (and no longPollFallbackMs in
   # app.js): a client that cannot open a websocket gets no LiveView
   # connection rather than silently degrading to long polling.
+  #
+  # max_frame_size: a frame is JSON-decoded before any channel join, so
+  # without a bound an unauthenticated client could send WebSockAdapter's
+  # default 10 MB frames. 4 MB holds the largest legitimate event, the
+  # replay modal's editable body (at most 1 MiB, larger once JSON-escaped);
+  # uploads arrive in their own 64 KB chunks.
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [
+      max_frame_size: 4_000_000,
       connect_info: [:peer_data, :x_headers, session: {__MODULE__, :session_options, []}]
     ],
     # Reduce the socket drainer shutdown timeout from the 30s default.

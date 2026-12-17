@@ -792,6 +792,15 @@ defmodule AlterneraWeb.Router do
     get "/up", UpController, :show
   end
 
+  # Asked by the web server in front of the UI before it issues a certificate
+  # for a name during a handshake (deploy/Caddyfile, `on_demand_tls { ask }`):
+  # 200 for a name this installation answers to, 403 otherwise. Caddy calls
+  # it on http://127.0.0.1:4000 with no session, so it is outside every
+  # pipeline, like /up (OnDemandTlsController).
+  scope "/", AlterneraWeb do
+    get "/on-demand-tls", OnDemandTlsController, :show
+  end
+
   # A tenant's client-identity-token keys, fetched by upstreams with no session
   # and any Accept, so outside every pipeline (TokenKeysController).
   scope "/.well-known/alternera", AlterneraWeb do

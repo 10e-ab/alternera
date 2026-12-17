@@ -38,4 +38,13 @@ step in Before does.
 `previews: :skip` a dry run (`dry_run?`) or a pipeline test (`test_run?`)
 does not call `call/3`: the step passes without counting. The counter is
 per node, and its rows go when their arrival time has passed (the minute
-sweep) or the table's owner restarts.
+sweep) or the table's owner restarts. A key longer than 256 bytes is held
+as its SHA-256, and a step holds rows for at most 100,000 keys on a node
+(`Rate.bounded_key/4`, the client limits config's `:step_rate_max_keys`):
+past that, a key without a row is not counted and its request passes,
+until the sweep frees rows and takes the count again (`Rate.recount/2`).
+The key is the client's choice, and with 1 request per 3,600 seconds each
+one would otherwise be a row for an hour. Counting the new keys together
+on one shared key would let a client that sent enough keys shut out every
+later client, at no cost to itself: a new key's first request passes
+either way.

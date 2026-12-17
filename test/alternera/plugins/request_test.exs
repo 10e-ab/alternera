@@ -920,6 +920,31 @@ defmodule Alternera.Plugins.RequestTest do
       assert_received {:called, %{url: "https://api.example.com/files/v1.2/..x"}}
     end
 
+    # F10: a path value was one decoded segment (`..%2Fadmin` on the wire
+    # reads `../admin`); it goes out with its `/` encoded, which a service
+    # that decodes before it resolves reads as a climb all the same.
+    test "a path value cannot climb to another path of the origin either" do
+      for name <- ["../admin", "a/../../b", "..", "./x"] do
+        assert %Result{error: %Error{type: "invalid_request"}} =
+                 run(
+                   settings(%{"url" => "https://api.example.com/files/${path.name}"}),
+                   Map.put(@request, :path_params, %{"name" => name})
+                 ),
+               name
+      end
+
+      refute_received {:called, _}
+
+      script([{:ok, 200, "ok"}])
+
+      run(
+        settings(%{"url" => "https://api.example.com/files/${path.name}"}),
+        Map.put(@request, :path_params, %{"name" => "a/b..c"})
+      )
+
+      assert_received {:called, %{url: "https://api.example.com/files/a%2Fb..c"}}
+    end
+
     test "a redirect is a status unless follow_redirects, which follows the same origin" do
       location = [{"Location", "/v2/moved"}]
       script([{:ok, 302, "", location}])

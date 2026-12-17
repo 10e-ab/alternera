@@ -225,15 +225,69 @@ defmodule Alternera.Proxy.WebSocketFrameRecorderTest do
       refute_receive {:recorded, _, _, "ping-payload", _}, 10
     end
 
-    test "orphan continuation frames are ignored; recording stays alive" do
+    # F90 of the 2026-12 security review: frames the recorder dropped while
+    # staying alive let a peer relay unlimited data unrecorded, and
+    # websocket_close_on_recording_stop never fired. They now stop
+    # recording, which that option turns into the session's end.
+    test "an orphan continuation frame stops recording" do
       state =
         new_recorder()
         |> WebSocketFrameRecorder.feed(frame("orphan", fin: 1, opcode: 0x0))
-        |> WebSocketFrameRecorder.feed(frame("real"))
 
-      refute state.dead
-      assert_receive {:recorded, _dir, :text, "real", _meta}
+      assert WebSocketFrameRecorder.stopped?(state)
       refute_receive {:recorded, _, _, "orphan", _}, 10
+    end
+
+    test "a reserved opcode stops recording" do
+      for opcode <- [0x3, 0x7, 0xB, 0xF] do
+        state = WebSocketFrameRecorder.feed(new_recorder(), frame("data", opcode: opcode))
+        assert WebSocketFrameRecorder.stopped?(state), "opcode #{opcode}"
+      end
+    end
+
+    test "a control frame over 125 bytes or fragmented stops recording" do
+      long_ping = frame(:binary.copy("p", 126), opcode: 0x9)
+
+      assert WebSocketFrameRecorder.stopped?(
+               WebSocketFrameRecorder.feed(new_recorder(), long_ping)
+             )
+
+      split_ping = frame("p", opcode: 0x9, fin: 0)
+
+      assert WebSocketFrameRecorder.stopped?(
+               WebSocketFrameRecorder.feed(new_recorder(), split_ping)
+             )
+
+      # A legal ping still passes.
+      ok = WebSocketFrameRecorder.feed(new_recorder(), frame(:binary.copy("p", 125), opcode: 0x9))
+      refute WebSocketFrameRecorder.stopped?(ok)
+    end
+
+    test "a 64-bit length with its top bit set stops recording" do
+      header = <<1::1, 0::1, 0::2, 0x2::4, 0::1, 127::7, 1::1, 0::63>>
+      state = WebSocketFrameRecorder.feed(new_recorder(), header <> "private stream")
+      assert WebSocketFrameRecorder.stopped?(state)
+    end
+
+    test "a message that never gets its final frame is recorded at close, truncated" do
+      state =
+        new_recorder()
+        |> WebSocketFrameRecorder.feed(frame("never ", fin: 0))
+        |> WebSocketFrameRecorder.feed(frame("ends", fin: 0, opcode: 0x0))
+
+      refute_receive {:recorded, _, _, _, _}, 10
+
+      :ok = WebSocketFrameRecorder.close(state)
+      assert_receive {:recorded, _dir, :text, "never ends", %{total_size: 10, truncated?: true}}
+    end
+
+    test "an open message replaced by a new one is recorded, truncated" do
+      new_recorder()
+      |> WebSocketFrameRecorder.feed(frame("stale", fin: 0))
+      |> WebSocketFrameRecorder.feed(frame("fresh"))
+
+      assert_receive {:recorded, _dir, :text, "stale", %{truncated?: true}}
+      assert_receive {:recorded, _dir, :text, "fresh", %{truncated?: false}}
     end
 
     test "zero-length message is recorded" do

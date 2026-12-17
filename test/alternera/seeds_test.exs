@@ -159,6 +159,29 @@ defmodule Alternera.SeedsTest do
     end
   end
 
+  describe "localhost_client_addresses/1" do
+    # A release on a 172.18.0.0/16 bridge whose published proxy port is
+    # source-NATed to the gateway sees every outside client as 172.18.0.1:
+    # seeding that address there made the installation an open proxy.
+    test "a release admits loopback only" do
+      assert [{"127.0.0.1", _}] = Seeds.localhost_client_addresses(true)
+    end
+
+    test "the development seeds keep the Docker bridge gateway" do
+      addresses = Seeds.localhost_client_addresses(false)
+
+      assert {"127.0.0.1", _} = List.keyfind(addresses, "127.0.0.1", 0)
+      assert {"172.18.0.1", _} = List.keyfind(addresses, "172.18.0.1", 0)
+    end
+
+    test "the seed script takes its addresses from here" do
+      script = File.read!(Path.join(File.cwd!(), "priv/repo/seeds.exs"))
+
+      assert script =~ "Alternera.Seeds.localhost_client_addresses()"
+      refute script =~ "172.18."
+    end
+  end
+
   describe "default_tenant!/0 re-runs" do
     test "is idempotent — a second run returns the same tenant", %{fresh: first} do
       second = Seeds.default_tenant!()
