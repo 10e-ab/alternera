@@ -178,6 +178,9 @@ defmodule Alternera.ExportImport.ConversationRecords do
       "body" => message.body,
       "said_at" => time(message.said_at),
       "forwarded_by" => message.forwarded_by,
+      "recorded_by" => message.recorded_by,
+      "copy_sent_to" => message.copy_sent_to,
+      "copy_sent_at" => message.copy_sent_at && DateTime.to_iso8601(message.copy_sent_at),
       "suggestions" => message.suggestions,
       "added" => time(message.inserted_at)
     })
@@ -360,6 +363,9 @@ defmodule Alternera.ExportImport.ConversationRecords do
         body: doc["body"],
         said_at: parse_time(doc["said_at"]),
         forwarded_by: doc["forwarded_by"],
+        recorded_by: doc["recorded_by"],
+        copy_sent_to: doc["copy_sent_to"],
+        copy_sent_at: past_copy(parse_time(doc["copy_sent_at"])),
         suggestions: List.wrap(doc["suggestions"]),
         inserted_at: parse_time(doc["added"])
       })
@@ -512,6 +518,17 @@ defmodule Alternera.ExportImport.ConversationRecords do
   end
 
   defp resolve(_on, _targets), do: {:refused, "it does not say what it is on"}
+
+  # The hourly copy limits (`Threads`) count `copy_sent_at` across every
+  # tenant: a copy an import brings was not mailed from here, so its time
+  # is kept, but never within the last hour, where it would use up a
+  # person's or a member's copies everywhere.
+  defp past_copy(nil), do: nil
+
+  defp past_copy(at) do
+    latest = DateTime.add(DateTime.utc_now(), -3601, :second)
+    if DateTime.compare(at, latest) == :gt, do: latest, else: at
+  end
 
   defp parse_time(nil), do: nil
 

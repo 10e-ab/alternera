@@ -7,14 +7,20 @@ defmodule Alternera.Conversations.Message do
     * `:question`: a question written here, for the requester.
     * `:mail`: a mail someone pasted or forwarded; `subject`, and who
       forwarded it in `forwarded_by`.
-    * `:chat`: a chat excerpt someone pasted.
+    * `:chat`: a chat excerpt someone pasted, or what someone said in a chat.
+    * `:call`, `:meeting`: what someone said on a call or in a meeting,
+      written down here by a member.
     * `:pasted`: the text a request was started from.
     * `:assistant`: the assistant's own word, written by a conversation's key.
 
   Who said it is `author_name` (always, as shown), with `author_person_id`
   when that is someone in People and `author_user_id` when it was typed
   here by a user. `said_at` is when it was said (a mail's date), which may
-  be before it was added.
+  be before it was added. When a member writes down what someone else said
+  (a call, a meeting, a chat, a pasted mail), `author_name` is that person
+  and `recorded_by` the member (`Changes.DefaultAuthor`); `copy_sent_to` is
+  the address a copy went to, so the person could correct it, and
+  `copy_sent_at` when (`Threads.record_said/5`).
 
   `suggestions` are the assistant's proposed changes to the request a
   message is on: `%{"id", "answer", "value", "reason", "state"}`, `state`
@@ -34,8 +40,11 @@ defmodule Alternera.Conversations.Message do
   alias Alternera.Conversations.Changes
   alias Alternera.Conversations.Validations
 
-  @kinds [:note, :question, :mail, :chat, :pasted, :assistant]
+  @kinds [:note, :question, :mail, :chat, :call, :meeting, :pasted, :assistant]
   @members [:tenant_admin, :test_admin, :log_viewer]
+  # Who may mail a person a copy: a log viewer may record what was said,
+  # not mail an outsider in the tenant's name.
+  @copy_senders [:tenant_admin, :test_admin]
 
   postgres do
     table "conversation_messages"
@@ -55,6 +64,19 @@ defmodule Alternera.Conversations.Message do
       index [:tenant_id, :system_id]
       index [:tenant_id, :person_id]
       index [:tenant_id, :author_person_id]
+
+      # The hourly copy limit (`Threads`) counts a member's copies across
+      # every tenant.
+      index [:author_user_id, :copy_sent_at],
+        where: "copy_sent_to IS NOT NULL",
+        all_tenants?: true
+
+      # The hourly limit per person counts the copies to one address
+      # across every tenant.
+      index ["lower(copy_sent_to)", :copy_sent_at],
+        name: "conversation_messages_copy_recipient_index",
+        where: "copy_sent_to IS NOT NULL",
+        all_tenants?: true
     end
   end
 
@@ -97,6 +119,9 @@ defmodule Alternera.Conversations.Message do
         :body,
         :said_at,
         :forwarded_by,
+        :recorded_by,
+        :copy_sent_to,
+        :copy_sent_at,
         :suggestions,
         :inserted_at
       ]
@@ -116,6 +141,16 @@ defmodule Alternera.Conversations.Message do
       change Changes.AddSuggestions
     end
 
+    update :copy_sent do
+      description "Note the address a copy of the message was mailed to."
+      accept [:copy_sent_to, :copy_sent_at]
+    end
+
+    action :may_copy, :boolean do
+      description "Whether the actor may mail a person a copy of what they said."
+      run fn _input, _context -> {:ok, true} end
+    end
+
     update :settle do
       description "Mark one suggestion applied or dismissed."
       require_atomic? false
@@ -126,6 +161,8 @@ defmodule Alternera.Conversations.Message do
 
     destroy :delete do
       primary? true
+      require_atomic? false
+      validate Validations.CopyHeld
     end
   end
 
@@ -151,6 +188,17 @@ defmodule Alternera.Conversations.Message do
 
     policy action(:import) do
       forbid_if always()
+    end
+
+    # Set only by `Threads` (authorize? false): a member who could clear
+    # their own copies could reset the hourly copy limit.
+    policy action(:copy_sent) do
+      forbid_if always()
+    end
+
+    policy action(:may_copy) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: @copy_senders}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: @copy_senders}
     end
 
     # Their own, any member; anyone's, a tenant admin.
@@ -180,7 +228,7 @@ defmodule Alternera.Conversations.Message do
       default :note
       constraints one_of: @kinds
 
-      description "Where it came from: note, question, mail, chat, pasted (what a request was started from) or assistant."
+      description "Where it came from: note, question, mail, chat, call, meeting, pasted (what a request was started from) or assistant."
     end
 
     attribute :author_name, :string do
@@ -214,6 +262,25 @@ defmodule Alternera.Conversations.Message do
       public? true
       constraints max_length: 200
       description "Who forwarded a mail, when someone did."
+    end
+
+    attribute :recorded_by, :string do
+      public? true
+      constraints max_length: 200
+
+      description "The member who wrote down what someone else said, when it was not their own word."
+    end
+
+    attribute :copy_sent_to, :string do
+      public? true
+      constraints max_length: 320
+
+      description "The address a copy was mailed to, so the person could correct what was written in their name."
+    end
+
+    attribute :copy_sent_at, :utc_datetime_usec do
+      public? true
+      description "When the copy was mailed; the hourly copy limit counts by it."
     end
 
     attribute :suggestions, {:array, :map} do

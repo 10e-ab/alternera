@@ -15,8 +15,10 @@ when.
 What is on a request also shows on the systems it names: a mail on a
 request to move orders into the ERP is on the ERP's page too, marked
 **On:** with the request's title, which opens it. A person's
-**Conversation** shows the messages on their own page and what they said
-anywhere else.
+**Conversation** is split in two: **Said by** them, everything they said
+on any request, system or page, and **About** them, the notes and mail on
+their own page. It opens on **Said by**, or on **About** when they have
+said nothing yet.
 
 ## Conversation
 
@@ -27,15 +29,47 @@ Each message shows who said it, what kind it is, and when:
   [**New request**](app:/requests/new).
 - **Note, in Alternera**: written on the page.
 - **Question**: a question for the requester, on a request.
-- **Mail**: a mail someone pasted in, with who sent it and its subject.
-  A sender whose name is in [**People**](app:/people) is linked to that
-  person, so the message also shows on their page.
+- **On a call**, **In a meeting**, **In a chat**, **Mail**: what someone
+  else said, written down by a member, or a mail. Who said it is linked to
+  their person in [**People**](app:/people), so the message also shows on
+  their page.
 - **In Alternera**, dashed: written by the assistant.
 
 The box under the messages adds one: write the text, pick **Note**,
-**Question** (on a request) or **A mail** (which asks for the sender and the
-subject), and **Add**. You can delete a message you added; a tenant admin
-can delete any.
+**Question** (on a request) or **Someone said**, and **Add**. You can
+delete a message you added; a tenant admin can delete any.
+
+### Writing down what someone said
+
+Not everyone you work with logs in. **Someone said** keeps what they told
+you in their name:
+
+- **Who**: pick a person from People, or type a name. The name is matched
+  to People whatever its capitals. A name that is not there yet is added
+  to People when a tenant admin presses **Add**; for anyone else it is
+  kept as typed. On a person's own page it starts as them.
+- **How**: **On a call**, **In a meeting**, **In a chat** or **By mail**.
+  A mail also takes its subject.
+- **When**: the day and time it was said, not when you write it down, in
+  your own time zone from [your account](your-account.md). Every message
+  shows its time in your zone.
+- **Mail … a copy**: sends them what you wrote, so they can correct it.
+  It shows when they have a mail address in People and mail is on, and is
+  ticked to start with. They answer the mail if it is wrong: with mail
+  forwarded to Alternera, the answer lands in the same conversation in
+  their name; without, it goes to you. A mail is never copied, since it
+  is their own word already. A tenant admin or test admin can send a
+  copy; a log viewer can write down what was said but not mail it. The
+  mail names you. One member mails at most 20 copies an hour, and one
+  person is mailed at most 5 an hour from everyone together, across all
+  tenants, so copies from another tenant can use up their hour. A message whose copy went can be
+  deleted only once the hour is over. When two people in People have the
+  same name, written differently, the name is kept as typed, linked to
+  neither, and no copy goes.
+
+The message shows their name. Under it, **Recorded by** says who wrote it
+down and when, and whether they were mailed a copy. A copy that cannot be
+mailed leaves the message added and says why above the list.
 
 ### Suggestions from the assistant
 
@@ -96,7 +130,13 @@ The assistant reads and writes the same messages and files through its
 tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
 `suggest_answers`, `list_files`, `read_file` and `write_page`. What it writes
 is marked as the assistant's, and its suggestions wait for a person to
-apply them.
+apply them. Another MCP client writes down what someone said with
+`add_message` (`kind` call, meeting, chat or mail, `author` as a name, a
+person's id or their address, `said_at`, and `copy` to mail them a copy),
+and reads a person's two lists with `list_messages`' `which` (`said` or
+`about`). As in the composer, a name nobody in People has is added to
+People when the key belongs to a tenant admin, so check the spelling.
+An id that matches no one in People is refused, not kept as a name.
 
 ## Moving them between installations
 

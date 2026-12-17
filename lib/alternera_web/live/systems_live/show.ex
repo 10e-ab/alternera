@@ -254,6 +254,11 @@ defmodule AlterneraWeb.SystemsLive.Show do
      )}
   end
 
+  # Anything else (the test mail adapter tells the sending process of each
+  # mail, and a copy of what someone said is mailed from this page) is not
+  # for this page.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in @tabs,
     do: {:noreply, push_patch(socket, to: page_href(socket, tab: tab))}

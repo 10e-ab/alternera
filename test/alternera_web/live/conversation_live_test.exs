@@ -66,11 +66,12 @@ defmodule AlterneraWeb.ConversationLiveTest do
 
     assert has_element?(view, ".alternera-message", "Check the volume.")
 
-    view |> element("#request-messages-kind-mail") |> render_click()
+    view |> element("#request-messages-kind-said") |> render_click()
+    view |> element("#request-messages-how-mail") |> render_click()
 
     view
     |> form("#request-messages-form", %{
-      "message" => %{"from" => "Sam Cole", "subject" => "Re: Orders", "body" => "Fine by us."}
+      "message" => %{"who" => "Sam Cole", "subject" => "Re: Orders", "body" => "Fine by us."}
     })
     |> render_submit()
 

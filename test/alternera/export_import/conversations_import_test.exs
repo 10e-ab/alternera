@@ -144,6 +144,47 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
     assert again.conversation_files.unchanged == 2, inspect(again.conversation_files)
   end
 
+  test "an imported copy is older than an hour, so it uses up no one's copies", ctx do
+    {:ok, %{conversation_messages: messages}} = ConversationRecords.export(ctx.source.id)
+    now = DateTime.utc_now()
+    week_ago = DateTime.add(now, -7, :day)
+
+    copies =
+      for {at, body} <- [{now, "Just now."}, {week_ago, "Last week."}] do
+        mail = Enum.find(messages, &(&1["kind"] == "mail"))
+
+        Map.merge(mail, %{
+          "id" => Ecto.UUID.generate(),
+          "kind" => "call",
+          "subject" => nil,
+          "body" => body,
+          "copy_sent_to" => "sam.cole@example.com",
+          "copy_sent_at" => DateTime.to_iso8601(at)
+        })
+      end
+
+    {:ok, records} = IntakeRecords.export(ctx.source.id, intakes: true)
+    {:ok, resources} = TenantResources.export(ctx.source.id)
+
+    {:ok, zip} =
+      Archive.create_archive([], [], ctx.source,
+        intake_records:
+          Map.merge(records, %{conversation_messages: messages ++ copies, conversation_files: []}),
+        tenant_resources: resources
+      )
+
+    {:ok, _results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+    {:ok, [request]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, on_request} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+
+    just_now = Enum.find(on_request, &(&1.body == "Just now."))
+    assert just_now.copy_sent_to == "sam.cole@example.com"
+    assert DateTime.diff(DateTime.utc_now(), just_now.copy_sent_at) > 3600
+
+    last_week = Enum.find(on_request, &(&1.body == "Last week."))
+    assert DateTime.compare(last_week.copy_sent_at, week_ago) == :eq
+  end
+
   test "one whose subject is nowhere is refused, and the rest lands", ctx do
     {:ok, %{conversation_messages: messages}} = ConversationRecords.export(ctx.source.id)
 

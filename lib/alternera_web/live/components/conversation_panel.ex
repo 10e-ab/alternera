@@ -6,7 +6,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   said it, where it came from and when, the request it is on when that is
   not the page's own, and for a request the answers it gave and the
   assistant's suggestions with Apply and Dismiss. Under them a box to add a
-  note, a question (on a request) or a mail someone pasted.
+  note, a question (on a request), or what someone else said: who (from
+  People), how (on a call, in a meeting, in a chat, by mail) and when, with
+  a copy mailed to them so they can correct it (`Threads.record_said/5`). A
+  message someone else said shows who recorded it. On a person the list is
+  either what they said or what was written about them.
 
   Assigns: `id`, `subject` (`{:intake | :system | :person, id}`),
   `tenant_id`, `current_user`, `can_admin`, `tenant_query`, `label` (how
@@ -25,17 +29,63 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.People
+  alias Alternera.SystemSettings
+  alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, kind: "note", error: nil, messages: [], people: [], request: nil)}
+    {:ok,
+     assign(socket,
+       kind: "note",
+       how: "call",
+       filter: "said",
+       values: nil,
+       error: nil,
+       notice: nil,
+       messages: [],
+       people: [],
+       request: nil
+     )}
   end
 
   @impl true
   def update(assigns, socket) do
-    socket = socket |> assign(assigns) |> load()
-    {:ok, socket}
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign(
+        :zone,
+        TimezoneHelpers.user_timezone(assigns[:current_user] || socket.assigns[:current_user])
+      )
+      |> load()
+
+    {:ok, if(socket.assigns.values, do: socket, else: first_time(socket))}
+  end
+
+  # Once, when the panel first shows: the composer's said-by fields, whether
+  # mail goes out (read once: the settings are decrypted on every read),
+  # and on a person the list that has something in it.
+  defp first_time(socket) do
+    filter =
+      case socket.assigns.subject do
+        {:person, _id} = subject ->
+          if Threads.only(socket.assigns.messages, subject, "said") == [] and
+               socket.assigns.messages != [],
+             do: "about",
+             else: "said"
+
+        _subject ->
+          socket.assigns.filter
+      end
+
+    socket
+    |> assign(
+      mail_on?: SystemSettings.email_enabled?(),
+      may_copy?: Threads.may_copy?(socket.assigns.tenant_id, socket.assigns.current_user),
+      filter: filter
+    )
+    |> then(&assign(&1, :values, fresh(&1)))
   end
 
   defp load(socket) do
@@ -68,6 +118,27 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     )
   end
 
+  # The said-by fields as a new message starts: on a person, them; when,
+  # now.
+  defp fresh(socket) do
+    now = local(DateTime.utc_now(), socket.assigns.zone)
+
+    who =
+      case socket.assigns.subject do
+        {:person, id} -> Enum.find_value(socket.assigns.people, "", &(&1.id == id && &1.name))
+        _subject -> ""
+      end
+
+    %{
+      "who" => who,
+      "day" => Date.to_iso8601(DateTime.to_date(now)),
+      "time" => Calendar.strftime(now, "%H:%M"),
+      "subject" => "",
+      "body" => "",
+      "copy" => "true"
+    }
+  end
+
   # The address mail about a system or request can be forwarded to (plan
   # 072 phase 8); nil for a person or when the installation receives no mail.
   defp mail_address(tenant_id, {:intake, id}, _assigns),
@@ -79,24 +150,42 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp mail_address(_tenant_id, _subject, _assigns), do: nil
 
   @impl true
-  def handle_event("kind", %{"kind" => kind}, socket) when kind in ~w(note question mail),
+  def handle_event("kind", %{"kind" => kind}, socket) when kind in ~w(note question said),
     do: {:noreply, assign(socket, :kind, kind)}
 
-  def handle_event("add", %{"message" => params}, socket) do
-    %{tenant_id: tenant_id, current_user: user, subject: subject, kind: kind} = socket.assigns
-    attrs = message_attrs(kind, params, socket.assigns.people)
+  def handle_event("how", %{"how" => how}, socket) when how in ~w(call meeting chat mail),
+    do: {:noreply, assign(socket, :how, how)}
 
-    case Threads.add_message(tenant_id, user, subject, attrs) do
-      {:ok, _message} ->
+  def handle_event("filter", %{"filter" => filter}, socket) when filter in ~w(said about),
+    do: {:noreply, assign(socket, :filter, filter)}
+
+  def handle_event("change", %{"message" => params}, socket),
+    do: {:noreply, assign(socket, :values, Map.merge(socket.assigns.values, params))}
+
+  def handle_event("add", %{"message" => params}, socket) do
+    socket = assign(socket, :values, Map.merge(socket.assigns.values, params))
+
+    case add(socket, socket.assigns.kind, socket.assigns.values) do
+      {:ok, message, copy} ->
         notify(socket)
-        {:noreply, socket |> assign(error: nil, kind: "note") |> load()}
+
+        {:noreply,
+         socket
+         |> assign(
+           error: nil,
+           notice: copy_notice(copy, message),
+           kind: "note",
+           filter: filter_for(socket.assigns.subject, message, socket.assigns.filter)
+         )
+         |> load()
+         |> then(&assign(&1, :values, fresh(&1)))}
 
       {:error, error} ->
         Logger.error(
-          "Conversation: failed to add a message to #{inspect(subject)}: #{inspect(error)}"
+          "Conversation: failed to add a message to #{inspect(socket.assigns.subject)}: #{inspect(error)}"
         )
 
-        {:noreply, assign(socket, :error, "Not added: " <> ErrorMessage.human(error))}
+        {:noreply, assign(socket, error: "Not added: " <> ErrorMessage.human(error), notice: nil)}
     end
   end
 
@@ -141,21 +230,119 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp notify(socket), do: send(self(), {:conversation_changed, socket.assigns.subject})
 
-  defp message_attrs("mail", params, people) do
-    from = String.trim(params["from"] || "")
-    person = Enum.find(people, &(String.downcase(&1.name) == String.downcase(from)))
+  defp add(socket, "said", values) do
+    %{tenant_id: tenant_id, current_user: user, subject: subject, how: how} = socket.assigns
 
-    %{
-      kind: :mail,
-      body: params["body"],
-      subject: blank(params["subject"]),
-      author_name: if(from == "", do: nil, else: from),
-      author_person_id: person && person.id
-    }
+    with {:ok, said_at} <- said_at(values, socket.assigns.zone) do
+      Threads.record_said(
+        tenant_id,
+        user,
+        subject,
+        %{
+          name: values["who"],
+          how: String.to_existing_atom(how),
+          said_at: said_at,
+          body: values["body"],
+          subject: if(how == "mail", do: blank(values["subject"])),
+          copy: values["copy"] == "true" and copy_to(socket.assigns) != nil
+        },
+        about: about(socket.assigns),
+        reply_to: socket.assigns.mail_address
+      )
+    end
   end
 
-  defp message_attrs(kind, params, _people),
-    do: %{kind: String.to_existing_atom(kind), body: params["body"]}
+  defp add(socket, kind, values) do
+    %{tenant_id: tenant_id, current_user: user, subject: subject} = socket.assigns
+
+    with {:ok, message} <-
+           Threads.add_message(tenant_id, user, subject, %{
+             kind: String.to_existing_atom(kind),
+             body: values["body"]
+           }),
+         do: {:ok, message, :none}
+  end
+
+  # The day and time typed are the member's own (their zone in user
+  # settings); kept as UTC.
+  defp said_at(%{"day" => day, "time" => time}, zone) do
+    with {:ok, date} <- Date.from_iso8601(day || ""),
+         {:ok, time} <- Time.from_iso8601((time || "") <> ":00"),
+         {:ok, at} <- in_zone(DateTime.new(date, time, zone)) do
+      DateTime.shift_zone(at, "Etc/UTC")
+    else
+      _ -> {:error, "When must be a day and a time"}
+    end
+  end
+
+  # A time that happens twice when the clocks go back is the first; one
+  # that does not happen when they go forward is refused.
+  defp in_zone({:ok, at}), do: {:ok, at}
+  defp in_zone({:ambiguous, first, _second}), do: {:ok, first}
+  defp in_zone(other), do: other
+
+  defp local(at, zone) do
+    case DateTime.shift_zone(at, zone) do
+      {:ok, local} ->
+        local
+
+      {:error, error} ->
+        Logger.warning("Conversation: time zone #{inspect(zone)} not usable: #{inspect(error)}")
+        at
+    end
+  end
+
+  # What a copy says it is about.
+  defp about(%{subject: {:intake, _}, request: %{title: title}}), do: "the request #{title}"
+  defp about(%{subject: {:system, _}, label: label}), do: label
+  defp about(_assigns), do: nil
+
+  defp copy_notice({:not_sent, reason}, message),
+    do: "Added. No copy: " <> not_sent_words(reason, message.author_name) <> "."
+
+  defp copy_notice(_copy, _message), do: nil
+
+  defp not_sent_words(:no_person, name), do: "#{name} is not one person in People"
+  defp not_sent_words(:no_address, name), do: "#{name} has no mail address"
+  defp not_sent_words(:mail_off, _name), do: "mail is off"
+  defp not_sent_words(:no_member, _name), do: "no member to count it for"
+  defp not_sent_words(:may_not_copy, _name), do: "only an admin can mail one"
+
+  defp not_sent_words(:member_limit, _name),
+    do: "you mailed #{Threads.copy_limits().member} copies in the last hour"
+
+  defp not_sent_words(:person_limit, name),
+    do: "#{name} was mailed #{Threads.copy_limits().person} copies in the last hour"
+
+  defp not_sent_words(:failed, name), do: "the mail to #{name} did not go; the log says why"
+
+  # After an add, a person's page shows the list the new message is in.
+  defp filter_for({:person, id}, %{author_person_id: id}, _filter), do: "said"
+  defp filter_for({:person, _id}, _message, _filter), do: "about"
+  defp filter_for(_subject, _message, filter), do: filter
+
+  # The person the composer's Who names, matched case aside, or nil.
+  defp named(values, people) do
+    wanted = values |> Map.get("who", "") |> String.trim() |> String.downcase()
+
+    case wanted != "" and Enum.filter(people, &(String.downcase(&1.name) == wanted)) do
+      [person] -> person
+      [_, _ | _] -> :ambiguous
+      _none -> nil
+    end
+  end
+
+  # Where a copy would go: the named person's address, when mail is on, the
+  # member may send copies and what was said is not a mail of their own.
+  defp copy_to(%{mail_on?: true, may_copy?: true, how: how, values: values, people: people})
+       when how != "mail" do
+    case named(values, people) do
+      %{email: email} when is_binary(email) and email != "" -> email
+      _ -> nil
+    end
+  end
+
+  defp copy_to(_assigns), do: nil
 
   defp blank(nil), do: nil
   defp blank(text), do: if(String.trim(text) == "", do: nil, else: String.trim(text))
@@ -168,11 +355,77 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp kind_label(%{kind: :mail}), do: "Mail"
   defp kind_label(%{kind: :note}), do: "Note, in Alternera"
   defp kind_label(%{kind: :question}), do: "Question"
-  defp kind_label(%{kind: :chat}), do: "Chat"
+  defp kind_label(%{kind: :chat}), do: "In a chat"
+  defp kind_label(%{kind: :call}), do: "On a call"
+  defp kind_label(%{kind: :meeting}), do: "In a meeting"
   defp kind_label(%{kind: :pasted}), do: "Where it started"
   defp kind_label(%{kind: :assistant}), do: "In Alternera"
 
-  defp when_said(at), do: Calendar.strftime(at, "%-d %b, %H:%M")
+  defp when_said(at, zone), do: Calendar.strftime(local(at, zone), "%-d %b, %H:%M")
+
+  # Under a message someone else said: who wrote it down, and whether they
+  # were sent a copy.
+  defp copy_words(%{copy_sent_to: to} = message) when is_binary(to),
+    do: " · #{message.author_name} was mailed a copy"
+
+  defp copy_words(%{kind: kind} = message) when kind in [:call, :meeting, :chat],
+    do: " · #{message.author_name} was not sent a copy"
+
+  defp copy_words(_message), do: ""
+
+  defp who_hint(values, people, can_admin) do
+    name = values |> Map.get("who", "") |> String.trim()
+
+    case {name, named(values, people)} do
+      {"", _} ->
+        "Pick someone from People, or type a new name."
+
+      {name, :ambiguous} ->
+        "More than one person in People is called #{name}: it is kept as typed, linked to neither."
+
+      {_, %{title: title}} when is_binary(title) and title != "" ->
+        "In People: #{title}."
+
+      {_, %{}} ->
+        "In People."
+
+      {name, nil} when can_admin ->
+        "#{name} is not in People yet: added when you press Add."
+
+      {name, nil} ->
+        "#{name} is not in People. Only an admin adds people, so the name is kept as typed."
+    end
+  end
+
+  defp empty_words({:person, _id}, "about", label),
+    do: "Nothing about #{label} yet. Add a note about them."
+
+  defp empty_words({:person, _id}, "said", label),
+    do: "Nothing said by #{label} yet. Write down what they said with Someone said."
+
+  defp empty_words(_subject, _filter, _label),
+    do: "Nothing said yet. Add a note, or write down what someone said and where."
+
+  defp no_copy_hint(%{mail_on?: false}), do: "No copy can be mailed: mail is off."
+
+  defp no_copy_hint(%{values: values, people: people} = assigns) do
+    case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
+      {"", _} ->
+        nil
+
+      {_, %{email: email}} when is_binary(email) and email != "" and not assigns.may_copy? ->
+        "No copy: only an admin can mail one."
+
+      {name, :ambiguous} ->
+        "No copy: more than one person is called #{name}."
+
+      {_, %{name: name}} ->
+        "No copy: #{name} has no mail address in People."
+
+      {name, nil} ->
+        "No copy: #{name} has no mail address."
+    end
+  end
 
   defp label_of(nil, key), do: key
 
@@ -206,6 +459,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     ~H"""
     <div id={@id} class="alternera-conversation">
       <.callout :if={@error} kind={:error} id={"#{@id}-error"} class="mb-3">{@error}</.callout>
+      <.callout :if={@notice} kind={:warning} id={"#{@id}-notice"} class="mb-3">{@notice}</.callout>
 
       <p :if={@mail_address} class="alternera-mailto" id={"#{@id}-mailto"}>
         Mail about {@label} can be forwarded to
@@ -217,12 +471,36 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         />. It lands here, and its attachments go to Files.
       </p>
 
-      <p :if={@messages == []} class="alternera-page-note mb-4" id={"#{@id}-empty"}>
-        Nothing said yet. Add a note, or paste a mail or chat where this came up.
+      <div :if={elem(@subject, 0) == :person} class="alternera-conversation-filter">
+        <div class="alternera-segmented" role="radiogroup" aria-label="Which messages">
+          <button
+            :for={{value, text} <- [{"said", "Said by #{@label}"}, {"about", "About #{@label}"}]}
+            type="button"
+            id={"#{@id}-filter-#{value}"}
+            class="alternera-segment px-3"
+            role="radio"
+            aria-checked={to_string(@filter == value)}
+            phx-click="filter"
+            phx-value-filter={value}
+            phx-target={@myself}
+          >
+            {text}
+          </button>
+        </div>
+        <span>
+          {if @filter == "said",
+            do: "Everything #{@label} said, on every request and system.",
+            else: "Notes and mail about #{@label}."}
+        </span>
+      </div>
+
+      <% shown = Threads.only(@messages, @subject, @filter) %>
+      <p :if={shown == []} class="alternera-page-note mb-4" id={"#{@id}-empty"}>
+        {empty_words(@subject, @filter, @label)}
       </p>
 
       <article
-        :for={message <- @messages}
+        :for={message <- shown}
         id={"message-#{message.id}"}
         class={["alternera-message", message.kind == :assistant && "alternera-message-quiet"]}
       >
@@ -245,11 +523,15 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             On: {message.on.title}
           </.link>
           <time class="alternera-message-time" datetime={DateTime.to_iso8601(message.said_at)}>
-            {when_said(message.said_at)}
+            {when_said(message.said_at, @zone)}
           </time>
         </header>
         <p :if={message.subject} class="alternera-message-sub">{message.subject}</p>
         <p class="alternera-message-body">{message.body}</p>
+        <p :if={message.recorded_by} class="alternera-message-by" id={"recorded-#{message.id}"}>
+          Recorded by <b>{message.recorded_by}</b>
+          on {when_said(message.inserted_at, @zone)}{copy_words(message)}
+        </p>
 
         <% gave = gave(@request, message) %>
         <footer :if={gave != []} class="alternera-message-foot">
@@ -345,31 +627,92 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         </div>
       </article>
 
-      <form id={"#{@id}-form"} class="alternera-composer" phx-submit="add" phx-target={@myself}>
-        <div :if={@kind == "mail"} class="flex flex-wrap gap-2 mb-2">
-          <input
-            name="message[from]"
-            class="alternera-input-sm w-48"
-            placeholder="From"
-            aria-label="From"
-            list={"#{@id}-people"}
-          />
-          <datalist id={"#{@id}-people"}>
-            <option :for={person <- @people} value={person.name} />
-          </datalist>
-          <input
-            name="message[subject]"
-            class="alternera-input-sm grow"
-            placeholder="Subject"
-            aria-label="Subject"
-          />
+      <form
+        id={"#{@id}-form"}
+        class="alternera-composer"
+        phx-submit="add"
+        phx-change="change"
+        phx-target={@myself}
+      >
+        <div :if={@kind == "said"} class="alternera-said" id={"#{@id}-said"}>
+          <div class="alternera-said-row">
+            <label for={"#{@id}-who"}>Who</label>
+            <input
+              id={"#{@id}-who"}
+              name="message[who]"
+              value={@values["who"]}
+              class="alternera-input-sm w-56"
+              list={"#{@id}-people"}
+              autocomplete="off"
+              phx-debounce="200"
+            />
+            <datalist id={"#{@id}-people"}>
+              <option :for={person <- @people} value={person.name} />
+            </datalist>
+            <span class="alternera-said-hint" id={"#{@id}-who-hint"}>
+              {who_hint(@values, @people, @can_admin)}
+            </span>
+          </div>
+          <div class="alternera-said-row">
+            <span class="alternera-said-label">How</span>
+            <div class="alternera-segmented" role="radiogroup" aria-label="How it was said">
+              <button
+                :for={
+                  {value, text} <- [
+                    {"call", "On a call"},
+                    {"meeting", "In a meeting"},
+                    {"chat", "In a chat"},
+                    {"mail", "By mail"}
+                  ]
+                }
+                type="button"
+                id={"#{@id}-how-#{value}"}
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@how == value)}
+                phx-click="how"
+                phx-value-how={value}
+                phx-target={@myself}
+              >
+                {text}
+              </button>
+            </div>
+          </div>
+          <div class="alternera-said-row">
+            <label for={"#{@id}-day"}>When</label>
+            <input
+              id={"#{@id}-day"}
+              type="date"
+              name="message[day]"
+              value={@values["day"]}
+              class="alternera-input-sm"
+            />
+            <input
+              type="time"
+              name="message[time]"
+              value={@values["time"]}
+              aria-label="Time"
+              class="alternera-input-sm"
+            />
+            <span class="alternera-said-hint">when it was said, not when you write it down</span>
+          </div>
+          <div :if={@how == "mail"} class="alternera-said-row">
+            <label for={"#{@id}-subject"}>Subject</label>
+            <input
+              id={"#{@id}-subject"}
+              name="message[subject]"
+              value={@values["subject"]}
+              class="alternera-input-sm grow"
+            />
+          </div>
         </div>
         <textarea
           name="message[body]"
           rows="3"
           aria-label="Message"
-          placeholder={placeholder(@kind, @label, @subject)}
-        ></textarea>
+          phx-debounce="300"
+          placeholder={placeholder(@kind, @label, @subject, @values, @people)}
+        >{@values["body"]}</textarea>
         <div class="alternera-composer-row">
           <div class="alternera-segmented" role="radiogroup" aria-label="What it is">
             <button
@@ -386,6 +729,25 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               {text}
             </button>
           </div>
+          <% copy_to = @kind == "said" && copy_to(assigns) %>
+          <label :if={copy_to} class="alternera-said-copy" title={"To #{copy_to}"}>
+            <input type="hidden" name="message[copy]" value="false" />
+            <input
+              type="checkbox"
+              id={"#{@id}-copy"}
+              name="message[copy]"
+              value="true"
+              checked={@values["copy"] == "true"}
+              class="alternera-check"
+            /> Mail {named(@values, @people).name} a copy
+          </label>
+          <span
+            :if={@kind == "said" && !copy_to && @how != "mail" && no_copy_hint(assigns)}
+            class="alternera-said-hint"
+            id={"#{@id}-no-copy"}
+          >
+            {no_copy_hint(assigns)}
+          </span>
           <span class="grow"></span>
           <button
             type="submit"
@@ -400,14 +762,24 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     """
   end
 
-  defp kinds({:intake, _}), do: [{"note", "Note"}, {"question", "Question"}, {"mail", "A mail"}]
-  defp kinds(_subject), do: [{"note", "Note"}, {"mail", "A mail"}]
+  defp kinds({:intake, _}),
+    do: [{"note", "Note"}, {"question", "Question"}, {"said", "Someone said"}]
 
-  defp placeholder("mail", _label, _subject), do: "Paste the mail's text"
-  defp placeholder("question", _label, _subject), do: "A question for the requester"
+  defp kinds(_subject), do: [{"note", "Note"}, {"said", "Someone said"}]
 
-  defp placeholder(_kind, _label, {:intake, _}),
+  defp placeholder("said", _label, _subject, values, people) do
+    case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
+      {"", _} -> "What they said, in their words or yours"
+      {_, %{name: name}} -> "What #{name} said, in their words or yours"
+      {name, _none_or_ambiguous} -> "What #{name} said, in their words or yours"
+    end
+  end
+
+  defp placeholder("question", _label, _subject, _values, _people),
+    do: "A question for the requester"
+
+  defp placeholder(_kind, _label, {:intake, _}, _values, _people),
     do: "Write a note, or a question for the requester"
 
-  defp placeholder(_kind, label, _subject), do: "Write a note about #{label}"
+  defp placeholder(_kind, label, _subject, _values, _people), do: "Write a note about #{label}"
 end
