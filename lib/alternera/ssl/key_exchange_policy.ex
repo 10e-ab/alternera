@@ -111,7 +111,9 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   def exception_for(exceptions, direction, host)
       when is_list(exceptions) and is_binary(host) and host != "" do
     dir = Atom.to_string(direction)
-    host = String.downcase(host)
+    # A fully qualified name (`example.com.`) is the same host: an SNI or a
+    # Host header may carry the root's dot, a pattern never does.
+    host = host |> String.downcase() |> String.trim_trailing(".")
 
     exceptions
     |> Enum.filter(fn exception ->

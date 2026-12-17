@@ -86,6 +86,17 @@ defmodule Alternera.SSL.KeyExchangePolicyTest do
       assert KeyExchangePolicy.mode_for(settings, :upstream, "old.api.example.com") == :prefer
     end
 
+    test "a host with the root's trailing dot matches its exception" do
+      settings = %{
+        key_exchange_upstream: :require,
+        key_exchange_upstream_report_only: false,
+        key_exchange_exceptions: [exception("legacy.example.com", "upstream", "allow_classical")]
+      }
+
+      assert KeyExchangePolicy.mode_for(settings, :upstream, "Legacy.Example.com.") == :prefer
+      assert KeyExchangePolicy.mode_for(settings, :upstream, "other.example.com.") == :require
+    end
+
     test "a leg with no host gets the direction's setting" do
       settings =
         Map.put(@upstream_require, :key_exchange_exceptions, [
