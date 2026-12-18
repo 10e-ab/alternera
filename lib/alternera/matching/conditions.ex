@@ -104,6 +104,19 @@ defmodule Alternera.Matching.Conditions do
   @spec key_exchange_fields() :: [String.t()]
   def key_exchange_fields, do: @key_exchange_fields
 
+  @doc """
+  The connection a `key_exchange` condition names: its `"field"`, or
+  `"client"` when it names none. `Pipelines.FlowCheck` asks it to refuse
+  an upstream condition on the request side.
+  """
+  @spec key_exchange_field(map()) :: String.t()
+  def key_exchange_field(condition) do
+    case Map.get(condition, "field") do
+      field when field in [nil, ""] -> "client"
+      field -> field
+    end
+  end
+
   @doc "The values a `key_exchange` condition compares a connection with."
   @spec key_exchange_values() :: [String.t()]
   def key_exchange_values, do: @key_exchange_values
@@ -925,15 +938,6 @@ defmodule Alternera.Matching.Conditions do
   # pipelines false. The OR is kept.
   defp query_matches?(operator, _present?, expected, actual),
     do: actual == expected or Operators.compare(actual || "", expected, operator)
-
-  @doc false
-  # The connection a `key_exchange` condition names; `client` when it names none.
-  def key_exchange_field(condition) do
-    case Map.get(condition, "field") do
-      field when field in [nil, ""] -> "client"
-      field -> field
-    end
-  end
 
   defp key_exchange_key("upstream"), do: :upstream_key_exchange
   defp key_exchange_key(_client), do: :key_exchange
