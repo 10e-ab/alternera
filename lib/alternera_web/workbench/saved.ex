@@ -54,9 +54,14 @@ defmodule AlterneraWeb.Workbench.Saved do
 
   @doc """
   The user's named Workbenches in `tenant_id`, the latest shown first, with
-  how many tabs each kept.
+  how many tabs each kept. With no tenant (a user with no current tenant,
+  or one whose membership was removed: `WorkbenchLive`'s `default_tenant`)
+  there are none: a named Workbench belongs to a tenant, and the read
+  would only be refused.
   """
-  @spec list(map(), String.t()) :: [summary()]
+  @spec list(map(), String.t() | nil) :: [summary()]
+  def list(_user, nil), do: []
+
   def list(user, tenant_id) do
     SavedWorkbench
     |> Ash.Query.filter(user_id == ^user.id)
@@ -76,8 +81,11 @@ defmodule AlterneraWeb.Workbench.Saved do
     end
   end
 
-  @doc "The named Workbench `id` of the user in `tenant_id`."
-  @spec get(map(), String.t(), String.t()) :: {:ok, SavedWorkbench.t()} | {:error, term()}
+  @doc "The named Workbench `id` of the user in `tenant_id` (none with no tenant)."
+  @spec get(map(), String.t() | nil, String.t()) ::
+          {:ok, SavedWorkbench.t()} | {:error, term()}
+  def get(_user, nil, _id), do: {:error, :no_tenant}
+
   def get(user, tenant_id, id) do
     with {:ok, _} <- Ecto.UUID.cast(id),
          {:ok, %SavedWorkbench{} = record} <-
@@ -96,7 +104,7 @@ defmodule AlterneraWeb.Workbench.Saved do
   The latest named Workbench of the user in `tenant_id` that no browser tab
   shows, or nil.
   """
-  @spec latest_free(map(), String.t()) :: summary() | nil
+  @spec latest_free(map(), String.t() | nil) :: summary() | nil
   def latest_free(user, tenant_id) do
     user |> list(tenant_id) |> Enum.find(&(not held_elsewhere?(&1.id)))
   end
@@ -104,10 +112,19 @@ defmodule AlterneraWeb.Workbench.Saved do
   @doc """
   A new named Workbench with `snapshot`. A name the user already has in the
   tenant, or one that is blank or too long, is `{:error, message}` to show
-  under the name field.
+  under the name field, as is having no tenant to keep it in.
   """
-  @spec create(map(), String.t(), String.t(), map()) ::
+  @spec create(map(), String.t() | nil, String.t(), map()) ::
           {:ok, SavedWorkbench.t()} | {:error, String.t()}
+  def create(user, nil, name, _snapshot) do
+    Logger.warning(
+      "[Workbench] Could not create a saved Workbench as #{inspect(name)} for user " <>
+        "#{user.id}: the page has no tenant"
+    )
+
+    {:error, "Pick a tenant to name a Workbench in"}
+  end
+
   def create(user, tenant_id, name, snapshot) do
     SavedWorkbench
     |> Ash.Changeset.for_create(:create, %{name: name, snapshot: snapshot},

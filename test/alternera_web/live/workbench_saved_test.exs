@@ -709,4 +709,47 @@ defmodule AlterneraWeb.WorkbenchSavedTest do
       assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "erp · 2")
     end
   end
+
+  describe "no tenant" do
+    # A user with no current tenant (or one whose membership was removed)
+    # gets a Workbench with no tenant: a named Workbench belongs to one, so
+    # the switcher lists none, rather than a read Ash refuses
+    # (`TenantRequired`, logged as an error on every page load).
+    setup %{conn: conn} do
+      raise_module_level(Saved, :info)
+      user = create_user(%{name: "No Tenant Workbench User"})
+      {:ok, conn: log_in_user(conn, user), user: user}
+    end
+
+    test "lists no named Workbench, without a refused read", ctx do
+      log =
+        capture_log([level: :warning], fn ->
+          view = mount_workbench(ctx.conn)
+          assert :sys.get_state(view.pid).socket.assigns.page_tenant_id == nil
+
+          render_hook(view, "toggle_switcher", %{})
+          assert has_element?(view, "#workbench-switcher")
+          assert :sys.get_state(view.pid).socket.assigns.saved_list == []
+        end)
+
+      refute log =~ "Could not list the saved Workbenches"
+      refute log =~ "TenantRequired"
+    end
+
+    test "naming refuses under the name field, logged", ctx do
+      view = mount_workbench(ctx.conn)
+
+      log = capture_log([level: :warning], fn -> name_as(view, "new", "erp") end)
+
+      assert log =~ "the page has no tenant"
+      refute log =~ "TenantRequired"
+      assert has_element?(view, "#workbench-name-form", "Pick a tenant to name a Workbench in")
+    end
+
+    test "Saved reads nothing and creates nothing", ctx do
+      assert Saved.list(ctx.user, nil) == []
+      assert Saved.latest_free(ctx.user, nil) == nil
+      assert Saved.get(ctx.user, nil, Ecto.UUID.generate()) == {:error, :no_tenant}
+    end
+  end
 end
