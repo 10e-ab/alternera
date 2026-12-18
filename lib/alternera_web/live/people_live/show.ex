@@ -41,6 +41,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   alias Alternera.Landscape.SystemRole
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Components.MailChoices
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   require Ash.Query
@@ -48,7 +49,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @tabs ~w(about roles requests tasks conversation files access)
-  @write_events ~w(inline_save pick pick_part add_role add_client_part remove_client_part toggle_sent save_away link_user unlink_user
+  @write_events ~w(inline_save pick pick_part add_role add_client_part remove_client_part set_mail toggle_mail_reminder save_away link_user unlink_user
                    delete_person open_invite close_invite invite invite_again take_login_away
                    sign_out_everywhere see_mail close_mail sign_in_link passed_on_done)
 
@@ -64,8 +65,6 @@ defmodule AlterneraWeb.PeopleLive.Show do
     "how_to_work_with" => :how_to_work_with,
     "good_to_know" => :good_to_know
   }
-
-  @sent ~w(sent_alerts sent_requests sent_tasks sent_summary)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -243,12 +242,15 @@ defmodule AlterneraWeb.PeopleLive.Show do
   defp write_event("remove_client_part", %{"client" => client_id}, socket),
     do: set_client_part(socket, client_id, false)
 
-  defp write_event("toggle_sent", %{"field" => field}, socket) when field in @sent do
-    key = String.to_existing_atom(field)
-    update_person(socket, %{key => !Map.get(socket.assigns.person, key)}, field)
+  defp write_event("set_mail", %{"mail" => params}, socket) do
+    case MailChoices.parse(params) do
+      attrs when attrs == %{} -> refuse(socket, "mail", params)
+      attrs -> update_person(socket, attrs, "mail")
+    end
   end
 
-  defp write_event("toggle_sent", %{"field" => field}, socket), do: refuse(socket, "sent", field)
+  defp write_event("toggle_mail_reminder", _params, socket),
+    do: update_person(socket, %{mail_reminder: !socket.assigns.person.mail_reminder}, "mail")
 
   defp write_event("save_away", %{"away" => params}, socket) do
     with {:ok, from} <- date(params["from"]),
@@ -793,25 +795,6 @@ defmodule AlterneraWeb.PeopleLive.Show do
          "Other people's requests"
        ]}
     end
-  end
-
-  @doc "The mail options with the line under each."
-  def sent_options(person) do
-    watched =
-      person.roles
-      |> Enum.filter(&(&1.part in [:decides, :looks_after]))
-      |> Enum.map_join(", ", & &1.external_system.name)
-
-    [
-      {"sent_alerts", "Alerts on the systems #{first_name(person)} decides about or looks after",
-       if(watched == "", do: "None yet", else: watched <> " · when one opens and when it is over")},
-      {"sent_requests", "Requests that need a yes",
-       "With the picture and the summary, and a link to answer"},
-      {"sent_tasks", "Tasks given to #{first_name(person)} and reminders",
-       "At most one reminder every three days"},
-      {"sent_summary", "A summary every Monday",
-       "Traffic, failures and open requests for these systems"}
-    ]
   end
 
   @doc false

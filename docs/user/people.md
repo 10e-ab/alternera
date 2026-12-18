@@ -80,8 +80,11 @@ tasks about it; being told shows its page and its open alerts. It never
 shows other systems, pipelines, recorded traffic, secrets or other people's
 requests. A person who already logs in to the tenant can be linked to that
 login here; anyone else is invited as a guest (see
-[Guests](#guests)). The checkboxes say what the person is sent by mail;
-sending mail to anyone but you is part of licensing as well.
+[Guests](#guests)). Under it, the same three cards a guest sees under
+**What I am sent by mail** say what the person is sent by mail and when
+(see [What people are sent by mail](#what-people-are-sent-by-mail)); you
+set them to begin with, and a guest changes them afterwards. Sending mail
+to anyone but you is part of licensing as well.
 
 The panel on the right shows how to reach the person (mail, phone and
 when), edited in place, and the details: where they work, what they do, who
@@ -145,7 +148,9 @@ asked to choose anything: opening the invitation, they sign in as they
 always do and come in, and their own login stays as it is.
 
 Opening it, the person checks the name others see, how they sign in from
-now on and what they are told by mail, and comes in to their own Home. A
+now on and what they are told by mail (alerts on their systems, requests
+that need their yes, and a morning summary on working days; unticking one
+turns that mail off), and comes in to their own Home. A
 guest who opens a member page is sent there; a guest has no API, MCP or
 assistant either. Someone invited as a guest into two tenants switches
 between them in the menu under their name. A guest's pages copy the
@@ -190,6 +195,12 @@ what they have done here, so the tab shows the new way. A link is offered only w
 who already had a login here before the invitation keeps it, and the
 page says so. **Sign out everywhere** ends every session of theirs,
 the one they are in too.
+
+**What I am sent by mail**, in the same menu, shows the address mail
+goes to and the cards described in
+[What people are sent by mail](#what-people-are-sent-by-mail). Each change
+is saved at once, and you see it on their **What … sees and is sent**
+tab.
 
 Afterwards the tab shows when they were last here, how they sign in and on
 how many devices, with **Sign … out everywhere**, which ends every
@@ -266,3 +277,41 @@ Every member who can read the tenant's systems can read its people.
 Adding, changing and deleting people and their parts needs the
 `tenant_admin` role. The same rules hold over [MCP](mcp.md). People and
 their parts are part of a tenant's [export and import](import-export.md).
+
+## What people are sent by mail
+
+Each person in People chooses, for each kind of mail, whether it comes
+**At once**, **In the morning summary** or **Not by mail**:
+
+- **Something waits for your yes or your answer**: a request names a
+  system they decide about and needs their yes, or a request they asked
+  for needs more information from them. Whoever asked for a request is
+  not asked to say yes to it.
+- **A reminder when it has waited three days**: a switch. When it is on,
+  what has waited three days or more is mailed once more, as the row above
+  goes, and again at most every three days.
+- **Someone writes in a conversation you are in**: the conversation of a
+  system they decide about or look after, of a request that names one or
+  that they asked for, or one they wrote in before. The copy of what was
+  written down in their name follows this row too.
+- **An alert opens on a system you decide about** (or look after), and
+  **on a system you are told about**.
+- **An alert is over**.
+- **A request about one of your systems is done**, and one they asked
+  for.
+
+Two mails always go at once and cannot be turned off: the sign-in link
+they ask for, and the mail that their login was taken away or their part
+in a system changed.
+
+The morning summary is one mail with everything kept for it, grouped as
+waiting, alerts, conversations and requests done. It goes at 07:00 on
+working days (Monday to Friday), and only when there is something in it.
+The installation's operator sets the time zone that 07:00 is in with
+`ALTERNERA_MAIL_TIME_ZONE` (UTC when unset).
+
+A person without a login hears about an alert only by mail: with the
+alert's mail turned off they are not listed as told. Mail to anyone but
+you needs licensing and the installation's mail switched on; without
+them nothing is sent or kept for the summary, and an alert's timeline
+says so.

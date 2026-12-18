@@ -75,13 +75,10 @@ defmodule AlterneraWeb.WelcomeLive do
 
   defp form(person, login) do
     to_form(
-      %{
-        "name" => person.name,
-        "sign_in_with" => to_string(login.sign_in_with),
-        "sent_alerts" => to_string(person.sent_alerts),
-        "sent_requests" => to_string(person.sent_requests),
-        "sent_summary" => to_string(person.sent_summary)
-      },
+      Map.merge(
+        %{"name" => person.name, "sign_in_with" => to_string(login.sign_in_with)},
+        Guests.welcome_choices(person)
+      ),
       as: :welcome
     )
   end
@@ -332,10 +329,11 @@ defmodule AlterneraWeb.WelcomeLive do
       |> Enum.map_join(", ", & &1.external_system.name)
 
     [
-      {"sent_alerts", if(watched == "", do: "Alerts on my systems", else: "Alerts on #{watched}"),
+      {"alerts", if(watched == "", do: "Alerts on my systems", else: "Alerts on #{watched}"),
        "When one opens and when it is over"},
-      {"sent_requests", "Requests that need my yes, and questions to me", nil},
-      {"sent_summary", "A summary every Monday", nil}
+      {"waiting", "Requests that need my yes, and questions to me", nil},
+      {"summary", "A morning summary on working days",
+       "The rest, together at 07:00, when there is something"}
     ]
   end
 end

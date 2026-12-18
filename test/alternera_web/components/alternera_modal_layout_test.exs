@@ -197,7 +197,10 @@ defmodule AlterneraWeb.Components.AlterneraModalLayoutTest do
     test "says it has no name only when it is shown" do
       # A dialog whose title follows what it opens for is untitled while
       # closed, and renders nothing then.
-      assert capture_log([level: :warning], fn -> assert untitled(false) == "" end) == ""
+      # capture_log also catches other async tests' warnings, so look for
+      # this modal's own line rather than for an empty log.
+      log = capture_log([level: :warning], fn -> assert untitled(false) == "" end)
+      refute log =~ ~s(alternera_modal "m")
 
       log = capture_log([level: :warning], fn -> untitled(true) end)
       assert log =~ ~s(alternera_modal "m" renders no visible title and no aria_label)

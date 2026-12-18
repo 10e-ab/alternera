@@ -43,12 +43,22 @@ defmodule Alternera.Landscape.Person do
             :away_from,
             :away_until,
             :stands_in_id,
-            :user_id,
-            :sent_alerts,
-            :sent_requests,
-            :sent_tasks,
-            :sent_summary
+            :user_id
           ] ++ @prose
+
+  # What the person is sent by mail, and when (screen "What I am sent by
+  # mail"): each kind of mail at once, in the morning summary, or not by
+  # mail; the reminder is on or off and follows `mail_waiting`.
+  @mail_whens [:at_once, :summary, :off]
+  @mail_fields [
+    :mail_waiting,
+    :mail_reminder,
+    :mail_conversation,
+    :mail_alert_decided,
+    :mail_alert_told,
+    :mail_alert_over,
+    :mail_request_done
+  ]
 
   @doc "person or team."
   def kinds, do: @kinds
@@ -57,7 +67,13 @@ defmodule Alternera.Landscape.Person do
   def prose_fields, do: @prose
 
   @doc "The attributes a create or an update takes."
-  def fields, do: @fields
+  def fields, do: @fields ++ @mail_fields
+
+  @doc "The attributes that say what the person is sent by mail."
+  def mail_fields, do: @mail_fields
+
+  @doc "When a kind of mail goes: at once, in the morning summary, or not by mail."
+  def mail_whens, do: @mail_whens
 
   postgres do
     table "people"
@@ -93,12 +109,18 @@ defmodule Alternera.Landscape.Person do
 
     create :create do
       primary? true
-      accept @fields
+      accept @fields ++ @mail_fields
     end
 
     update :update do
       primary? true
-      accept @fields
+      accept @fields ++ @mail_fields
+      require_atomic? false
+    end
+
+    update :set_mail do
+      description "What the person is sent by mail: by a tenant admin, or by the person themselves when they have a login."
+      accept @mail_fields
       require_atomic? false
     end
 
@@ -130,7 +152,20 @@ defmodule Alternera.Landscape.Person do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
-    policy action_type([:update, :destroy]) do
+    # The person sets their own mail through their login; an admin may too.
+    policy action(:set_mail) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if expr(not is_nil(user_id) and user_id == ^actor(:id))
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+
+    policy action([:update, :destroy]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
@@ -264,32 +299,64 @@ defmodule Alternera.Landscape.Person do
       description "Prose: anything else worth knowing (absences, stand-ins)."
     end
 
-    attribute :sent_alerts, :boolean do
+    attribute :mail_waiting, :atom do
+      allow_nil? false
+      default :at_once
+      public? true
+      constraints one_of: @mail_whens
+      description "When the person is mailed that something waits for their yes or their answer."
+    end
+
+    attribute :mail_reminder, :boolean do
       allow_nil? false
       default true
       public? true
-      description "Send the person the alerts of systems they decide about or look after."
+
+      description "Remind the person of what has waited three days for them, at most once every three days, when `mail_waiting` sends mail."
     end
 
-    attribute :sent_requests, :boolean do
+    attribute :mail_conversation, :atom do
       allow_nil? false
-      default true
+      default :summary
       public? true
-      description "Send the person the requests that need their yes."
+      constraints one_of: @mail_whens
+
+      description "When the person is mailed that someone wrote in a conversation they are in, and the copy of what was written in their name."
     end
 
-    attribute :sent_tasks, :boolean do
+    attribute :mail_alert_decided, :atom do
       allow_nil? false
-      default true
+      default :at_once
       public? true
-      description "Send the person the tasks given to them, and reminders."
+      constraints one_of: @mail_whens
+
+      description "When the person is mailed that an alert opened on a system they decide about or look after."
     end
 
-    attribute :sent_summary, :boolean do
+    attribute :mail_alert_told, :atom do
       allow_nil? false
-      default false
+      default :summary
       public? true
-      description "Send the person a summary of their systems every Monday."
+      constraints one_of: @mail_whens
+
+      description "When the person is mailed that an alert opened on a system they are told about."
+    end
+
+    attribute :mail_alert_over, :atom do
+      allow_nil? false
+      default :summary
+      public? true
+      constraints one_of: @mail_whens
+      description "When the person is mailed that an alert they were told about is over."
+    end
+
+    attribute :mail_request_done, :atom do
+      allow_nil? false
+      default :at_once
+      public? true
+      constraints one_of: @mail_whens
+
+      description "When the person is mailed that a request about one of their systems, or one they asked for, is done."
     end
 
     timestamps()

@@ -1,0 +1,319 @@
+defmodule Alternera.Landscape.PersonMailTest do
+  @moduledoc """
+  What a person is sent by mail, and when (`Landscape.PersonMail`): each
+  kind at once, in the morning summary or not at all; the summary as one
+  mail on a working morning; the three-day reminder; and every sender that
+  goes through it (requests, conversations, alerts, a changed part).
+  """
+
+  # async: false: the licensing and mail-settings overrides are
+  # process-global, and every test here sends with them on.
+  use Alternera.DataCase, async: false
+
+  import Alternera.TestHelpers
+  import Swoosh.TestAssertions
+
+  alias Alternera.Alerts.{About, Book}
+  alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.{Intake, Types}
+  alias Alternera.Intakes.Mail, as: RequestMail
+  alias Alternera.Landscape.{MailItem, People, PersonMail, Systems}
+  alias Alternera.Licensing
+  alias Alternera.Repo
+  alias Alternera.SystemActor
+  alias Alternera.SystemSettings
+
+  require Ash.Query
+
+  setup do
+    Licensing.put_test_override(:features, %{people_mail: true})
+
+    SystemSettings.put_test_override(:email, %{
+      enabled: true,
+      sender_name: "Alternera",
+      sender_address: "alternera@example.com"
+    })
+
+    on_exit(fn ->
+      Licensing.delete_test_override(:features)
+      SystemSettings.delete_test_override(:email)
+    end)
+
+    tenant = create_tenant()
+    admin = create_user(%{current_tenant_id: tenant.id, name: "Tom Baker"})
+    {:ok, erp} = Systems.create(tenant.id, admin, %{key: "erp", name: "ERP"})
+    {:ok, pay} = Systems.create(tenant.id, admin, %{key: "payments", name: "Payments"})
+
+    sam = person!(tenant, admin, "Sam Cole")
+    {:ok, _} = People.set_part(sam, erp, admin, :decides)
+    {:ok, _} = People.set_part(sam, pay, admin, :is_told)
+    {:ok, sam} = People.get(tenant.id, admin, sam.id)
+    drain()
+
+    %{tenant: tenant, admin: admin, erp: erp, pay: pay, sam: sam}
+  end
+
+  defp person!(tenant, admin, name, attrs \\ %{}) do
+    email = "#{name |> String.downcase() |> String.replace(" ", ".")}@example.com"
+    {:ok, person} = People.create(tenant.id, admin, Map.merge(%{name: name, email: email}, attrs))
+    person
+  end
+
+  defp drain do
+    receive do
+      {:email, _} -> drain()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp items(person) do
+    MailItem
+    |> Ash.Query.filter(person_id == ^person.id)
+    |> Ash.read!(actor: SystemActor.new())
+  end
+
+  defp request!(ctx, title, systems, requester \\ nil) do
+    {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+    Ash.create!(
+      Intake,
+      %{
+        title: title,
+        intake_type_id: type.id,
+        source_text: "Please. " <> title,
+        requester_id: (requester || ctx.admin).id,
+        systems: Enum.map(systems, &%{"id" => &1.id, "role" => "receives"})
+      },
+      action: :ask,
+      actor: SystemActor.new(),
+      tenant: ctx.tenant.id
+    )
+  end
+
+  describe "timing and telling" do
+    test "the defaults are the ones a new person starts with", ctx do
+      assert PersonMail.timing(ctx.sam, :waiting) == :at_once
+      assert PersonMail.timing(ctx.sam, :reminder) == :at_once
+      assert PersonMail.timing(ctx.sam, :conversation) == :summary
+      assert PersonMail.timing(ctx.sam, :alert_decided) == :at_once
+      assert PersonMail.timing(ctx.sam, :alert_told) == :summary
+      assert PersonMail.timing(ctx.sam, :alert_over) == :summary
+      assert PersonMail.timing(ctx.sam, :request_done) == :at_once
+    end
+
+    test "the reminder goes as waiting goes, and not at all when either is off", ctx do
+      assert PersonMail.timing(%{ctx.sam | mail_waiting: :summary}, :reminder) == :summary
+      assert PersonMail.timing(%{ctx.sam | mail_waiting: :off}, :reminder) == :off
+      assert PersonMail.timing(%{ctx.sam | mail_reminder: false}, :reminder) == :off
+    end
+
+    test "at once sends now, the summary keeps it, off does nothing", ctx do
+      item = %{subject: "Hello there", text: "A line.", path: "/guest"}
+
+      assert PersonMail.tell(ctx.sam, :waiting, item) == :sent
+      assert_email_sent(subject: "Hello there", to: [{"Sam Cole", "sam.cole@example.com"}])
+
+      assert PersonMail.tell(ctx.sam, :conversation, item) == :queued
+      assert [%{kind: :conversation, sent_at: nil}] = items(ctx.sam)
+
+      assert PersonMail.tell(%{ctx.sam | mail_request_done: :off}, :request_done, item) == :off
+      assert_no_email_sent()
+    end
+
+    test "without licensing, mail or an address nothing goes, and it says why", ctx do
+      item = %{subject: "Hello"}
+      no_address = person!(ctx.tenant, ctx.admin, "Ann Reed", %{email: nil})
+      assert PersonMail.tell(no_address, :waiting, item) == {:not_sent, :no_address}
+
+      SystemSettings.put_test_override(:email, %{enabled: false, sender_address: nil})
+      assert PersonMail.tell(ctx.sam, :waiting, item) == {:not_sent, :mail_off}
+
+      Licensing.put_test_override(:features, %{people_mail: false})
+      assert PersonMail.tell(ctx.sam, :conversation, item) == {:not_sent, :not_licensed}
+      assert items(ctx.sam) == []
+      assert_no_email_sent()
+    end
+
+    test "the person sets their own mail with their login; another member may not", ctx do
+      user = create_user(%{name: "Sam Cole"})
+      {:ok, sam} = People.update(ctx.sam, ctx.admin, %{user_id: user.id})
+
+      assert {:ok, %{mail_conversation: :off}} =
+               People.set_mail(sam, user, %{mail_conversation: :off})
+
+      stranger = create_user()
+      assert {:error, _} = People.set_mail(sam, stranger, %{mail_conversation: :at_once})
+    end
+  end
+
+  describe "the morning" do
+    test "a working day's 07 hour in the mail time zone, and no other" do
+      monday_7 = ~U[2026-12-14 07:30:00Z]
+      assert PersonMail.morning?(monday_7)
+      refute PersonMail.morning?(~U[2026-12-14 08:00:00Z])
+      refute PersonMail.morning?(~U[2026-12-19 07:30:00Z])
+
+      Application.put_env(:alternera, :mail_time_zone, "Europe/Stockholm")
+      on_exit(fn -> Application.delete_env(:alternera, :mail_time_zone) end)
+      refute PersonMail.morning?(monday_7)
+      assert PersonMail.morning?(~U[2026-12-14 06:30:00Z])
+    end
+
+    test "the summary is one mail with all of it, sent once", ctx do
+      PersonMail.tell(ctx.sam, :conversation, %{subject: "Tom wrote about ERP", text: "Hi"})
+      PersonMail.tell(ctx.sam, :alert_told, %{subject: "Alert ALR-1 about Payments: slow"})
+
+      assert PersonMail.send_summaries() == 1
+
+      assert_email_sent(fn mail ->
+        assert mail.subject == "Your morning summary: 2 things"
+        assert mail.text_body =~ "Alerts\n\nAlert ALR-1 about Payments: slow"
+        assert mail.text_body =~ "Conversations\n\nTom wrote about ERP\nHi"
+      end)
+
+      assert Enum.all?(items(ctx.sam), & &1.sent_at)
+      assert PersonMail.send_summaries() == 0
+      assert_no_email_sent()
+    end
+
+    test "what was turned off since is left out of the summary", ctx do
+      PersonMail.tell(ctx.sam, :conversation, %{subject: "Tom wrote about ERP"})
+      {:ok, _} = People.update(ctx.sam, ctx.admin, %{mail_conversation: :off})
+
+      assert PersonMail.send_summaries() == 0
+      assert_no_email_sent()
+      assert [%{sent_at: %DateTime{}}] = items(ctx.sam)
+    end
+  end
+
+  describe "requests" do
+    test "a request that names a system asks its decider by mail", ctx do
+      request!(ctx, "Orders into the ERP", [ctx.erp])
+      assert_email_sent(subject: "Waiting for your yes: Orders into the ERP")
+    end
+
+    test "a decider who takes no such mail is not mailed", ctx do
+      {:ok, _} = People.update(ctx.sam, ctx.admin, %{mail_waiting: :off})
+      request!(ctx, "Orders into the ERP", [ctx.erp])
+      assert_no_email_sent()
+    end
+
+    test "done tells the people with a part, each as they chose", ctx do
+      mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_request_done: :summary})
+      {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :is_told)
+      request = request!(ctx, "Orders into the ERP", [ctx.erp])
+      drain()
+
+      RequestMail.status_changed(%{request | status: :done}, :in_progress)
+
+      assert_email_sent(
+        subject: "Done: Orders into the ERP",
+        to: [{"Sam Cole", "sam.cole@example.com"}]
+      )
+
+      assert [%{kind: :request_done, subject: "Done: Orders into the ERP"}] = items(mia)
+    end
+
+    test "what has waited three days is reminded once, then not for three days", ctx do
+      request = request!(ctx, "Orders into the ERP", [ctx.erp])
+      drain()
+
+      four_days_ago = DateTime.add(DateTime.utc_now(), -4 * 86_400, :second)
+
+      Repo.query!("UPDATE intakes SET submitted_at = $1 WHERE id = $2", [
+        four_days_ago,
+        Ecto.UUID.dump!(request.id)
+      ])
+
+      assert RequestMail.send_reminders() == 1
+      assert_email_sent(subject: "Still waiting for you: Orders into the ERP")
+      assert RequestMail.send_reminders() == 0
+      assert_no_email_sent()
+    end
+  end
+
+  describe "conversations" do
+    test "someone writing tells the people in it, never the writer", ctx do
+      mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_conversation: :at_once})
+      {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :looks_after)
+
+      {:ok, _} =
+        Threads.add_message(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+          kind: :note,
+          body: "The ERP is down on Sunday."
+        })
+
+      assert_email_sent(fn mail ->
+        assert mail.to == [{"Mia Ross", "mia.ross@example.com"}]
+        assert mail.subject =~ "wrote about ERP"
+        assert mail.text_body =~ "The ERP is down on Sunday."
+      end)
+
+      # Sam decides about it and takes conversations in the summary.
+      assert [%{kind: :conversation}] = items(ctx.sam)
+    end
+
+    test "by default a copy of what was written in someone's name waits for the morning", ctx do
+      assert {:ok, _message, :queued} =
+               Threads.record_said(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+                 how: :call,
+                 name: "Sam Cole",
+                 body: "Every five minutes is fine.",
+                 copy: true
+               })
+
+      assert Enum.any?(items(ctx.sam), &(&1.kind == :conversation))
+      refute_email_sent(subject: ~r/Sam Cole/)
+    end
+
+    test "a copy of what was written in someone's name follows their choice", ctx do
+      {:ok, _} = People.update(ctx.sam, ctx.admin, %{mail_conversation: :off})
+
+      assert {:ok, _message, {:not_sent, :turned_off}} =
+               Threads.record_said(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+                 how: :call,
+                 name: "Sam Cole",
+                 body: "Every five minutes is fine.",
+                 copy: true
+               })
+    end
+  end
+
+  describe "alerts" do
+    test "someone with a login is mailed too, and the end goes in the summary", ctx do
+      user = create_user(%{name: "Sam Cole"})
+      {:ok, _} = People.update(ctx.sam, ctx.admin, %{user_id: user.id})
+      drain()
+
+      {:ok, alert, :new} =
+        Book.raise_alert(ctx.tenant.id, [About.system(ctx.erp)], SystemActor.new(), %{
+          "title" => "Orders are not reaching the ERP",
+          "raised_by_kind" => :pipeline
+        })
+
+      assert_email_sent(
+        subject: "Alert ALR-#{alert.number} about ERP: Orders are not reaching the ERP"
+      )
+
+      {:ok, _} = Book.end_alert(alert, SystemActor.new(), "Closed by hand")
+      assert [%{kind: :alert_over}] = items(ctx.sam)
+    end
+  end
+
+  describe "always sent" do
+    test "a person with a login is mailed when their part changes", ctx do
+      user = create_user(%{name: "Sam Cole"})
+      {:ok, sam} = People.update(ctx.sam, ctx.admin, %{user_id: user.id})
+      drain()
+
+      {:ok, _} = People.set_part(sam, ctx.pay, ctx.admin, nil)
+      assert_email_sent(subject: "Your part in Payments changed")
+
+      # The same part again changes nothing and sends nothing.
+      {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)
+      assert_no_email_sent()
+    end
+  end
+end

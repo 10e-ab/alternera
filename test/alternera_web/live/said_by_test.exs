@@ -38,7 +38,11 @@ defmodule AlterneraWeb.SaidByTest do
       People.create(tenant.id, admin, %{
         name: "Sam Cole",
         title: "Head of logistics systems",
-        email: "sam.cole#{System.unique_integer([:positive])}@example.com"
+        email: "sam.cole#{System.unique_integer([:positive])}@example.com",
+        # A copy follows the person's choice for conversations, which is
+        # the morning summary by default; these tests are about the copy
+        # sent at once.
+        mail_conversation: :at_once
       })
 
     drain()
@@ -67,7 +71,8 @@ defmodule AlterneraWeb.SaidByTest do
       {:ok, person} =
         People.create(tenant_id, actor, %{
           name: "Person #{n}",
-          email: "person#{n}.#{System.unique_integer([:positive])}@example.com"
+          email: "person#{n}.#{System.unique_integer([:positive])}@example.com",
+          mail_conversation: :at_once
         })
 
       person
@@ -492,7 +497,11 @@ defmodule AlterneraWeb.SaidByTest do
       )
 
     {:ok, _robin} =
-      People.create(other.id, ctx.admin, %{name: "Robin Gray", email: "robin.gray@example.com"})
+      People.create(other.id, ctx.admin, %{
+        name: "Robin Gray",
+        email: "robin.gray@example.com",
+        mail_conversation: :at_once
+      })
 
     say = fn tenant_id, subject, name ->
       Threads.record_said(tenant_id, ctx.admin, subject, %{
@@ -647,7 +656,11 @@ defmodule AlterneraWeb.SaidByTest do
       )
 
     {:ok, _sam} =
-      People.create(other.id, ctx.admin, %{name: "Sam Cole", email: String.upcase(ctx.sam.email)})
+      People.create(other.id, ctx.admin, %{
+        name: "Sam Cole",
+        email: String.upcase(ctx.sam.email),
+        mail_conversation: :at_once
+      })
 
     assert {:ok, _message, {:not_sent, :person_limit}} =
              Threads.record_said(other.id, ctx.admin, {:intake, request.id}, %{

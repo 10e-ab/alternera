@@ -890,6 +890,14 @@ defmodule AlterneraWeb.Layouts do
         </:group>
         <:group>
           <.link
+            navigate="/guest/mail"
+            class="alternera-menu-item"
+            id="guest-menu-mail"
+            aria-current={@active == :mail && "page"}
+          >
+            What I am sent by mail
+          </.link>
+          <.link
             navigate="/guest/sign-in"
             class="alternera-menu-item"
             id="guest-menu-sign-in"

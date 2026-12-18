@@ -92,6 +92,16 @@ pinned to it (<<boot-and-supervision>>).
   and reports it. The partition worker keys its own interval on its
   completed Oban jobs, so a manual run does not move its schedule.
 
+| `Workers.MorningMailWorker`
+| hourly; works at 07 on working days
+| When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
+  `config :alternera, :mail_time_zone`, read from
+  `ALTERNERA_MAIL_TIME_ZONE` at boot, which refuses an unknown zone; UTC
+  when unset), first `Intakes.Mail.send_reminders/1`, then
+  `PersonMail.send_summaries/0` (<<landscape>>). Hourly so that the zone,
+  not the cron, decides the hour; a second run in the hour sends nothing
+  twice.
+
 | `Workers.OrphanSweepWorker`
 | every minute
 | Closes connection and session rows owned by dead instances

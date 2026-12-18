@@ -387,6 +387,19 @@ if runner_root =
   config :alternera, observatory_runner_root: runner_root
 end
 
+# The time zone the morning summary to people goes at 07:00 in, on working
+# days (Landscape.PersonMail). An unknown zone fails boot.
+if mail_time_zone = System.get_env("ALTERNERA_MAIL_TIME_ZONE") do
+  case DateTime.now(mail_time_zone, Tz.TimeZoneDatabase) do
+    {:ok, _} ->
+      config :alternera, :mail_time_zone, mail_time_zone
+
+    {:error, reason} ->
+      raise ArgumentError,
+            "invalid ALTERNERA_MAIL_TIME_ZONE #{inspect(mail_time_zone)}: #{inspect(reason)}"
+  end
+end
+
 # Oban cron schedule. Lives here (not config.exs) so entries can be overridden
 # by env vars at boot in releases — compile-time cron env vars never worked
 # there (see the Observatory 027 migration note). The rest of the Oban config
@@ -482,6 +495,9 @@ if config_env() != :test do
          # Run the node's own health check and raise operator notifications for
          # whatever is down or degraded — /health only reports when asked.
          {"*/5 * * * *", Alternera.Workers.HealthCheckWorker},
+         # The morning summary and reminders to people (PersonMail): hourly,
+         # so that the mail time zone decides when 07:00 is.
+         {"0 * * * *", Alternera.Workers.MorningMailWorker},
          # Remove resource-package records whose tenant is gone (spec 069): the
          # resource repo may be another database, so no FK cascades them.
          {"41 2 * * *", Alternera.Resources.TenantSweeper}

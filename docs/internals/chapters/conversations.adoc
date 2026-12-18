@@ -74,7 +74,10 @@ assistant's own word is never mailed as someone else's), they have an `email`, `
 actor may send copies (`Threads.may_copy?/2`: `Message`'s generic
 `:may_copy` action, whose policy allows a `tenant_admin` or `test_admin`
 membership and holds a key to its role, so a log viewer records but
-never mails), the
+never mails), the person takes mail about conversations
+(`PersonMail.timing/2` of `:conversation`: `:off` answers
+`{:not_sent, :turned_off}`, `:summary` keeps the copy for their morning
+summary with `PersonMail.queue/3` and answers `:queued`), the
 recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
 mailed in the last hour, and the address had at most
 `@copies_per_person_hour` (5) from anyone, counted across every tenant
@@ -225,5 +228,17 @@ longer counted. The People page lists the rest under "Seen in mail";
 `Inbound.add_person/2` creates the person and deletes the row,
 `Inbound.ignore/2` sets `ignored`. Only the system actor creates rows.
 
-Mail going out is `Alerts.Mail` (<<alerts>>): the told without a login,
-under the `people_mail` gate, with the system's address as Reply-To.
+Mail going out about an alert is `Alerts.Mail` (<<alerts>>), under the
+`people_mail` gate, with the system's address as Reply-To. A message added
+to a system or a request (`Message`'s `:add`, whatever added it) is handed
+by `Changes.MailPeople`, after its transaction, to
+`Conversations.Mail.written/1`, which in a task (inline with `config
+:alternera, Alternera.Conversations.Mail, async: false`) tells the people
+in that conversation through `Landscape.PersonMail` as `:conversation`:
+on a system, those with a `decides` or `looks_after` part in it; on a
+request, those with such a part in a system it names and the person whose
+login asked for it; on either, every person who wrote in it before
+(`author_person_id`). The writer (`author_person_id`, or the person whose
+`user_id` is `author_user_id`) is left out; a message on a person tells
+nobody. Each mail answers to the subject's inbound address and carries up
+to 600 characters of the message.

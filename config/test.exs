@@ -400,3 +400,6 @@ config :alternera, :git_allowed_protocols, ~w(ssh https file)
 config :alternera, Alternera.MailAddresses, domain: "mail.test"
 config :alternera, AlterneraWeb.MailInboundController, secret: "test-mail-secret"
 config :alternera, Alternera.Alerts.Mail, async: false
+config :alternera, Alternera.Intakes.Mail, async: false
+config :alternera, Alternera.Conversations.Mail, async: false
+config :alternera, Alternera.Landscape.PersonMail, async: false

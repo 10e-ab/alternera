@@ -1563,9 +1563,11 @@ checks.
 | Creating user records.
 
 | `people_mail`
-| Mail to people other than the administrator: `Alerts.Mail` checks it
-  before mailing the people told about an alert who have no login, and
-  without it records on the alert who was not mailed
+| Mail to people other than the administrator: `Landscape.PersonMail.gate/0`
+  checks it before any mail about their work (alerts, requests,
+  conversations, the reminder, the morning summary, a changed part or a
+  login taken away), and nothing is sent or kept for a summary without
+  it; `Alerts.Mail` records on the alert who was not mailed
   (<<alerts>>). Receiving mail is not gated.
 
 | `multi_tenant`

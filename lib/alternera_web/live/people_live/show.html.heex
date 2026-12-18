@@ -641,22 +641,17 @@
           </div>
 
           <div class="alternera-page-group">What {name} is sent by mail</div>
-          <div class="alternera-card" style="padding:4px 16px" id="person-sent">
-            <label :for={{field, label, hint} <- sent_options(@person)} class="alternera-opt">
-              <input
-                type="checkbox"
-                class="alternera-check"
-                id={"person-#{field}"}
-                checked={Map.get(@person, String.to_existing_atom(field))}
-                disabled={!@can_admin}
-                phx-click="toggle_sent"
-                phx-value-field={field}
-              />
-              <span><span>{label}</span><small>{hint}</small></span>
-            </label>
-          </div>
-          <p class="alternera-page-note mt-2">
-            Sending mail to anyone but you is part of the paid plan, and comes with mail in a later release.
+          <AlterneraWeb.Components.MailChoices.mail_choices
+            id="person-sent"
+            person={@person}
+            who={name}
+            disabled={!@can_admin}
+          />
+          <p class="alternera-page-note mt-2" id="person-sent-note">
+            <span :if={@person.user_id}>
+              {name} sees and changes this too, under What I am sent by mail.
+            </span>
+            Mail to anyone but you needs licensing and the installation's mail switched on.
           </p>
         </section>
 

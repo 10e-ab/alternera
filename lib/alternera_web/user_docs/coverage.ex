@@ -1347,6 +1347,8 @@ defmodule AlterneraWeb.UserDocs.Coverage do
      "a guest's own page: a guest cannot open the guide; people.md describes it"},
     {{:page, AlterneraWeb.GuestLive.SignIn},
      "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:page, AlterneraWeb.GuestLive.Mail},
+     "a guest's own page: a guest cannot open the guide; people.md describes it"},
     {{:tab, @web <> "guest_live/request.ex", "decide"},
      "a guest's own page: a guest cannot open the guide"},
     {{:tab, @web <> "guest_live/request.ex", "request"},

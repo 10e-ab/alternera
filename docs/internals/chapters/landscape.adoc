@@ -274,10 +274,9 @@ department, or the outside company), how to reach them (`email`, `phone`,
 `hours`, and for a team `team_size` and `shared_mailbox`), an absence
 (`away_from`, `away_until`, refused when the end is before the start) with
 the person who `stands_in` for them, the three prose sections
-`what_they_decide`, `how_to_work_with` and `good_to_know`, the four mail
-choices `sent_alerts`, `sent_requests`, `sent_tasks` (true by default) and
-`sent_summary` (false), and an optional `user_id`: the login that is this
-person. A name is unique in the tenant (identity `unique_name`).
+`what_they_decide`, `how_to_work_with` and `good_to_know`, what they are
+sent by mail (`Person.mail_fields/0`, below), and an optional `user_id`:
+the login that is this person. A name is unique in the tenant (identity `unique_name`).
 
 `Landscape.SystemRole` (table `system_roles`) gives a person one `part`
 in a system: `decides`, `looks_after`, `is_told` or `outside_contact`.
@@ -295,9 +294,75 @@ takes an id (36 bytes) or the exact name, `set_part/4` creates, changes or
 with `nil` removes the person's part in a system, `deciders/2` maps each
 system to its decider, and `access/2` reads the tenant memberships of the
 linked logins (without policies: a member may not read others'
-memberships) to say `:admin`, `:member` or `:none`. Nothing is sent to
-anyone yet: the mail choices are stored for the later mail step, and a
+memberships) to say `:admin`, `:member` or `:none`. `set_mail/3` writes
+the mail settings through the `:set_mail` action, whose policy lets the
+person whose `user_id` is the actor write them, and a tenant admin. A
 person without a login sees nothing.
+
+=== What people are sent by mail
+
+`Landscape.PersonMail` is the one way mail about their work reaches a
+person in People. Each kind has its own setting on `Person`, one of
+`:at_once`, `:summary` or `:off` (`Person.mail_whens/0`):
+
+[cols="1,1,1,3"]
+|===
+| Kind | Setting | Default | Sent by
+
+| `:waiting` | `mail_waiting` | `at_once` | `Intakes.Mail` on submit, ask and "needs information"
+| `:reminder` | `mail_reminder` (boolean) | `true` | `Intakes.Mail.send_reminders/1`; goes as `mail_waiting`, never when that is `off`
+| `:conversation` | `mail_conversation` | `summary` | `Conversations.Mail`, and the copy of what was written in the person's name
+| `:alert_decided` | `mail_alert_decided` | `at_once` | `Alerts.Mail` for `decides`, `looks_after` and a rule's `also`
+| `:alert_told` | `mail_alert_told` | `summary` | `Alerts.Mail` for `is_told`
+| `:alert_over` | `mail_alert_over` | `summary` | `Alerts.Mail.over/1`
+| `:request_done` | `mail_request_done` | `at_once` | `Intakes.Mail` on `done`
+|===
+
+The migration that brought them in carried the earlier booleans over:
+`sent_alerts` false turned the three alert settings off, `sent_requests`
+false turned `mail_waiting` off, and `sent_tasks` became `mail_reminder`.
+
+`tell/4` reads the setting (`timing/2`), then `gate/0`
+(`Licensing.feature_enabled?(:people_mail)`, and `SystemSettings` mail on
+with a sender address) and the person's `email`; it answers `:sent`,
+`:queued`, `:off` or `{:not_sent, :not_licensed | :mail_off | :no_address
+| :failed}`, so nothing is kept for a summary that could never go. A mail
+at once goes through `Email.deliver/2` with the item's subject, text, a
+link into Alternera for someone with a login (`EndpointConfig.url/0` and
+the item's path) and a footer: the link to `/guest/mail`, or for someone
+without a login to ask whoever added them. A mail for the summary is a
+`Landscape.MailItem` (table `person_mail_items`, multitenant by attribute
+and `global?`, the system actor alone; deleted with its person or
+tenant) with `sent_at` nil. `send_summaries/0` reads every unsent item,
+drops (marks sent) those whose kind the person has since turned off, and
+sends each person one mail, "Your morning summary: n things", grouped as
+waiting, alerts, conversations and requests done, marking its items sent
+only when it went; a person with no address has theirs dropped, and a
+failed send stays for the next morning. `remind/3` sends the
+`:reminder` (one request by title, several as a list) unless a
+`:reminder` item for the person is newer than three days; a reminder
+sent at once is kept as a sent item for that reason, one for the summary
+counts as it is kept. `Workers.MorningMailWorker` runs both
+(<<background-jobs>>).
+
+Two mails go at once whatever the person chose, through `always/3`
+(`always_later/2` in a task, inline with `config :alternera,
+Alternera.Landscape.PersonMail, async: false`) and only to someone with a
+login: `People.set_part/4`, when the part actually changes, mails "Your
+part in … changed" (`part_changed/3`), and `Guests.take_away/3` mails that
+the login was taken away. Both still need `gate/0`. The sign-in link
+(`Accounts.GuestLogins`) is the third always-sent mail and does not go
+through here.
+
+`AlterneraWeb.Components.MailChoices` draws the settings as three cards,
+with a select per kind (`set_mail`) and a `switch_button` for the
+reminder (`toggle_mail_reminder`): on the guest's own page,
+`GuestLive.Mail` at `/guest/mail` (said to "you", saved with the guest as
+the actor), and on the admin's "What … sees and is sent" tab of
+`PeopleLive.Show` (said of the person by first name). The welcome page
+(`WelcomeLive`) offers three checkboxes instead: alerts, waiting and the
+morning summary (`Guests.welcome_choices/1`, `Guests.mail_choices/2`),
+an unticked one turning its mail off.
 
 The system page reads the system's roles with it (`Systems.get/3` loads
 `roles: [person: [:user]]`): the decider is the Owner in the property

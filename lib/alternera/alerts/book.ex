@@ -17,7 +17,7 @@ defmodule Alternera.Alerts.Book do
   require Logger
 
   alias Alternera.Alerts.{About, Alert, AlertEvent, Mail, Rules}
-  alias Alternera.Landscape.{ExternalSystem, People}
+  alias Alternera.Landscape.{ExternalSystem, People, PersonMail}
   alias Alternera.Repo
   alias Alternera.SystemActor
 
@@ -181,8 +181,9 @@ defmodule Alternera.Alerts.Book do
   as `tell` (a rule's, `Rules.default_tell/0` keys) takes each part:
 
     * for each system, the people who decide about it, look after it, or
-      are told about it, unless they asked not to be sent alerts; those
-      without a login only when `tell` mails;
+      are told about it: all who have a login, and those without one when
+      they take that alert by mail (`Landscape.PersonMail`) and `tell`
+      mails;
     * for a pipeline or an API, the users who have changed it (its
       versions), as looking after it;
     * for a host nobody has named, and when nothing else names anyone, the
@@ -191,9 +192,10 @@ defmodule Alternera.Alerts.Book do
 
   An outside contact of a system is listed with `how` `Not told`: they
   hear only when someone writes to them. Each is `%{"name", "why", "how",
-  "person_id", "user_id"}`; `how` is `In Alternera` for someone with a
-  login, `Mail` for a person without one, which `Alerts.Mail` sends when
-  mail to people is licensed.
+  "person_id", "user_id"}`, with `"part"` for a system's people; `how` is
+  `In Alternera` for someone with a login, `Mail` for a person without
+  one. `Alerts.Mail` mails each person with a `person_id`, login or not,
+  as they chose, when mail to people is licensed.
   """
   def told_for(tenant_id, about, tell \\ %{}) do
     tell = Map.merge(Rules.default_tell(), tell || %{})
@@ -229,8 +231,13 @@ defmodule Alternera.Alerts.Book do
         told =
           for role <- roles,
               role.part in parts,
-              role.person.sent_alerts,
-              do: person_told(role.person, why(role.part, name))
+              heard?(role.person, role.part),
+              do:
+                Map.put(
+                  person_told(role.person, why(role.part, name)),
+                  "part",
+                  to_string(role.part)
+                )
 
         outside =
           for %{part: :outside_contact} = role <- roles,
@@ -256,6 +263,15 @@ defmodule Alternera.Alerts.Book do
   end
 
   defp told_by(_tenant_id, _thing, _parts, _tell), do: {[], []}
+
+  # Someone with a login sees the alert when they sign in, whatever they
+  # are sent by mail; someone without one hears of it only by mail.
+  defp heard?(%{user_id: user_id}, _part) when not is_nil(user_id), do: true
+
+  defp heard?(person, part) do
+    kind = if part == :is_told, do: :alert_told, else: :alert_decided
+    PersonMail.timing(person, kind) != :off
+  end
 
   defp why(:decides, name), do: "Decides about #{name}"
   defp why(:looks_after, name), do: "Looks after #{name}"
@@ -572,6 +588,7 @@ defmodule Alternera.Alerts.Book do
            ),
          {:ok, _} <- event(alert, actor, :over, how, nil) do
       broadcast(alert)
+      Mail.over(alert)
       {:ok, alert}
     else
       {:error, error} ->

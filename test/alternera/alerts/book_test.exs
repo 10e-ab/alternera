@@ -42,7 +42,10 @@ defmodule Alternera.Alerts.BookTest do
   test "raising tells the people with a part, numbers the alert and records its timeline", ctx do
     {:ok, sam} = People.create(ctx.tenant.id, ctx.admin, %{name: "Sam Cole"})
     {:ok, mia} = People.create(ctx.tenant.id, ctx.admin, %{name: "Mia Ross"})
-    {:ok, ann} = People.create(ctx.tenant.id, ctx.admin, %{name: "Ann Reed", sent_alerts: false})
+
+    {:ok, ann} =
+      People.create(ctx.tenant.id, ctx.admin, %{name: "Ann Reed", mail_alert_told: :off})
+
     {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)
     {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :looks_after)
     {:ok, _} = People.set_part(ann, ctx.erp, ctx.admin, :is_told)

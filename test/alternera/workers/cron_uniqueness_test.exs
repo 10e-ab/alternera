@@ -35,6 +35,7 @@ defmodule Alternera.Workers.CronUniquenessTest do
     {Alternera.Workers.ApiKeyExpiryChecker, 4 * @hourly},
     {Alternera.Workers.LicenseExpiryChecker, 4 * @hourly},
     {Alternera.Workers.TrustedRootsUpdateChecker, 24 * @hourly},
+    {Alternera.Workers.MorningMailWorker, @hourly},
     {Alternera.Observatory.ScheduleWorker, 60},
     {Alternera.Observatory.StuckRunCleanupWorker, 5 * 60},
     {Alternera.Workers.HealthCheckWorker, 5 * 60},

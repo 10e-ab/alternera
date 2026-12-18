@@ -115,7 +115,7 @@ defmodule AlterneraWeb.GuestLoginTest do
         sign_in_with: "password",
         password: "a good password",
         password_confirmation: "a good password",
-        sent_summary: "true"
+        summary: "false"
       }
     )
     |> render_submit()
@@ -128,7 +128,10 @@ defmodule AlterneraWeb.GuestLoginTest do
     # Still the current invitation until its token signs the guest in, so
     # it can be withdrawn until then.
     assert login.invitation_jti
-    assert {:ok, %{sent_summary: true} = sam} = People.get(ctx.tenant.id, ctx.admin, ctx.sam.id)
+    # No morning summary: what would go in it is not mailed; the rest stays.
+    assert {:ok, %{mail_conversation: :off, mail_alert_told: :off, mail_waiting: :at_once} = sam} =
+             People.get(ctx.tenant.id, ctx.admin, ctx.sam.id)
+
     assert People.access(ctx.tenant.id, [sam]) == %{sam.id => :guest}
 
     # Setting the password revoked the invitation's token; the form posts
@@ -740,7 +743,7 @@ defmodule AlterneraWeb.GuestLoginTest do
       refute has_element?(view, "#welcome-password")
 
       {:ok, view, _html} = live(member_conn, "/welcome/#{token}")
-      view |> form("#welcome-form", welcome: %{sent_alerts: "true"}) |> render_submit()
+      view |> form("#welcome-form", welcome: %{alerts: "true"}) |> render_submit()
       assert_redirect(view, "/guest?tenant=#{ctx.tenant.id}")
       login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
       assert login.sign_in_with == :own
