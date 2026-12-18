@@ -129,8 +129,9 @@ defmodule Alternera.SSL.KeyExchange do
   How a live connection stands, in the words a `key_exchange` pipeline
   condition compares (`Matching.Conditions`): `"post_quantum"`,
   `"classical"` (TLS 1.3 with a classical group), `"tls12"` (TLS 1.2 or
-  older) or `"none"` (no TLS). `nil` when it cannot be told: a TLS socket
-  that no longer answers, or a TLS 1.3 one that reports no group.
+  older) or `"none"` (a plain TCP socket). `nil` when it cannot be told: a
+  TLS socket that no longer answers, a TLS 1.3 one that reports no group,
+  or a term that is neither.
 
   Asked once per connection: a door keeps the answer for every request on
   it, and an upstream connection keeps it for every exchange it carries.
@@ -146,7 +147,12 @@ defmodule Alternera.SSL.KeyExchange do
     :exit, _reason -> nil
   end
 
-  def condition_value(_plain_socket), do: "none"
+  # A plain gen_tcp socket is a port: no TLS on it.
+  def condition_value(socket) when is_port(socket), do: "none"
+
+  # Anything else (nil, a transport this module does not know) cannot be
+  # told, rather than read as no TLS.
+  def condition_value(_unknown), do: nil
 
   @doc """
   `condition_value/1` from a recorded connection row's TLS version and

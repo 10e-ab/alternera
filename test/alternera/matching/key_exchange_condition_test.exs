@@ -162,5 +162,10 @@ defmodule Alternera.Matching.KeyExchangeConditionTest do
       assert KeyExchange.condition_value(listener) == "none"
       :gen_tcp.close(listener)
     end
+
+    test "a term that is neither a plain nor a TLS socket cannot be told" do
+      assert KeyExchange.condition_value(nil) == nil
+      assert KeyExchange.condition_value({:other_transport, make_ref()}) == nil
+    end
   end
 end
