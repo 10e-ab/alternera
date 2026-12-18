@@ -118,8 +118,29 @@ defmodule AlterneraWeb.SystemsLiveTest do
         "raised_by_kind" => :pipeline
       })
 
-    assert render(view) =~ "1 thing to look at"
-    assert has_element?(view, "#system-card-#{crm.id}", "1 thing to look at")
+    # The page reads the open alerts once, a moment after the first message.
+    assert_eventually(fn ->
+      assert has_element?(view, "#system-card-#{crm.id}", "1 thing to look at")
+    end)
+  end
+
+  test "a burst of alerts is read once and every one of them shows", ctx do
+    crm = system!(ctx, "crm", ["api.crm.example"])
+    view = open(ctx.conn, "/systems")
+
+    for title <- ["Customers are not saved", "Orders are slow", "Logins fail"] do
+      {:ok, _alert, :new} =
+        Book.raise_alert(ctx.tenant.id, [About.system(crm)], SystemActor.new(), %{
+          "title" => title,
+          "raised_by_kind" => :pipeline
+        })
+    end
+
+    assert_eventually(fn ->
+      assert has_element?(view, "#system-card-#{crm.id}", "3 things to look at")
+    end)
+
+    refute :sys.get_state(view.pid).socket.assigns.alerts_refresh_pending
   end
 
   test "one filter keeps systems in the list and on the map", ctx do

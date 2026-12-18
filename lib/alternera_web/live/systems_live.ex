@@ -27,6 +27,8 @@ defmodule AlterneraWeb.SystemsLive do
 
   require Logger
 
+  @alerts_refresh_ms 250
+
   import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.SystemsLive.Components
 
@@ -66,6 +68,7 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:dismissed_hosts, [])
      |> assign(:people_count, 0)
      |> assign(:open_alerts, %{})
+     |> assign(:alerts_refresh_pending, false)
      # An alert raised, taken or closed changes the cards' counts: the
      # `{:alert, id}` the header's count is told of reaches this page too
      # (`AlterneraWeb.AlertsCount`).
@@ -130,11 +133,25 @@ defmodule AlterneraWeb.SystemsLive do
   end
 
   @impl true
+  # A burst of alerts (a rule raising on many systems at once) reads the
+  # open alerts once: the first message schedules one refresh
+  # `@alerts_refresh_ms` later, and the rest find it pending.
   def handle_info({:alert, _id}, %{assigns: %{tenant_id: tenant_id}} = socket)
-      when is_binary(tenant_id),
-      do:
-        {:noreply,
-         assign(socket, :open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
+      when is_binary(tenant_id) do
+    if socket.assigns.alerts_refresh_pending do
+      {:noreply, socket}
+    else
+      Process.send_after(self(), :refresh_open_alerts, @alerts_refresh_ms)
+      {:noreply, assign(socket, :alerts_refresh_pending, true)}
+    end
+  end
+
+  def handle_info(:refresh_open_alerts, %{assigns: %{tenant_id: tenant_id}} = socket) do
+    {:noreply,
+     socket
+     |> assign(:alerts_refresh_pending, false)
+     |> assign(:open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
+  end
 
   # An `{:alert, id}` before the tenant is known: nothing to refresh yet.
   def handle_info({:alert, _id}, socket), do: {:noreply, socket}
