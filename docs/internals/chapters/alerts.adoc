@@ -108,10 +108,13 @@ for each system, the people whose part in it is `:decides`,
 part the rule's `tell` keeps; for a pipeline or an API, when `tell` keeps
 `looks_after`, whoever last changed it; for an unnamed host, the tenant's
 admins ("Admin of Alternera"), since nobody has a part in a host. Then
-its `also` people ("Named in the rule"), less those with `sent_alerts`
-false and, when `tell` has `mail` false, those without a login, each
-person once. Each is recorded on the alert with why and how
-(`In Alternera` with a login, `Mail` without). A system's outside
+its `also` people ("Named in the rule"), less, among a system's people
+without a login, those who take that alert not by mail
+(`Landscape.PersonMail.timing/2` of `:alert_told` for `is_told`, else
+`:alert_decided`, is `:off`) and, when `tell` has `mail` false, those
+without a login, each person once. Each is recorded on the alert with why
+and how (`In Alternera` with a login, `Mail` without), and a system's
+people with their `part`. A system's outside
 contacts are listed with how `Not told`. The alert is
 raised again rather than told again, so nobody is told twice while it is
 open.
@@ -496,16 +499,21 @@ entry showing on the alert's key, or additions to one), in the assistant's scope
 === Mail to the people told
 
 When `Book` raises a new alert it hands the told list to
-`Alerts.Mail.tell/3`, which keeps those whose `how` is `Mail` (a person
-without a login) and, in a task (inline when
+`Alerts.Mail.tell/2`, which keeps everyone with a `person_id` whose `how`
+is not `Not told`, login or not, and, in a task (inline when
 `config :alternera, Alternera.Alerts.Mail, async: false`, as in test),
-mails each one through `Alternera.Email.deliver/2` from the installation's
-sender, with the first system's inbound address as Reply-To (none when the
-alert is about no system). It first asks
-`Licensing.feature_enabled?(:people_mail)`; without it nothing is sent and
-one `:told` event names who was not mailed. With it, an installation
-whose mail is off or has no sender address also sends nothing, with one
-`:told` event saying so. `Book` itself mails nothing for a low-urgency
-alert or one raised in its rule's quiet hours, and notes which. Each mail sent or failed is a
-`:told` event; the people without a mail address share one. An alert
-raised again sends nothing.
+tells each through `Landscape.PersonMail.tell/4` (<<landscape>>) as
+`:alert_told` for an `is_told` part and `:alert_decided` otherwise: at
+once, kept for the morning summary, or not at all, as the person chose.
+The mail answers to the first system's inbound address (none when the
+alert is about no system) and links to the guest's page of that system.
+It first asks `PersonMail.gate/0`: without
+`Licensing.feature_enabled?(:people_mail)`, or with the installation's
+mail off or without a sender address, nothing is sent, and one `:told`
+event names the people without a login who were not mailed and why.
+`Book` itself mails nothing for a low-urgency alert or one raised in its
+rule's quiet hours, and notes which. Each mail sent, kept for a summary
+or failed is a `:told` event; the people without a mail address share
+one. An alert raised again sends nothing. `Book.end_alert/3` calls
+`Alerts.Mail.over/1`, which tells the people on the alert's `told` list
+the same way as `:alert_over` (not for a low-urgency alert).

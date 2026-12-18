@@ -91,6 +91,7 @@ defmodule Alternera.Intakes.Intake do
       change set_attribute(:status, :submitted)
       change set_attribute(:submitted_at, &DateTime.utc_now/0)
       change {Changes.RecordEvent, kind: :created}
+      change Changes.MailPeople
     end
 
     create :import do
@@ -158,6 +159,7 @@ defmodule Alternera.Intakes.Intake do
       change set_attribute(:status, :submitted)
       change set_attribute(:submitted_at, &DateTime.utc_now/0)
       change {Changes.RecordEvent, kind: :status}
+      change Changes.MailPeople
     end
 
     update :transition do
@@ -176,6 +178,7 @@ defmodule Alternera.Intakes.Intake do
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
       change {Changes.RecordEvent, kind: :status}
+      change Changes.MailPeople
     end
 
     update :plan do

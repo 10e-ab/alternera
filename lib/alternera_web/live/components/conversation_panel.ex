@@ -307,6 +307,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp copy_notice({:not_sent, reason}, message),
     do: "Added. No copy: " <> not_sent_words(reason, message.author_name) <> "."
 
+  defp copy_notice(:queued, message),
+    do: "Added. The copy goes in #{message.author_name}'s morning summary."
+
   defp copy_notice(_copy, _message), do: nil
 
   defp not_sent_words(:no_person, name), do: "#{name} is not one person in People"
@@ -320,6 +323,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp not_sent_words(:person_limit, name),
     do: "#{name} was mailed #{Threads.copy_limits().person} copies in the last hour"
+
+  defp not_sent_words(:turned_off, name), do: "#{name} takes no mail about conversations"
 
   defp not_sent_words(:failed, name), do: "the mail to #{name} did not go; the log says why"
 

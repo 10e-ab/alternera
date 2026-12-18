@@ -136,7 +136,10 @@ defmodule Alternera.ExportImport.TenantResources do
 
   @person_fields ~w(kind title description outside organisation email phone hours team_size
                      shared_mailbox away_from away_until what_they_decide how_to_work_with
-                     good_to_know sent_alerts sent_requests sent_tasks sent_summary)a
+                     good_to_know mail_waiting mail_reminder mail_conversation
+                     mail_alert_decided mail_alert_told mail_alert_over mail_request_done)a
+  @person_atoms ~w(kind mail_waiting mail_conversation mail_alert_decided mail_alert_told
+                    mail_alert_over mail_request_done)a
 
   # A new secret with no value is left out rather than refusing the file:
   # the import page has no field for it, and the preview says so.
@@ -1254,7 +1257,7 @@ defmodule Alternera.ExportImport.TenantResources do
     do: {:ok, %{host: doc["host"]}, []}
 
   defp attrs(:people, doc, _existing, refs, _supplied) do
-    with {:ok, fields} <- typed_fields(doc, @person_fields, [:kind]),
+    with {:ok, fields} <- typed_fields(doc, @person_fields, @person_atoms),
          {:ok, parts} <- part_attrs(doc, refs) do
       # A stand-in the file adds is set once the whole group is written
       # (`set_stands_in/3`): it may come later in the file than the person.

@@ -24,8 +24,10 @@ defmodule Alternera.Landscape.People do
   alias Alternera.Landscape.ClientPart
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Person
+  alias Alternera.Landscape.PersonMail
   alias Alternera.Landscape.SystemRole
   alias Alternera.Repo
+  alias Alternera.SystemActor
 
   @loads [:user, :stands_in, roles: [:external_system], client_parts: [:client]]
 
@@ -117,6 +119,22 @@ defmodule Alternera.Landscape.People do
     end
   end
 
+  @doc """
+  Sets what the person is sent by mail (`Person.mail_fields/0`), as a
+  tenant admin or as the person themselves with their login (`:set_mail`).
+  """
+  @spec set_mail(Person.t(), term(), map()) :: {:ok, Person.t()} | {:error, term()}
+  def set_mail(%Person{} = person, actor, attrs) do
+    with {:ok, person} <-
+           Ash.update(person, Map.take(attrs, Person.mail_fields()),
+             action: :set_mail,
+             actor: actor,
+             tenant: person.tenant_id
+           ) do
+      Ash.load(person, @loads, actor: SystemActor.new(), tenant: person.tenant_id)
+    end
+  end
+
   @doc "Deletes a person and their parts in systems."
   @spec delete(Person.t(), term()) :: :ok | {:error, term()}
   def delete(%Person{} = person, actor),
@@ -125,7 +143,8 @@ defmodule Alternera.Landscape.People do
   @doc """
   Gives `person` the `part` in `system`, changing the part they had there,
   or removes their part when `part` is `nil`. A second person who decides
-  about the system is refused.
+  about the system is refused. A person with a login is mailed that their
+  part changed, whatever they chose (`PersonMail.part_changed/3`).
   """
   @spec set_part(Person.t(), ExternalSystem.t(), term(), atom() | nil) ::
           {:ok, SystemRole.t() | nil} | {:error, term()}
@@ -137,27 +156,28 @@ defmodule Alternera.Landscape.People do
       |> Ash.Query.filter(person_id == ^person.id and external_system_id == ^system.id)
       |> Ash.read_one(opts)
 
-    case {existing, part} do
-      {{:error, error}, _part} ->
-        {:error, error}
-
-      {{:ok, nil}, nil} ->
-        {:ok, nil}
-
-      {{:ok, nil}, part} ->
-        Ash.create(
-          SystemRole,
-          %{person_id: person.id, external_system_id: system.id, part: part},
-          opts
-        )
-
-      {{:ok, role}, nil} ->
-        with :ok <- Ash.destroy(role, opts), do: {:ok, nil}
-
-      {{:ok, role}, part} ->
-        Ash.update(role, %{part: part}, opts)
+    with {:ok, role} <- existing,
+         {:ok, _} = result <- write_part(role, person, system, part, opts) do
+      if (role && role.part) != part, do: PersonMail.part_changed(person, system, part)
+      result
     end
   end
+
+  defp write_part(nil, _person, _system, nil, _opts), do: {:ok, nil}
+
+  defp write_part(nil, person, system, part, opts) do
+    Ash.create(
+      SystemRole,
+      %{person_id: person.id, external_system_id: system.id, part: part},
+      opts
+    )
+  end
+
+  defp write_part(role, _person, _system, nil, opts) do
+    with :ok <- Ash.destroy(role, opts), do: {:ok, nil}
+  end
+
+  defp write_part(role, _person, _system, part, opts), do: Ash.update(role, %{part: part}, opts)
 
   @doc """
   Gives `person` the part "handles its keys" in `client`, or takes it away

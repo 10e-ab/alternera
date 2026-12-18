@@ -100,8 +100,10 @@ defmodule AlterneraWeb.PeopleLiveTest do
     sam = person!(ctx, "Sam Cole")
     {:ok, view, _html} = live(ctx.conn, "/people/#{sam.id}?tab=access")
 
-    view |> element("#person-sent_summary") |> render_click()
-    assert reload(ctx, sam).sent_summary
+    view |> form("#person-sent", mail: %{mail_conversation: "off"}) |> render_change()
+    assert reload(ctx, sam).mail_conversation == :off
+    view |> element("#person-sent-mail_reminder") |> render_click()
+    refute reload(ctx, sam).mail_reminder
 
     view |> form("#link-user-form", user: ctx.admin.id) |> render_submit()
     assert reload(ctx, sam).user_id == ctx.admin.id

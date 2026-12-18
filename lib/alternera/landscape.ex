@@ -36,5 +36,6 @@ defmodule Alternera.Landscape do
     resource Alternera.Landscape.Person
     resource Alternera.Landscape.SystemRole
     resource Alternera.Landscape.ClientPart
+    resource Alternera.Landscape.MailItem
   end
 end

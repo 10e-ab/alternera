@@ -70,10 +70,14 @@ defmodule Alternera.Alerts.MailTest do
       about: [About.system(ctx.erp)]
     }
 
-    mail = Mail.build(alert, ctx.erp, ctx.sam, {"Alternera", "alternera@example.com"})
-    assert mail.subject == "Alert ALR-7 about ERP: Orders stopped"
-    assert mail.to == [{"Sam Cole", "sam@example.com"}]
-    assert mail.reply_to == {"", "erp.#{ctx.tenant.slug}@mail.test"}
-    assert mail.text_body =~ "goes to ERP's conversation"
+    item = Mail.item(alert, ctx.erp, :opened)
+    assert item.subject == "Alert ALR-7 about ERP: Orders stopped"
+    assert item.reply_to == "erp.#{ctx.tenant.slug}@mail.test"
+    assert item.text =~ "goes to ERP's conversation"
+    assert item.path == "/guest/systems/erp"
+
+    over = Mail.item(%{alert | ended_how: "Closed by its pipeline"}, ctx.erp, :over)
+    assert over.subject == "Over: alert ALR-7 about ERP: Orders stopped"
+    assert over.text =~ "It is over: Closed by its pipeline"
   end
 end

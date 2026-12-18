@@ -142,6 +142,23 @@ stale save (`Validations.ExpectedUpdatedAt`, with
 `Changes.RecordEvent` and `Changes.RecordLinkEvent` write the history in
 the same transaction as the change; events are created only that way.
 
+`Changes.MailPeople`, on `submit`, `ask` and `transition`, hands the
+request to `Intakes.Mail.status_changed/2` in an `after_transaction` hook,
+so a move that is rolled back mails nobody and a mail never fails the
+action. In a task (inline with `config :alternera, Alternera.Intakes.Mail,
+async: false`, as in test) it tells, through `Landscape.PersonMail`
+(<<landscape>>): on `submitted`, each decider `Owners.asks/1` names with
+no yes, less the person whose login asked for it, as `:waiting`; on
+`needs_information`, the person whose `user_id` is the requester, as
+`:waiting`; on `done`, the people with a `decides`, `looks_after` or
+`is_told` part in a named system and the requester's person, once each,
+as `:request_done`. `Intakes.Mail.send_reminders/1` is the morning's
+reminder run: `waiting_since/1` finds, in every tenant with such a
+request (one `SELECT DISTINCT tenant_id FROM intakes`), the requests in
+`submitted` or `needs_information` whose `submitted_at` is more than
+`PersonMail.reminder_days/0` (3) days ago, groups them by the person they
+wait for, and calls `PersonMail.remind/3` for each.
+
 === Links
 
 A link stores the object's kind, id and name at linking time. The id has

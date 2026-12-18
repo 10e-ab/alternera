@@ -114,7 +114,7 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `ALTERNERA_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `WORKBENCH_ENABLED` (the Workbench is on by default; when the variable is set, any value but `true` turns it off), `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_SOCKET_SUSTAINED_SAMPLES`.
+| `ALTERNERA_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `WORKBENCH_ENABLED` (the Workbench is on by default; when the variable is set, any value but `true` turns it off), `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_MAIL_TIME_ZONE` (the zone the 07:00 morning summary to people keeps, UTC when unset; an unknown zone fails boot, see <<landscape>>), `ALTERNERA_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_SOCKET_SUSTAINED_SAMPLES`.
 
 | Assistant
 | Applied outside the test environment, each replacing the key stored under Admin → Assistant (`SystemSettings.assistant_api_key/1`): `ASSISTANT_PROVIDER_API_KEY` (read as `ASSISTANT_ANTHROPIC_API_KEY` when unset) and `ASSISTANT_CHAT_API_KEY` (read as `ASSISTANT_OPENAI_API_KEY` when unset). None is passed to a coding agent's environment. `ASSISTANT_DIR` is under Storage and bodies.

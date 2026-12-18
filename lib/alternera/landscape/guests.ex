@@ -14,7 +14,7 @@ defmodule Alternera.Landscape.Guests do
   require Logger
 
   alias Alternera.Accounts.{GuestLogin, GuestLogins}
-  alias Alternera.Landscape.{People, Person}
+  alias Alternera.Landscape.{People, Person, PersonMail}
 
   @order [:decides, :looks_after, :is_told, :outside_contact]
 
@@ -116,6 +116,13 @@ defmodule Alternera.Landscape.Guests do
   def take_away(%Person{} = person, %GuestLogin{} = login, actor) do
     with :ok <- GuestLogins.take_away(login, actor),
          {:ok, _person} <- tie(person, actor, nil) do
+      # Mailed whatever they chose: the person is told their way in is gone.
+      PersonMail.always_later(person, %{
+        subject: "Your login to Alternera was taken away",
+        text:
+          "You can no longer sign in. Mail about your systems still reaches you as you chose. Ask whoever invited you if this is a mistake."
+      })
+
       :ok
     end
   end
@@ -166,18 +173,15 @@ defmodule Alternera.Landscape.Guests do
 
   @doc """
   What the guest settled when they opened the invitation, on the person:
-  the name others see, and what they are told by mail.
+  the name others see, and what they are told by mail (`mail_choices/2`).
   """
   @spec settle(Person.t(), map()) :: {:ok, Person.t()} | {:error, String.t()}
   def settle(%Person{} = person, params) do
     name = String.trim(params["name"] || "")
 
     attrs =
-      %{
-        sent_alerts: params["sent_alerts"] == "true",
-        sent_requests: params["sent_requests"] == "true",
-        sent_summary: params["sent_summary"] == "true"
-      }
+      person
+      |> mail_choices(params)
       |> then(&if(name == "", do: &1, else: Map.put(&1, :name, name)))
 
     case People.update(person, Alternera.SystemActor.new(), attrs) do
@@ -188,6 +192,63 @@ defmodule Alternera.Landscape.Guests do
         Logger.warning("Guests: settling #{person.id} refused: #{inspect(error)}")
         {:error, People.refusal(error)}
     end
+  end
+
+  @alerts [:mail_alert_decided, :mail_alert_told, :mail_alert_over]
+  @alert_defaults %{
+    mail_alert_decided: :at_once,
+    mail_alert_told: :summary,
+    mail_alert_over: :summary
+  }
+
+  @doc """
+  The three choices the welcome page offers, from what the admin chose for
+  the person: `"alerts"` (any alert mail), `"waiting"` (what waits for their
+  yes or answer) and `"summary"` (anything in the morning summary), each
+  `"true"` or `"false"`.
+  """
+  def welcome_choices(%Person{} = person) do
+    timings = Map.take(person, Person.mail_fields() -- [:mail_reminder])
+
+    %{
+      "alerts" => to_string(Enum.any?(@alerts, &(Map.fetch!(person, &1) != :off))),
+      "waiting" => to_string(person.mail_waiting != :off),
+      "summary" => to_string(Enum.any?(timings, fn {_, timing} -> timing == :summary end))
+    }
+  end
+
+  @doc """
+  The person's mail settings after the welcome page's three choices: an
+  unticked one turns its mail off (the summary: everything that would go in
+  it), a ticked one keeps what the admin chose, or gives the usual when it
+  was off.
+  """
+  def mail_choices(%Person{} = person, params) do
+    current = Map.take(person, Person.mail_fields())
+
+    current
+    |> then(fn attrs ->
+      cond do
+        params["alerts"] != "true" -> Map.merge(attrs, Map.new(@alerts, &{&1, :off}))
+        Enum.all?(@alerts, &(attrs[&1] == :off)) -> Map.merge(attrs, @alert_defaults)
+        true -> attrs
+      end
+    end)
+    |> then(fn attrs ->
+      cond do
+        params["waiting"] != "true" -> %{attrs | mail_waiting: :off}
+        attrs.mail_waiting == :off -> %{attrs | mail_waiting: :at_once}
+        true -> attrs
+      end
+    end)
+    |> then(fn attrs ->
+      if params["summary"] == "true",
+        do: attrs,
+        else:
+          Map.new(attrs, fn {key, value} ->
+            {key, if(value == :summary, do: :off, else: value)}
+          end)
+    end)
   end
 
   # The person's systems by part, in the order the parts weigh.

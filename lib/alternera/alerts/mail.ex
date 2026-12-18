@@ -1,37 +1,47 @@
 defmodule Alternera.Alerts.Mail do
   @moduledoc """
-  Mail about an alert to the people told who have no login (plan 072
-  phase 8). It is gated: mail to a person other than the administrator is
-  the licensed feature `:people_mail`. Without it nothing is sent and the
-  alert's timeline says so once.
+  Mail about an alert to the people told (plan 072 phase 8), with or
+  without a login, as each chose (`Landscape.PersonMail`): an alert that
+  opens on a system they decide about or look after (`:alert_decided`, and
+  for someone a rule names), on one they are told about (`:alert_told`),
+  and an alert that is over (`:alert_over`). Each goes at once, in the
+  morning summary, or not by mail.
 
-  Each mail is sent through `Alternera.Email` (the installation's SMTP
-  settings), from the installation's sender, with the inbound address of
-  the first system the alert is about as Reply-To when the installation
-  receives mail, so that an answer lands in that system's conversation
-  (`Conversations.Inbound`).
-  Sending runs in a task after the alert is raised, so a pipeline or the
-  watcher never waits on SMTP (`config :alternera, Alternera.Alerts.Mail,
-  async: false` sends inline, for tests). The result for each person is an
-  event on the alert.
+  It is gated: mail to a person other than the administrator is the
+  licensed feature `:people_mail`, and needs the installation's mail on.
+  Without either nothing is sent, and the alert's timeline says so once
+  for the people who have no login (the others see it when they sign in).
+
+  The inbound address of the first system the alert is about is the
+  Reply-To when the installation receives mail, so that an answer lands in
+  that system's conversation (`Conversations.Inbound`). Sending runs in a
+  task after the alert is raised or ended, so a pipeline or the watcher
+  never waits on SMTP (`config :alternera, Alternera.Alerts.Mail, async:
+  false` sends inline, for tests). The result for each person is an event
+  on the alert.
   """
 
   require Logger
 
-  import Swoosh.Email
-
   alias Alternera.Alerts.{About, Alert, AlertEvent}
-  alias Alternera.{Email, Licensing, MailAddresses, SystemActor, SystemSettings}
-  alias Alternera.Landscape.{ExternalSystem, People}
+  alias Alternera.Landscape.{ExternalSystem, People, PersonMail}
+  alias Alternera.MailAddresses
+  alias Alternera.SystemActor
 
-  @doc "Sends the mail for `alert` to the people in `told` who are told by mail."
-  def tell(%Alert{} = alert, told) do
-    case Enum.filter(told, &(&1["how"] == "Mail")) do
+  @doc "Mails the people in `told` (`Book.told_for/3`) that `alert` opened."
+  def tell(%Alert{} = alert, told), do: run(alert, :opened, told)
+
+  @doc "Mails the people the alert told that it is over."
+  def over(%Alert{urgency: :low}), do: :ok
+  def over(%Alert{} = alert), do: run(alert, :over, alert.told || [])
+
+  defp run(alert, what, told) do
+    case Enum.filter(told, &(&1["person_id"] && &1["how"] != "Not told")) do
       [] ->
         :ok
 
-      by_mail ->
-        work = fn -> send_all(alert, reply_system(alert), by_mail) end
+      people ->
+        work = fn -> send_all(alert, what, people) end
 
         if Application.get_env(:alternera, __MODULE__, [])[:async] == false,
           do: work.(),
@@ -41,20 +51,85 @@ defmodule Alternera.Alerts.Mail do
     end
   end
 
-  defp send_all(alert, system, by_mail) do
-    settings = Licensing.feature_enabled?(:people_mail) && SystemSettings.email()
-
-    if settings && not mail_set_up?(settings) do
-      names = Enum.map_join(by_mail, ", ", & &1["name"])
-
-      event(
-        alert,
-        "Not mailed to #{names}: this installation sends no mail. They see it when they sign in."
+  defp send_all(alert, what, people) do
+    case PersonMail.gate() do
+      {:ok, settings} -> send_each(alert, what, people, settings)
+      {:error, reason} -> not_mailed(alert, what, people, reason)
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Alert #{alert.id}: mailing the people told failed: #{Exception.message(error)}"
       )
-    else
-      send_licensed(alert, system, by_mail, settings)
+  end
+
+  # Said once, when the alert opens, of the people who have no login.
+  defp not_mailed(alert, :opened, people, reason) do
+    case Enum.filter(people, &(&1["how"] == "Mail")) do
+      [] -> :ok
+      by_mail -> event(alert, "Not mailed to #{names(by_mail)}: #{why(reason)}")
     end
   end
+
+  defp not_mailed(_alert, :over, _people, _reason), do: :ok
+
+  defp why(:not_licensed),
+    do:
+      "mail to people other than the administrator needs licensing. They see it when they sign in."
+
+  defp why(:mail_off), do: "this installation sends no mail. They see it when they sign in."
+
+  defp names(told), do: Enum.map_join(told, ", ", & &1["name"])
+
+  defp send_each(alert, what, people, settings) do
+    item = item(alert, reply_system(alert), what)
+
+    no_address =
+      for told <- people,
+          result = send_one(alert, what, told, item, settings),
+          result == :no_address,
+          do: told["name"]
+
+    if no_address != [],
+      do: event(alert, "No mail address for #{Enum.join(no_address, ", ")}, so not mailed.")
+
+    :ok
+  end
+
+  defp send_one(alert, what, told, item, settings) do
+    case People.get(alert.tenant_id, SystemActor.new(), told["person_id"]) do
+      {:ok, %{} = person} ->
+        person
+        |> PersonMail.tell(kind(what, told), item, settings: settings)
+        |> record(alert, person)
+
+      {:ok, nil} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Alert #{alert.id}: reading #{told["name"]} to mail failed: #{inspect(error)}"
+        )
+
+        event(alert, "The mail to #{told["name"]} could not be sent.")
+    end
+  end
+
+  defp kind(:over, _told), do: :alert_over
+  defp kind(:opened, %{"part" => "is_told"}), do: :alert_told
+  defp kind(:opened, _told), do: :alert_decided
+
+  defp record(:sent, alert, person), do: event(alert, "Mailed #{person.name} at #{person.email}.")
+
+  defp record(:queued, alert, person),
+    do: event(alert, "Kept for #{person.name}'s morning summary.")
+
+  defp record({:not_sent, :no_address}, _alert, _person), do: :no_address
+
+  defp record({:not_sent, :failed}, alert, person),
+    do: event(alert, "The mail to #{person.name} could not be sent.")
+
+  defp record(_result, _alert, _person), do: :ok
 
   # The first system the alert is about, whose conversation an answer goes to.
   defp reply_system(alert) do
@@ -77,77 +152,34 @@ defmodule Alternera.Alerts.Mail do
     end
   end
 
-  # Mail on, and a sender address to send it from.
-  defp mail_set_up?(settings) do
-    SystemSettings.email_enabled?(settings) and
-      match?({_name, address} when is_binary(address) and address != "", Email.sender(settings))
-  end
-
-  defp send_licensed(alert, system, by_mail, settings) do
-    if settings do
-      case by_mail
-           |> Enum.map(&send_one(alert, system, &1, settings))
-           |> Enum.reject(&(&1 == :ok)) do
-        [] -> :ok
-        names -> event(alert, "No mail address for #{Enum.join(names, ", ")}, so not mailed.")
-      end
-    else
-      names = Enum.map_join(by_mail, ", ", & &1["name"])
-
-      event(
-        alert,
-        "Not mailed to #{names}: mail to people other than the administrator needs licensing. They see it when they sign in."
-      )
-    end
-  rescue
-    error ->
-      Logger.error(
-        "Alert #{alert.id}: mailing the people told failed: #{Exception.message(error)}"
-      )
-  end
-
-  defp send_one(alert, system, told, settings) do
-    with {:ok, %{email: email} = person} when is_binary(email) and email != "" <-
-           People.get(alert.tenant_id, SystemActor.new(), told["person_id"]),
-         {sender_name, sender_address} <- Email.sender(settings),
-         mail = build(alert, system, person, {sender_name, sender_address}),
-         {:ok, _} <- Email.deliver(mail, settings) do
-      event(alert, "Mailed #{person.name} at #{email}.")
-      :ok
-    else
-      {:ok, person} ->
-        person.name
-
-      {:error, reason} ->
-        Logger.error("Alert #{alert.id}: mailing #{told["name"]} failed: #{inspect(reason)}")
-        event(alert, "The mail to #{told["name"]} could not be sent.")
-        :ok
-    end
-  end
-
   @doc false
-  def build(alert, system, person, from) do
+  def item(alert, system, what) do
     reply_to = system && MailAddresses.for_system(alert.tenant_id, system)
 
-    new()
-    |> from(from)
-    |> to({person.name, person.email})
-    |> subject("Alert ALR-#{alert.number} about #{About.words(alert.about)}: #{alert.title}")
-    |> text_body(body(alert, system, reply_to))
-    |> then(&if(reply_to, do: reply_to(&1, reply_to), else: &1))
+    %{
+      subject: subject(alert, what),
+      text: text(alert, system, reply_to, what),
+      path: system && "/guest/systems/#{system.key}",
+      reply_to: reply_to
+    }
   end
 
-  defp body(alert, system, reply_to) do
+  defp subject(alert, :opened),
+    do: "Alert ALR-#{alert.number} about #{About.words(alert.about)}: #{alert.title}"
+
+  defp subject(alert, :over),
+    do: "Over: alert ALR-#{alert.number} about #{About.words(alert.about)}: #{alert.title}"
+
+  defp text(alert, system, reply_to, what) do
     [
-      "#{alert.title}",
-      alert.summary,
-      "About: #{About.words(alert.about)}",
-      alert.closes_when && "It closes when: #{alert.closes_when}",
+      what == :over && "It is over#{if alert.ended_how, do: ": #{alert.ended_how}", else: "."}",
+      what == :opened && alert.summary,
+      what == :opened && alert.closes_when && "It closes when: #{alert.closes_when}",
       "You are told because of your part in #{About.words(alert.about)}.",
       reply_to &&
         "Reply to this mail and your answer goes to #{system.name}'s conversation in Alternera."
     ]
-    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.reject(&(&1 in [nil, false, ""]))
     |> Enum.join("\n\n")
   end
 

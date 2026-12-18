@@ -102,6 +102,7 @@ defmodule Alternera.Conversations.Message do
 
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :author_user_id}
       change Changes.DefaultAuthor
+      change Changes.MailPeople
       validate Validations.OneSubject
     end
 

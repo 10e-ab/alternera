@@ -27,6 +27,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Person
+  alias Alternera.Landscape.PersonMail
   alias Alternera.Landscape.Systems
   alias Alternera.MailAddresses
   alias Alternera.Repo
@@ -41,8 +42,9 @@ defmodule Alternera.Conversations.Threads do
           | :may_not_copy
           | :member_limit
           | :person_limit
+          | :turned_off
           | :failed
-  @type copy :: :sent | :none | {:not_sent, not_sent()}
+  @type copy :: :sent | :queued | :none | {:not_sent, not_sent()}
 
   @subject_field %{intake: :intake_id, system: :system_id, person: :person_id}
   # How many copies one member may have mailed in an hour: a copy comes
@@ -50,7 +52,7 @@ defmodule Alternera.Conversations.Threads do
   # anything at will.
   @copies_per_hour 20
   # How many copies one person may be mailed in an hour, from every member
-  # together: they never asked for them and cannot turn them off.
+  # together: they never asked for them.
   @copies_per_person_hour 5
   @list_limit 500
 
@@ -276,11 +278,16 @@ defmodule Alternera.Conversations.Threads do
   actor's own. A mail that is never copied (`how: :mail`) is the person's
   own word already.
 
-  Answers `{:ok, message, copy}`, `copy` `:sent`, `{:not_sent, reason}`
-  (asked for, but it could not go: logged) or `:none`. The reason is
-  `:no_person` (the name is not one person in People), `:no_address`,
-  `:mail_off`, `:no_member` (no member to count it for), `:may_not_copy`
-  (a log viewer), `:member_limit`, `:person_limit` or `:failed`.
+  The copy follows what the person chose for mail about conversations
+  (`Landscape.PersonMail`): at once, kept for their morning summary
+  (`:queued`), or not by mail (`{:not_sent, :turned_off}`).
+
+  Answers `{:ok, message, copy}`, `copy` `:sent`, `:queued`,
+  `{:not_sent, reason}` (asked for, but it could not go: logged) or
+  `:none`. The reason is `:no_person` (the name is not one person in
+  People), `:no_address`, `:mail_off`, `:no_member` (no member to count it
+  for), `:may_not_copy` (a log viewer), `:turned_off`, `:member_limit`,
+  `:person_limit` or `:failed`.
   """
   @spec record_said(String.t(), term(), subject(), map(), keyword()) ::
           {:ok, Message.t(), copy()} | {:error, term()}
@@ -463,9 +470,29 @@ defmodule Alternera.Conversations.Threads do
 
         {{:not_sent, :may_not_copy}, message}
 
+      PersonMail.timing(person, :conversation) == :off ->
+        Logger.info(
+          "Conversations: no copy of message #{message.id}: #{person.name} takes no mail about conversations"
+        )
+
+        {{:not_sent, :turned_off}, message}
+
+      PersonMail.timing(person, :conversation) == :summary ->
+        {queue_copy(message, person, opts), message}
+
       true ->
         claim_and_send(message, person, actor, address, settings, opts)
     end
+  end
+
+  defp queue_copy(message, person, opts) do
+    about = if opts[:about], do: " about #{opts[:about]}", else: ""
+
+    PersonMail.queue(person, :conversation, %{
+      subject: "What #{message.recorded_by || "someone"} wrote down in your name#{about}",
+      text: message.body,
+      path: nil
+    })
   end
 
   # The copy is claimed (`copy_sent_to` set) before the copies are counted,

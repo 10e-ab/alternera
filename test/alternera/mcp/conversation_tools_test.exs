@@ -76,7 +76,10 @@ defmodule Alternera.Mcp.ConversationToolsTest do
     {:ok, sam} =
       People.create(ctx.tenant.id, Alternera.SystemActor.new(), %{
         name: "Sam Cole",
-        email: "sam#{System.unique_integer([:positive])}@example.com"
+        email: "sam#{System.unique_integer([:positive])}@example.com",
+        # A copy follows Sam's choice for conversations (the morning
+        # summary by default); this test is about the copy sent at once.
+        mail_conversation: :at_once
       })
 
     call = %{
