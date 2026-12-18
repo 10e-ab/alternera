@@ -146,6 +146,24 @@ defmodule Alternera.Matching.KeyExchangeConditionTest do
         assert {:ok, _} = FlowCheck.check(lists, %{}, [])
       end
     end
+
+    # The evaluator reads any connection but upstream as the client's, so
+    # a branch's connection is checked on save as the match's is.
+    test "a branch naming another connection or value is refused" do
+      for {condition, words} <- [
+            {condition("UPSTREAM", "tls12"), "client or upstream"},
+            {condition("client", "weak"), "must be one of"}
+          ] do
+        assert {:error, [{_, message}]} =
+                 FlowCheck.check(
+                   %{"implementation" => [@pivot], "after" => [choice_on(condition)]},
+                   %{},
+                   []
+                 )
+
+        assert message =~ words
+      end
+    end
   end
 
   describe "a recorded connection" do
