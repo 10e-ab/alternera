@@ -295,6 +295,46 @@ defmodule AlterneraWeb.GuestLoginTest do
     assert SignInThrottle.link_request(ip.(6), address, config) == :throttled
   end
 
+  test "strangers who spend an account's total cannot lock the guest out where they signed in" do
+    config =
+      Keyword.merge(SignInThrottle.config(),
+        enabled: true,
+        link_account_max: 1,
+        link_account_total_max: 3
+      )
+
+    address = "known#{System.unique_integer([:positive])}@example.com"
+    n = System.unique_integer([:positive]) |> rem(250)
+    home = {192, 0, 2, n}
+    stranger = fn m -> {198, 18, n, m} end
+
+    # The guest signed in from home before.
+    :ok = SignInThrottle.known_address(home, address, config)
+
+    # Strangers spend the account's total from addresses of their own.
+    for m <- 1..3, do: assert(SignInThrottle.link_request(stranger.(m), address, config) == :ok)
+    assert SignInThrottle.link_request(stranger.(4), address, config) == :throttled
+
+    # Home is not held back by the total, only by its own share.
+    assert SignInThrottle.link_request(home, address, config) == :ok
+    assert SignInThrottle.link_request(home, address, config) == :throttled
+  end
+
+  test "an IPv6 address counts by its /64, so walking through it does not multiply the limits" do
+    config = Keyword.merge(SignInThrottle.config(), enabled: true, link_account_max: 1)
+    address = "v6#{System.unique_integer([:positive])}@example.com"
+    block = System.unique_integer([:positive]) |> rem(65_000)
+
+    assert SignInThrottle.link_request({0x2001, 0xDB8, block, 1, 0, 0, 0, 1}, address, config) ==
+             :ok
+
+    assert SignInThrottle.link_request({0x2001, 0xDB8, block, 1, 9, 9, 9, 9}, address, config) ==
+             :throttled
+
+    assert SignInThrottle.link_request({0x2001, 0xDB8, block, 2, 0, 0, 0, 1}, address, config) ==
+             :ok
+  end
+
   test "the strategy's request route finds nobody: no mail and no token row", ctx do
     {_login, token, _mail} = invite!(ctx)
     {:ok, login} = GuestLogins.by_invitation(token)
@@ -325,6 +365,176 @@ defmodule AlterneraWeb.GuestLoginTest do
 
     assert_receive {:email, %{subject: "Your link to sign in to Alternera"}}
     assert link_tokens(subject) == before + 1
+  end
+
+  test "the sign-in page's link form sends a guest who signs in with a link their link", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    drain()
+    subject = "user?id=#{user.id}"
+    before = link_tokens(subject)
+
+    {:ok, view, _html} = live(build_conn(), "/sign-in")
+    view |> form("#sign-in-link-form", %{email: ctx.sam.email}) |> render_submit()
+    assert render(view) =~ "one is on its way"
+
+    # Asked in the background, through the strategy's request action.
+    assert_receive {:email, %{subject: "Your link to sign in to Alternera"} = mail}, 2_000
+    assert mail.text_body =~ "/sign-in/link/"
+    assert link_tokens(subject) == before + 1
+
+    # An address with no link login is answered the same, and sent nothing.
+    {:ok, view, _html} = live(build_conn(), "/sign-in")
+    view |> form("#sign-in-link-form", %{email: ctx.admin.email}) |> render_submit()
+    assert render(view) =~ "one is on its way"
+    refute_receive {:email, _}, 200
+  end
+
+  test "an accepted invitation is never opened again, not even by the welcome page's own token",
+       ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, welcome_token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+
+    # Between "Go to my view" and the sign-in, the login holds the welcome
+    # page's token: it does not open the page again, nor does the mailed one.
+    assert GuestLogins.by_invitation(welcome_token) == {:error, :not_found}
+    assert GuestLogins.by_invitation(token) == {:error, :not_found}
+    {:ok, view, _html} = live(ctx.conn, "/welcome/#{welcome_token}")
+    assert has_element?(view, "#welcome", "This invitation does not work")
+
+    # Nor is it accepted again, from the struct read before or after.
+    opened = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
+    refute GuestLogins.first_way_in?(opened)
+
+    password = %{
+      "sign_in_with" => "password",
+      "password" => "a password set twice",
+      "password_confirmation" => "a password set twice"
+    }
+
+    assert {:error, _} = GuestLogins.accept(opened, password)
+    assert {:error, _} = GuestLogins.accept(login, password)
+    assert {:error, _} = GuestLogins.accept_signed_in(opened, user)
+
+    {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
+    assert is_nil(user.hashed_password)
+    assert GuestLogins.of_person(ctx.tenant.id, ctx.sam.id).sign_in_with == :link
+
+    # The welcome page's token still signs the guest in, once.
+    assert redirected_to(post(ctx.conn, "/auth/user/invitation", %{"token" => welcome_token})) ==
+             "/guest"
+  end
+
+  test "no sign-in link is made while mail is on: the guest asks for their own", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, _user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
+
+    assert {:error, message} = GuestLogins.sign_in_link(login, ctx.admin)
+    assert message =~ "Mail is set up"
+
+    refute Enum.any?(
+             GuestLogins.of_person(ctx.tenant.id, ctx.sam.id).events,
+             &(&1["what"] =~ "sign-in link")
+           )
+  end
+
+  test "a login taken away stays off when its new invitation cannot be mailed", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    login = GuestLogins.of_person(ctx.tenant.id, ctx.sam.id)
+    :ok = GuestLogins.take_away(login, ctx.admin)
+
+    {:ok, %{disabled: true, guest_disabled: true}} =
+      Ash.get(User, user.id, actor: SystemActor.new())
+
+    # Mail is on but cannot go out: a relay that wants a password it lacks.
+    SystemSettings.put_test_override(:email, %{
+      enabled: true,
+      relay: "smtp.example.com",
+      auth: :password,
+      username: "mailer",
+      password: nil,
+      sender_name: "Alternera",
+      sender_address: "noreply@example.com"
+    })
+
+    on_exit(fn -> SystemSettings.delete_test_override(:email) end)
+
+    assert {:error, message} = Guests.invite(ctx.sam, ctx.admin, %{"email" => ctx.sam.email})
+    assert message =~ "the mail did not go out"
+    assert is_nil(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id))
+    assert {:ok, %{disabled: true}} = Ash.get(User, user.id, actor: SystemActor.new())
+
+    SystemSettings.delete_test_override(:email)
+    {_login, _token, _mail} = invite!(ctx)
+    assert {:ok, %{disabled: false}} = Ash.get(User, user.id, actor: SystemActor.new())
+  end
+
+  test "a part taken away while the guest's page is open makes the page read it again", ctx do
+    {_login, token, _mail} = invite!(ctx)
+    {:ok, login} = GuestLogins.by_invitation(token)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    guest_conn = log_in_user(ctx.conn, user)
+
+    {:ok, home, _html} = live(guest_conn, "/guest")
+    assert has_element?(home, "#guest-system-#{ctx.erp.id}")
+
+    {:ok, nil} = People.set_part(ctx.sam, ctx.erp, ctx.admin, nil)
+    {path, flash} = assert_redirect(home)
+    assert path == "/guest"
+    assert flash["info"] =~ "What you can see here changed"
+
+    {:ok, home, _html} = live(guest_conn, path)
+    refute has_element?(home, "#guest-system-#{ctx.erp.id}")
+  end
+
+  describe "a read that fails refuses, never lets a guest through" do
+    # An id no read can cast makes every read of it fail, as a lost
+    # database would: each question must answer as a refusal.
+    setup do
+      %{broken: %User{id: "not-a-uuid", is_super_admin: false, made_for_guest: true}}
+    end
+
+    test "guest_memberships/1 says it failed", ctx do
+      assert {:error, message} = GuestLogins.guest_memberships(ctx.broken.id)
+      assert message =~ "could not be read"
+    end
+
+    test "guest_only?/1 answers yes: the API and member pages refuse", ctx do
+      assert GuestLogins.guest_only?(ctx.broken)
+    end
+
+    test "only_here?/2 answers no: the admin may not end their sessions or turn them off",
+         ctx do
+      {login, _token, _mail} = invite!(ctx)
+      refute GuestLogins.only_here?(ctx.broken, %{login | user_id: ctx.broken.id})
+    end
+
+    test "first_way_in?/1 answers no: the welcome page sets no password", ctx do
+      {login, _token, _mail} = invite!(ctx)
+      refute GuestLogins.first_way_in?(%{login | user_id: ctx.broken.id})
+    end
+
+    # An error page (503), not a redirect: sign-in sends a signed-in user
+    # back here, so a redirect would loop while the database is down.
+    test "the guest pages let nobody in, with an error page rather than a loop", ctx do
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, flash: %{}, current_user: ctx.broken}
+      }
+
+      error =
+        assert_raise AlterneraWeb.AccessUnreadableError, fn ->
+          AlterneraWeb.GuestAuth.on_mount(:guest_required, %{}, %{}, socket)
+        end
+
+      assert error.message =~ "could not be read"
+      assert Plug.Exception.status(error) == 503
+    end
   end
 
   test "a guest who signs in with a password is made no link token", ctx do
@@ -378,12 +588,12 @@ defmodule AlterneraWeb.GuestLoginTest do
     view |> element("#person-sign-out-everywhere") |> render_click()
     assert has_element?(view, "#person-login-log", "signed out everywhere by Tom Baker")
 
-    assert [%{role: :guest}] = GuestLogins.guest_memberships(user.id)
+    assert {:ok, [%{role: :guest}]} = GuestLogins.guest_memberships(user.id)
 
     view |> element("#person-take-login-away") |> render_click()
     assert has_element?(view, "#person-open-invite")
     assert is_nil(GuestLogins.of_person(ctx.tenant.id, ctx.sam.id))
-    assert GuestLogins.guest_memberships(user.id) == []
+    assert GuestLogins.guest_memberships(user.id) == {:ok, []}
 
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
     assert user.disabled
@@ -415,7 +625,9 @@ defmodule AlterneraWeb.GuestLoginTest do
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
     :ok = GuestLogins.accept_signed_in(login2, user)
 
-    assert GuestLogins.guest_memberships(user.id) |> Enum.map(& &1.tenant_id) |> Enum.sort() ==
+    {:ok, rows} = GuestLogins.guest_memberships(user.id)
+
+    assert rows |> Enum.map(& &1.tenant_id) |> Enum.sort() ==
              Enum.sort([ctx.tenant.id, other.id])
 
     {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())

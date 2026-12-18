@@ -106,8 +106,10 @@ through the clients and sites it owns, or else the client or site
 itself), on the right the systems called, and between them the pipelines
 the calls went through (**No pipeline** for calls no pipeline touched).
 It draws what the filter leaves, every system the filter counts: a system
-no call reached stands on the right with no line and **no calls in 7 d**
-(when a pipeline is picked, only the systems its calls reached). A side with more than 8 systems shows one
+no call reached stands with no line and **no calls in 7 d** on the side it
+would be on with calls, on the right when it is called through Alternera,
+on the left when it only calls it (when a pipeline is picked, only the
+systems its calls reached). A side with more than 8 systems shows one
 box per kind with how many there are and their calls; clicking a box opens
 it, and **Group them again** closes them. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the

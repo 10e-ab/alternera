@@ -111,6 +111,31 @@ defmodule Alternera.Alerts.Book do
     |> Ash.read(actor: actor, tenant: alert.tenant_id)
   end
 
+  @doc """
+  How many open alerts are about each system, `%{system_id => count}`:
+  only the alerts' `about_refs` are read.
+  """
+  @spec open_by_system(String.t(), term()) ::
+          {:ok, %{String.t() => pos_integer()}} | {:error, term()}
+  def open_by_system(tenant_id, actor) do
+    Alert
+    |> Ash.Query.filter(state == :open)
+    |> Ash.Query.select([:id, :about_refs])
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, alerts} ->
+        {:ok,
+         alerts
+         |> Enum.flat_map(fn alert ->
+           for "system:" <> id <- alert.about_refs || [], uniq: true, do: id
+         end)
+         |> Enum.frequencies()}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
   @doc "How many alerts are open and nobody has, for the header."
   def unattended_count(tenant_id) do
     Alert

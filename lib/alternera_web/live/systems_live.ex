@@ -27,6 +27,8 @@ defmodule AlterneraWeb.SystemsLive do
 
   require Logger
 
+  @alerts_refresh_ms 250
+
   import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.SystemsLive.Components
 
@@ -66,6 +68,11 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:dismissed_hosts, [])
      |> assign(:people_count, 0)
      |> assign(:open_alerts, %{})
+     |> assign(:alerts_refresh_pending, false)
+     # An alert raised, taken or closed changes the cards' counts: the
+     # `{:alert, id}` the header's count is told of reaches this page too
+     # (`AlterneraWeb.AlertsCount`).
+     |> assign(:handles_alert_messages, true)
      |> assign(:list_error, nil)
      |> assign(:overview, :loading)
      |> assign(:show_as, "cards")
@@ -123,6 +130,37 @@ defmodule AlterneraWeb.SystemsLive do
     )
 
     {:noreply, assign(socket, :overview, :failed)}
+  end
+
+  @impl true
+  # A burst of alerts (a rule raising on many systems at once) reads the
+  # open alerts once: the first message schedules one refresh
+  # `@alerts_refresh_ms` later, and the rest find it pending.
+  def handle_info({:alert, _id}, %{assigns: %{tenant_id: tenant_id}} = socket)
+      when is_binary(tenant_id) do
+    if socket.assigns.alerts_refresh_pending do
+      {:noreply, socket}
+    else
+      Process.send_after(self(), :refresh_open_alerts, @alerts_refresh_ms)
+      {:noreply, assign(socket, :alerts_refresh_pending, true)}
+    end
+  end
+
+  def handle_info(:refresh_open_alerts, %{assigns: %{tenant_id: tenant_id}} = socket) do
+    {:noreply,
+     socket
+     |> assign(:alerts_refresh_pending, false)
+     |> assign(:open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
+  end
+
+  # An `{:alert, id}` before the tenant is known: nothing to refresh yet.
+  def handle_info({:alert, _id}, socket), do: {:noreply, socket}
+
+  # Nothing else is subscribed to; anything else is noted, not dropped
+  # silently. Keep this clause last: a clause below it would never run.
+  def handle_info(message, socket) do
+    Logger.debug("SystemsLive: ignored an unexpected message #{inspect(message, limit: 5)}")
+    {:noreply, socket}
   end
 
   # ── events ──────────────────────────────────────────────────────────
@@ -312,13 +350,9 @@ defmodule AlterneraWeb.SystemsLive do
   # How many open alerts are about each system, by system id. A failed
   # read is logged and counts none: the cards still show the traffic.
   defp open_alerts(tenant_id, actor) do
-    case Book.list(tenant_id, actor, state: :open) do
-      {:ok, alerts} ->
-        alerts
-        |> Enum.flat_map(fn alert ->
-          for "system:" <> id <- alert.about_refs || [], uniq: true, do: id
-        end)
-        |> Enum.frequencies()
+    case Book.open_by_system(tenant_id, actor) do
+      {:ok, counts} ->
+        counts
 
       {:error, error} ->
         Logger.error("Systems: failed to read the open alerts of #{tenant_id}: #{inspect(error)}")

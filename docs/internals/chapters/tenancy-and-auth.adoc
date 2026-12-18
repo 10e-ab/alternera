@@ -186,13 +186,23 @@ installation mail it on demand. It is keyed the same hashed, lower-cased
 way and counted whether or not the account exists. Asking for a sign-in
 link by mail goes through `SignInThrottle.link_request/3`: at most 10
 requests per address in 15 minutes; for an account asked from one
-address, one every 30 seconds and 10 a day; and for an account from
-every address together, 30 a day. The account's own limits count per
-address, so a stranger asking for a guest's address from elsewhere does
-not use up the guest's requests; only the daily total, which keeps a
-guest's mailbox from being flooded, is shared. All of it is checked and
-counted in one call to the process, so two requests at once cannot both
-pass. The counters are an ETS table
+address, one every 30 seconds and 5 an hour; and for an account from
+every address together, 20 an hour. An IPv6 address counts by its /64,
+so walking through the block one host is given does not multiply the
+limits. The account's own limits count per address, so a stranger asking
+for a guest's address from elsewhere does not use up the guest's
+requests. The total, which keeps a guest's mailbox from being flooded,
+is shared, but it does not hold back an address the account signed in
+from in the last 30 days (`link_known_ms`; `AuthController.success/4`
+notes a guest's address with `SignInThrottle.known_address/2`). A
+stranger with many addresses can therefore at most keep a guest on a
+new network waiting for the rest of the hour while they keep asking,
+never lock the guest out where they signed in before. All of it is
+checked and counted in one call to the process, so two requests at once
+cannot both pass. Like the rest of the throttle it is per node, so each
+node allows its own share, and a throttle that cannot be reached lets the
+request through (logged): either way the worst is more mail to the
+guest's own mailbox, never a sign-in. The counters are an ETS table
 per node, written through the process; `Admin.reset_admin_password/1`
 empties it. The proxy port's `AuthRateLimiter` is a separate table, so
 one browser's mistyped passwords never block the clients behind the
@@ -556,6 +566,18 @@ member's `current_tenant_id`). `GuestLogins.only_here?/2` says whether a
 login is all its user has: made for a guest, no member membership, guest
 memberships only in this tenant and no other login.
 
+The reads these questions rest on fail closed. `guest_memberships/1`
+returns `{:error, message}` when the read fails, never an empty list, and
+each question answers as a refusal: `guest_only?/1` answers yes (the API
+refuses the user as a guest), `only_here?/2` and `first_way_in?/1` answer
+no (the admin may not end the sessions or turn the user off; the welcome
+page sets no password), `GuestAuth` and `LiveUserAuth` raise
+`AlterneraWeb.AccessUnreadableError`, a 503 page, instead of letting the
+user in (not a redirect to `/sign-in`, which sends a signed-in user on to
+`/`, so a database that stays down would loop the two), and inviting refuses when whether the
+address is a member here cannot be read. `of_user/1`, which only ever
+lets someone in when it finds a login, gives none on a failed read.
+
 The invitation's token is AshAuthentication's, of a second magic link
 strategy on `User`, `:invitation`: seven days, single use,
 `require_interaction?`, no registration. `GuestLogins` asks it for a token
@@ -579,8 +601,12 @@ leaves the mailed token good, so the guest can open the invitation
 again); the page posts the new token to the `:invitation`
 strategy's sign-in route, so a mail forwarded or opened again signs
 nobody in once the invitation is accepted. Only the first way in of a
-user made for a guest, a member nowhere and not a super admin, gets
-here (`first_way_in?/1`). That route's read, `:sign_in_with_invitation`,
+user made for a guest, a member nowhere and not a super admin, with an
+invitation not opened yet, gets here (`first_way_in?/1`). Once the login
+is opened, `by_invitation/1` finds nothing for any token of it, the new
+one the page holds until it posts included, and `accept/2` and
+`accept_signed_in/2` refuse it: an accepted invitation is never accepted
+again, so it cannot set a password a second time. That route's read, `:sign_in_with_invitation`,
 signs in only the user of an opened login whose current `jti` the token
 carries (`Preparations.AcceptedInvitation`), clears the `jti` after it,
 and refuses a disabled user (`RejectDisabledUsers`): an invitation that
@@ -625,9 +651,12 @@ refuses `:link` as the way in, since its links could never arrive, and
 `send_again/3` renews an invitation made for a link with `:password`.
 `GuestLogins.sign_in_link/2` gives the admin the address the link mail
 carries (`/sign-in/link/<token>`, a `:magic_link` token: once, 15
-minutes) for an opened `:link` login, and only when `only_here?/2`
-holds, because it signs in as the user; the login's events record who
-made it.
+minutes) for an opened `:link` login, only without mail (with mail the
+guest asks for their own) and only when `only_here?/2` holds, because it
+signs in as the user; the login's events record who made it. A user a
+login taken away turned off is turned on again (`:enable_guest`) only
+after the new invitation is mailed, or handed over without mail: an
+invitation that does not go out leaves it off and keeps nothing.
 
 The guest changes the way they sign in on `GuestLive.SignIn`
 (`/guest/sign-in`, "How I sign in" in the menu under their name), which
@@ -712,7 +741,12 @@ only `guest_tenant_id`), loads its login and the person, and reads as the
 system what the parts allow. A write on a request page
 (`GuestLive.Request`'s yes, question, no and message, and "Ask for
 something") reads the person again first (`GuestAuth.current_person/1`),
-so a part taken away while the page is open stops the next write.
+so a part taken away while the page is open stops the next write. A part
+given, changed or taken away (`People.set_part/4`,
+`People.set_client_part/4`) also broadcasts `{:guest_view_changed,
+tenant_id}` on `"user_status:<id>"` of the person's login
+(`GuestLogins.view_changed/2`), and `GuestAuth` navigates the open page of
+that tenant to itself, so it mounts again with what the person has now.
 `AuthController.success/4` sends a guest to `/guest`, notes the sign-in in
 the login's events and its time in `last_seen_at`.
 

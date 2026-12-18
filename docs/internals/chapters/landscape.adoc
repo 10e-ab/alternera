@@ -245,6 +245,10 @@ with `state: :open`, read once with the registry and counted by the
 calls in 7 days and 5 % or more failed. A system with an open alert is
 never "No calls in 7 days". Home's system cards say the same of a system
 with no open alert (`HomeLive.without_alerts/1`).
+While the list is open, an `{:alert, id}` on `Book.topic/1` (the message
+the header's count is sent, `AlterneraWeb.AlertsCount`) reads the open
+alerts again, once per 250 ms (`@alerts_refresh_ms`): the first message
+schedules the read and the rest of a burst find it pending.
 
 `SystemsLive.Filter` is the page's one filter for the list and the map.
 It makes an entry per system: the calls to it (the rows the matcher gave

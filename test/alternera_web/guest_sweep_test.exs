@@ -203,7 +203,9 @@ defmodule AlterneraWeb.GuestSweepTest do
   end
 
   test "the guest has a membership with the role Guest, which no member read sees", ctx do
-    assert [%{role: :guest, tenant_id: tenant_id}] = GuestLogins.guest_memberships(ctx.guest.id)
+    assert {:ok, [%{role: :guest, tenant_id: tenant_id}]} =
+             GuestLogins.guest_memberships(ctx.guest.id)
+
     assert tenant_id == ctx.tenant.id
 
     assert {:ok, []} =
@@ -285,10 +287,14 @@ defmodule AlterneraWeb.GuestSweepTest do
 
   test "the JSON:API refuses a guest's session", ctx do
     conn = get(ctx.guest_conn, "/api/json/tenants/#{ctx.tenant.id}/memberships")
-    assert conn.status == 403
+
+    assert {403, %{"error" => "Guests have no API"}} ==
+             {conn.status, Jason.decode!(conn.resp_body)}
 
     conn = post(ctx.guest_conn, "/api/json/saved_searches", %{})
-    assert conn.status == 403
+
+    assert {403, %{"error" => "Guests have no API"}} ==
+             {conn.status, Jason.decode!(conn.resp_body)}
   end
 
   test "every API door refuses a guest's session token used as a bearer token", ctx do
@@ -308,7 +314,10 @@ defmodule AlterneraWeb.GuestSweepTest do
         |> put_req_header("content-type", "application/vnd.api+json")
         |> dispatch(@endpoint, method, path, body && Jason.encode!(body))
 
-      assert conn.status in [401, 403, 404],
+      # Refused by the router's `refuse_guest_actor`, as a guest, before
+      # anything is looked up: not a 401 or a 404 that some other check
+      # happened to give.
+      assert {conn.status, conn.resp_body} == {403, ~s({"error":"Guests have no API"})},
              "#{method} #{path} answered #{conn.status} to a guest's bearer token"
     end
   end
@@ -328,7 +337,7 @@ defmodule AlterneraWeb.GuestSweepTest do
       |> put_req_header("content-type", "application/json")
       |> post("/mcp", Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list"}))
 
-    assert mcp.status in [401, 403],
+    assert mcp.status == 401,
            "MCP answered #{mcp.status}: #{String.slice(mcp.resp_body, 0, 200)}"
 
     api =
@@ -336,7 +345,8 @@ defmodule AlterneraWeb.GuestSweepTest do
       |> put_req_header("authorization", bearer)
       |> get("/api/json/tenants/#{ctx.tenant.id}/memberships")
 
-    assert api.status in [401, 403] or match?(%{"data" => []}, Jason.decode!(api.resp_body))
+    assert api.status == 401,
+           "the API answered #{api.status}: #{String.slice(api.resp_body, 0, 200)}"
   end
 
   test "a guest cannot switch the member pages to their tenant", ctx do

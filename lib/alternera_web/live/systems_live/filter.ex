@@ -247,21 +247,26 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       |> Enum.group_by(& &1.system_id)
       |> Enum.flat_map(fn {id, rows} -> List.wrap(right_node(id, rows, by_id)) end)
 
-    # Kept systems no kept call reaches: drawn with no arrow.
+    # Kept systems no kept call reaches: drawn with no arrow, on the side
+    # they would be on with calls (the mockup's quiet systems): one that is
+    # called through Alternera on the right, one that only calls it on the
+    # left, never as called when nothing calls it.
     drawn = MapSet.new(left ++ right, & &1.id)
 
-    right =
+    quiet =
       if filters["pipeline"] in [nil, ""] do
-        right ++
-          for entry <- keep(entries, Map.delete(filters, "pipeline"), overview),
-              id = entry.system.id,
-              not MapSet.member?(drawn, "system:" <> id),
-              not MapSet.member?(drawn, "from:" <> id),
-              node = right_node(id, [], by_id),
-              do: node
+        for entry <- keep(entries, Map.delete(filters, "pipeline"), overview),
+            id = entry.system.id,
+            not MapSet.member?(drawn, "system:" <> id),
+            not MapSet.member?(drawn, "from:" <> id),
+            do: entry
       else
-        right
+        []
       end
+
+    {quiet_left, quiet_right} = Enum.split_with(quiet, &calls_side?(&1, direction))
+    left = left ++ Enum.map(quiet_left, &left_node("from:" <> &1.system.id, [], by_id, data))
+    right = right ++ Enum.flat_map(quiet_right, &List.wrap(right_node(&1.system.id, [], by_id)))
 
     {left, left_ids} = group(left, "left", open)
     {right, right_ids} = group(right, "right", open)
@@ -315,6 +320,12 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       String.contains?(String.downcase(caller_name(row, data)), needle)
   end
 
+  # Whether a quiet system belongs with the callers: the direction filter
+  # asks for them, or it calls Alternera and is not called through it.
+  defp calls_side?(_entry, "in"), do: true
+  defp calls_side?(_entry, "out"), do: false
+  defp calls_side?(entry, _any), do: not entry.out?
+
   defp left_id(%{caller_system: %{id: id}}), do: "from:" <> id
   defp left_id(row), do: caller_key(row) || "name:" <> (row.client_name || "unknown")
 
@@ -326,7 +337,12 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       id: node_id,
       name: entry.system.name,
       badge: badge(entry.system.name),
-      sub: "#{kind_label(entry.system.kind)} · #{compact(calls)} calls / #{@days} d",
+      sub:
+        "#{kind_label(entry.system.kind)} · " <>
+          if(calls == 0,
+            do: "no calls in #{@days} d",
+            else: "#{compact(calls)} calls / #{@days} d"
+          ),
       href: "/systems/#{entry.system.key}",
       kind: kind_label(entry.system.kind),
       warn: entry.state == "warn",

@@ -149,7 +149,8 @@ now on and what they are told by mail, and comes in to their own Home. A
 guest who opens a member page is sent there; a guest has no API, MCP or
 assistant either. Someone invited as a guest into two tenants switches
 between them in the menu under their name. A guest's pages copy the
-member ones, cut to what their parts allow:
+member ones, cut to what their parts allow, and follow them: a part you
+give, change or take away shows on the guest's open pages at once.
 
 - **Home**: a "This is your view" card until they close it, the requests
   waiting for their yes, their systems with the last seven days and open
@@ -174,7 +175,10 @@ member ones, cut to what their parts allow:
 Later they sign in on the sign-in page, with their password or
 with **Send me a link**; the page says the same whether or not the address
 has a login, and a link that has run out has a page of its own that offers
-a new one.
+a new one. How many links may be asked for is limited, so nobody can fill
+a guest's mailbox, but asking from where the guest signed in before is
+never held back by what others asked: nobody can lock a guest out.
+An invitation works once: opened, it does not open again.
 
 **How I sign in**, in the menu under their name, shows the address they
 sign in with (yours to change, not theirs) and when they last signed in.
@@ -197,7 +201,7 @@ and taking the login away closes their pages here and leaves the rest of
 their login alone.
 
 When the installation sends no mail, a guest who signs in with a link
-cannot get one: **Make a sign-in link** shows a link that signs them in
+cannot get one: **Make a sign-in link** (offered only then) shows a link that signs them in
 once, within 15 minutes, for you to pass on, and the list below records
 who made it. It is offered only for someone whose only login is this one. Under it,
 **What … has done here** lists the invitation, its opening, their

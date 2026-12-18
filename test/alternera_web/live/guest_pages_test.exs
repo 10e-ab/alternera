@@ -151,13 +151,16 @@ defmodule AlterneraWeb.GuestPagesTest do
     assert render(view) =~ "Yes, go ahead for ERP. Not on Sundays."
   end
 
-  test "a part taken away while the request is open stops the next yes", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+  test "a part taken away while the request is open reads the page again: no yes is left", ctx do
+    path = "/guest/requests/#{ctx.orders.id}"
+    {:ok, view, _html} = live(ctx.conn, path)
     assert has_element?(view, "#guest-yes-#{ctx.erp.id}")
 
     {:ok, nil} = People.set_part(guest_person(ctx), ctx.erp, ctx.admin, nil)
-    view |> element("#guest-yes-#{ctx.erp.id}") |> render_click()
-    assert_redirect(view, "/guest/requests")
+    assert_redirect(view, path)
+
+    # The request names no system of theirs any more: the page is gone.
+    assert {:error, {:live_redirect, %{to: "/guest/requests"}}} = live(ctx.conn, path)
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
     assert request.yeses == %{}

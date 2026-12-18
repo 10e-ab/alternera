@@ -86,9 +86,10 @@ defmodule Alternera.Accounts.SignInThrottle do
     link_ip_max: 10,
     link_ip_window_ms: :timer.minutes(15),
     link_cooldown_ms: :timer.seconds(30),
-    link_account_max: 10,
-    link_account_window_ms: :timer.hours(24),
-    link_account_total_max: 30
+    link_account_max: 5,
+    link_account_window_ms: :timer.hours(1),
+    link_account_total_max: 20,
+    link_known_ms: :timer.hours(24 * 30)
   ]
 
   @cleanup_interval_ms :timer.minutes(1)
@@ -204,18 +205,32 @@ defmodule Alternera.Accounts.SignInThrottle do
   Per address, at most `link_ip_max` requests in `link_ip_window_ms`; per
   account and address together, one per `link_cooldown_ms` and at most
   `link_account_max` in `link_account_window_ms`; per account from every
-  address, at most `link_account_total_max` in that window. The account's
-  limits count per address so that someone else asking for a guest's
-  address from elsewhere does not use up the guest's own requests; only
-  the total, a guard against flooding the guest's mailbox, is shared.
+  address, at most `link_account_total_max` in that window. An IPv6
+  address counts by its /64, the block one host is usually given, so
+  walking through it does not multiply the limits.
+
+  Nobody can lock a guest out with these. The account's limits count per
+  address, so someone else asking for a guest's address from elsewhere
+  does not use up the guest's own requests. The total, a guard against
+  flooding the guest's mailbox, is shared, but it does not hold back an
+  address the account signed in from within `link_known_ms`
+  (`known_address/2`), and its window is an hour, not a day: a stranger
+  with many addresses can at most keep a guest on a new network waiting
+  while they keep asking, never shut out the guest where they signed in
+  before.
+
   Counted in this process, so two requests at once cannot both pass, and
   counted whether or not the address has a login, so the answer says
-  nothing about which ones do. A refused request is not counted.
+  nothing about which ones do. A refused request is not counted. Like the
+  rest of the throttle it is per node, and a throttle that cannot be
+  reached lets the request through (logged): a link still goes only to the
+  guest's own mailbox, so the worst either allows is more mail, never a
+  sign-in.
   """
   @spec link_request(ip(), identity(), keyword()) :: :ok | :throttled
   def link_request(ip, identity, config \\ config()) do
     if enabled?(config) do
-      ip_key = ip_key(ip)
+      ip_key = ip_key(ip && link_address(ip))
       call({:link_request, link_ip_key(ip_key), link_keys(account_key(identity), ip_key), config})
     else
       :ok
@@ -227,10 +242,37 @@ defmodule Alternera.Accounts.SignInThrottle do
 
   defp link_keys({:account, hash}, ip_key) do
     address = with {:ip, address} <- ip_key, do: address
-    {{:link, hash, address || :unknown}, {:link_total, hash}}
+
+    {{:link, hash, address || :unknown}, {:link_total, hash},
+     address && {:link_known, hash, address}}
   end
 
   defp link_keys(nil, _ip_key), do: nil
+
+  # Link requests count an IPv6 address by its /64.
+  defp link_address(ip) when tuple_size(ip) == 8 do
+    {a, b, c, d, _, _, _, _} = ip
+    {a, b, c, d, 0, 0, 0, 0}
+  end
+
+  defp link_address(ip), do: ip
+
+  @doc """
+  Notes that the account `identity` signed in from `ip`: for
+  `link_known_ms` the account's shared total of link requests
+  (`link_request/3`) does not hold back a request from there.
+  `AlterneraWeb.AuthController` calls it after every sign-in of a guest.
+  """
+  @spec known_address(ip(), identity()) :: :ok
+  def known_address(ip, identity, config \\ config()) do
+    with true <- enabled?(config),
+         {:ip, address} <- ip && ip_key(link_address(ip)),
+         {:account, hash} <- account_key(identity) do
+      call({:known_address, {:link_known, hash, address}})
+    else
+      _ -> :ok
+    end
+  end
 
   @doc "Forgets the account's failures after a successful sign-in."
   @spec record_success(identity()) :: :ok
@@ -325,12 +367,13 @@ defmodule Alternera.Accounts.SignInThrottle do
   def handle_call({:link_request, ip_key, account_keys, config}, _from, state) do
     now = now()
     window = Keyword.fetch!(config, :link_account_window_ms)
-    {account_key, total_key} = account_keys || {nil, nil}
+    {account_key, total_key, known_key} = account_keys || {nil, nil, nil}
+    known? = known_key != nil and known?(known_key, now, config)
 
     counts = [
       {ip_key, ip_key && window_count(ip_key, now, Keyword.fetch!(config, :link_ip_window_ms))},
       {account_key, account_key && link_account(account_key, now, config)},
-      {total_key, total_key && window_count(total_key, now, window)}
+      {total_key, total_key && not known? && window_count(total_key, now, window)}
     ]
 
     reply =
@@ -344,6 +387,11 @@ defmodule Alternera.Accounts.SignInThrottle do
       end
 
     {:reply, reply, state}
+  end
+
+  def handle_call({:known_address, key}, _from, state) do
+    :ets.insert(@table, {key, now()})
+    {:reply, :ok, state}
   end
 
   def handle_call({:forget, key}, _from, state) do
@@ -529,7 +577,7 @@ defmodule Alternera.Accounts.SignInThrottle do
 
       total && elem(total, 0) >= Keyword.fetch!(config, :link_account_total_max) ->
         Logger.warning(
-          "[SignInThrottle] link requests for one account held back: its daily total is reached"
+          "[SignInThrottle] link requests for one account held back: its total for the hour is reached"
         )
 
         :throttled
@@ -540,12 +588,20 @@ defmodule Alternera.Accounts.SignInThrottle do
   end
 
   defp count_link_request({_key, nil}, _now), do: :ok
+  defp count_link_request({_key, false}, _now), do: :ok
 
   defp count_link_request({key, %{count: count, started: started}}, now),
     do: :ets.insert(@table, {key, count + 1, started, now})
 
   defp count_link_request({key, {count, started}}, _now),
     do: :ets.insert(@table, {key, count + 1, started})
+
+  defp known?(key, now, config) do
+    case lookup(key) do
+      {_key, at} -> now - at < Keyword.fetch!(config, :link_known_ms)
+      nil -> false
+    end
+  end
 
   # Requests in the window so far, and when the window started.
   defp window_count(key, now, window) do
@@ -645,6 +701,7 @@ defmodule Alternera.Accounts.SignInThrottle do
     cooldown = Keyword.fetch!(config, :reset_cooldown_ms)
     link_ip_window = Keyword.fetch!(config, :link_ip_window_ms)
     link_window = Keyword.fetch!(config, :link_account_window_ms)
+    known = Keyword.fetch!(config, :link_known_ms)
 
     :ets.select_delete(@table, [
       # Addresses: not blocked and the window has run out, or the block has.
@@ -660,7 +717,9 @@ defmodule Alternera.Accounts.SignInThrottle do
       # Link requests: their window has run out.
       {{{:link_ip, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, link_ip_window}], [true]},
       {{{:link, :_, :_}, :_, :"$1", :_}, [{:>=, {:-, now, :"$1"}, link_window}], [true]},
-      {{{:link_total, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, link_window}], [true]}
+      {{{:link_total, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, link_window}], [true]},
+      # Known addresses: no sign-in from there for `link_known_ms`.
+      {{{:link_known, :_, :_}, :"$1"}, [{:>=, {:-, now, :"$1"}, known}], [true]}
     ])
   end
 

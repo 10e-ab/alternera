@@ -19,6 +19,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
   alias Alternera.PipelineFactory
   alias Alternera.SystemActor
   alias AlterneraWeb.SystemsLive.Components
+  alias AlterneraWeb.SystemsLive.Filter
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -105,6 +106,43 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert has_element?(view, "#systems-map", "no calls in 7 d")
   end
 
+  test "an alert raised while the page is open shows on the system's card", ctx do
+    crm = system!(ctx, "crm", ["api.crm.example"])
+    view = open(ctx.conn, "/systems")
+    refute has_element?(view, "#system-card-#{crm.id}", "1 thing to look at")
+
+    {:ok, _alert, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(crm)], SystemActor.new(), %{
+        "title" => "Customers are not saved",
+        "summary" => "Every call refused",
+        "raised_by_kind" => :pipeline
+      })
+
+    # The page reads the open alerts once, a moment after the first message.
+    assert_eventually(fn ->
+      assert has_element?(view, "#system-card-#{crm.id}", "1 thing to look at")
+    end)
+  end
+
+  test "a burst of alerts is read once and every one of them shows", ctx do
+    crm = system!(ctx, "crm", ["api.crm.example"])
+    view = open(ctx.conn, "/systems")
+
+    for title <- ["Customers are not saved", "Orders are slow", "Logins fail"] do
+      {:ok, _alert, :new} =
+        Book.raise_alert(ctx.tenant.id, [About.system(crm)], SystemActor.new(), %{
+          "title" => title,
+          "raised_by_kind" => :pipeline
+        })
+    end
+
+    assert_eventually(fn ->
+      assert has_element?(view, "#system-card-#{crm.id}", "3 things to look at")
+    end)
+
+    refute :sys.get_state(view.pid).socket.assigns.alerts_refresh_pending
+  end
+
   test "one filter keeps systems in the list and on the map", ctx do
     erp = system!(ctx, "erp", ["api.erp.example"])
     shop = system!(ctx, "shop", ["api.shop.example"])
@@ -151,6 +189,50 @@ defmodule AlterneraWeb.SystemsLiveTest do
     view |> element("#systems-as-cards") |> render_click()
     assert has_element?(view, "#system-card-#{shop.id}")
     refute has_element?(view, "#system-card-#{erp.id}")
+  end
+
+  test "a quiet system is drawn on the side it would be on, never as called when it only calls" do
+    system = fn id, endpoints, callers ->
+      %{
+        id: id,
+        key: id,
+        name: String.upcase(id),
+        kind: :saas,
+        endpoints: endpoints,
+        callers: callers,
+        roles: [],
+        description: nil
+      }
+    end
+
+    systems = [
+      system.("caller", [], ["client:c1"]),
+      system.("called", [%{host_pattern: "api.called.example"}], [])
+    ]
+
+    overview = {:ok, %{calls: %{systems: %{}}, pipeline_names: %{}, site_names: %{}}}
+    entries = Filter.entries(systems, overview)
+
+    picture =
+      Filter.map(systems, entries, overview, %{}, MapSet.new())
+
+    assert Enum.map(picture.left, & &1.id) == ["from:caller"]
+    assert Enum.map(picture.right, & &1.id) == ["system:called"]
+    assert [%{sub: "SaaS · no calls in 7 d"}] = picture.left
+    assert picture.flows == []
+
+    # Asked for the callers, a quiet system is drawn with them.
+    picture =
+      Filter.map(
+        systems,
+        entries,
+        overview,
+        %{"direction" => "out"},
+        MapSet.new()
+      )
+
+    assert Enum.map(picture.left, & &1.id) == []
+    assert Enum.map(picture.right, & &1.id) == ["system:called"]
   end
 
   test "one client is one system: a second system is refused it", ctx do

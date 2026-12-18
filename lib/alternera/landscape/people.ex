@@ -130,6 +130,10 @@ defmodule Alternera.Landscape.People do
   @spec set_part(Person.t(), ExternalSystem.t(), term(), atom() | nil) ::
           {:ok, SystemRole.t() | nil} | {:error, term()}
   def set_part(%Person{} = person, %ExternalSystem{} = system, actor, part) do
+    person |> write_part(system, actor, part) |> view_changed(person)
+  end
+
+  defp write_part(person, system, actor, part) do
     opts = [actor: actor, tenant: person.tenant_id]
 
     existing =
@@ -167,6 +171,21 @@ defmodule Alternera.Landscape.People do
   @spec set_client_part(Person.t(), Alternera.Accounts.Client.t(), term(), boolean()) ::
           {:ok, ClientPart.t() | nil} | {:error, term()}
   def set_client_part(%Person{} = person, client, actor, handles?) do
+    person |> write_client_part(client, actor, handles?) |> view_changed(person)
+  end
+
+  # A part given, changed or taken away changes what the person's guest
+  # pages show: they are told (`GuestLogins.view_changed/2`) and read it
+  # again, so a part taken away stops showing at once, not on the next
+  # mount.
+  defp view_changed({:ok, _} = done, person) do
+    GuestLogins.view_changed(person.tenant_id, person.id)
+    done
+  end
+
+  defp view_changed(error, _person), do: error
+
+  defp write_client_part(person, client, actor, handles?) do
     opts = [actor: actor, tenant: person.tenant_id]
 
     existing =
