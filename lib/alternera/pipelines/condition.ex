@@ -56,6 +56,33 @@ defmodule Alternera.Pipelines.Condition do
     |> validate_client()
     |> validate_client_group()
     |> validate_client_scope()
+    |> validate_key_exchange()
+  end
+
+  # A connection other than the two, or a value none of them ever has,
+  # would match nothing and say nothing about why.
+  defp validate_key_exchange(changeset) do
+    if get_field(changeset, :type) == "key_exchange" do
+      field = get_field(changeset, :field)
+      value = get_field(changeset, :value)
+
+      cond do
+        field not in [nil, "" | Conditions.key_exchange_fields()] ->
+          add_error(changeset, :field, "must be client or upstream")
+
+        value not in Conditions.key_exchange_values() ->
+          add_error(
+            changeset,
+            :value,
+            "must be one of: " <> Enum.join(Conditions.key_exchange_values(), ", ")
+          )
+
+        true ->
+          changeset
+      end
+    else
+      changeset
+    end
   end
 
   # A path template that does not parse matches nothing

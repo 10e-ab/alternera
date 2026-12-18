@@ -70,6 +70,7 @@ defmodule Alternera.Matching.VocabularyTest do
                  "client",
                  "client_group",
                  "client_scope",
+                 "key_exchange",
                  "boolean",
                  "request_body",
                  "request_body_json",

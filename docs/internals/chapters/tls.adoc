@@ -937,6 +937,50 @@ row (<<recording>>), and `Landscape.KeyExchangeInventory.would_refuse/3`
 reads the marked rows of the last 7 days, by host and direction, for the
 tenant page's *Would be refused* list.
 
+[[key-exchange-condition]]
+==== The key exchange condition
+
+A pipeline acts on a connection's key exchange through a `key_exchange`
+condition (`Matching.Conditions`), whose `field` names the connection
+(`client`, the default, or `upstream`) and whose `value` is one of
+`post_quantum`, `classical`, `tls12` and `none`, the words
+`KeyExchange.condition_value/1` gives a socket. `Matching` lives in core,
+which may not reach `Alternera.SSL`, so the doors classify and the
+condition only compares strings.
+
+* *Client*: `H1PoolForwarder.init_state` and `H2HolderCodec.init_state`
+  ask the inbound socket once (`client_key_exchange`), and every request
+  map the connection builds carries it as `:key_exchange`. A plain TCP
+  socket is `none`; on the forward door with TLS to the proxy, or inside an
+  intercepted `CONNECT`, the socket is the TLS the proxy terminates.
+* *Upstream*: `H1Connection` keeps its value (`key_exchange`) from the
+  dial, and `H2ConnectionHolder` puts its own on every stream's handle.
+  When the response head arrives, `H1PoolForwarder.on_response_head`,
+  `H2HolderCodec.run_response_head_steps` and
+  `H1ToH2Translator.maybe_apply_response_transformations` put it on the
+  exchange's request as `:upstream_key_exchange`
+  (`ResponsePipelineTransforms.with_upstream_key_exchange/2`), so the
+  response phases read it through `Runner`'s subject; the H2-to-H1 bridge
+  sends `{:upstream_key_exchange, value}` before its response head for the
+  codec to keep on the stream's entry. Before the dial the key is absent,
+  and an absent or nil value matches no value (a negated condition matches
+  it).
+* *Calls*: a pipeline's call through the forward side
+  (`Proxy.ForwardCall`) is served on a loopback socket, so
+  `OutboundCall.context_fields/1` carries the calling request's
+  `:key_exchange` as `client_key_exchange`, and `H1PoolForwarder.init_state`
+  takes it from the `forward_call` option instead of asking the socket; a
+  call with no exchange (a message source, a schedule) has nil.
+* *Where it may stand*: `FlowCheck.condition_error/2` refuses an
+  `upstream` condition on the request side, and
+  `Pipelines.Changes.ValidateConditions` refuses one in the pipeline match.
+* *Preview*: `Pipelines.Preview` runs on a recorded exchange, so it reads
+  both values from the exchange's inbound and outbound connection rows
+  (`Proxy.ConnectionKeyExchange.of_exchange/1`,
+  `KeyExchange.recorded_condition_value/2`). A row with no TLS version is
+  `none` only when its `connection_type` is `http`; any other such row may
+  have had TLS the recorder did not see, so it reads as unknown.
+
 === Recording failures and expiry
 
 `Proxy.CertificateError` records verification failures in both

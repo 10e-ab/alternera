@@ -37,6 +37,33 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingSettingsTest do
       assert has_element?(view, "#pipeline-flow-match-conditions", "None")
     end
 
+    test "a key exchange row's is not stores negate in the draft",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "match"})
+
+      view
+      |> element("#pipeline-flow-match-add-condition")
+      |> render_change(%{"condition_type" => "key_exchange"})
+
+      [%{"type" => "key_exchange", "_eid" => eid}] = draft_document(key)["conditions"]
+
+      view
+      |> element("#pipeline-flow-match-condition-#{eid}-negate")
+      |> render_change(%{
+        "_target" => ["condition", eid, "negate"],
+        "condition" => %{eid => %{"negate" => "true"}}
+      })
+
+      assert [%{"negate" => true}] = draft_document(key)["conditions"]
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-match-condition-#{eid}-negate option[selected]",
+               "is not"
+             )
+    end
+
     test "in edit mode the match's conditions and host change in the draft",
          %{conn: conn, pipeline: pipeline, tenant: tenant, key: key} do
       view = open(conn, pipeline)

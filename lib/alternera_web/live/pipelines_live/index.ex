@@ -3469,6 +3469,23 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   defp format_condition(%{"type" => "client"} = c),
     do: {"Client", "= #{c["value"]}"}
 
+  defp format_condition(%{"type" => "key_exchange"} = c) do
+    connection = if c["field"] == "upstream", do: "upstream", else: "client"
+
+    value =
+      case c["value"] do
+        "post_quantum" -> "post-quantum"
+        "classical" -> "classical (TLS 1.3)"
+        "tls12" -> "TLS 1.2"
+        "none" -> "not TLS"
+        other -> to_string(other)
+      end
+
+    verb = if Matching.negated?(c), do: "is not", else: "is"
+
+    {"Key exchange", "#{connection} connection #{verb} #{value}"}
+  end
+
   defp format_condition(%{"type" => "host"} = c),
     do: {"Host", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
 

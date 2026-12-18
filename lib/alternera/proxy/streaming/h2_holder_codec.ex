@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.SSL.ClientIdentityStore
+  alias Alternera.SSL.KeyExchange
 
   alias Alternera.Proxy.Streaming.{
     BodyRewrite,
@@ -464,6 +465,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     %{
       inbound_socket: inbound_socket,
       inbound_transport: socket_transport(inbound_socket),
+      # The client connection's key exchange, for a `key_exchange`
+      # condition: asked once, the same for every stream on the connection.
+      client_key_exchange: KeyExchange.condition_value(inbound_socket),
       tenant_id: tenant_id,
       # Configured ceiling (constant growth cap) and the value currently
       # advertised to the client (starts at `initial_max_streams`, moved by the
@@ -2108,6 +2112,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # phase; the request side's acknowledgements and flow signals go on.
   defp response_event?({:data_sent, _nbytes}), do: false
   defp response_event?({:ack_recv, _nbytes}), do: false
+  defp response_event?({:upstream_key_exchange, _value}), do: false
   defp response_event?(event) when event in [:flow_paused, :flow_resumed], do: false
   defp response_event?(_event), do: true
 
@@ -5394,7 +5399,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
 
     status = status_int(find_pseudo(decoded, ":status"))
-    exchange = stream_exchange(state, sid)
+
+    exchange =
+      ResponsePipelineTransforms.with_upstream_key_exchange(
+        stream_exchange(state, sid),
+        upstream_key_exchange(state, sid)
+      )
 
     steps = fn ->
       ResponsePipelineTransforms.apply_recorded(regular, applied, exchange, status)
@@ -7002,6 +7012,16 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   defp stream_exchange(state, sid), do: ExchangeMetadata.exchange(stream_metadata(state, sid))
 
+  # The stream's upstream connection's key exchange: the holder's, on the
+  # stream's handle, or the one the H1 bridge sent (`:upstream_key_exchange`).
+  defp upstream_key_exchange(state, sid) do
+    case Map.get(state.streams, sid) do
+      %{upstream_key_exchange: value} -> value
+      %{handle: %{key_exchange: value}} -> value
+      _entry -> nil
+    end
+  end
+
   defp put_stream_exchange(state, sid, exchange) do
     case Map.get(state.streams, sid) do
       %{metadata: %ExchangeMetadata{} = metadata} = entry ->
@@ -7169,6 +7189,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       # A reverse site's verified client certificate (`SSL.ClientIdentity`),
       # `${client_cert.<field>}` and a script's `req.client_cert`.
       client_cert: client_cert_of(state),
+      # A `key_exchange` condition's client connection (`client_key_exchange`).
+      key_exchange: Map.get(state, :client_key_exchange),
       body: <<>>,
       call_depth: ForwardCall.call_depth(regular)
     }
@@ -12931,6 +12953,21 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_translator_event_to_inbound(state, sid, {:interim_response, decoded}) do
     emit_interim_response_headers(state, sid, decoded)
+  end
+
+  # The bridge's H1 upstream connection, for a `key_exchange` condition on
+  # the upstream in the response phases: sent before the response head.
+  defp dispatch_translator_event_to_inbound(state, sid, {:upstream_key_exchange, value}) do
+    case Map.get(state.streams, sid) do
+      %{} = entry ->
+        %{
+          state
+          | streams: Map.put(state.streams, sid, Map.put(entry, :upstream_key_exchange, value))
+        }
+
+      nil ->
+        state
+    end
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_headers, decoded, end_stream?}) do

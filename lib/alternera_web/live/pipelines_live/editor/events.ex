@@ -1412,8 +1412,22 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
          %{"_target" => ["condition", key, field]} = params,
          socket
        )
-       when field in ["name", "path", "operator", "value", "key", "id", "output"] do
+       when field in [
+              "name",
+              "path",
+              "operator",
+              "value",
+              "key",
+              "id",
+              "output",
+              "field",
+              "negate"
+            ] do
     case get_in(params, ["condition", key, field]) do
+      # A key exchange row's is / is not, stored as a boolean.
+      value when field == "negate" and value in ["true", "false"] ->
+        {:noreply, change_condition(socket, key, &Map.put(&1, "negate", value == "true"))}
+
       # A `step` condition's step picked anew: its output and key were the
       # old step's, so they are picked again; a new output drops the key.
       value when is_binary(value) and field in ["id", "output"] ->

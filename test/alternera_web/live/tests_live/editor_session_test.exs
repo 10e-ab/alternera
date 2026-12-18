@@ -11,6 +11,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
   # when it exits, so the application's registry and supervisor are
   # shared without one test seeing another's.
   use AlterneraWeb.ConnCase, async: true
+
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -19,6 +20,11 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
   alias Alternera.MaskingFixtures
   alias Alternera.SystemActor
   alias Alternera.Testing.Test
+
+  # The editor component sends its save or close to the page, which
+  # patches in its own handle_info after the click or submit has returned:
+  # under a busy suite that can take longer than the default 100 ms.
+  @patch_timeout 2_000
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Test session #{System.unique_integer([:positive])}"})
@@ -131,7 +137,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
 
     view |> form("#test-editor-form") |> render_submit(%{"close" => "true"})
 
-    assert_patch(view)
+    assert_patch(view, @patch_timeout)
     assert stored(ctx).name == "Saved and closed"
   end
 
@@ -142,7 +148,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
     |> form("#test-editor-form", %{"test" => %{"name" => "Brand new mock"}})
     |> render_submit()
 
-    path = assert_patch(view)
+    path = assert_patch(view, @patch_timeout)
     assert [_, id] = Regex.run(~r{/tests/([0-9a-f-]+)/edit}, path)
     assert path =~ "return_to="
     assert Ash.get!(Test, id, authorize?: false, tenant: ctx.tenant.id).name == "Brand new mock"
@@ -239,7 +245,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
     test "with no unsaved changes closes at once", ctx do
       view = open(ctx)
       view |> element("#test-editor-cancel", "Close") |> render_click()
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
     end
 
     test "with unsaved changes asks; Keep editing stays; Close and keep the draft keeps it",
@@ -262,7 +268,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
 
       view |> element("#test-editor-cancel") |> render_click()
       view |> element("#test-editor-close-keep") |> render_click()
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
 
       assert draft(ctx).dirty
       assert stored(ctx).name == ctx.mock.name
@@ -282,7 +288,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
 
       view |> form("#test-editor-form") |> render_submit(%{"close" => "true"})
 
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
       assert stored(ctx).name == "Saved on the way out"
       refute draft(ctx).dirty
     end
@@ -296,7 +302,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-close-warning", "discard them for everyone")
 
       view |> element("#test-editor-close-discard") |> render_click()
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
       assert_push_event(view, "notification", %{message: "Unsaved changes discarded"})
 
       refute draft(ctx).dirty
@@ -325,7 +331,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-close-discard")
 
       view |> element("#test-editor-close-discard") |> render_click()
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
 
       refute ctx.tenant.id
              |> Sessions.drafts(:test)
@@ -341,7 +347,7 @@ defmodule AlterneraWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-form")
 
       view |> element("#test-editor-cancel") |> render_click()
-      assert_patch(view)
+      assert_patch(view, @patch_timeout)
     end
   end
 

@@ -67,6 +67,10 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     # on first successful connect; used by `close/1` to mark the row
     # as disconnected.
     :outbound_record_id,
+    # The connection's key exchange as a `key_exchange` pipeline condition
+    # compares it (`SSL.KeyExchange.condition_value/1`), set at connect:
+    # the codec puts it on the exchange before the response steps.
+    :key_exchange,
     request_count: 0,
     # Last-known kernel byte counters ({bytes_sent, bytes_received} map),
     # refreshed at pool checkin. close/1 falls back to this when the socket
@@ -661,6 +665,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
            | socket: sock,
              transport: transport,
              outbound_record_id: record_id,
+             key_exchange: KeyExchange.condition_value(sock),
              # Bytes the client-auth alert drain read ahead of the first
              # response (unusual, but never dropped — see connect_tls).
              recv_buffer: conn.recv_buffer <> preread

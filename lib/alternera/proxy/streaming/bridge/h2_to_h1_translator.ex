@@ -967,6 +967,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp send_response_headers(owner_pid, ref, status, h1_headers, conn) do
+    # For a `key_exchange` condition on the upstream connection: before the
+    # head, so the response steps it starts can read it.
+    send(owner_pid, {:translator, ref, {:upstream_key_exchange, conn.key_exchange}})
     end_stream? = response_has_no_body?(status, conn)
     decoded_h2 = HeaderTranslator.response_h1_to_h2(status, h1_headers)
     send(owner_pid, {:translator, ref, {:response_headers, decoded_h2, end_stream?}})

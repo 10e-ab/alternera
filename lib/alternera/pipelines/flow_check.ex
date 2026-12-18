@@ -34,7 +34,8 @@ defmodule Alternera.Pipelines.FlowCheck do
       `response_header` and `error` (`Pipelines.Matcher.node_matches?/2`);
       a body condition is refused (branch on a variable a body step
       wrote: a choice after a body step waits for the body), as is an
-      unknown type; `response_status` and `response_header` only on the
+      unknown type; `response_status`, `response_header` and a
+      `key_exchange` condition on the `upstream` connection only on the
       response side (After, the catches around the pivot) and in On
       error;
     * ids are unique across the sections and On error, at every depth;
@@ -78,6 +79,7 @@ defmodule Alternera.Pipelines.FlowCheck do
 
   require Logger
 
+  alias Alternera.Matching.Conditions
   alias Alternera.Pipelines.CallInputs
   alias Alternera.Pipelines.Condition
   alias Alternera.Pipelines.Flow
@@ -98,7 +100,7 @@ defmodule Alternera.Pipelines.FlowCheck do
   alias Alternera.Plugin.Template
 
   @match_types ~w(path method header headers query protocol port client_ip client client_group
-                  client_scope url boolean)
+                  client_scope key_exchange url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)
@@ -1859,7 +1861,7 @@ defmodule Alternera.Pipelines.FlowCheck do
         error_condition_error(condition)
 
       type in @match_types ->
-        match_condition_error(condition)
+        match_condition_error(condition, side)
 
       true ->
         "unknown condition type #{inspect(type)}"
@@ -1868,6 +1870,16 @@ defmodule Alternera.Pipelines.FlowCheck do
 
   def condition_error(%{} = _condition, _section), do: "a condition needs a type"
   def condition_error(_condition, _section), do: "a condition must be an object"
+
+  # A match condition that reads what the request side has not got yet.
+  defp side_error(%{"type" => "key_exchange"} = condition, :request) do
+    if Conditions.key_exchange_field(condition) == "upstream" do
+      "an upstream key exchange condition cannot be used on the request side (Before, or " <>
+        "Implementation's own steps): the upstream connection is not made yet"
+    end
+  end
+
+  defp side_error(_condition, _side), do: nil
 
   defp var_condition_error(condition) do
     operator = Map.get(condition, "operator", "equals")
@@ -2018,7 +2030,11 @@ defmodule Alternera.Pipelines.FlowCheck do
 
   defp text?(value), do: is_binary(value) and String.trim(value) != ""
 
-  defp match_condition_error(condition) do
+  defp match_condition_error(condition, side) do
+    side_error(condition, side) || changeset_error(condition)
+  end
+
+  defp changeset_error(condition) do
     case Condition.changeset(
            %Alternera.Pipelines.Condition{},
            condition

@@ -326,6 +326,16 @@ defmodule Alternera.Pipelines.Matcher do
       operators: ~w(equals equals_without_query starts_with contains regex wildcard),
       keys: %{"pattern" => "the full request URL"}
     },
+    "key_exchange" => %{
+      operators: ~w(equals),
+      keys: %{
+        "field" =>
+          "client (the default): the client's connection to the proxy; or upstream: the " <>
+            "proxy's connection to the upstream, known only on the response side",
+        "value" =>
+          "post_quantum, classical (TLS 1.3 with a classical group), tls12 or none (no TLS)"
+      }
+    },
     "boolean" => %{
       operators: ~w(equals),
       keys: %{"field" => "ssl or has_request_body", "value" => "true or false"}

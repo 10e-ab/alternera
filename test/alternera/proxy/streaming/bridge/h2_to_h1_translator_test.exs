@@ -79,8 +79,12 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     wait_for_done_loop(ref, [], timeout_ms)
   end
 
+  # The upstream's key exchange, sent ahead of the response head for the
+  # codec's response phases, is left out of the list: the tests here are
+  # about the exchange; the GET happy path asserts it.
   defp wait_for_done_loop(ref, acc, timeout_ms) do
     receive do
+      {:translator, ^ref, {:upstream_key_exchange, _}} -> wait_for_done_loop(ref, acc, timeout_ms)
       {:translator, ^ref, {:exchange_done, _, _} = event} -> Enum.reverse([event | acc])
       {:translator, ^ref, {:exchange_failed, _} = event} -> Enum.reverse([event | acc])
       {:translator, ^ref, event} -> wait_for_done_loop(ref, [event | acc], timeout_ms)
@@ -109,6 +113,19 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true
         )
+
+      # The upstream's key exchange (plain here) is the first event, ahead
+      # of the head the codec's response phases run on.
+      ref = handle.ref
+
+      first =
+        receive do
+          {:translator, ^ref, event} -> event
+        after
+          8_000 -> flunk("no event from the translator")
+        end
+
+      assert first == {:upstream_key_exchange, "none"}
 
       events = wait_for_done(handle.ref)
 
