@@ -86,6 +86,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.ReservedUpstreams
   alias Alternera.Settings.Defaults
   alias Alternera.SSL.ClientIdentityStore
+  alias Alternera.SSL.KeyExchange
   alias Alternera.UpstreamUrl
 
   alias Alternera.Proxy.Streaming.{
@@ -395,6 +396,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     %{
       inbound_socket: inbound_socket,
       inbound_transport: transport,
+      # The client connection's key exchange, for a `key_exchange`
+      # condition: asked once, the same for every request on the connection.
+      # A pipeline's call (`Proxy.ForwardCall`) arrives on a loopback socket
+      # and takes its calling exchange's instead.
+      client_key_exchange: client_key_exchange(inbound_socket, Keyword.get(opts, :forward_call)),
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
       upstream_scheme: upstream_scheme,
@@ -3294,6 +3300,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # A reverse site's verified client certificate (`SSL.ClientIdentity`),
       # `${client_cert.<field>}` and a script's `req.client_cert`.
       client_cert: client_cert_of(state),
+      # A `key_exchange` condition's client connection (`client_key_exchange`).
+      key_exchange: Map.get(state, :client_key_exchange),
       body: <<>>,
       call_depth: Map.get(parsed, :call_depth, 0),
       # A Request step's call: when its pipelines must be done
@@ -10164,6 +10172,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # `response_header_case`, `lowercased_name => name_as_sent`).
     parsed = Map.put(parsed, :response_header_case, conn.response_header_case)
 
+    # The upstream connection's key exchange, for a `key_exchange` condition
+    # on the `upstream` connection in the response phases.
+    parsed =
+      put_exchange(
+        parsed,
+        ResponsePipelineTransforms.with_upstream_key_exchange(
+          exchange_of(parsed),
+          conn.key_exchange
+        )
+      )
+
     # T102 (response side): apply rule response-header transformations
     # before capture so the recording AND every response path (spy
     # buffered + streaming) see the transformed headers.
@@ -13554,4 +13573,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp classify_result(:ok), do: :ok
   defp classify_result({:error, reason}), do: {:error, reason}
   defp classify_result(_), do: :ok
+
+  defp client_key_exchange(_socket, %{} = forward_call),
+    do: Map.get(forward_call, :client_key_exchange)
+
+  defp client_key_exchange(socket, _not_a_call), do: KeyExchange.condition_value(socket)
 end

@@ -15,9 +15,9 @@ defmodule Alternera.Mcp.TestReplay do
   pattern, then every enabled condition row, variables substituted): the
   first enabled mock in priority order, else the first enabled spy. A
   request's test-id header is not followed, and neither a body nor the
-  signed-in client's groups and scopes are read: a change whose rows
-  compare a request body, a client, a client group or a client scope
-  is refused.
+  signed-in client's groups and scopes are read, nor the connection's key
+  exchange: a change whose rows compare a request body, a client, a client
+  group, a client scope or a key exchange is refused.
 
   Only what differs is reported, and by name: the exchange's id, the test
   it reached before and after, and for the same mock the answer fields the
@@ -208,6 +208,9 @@ defmodule Alternera.Mcp.TestReplay do
   defp unreadable(%{"type" => type}, _scope)
        when type in ["client", "client_group", "client_scope"],
        do: "a #{type} row compares who signed in, which a recorded exchange does not keep"
+
+  defp unreadable(%{"type" => "key_exchange"}, _scope),
+    do: "a key_exchange row compares the connection's key exchange, which replay does not read"
 
   defp unreadable(_row, :unmasked), do: nil
 

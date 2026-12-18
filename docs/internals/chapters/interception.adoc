@@ -668,7 +668,10 @@ condition's a group name in the form `Client.groups` stores
 (`^[a-z0-9][a-z0-9._-]{0,63}$`); a `client_scope` condition's value is
 one scope in the grammar `Pipeline.access_scopes` takes (printable ASCII
 other than space, `"` and `\`, at most 128); any other could never equal
-what the request carries.
+what the request carries. A `key_exchange` condition's `field` must be
+`client` or `upstream` and its value one of
+`Matching.Conditions.key_exchange_values/0`; where each connection is
+known is in <<key-exchange-condition,the key exchange condition>>.
 
 ==== Tests
 

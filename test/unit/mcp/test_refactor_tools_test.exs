@@ -387,18 +387,33 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
         }
       })
 
+      mock(ctx, "post-quantum", %{
+        priority: 3,
+        conditions: %{
+          "0" => %{"type" => "key_exchange", "field" => "client", "value" => "post_quantum"}
+        }
+      })
+
       changes = [%{test: "orders", text: text(ctx, orders)}]
 
       assert {:ok, replay} = run(ctx, :replay_test_changes, %{changes: changes})
-      assert [%{test: "members", reason: reason}] = replay.left_out_tests
+
+      assert [%{test: "members", reason: reason}, %{test: "post-quantum", reason: kx_reason}] =
+               Enum.sort_by(replay.left_out_tests, & &1.test)
+
       assert reason =~ "client_group"
+      assert kx_reason =~ "key exchange"
 
       viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
 
       assert {:ok, masked} =
                run(%{ctx | actor: viewer}, :replay_test_changes, %{changes: changes})
 
-      assert masked.left_out_tests |> Enum.map(& &1.test) |> Enum.sort() == ["guarded", "members"]
+      assert masked.left_out_tests |> Enum.map(& &1.test) |> Enum.sort() == [
+               "guarded",
+               "members",
+               "post-quantum"
+             ]
     end
 
     test "a row on who signed in is refused", ctx do

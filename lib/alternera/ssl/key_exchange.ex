@@ -124,4 +124,60 @@ defmodule Alternera.SSL.KeyExchange do
   def label(:classical), do: "Classical"
   def label(:tls12), do: "Classical"
   def label(nil), do: nil
+
+  @doc """
+  How a live connection stands, in the words a `key_exchange` pipeline
+  condition compares (`Matching.Conditions`): `"post_quantum"`,
+  `"classical"` (TLS 1.3 with a classical group), `"tls12"` (TLS 1.2 or
+  older) or `"none"` (a plain TCP socket). `nil` when it cannot be told: a
+  TLS socket that no longer answers, a TLS 1.3 one that reports no group,
+  or a term that is neither.
+
+  Asked once per connection: a door keeps the answer for every request on
+  it, and an upstream connection keeps it for every exchange it carries.
+  """
+  @spec condition_value(term()) :: String.t() | nil
+  def condition_value(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    case :ssl.connection_information(socket, [:protocol, :selected_group]) do
+      {:ok, info} -> protocol_value(info[:protocol], info[:selected_group])
+      {:error, _reason} -> nil
+    end
+  catch
+    # A socket whose connection process has gone.
+    :exit, _reason -> nil
+  end
+
+  # A plain gen_tcp socket is a port: no TLS on it.
+  def condition_value(socket) when is_port(socket), do: "none"
+
+  # Anything else (nil, a transport this module does not know) cannot be
+  # told, rather than read as no TLS.
+  def condition_value(_unknown), do: nil
+
+  @doc """
+  `condition_value/1` from a recorded connection row's TLS version and
+  group (a preview or replay of a recorded exchange): no TLS version is
+  `"none"`; a TLS 1.3 row with no group recorded is `nil`.
+  """
+  @spec recorded_condition_value(String.t() | nil, String.t() | nil) :: String.t() | nil
+  def recorded_condition_value(tls_version, _group) when tls_version in [nil, ""], do: "none"
+
+  def recorded_condition_value(tls_version, group),
+    do: kind_value(kind(tls_version, group))
+
+  defp protocol_value(:"tlsv1.3", group) do
+    cond do
+      group in [nil, :undefined] -> nil
+      post_quantum?(group) -> "post_quantum"
+      true -> "classical"
+    end
+  end
+
+  defp protocol_value(protocol, _group) when is_atom(protocol) and not is_nil(protocol),
+    do: "tls12"
+
+  defp protocol_value(_protocol, _group), do: nil
+
+  defp kind_value(nil), do: nil
+  defp kind_value(kind), do: Atom.to_string(kind)
 end

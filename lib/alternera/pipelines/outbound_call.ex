@@ -29,8 +29,8 @@ defmodule Alternera.Pipelines.OutboundCall do
   runner's `context.exchange_request`) and from the context: the tenant, the parent exchange,
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
-  on its own token), the signed-in client the call is made for, and the
-  call's depth, and the environment the exchange runs in, which its calls
+  on its own token), the signed-in client the call is made for, the
+  client connection's key exchange, and the call's depth, and the environment the exchange runs in, which its calls
   run in too.
   """
   @spec context_fields(map()) :: map()
@@ -51,6 +51,10 @@ defmodule Alternera.Pipelines.OutboundCall do
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
       on_behalf_of: ClientIdentityToken.on_behalf_of(Map.get(request, :auth_info)),
+      # The exchange's client connection's key exchange: the call's own
+      # socket is the proxy's loopback, so a `key_exchange` condition on its
+      # client reads this instead (nil, unknown, with no exchange).
+      client_key_exchange: request_string(request, :key_exchange),
       # The call runs in the exchange's environment, whichever client it
       # is made as (`Proxy.RequestEnvironment.put/2`); a message source's
       # context, which has no exchange, names its trigger's own.

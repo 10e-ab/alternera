@@ -1485,7 +1485,7 @@ rewritten (a wildcard pattern, a regular expression matching several
 hosts) was disabled, with a notification naming it; give it a host the
 field takes before you enable it again.
 
-The [editor](app:/pipelines/new/flow) offers fourteen condition types under
+The [editor](app:/pipelines/new/flow) offers fifteen condition types under
 **Add condition...**:
 
 | Condition        | What it compares                                                     |
@@ -1501,6 +1501,7 @@ The [editor](app:/pipelines/new/flow) offers fourteen condition types under
 | Client       | The [client](members-and-clients.md#clients) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
 | Client Group     | A [group](members-and-clients.md#groups) of the client the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches; negated, such a request always matches. A group taken from a user applies to its next request |
 | Client Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-clients-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
+| Key Exchange     | How a connection's TLS key exchange stands: **Post-quantum**, **Classical (TLS 1.3)**, **TLS 1.2** or **Not TLS**, the words the [Monitor](monitor-tabs.md#key-exchange) and [Quantum readiness](quantum-readiness.md) use. Its **Connection** is **Client**, the client's connection to the proxy, known for every request, or **Upstream (response side)**, the proxy's connection to the upstream, made after the request side, which can be used only in a [branch or catch](#choice-and-try) on the response side (After, around the Upstream step, On error), never in the match or in Before. A connection the proxy could not tell (an upstream not dialed yet, a TLS 1.3 connection that reported no group) matches no value; negated, it always matches. See [Key exchange conditions](#key-exchange-conditions) |
 | Request Body     | The request body with **Contains**, **Equals (exact match)** or **Regex** (see [Body conditions](#body-conditions)) |
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
 | Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
@@ -1522,7 +1523,8 @@ as a Rewrite step's header rows do.
 
 The JSON:API, the MCP tools and an import accept `negate: true` on any
 condition, which inverts it; the pipelines list prefixes such a
-condition with **NOT**. They also accept condition types and operators
+condition with **NOT**. In the editor, only a Key Exchange row
+offers it, as **is** / **is not**. They also accept condition types and operators
 the editor does not offer:
 
 - `boolean` on `ssl`, `has_request_body` or `has_query_params`.
@@ -1532,15 +1534,15 @@ the editor does not offer:
 
 An operator its condition type does not take, such as `ends_with` on a
 path, is refused when you save, with a message naming the ones it does
-take; Method, Protocol, Port, Client, Client Group, Client Scope
-and `boolean` take `equals` only. `=` is the same as `equals`. A condition without an operator uses
+take; Method, Protocol, Port, Client, Client Group, Client Scope,
+Key Exchange and `boolean` take `equals` only. `=` is the same as `equals`. A condition without an operator uses
 its type's default. Conditions saved before this check are not refused
 until you change them.
 
 These conditions mean the same on a pipeline as on a
-[mock or spy](tests.md#the-test-editor), apart from Client Group and Caller
-Scope, which the test editor does not offer: a mock or spy is matched
-without the client's groups. A condition of a type the proxy
+[mock or spy](tests.md#the-test-editor), apart from Client Group, Client
+Scope and Key Exchange, which the test editor does not offer: a mock or
+spy is matched without the client's groups. A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
 applies. Older condition types are read as their current equivalent: `scheme` as **Protocol** (the scheme of the
@@ -1835,6 +1837,45 @@ methods are not listed. A pipeline made from an exchange of a reverse
 site with an upstream starts with a Continue, so change it there. The
 [match tester](#the-match-tester) shows the list under **Allowed
 Methods**.
+
+### Key exchange conditions
+
+A **Key Exchange** condition lets a pipeline act on how a connection's
+key exchange stands, in rules you already write, where the tenant's
+[key exchange policy](certificates.md#post-quantum-key-exchange) can
+only allow or refuse a connection. For example:
+
+- a pipeline whose match has **Key Exchange** · **Client** · **is** ·
+  **Classical (TLS 1.3)** can add a header or answer with a notice to the
+  clients that could use a post-quantum key exchange but did not; with
+  **is not** · **Post-quantum** it reaches every client that is not
+  post-quantum, TLS 1.2 and plain HTTP included;
+- a branch in After on **Upstream (response side)** · **TLS 1.2** can set a
+  response header or a variable on the exchanges that still reach an
+  upstream over TLS 1.2, so a search in the Monitor finds them.
+
+The proxy reads the client connection's key exchange once, when the
+connection is made, and the upstream's when it dials, so the condition
+costs nothing per request. A [preview](#previewing-against-the-recorded-exchange) of a
+recorded exchange reads both from the connections the exchange was
+recorded on.
+
+The match and Before are decided before the upstream connection is made,
+so an **Upstream** condition is refused there when you save,
+saying so.
+
+An exchange the proxy answers without reaching an upstream has no
+upstream key exchange: a hit of a [response cache](caching-and-store.md#the-response-cache), a
+Return, and On error after a dial that failed. An **Upstream** condition
+matches none of these, so one with **is not** matches them all; to flag weak
+upstreams, compare with **Classical (TLS 1.3)**, **TLS 1.2** or **Not
+TLS** rather than negating **Post-quantum**.
+
+A call a pipeline makes through the forward side (a
+[Request step](plugin-request.md)'s, say) takes the **Client** key exchange of
+the exchange that made it, since its own connection to the proxy never
+leaves the machine; a call with no such exchange, such as one a message
+source or a schedule makes, has none.
 
 ### Body conditions
 

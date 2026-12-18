@@ -120,6 +120,7 @@ defmodule Alternera.Pipelines.Preview do
   alias Alternera.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
   alias Alternera.Plugin.Body
   alias Alternera.Plugin.Location
+  alias Alternera.Proxy.ConnectionKeyExchange
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.RecordedBody
@@ -1558,6 +1559,9 @@ defmodule Alternera.Pipelines.Preview do
       body: body_or_empty(body),
       has_body: (Map.get(exchange, :request_body_size) || 0) > 0 or body_or_empty(body) != ""
     }
+    # The key exchange of both connections, from their recorded rows, as a
+    # live request carries them, for a `key_exchange` condition.
+    |> Map.merge(ConnectionKeyExchange.of_exchange(exchange))
   end
 
   defp decode_query(""), do: %{}

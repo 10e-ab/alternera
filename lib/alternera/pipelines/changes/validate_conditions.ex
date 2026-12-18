@@ -103,7 +103,13 @@ defmodule Alternera.Pipelines.Changes.ValidateConditions do
       if is_map(condition) do
         case Condition.changeset(%Condition{}, condition) do
           %{valid?: true} ->
-            {:cont, :ok}
+            if upstream_key_exchange?(condition),
+              do:
+                {:halt,
+                 {:error,
+                  "Invalid condition: a pipeline is matched before its upstream connection " <>
+                    "is made; read the upstream's key exchange in a choice on the response side"}},
+              else: {:cont, :ok}
 
           changeset ->
             {:halt, {:error, "Invalid condition: #{format_changeset_errors(changeset)}"}}
@@ -115,6 +121,11 @@ defmodule Alternera.Pipelines.Changes.ValidateConditions do
   end
 
   defp validate_conditions_format(_), do: {:error, "conditions must be a list"}
+
+  defp upstream_key_exchange?(%{} = condition),
+    do:
+      (condition["type"] || condition[:type]) == "key_exchange" and
+        (condition["field"] || condition[:field]) == "upstream"
 
   defp format_changeset_errors(changeset) do
     Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)

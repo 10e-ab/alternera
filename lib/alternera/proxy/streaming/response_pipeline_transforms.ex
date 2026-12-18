@@ -157,6 +157,21 @@ defmodule Alternera.Proxy.Streaming.ResponsePipelineTransforms do
   end
 
   @doc """
+  The exchange with the upstream connection's key exchange on its request
+  (`:upstream_key_exchange`, as `SSL.KeyExchange.condition_value/1` words
+  it), for a `key_exchange` condition on the `upstream` connection in the
+  response phases. A codec calls it when the upstream's response head
+  arrives, before the response steps; an exchange with no request (no step
+  uses it) is left as it is.
+  """
+  @spec with_upstream_key_exchange(PipelineHook.exchange() | nil, String.t() | nil) ::
+          PipelineHook.exchange() | nil
+  def with_upstream_key_exchange(%{request: %{} = request} = exchange, value),
+    do: %{exchange | request: Map.put(request, :upstream_key_exchange, value)}
+
+  def with_upstream_key_exchange(exchange, _value), do: exchange
+
+  @doc """
   The status to send after the response steps: the one a step wrote
   (`response_status` location) in the exchange's response, or `status`.
   """

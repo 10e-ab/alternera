@@ -2158,11 +2158,19 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
     # module for the first-wins map + adopt-only-changed-keys rationale
     # (`Set-Cookie` is the victim of a naive list→map→list collapse). It
     # also keeps the response head for the exchange when a step uses one.
+    # The upstream connection's key exchange, for a `key_exchange` condition
+    # on the upstream in the response phases (the holder's, on the handle).
+    exchange =
+      ResponsePipelineTransforms.with_upstream_key_exchange(
+        state.exchange,
+        upstream_key_exchange(state.stream_handle)
+      )
+
     {new_headers, outcomes, exchange} =
       ResponsePipelineTransforms.apply_recorded(
         h1_headers,
         state.applied_pipelines,
-        state.exchange,
+        exchange,
         status
       )
 
@@ -3606,4 +3614,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
   rescue
     _ -> "Unknown"
   end
+
+  defp upstream_key_exchange(%{key_exchange: value}), do: value
+  defp upstream_key_exchange(_handle), do: nil
 end

@@ -41,7 +41,8 @@ defmodule AlterneraWeb.Components.ConditionEditor do
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
       `_target` naming it: the fields of the `var` (with its `path`), `step`
-      (`id`, `output`, `key`, `path`), `response_status`, `response_header`
+      (`id`, `output`, `key`, `path`), `response_status`, `response_header`,
+      `key_exchange` (`field`, `negate` as `"true"`/`"false"`, `value`)
       and `error` types);
     * `toggle_condition` (`key`), with `enabled_toggle?`;
     * `remove_condition` (`key`).
@@ -85,7 +86,24 @@ defmodule AlterneraWeb.Components.ConditionEditor do
     {"Client IP", "client_ip"},
     {"Client", "client"},
     {"Client Group", "client_group"},
-    {"Client Scope", "client_scope"}
+    {"Client Scope", "client_scope"},
+    {"Key Exchange", "key_exchange"}
+  ]
+
+  # A key exchange condition's connections and values, in the words the
+  # Monitor and Quantum readiness use. The upstream connection is made
+  # after the request side, so it is offered there too but refused on a
+  # save (`Pipelines.FlowCheck`, the pipeline match), saying why.
+  @key_exchange_fields [
+    {"Client", "client"},
+    {"Upstream (response side)", "upstream"}
+  ]
+
+  @key_exchange_values [
+    {"Post-quantum", "post_quantum"},
+    {"Classical (TLS 1.3)", "classical"},
+    {"TLS 1.2", "tls12"},
+    {"Not TLS", "none"}
   ]
 
   @body_types [
@@ -192,19 +210,21 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
   type a header condition is stored as (`"headers"` by default; the tests
-  editor stores `"header"`, which its masking reads). `client_group: false`
-  and `client_scope: false` leave those types out.
+  editor stores `"header"`, which its masking reads). `client_group: false`,
+  `client_scope: false` and `key_exchange: false` leave those types out.
   """
   @spec match_types(keyword()) :: [{String.t(), String.t()}]
   def match_types(opts \\ []) do
     header_type = Keyword.get(opts, :header_type, "headers")
     client_group? = Keyword.get(opts, :client_group, true)
     client_scope? = Keyword.get(opts, :client_scope, true)
+    key_exchange? = Keyword.get(opts, :key_exchange, true)
 
     (@match_types ++ @body_types)
     |> Enum.reject(fn {_label, type} ->
       (type == "client_group" and not client_group?) or
-        (type == "client_scope" and not client_scope?)
+        (type == "client_scope" and not client_scope?) or
+        (type == "key_exchange" and not key_exchange?)
     end)
     |> Enum.map(fn
       {_label, "headers"} when header_type == "header" -> {"Header", "header"}
@@ -295,6 +315,9 @@ defmodule AlterneraWeb.Components.ConditionEditor do
 
   def default_condition("client_scope", _name_key),
     do: %{"type" => "client_scope", "value" => ""}
+
+  def default_condition("key_exchange", _name_key),
+    do: %{"type" => "key_exchange", "field" => "client", "value" => "post_quantum"}
 
   # The body types take the shape `Matching.Body` reads.
   def default_condition("request_body", _name_key),
@@ -814,6 +837,48 @@ defmodule AlterneraWeb.Components.ConditionEditor do
       caption="Client scope"
       placeholder="e.g., orders:write"
     />
+    """
+  end
+
+  defp fields(%{condition: %{"type" => "key_exchange"}} = assigns) do
+    assigns =
+      assign(assigns, fields: @key_exchange_fields, values: @key_exchange_values)
+
+    # Reads as a sentence: Client · is not · Post-quantum. `negate` is
+    # posted as "true"/"false"; the owners store it as a boolean.
+    assigns =
+      assign(assigns, negate: if(Matching.negated?(assigns.condition), do: "true", else: "false"))
+
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2">
+      <.field_select
+        key={@key}
+        field="field"
+        condition={@condition}
+        opts={@opts}
+        label="Connection"
+        options={@fields}
+        default="client"
+      />
+      <.field_select
+        key={@key}
+        field="negate"
+        condition={Map.put(@condition, "negate", @negate)}
+        opts={@opts}
+        label="Is"
+        options={[{"is", "false"}, {"is not", "true"}]}
+        default="false"
+      />
+      <.field_select
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        label="Key exchange"
+        options={@values}
+        default="post_quantum"
+      />
+    </div>
     """
   end
 

@@ -149,7 +149,8 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           upstream_stream_id: pos_integer(),
           ref: reference(),
           monitor_ref: reference(),
-          outbound_record_id: String.t() | nil
+          outbound_record_id: String.t() | nil,
+          key_exchange: String.t() | nil
         }
 
   @type capacity_info :: %{
@@ -828,7 +829,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
               Keyword.get_lazy(opts, :idle_close_ms, fn ->
                 Alternera.Settings.get_pool_setting(tenant_id, :http2_idle_timeout_ms)
               end),
-            outbound_record_id: record_id
+            outbound_record_id: record_id,
+            # For a `key_exchange` condition on the upstream connection: on
+            # every stream's handle (`SSL.KeyExchange.condition_value/1`).
+            key_exchange: KeyExchange.condition_value(socket)
           ]
 
         # Holder will register itself in the registry as part of init/1
@@ -1281,6 +1285,8 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           # before we start. Used by terminate/2 to mark the row closed.
           # Holders started directly via start_link (tests) leave this nil.
           outbound_record_id: Keyword.get(opts, :outbound_record_id),
+          # The connection's key exchange, handed to each stream (`handle`).
+          key_exchange: Keyword.get(opts, :key_exchange),
           # Stream count tally for the close record's request_count stat.
           streams_total: 0,
           # Registry bookkeeping: hold the key and whether we've published
@@ -2520,7 +2526,8 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           upstream_stream_id: sid,
           ref: ref,
           monitor_ref: monitor_ref,
-          outbound_record_id: state.outbound_record_id
+          outbound_record_id: state.outbound_record_id,
+          key_exchange: state.key_exchange
         }
 
         :telemetry.execute(

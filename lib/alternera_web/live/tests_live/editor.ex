@@ -6275,10 +6275,17 @@ defmodule AlterneraWeb.TestsLive.Editor do
   # with headers stored as "header", the spelling `TestMasking` reads.
   # Mocks and spies are matched without the client's groups
   # (`Proxy.ClientGroups` stamps them for pipelines only), and the client
-  # conditions are pipeline vocabulary, so scopes are left out with them.
+  # conditions are pipeline vocabulary, so scopes are left out with them, as
+  # is the key exchange, a pipeline condition too (a request the doors match
+  # mocks on carries it, but replay and the recorded exchanges do not).
   defp condition_types,
     do:
-      ConditionEditor.match_types(header_type: "header", client_group: false, client_scope: false)
+      ConditionEditor.match_types(
+        header_type: "header",
+        client_group: false,
+        client_scope: false,
+        key_exchange: false
+      )
 
   # What the match conditions say about the request body: `:none` without an
   # enabled body condition, `:body_only` when the enabled conditions are all

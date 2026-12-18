@@ -847,7 +847,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
         state,
         user
       )
-      when field in ["name", "path", "operator", "value", "key", "id", "output"] do
+      when field in [
+             "name",
+             "path",
+             "operator",
+             "value",
+             "key",
+             "id",
+             "output",
+             "field",
+             "negate"
+           ] do
     case get_in(params, ["condition", eid, field]) do
       value when is_binary(value) ->
         FlowEditing.change_condition(state, eid, &set_condition_field(&1, field, value), user)
@@ -906,6 +916,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
       field == "output" ->
         condition |> Map.put("output", value) |> Map.delete("key")
+
+      # A key exchange row's is / is not, stored as the boolean the
+      # changeset and the JSON:API carry.
+      field == "negate" ->
+        Map.put(condition, "negate", value == "true")
 
       true ->
         Map.put(condition, field, value)

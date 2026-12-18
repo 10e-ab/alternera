@@ -76,6 +76,7 @@ defmodule Alternera.Matching.Conditions do
   | `client` | `value` | operator ignored | `request_client_id/1` equals a non-empty value |
   | `client_group` | `value` | operator ignored | a non-empty value is one of `request_client_groups/1` |
   | `client_scope` | `value` | operator ignored | a non-empty value is one of `request_client_scopes/1` |
+  | `key_exchange` | `field` (`client`, the default, or `upstream`), `value` | operator ignored | the connection's key exchange (`:key_exchange`, or `:upstream_key_exchange` for `upstream`) equals the value: `post_quantum`, `classical` (TLS 1.3, classical group), `tls12` or `none` (no TLS); a connection not known yet (the upstream before it is dialed) matches none of them |
   | `boolean` | `field`, `value` | operator ignored | `ssl`, `has_request_body`, `has_query_params` (unknown field ⇒ false) equals the parsed value |
   | `request_body` | `value` | `contains`, `equals`, `regex` | `Alternera.Matching.Body` |
   | `request_body_json` | `json_path`, `expected_value` | `json_path` | `Alternera.Matching.Body` |
@@ -94,7 +95,31 @@ defmodule Alternera.Matching.Conditions do
   @body_types ~w(request_body request_body_json request_body_xml)
 
   @types ~w(method path url host header query protocol port client_ip client client_group
-             client_scope boolean) ++ @body_types
+             client_scope key_exchange boolean) ++ @body_types
+
+  @key_exchange_fields ~w(client upstream)
+  @key_exchange_values ~w(post_quantum classical tls12 none)
+
+  @doc "The connections a `key_exchange` condition can name."
+  @spec key_exchange_fields() :: [String.t()]
+  def key_exchange_fields, do: @key_exchange_fields
+
+  @doc """
+  The connection a `key_exchange` condition names: its `"field"`, or
+  `"client"` when it names none. `Pipelines.FlowCheck` asks it to refuse
+  an upstream condition on the request side.
+  """
+  @spec key_exchange_field(map()) :: String.t()
+  def key_exchange_field(condition) do
+    case Map.get(condition, "field") do
+      field when field in [nil, ""] -> "client"
+      field -> field
+    end
+  end
+
+  @doc "The values a `key_exchange` condition compares a connection with."
+  @spec key_exchange_values() :: [String.t()]
+  def key_exchange_values, do: @key_exchange_values
 
   @doc "The condition types (`headers` is also read, as `header`, and `scheme` as `protocol`)."
   @spec types() :: [String.t()]
@@ -105,7 +130,7 @@ defmodule Alternera.Matching.Conditions do
   # the type's default reading (equality), so a condition carrying one
   # never does what its author meant: `Pipelines.Condition` refuses it on
   # a write. `method`, `protocol`, `port`, `client`, `client_group`,
-  # `client_scope` and `boolean` ignore
+  # `client_scope`, `key_exchange` and `boolean` ignore
   # the operator; only `equals` says what they do. A type not listed here
   # (the JSON and XML body types, the legacy aliases) is not checked.
   @operators %{
@@ -122,6 +147,7 @@ defmodule Alternera.Matching.Conditions do
     "client" => ~w(equals),
     "client_group" => ~w(equals),
     "client_scope" => ~w(equals),
+    "key_exchange" => ~w(equals),
     "boolean" => ~w(equals),
     "request_body" => ~w(contains equals regex)
   }
@@ -574,6 +600,25 @@ defmodule Alternera.Matching.Conditions do
     end
   end
 
+  # -- key_exchange -------------------------------------------------------------
+
+  # The doors put the client connection's key exchange on the request
+  # (`:key_exchange`), and the codecs the upstream connection's once it is
+  # dialed (`:upstream_key_exchange`), as `SSL.KeyExchange.condition_value/1`
+  # words it. A connection not known yet, or that could not be told, carries
+  # nil and matches no value; a negated condition matches it.
+  defp evaluate_type(%{"type" => "key_exchange"} = condition, request) do
+    field = key_exchange_field(condition)
+    expected = Map.get(condition, "value")
+    actual = request[key_exchange_key(field)]
+
+    if is_binary(actual) and actual == expected do
+      {:match, %{key_exchange: %{field: field, expected: expected, actual: actual}}}
+    else
+      :no_match
+    end
+  end
+
   # -- boolean ----------------------------------------------------------------
 
   defp evaluate_type(%{"type" => "boolean", "field" => field, "value" => expected_value}, request) do
@@ -893,4 +938,7 @@ defmodule Alternera.Matching.Conditions do
   # pipelines false. The OR is kept.
   defp query_matches?(operator, _present?, expected, actual),
     do: actual == expected or Operators.compare(actual || "", expected, operator)
+
+  defp key_exchange_key("upstream"), do: :upstream_key_exchange
+  defp key_exchange_key(_client), do: :key_exchange
 end

@@ -123,6 +123,7 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:on_behalf_of) => map() | nil,
+          optional(:client_key_exchange) => String.t() | nil,
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
@@ -544,6 +545,9 @@ defmodule Alternera.Proxy.ForwardCall do
         trace_flags: Map.get(call, :trace_flags),
         tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
+        # The calling exchange's client key exchange, which the call's
+        # exchange takes as its own: its socket is this loopback pair.
+        client_key_exchange: Map.get(call, :client_key_exchange),
         # The parts the call carries its caller's stamped references in
         # (`Pipelines.SecretParts.of_call/4`): the call's exchange starts
         # with them. A call that does not say (one not made by a Request

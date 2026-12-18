@@ -18,7 +18,9 @@ exchange the proxy records on every connection (see
 
 To act on what you find, a tenant admin can make the proxy require a
 post-quantum key exchange, with exceptions by host, on the tenant's
-[**Key exchange**](certificates.md#post-quantum-key-exchange) page.
+[**Key exchange**](certificates.md#post-quantum-key-exchange) page. To
+act on it in a pipeline instead (add a header, answer with a notice),
+use a [Key Exchange condition](pipelines.md#key-exchange-conditions).
 
 ## The figures
 
