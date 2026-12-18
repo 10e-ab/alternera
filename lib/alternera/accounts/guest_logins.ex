@@ -100,36 +100,62 @@ defmodule Alternera.Accounts.GuestLogins do
     end
   end
 
-  @doc "The opened guest logins of a user, in every tenant, oldest first."
+  @doc """
+  The opened guest logins of a user, in every tenant, oldest first. A read
+  that fails is logged and gives none, which only ever takes away: no login
+  found lets nobody in (`of_user_in/2`) and sends no link
+  (`link_allowed?/1`). A question whose answer a missing login would turn
+  into a yes reads `opened_of_user/1` instead and refuses on its error.
+  """
   @spec of_user(Ash.UUID.t()) :: [GuestLogin.t()]
-  def of_user(user_id), do: Enum.filter(all_of_user(user_id), & &1.opened_at)
-
-  # Every login of the user, invitations not opened yet included.
-  defp all_of_user(user_id) do
-    query =
-      GuestLogin
-      |> Ash.Query.filter(user_id == ^user_id)
-      |> Ash.Query.sort(inserted_at: :asc)
-
-    case read(query) do
+  def of_user(user_id) do
+    case opened_of_user(user_id) do
       {:ok, logins} -> logins
-      {:error, _} -> []
+      {:error, _logged} -> []
     end
   end
 
-  @doc "Whether the user is a guest somewhere and a member nowhere."
+  defp opened_of_user(user_id) do
+    with {:ok, logins} <- all_of_user(user_id),
+         do: {:ok, Enum.filter(logins, & &1.opened_at)}
+  end
+
+  # Every login of the user, invitations not opened yet included; a failed
+  # read is logged by `read/1` and returned, never taken for "none".
+  defp all_of_user(user_id) do
+    GuestLogin
+    |> Ash.Query.filter(user_id == ^user_id)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> read()
+  end
+
+  @doc """
+  Whether the user is a guest somewhere and a member nowhere: such a user
+  has no API and no member pages. When either read fails the answer is
+  yes, so a failure refuses (the router's `refuse_guest_actor`,
+  `Plugs.ApiSessionAuth`) instead of letting a guest through; the failure
+  is logged by the read.
+  """
   @spec guest_only?(User.t()) :: boolean()
   def guest_only?(%User{is_super_admin: true}), do: false
 
   def guest_only?(%User{id: user_id}) do
-    guest_memberships(user_id) != [] and memberships(user_id) == []
+    with {:ok, guest} <- guest_memberships(user_id),
+         {:ok, member} <- read_memberships(user_id) do
+      guest != [] and member == []
+    else
+      {:error, _logged} -> true
+    end
   end
 
   @doc """
   The user's guest memberships (role `:guest`), enabled ones in enabled
-  tenants, oldest first: the tenants the user may enter as a guest.
+  tenants, oldest first: the tenants the user may enter as a guest. A
+  failed read is logged and returned as `{:error, message}`: callers
+  refuse then, never take it for "a guest nowhere".
   """
-  @spec guest_memberships(Ash.UUID.t()) :: [UserTenantMembership.t()]
+  @spec guest_memberships(Ash.UUID.t()) ::
+          {:ok, [UserTenantMembership.t()]} | {:error, String.t()}
   def guest_memberships(user_id) do
     UserTenantMembership
     |> Ash.Query.set_context(%{include_guests: true})
@@ -141,14 +167,14 @@ defmodule Alternera.Accounts.GuestLogins do
     |> Ash.read(authorize?: false)
     |> case do
       {:ok, rows} ->
-        rows
+        {:ok, rows}
 
       {:error, error} ->
         Logger.error(
           "Guest logins: reading the guest memberships of #{user_id} failed: #{inspect(error)}"
         )
 
-        []
+        {:error, "Whether you are a guest could not be read."}
     end
   end
 
@@ -163,20 +189,30 @@ defmodule Alternera.Accounts.GuestLogins do
   AshAuthentication checks the token without using it up (a mail scanner
   that opens the link changes nothing); the login is the one whose
   current invitation it is. A token past its seven days that is still the
-  login's current one has run out; any other refused token is unknown.
+  login's current one has run out; any other refused token is unknown, and
+  so is the token of a login already opened: between "Go to my view" and
+  the sign-in it makes, the login holds the welcome page's own token,
+  which must never open the welcome page a second time.
   """
   @spec by_invitation(String.t()) :: {:ok, GuestLogin.t()} | {:error, :not_found | :expired}
   def by_invitation(token) when is_binary(token) do
     case Jwt.verify(token, User) do
       {:ok, %{"act" => @invitation_action, "jti" => jti}, _resource} ->
         case current_invitation(jti) do
-          nil -> {:error, :not_found}
-          login -> {:ok, login}
+          %GuestLogin{opened_at: nil} = login ->
+            {:ok, login}
+
+          %GuestLogin{} = login ->
+            Logger.warning("Guest logins: the opened invitation of #{login.id} was opened again")
+            {:error, :not_found}
+
+          nil ->
+            {:error, :not_found}
         end
 
       _refused ->
         with {:ok, %{"act" => @invitation_action, "jti" => jti}} <- Jwt.peek(token),
-             %GuestLogin{} <- current_invitation(jti) do
+             %GuestLogin{opened_at: nil} <- current_invitation(jti) do
           {:error, :expired}
         else
           _ -> {:error, :not_found}
@@ -279,26 +315,35 @@ defmodule Alternera.Accounts.GuestLogins do
 
   # An invitation that could not be mailed is not kept: nobody can open it,
   # and the admin tries again once mail works. Without mail there is
-  # nothing to send: the admin passes it on.
+  # nothing to send: the admin passes it on. A user a login taken away
+  # turned off is turned on again only after that, so an invitation that
+  # did not go out leaves it off.
   defp mail_or_forget(login, user, actor, invitation, token, mail?) do
     case maybe_mail(login, user, actor, invitation, token, mail?) do
       :ok ->
-        :ok
+        case enabled(user) do
+          :ok -> :ok
+          {:error, _logged} -> forget(login, "its login could not be turned on again")
+        end
+
+      {:error, _logged} ->
+        forget(login, "the mail did not go out")
+    end
+  end
+
+  defp forget(login, why) do
+    # Once the login is gone its link finds nobody, revoked or not; a
+    # failed revoke is logged by `revoke_invitation/1`.
+    _ = revoke_invitation(login)
+
+    case destroy(login) do
+      :ok ->
+        {:error,
+         "The invitation could not be sent: #{why}. Nothing was kept; try again in a moment."}
 
       {:error, _} ->
-        # Once the login is gone its link finds nobody, revoked or not; a
-        # failed revoke is logged by `revoke_invitation/1`.
-        _ = revoke_invitation(login)
-
-        case destroy(login) do
-          :ok ->
-            {:error,
-             "The invitation could not be sent: the mail did not go out. Nothing was kept; try again once mail works."}
-
-          {:error, _} ->
-            {:error,
-             "The invitation could not be sent: the mail did not go out, and the login it made could not be removed. Take the login away, then try again once mail works."}
-        end
+        {:error,
+         "The invitation could not be sent: #{why}, and the login it made could not be removed. Take the login away, then try again."}
     end
   end
 
@@ -337,15 +382,18 @@ defmodule Alternera.Accounts.GuestLogins do
   @doc """
   A link that signs in the guest of `login` once, within 15 minutes: the
   link the mail carries, for the admin to pass on when mail is not set
-  up. Only for an opened login that signs in with a link, and only when it
-  is all the user has (`only_here?/2`): the link signs in as the user, so
-  an admin never gets one for someone who also logs in elsewhere.
+  up. Only without mail (with mail the guest asks for their own link on
+  the sign-in page, and nobody else needs to hold one), for an opened
+  login that signs in with a link, and only when it is all the user has
+  (`only_here?/2`): the link signs in as the user, so an admin never gets
+  one for someone who also logs in elsewhere.
   """
   @spec sign_in_link(GuestLogin.t(), User.t()) :: {:ok, String.t()} | {:error, String.t()}
   def sign_in_link(%GuestLogin{} = login, actor) do
     strategy = AshAuthentication.Info.strategy!(User, :magic_link)
 
     with :ok <- admin(login.tenant_id, actor),
+         :ok <- no_mail_for_links(),
          :ok <- link_login(login),
          {:ok, user} <- user(login.user_id),
          :ok <- only_here(user, login, "a sign-in link is not made for them here"),
@@ -355,6 +403,14 @@ defmodule Alternera.Accounts.GuestLogins do
          {:ok, token} <- link_token(strategy, user) do
       {:ok, EndpointConfig.url(["sign-in", "link", token])}
     end
+  end
+
+  defp no_mail_for_links do
+    if SystemSettings.email_enabled?(),
+      do:
+        {:error,
+         "Mail is set up, so the guest asks for a link on the sign-in page; no link is made here."},
+      else: :ok
   end
 
   defp link_login(%GuestLogin{opened_at: nil}),
@@ -413,13 +469,20 @@ defmodule Alternera.Accounts.GuestLogins do
   Whether this login is all the user has: made for a guest login, no
   membership, no guest membership elsewhere and no other login, opened or
   not. Only then may the tenant's admin end the user's sessions or turn
-  it off.
+  it off. A read that fails answers no: the admin is refused, and a login
+  taken away leaves the tenant instead of turning the user off.
   """
   @spec only_here?(User.t(), GuestLogin.t()) :: boolean()
   def only_here?(%User{} = user, %GuestLogin{} = login) do
-    user.made_for_guest and not user.is_super_admin and memberships(user.id) == [] and
-      Enum.all?(guest_memberships(user.id), &(&1.tenant_id == login.tenant_id)) and
-      Enum.all?(all_of_user(user.id), &(&1.id == login.id))
+    with true <- user.made_for_guest == true and not user.is_super_admin,
+         {:ok, []} <- read_memberships(user.id),
+         {:ok, guest} <- guest_memberships(user.id),
+         {:ok, logins} <- all_of_user(user.id) do
+      Enum.all?(guest, &(&1.tenant_id == login.tenant_id)) and
+        Enum.all?(logins, &(&1.id == login.id))
+    else
+      _not_only_or_unread -> false
+    end
   end
 
   @doc """
@@ -475,6 +538,30 @@ defmodule Alternera.Accounts.GuestLogins do
       "user_status:#{user.id}",
       {:guest_access_removed, tenant_id}
     )
+
+    :ok
+  end
+
+  @doc """
+  Tells the guest pages of `person_id` in `tenant_id` that what they show
+  changed (a part given, changed or taken away): they read it again
+  (`AlterneraWeb.GuestAuth`). A person without a login has no pages; a
+  failed read is logged by `read/1`, and the page still reads the person
+  again before it writes (`GuestAuth.current_person/1`).
+  """
+  @spec view_changed(Ash.UUID.t(), Ash.UUID.t()) :: :ok
+  def view_changed(tenant_id, person_id) do
+    case of_person(tenant_id, person_id) do
+      %GuestLogin{user_id: user_id} ->
+        Phoenix.PubSub.broadcast(
+          Alternera.PubSub,
+          "user_status:#{user_id}",
+          {:guest_view_changed, tenant_id}
+        )
+
+      nil ->
+        :ok
+    end
 
     :ok
   end
@@ -547,20 +634,26 @@ defmodule Alternera.Accounts.GuestLogins do
   defp stop_mailed_token(_login, :password), do: :ok
 
   @doc """
-  Whether the invitation is the user's first way in: a user made for a
-  guest login, no member anywhere, with no other login opened yet. Only then does the welcome
-  page set a name and a way to sign in, and the token sign the user in.
-  Anyone who can already sign in accepts while signed in as themselves
-  (`accept_signed_in/2`), so the link alone never changes their password.
+  Whether the invitation is the user's first way in: an invitation not
+  opened yet, of a user made for a guest login, no member anywhere, with
+  no login opened yet. Only then does the welcome page set a name and a
+  way to sign in, and the token sign the user in. Anyone who can already
+  sign in accepts while signed in as themselves (`accept_signed_in/2`), so
+  the link alone never changes their password; an invitation already
+  opened is never opened again, so the token the welcome page holds
+  between accepting and signing in cannot set a password a second time. A
+  read that fails answers no.
   """
   @spec first_way_in?(GuestLogin.t()) :: boolean()
-  def first_way_in?(%GuestLogin{} = login) do
-    case user(login.user_id) do
-      {:ok, %User{made_for_guest: true, is_super_admin: false} = user} ->
-        memberships(user.id) == [] and Enum.all?(of_user(user.id), &(&1.id == login.id))
+  def first_way_in?(%GuestLogin{opened_at: %DateTime{}}), do: false
 
-      _ ->
-        false
+  def first_way_in?(%GuestLogin{} = login) do
+    with {:ok, %User{made_for_guest: true, is_super_admin: false} = user} <- user(login.user_id),
+         {:ok, []} <- read_memberships(user.id),
+         {:ok, []} <- opened_of_user(user.id) do
+      true
+    else
+      _not_first_or_unread -> false
     end
   end
 
@@ -583,6 +676,11 @@ defmodule Alternera.Accounts.GuestLogins do
   # membership twice adds it once). Opening clears the jti, so the mailed
   # token finds no login whether or not the revoke after it goes through; a
   # failed revoke is logged by `revoke_invitation/1`.
+  def accept_signed_in(%GuestLogin{opened_at: %DateTime{}} = login, %User{}) do
+    Logger.warning("Guest logins: the opened invitation of #{login.id} was accepted again")
+    {:error, "This invitation was opened already."}
+  end
+
   def accept_signed_in(%GuestLogin{user_id: user_id} = login, %User{id: user_id}) do
     with :ok <- add_guest_membership(login),
          {:ok, _login} <-
@@ -823,15 +921,16 @@ defmodule Alternera.Accounts.GuestLogins do
   # Every opened login of the user signs in the same way: the way belongs
   # to the user, not to a tenant.
   defp set_way(user, way, what) do
-    user.id
-    |> of_user()
-    |> Enum.reject(&(&1.sign_in_with == :own))
-    |> Enum.reduce_while(:ok, fn login, :ok ->
-      case update(login, add_event(%{sign_in_with: way}, login, what)) do
-        {:ok, _login} -> {:cont, :ok}
-        {:error, _logged} = error -> {:halt, error}
-      end
-    end)
+    with {:ok, logins} <- opened_of_user(user.id) do
+      logins
+      |> Enum.reject(&(&1.sign_in_with == :own))
+      |> Enum.reduce_while(:ok, fn login, :ok ->
+        case update(login, add_event(%{sign_in_with: way}, login, what)) do
+          {:ok, _login} -> {:cont, :ok}
+          {:error, _logged} = error -> {:halt, error}
+        end
+      end)
+    end
   end
 
   defp broadcast_signed_out(user) do
@@ -1035,28 +1134,7 @@ defmodule Alternera.Accounts.GuestLogins do
   defp guest_user(tenant_id, email, name) do
     case read(User |> Ash.Query.filter(email == ^email)) do
       {:ok, [user]} ->
-        cond do
-          user.is_super_admin ->
-            {:error, "#{email} is an administrator of the installation."}
-
-          Enum.any?(memberships(user.id), &(&1.tenant_id == tenant_id)) ->
-            {:error,
-             "#{email} already logs in here as a member: link the person to that login instead."}
-
-          user.disabled and user.guest_disabled ->
-            enable(user)
-
-          user.disabled ->
-            Logger.warning(
-              "Guest logins: #{user.id} is turned off by the installation; not invited"
-            )
-
-            {:error,
-             "#{email} has a login that the installation turned off. An administrator of the installation can turn it on again."}
-
-          true ->
-            {:ok, user}
-        end
+        existing_guest_user(user, email, member_of(user, tenant_id))
 
       {:ok, []} ->
         User
@@ -1066,6 +1144,38 @@ defmodule Alternera.Accounts.GuestLogins do
 
       {:error, _} = error ->
         error |> logged("look up #{email}")
+    end
+  end
+
+  defp existing_guest_user(%User{is_super_admin: true}, email, _member_here),
+    do: {:error, "#{email} is an administrator of the installation."}
+
+  defp existing_guest_user(_user, email, :unknown),
+    do: {:error, "Whether #{email} is a member here could not be read. Try again."}
+
+  defp existing_guest_user(_user, email, true),
+    do:
+      {:error,
+       "#{email} already logs in here as a member: link the person to that login instead."}
+
+  # Turned on again only once the invitation is out (`mail_or_forget/6`):
+  # a mail that fails leaves it off.
+  defp existing_guest_user(%User{disabled: true, guest_disabled: true} = user, _email, false),
+    do: {:ok, user}
+
+  defp existing_guest_user(%User{disabled: true} = user, email, false) do
+    Logger.warning("Guest logins: #{user.id} is turned off by the installation; not invited")
+
+    {:error,
+     "#{email} has a login that the installation turned off. An administrator of the installation can turn it on again."}
+  end
+
+  defp existing_guest_user(user, _email, false), do: {:ok, user}
+
+  defp member_of(user, tenant_id) do
+    case read_memberships(user.id) do
+      {:ok, rows} -> Enum.any?(rows, &(&1.tenant_id == tenant_id))
+      {:error, _logged} -> :unknown
     end
   end
 
@@ -1176,36 +1286,46 @@ defmodule Alternera.Accounts.GuestLogins do
     end
   end
 
-  defp enable(user) do
+  defp enabled(%User{disabled: true} = user) do
     user
     |> Ash.Changeset.for_update(:enable_guest, %{})
     |> Ash.update(actor: SystemActor.new())
     |> logged("enable #{user.id}")
+    |> case do
+      {:ok, _user} -> :ok
+      {:error, _logged} = error -> error
+    end
   end
+
+  defp enabled(_user), do: :ok
 
   # The membership that lets the guest into the tenant, with the role
   # `:guest`; one there already (a second acceptance) is kept.
   defp add_guest_membership(login) do
-    if Enum.any?(guest_memberships(login.user_id), &(&1.tenant_id == login.tenant_id)) do
-      :ok
-    else
-      UserTenantMembership
-      |> Ash.Changeset.for_create(:add_guest, %{
-        user_id: login.user_id,
-        tenant_id: login.tenant_id
-      })
-      |> Ash.create(actor: SystemActor.new())
-      |> case do
-        {:ok, _} ->
-          :ok
+    with {:ok, rows} <- guest_memberships(login.user_id) do
+      add_guest_membership(login, Enum.any?(rows, &(&1.tenant_id == login.tenant_id)))
+    end
+  end
 
-        {:error, error} ->
-          Logger.error(
-            "Guest logins: adding the guest membership of #{login.user_id} failed: #{inspect(error)}"
-          )
+  defp add_guest_membership(_login, true), do: :ok
 
-          {:error, "The guest could not be let in."}
-      end
+  defp add_guest_membership(login, false) do
+    UserTenantMembership
+    |> Ash.Changeset.for_create(:add_guest, %{
+      user_id: login.user_id,
+      tenant_id: login.tenant_id
+    })
+    |> Ash.create(actor: SystemActor.new())
+    |> case do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Guest logins: adding the guest membership of #{login.user_id} failed: #{inspect(error)}"
+        )
+
+        {:error, "The guest could not be let in."}
     end
   end
 
@@ -1238,13 +1358,6 @@ defmodule Alternera.Accounts.GuestLogins do
         )
 
         {:error, "The login could not be taken away."}
-    end
-  end
-
-  defp memberships(user_id) do
-    case read_memberships(user_id) do
-      {:ok, rows} -> rows
-      {:error, _logged} -> []
     end
   end
 

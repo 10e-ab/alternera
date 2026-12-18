@@ -4,7 +4,7 @@ defmodule AlterneraWeb.AuthController do
   require Logger
 
   alias Alternera.Accounts.Errors.SignInThrottled
-  alias Alternera.Accounts.GuestLogins
+  alias Alternera.Accounts.{GuestLogins, SignInThrottle}
   alias Alternera.Accounts.User
   alias AshAuthentication.{Info, TokenResource}
 
@@ -41,6 +41,10 @@ defmodule AlterneraWeb.AuthController do
 
   def success(conn, activity, user, _token) do
     guest? = GuestLogins.guest_only?(user)
+
+    # A guest's link requests from where they signed in are not held back
+    # by the account's shared total (`SignInThrottle.link_request/3`).
+    if guest?, do: SignInThrottle.known_address(conn.remote_ip, to_string(user.email))
 
     return_to =
       if guest?, do: ~p"/guest", else: get_session(conn, :return_to) || ~p"/monitor"

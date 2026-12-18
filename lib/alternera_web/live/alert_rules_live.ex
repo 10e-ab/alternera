@@ -716,19 +716,23 @@ defmodule AlterneraWeb.AlertRulesLive do
   end
 
   # The calls a rule counts, in the words of the rule form: the condition
-  # editor's operator labels ("starts with"), not the stored names
-  # ("starts_with").
+  # editor's type and operator labels ("Path starts with"), not the stored
+  # names ("path starts_with").
   defp own_calls([]), do: "Every call"
 
   defp own_calls(conditions) do
     conditions
     |> Enum.map(fn condition ->
       condition = Map.new(condition, fn {key, value} -> {to_string(key), value} end)
+      type = condition["type"] && to_string(condition["type"])
 
-      case Map.get(condition, "operator") do
-        nil -> condition
-        operator -> Map.put(condition, "operator", operator_words(condition["type"], operator))
-      end
+      condition =
+        case Map.get(condition, "operator") do
+          nil -> condition
+          operator -> Map.put(condition, "operator", operator_words(type, operator))
+        end
+
+      if type, do: Map.put(condition, "type", ConditionEditor.type_label(type)), else: condition
     end)
     |> FlowGraph.conditions_text(60)
   end

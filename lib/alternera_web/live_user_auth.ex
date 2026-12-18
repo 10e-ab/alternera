@@ -116,12 +116,27 @@ defmodule AlterneraWeb.LiveUserAuth do
     # which every membership read leaves out (`Preparations.LeaveOutGuests`):
     # their pages are under `/guest`. Only a user with no member membership
     # is asked, so a member's mount reads nothing more.
-    if memberships == [] and not user.is_super_admin and
-         GuestLogins.guest_memberships(user.id) != [] do
-      {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/guest")}
-    else
-      mount_member(params, socket, user, memberships)
+    # A failed read lets nobody in: it is not taken for "a guest nowhere".
+    case guest_pages?(user, memberships) do
+      true ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/guest")}
+
+      false ->
+        mount_member(params, socket, user, memberships)
+
+      {:error, message} ->
+        {:halt,
+         socket
+         |> Phoenix.LiveView.put_flash(:error, message <> " Try again in a moment.")
+         |> Phoenix.LiveView.redirect(to: ~p"/sign-in")}
     end
+  end
+
+  defp guest_pages?(%{is_super_admin: true}, _memberships), do: false
+  defp guest_pages?(_user, [_ | _]), do: false
+
+  defp guest_pages?(user, []) do
+    with {:ok, rows} <- GuestLogins.guest_memberships(user.id), do: rows != []
   end
 
   defp mount_member(params, socket, user, memberships) do

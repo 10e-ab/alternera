@@ -66,6 +66,10 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:dismissed_hosts, [])
      |> assign(:people_count, 0)
      |> assign(:open_alerts, %{})
+     # An alert raised, taken or closed changes the cards' counts: the
+     # `{:alert, id}` the header's count is told of reaches this page too
+     # (`AlterneraWeb.AlertsCount`).
+     |> assign(:handles_alert_messages, true)
      |> assign(:list_error, nil)
      |> assign(:overview, :loading)
      |> assign(:show_as, "cards")
@@ -124,6 +128,15 @@ defmodule AlterneraWeb.SystemsLive do
 
     {:noreply, assign(socket, :overview, :failed)}
   end
+
+  @impl true
+  def handle_info({:alert, _id}, %{assigns: %{tenant_id: tenant_id}} = socket)
+      when is_binary(tenant_id),
+      do:
+        {:noreply,
+         assign(socket, :open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
+
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   # ── events ──────────────────────────────────────────────────────────
 
@@ -312,13 +325,9 @@ defmodule AlterneraWeb.SystemsLive do
   # How many open alerts are about each system, by system id. A failed
   # read is logged and counts none: the cards still show the traffic.
   defp open_alerts(tenant_id, actor) do
-    case Book.list(tenant_id, actor, state: :open) do
-      {:ok, alerts} ->
-        alerts
-        |> Enum.flat_map(fn alert ->
-          for "system:" <> id <- alert.about_refs || [], uniq: true, do: id
-        end)
-        |> Enum.frequencies()
+    case Book.open_by_system(tenant_id, actor) do
+      {:ok, counts} ->
+        counts
 
       {:error, error} ->
         Logger.error("Systems: failed to read the open alerts of #{tenant_id}: #{inspect(error)}")

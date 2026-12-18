@@ -12,8 +12,10 @@ defmodule AlterneraWeb.GuestAuth do
   not touched, so a member of one tenant who is a guest of another keeps
   their member tenant everywhere else (the MCP door included). The page
   dies when the guest is signed out everywhere (`"user_status:<id>"`, as
-  for members), and leaves the tenant when the login there is taken away
-  (`{:guest_access_removed, tenant_id}`).
+  for members), leaves the tenant when the login there is taken away
+  (`{:guest_access_removed, tenant_id}`), and mounts again when a part of
+  the person is given, changed or taken away (`{:guest_view_changed,
+  tenant_id}`, from `Landscape.People`).
 
   `current_person/1` reads the person again, with its parts, for a page
   that is about to write: a part taken away while the page is open stops
@@ -21,7 +23,9 @@ defmodule AlterneraWeb.GuestAuth do
   """
 
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, put_flash: 3, redirect: 2]
+
+  import Phoenix.LiveView,
+    only: [attach_hook: 4, connected?: 1, push_navigate: 2, put_flash: 3, redirect: 2]
 
   require Logger
 
@@ -37,10 +41,17 @@ defmodule AlterneraWeb.GuestAuth do
       nil ->
         {:halt, redirect(socket, to: "/sign-in")}
 
-      [] ->
+      {:ok, []} ->
         {:halt, redirect(socket, to: "/")}
 
-      memberships ->
+      # A failed read lets nobody in; it is logged by the read.
+      {:error, message} ->
+        {:halt,
+         socket
+         |> put_flash(:error, message <> " Try again in a moment.")
+         |> redirect(to: "/sign-in")}
+
+      {:ok, memberships} ->
         {user, membership} = pick(user, memberships, params)
 
         with %{} = login <- GuestLogins.of_user_in(user.id, membership.tenant_id),
@@ -107,7 +118,12 @@ defmodule AlterneraWeb.GuestAuth do
   defp subscribe(socket, user) do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Alternera.PubSub, "user_status:#{user.id}")
-      attach_hook(socket, :guest_status, :handle_info, &status/2)
+
+      socket
+      |> attach_hook(:guest_status, :handle_info, &status/2)
+      |> attach_hook(:guest_uri, :handle_params, fn _params, uri, socket ->
+        {:cont, assign(socket, :guest_uri, uri)}
+      end)
     else
       socket
     end
@@ -127,7 +143,28 @@ defmodule AlterneraWeb.GuestAuth do
      |> redirect(to: "/guest")}
   end
 
+  # A part given, changed or taken away: the page mounts again, so it shows
+  # what the person has now. A page about a system no longer theirs then
+  # says it is not found.
+  defp status({:guest_view_changed, tenant_id}, %{assigns: %{tenant_id: tenant_id}} = socket) do
+    {:halt,
+     socket
+     |> put_flash(:info, "What you can see here changed.")
+     |> push_navigate(to: here(socket))}
+  end
+
   defp status(_message, socket), do: {:cont, socket}
+
+  defp here(socket) do
+    case socket.assigns[:guest_uri] do
+      uri when is_binary(uri) ->
+        %URI{path: path, query: query} = URI.parse(uri)
+        if query, do: path <> "?" <> query, else: path
+
+      _ ->
+        "/guest"
+    end
+  end
 
   @doc """
   The person of the page's login, read again with its parts, or `:gone`
