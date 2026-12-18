@@ -136,9 +136,15 @@ defmodule AlterneraWeb.SystemsLive do
         {:noreply,
          assign(socket, :open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
 
-  # An `{:alert, id}` before the tenant is known. Keep this clause last: a
-  # clause added below it would never run.
-  def handle_info(_message, socket), do: {:noreply, socket}
+  # An `{:alert, id}` before the tenant is known: nothing to refresh yet.
+  def handle_info({:alert, _id}, socket), do: {:noreply, socket}
+
+  # Nothing else is subscribed to; anything else is noted, not dropped
+  # silently. Keep this clause last: a clause below it would never run.
+  def handle_info(message, socket) do
+    Logger.debug("SystemsLive: ignored an unexpected message #{inspect(message, limit: 5)}")
+    {:noreply, socket}
+  end
 
   # ── events ──────────────────────────────────────────────────────────
 
