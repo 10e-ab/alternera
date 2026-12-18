@@ -44,6 +44,9 @@ defmodule AlterneraWeb.AuthController do
 
     # A guest's link requests from where they signed in are not held back
     # by the account's shared total (`SignInThrottle.link_request/3`).
+    # `conn.remote_ip` is the client as `Plugs.ClientIp` resolved it, by the
+    # same `TrustedProxies` rules `SignInLive` applies to the address a link
+    # is asked for from, so the two match behind a trusted proxy.
     if guest?, do: SignInThrottle.known_address(conn.remote_ip, to_string(user.email))
 
     return_to =

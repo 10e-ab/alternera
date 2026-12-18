@@ -32,6 +32,7 @@ defmodule AlterneraWeb.GuestAuth do
   alias Alternera.Accounts.{GuestLogins, User}
   alias Alternera.Landscape.Guests
   alias Alternera.SystemActor
+  alias AlterneraWeb.AccessUnreadableError
   alias AlterneraWeb.GuestLive.Scope
 
   def on_mount(:guest_required, params, _session, socket) do
@@ -44,12 +45,10 @@ defmodule AlterneraWeb.GuestAuth do
       {:ok, []} ->
         {:halt, redirect(socket, to: "/")}
 
-      # A failed read lets nobody in; it is logged by the read.
+      # A failed read lets nobody in; it is logged by the read. Not a
+      # redirect to sign-in, which sends a signed-in user back here.
       {:error, message} ->
-        {:halt,
-         socket
-         |> put_flash(:error, message <> " Try again in a moment.")
-         |> redirect(to: "/sign-in")}
+        raise AccessUnreadableError, message <> " Try again in a moment."
 
       {:ok, memberships} ->
         {user, membership} = pick(user, memberships, params)
@@ -71,10 +70,7 @@ defmodule AlterneraWeb.GuestAuth do
               "Guest pages: the view of #{user.id} in #{membership.tenant_id} could not be read: #{inspect(other)}"
             )
 
-            {:halt,
-             socket
-             |> put_flash(:error, "Your view could not be read. Try again in a moment.")
-             |> redirect(to: "/sign-in")}
+            raise AccessUnreadableError, "Your view could not be read. Try again in a moment."
         end
     end
   end

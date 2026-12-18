@@ -136,6 +136,8 @@ defmodule AlterneraWeb.SystemsLive do
         {:noreply,
          assign(socket, :open_alerts, open_alerts(tenant_id, socket.assigns.current_user))}
 
+  # An `{:alert, id}` before the tenant is known. Keep this clause last: a
+  # clause added below it would never run.
   def handle_info(_message, socket), do: {:noreply, socket}
 
   # ── events ──────────────────────────────────────────────────────────

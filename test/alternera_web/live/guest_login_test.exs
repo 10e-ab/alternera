@@ -520,14 +520,20 @@ defmodule AlterneraWeb.GuestLoginTest do
       refute GuestLogins.first_way_in?(%{login | user_id: ctx.broken.id})
     end
 
-    test "the guest pages let nobody in", ctx do
+    # An error page (503), not a redirect: sign-in sends a signed-in user
+    # back here, so a redirect would loop while the database is down.
+    test "the guest pages let nobody in, with an error page rather than a loop", ctx do
       socket = %Phoenix.LiveView.Socket{
         assigns: %{__changed__: %{}, flash: %{}, current_user: ctx.broken}
       }
 
-      assert {:halt, socket} = AlterneraWeb.GuestAuth.on_mount(:guest_required, %{}, %{}, socket)
-      assert {:redirect, %{to: "/sign-in"}} = socket.redirected
-      assert socket.assigns.flash["error"] =~ "could not be read"
+      error =
+        assert_raise AlterneraWeb.AccessUnreadableError, fn ->
+          AlterneraWeb.GuestAuth.on_mount(:guest_required, %{}, %{}, socket)
+        end
+
+      assert error.message =~ "could not be read"
+      assert Plug.Exception.status(error) == 503
     end
   end
 

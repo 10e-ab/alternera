@@ -571,8 +571,10 @@ returns `{:error, message}` when the read fails, never an empty list, and
 each question answers as a refusal: `guest_only?/1` answers yes (the API
 refuses the user as a guest), `only_here?/2` and `first_way_in?/1` answer
 no (the admin may not end the sessions or turn the user off; the welcome
-page sets no password), `GuestAuth` and `LiveUserAuth` halt with an error
-instead of letting the user in, and inviting refuses when whether the
+page sets no password), `GuestAuth` and `LiveUserAuth` raise
+`AlterneraWeb.AccessUnreadableError`, a 503 page, instead of letting the
+user in (not a redirect to `/sign-in`, which sends a signed-in user on to
+`/`, so a database that stays down would loop the two), and inviting refuses when whether the
 address is a member here cannot be read. `of_user/1`, which only ever
 lets someone in when it finds a login, gives none on a failed read.
 

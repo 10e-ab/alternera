@@ -22,6 +22,7 @@ defmodule AlterneraWeb.LiveUserAuth do
   alias Alternera.Accounts.{GuestLogins, Notification, UserTenantMembership}
   alias Alternera.Accounts.TenantCache
   alias Alternera.Monitoring.SystemNotifications
+  alias AlterneraWeb.AccessUnreadableError
   alias AlterneraWeb.Live.Hooks.AssistantHook
   alias AlterneraWeb.Live.Hooks.SaveExecutionTestHook
   alias AshAuthentication.Phoenix.LiveSession
@@ -124,11 +125,9 @@ defmodule AlterneraWeb.LiveUserAuth do
       false ->
         mount_member(params, socket, user, memberships)
 
+      # Not a redirect to sign-in, which sends a signed-in user back here.
       {:error, message} ->
-        {:halt,
-         socket
-         |> Phoenix.LiveView.put_flash(:error, message <> " Try again in a moment.")
-         |> Phoenix.LiveView.redirect(to: ~p"/sign-in")}
+        raise AccessUnreadableError, message <> " Try again in a moment."
     end
   end
 

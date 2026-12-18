@@ -577,7 +577,7 @@ defmodule Alternera.Accounts.SignInThrottle do
 
       total && elem(total, 0) >= Keyword.fetch!(config, :link_account_total_max) ->
         Logger.warning(
-          "[SignInThrottle] link requests for one account held back: its daily total is reached"
+          "[SignInThrottle] link requests for one account held back: its total for the hour is reached"
         )
 
         :throttled
