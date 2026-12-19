@@ -539,7 +539,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   @doc """
   The entries as an export, one line per host: CSV (`:csv`) or JSON
   (`:json`), with the system it belongs to, its would-refuse connections
-  and, after `with_policy/3`, the host's policy mode (`prefer`, `report`,
+  and, after `with_policy/2`, the host's policy mode (`prefer`, `report`,
   `require`, `classical_only`, or `not_covered` for connections the policy
   does not cover; several joined by `;`) and the exception patterns that
   set it. A CSV text cell that would run as a spreadsheet formula is
@@ -577,7 +577,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
               tls_versions last_classical_at policy policy_exception
               would_refuse_connections)
 
-  # An export of entries `with_policy/3` did not see leaves the policy out.
+  # An export of entries `with_policy/2` did not see leaves the policy out.
   defp policy_value(%{policies: policies}, field) do
     case policies |> Enum.map(field) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
       [] -> nil

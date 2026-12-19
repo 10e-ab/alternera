@@ -10,7 +10,7 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   post-quantum group, and the tenant's key exchange policy with the hosts it
   marked as would refuse), then one row per system and direction, a host no
   system claims on a row of its own, each with the policy its hosts have
-  (`Inventory.with_policy/3`). The rows can be filtered and exported
+  (`Inventory.with_policy/2`). The rows can be filtered and exported
   as CSV or JSON. The figures are read once connected, off the process; a
   failed read says so and shows none.
   """
