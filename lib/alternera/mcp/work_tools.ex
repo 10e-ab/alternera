@@ -10,8 +10,8 @@ defmodule Alternera.Mcp.WorkTools do
       (so its time is counted) and marks it working; `finish_task` records
       what it did, done or waiting for an answer.
     * `plan_request`: the builder's review of each section, the flows, the
-      estimate and what was decided (a tenant admin or the request's
-      builder).
+      estimate, what was decided and what checks each line of What should
+      happen (a tenant admin or the request's builder).
 
   Each tool runs as the key's user under the records' policies.
   """
@@ -21,6 +21,7 @@ defmodule Alternera.Mcp.WorkTools do
   require Logger
 
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Built
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
@@ -171,20 +172,21 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :plan_request, :map do
-      description "The builder's plan of a request: check a section or ask about it, add flows, set the estimate, write what was decided. A tenant admin or the request's builder."
+      description "The builder's plan of a request: check sections, add flows, set the estimate, decisions and checks. Tenant admin or builder."
 
       argument :request, :string, allow_nil?: false, description: "The request's id"
 
       argument :checked, {:array, :string},
         description: "Sections that look right: request, systems, technical, files"
 
-      argument :flows, {:array, :map}, description: "Flows to add, each {starts_when, name, does}"
+      argument :flows, {:array, :map}, description: "Flows to add: {starts_when, name, does}"
 
-      argument :estimate, :map,
-        description: "{agent, people} in minutes, until as words (\"5 working days\")"
+      argument :estimate, :map, description: "{agent, people} in minutes, until in words"
 
-      argument :decisions, :string,
-        description: "What was decided while scoping, as prose; replaces what is there"
+      argument :decisions, :string, description: "What was decided, in prose"
+
+      argument :checks, {:array, :map},
+        description: "{line, tests, note, verdict, holds} per What should happen line"
 
       run fn input, context ->
         with_context(context, "plan_request", fn tenant_id, actor ->
@@ -199,7 +201,8 @@ defmodule Alternera.Mcp.WorkTools do
                review: request.review,
                flows: request.flows,
                estimate: request.estimate,
-               decisions: request.decisions
+               decisions: request.decisions,
+               checks: request.checks
              }}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -357,9 +360,12 @@ defmodule Alternera.Mcp.WorkTools do
   defp plan_attrs(request, actor, args) do
     checked = args[:checked] || []
 
-    case checked -- @sections do
-      [] ->
-        {:ok, plan_changes(request, actor, checked, args)}
+    with [] <- checked -- @sections,
+         {:ok, checks} <- checks(request, args[:checks]) do
+      {:ok, request |> plan_changes(actor, checked, args) |> put(:checks, checks)}
+    else
+      {:error, message} ->
+        {:error, message}
 
       unknown ->
         {:error,
@@ -391,6 +397,34 @@ defmodule Alternera.Mcp.WorkTools do
   end
 
   defp stringify(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
+
+  defp checks(_request, nil), do: {:ok, nil}
+
+  defp checks(request, given) do
+    given = Enum.map(given, &stringify/1)
+
+    allowed =
+      if Enum.any?(given, &(List.wrap(&1["tests"]) != [])),
+        do: Built.choice_ids(request.tenant_id, Submissions.resolve_links(request)),
+        else: []
+
+    Enum.reduce_while(given, {:ok, request.checks}, fn check, {:ok, acc} ->
+      case Built.put_check(
+             acc,
+             check["line"],
+             %{
+               test_ids: check["tests"],
+               note: check["note"],
+               verdict: check["verdict"],
+               holds: check["holds"]
+             },
+             allowed
+           ) do
+        {:ok, acc} -> {:cont, {:ok, acc}}
+        {:error, message} -> {:halt, {:error, message}}
+      end
+    end)
+  end
 
   defp format(task, agent) do
     %{

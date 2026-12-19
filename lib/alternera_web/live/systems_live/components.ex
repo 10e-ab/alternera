@@ -15,10 +15,12 @@ defmodule AlterneraWeb.SystemsLive.Components do
   use AlterneraWeb, :html
 
   alias Alternera.Accounts.TenantRole
+  alias Alternera.Intakes.Links, as: IntakeLinks
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Partition.UUIDv7
   alias Alternera.Policies.SuperAdminCheck
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.RequestLive.Components, as: RequestComponents
 
   @windows [{1, "24 hours"}, {7, "7 days"}, {30, "30 days"}]
   @default_days 30
@@ -394,6 +396,67 @@ defmodule AlterneraWeb.SystemsLive.Components do
     </p>
     """
   end
+
+  @doc """
+  A system's Requests tab (`system-page.html`): the requests that name it,
+  with who asked, when, their state and what came of them (the objects
+  linked to each, `Intakes.IntakeLink`, by the name kept on the link). The
+  requests come with their `links` loaded.
+  """
+  attr :id, :string, required: true
+  attr :requests, :list, required: true
+  attr :tenant_id, :string, required: true
+  attr :tenant_query, :map, required: true
+  attr :empty, :string, required: true
+
+  def system_requests_table(assigns) do
+    ~H"""
+    <p :if={@requests == []} class="alternera-page-note" id={"#{@id}-empty"}>{@empty}</p>
+    <div :if={@requests != []} class="alternera-card" style="overflow-x:auto">
+      <table class="alternera-table" id={@id}>
+        <thead>
+          <tr>
+            <th>Request</th><th>Asked by</th><th>When</th><th>State</th><th>Came of it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={request <- @requests} id={"#{@id}-#{request.id}"}>
+            <td>
+              <.link
+                class="alternera-row-link"
+                navigate={href(@tenant_query, "/requests/#{request.id}")}
+              >
+                {request.title}
+              </.link>
+            </td>
+            <td>{RequestComponents.person_name(request.requester, "Unknown")}</td>
+            <td>{RequestComponents.day(request.inserted_at)}</td>
+            <td>
+              <% {colour, words} = RequestComponents.status_pill(request.status) %>
+              <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
+            </td>
+            <td data-role="came-of-it">
+              <% links = came_of_it(request) %>
+              <span :if={links == []}>-</span>
+              <%= for {link, index} <- Enum.with_index(links) do %>
+                {if index > 0, do: ", "}<.link
+                  class="alternera-row-link"
+                  navigate={IntakeLinks.href(link.kind, link.target_id, @tenant_id)}
+                >{link.target_name || IntakeLinks.kind_label(link.kind)}</.link>
+              <% end %>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  # A system is not something that comes of a request; the others are.
+  defp came_of_it(%{links: links}) when is_list(links),
+    do: links |> Enum.reject(&(&1.kind == :intake)) |> Enum.sort_by(& &1.inserted_at, DateTime)
+
+  defp came_of_it(_request), do: []
 
   @doc "The window's label for prose: `the last 30 days`."
   def window_text(1), do: "the last 24 hours"

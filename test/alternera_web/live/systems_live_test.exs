@@ -15,11 +15,19 @@ defmodule AlterneraWeb.SystemsLiveTest do
   import Alternera.ListFixtures
 
   alias Alternera.Alerts.{About, Book}
+  alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.Intake
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
+  alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.PipelineFactory
   alias Alternera.SystemActor
+  alias Alternera.Testing.AuthProfile
+  alias Alternera.Work.Tasks
   alias AlterneraWeb.SystemsLive.Components
   alias AlterneraWeb.SystemsLive.Filter
+  alias AlterneraWeb.SystemsLive.Show
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -443,6 +451,198 @@ defmodule AlterneraWeb.SystemsLiveTest do
       assert has_element?(view, "#system-other", "Wider")
       refute has_element?(view, "#system-flows", "Everything in example")
       assert full.id && partial.id
+    end
+
+    test "Connections says what each flow does and the State of each sign-in", ctx do
+      system!(ctx, "erp", ["api.erp.example"])
+
+      flow =
+        PipelineFactory.insert_pipeline(%{
+          tenant_id: ctx.tenant.id,
+          name: "customer-sync",
+          description: "Copies changed customers from the CRM",
+          host_pattern: "api.erp.example"
+        })
+
+      profile =
+        AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "ERP sign-in profile",
+            host_pattern: "api.erp.example",
+            grant_type: :oauth2_client_credentials,
+            token_url: "https://idp.erp.example/token",
+            client_id: "demo",
+            client_secret: "s3cret"
+          },
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+      view = open(ctx.conn, "/systems/erp?tab=connections")
+
+      assert has_element?(view, "#system-flows th", "What it does")
+
+      assert has_element?(
+               view,
+               "#system-flow-#{flow.id}",
+               "Copies changed customers from the CRM"
+             )
+
+      assert has_element?(view, "#system-sign-in th", "State")
+      refute has_element?(view, "#system-sign-in th", "Match")
+
+      assert has_element?(
+               view,
+               "#system-sign-in-#{profile.id} [data-role=sign-in-state]",
+               "In use"
+             )
+    end
+
+    test "a sign-in's State: off, expired, expiring soon or in use" do
+      now = ~U[2026-12-19 12:00:00Z]
+      in_days = &DateTime.add(now, &1 * 86_400 + 60, :second)
+
+      assert {"gray", "Disabled"} =
+               Show.sign_in_state(%{kind: :auth_profiles, enabled: false}, now)
+
+      assert {"gray", "Inactive"} =
+               Show.sign_in_state(%{kind: :client_certificates, enabled: false}, now)
+
+      assert {"orange", "Expired"} =
+               Show.sign_in_state(%{kind: :ca_certificates, valid_until: in_days.(-2)}, now)
+
+      assert {"amber", "Expires in 81 days"} =
+               Show.sign_in_state(
+                 %{kind: :client_certificates, enabled: true, valid_until: in_days.(81)},
+                 now
+               )
+
+      assert {"gray", "In use"} =
+               Show.sign_in_state(
+                 %{kind: :client_certificates, enabled: true, valid_until: in_days.(400)},
+                 now
+               )
+
+      assert {"gray", "In use"} = Show.sign_in_state(%{kind: :auth_profiles, enabled: true}, now)
+    end
+
+    test "Requests lists who asked, when, its state and what came of it", ctx do
+      erp = system!(ctx, "erp", [])
+      {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+      type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+      start = fn title ->
+        {:ok, request} =
+          Ash.create(Intake, %{intake_type_id: type.id, title: title},
+            action: :start,
+            actor: ctx.admin,
+            tenant: ctx.tenant.id
+          )
+
+        {:ok, request} =
+          Submissions.save(request, ctx.admin, %{systems: [%{"id" => erp.id, "role" => "other"}]})
+
+        request
+      end
+
+      built = start.("Stock levels for resellers")
+      draft = start.("Web shop orders into the ERP")
+
+      pipeline =
+        PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "stock-levels"})
+
+      {:ok, _link} = Submissions.link(built, ctx.admin, :pipeline, pipeline.id)
+
+      view = open(ctx.conn, "/systems/erp?tab=requests")
+
+      for heading <- ["Request", "Asked by", "When", "State", "Came of it"] do
+        assert has_element?(view, "#system-request-list th", heading)
+      end
+
+      assert has_element?(
+               view,
+               ~s(#system-request-list-#{built.id} [data-role=came-of-it] a[href="/pipelines/#{pipeline.id}/flow"]),
+               "stock-levels"
+             )
+
+      assert has_element?(view, "#system-request-list-#{draft.id} [data-role=came-of-it]", "-")
+      assert has_element?(view, "#system-request-list-#{draft.id}", "Draft")
+    end
+
+    test "Tasks has a Who column, Remind for a task given to someone, and a link to Work", ctx do
+      erp = system!(ctx, "erp", [])
+      {:ok, sam} = People.create(ctx.tenant.id, ctx.admin, %{name: "Sam Cole"})
+
+      {:ok, task} =
+        Tasks.add(ctx.tenant.id, ctx.admin, %{
+          title: "Confirm the maintenance window for 2027",
+          system_id: erp.id,
+          assignee_person_id: sam.id
+        })
+
+      # A task of a request that names the system is listed too, with
+      # where it comes from; one of a request that does not is not.
+      {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+      type = Enum.find(types, &(&1.default_key == "new_integration"))
+
+      start = fn title, systems ->
+        {:ok, request} =
+          Ash.create(Intake, %{intake_type_id: type.id, title: title},
+            action: :start,
+            actor: ctx.admin,
+            tenant: ctx.tenant.id
+          )
+
+        {:ok, request} = Submissions.save(request, ctx.admin, %{systems: systems})
+        request
+      end
+
+      naming = start.("Web shop orders into the ERP", [%{"id" => erp.id, "role" => "receives"}])
+      other = start.("Something else", [])
+
+      {:ok, of_request} =
+        Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Draft orders-to-erp", intake_id: naming.id})
+
+      {:ok, elsewhere} =
+        Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Unrelated", intake_id: other.id})
+
+      view = open(ctx.conn, "/systems/erp?tab=tasks")
+
+      assert has_element?(view, "#system-task-list-table th", "Who")
+      assert has_element?(view, "#task-#{task.id}", "Sam Cole")
+      assert has_element?(view, "#task-#{task.id}", "This system")
+      assert has_element?(view, "#task-#{of_request.id}", "Request: Web shop orders into the ERP")
+      refute has_element?(view, "#task-#{elsewhere.id}")
+      assert has_element?(view, "#system-tabs [phx-value-tab=tasks]", "2")
+      assert has_element?(view, ~s(#system-all-tasks[href="/work?list=tasks"]))
+
+      view |> element("#remind-#{task.id}") |> render_click()
+      {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:person, sam.id})
+      assert Enum.any?(messages, &(&1.body =~ "Confirm the maintenance window for 2027"))
+    end
+
+    test "New request about the system starts a request that names it", ctx do
+      erp = system!(ctx, "erp", [])
+      view = open(ctx.conn, "/systems/erp")
+
+      assert has_element?(
+               view,
+               ~s(#system-new-request[href="/requests/new?system=#{erp.id}"]),
+               "New request about the ERP"
+             )
+
+      {:ok, view, _html} = live(ctx.conn, "/requests/new?system=#{erp.id}")
+      assert has_element?(view, "#request-system", "ERP")
+
+      assert {:error, {:live_redirect, %{to: "/requests/" <> id}}} =
+               view |> element("#request-empty") |> render_click()
+
+      {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, id)
+      assert [%{"id" => erp_id}] = request.systems
+      assert erp_id == erp.id
+      assert erp.id in request.system_ids
     end
 
     test "Traffic shows the chart and the connections by host", ctx do

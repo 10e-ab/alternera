@@ -18,8 +18,13 @@ defmodule AlterneraWeb.PeopleLive.Show do
       invitation (See the mail, Send again, Withdraw) or the login (when
       last here, on how many devices, Sign out everywhere, Take the login
       away) and what happened with it.
-    * **Rail**: how to reach them, and the details (where they work, who
-      stands in, an absence, when they were added and last checked).
+    * **Rail**: how to reach them, what waits on them (open tasks, the
+      yeses and answers requests wait for: `Work.Waiting`), and the
+      details (where they work, who stands in, an absence, when they were
+      added and last checked).
+
+  The property strip says when they were last heard from, and **Write to
+  <name>** opens the Conversation tab, where a message to them is written.
 
   Requests, tasks and the conversation join as their phases land. A tenant
   admin edits; everyone else reads, and each write checks that again.
@@ -41,6 +46,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   alias Alternera.Landscape.SystemRole
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Tasks
+  alias Alternera.Work.Waiting
   alias AlterneraWeb.Components.MailChoices
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -120,22 +126,21 @@ defmodule AlterneraWeb.PeopleLive.Show do
     %{tenant_id: tenant_id, current_user: actor, person: person} = socket.assigns
 
     {:noreply,
-     assign(
-       socket,
+     socket
+     |> assign(
        :task_count,
        Tasks.open_count(tenant_id, actor, %{person: {person.id, person.user_id}})
-     )}
+     )
+     |> assign_waiting()}
   end
 
   def handle_info({:conversation_changed, _subject}, socket) do
     %{tenant_id: tenant_id, current_user: actor, person: person} = socket.assigns
 
     {:noreply,
-     assign(
-       socket,
-       :counts,
-       Threads.counts(tenant_id, actor, {:person, person.id})
-     )}
+     socket
+     |> assign(:counts, Threads.counts(tenant_id, actor, {:person, person.id}))
+     |> assign_waiting()}
   end
 
   # Anything else (the test mail adapter tells the sending process of each
@@ -573,6 +578,16 @@ defmodule AlterneraWeb.PeopleLive.Show do
       :counts,
       Threads.counts(tenant_id, actor, {:person, person.id})
     )
+    |> assign_waiting()
+  end
+
+  # What waits on the person and when they were last heard from.
+  defp assign_waiting(socket) do
+    %{tenant_id: tenant_id, current_user: actor, person: person} = socket.assigns
+
+    socket
+    |> assign(:waiting, Map.get(Waiting.on(tenant_id, actor, [person]), person.id, []))
+    |> assign(:heard, Map.get(Waiting.last_heard(tenant_id, actor, [person]), person.id))
   end
 
   defp load_person(%{assigns: %{tenant_id: nil}} = socket, _id) do

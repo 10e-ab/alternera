@@ -15,6 +15,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   import AlterneraWeb.RequestLive.Components
 
+  alias Alternera.Intakes.Built
   alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Show
 
@@ -241,6 +242,88 @@ defmodule AlterneraWeb.RequestLive.Builder do
       _ -> nil
     end
   end
+
+  @doc """
+  The lines of 'What should happen' (`what_should_happen/1`), one per
+  thing asked for: `{label, [line]}`, a list's bullets and numbers taken
+  off, or nil when it says nothing.
+  """
+  def asked_lines(request) do
+    case what_should_happen(request) do
+      {label, text} ->
+        lines =
+          text
+          |> String.split(~r/\R/u)
+          |> Enum.map(&(&1 |> String.trim() |> String.replace(~r/^([-*•]|\d+[.)])\s+/u, "")))
+          |> Enum.reject(&(&1 == ""))
+
+        {label, lines}
+
+      nil ->
+        nil
+    end
+  end
+
+  @doc """
+  The Checked by cell of a line's check (`Intakes.Built`): the tests by
+  name and the written note, or nil when nothing checks it.
+  """
+  def checked_by(check, by_id) do
+    names =
+      Enum.map(check["test_ids"] || [], fn id ->
+        case Map.get(by_id, id) do
+          nil -> "a removed test"
+          test -> "\"#{test.name}\""
+        end
+      end)
+
+    tests =
+      case names do
+        [] -> nil
+        [one] -> "Test " <> one
+        many -> "Tests " <> Enum.join(many, ", ")
+      end
+
+    case Enum.reject([tests, check["note"]], &is_nil/1) do
+      [] -> nil
+      parts -> Enum.join(parts, "; ")
+    end
+  end
+
+  @doc """
+  The Result pill of a line's check, `{colour, words}`: sky for a pass and
+  orange for a failure (colour-blind safe, and always in words), gray
+  otherwise; a written verdict is the words when no test failed.
+  """
+  def check_pill(check, by_id) do
+    case Built.result(check, by_id) do
+      {:passes, nil} -> {"sky", "Passes"}
+      {:passes, verdict} -> {"sky", verdict}
+      {:fails, nil} -> {"orange", "Fails"}
+      {:fails, verdict} -> {"orange", verdict}
+      {:not_run, nil} -> {"gray", "Not run yet"}
+      {:not_checked, nil} -> {"gray", "Not checked"}
+    end
+  end
+
+  @doc "How the linked pipelines' tests last came out, in words (`Intakes.Built`)."
+  def tests_outcome(%{count: 0}), do: "-"
+
+  def tests_outcome(%{passed: passed, failing: failing, not_run: not_run}) do
+    [
+      passed > 0 && "#{passed} #{if passed == 1, do: "passes", else: "pass"}",
+      failing > 0 && "#{failing} #{if failing == 1, do: "fails", else: "fail"}",
+      not_run > 0 && "#{not_run} not run yet"
+    ]
+    |> Enum.filter(& &1)
+    |> case do
+      [] -> "no result yet"
+      parts -> Enum.join(parts, ", ")
+    end
+  end
+
+  @doc "The tests row's name: \"12 tests\"."
+  def tests_count(%{count: count}), do: count(count, "test")
 
   # ---- Components ------------------------------------------------------------
 

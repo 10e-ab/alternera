@@ -28,6 +28,14 @@
           icon={false}
           text={"About the system #{@system.name} (key #{@system.key}): "}
         />
+        <%!-- As Work's New request, with this system already named. --%>
+        <.link
+          id="system-new-request"
+          class="alternera-btn alternera-btn-primary"
+          navigate={href(@tenant_query, "/requests/new", %{"system" => @system.id})}
+        >
+          New request about the {@system.name}
+        </.link>
         <.actions_menu :if={@can_admin} id="system-actions" palette_scope="System">
           <:group>
             <button type="button" class="alternera-menu-item" phx-click="open_hosts">
@@ -86,21 +94,21 @@
 
     <%!-- The system's facts on every tab: labelled fields in a grid, the
          look of a filter panel's fields. --%>
-    <div class="alternera-card alternera-facts" id="system-meta">
+    <div class="alternera-card alternera-fact-grid" id="system-meta">
       <div>
-        <span class="alternera-facts-label">Stage</span>
+        <span class="alternera-fact-grid-label">Stage</span>
         <span class={"alternera-pill alternera-pill-#{lifecycle_pill(@system.lifecycle)}"}>
           {lifecycle_label(@system.lifecycle)}
         </span>
       </div>
       <div>
-        <span class="alternera-facts-label">Importance</span>
+        <span class="alternera-fact-grid-label">Importance</span>
         <span class={"alternera-pill alternera-pill-#{criticality_color(@system.criticality)}"}>
           {criticality_label(@system.criticality)}
         </span>
       </div>
       <div>
-        <span class="alternera-facts-label" id="system-kind-label">Kind</span>
+        <span class="alternera-fact-grid-label" id="system-kind-label">Kind</span>
         <.inline_pick
           id="system-kind"
           field="kind"
@@ -113,7 +121,7 @@
       </div>
       <% owner = owner(@system) %>
       <div id="system-owner">
-        <span class="alternera-facts-label">Owner</span>
+        <span class="alternera-fact-grid-label">Owner</span>
         <%= if owner do %>
           <span class="alternera-avatar" aria-hidden="true">{initials(owner.name)}</span><.link
             class="alternera-row-link"
@@ -124,7 +132,7 @@
         <% end %>
       </div>
       <div>
-        <span class="alternera-facts-label">Last call</span>
+        <span class="alternera-fact-grid-label">Last call</span>
         <strong>
           <%= case summary(@overview, @system) do %>
             <% nil -> %>
@@ -140,7 +148,7 @@
            them; the link opens that page found to this system. --%>
       <% {kx_kind, kx_detail} = key_exchange(@key_exchange, @matcher, @system) %>
       <div id="system-key-exchange" data-kind={kx_kind}>
-        <span class="alternera-facts-label">Key exchange</span>
+        <span class="alternera-fact-grid-label">Key exchange</span>
         <.link
           class="alternera-row-link"
           navigate={href(@tenant_query, "/quantum-readiness", %{"find" => @system.name})}
@@ -279,17 +287,17 @@
             <table class="alternera-table" id="system-flows">
               <thead>
                 <tr>
-                  <th>Pipeline</th><th>Calls, 7 days</th><th>Failed</th>
+                  <th>Pipeline</th><th>What it does</th><th>Calls, 7 days</th><th>Failed</th>
                 </tr>
               </thead>
               <tbody>
                 <% flows = flows(@system, @links, @overview) %>
                 <tr :if={flows == []}>
-                  <td colspan="3" class="alternera-page-note">
+                  <td colspan="4" class="alternera-page-note">
                     No pipeline called it in the last 7 days.
                   </td>
                 </tr>
-                <tr :for={flow <- flows}>
+                <tr :for={flow <- flows} id={"system-flow-#{flow.pipeline_id}"}>
                   <td>
                     <.link
                       class="alternera-row-link"
@@ -298,6 +306,7 @@
                       {flow.name}
                     </.link>
                   </td>
+                  <td>{flow.description || "-"}</td>
                   <td>{count(flow.calls)}</td>
                   <td>{count(flow.failed)}</td>
                 </tr>
@@ -310,7 +319,7 @@
             <table class="alternera-table" id="system-sign-in">
               <thead>
                 <tr>
-                  <th>What</th><th>Used for</th><th>Match</th>
+                  <th>What</th><th>Used for</th><th>State</th>
                 </tr>
               </thead>
               <tbody>
@@ -320,7 +329,7 @@
                     No auth profile or certificate names its hosts.
                   </td>
                 </tr>
-                <tr :for={row <- sign_in}>
+                <tr :for={row <- sign_in} id={"system-sign-in-#{row.id}"}>
                   <td>
                     <.link
                       class="alternera-row-link"
@@ -330,13 +339,22 @@
                     </.link>
                     <span class="alternera-page-note"> · {row.kind_label}</span>
                   </td>
-                  <td><code :for={host <- row.hosts} class="mr-2">{host}</code></td>
                   <td>
-                    <%= if row.match == :full do %>
-                      Exactly this system
-                    <% else %>
-                      <span class="alternera-pill alternera-pill-gray">Wider than this system</span>
-                    <% end %>
+                    <code :for={host <- row.hosts} class="mr-2">{host}</code>
+                    <%!-- The State column took Match's place; a wider match
+                         is still said, beside the hosts it names. --%>
+                    <span :if={row.match != :full} class="alternera-pill alternera-pill-gray">
+                      Wider than this system
+                    </span>
+                  </td>
+                  <td>
+                    <% {colour, words} = sign_in_state(row) %>
+                    <span
+                      class={"alternera-pill alternera-pill-#{colour}"}
+                      data-role="sign-in-state"
+                    >
+                      {words}
+                    </span>
                   </td>
                 </tr>
               </tbody>
@@ -449,9 +467,13 @@
 
         <%!-- REQUESTS, CONVERSATION AND FILES (plan 072 phases 3 and 4) --%>
         <section :if={@tab == "requests"} id="system-requests">
-          <AlterneraWeb.RequestLive.Components.requests_table
+          <p class="alternera-page-sub">
+            Requests that name this system. Each one is the record of why something was built.
+          </p>
+          <.system_requests_table
             id="system-request-list"
             requests={@requests}
+            tenant_id={@tenant_id}
             tenant_query={@tenant_query}
             empty="No request names this system yet."
           />
@@ -471,19 +493,28 @@
         </section>
         <section :if={@tab == "tasks"} id="system-tasks">
           <p class="alternera-page-sub">
-            Work on {@system.name} that is not part of a request: an owner to name, a certificate to renew. A request's own tasks are on the request.
+            What someone has to do about the {@system.name}, whether a person or the assistant. The same tasks are listed under Work.
             <.help_link topic={:entity_tasks} />
           </p>
           <.live_component
             module={AlterneraWeb.Live.Components.TasksPanel}
             id="system-task-list"
             scope={{:system, @system.id}}
-            layout={:list}
+            layout={:subject}
             tenant_id={@tenant_id}
             tenant_query={@tenant_query}
             current_user={@current_user}
             can_admin={@can_admin}
           />
+          <p class="alternera-page-sub" style="margin-top:14px">
+            <.link
+              id="system-all-tasks"
+              class="alternera-link"
+              navigate={href(@tenant_query, "/work", %{"list" => "tasks"})}
+            >
+              See all tasks under Work
+            </.link>
+          </p>
         </section>
         <section :if={@tab == "alerts"} id="system-alerts">
           <%!-- The same view as a pipeline's Alerts (`AlertsHere`), with the

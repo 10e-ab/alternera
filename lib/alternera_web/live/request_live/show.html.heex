@@ -490,35 +490,175 @@
             What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result.
             <.help_link topic={:request_handover} />
           </p>
-          <div class="alternera-card alternera-review-card" id="handover-asked">
-            <header><b>What was asked</b></header>
-            <%= case Builder.what_should_happen(@request) do %>
-              <% {label, text} -> %>
-                <p class="alternera-page-note">{label}</p>
-                <p class="whitespace-pre-line">{text}</p>
-              <% nil -> %>
+          <%= case Builder.asked_lines(@request) do %>
+            <% {label, asked} -> %>
+              <div class="alternera-page-group">Checked against "{label}"</div>
+              <div class="alternera-card" style="overflow-x:auto">
+                <table class="alternera-table" id="handover-asked">
+                  <thead>
+                    <tr>
+                      <th>Asked for</th><th>Checked by</th><th>Result</th><th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <%= for {line, index} <- Enum.with_index(asked) do %>
+                      <% check = Alternera.Intakes.Built.check_for(@request.checks, line) %>
+                      <tr id={"handover-asked-#{index}"}>
+                        <td>{line}</td>
+                        <%= case Builder.checked_by(check, @built.by_id) do %>
+                          <% nil -> %>
+                            <td class="alternera-page-note">Nothing checks it yet</td>
+                          <% text -> %>
+                            <td>{text}</td>
+                        <% end %>
+                        <td>
+                          <% {colour, words} = Builder.check_pill(check, @built.by_id) %>
+                          <.alternera_badge color={colour} id={"handover-asked-#{index}-result"}>
+                            {words}
+                          </.alternera_badge>
+                        </td>
+                        <td class="text-right">
+                          <button
+                            :if={@request.status != :done and @checking != index}
+                            type="button"
+                            id={"handover-asked-#{index}-edit"}
+                            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                            phx-click="open_check"
+                            phx-value-index={index}
+                          >
+                            Set
+                          </button>
+                        </td>
+                      </tr>
+                      <tr :if={@checking == index} id={"handover-asked-#{index}-row"}>
+                        <td colspan="4">
+                          <form
+                            id={"handover-asked-#{index}-form"}
+                            phx-submit="check_line"
+                            class="space-y-2"
+                          >
+                            <input type="hidden" name="check[line]" value={line} />
+                            <input type="hidden" name="check[test_ids][]" value="" />
+                            <fieldset>
+                              <legend class="alternera-page-note">Tests that check it</legend>
+                              <p :if={@built.choices == []} class="alternera-page-note">
+                                No pipeline linked to this request has tests yet.
+                              </p>
+                              <label
+                                :for={test <- @built.choices}
+                                class="flex items-center gap-2"
+                              >
+                                <input
+                                  type="checkbox"
+                                  class="alternera-check"
+                                  name="check[test_ids][]"
+                                  value={test.id}
+                                  checked={test.id in (check["test_ids"] || [])}
+                                />
+                                <span>{test.pipeline}: {test.name}</span>
+                              </label>
+                            </fieldset>
+                            <div class="flex flex-wrap items-center gap-2">
+                              <input
+                                name="check[note]"
+                                value={check["note"]}
+                                class="alternera-input-sm grow"
+                                placeholder="What else checks it, for example 40 orders in the test environment"
+                                aria-label="What else checks it"
+                              />
+                              <input
+                                name="check[verdict]"
+                                value={check["verdict"]}
+                                class="alternera-input-sm w-56"
+                                placeholder="Result in words (optional)"
+                                aria-label="Result in words"
+                              />
+                              <select
+                                name="check[holds]"
+                                class="alternera-input-sm w-36"
+                                aria-label="Whether that result is a pass"
+                              >
+                                <option value="true" selected={check["holds"] != false}>
+                                  It passes
+                                </option>
+                                <option value="false" selected={check["holds"] == false}>
+                                  It falls short
+                                </option>
+                              </select>
+                              <span class="grow"></span>
+                              <button
+                                type="submit"
+                                class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                class="alternera-link-btn"
+                                phx-click="close_check"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        </td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            <% nil -> %>
+              <div class="alternera-page-group">Checked against "What should happen"</div>
+              <div class="alternera-card p-4" id="handover-asked">
                 <p class="alternera-page-note">
                   The request says nothing under "What should happen".
                 </p>
-            <% end %>
-          </div>
-          <div class="alternera-card alternera-review-card" id="handover-built">
-            <header><b>What was built</b></header>
-            <ul class="alternera-facts">
-              <li :for={flow <- @request.flows} data-kind="note">
-                <div><b>{flow["name"]}</b> <span>· {flow["starts_when"]}</span></div>
-              </li>
-              <li :for={task <- @tasks} data-kind={if task.state == :done, do: "ok", else: "warn"}>
-                <div>
-                  {task.title}
-                  <span>· {if task.state == :done, do: "done", else: "not done yet"}{if task.result,
-                    do: ": " <> task.result}</span>
-                </div>
-              </li>
-              <li :if={@tasks == [] and @request.flows == []} data-kind="warn">
-                <div>No flows and no tasks on this request yet</div>
-              </li>
-            </ul>
+              </div>
+          <% end %>
+          <div class="alternera-page-group">What was built</div>
+          <div class="alternera-card" style="overflow-x:auto">
+            <table class="alternera-table" id="handover-built">
+              <thead>
+                <tr>
+                  <th>What</th><th>Kind</th><th>Where it runs</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@built.rows == []}>
+                  <td colspan="3" class="alternera-page-note">
+                    Nothing yet. The pipelines and APIs built from this request will be listed here.
+                  </td>
+                </tr>
+                <tr :for={row <- @built.rows} id={"handover-built-#{row.id}"}>
+                  <td>
+                    <.link :if={row.href} class="alternera-row-link" navigate={row.href}>
+                      {row.name}
+                    </.link>
+                    <span :if={is_nil(row.href)}>{row.name} (removed)</span>
+                  </td>
+                  <td>{row.kind}</td>
+                  <td>{row.where}</td>
+                </tr>
+                <tr :if={@built.tests.count > 0} id="handover-built-tests">
+                  <td>
+                    <.link
+                      :if={@built.tests.pipeline_id}
+                      class="alternera-row-link"
+                      navigate={"/pipelines/#{@built.tests.pipeline_id}/flow?pipeline_tab=tests"}
+                    >
+                      {Builder.tests_count(@built.tests)}
+                    </.link>
+                    <span :if={is_nil(@built.tests.pipeline_id)}>{Builder.tests_count(
+                      @built.tests
+                    )}</span>
+                  </td>
+                  <td>Pipeline tests</td>
+                  <td>
+                    Run when a pipeline is saved; latest: {Builder.tests_outcome(@built.tests)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
           <%= if @request.status == :done do %>
             <.callout kind={:success} id="handover-done">

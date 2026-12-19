@@ -36,6 +36,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Built
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Markdown
@@ -53,7 +54,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   @tabs ~w(request systems technical conversation files result brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
   @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow record_yes
-                     ask_yes waive_yes approve start_building handover)
+                     ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit answer_question)
   @admin_events ~w(move assign delete_request)
@@ -82,6 +83,8 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:options, %{})
      |> assign(:members, [])
      |> assign(:links, [])
+     |> assign(:built, %{rows: [], tests: %{count: 0}, choices: [], by_id: %{}})
+     |> assign(:checking, nil)
      |> assign(:counts, %{messages: 0, documents: 0})
      |> assign(:asks, [])
      |> assign(:tasks, [])
@@ -110,7 +113,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     tab =
       if tab in @builder_tabs and not builder_here?(socket), do: "request", else: tab
 
-    socket = assign(socket, :tab, tab)
+    socket = socket |> assign(:tab, tab) |> assign_built()
 
     # Arrived from Draft the request: ask the assistant, once.
     socket =
@@ -210,6 +213,13 @@ defmodule AlterneraWeb.RequestLive.Show do
     do: {:noreply, assign(socket, :asking, key)}
 
   def handle_event("close_ask", _params, socket), do: {:noreply, assign(socket, :asking, nil)}
+
+  def handle_event("open_check", %{"index" => index}, socket),
+    do: {:noreply, assign(socket, :checking, String.to_integer(index))}
+
+  def handle_event("close_check", _params, socket),
+    do: {:noreply, assign(socket, :checking, nil)}
+
   def handle_event("open_waive", _params, socket), do: {:noreply, assign(socket, :waiving, true)}
 
   def handle_event("close_waive", _params, socket),
@@ -476,6 +486,34 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  # What checks a line of What should happen: the tests picked for it, a
+  # note on what else checks it, and a written verdict.
+  defp builder_event("check_line", %{"check" => params}, socket) do
+    request = socket.assigns.request
+
+    attrs = %{
+      test_ids: Map.get(params, "test_ids", []) |> List.wrap() |> Enum.reject(&(&1 == "")),
+      note: params["note"],
+      verdict: params["verdict"],
+      holds: params["holds"] != "false"
+    }
+
+    allowed =
+      case socket.assigns[:built] do
+        %{choices: choices} -> Enum.map(choices, & &1.id)
+        _ -> Built.choice_ids(socket.assigns.tenant_id, socket.assigns.links)
+      end
+
+    case Built.put_check(request.checks, params["line"], attrs, allowed) do
+      {:ok, checks} ->
+        socket |> assign(:checking, nil) |> plan(%{checks: checks}, "the checks")
+
+      {:error, message} ->
+        Logger.warning("Requests: check on #{request.id} refused: #{message}")
+        {:noreply, assign(socket, :error, message)}
+    end
+  end
+
   defp builder_event("approve", _params, socket), do: move(socket, :approved, nil)
   defp builder_event("start_building", _params, socket), do: move(socket, :in_progress, nil)
 
@@ -698,12 +736,25 @@ defmodule AlterneraWeb.RequestLive.Show do
         |> load_work(request)
         |> load_options(request)
         |> assign_new(:members, fn -> Submissions.members(tenant_id) end)
+        |> assign_built()
 
       {:error, error} ->
         Logger.error("Requests: failed to read #{id}: #{inspect(error)}")
         not_found(socket, "The request could not be read: " <> ErrorMessage.human(error))
     end
   end
+
+  # What was built, for Hand over: read only while that tab is open, since
+  # where each pipeline runs reads every environment's set.
+  defp assign_built(%{assigns: %{tab: "handover", request: %{}}} = socket),
+    do:
+      assign(
+        socket,
+        :built,
+        Built.built(socket.assigns.tenant_id, socket.assigns.links, socket.assigns.request.checks)
+      )
+
+  defp assign_built(socket), do: socket
 
   # The owners' yeses, the tasks and their time, and what finished requests
   # against the same systems took: the builder's tabs and rail.

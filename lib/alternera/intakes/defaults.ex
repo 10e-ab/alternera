@@ -11,7 +11,8 @@ defmodule Alternera.Intakes.Defaults do
   shipped one does not come back.
 
   The fields of "New integration" follow what integration intake forms ask
-  in practice: requester's side and business purpose, the providing and
+  in practice: requester's side, business purpose and what should happen
+  (the lines Hand over checks the result against), the providing and
   consuming systems, direction and initiating side, trigger, frequency and
   volume, data objects and their classification, format and protocol,
   authentication, environments, error handling, desired date, priority and
@@ -45,6 +46,10 @@ defmodule Alternera.Intakes.Defaults do
         f("business_purpose", "Business purpose", "long_text", "The request",
           required: true,
           help: "What the business gains, and what happens today without it."
+        ),
+        f("what_should_happen", "What should happen", "long_text", "The request",
+          help:
+            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
         ),
         f("desired_date", "Desired date", "date", "The request"),
         f("priority", "Priority", "single_choice", "The request",
@@ -133,6 +138,10 @@ defmodule Alternera.Intakes.Defaults do
           help: "Who to talk to on the consumer's side."
         ),
         f("business_purpose", "Business purpose", "long_text", "Access", required: true),
+        f("what_should_happen", "What should happen", "long_text", "Access",
+          help:
+            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
+        ),
         f("api_definition", "API", "api_definition", "Access",
           required: true,
           help: "The API the consumer needs."
@@ -180,6 +189,10 @@ defmodule Alternera.Intakes.Defaults do
         ),
         f("change_description", "What should change", "long_text", "Change", required: true),
         f("reason", "Why", "long_text", "Change", required: true),
+        f("what_should_happen", "What should happen", "long_text", "Change",
+          help:
+            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
+        ),
         f("affected_system", "Affected system", "system", "Change",
           help: "The system most affected, when one is."
         ),

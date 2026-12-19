@@ -69,6 +69,23 @@ defmodule AlterneraWeb.GuestMailTest do
     refute has_element?(view, "#guest-mail-choices-saved")
   end
 
+  test "a system the guest only looks after is said so, not as one they decide about", ctx do
+    {:ok, weather} =
+      Systems.create(ctx.tenant.id, ctx.admin, %{key: "weather", name: "Weather service"})
+
+    {:ok, _} = People.set_part(ctx.sam, weather, ctx.admin, :looks_after)
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/mail")
+
+    assert has_element?(
+             view,
+             "#guest-mail-choices",
+             "ERP, which you decide about, Weather service, which you look after, and Payments, which you are told about."
+           )
+
+    refute has_element?(view, "#guest-mail-choices", "Weather service, which you decide about")
+  end
+
   test "a change saves at once on the guest's person", ctx do
     {:ok, view, _html} = live(ctx.conn, "/guest/mail")
 

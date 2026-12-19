@@ -5,9 +5,10 @@ defmodule AlterneraWeb.AlertsLive.Show do
 
   The title is what is happening and the line under it the detail; the
   meta line says its state, the system, what raised it, who has it and
-  when it closes. Four tabs: **What is happening** (the system's calls
-  over the last 24 hours, failed ones apart, the flows it touches and the
-  alert's timeline), **What to do** (what the system's page says is good
+  when it closes. Four tabs: **What is happening** (the system's calls per
+  minute over the last hour, or the hour before it ended, refused ones
+  apart; the flows it touches in that hour; the alert's timeline; and the
+  last refused call, all from `Alerts.RecentCalls`), **What to do** (what the system's page says is good
   to know, and the assistant to ask), **Who was told** (from people's
   parts in the system) and **Before** (the same alert on the same system,
   earlier, with how it ended). The rail holds what to do with it: take it,
@@ -20,10 +21,12 @@ defmodule AlterneraWeb.AlertsLive.Show do
 
   import AlterneraWeb.Components.RecordPage
 
-  alias Alternera.Alerts.{About, Book, SolvedBefore}
-  alias Alternera.Landscape.{Overview, People, Systems}
+  alias Alternera.Alerts.{About, Book, RecentCalls, SolvedBefore}
+  alias Alternera.Landscape.{Links, People, Systems}
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias Plug.Conn.Status
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -254,27 +257,34 @@ defmodule AlterneraWeb.AlertsLive.Show do
     end)
   end
 
-  # The calls of the first system the alert is about.
+  # The calls of the first system the alert is about, over the last hour
+  # (or the hour before it ended), per minute (`Alerts.RecentCalls`).
   defp read_calls(%{assigns: %{systems: []}} = socket), do: assign(socket, :calls, :none)
 
   defp read_calls(socket) do
     if connected?(socket) do
       %{alert: alert, tenant_id: tenant_id, systems: [system | _]} = socket.assigns
-      to = alert.ended_at || DateTime.utc_now()
-      from = DateTime.add(to, -24 * 3600, :second)
       matcher = Systems.matcher_of([system])
 
       start_async(socket, :calls, fn ->
-        case Overview.read(tenant_id, matcher, from, to, :hour) do
-          {:ok, overview} ->
-            {Map.get(overview.calls.systems, system.id), overview.pipeline_names}
-
-          {:error, error} ->
-            {:error, error}
+        case RecentCalls.read(tenant_id, matcher, system.id, alert.opened_at, alert.ended_at) do
+          {:ok, recent} -> {recent, pipeline_names(tenant_id)}
+          {:error, error} -> {:error, error}
         end
       end)
     else
       socket
+    end
+  end
+
+  defp pipeline_names(tenant_id) do
+    case Map.get(Links.read_objects(tenant_id), :pipelines) do
+      {:ok, list} ->
+        Map.new(list, &{&1.id, &1.name})
+
+      other ->
+        Logger.warning("Alert: the names of the pipelines could not be read: #{inspect(other)}")
+        %{}
     end
   end
 
@@ -284,8 +294,8 @@ defmodule AlterneraWeb.AlertsLive.Show do
     {:noreply, assign(socket, :calls, :error)}
   end
 
-  def handle_async(:calls, {:ok, {summary, names}}, socket),
-    do: {:noreply, assign(socket, :calls, %{summary: summary, names: names})}
+  def handle_async(:calls, {:ok, {recent, names}}, socket),
+    do: {:noreply, assign(socket, :calls, %{recent: recent, names: names})}
 
   def handle_async(:calls, {:exit, reason}, socket) do
     Logger.error("Alert: reading the system's calls stopped: #{inspect(reason)}")
@@ -344,11 +354,124 @@ defmodule AlterneraWeb.AlertsLive.Show do
 
   defp day(%DateTime{} = at), do: Calendar.strftime(at, "%a %-d %b, %H:%M")
 
-  # Hour bars: [{calls, failed}], 24 of them.
-  defp hours(nil), do: []
+  # When the first refused minute of the hour starts, and how far along the
+  # hour it is in percent, for the mark under the bars; nil when none was
+  # refused or the first minute was (the axis says its time already).
+  defp first_refused(%{minutes: minutes}) do
+    case Enum.find_index(minutes, fn {_at, _calls, refused} -> refused > 0 end) do
+      nil ->
+        nil
 
-  defp hours(%{series: series}),
-    do: Enum.map(series, fn {_at, calls, failed} -> {calls, failed} end)
+      0 ->
+        nil
+
+      index ->
+        {at, _, _} = Enum.at(minutes, index)
+        {Calendar.strftime(at, "%H:%M"), Float.round(index * 100 / length(minutes), 1)}
+    end
+  end
+
+  # The hour the chart and What it touches cover.
+  defp hour_words(alert, form \\ :long)
+  defp hour_words(%{state: :over}, :long), do: "in the hour before it ended"
+  defp hour_words(%{state: :over}, :short), do: "the hour before it ended"
+  defp hour_words(_alert, :long), do: "in the last hour"
+  defp hour_words(_alert, :short), do: "last hour"
+
+  defp since_words(%{whole_alert?: true}), do: "since the alert opened"
+  defp since_words(_recent), do: "in the last 24 hours"
+
+  # A figure a "Raise an alert" step set on the alert (`kept`, `lost`).
+  defp figure(%{data: %{} = data}, key) do
+    case Map.get(data, key) do
+      value when is_binary(value) and value != "" -> value
+      _ -> nil
+    end
+  end
+
+  defp figure(_alert, _key), do: nil
+
+  # "Twice since September", as the mockup says it.
+  defp before_words([]), do: "Never"
+
+  defp before_words(before) do
+    first = before |> Enum.map(& &1.opened_at) |> Enum.min(DateTime)
+
+    month =
+      if first.year == Date.utc_today().year,
+        do: Calendar.strftime(first, "%B"),
+        else: Calendar.strftime(first, "%B %Y")
+
+    case length(before) do
+      1 -> "Once, in #{month}"
+      2 -> "Twice since #{month}"
+      n -> "#{n} times since #{month}"
+    end
+  end
+
+  defp minute_clock(%NaiveDateTime{} = at), do: Calendar.strftime(at, "%H:%M")
+
+  defp calls_word(1), do: "1 call"
+  defp calls_word(n), do: "#{n} calls"
+
+  # What a flow's calls in the hour came to, in the mockup's words.
+  defp flow_line(%{calls: calls, refused: 0}), do: "#{calls_word(calls)}, all answered"
+  defp flow_line(%{calls: calls, refused: calls}), do: "every call refused (#{calls})"
+  defp flow_line(%{calls: calls, refused: refused}), do: "#{refused} of #{calls} calls refused"
+
+  defp status_line(%{status: nil} = call), do: "No answer" <> took(call)
+  defp status_line(%{status: status} = call), do: "#{status} #{reason(status)}" <> took(call)
+
+  defp reason(status) do
+    Status.reason_phrase(status)
+  rescue
+    ArgumentError -> ""
+  end
+
+  defp took(%{time_ms: nil}), do: ""
+  defp took(%{time_ms: ms}), do: " · after #{ms} ms"
+
+  # The monitor's HTTP tab on the refused calls to the system's hosts since
+  # the alert opened, or on one call by its id, in the viewer's timezone as
+  # the monitor reads a custom range back (`exchange_calls_path/3`).
+  defp monitor_path(recent, tenant_id, user, filters) do
+    zone = TimezoneHelpers.user_timezone(user)
+
+    [
+      {"monitor_tab", "http"},
+      {"tenant_id", tenant_id},
+      {"time_range", "custom"},
+      {"date_from", local_minute(recent.since, zone, 0)},
+      {"date_to", local_minute(recent.to, zone, 60)}
+    ]
+    |> Kernel.++(filters)
+    |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+    |> then(&("/monitor?" <> URI.encode_query(&1)))
+  end
+
+  defp refused_path(recent, tenant_id, user),
+    do:
+      monitor_path(recent, tenant_id, user, [
+        {"url", Enum.join(recent.hosts, "|")},
+        {"status", "5xx"}
+      ])
+
+  defp call_path(recent, tenant_id, user),
+    do: monitor_path(recent, tenant_id, user, [{"id", recent.last_refused.id}])
+
+  defp local_minute(at, zone, seconds) do
+    case DateTime.shift_zone(at, zone) do
+      {:ok, local} ->
+        local
+        |> DateTime.to_naive()
+        |> NaiveDateTime.add(seconds, :second)
+        |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+      {:error, reason} ->
+        Logger.warning("Alert: no monitor range in #{zone}: #{inspect(reason)}")
+        nil
+    end
+  end
 
   defp bar_height(_n, 0), do: 0
   defp bar_height(n, max), do: Float.round(n * 88 / max, 1)

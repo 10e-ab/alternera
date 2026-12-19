@@ -115,9 +115,11 @@ defmodule Alternera.Intakes.Intake do
         :estimate,
         :decisions,
         :yeses,
-        :yes_waived
+        :yes_waived,
+        :checks
       ]
 
+      validate Validations.ChecksShape
       change Changes.DeriveAnswers
     end
 
@@ -182,9 +184,10 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :plan do
-      description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses and a reason to go on without one. A tenant admin or the request's builder."
-      accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows]
+      description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses, a reason to go on without one and what checks each line of What should happen. A tenant admin or the request's builder."
+      accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows, :checks]
       require_atomic? false
+      validate Validations.ChecksShape
     end
 
     update :assign do
@@ -389,6 +392,14 @@ defmodule Alternera.Intakes.Intake do
       public? true
 
       description ~s[Approved without an owner's yes: %{"reason", "by", "at"}; the owner is told.]
+    end
+
+    attribute :checks, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s[What checks each line of What should happen, for Hand over: %{"line", "test_ids", "note", "verdict", "holds"}. "line" is the line's text, "test_ids" the pipeline tests that check it, "note" what else checks it, "verdict" a written result and "holds" whether that result is a pass.]
     end
 
     attribute :answer_sources, :map do

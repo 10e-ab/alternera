@@ -121,7 +121,8 @@ password with no email at all, as
 ### Resetting a forgotten password
 
 With the `multi_user` feature and [email](#email) enabled: on the
-sign-in page click **Forgot your password?**, enter the account's email
+sign-in page type the address, press **Use a password**, click **Forgot your
+password?**, enter the account's email
 and press **Request reset link**. The **Reset your password** email
 links to a page where you type the new password and press **Change
 password**; the reset also confirms the address, and a disabled account

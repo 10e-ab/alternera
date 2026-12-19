@@ -94,17 +94,40 @@ shows the agent time used against the estimate, and people's time.
 
 ## Hand over
 
-**Hand over** shows what was asked ("What should happen") beside what was
-built: the flows and the tasks with their results. Write the message to
-the requester, or **Draft it with the assistant** and paste its text, then
+**Hand over** shows what was built against what was asked, in two
+tables.
+
+**Checked against "What should happen"** has one row per line the
+requester wrote under **What should happen** (a list's bullets and
+numbers are left off; a request type without that question is checked
+against its first long-text answer). **Set** on a row picks the tests
+that check the line, from the tests of the pipelines linked to the
+request (the assistant, too, may name only those), and takes a note on what else checks it ("40 orders in the test
+environment") and, when tests do not settle it, a result in words that
+passes or falls short. **Checked by** names the tests and the note.
+**Result** says **Passes** in sky blue when every test passed, **Fails**
+in orange when one failed, **Not run yet** while one has not run, and
+**Not checked** when nothing checks the line; a written result shows in
+its words, sky or orange, unless a test failed. A check belongs to the
+line's text: change the line and it has none until it is set again.
+
+**What was built** lists what is linked to the request (the same objects
+as **Result and history**): each pipeline with the release it runs in
+and the environments that run it, an API definition, a site or a client.
+A last row counts the linked pipelines' tests and how they last came
+out (passed, failed, not run yet); they run when a pipeline is saved.
+
+Write the message to the requester, or **Draft it with the assistant**
+and paste its text, then
 **Hand over and mark as done**: the message goes into the request's
 conversation and the request is done. The page stays as the record of
 what was asked and what was built.
 
 ## Tasks on a system and a person
 
-A [system's page](systems.md) has a **Tasks** tab for work on it that is
-not part of a request, such as naming an owner or renewing a certificate.
+A [system's page](systems.md) has a **Tasks** tab with the work set on the
+system itself, such as naming an owner or renewing a certificate, and the
+tasks of the requests that name it.
 A [person's page](people.md) has a **Tasks** tab with what is given to
 them, wherever it comes from.
 
@@ -112,4 +135,6 @@ them, wherever it comes from.
 
 The MCP tools `list_tasks`, `add_task`, `update_task`, `start_task`,
 `finish_task` and `plan_request` do the same from the assistant or a
-client: see [MCP](mcp.md).
+client: see [MCP](mcp.md). `plan_request` also sets what checks each
+line of What should happen, so an assistant given the task of writing
+tests from it records which test checks which line.

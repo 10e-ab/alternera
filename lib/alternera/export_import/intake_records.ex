@@ -35,6 +35,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
   (a system, environment, pipeline, API definition, site, client) names
   the tenant's record of that name when it has one, or keeps the name it
   had, shown as removed; a link to another intake of the file follows it.
+  A check of a line of What should happen names its tests by pipeline and
+  test name; the import names the tenant's test of those names (the
+  archive's pipelines and tests land before the intakes), and leaves out
+  one the tenant lacks.
   An intake the tenant already has (the same id, or the same type, title
   and submission time) is left as it is: an intake is a record of what
   happened, so an import never changes one. One whose type or version is
@@ -56,6 +60,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Intakes.IntakeTypeVersion
   alias Alternera.Intakes.Links
   alias Alternera.Repo
+  alias Alternera.Testing.PipelineTest
 
   @groups [:intake_types, :intakes]
   @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
@@ -93,11 +98,13 @@ defmodule Alternera.ExportImport.IntakeRecords do
          {:ok, systems} <- read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
       emails = emails(types, intakes)
       keys = Map.new(systems, &{&1.id, &1.key})
+      tests = checked_tests(tenant_id, intakes)
 
       {:ok,
        %{
          intake_types: types |> Enum.map(&type_doc(&1, emails)) |> Enum.sort_by(& &1["key"]),
-         intakes: intakes |> Enum.map(&intake_doc(&1, emails, keys)) |> Enum.sort_by(& &1["id"])
+         intakes:
+           intakes |> Enum.map(&intake_doc(&1, emails, keys, tests)) |> Enum.sort_by(& &1["id"])
        }}
     end
   end
@@ -176,7 +183,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   # A request's systems travel by key, its flows without their pipeline id.
-  defp intake_doc(intake, emails, keys) do
+  defp intake_doc(intake, emails, keys, tests) do
     compact(%{
       "id" => intake.id,
       "title" => intake.title,
@@ -199,6 +206,23 @@ defmodule Alternera.ExportImport.IntakeRecords do
           for {id, yes} <- intake.yeses || %{}, key = Map.get(keys, id), into: %{}, do: {key, yes}
         ),
       "yes_waived" => intake.yes_waived,
+      # What checks each line of What should happen: its tests by pipeline
+      # and test name, since ids mean nothing in another tenant.
+      "checks" =>
+        case intake.checks do
+          [] ->
+            nil
+
+          checks ->
+            Enum.map(checks, fn check ->
+              check
+              |> Map.delete("test_ids")
+              |> Map.put(
+                "tests",
+                for(id <- check["test_ids"] || [], test = Map.get(tests, id), do: test)
+              )
+            end)
+        end,
       "type" => intake.intake_type.key,
       "version" => intake.intake_type_version.number,
       "status" => to_string(intake.status),
@@ -632,6 +656,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
                  decisions: doc["decisions"],
                  yeses: request_yeses(doc["yeses"], tenant_id),
                  yes_waived: doc["yes_waived"],
+                 checks: request_checks(doc["checks"], tenant_id),
                  intake_type_id: version.intake_type_id,
                  intake_type_version_id: version.id,
                  answers: answers(version.fields, doc["answers"] || %{}, tenant_id),
@@ -839,6 +864,83 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp request_yeses(_yeses, _tenant_id), do: %{}
+
+  # The tests the checks of the intakes name, by id: their pipeline's name
+  # and their own.
+  defp checked_tests(tenant_id, intakes) do
+    case intakes |> Enum.flat_map(& &1.checks) |> Enum.flat_map(&(&1["test_ids"] || [])) do
+      [] ->
+        %{}
+
+      ids ->
+        PipelineTest
+        |> Ash.Query.filter(id in ^Enum.uniq(ids))
+        |> Ash.Query.load(:pipeline)
+        |> Ash.read(tenant: tenant_id, authorize?: false)
+        |> case do
+          {:ok, tests} ->
+            Map.new(tests, fn test ->
+              {to_string(test.id),
+               %{"pipeline" => test.pipeline && test.pipeline.name, "test" => test.name}}
+            end)
+
+          {:error, error} ->
+            Logger.error(
+              "Export: failed to read the tests the requests of #{tenant_id} check with: " <>
+                inspect(error)
+            )
+
+            %{}
+        end
+    end
+  end
+
+  # A check's tests by pipeline and test name: the tenant's test of that
+  # name on the pipeline of that name; one the tenant lacks is left out.
+  defp request_checks(checks, tenant_id) when is_list(checks) and checks != [] do
+    named = Enum.flat_map(checks, &List.wrap(&1["tests"]))
+    ids = test_ids(named, tenant_id)
+
+    for %{"line" => line} = check <- checks, is_binary(line) do
+      %{
+        "line" => line,
+        "test_ids" =>
+          for(
+            %{"pipeline" => pipeline, "test" => test} <- List.wrap(check["tests"]),
+            id = Map.get(ids, {pipeline, test}),
+            do: id
+          ),
+        "note" => text_or_nil(check["note"]),
+        "verdict" => text_or_nil(check["verdict"]),
+        "holds" => check["holds"] != false
+      }
+    end
+    |> Enum.uniq_by(& &1["line"])
+  end
+
+  defp request_checks(_checks, _tenant_id), do: []
+  defp text_or_nil(text) when is_binary(text), do: text
+  defp text_or_nil(_other), do: nil
+
+  defp test_ids([], _tenant_id), do: %{}
+
+  defp test_ids(_named, tenant_id) do
+    PipelineTest
+    |> Ash.Query.load(:pipeline)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        Map.new(tests, &{{&1.pipeline && &1.pipeline.name, &1.name}, to_string(&1.id)})
+
+      {:error, error} ->
+        Logger.error(
+          "Import: failed to read the tests of #{tenant_id} for the requests' checks: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
 
   defp empty_map(map) when map == %{}, do: nil
   defp empty_map(map), do: map

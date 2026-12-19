@@ -23,6 +23,7 @@ defmodule AlterneraWeb.PeopleLive do
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Person
   alias Alternera.Landscape.Systems
+  alias Alternera.Work.Waiting
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -50,6 +51,8 @@ defmodule AlterneraWeb.PeopleLive do
      |> assign(:people, [])
      |> assign(:seen, [])
      |> assign(:access, %{})
+     |> assign(:waiting, %{})
+     |> assign(:heard, %{})
      |> assign(:system_count, 0)
      |> assign(:list_error, nil)
      |> assign(:who, "all")
@@ -198,6 +201,8 @@ defmodule AlterneraWeb.PeopleLive do
         people: people,
         seen: seen_in_mail(tenant_id, actor),
         access: People.access(tenant_id, people),
+        waiting: Waiting.on(tenant_id, actor, people),
+        heard: Waiting.last_heard(tenant_id, actor, people),
         system_count: length(systems),
         list_error: nil
       )

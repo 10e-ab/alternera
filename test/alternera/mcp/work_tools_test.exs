@@ -12,7 +12,9 @@ defmodule Alternera.Mcp.WorkToolsTest do
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.People
   alias Alternera.Mcp.WorkTools
+  alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTest
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -102,5 +104,120 @@ defmodule Alternera.Mcp.WorkToolsTest do
              run(:plan_request, %{request: ctx.request.id, checked: ["nonsense"]}, ctx)
 
     assert Exception.message(error) =~ "Unknown sections"
+  end
+
+  test "checks that are not the shape Hand over reads are refused", ctx do
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+
+    good = %{
+      "line" => "The order is in the ERP",
+      "test_ids" => [],
+      "note" => "40 orders",
+      "verdict" => nil,
+      "holds" => true
+    }
+
+    assert {:ok, _} = Submissions.plan(request, ctx.actor, %{checks: [good]})
+
+    for bad <- [
+          [Map.put(good, "holds", "yes")],
+          [Map.put(good, "test_ids", ["not-a-uuid"])],
+          [Map.put(good, "line", " ")],
+          [Map.put(good, "extra", 1)],
+          [Map.delete(good, "note")],
+          [good, good]
+        ] do
+      assert {:error, error} = Submissions.plan(request, ctx.actor, %{checks: bad})
+      assert Exception.message(error) =~ "check"
+    end
+  end
+
+  test "plan_request sets what checks a line of What should happen", ctx do
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
+
+    test =
+      Ash.create!(
+        PipelineTest,
+        %{
+          pipeline_id: pipeline.id,
+          name: "accepts a paid order",
+          input: %{"method" => "POST", "url" => "http://shop.example/orders"}
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    test_id = test.id
+
+    # A test of a pipeline the request does not link is refused.
+    assert {:error, error} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [%{"line" => "The order is in the ERP", "tests" => [test_id]}]
+               },
+               ctx
+             )
+
+    assert Exception.message(error) =~ "not a test of a pipeline linked to this request"
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    {:ok, _link} = Submissions.link(request, ctx.actor, :pipeline, pipeline.id)
+
+    assert {:ok, %{checks: [check]}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [
+                   %{
+                     "line" => "The order is in the ERP within a minute",
+                     "tests" => [test_id],
+                     "note" => "40 orders in the test environment",
+                     "verdict" => "Not on Sundays 02 to 04",
+                     "holds" => false
+                   }
+                 ]
+               },
+               ctx
+             )
+
+    assert check == %{
+             "line" => "The order is in the ERP within a minute",
+             "test_ids" => [test_id],
+             "note" => "40 orders in the test environment",
+             "verdict" => "Not on Sundays 02 to 04",
+             "holds" => false
+           }
+
+    # The assistant reads them back with the request.
+    assert {:ok, %{checks: [%{"line" => "The order is in the ERP within a minute"}]}} =
+             Alternera.Mcp.IntakeTools
+             |> Ash.ActionInput.for_action(:get_intake, %{intake: ctx.request.id},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    # A check with nothing in it clears the line's.
+    assert {:ok, %{checks: []}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [%{"line" => "The order is in the ERP within a minute"}]
+               },
+               ctx
+             )
+
+    assert {:error, error} =
+             run(
+               :plan_request,
+               %{request: ctx.request.id, checks: [%{"line" => "x", "tests" => ["nope"]}]},
+               ctx
+             )
+
+    assert Exception.message(error) =~ "is not a test id"
   end
 end
