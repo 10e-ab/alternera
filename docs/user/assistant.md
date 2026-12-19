@@ -172,7 +172,9 @@ counts the changes, with **Save** and **Discard**.
   default reasoning level and **Tools** list, as on the Admin Assistant
   page. A tenant's own backend is used instead of the
   installation's of the same kind, and its usage is billed to the
-  tenant's key. A key is stored encrypted and never shown again;
+  tenant's key: a new key saved on the Admin Assistant page does not
+  reach it. That page names, under each API backend's key, the tenants
+  that run it on their own key, with a link to each one's settings. A key is stored encrypted and never shown again;
   **Remove the stored key** removes it. **Fetch models** reads the
   provider's list with the key and address as entered, before **Save**.
 - **Default backend** is what a new conversation in this tenant runs on

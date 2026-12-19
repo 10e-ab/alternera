@@ -378,6 +378,28 @@ defmodule Alternera.Assistant.AccessTest do
     end
   end
 
+  describe "tenants_on_own_backend/2" do
+    test "names the tenants whose own API backend is on and has its key", %{
+      tenant: tenant,
+      owner: owner
+    } do
+      other = create_tenant()
+      tenants = [{tenant.id, "Mine"}, {other.id, "Other"}]
+      assert Access.tenants_on_own_backend("anthropic_api", tenants) == []
+
+      put!(tenant, %{backends: %{"anthropic_api" => %{"enabled" => true}}}, owner)
+      assert Access.tenants_on_own_backend("anthropic_api", tenants) == []
+
+      put!(tenant, %{anthropic_api_key: "sk-tenant"}, owner)
+      assert Access.tenants_on_own_backend("anthropic_api", tenants) == [{tenant.id, "Mine"}]
+      assert Access.tenants_on_own_backend("openai_api", tenants) == []
+      assert Access.tenants_on_own_backend("claude_code", tenants) == []
+
+      Licensing.put_test_override(:features, %{multi_user: false})
+      assert Access.tenants_on_own_backend("anthropic_api", tenants) == []
+    end
+  end
+
   describe "the assistant itself" do
     defp with_conversation_key(user, tenant) do
       key = %{role: :tenant_admin, tenant_id: tenant.id, conversation_id: Ecto.UUID.generate()}
