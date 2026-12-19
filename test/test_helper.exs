@@ -180,15 +180,26 @@ if Process.whereis(Alternera.Repo) do
         # sits in the table for every future run — where a test reading "the
         # system row" can pick it instead of its own (Postgres returns heap
         # order, and rolled-back rows free slots that later inserts reuse, so
-        # the newest row is NOT reliably last). The supervisor may restart it;
-        # the fresh process arms its first flush a full interval out, long
-        # after the VM is gone.
-        if pid = Process.whereis(Alternera.Telemetry.PerformanceMetrics) do
-          try do
-            GenServer.stop(pid, :normal, 5_000)
-          catch
-            :exit, _ -> :ok
-          end
+        # the newest row is NOT reliably last). It is restarted at once: the
+        # fresh process arms its first flush a full interval out, long after
+        # the VM is gone, and `--repeat-until-failure` runs the next repeat's
+        # metrics tests against it.
+        #
+        # Through the supervisor, never `GenServer.stop/3`: a stopped
+        # permanent child is restarted, and that restart counts against
+        # RecordingAndCleanupSupervisor's intensity (30 in 10 s).
+        # `--repeat-until-failure` runs this hook after every repeat, so ~31
+        # fast repeats exhausted it; the island then exited and
+        # Proxy.Supervisor, :rest_for_one, restarted every later child —
+        # H1PoolRegistry among them, failing the next H1 test with "unknown
+        # registry". terminate_child/restart_child leave the budget alone.
+        island = Alternera.Proxy.RecordingAndCleanupSupervisor
+        metrics = Alternera.Telemetry.PerformanceMetrics
+
+        case Supervisor.terminate_child(island, metrics) do
+          :ok -> {:ok, _} = Supervisor.restart_child(island, metrics)
+          # Not in the tree: a build without the metrics feature.
+          {:error, :not_found} -> :ok
         end
 
         Ecto.Adapters.SQL.Sandbox.mode(Alternera.Repo, :auto)
