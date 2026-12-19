@@ -15,6 +15,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   import AlterneraWeb.RequestLive.Components
 
+  alias Alternera.Intakes.Readiness
   alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Show
 
@@ -63,11 +64,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def review_pill(%{"state" => "asked"}), do: {"amber", "Asked"}
   def review_pill(_review), do: {"gray", "Not checked"}
 
-  def checked_count(request),
-    do:
-      Enum.count(@sections, fn {key, _} ->
-        match?(%{"state" => "checked"}, review(request, key))
-      end)
+  def checked_count(request), do: Readiness.checked_count(request)
 
   # ---- Facts ----------------------------------------------------------------
 
@@ -170,22 +167,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   @doc "The checklist, `[{id, ok?, text}]`."
   def checklist(request, asks) do
-    checked = checked_count(request)
-
-    asked =
-      Enum.any?(@sections, fn {key, _} -> match?(%{"state" => "asked"}, review(request, key)) end)
-
-    [
-      {"sections", checked == length(@sections),
-       if(checked == length(@sections),
-         do: "All four sections checked",
-         else: "#{checked} of 4 sections checked"
-       )},
-      {"questions", not asked and request.status != :needs_information,
-       "No question waiting for an answer"},
-      {"flows", request.flows != [], "Flows written down"},
-      {"estimate", is_integer((request.estimate || %{})["agent"]), "Estimate set"}
-    ] ++
+    Readiness.lines(request) ++
       for ask <- asks do
         {"yes-#{ask.system_id}", ask.yes != nil, "#{ask.decider} has said yes for #{ask.system}"}
       end

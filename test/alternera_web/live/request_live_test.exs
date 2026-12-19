@@ -206,6 +206,18 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
     view |> element("#request-move-approved") |> render_click()
+    assert %{status: :submitted} = reload(ctx, request)
+    assert render(view) =~ "Before it is approved"
+
+    {:ok, _} =
+      Submissions.plan(request, ctx.admin, %{
+        review: Map.new(~w(request systems technical files), &{&1, %{"state" => "checked"}}),
+        flows: [%{"name" => "Orders"}],
+        estimate: %{"agent" => 60}
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
+    view |> element("#request-move-approved") |> render_click()
     assert %{status: :approved} = reload(ctx, request)
 
     render_hook(view, "assign", %{"field" => "assignee", "value" => ctx.admin.id})

@@ -21,7 +21,8 @@ defmodule Alternera.Intakes.Markdown do
   @doc """
   The document, which is also the brief an agent reads (plan 072): a
   header of facts, the short answers as key and value, the `unanswered`
-  list (the agent must ask, not guess), the long answers and the
+  list (the agent must ask, not guess; left out once the request is done
+  or declined), the long answers and the
   description as Markdown, the systems with their role, the flows and the
   data that moves, then the result and the history. `removed` and `links`
   default to none removed and the stored links; `system_names` maps a
@@ -41,7 +42,7 @@ defmodule Alternera.Intakes.Markdown do
       description(intake),
       facts(intake),
       short_answers(shown, intake.answers, removed),
-      unanswered(shown, intake.answers),
+      unanswered(intake, shown),
       long_answers(shown, intake.answers),
       systems(intake, names),
       flows(intake),
@@ -79,7 +80,10 @@ defmodule Alternera.Intakes.Markdown do
     if rows == [], do: nil, else: "## Answers\n\n" <> Enum.join(rows)
   end
 
-  defp unanswered(shown, answers) do
+  # A request that is done or declined has nothing left to ask about.
+  defp unanswered(%{status: status}, _shown) when status in [:done, :declined], do: nil
+
+  defp unanswered(%{answers: answers}, shown) do
     rows =
       for field <- shown, Map.get(answers, field["key"]) in [nil, "", []] do
         required = if field["required"], do: " (required)", else: ""
@@ -119,9 +123,12 @@ defmodule Alternera.Intakes.Markdown do
   defp flows(%{flows: [_ | _] = flows}) do
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->
-        starts = if flow["starts_when"], do: "When #{escape(flow["starts_when"])}: ", else: ""
+        # Its own words, not made into a sentence: "When A file lands" read badly.
+        starts =
+          if flow["starts_when"], do: " Starts when: #{escape(flow["starts_when"])}.", else: ""
+
         does = if flow["does"], do: " " <> escape(flow["does"]), else: ""
-        "- #{starts}**#{escape(flow["name"])}**.#{does}\n"
+        "- **#{escape(flow["name"])}**.#{starts}#{does}\n"
       end)
   end
 

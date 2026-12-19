@@ -47,6 +47,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
       })
 
     {:ok, intake} = Submissions.submit(intake, requester, %{})
+    intake = Alternera.RequestHelpers.reviewed!(intake, source_admin)
     {:ok, intake} = Submissions.transition(intake, source_admin, :approved, "Go")
     {:ok, intake} = Submissions.assign(intake, source_admin, source_admin.id)
 

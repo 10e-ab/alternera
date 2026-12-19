@@ -61,7 +61,8 @@ for: all four sections checked, no question waiting for an answer, flows
 written down, an estimate, and the yes of everyone who decides about a
 system the request names (their part on the system is **Decides**, see
 [People](people.md)). **Approve** stays greyed out until every line
-holds.
+holds, and Alternera refuses the approval until then however it is
+asked for, from this page, the assistant or a client.
 
 For each missing yes, **Ask** puts the question in that person's
 conversation, and **Record their yes** keeps a yes they gave elsewhere,
@@ -112,4 +113,9 @@ them, wherever it comes from.
 
 The MCP tools `list_tasks`, `add_task`, `update_task`, `start_task`,
 `finish_task` and `plan_request` do the same from the assistant or a
-client: see [MCP](mcp.md).
+client: see [MCP](mcp.md). `plan_request` also records a yes given
+elsewhere (`yeses`, each with its system and where it was given), and
+`change_intake_status` approves without the yes (`without_yes`, the
+reason; each owner is told) and hands over (`hand_over`, the message to
+the requester), as the buttons here do. A yes, approving without one
+and the hand-over are a person's: the assistant may do none of them.

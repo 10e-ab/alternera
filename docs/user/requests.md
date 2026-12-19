@@ -163,7 +163,8 @@ same text an agent gets from the `get_intake` tool with `format: "brief"`
 saves. It starts with the facts (type, status, requester, builder,
 dates), then the short answers as `key: value` lines, then
 `## Unanswered`, the questions with no answer yet, which an agent is told
-to ask about rather than guess, then the long answers as sections, the
+to ask about rather than guess (left out once the request is done or
+declined), then the long answers as sections, the
 systems with their parts, the flows, the data that moves, the result and
 the history. It is built from the request as it is now: change an answer
 and the brief changes.

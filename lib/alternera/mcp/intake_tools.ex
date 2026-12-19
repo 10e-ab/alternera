@@ -26,6 +26,7 @@ defmodule Alternera.Mcp.IntakeTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Conversations.Requests
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
@@ -340,12 +341,19 @@ defmodule Alternera.Mcp.IntakeTools do
 
       argument :note, :string
 
+      argument :without_yes, :string,
+        description: "With to approved: why it goes on without an owner's yes; each is told"
+
+      argument :hand_over, :string,
+        description: "With to done: the message to the requester, kept in its conversation"
+
       run fn input, context ->
         with_context(context, "change_intake_status", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
-               {:ok, moved} <- Submissions.transition(intake, actor, args.to, args[:note]) do
+               :ok <- by_a_person(actor, args),
+               {:ok, moved} <- move(intake, actor, args) do
             {:ok, %{id: moved.id, status: moved.status}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -491,6 +499,33 @@ defmodule Alternera.Mcp.IntakeTools do
   defp find_type(_tenant_id, _actor, ""), do: {:ok, nil}
   defp find_type(tenant_id, actor, id_or_key), do: Types.get(tenant_id, actor, id_or_key)
 
+  # The move refuses the assistant too, but only after the reason or the
+  # message would be written: refuse it first.
+  defp by_a_person(actor, args) do
+    if (is_binary(args[:without_yes]) or is_binary(args[:hand_over])) and assistant?(actor) do
+      Logger.warning("[Assistant] refused: may not approve without a yes or hand over")
+      {:error, "the assistant fills in an intake but never submits it or changes its status"}
+    else
+      :ok
+    end
+  end
+
+  # A move, or the page's two moves with more to them: approve without the
+  # yes and hand over.
+  defp move(intake, actor, %{to: :approved, without_yes: reason}) when is_binary(reason),
+    do: Requests.approve_without_yes(intake, actor, reason)
+
+  defp move(intake, actor, %{to: :done, hand_over: message}) when is_binary(message),
+    do: Requests.hand_over(intake, actor, message)
+
+  defp move(_intake, _actor, %{without_yes: reason}) when is_binary(reason),
+    do: {:error, "without_yes goes with a move to approved"}
+
+  defp move(_intake, _actor, %{hand_over: message}) when is_binary(message),
+    do: {:error, "hand_over goes with a move to done"}
+
+  defp move(intake, actor, args), do: Submissions.transition(intake, actor, args.to, args[:note])
+
   defp fetch_type(tenant_id, actor, id_or_key) do
     case Types.get(tenant_id, actor, id_or_key) do
       {:ok, nil} -> {:error, "Intake type not found: #{id_or_key}"}
@@ -499,10 +534,12 @@ defmodule Alternera.Mcp.IntakeTools do
   end
 
   # A new type's key: the one named when it is not an id, else from the name.
+  # Only a 36-character text is an id (see `Types.get/3`).
   defp new_key(type, name) do
-    if is_binary(type) and type != "" and Ecto.UUID.cast(type) == :error,
-      do: type,
-      else: Types.suggest_key(name)
+    if is_binary(type) and type != "" and
+         not (byte_size(type) == 36 and match?({:ok, _}, Ecto.UUID.cast(type))),
+       do: type,
+       else: Types.suggest_key(name)
   end
 
   defp pick_version(_versions, 0), do: {:ok, nil}

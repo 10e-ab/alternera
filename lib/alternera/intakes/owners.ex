@@ -14,6 +14,7 @@ defmodule Alternera.Intakes.Owners do
   require Ash.Query
   require Logger
 
+  alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.People
 
@@ -99,4 +100,45 @@ defmodule Alternera.Intakes.Owners do
     do: String.trim(reason) != ""
 
   defp waived?(_intake), do: false
+
+  @doc """
+  Records yeses given elsewhere (on the phone, in a meeting): `yeses` maps a
+  system id to where the yes was given (nil for no note). Each system must be
+  one `asks/1` lists for `intake`, so a yes is only kept from the person who
+  decides. The builder or a tenant admin (`Submissions.plan/3`).
+  """
+  @spec record_yeses(map(), term(), %{String.t() => String.t() | nil}) ::
+          {:ok, map()} | {:error, term()}
+  def record_yeses(intake, _actor, yeses) when map_size(yeses) == 0, do: {:ok, intake}
+
+  def record_yeses(intake, actor, yeses) do
+    with {:ok, asks} <- asks(intake),
+         :ok <- asked(asks, Map.keys(yeses)) do
+      kept =
+        Enum.reduce(yeses, intake.yeses || %{}, fn {system_id, note}, kept ->
+          Map.put(kept, system_id, stamp(actor, %{"note" => note}))
+        end)
+
+      Submissions.plan(intake, actor, %{yeses: kept})
+    end
+  end
+
+  defp asked(asks, system_ids) do
+    case system_ids -- Enum.map(asks, & &1.system_id) do
+      [] ->
+        :ok
+
+      [system_id | _] ->
+        {:error, "no one who decides about #{system_id} is asked for a yes on this request"}
+    end
+  end
+
+  @doc "Who did it and when, as the request page writes it: `map` with `by` and `at`."
+  @spec stamp(term(), map()) :: map()
+  def stamp(actor, map) do
+    Map.merge(map, %{
+      "by" => Submissions.user_name(actor),
+      "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+    })
+  end
 end

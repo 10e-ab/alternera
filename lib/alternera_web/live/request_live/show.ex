@@ -34,6 +34,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.RequestLive.Components
 
+  alias Alternera.Conversations.Requests
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
@@ -411,13 +412,19 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # The builder records a yes given elsewhere (on the phone, in a meeting).
   defp builder_event("record_yes", %{"system" => system_id} = params, socket) do
-    yes = stamp(socket, %{"note" => blank(params["note"])})
+    %{request: request, current_user: user} = socket.assigns
 
-    plan(
-      socket,
-      %{yeses: Map.put(socket.assigns.request.yeses || %{}, system_id, yes)},
-      "the yes for #{system_id}"
-    )
+    case Owners.record_yeses(request, user, %{system_id => blank(params["note"])}) do
+      {:ok, _} ->
+        {:noreply, socket |> assign(:error, nil) |> reload() |> saved()}
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to save the yes for #{system_id} of #{request.id}: #{inspect(error)}"
+        )
+
+        {:noreply, put_flash(socket, :error, "Not saved: " <> ErrorMessage.human(error))}
+    end
   end
 
   # Asks the person who decides: a question in their conversation.
@@ -446,33 +453,20 @@ defmodule AlterneraWeb.RequestLive.Show do
   # Approve without the yes: the reason is kept, and every owner whose yes is
   # missing is told in their conversation.
   defp builder_event("waive_yes", %{"reason" => reason}, socket) do
-    %{request: request, tenant_id: tenant_id, current_user: user, asks: asks} = socket.assigns
+    %{request: request, current_user: user} = socket.assigns
 
-    case String.trim(reason) do
-      "" ->
-        {:noreply, assign(socket, :error, "Say why it goes on without the yes.")}
-
-      reason ->
-        with {:ok, request} <-
-               Submissions.plan(request, user, %{yes_waived: stamp(socket, %{"reason" => reason})}),
-             :ok <- tell_owners(tenant_id, user, request, asks, reason),
-             {:ok, _} <-
-               Submissions.transition(
-                 request,
-                 user,
-                 :approved,
-                 "Approved without every owner's yes: " <> reason
-               ) do
+    if String.trim(reason) == "" do
+      {:noreply, assign(socket, :error, "Say why it goes on without the yes.")}
+    else
+      # Logged by Conversations.Requests.approve_without_yes/3.
+      case Requests.approve_without_yes(request, user, reason) do
+        {:ok, _} ->
           {:noreply, socket |> assign(waiving: false, error: nil) |> reload() |> saved()}
-        else
-          {:error, error} ->
-            Logger.error(
-              "Requests: failed to approve #{request.id} without a yes: #{inspect(error)}"
-            )
 
-            {:noreply,
-             socket |> reload() |> assign(:error, "Not approved: " <> ErrorMessage.human(error))}
-        end
+        {:error, error} ->
+          {:noreply,
+           socket |> reload() |> assign(:error, "Not approved: " <> ErrorMessage.human(error))}
+      end
     end
   end
 
@@ -481,48 +475,30 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # Hand over: the message goes into the conversation, the request is done.
   defp builder_event("handover", %{"message" => text}, socket) do
-    %{request: request, tenant_id: tenant_id, current_user: user} = socket.assigns
+    %{request: request, current_user: user} = socket.assigns
 
-    with text when text != "" <- String.trim(text),
-         {:ok, _} <-
-           Threads.add_message(tenant_id, user, {:intake, request.id}, %{kind: :note, body: text}),
-         {:ok, _} <- Submissions.transition(request, user, :done, text) do
-      {:noreply, socket |> assign(:handover_text, nil) |> reload() |> saved()}
+    if String.trim(text) == "" do
+      {:noreply,
+       assign(
+         socket,
+         :error,
+         "Write the message to #{person_name(request.requester, "the requester")} first."
+       )}
     else
-      "" ->
-        {:noreply,
-         assign(
-           socket,
-           :error,
-           "Write the message to #{person_name(request.requester, "the requester")} first."
-         )}
+      # Logged by Conversations.Requests.hand_over/3.
+      case Requests.hand_over(request, user, text) do
+        {:ok, _} ->
+          {:noreply, socket |> assign(:handover_text, nil) |> reload() |> saved()}
 
-      {:error, error} ->
-        Logger.error("Requests: failed to hand over #{request.id}: #{inspect(error)}")
-        {:noreply, assign(socket, :error, "Not handed over: " <> ErrorMessage.human(error))}
+        {:error, error} ->
+          {:noreply, assign(socket, :error, "Not handed over: " <> ErrorMessage.human(error))}
+      end
     end
   end
 
   defp builder_event(event, params, socket) do
     Logger.error("Requests: #{event} with #{inspect(params)} refused: unknown")
     {:noreply, refused(socket, "action", event)}
-  end
-
-  defp tell_owners(tenant_id, user, request, asks, reason) do
-    asks
-    |> Enum.filter(&is_nil(&1.yes))
-    |> Enum.reduce_while(:ok, fn ask, :ok ->
-      body =
-        "#{Submissions.user_name(user)} approved \"#{request.title}\" against #{ask.system} without your yes: #{reason}"
-
-      case Threads.add_message(tenant_id, user, {:person, ask.decider_id}, %{
-             kind: :note,
-             body: body
-           }) do
-        {:ok, _} -> {:cont, :ok}
-        error -> {:halt, error}
-      end
-    end)
   end
 
   defp move(socket, to, note) do
