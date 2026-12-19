@@ -292,6 +292,7 @@ defmodule Alternera.ListFixtures do
     {offered_pq, attrs} = Map.pop(attrs, :client_offered_post_quantum)
     {client_id, attrs} = Map.pop(attrs, :client_id)
     {would_refuse, attrs} = Map.pop(attrs, :key_exchange_would_refuse)
+    {sni_hostname, attrs} = Map.pop(attrs, :sni_hostname)
 
     attrs =
       Map.merge(
@@ -317,6 +318,7 @@ defmodule Alternera.ListFixtures do
     |> force_attribute(:client_offered_post_quantum, offered_pq)
     |> force_attribute(:client_id, client_id)
     |> force_attribute(:key_exchange_would_refuse, would_refuse)
+    |> force_attribute(:sni_hostname, sni_hostname)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end

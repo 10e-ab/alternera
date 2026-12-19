@@ -935,7 +935,19 @@ Where each direction is applied:
 Under `:report` nothing changes on the wire; `ConnectionRecorder` marks the
 row (<<recording>>), and `Landscape.KeyExchangeInventory.would_refuse/3`
 reads the marked rows of the last 7 days, by host and direction, for the
-tenant page's *Would be refused* list.
+tenant page's *Would be refused* list, where an inbound host is its SNI
+first, the name the policy looked up. The Quantum readiness page reads the
+marks with the rest of each inventory row instead, so they land on the
+host the row lists (an inbound one is its target host first) and the tile
+counts the same hosts as the rows. Each row also counts the connections
+the policy does not cover (the two above) and keeps the names the policy
+looked it up by, and `KeyExchangeInventory.with_policy/2` puts on each
+host its mode as the policy stands now for each of those names
+(`mode_for/3`, the inventory's `:inbound` read as `:client`), with the
+exception pattern that sets it, and `:not_covered` when it had
+connections the policy does not cover. The Monitor reads the row's own `key_exchange_would_refuse`
+for its *Would refuse* pill, which live rows get from the recorder's
+broadcast.
 
 [[key-exchange-condition]]
 ==== The key exchange condition

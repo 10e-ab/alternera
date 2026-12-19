@@ -498,7 +498,9 @@ Each side is **Prefer post-quantum**, what the proxy has always done
 starts in **Report only**: connections still go through, and one that
 was not post-quantum is marked *would refuse* and listed under **Would
 be refused** for the last 7 days, with the reason (the group the server
-or client chose, or TLS 1.2). Turn report-only off when that list is
+or client chose, or TLS 1.2). The same marks show as **Would refuse** on
+the connection in the [Monitor](monitor-tabs.md#key-exchange) and on its
+row in [Quantum readiness](quantum-readiness.md#the-list). Turn report-only off when that list is
 empty or every host on it has an exception. Enforced, an upstream that
 cannot use the hybrid is answered with 502 *the server refused a
 handshake that offered only a post-quantum key exchange, which the

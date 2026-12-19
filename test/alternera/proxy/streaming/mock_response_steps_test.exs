@@ -554,7 +554,9 @@ defmodule Alternera.Proxy.Streaming.MockResponseStepsTest do
       {head, body} = h1_fetch(ctx.tenant, ctx.authority)
       assert head =~ ~r/^HTTP\/1.1 502/
       assert body =~ "body_too_large"
-      refute body =~ "aaaa"
+      # A run no request id can hold: the error carries a UUID, whose hex
+      # can read "aaaa" by chance.
+      refute body =~ String.duplicate("a", 64)
     end
 
     test "a gzip mock body that decodes past the ceiling is answered 502", ctx do

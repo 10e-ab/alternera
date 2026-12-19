@@ -203,6 +203,166 @@ defmodule Alternera.Landscape.KeyExchangeInventoryTest do
              entries |> Inventory.export(:json) |> Jason.decode!()
   end
 
+  describe "with_policy" do
+    defp settings(overrides) do
+      Map.merge(
+        %{
+          key_exchange_upstream: :require,
+          key_exchange_upstream_report_only: true,
+          key_exchange_client: :prefer,
+          key_exchange_client_report_only: true,
+          key_exchange_exceptions: [
+            %{
+              "pattern" => "*.legacy.example",
+              "direction" => "upstream",
+              "setting" => "allow_classical",
+              "reason" => "Old appliance"
+            }
+          ]
+        },
+        overrides
+      )
+    end
+
+    test "puts each host's mode and its exception; marks are its own rows", ctx do
+      create_outbound_connection(ctx.tenant, %{
+        host: "api.erp.example",
+        tls_version: "TLSv1.2",
+        key_exchange_would_refuse: true
+      })
+
+      outbound(ctx, "box.legacy.example", "TLSv1.2", nil)
+
+      # A client mark never lands on an upstream host of the same name.
+      create_inbound_connection(ctx.tenant, %{
+        target_host: "box.legacy.example",
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519",
+        key_exchange_would_refuse: true
+      })
+
+      by_host =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(settings(%{}))
+        |> Map.new(&{{&1.direction, hd(&1.hosts).host}, &1})
+
+      assert %{policies: [%{mode: :report, exception: nil}], would_refuse: 1} =
+               by_host[{:upstream, "api.erp.example"}]
+
+      assert %{
+               policies: [%{mode: :prefer, exception: "*.legacy.example"}],
+               would_refuse: 0
+             } = by_host[{:upstream, "box.legacy.example"}]
+
+      assert %{would_refuse: 1} = by_host[{:inbound, "box.legacy.example"}]
+    end
+
+    test "an inbound host takes the client setting", ctx do
+      create_inbound_connection(ctx.tenant, %{
+        target_host: "shop.example",
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519"
+      })
+
+      [entry] =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(
+          settings(%{key_exchange_client: :require, key_exchange_client_report_only: false})
+        )
+
+      assert entry.direction == :inbound
+      assert entry.policies == [%{mode: :require, exception: nil}]
+    end
+
+    test "an inbound host's policy is looked up by its SNI, as the recorder does", ctx do
+      # Listed under the host the client asked for; the policy saw the SNI.
+      create_inbound_connection(ctx.tenant, %{
+        target_host: "shop.example",
+        sni_hostname: "api.shop.example",
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519",
+        key_exchange_would_refuse: true
+      })
+
+      exception = %{
+        "pattern" => "api.shop.example",
+        "direction" => "client",
+        "setting" => "allow_classical",
+        "reason" => "Old till"
+      }
+
+      [entry] =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(
+          settings(%{
+            key_exchange_client: :require,
+            key_exchange_exceptions: [exception]
+          })
+        )
+
+      assert [%{host: "shop.example", policy_hosts: ["api.shop.example"]}] = entry.hosts
+      assert entry.policies == [%{mode: :prefer, exception: "api.shop.example"}]
+      assert entry.would_refuse == 1
+    end
+
+    test "connections the policy does not cover say so", ctx do
+      # Passthrough: the client's TLS is with the upstream.
+      create_inbound_connection(ctx.tenant, %{
+        connection_type: "passthrough",
+        target_host: "tunnel.example",
+        tls_version: "TLS 1.2"
+      })
+
+      # The secure ingress's outer handshake.
+      create_inbound_connection(ctx.tenant, %{
+        target_host: "ingress.example",
+        tls_to_proxy: true,
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519"
+      })
+
+      by_host =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(
+          settings(%{key_exchange_client: :require, key_exchange_client_report_only: false})
+        )
+        |> Map.new(&{hd(&1.hosts).host, &1})
+
+      assert by_host["tunnel.example"].policies == [%{mode: :not_covered, exception: nil}]
+      assert by_host["ingress.example"].policies == [%{mode: :not_covered, exception: nil}]
+
+      assert [%{"policy" => "not_covered"}, %{"policy" => "not_covered"}] =
+               by_host |> Map.values() |> Inventory.export(:json) |> Jason.decode!()
+    end
+
+    test "the export carries the policy, the exception and the marks", ctx do
+      for _ <- 1..2 do
+        create_outbound_connection(ctx.tenant, %{
+          host: "box.legacy.example",
+          tls_version: "TLSv1.3",
+          key_exchange: "x25519",
+          key_exchange_would_refuse: true
+        })
+      end
+
+      entries =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(settings(%{}))
+
+      [header, line] = entries |> Inventory.export(:csv) |> String.split("\r\n", trim: true)
+      assert header =~ ",policy,policy_exception,would_refuse_connections"
+      assert line =~ ",prefer,*.legacy.example,2"
+
+      assert [%{"policy" => "prefer", "would_refuse_connections" => 2}] =
+               entries |> Inventory.export(:json) |> Jason.decode!()
+    end
+  end
+
   test "a CSV text cell a spreadsheet would run as a formula is written as text", ctx do
     {:ok, system} =
       Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [

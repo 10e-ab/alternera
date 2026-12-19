@@ -35,6 +35,12 @@ use a [Key Exchange condition](pipelines.md#key-exchange-conditions).
   post-quantum group. The proxy reads a client's offer only where it reads
   the hello first, on reverse sites and on passthrough tunnels; a client is
   its client identity when the proxy knows one, else its address.
+- **Key exchange policy**: the tenant's
+  [policy](certificates.md#post-quantum-key-exchange) for **Upstream** and
+  for **Clients** (**Prefer**, **Require, report only** or **Require,
+  enforced**), with the hosts it marked as *would refuse* in the 7 days
+  and the number of exceptions by host. A tenant admin gets a link to the
+  policy page.
 
 ## The list
 
@@ -55,6 +61,18 @@ first.
 - **Connections**: the TLS connections alive during the 7 days.
 - **Last classical**: when a connection last agreed a classical key
   exchange, or **never**.
+- **Policy**: what the policy does to the row's hosts now: **Prefer**,
+  **Require, report only**, **Require, enforced**, or what an exception
+  sets (**Allow classical**, **Classical only**, **Require**), marked
+  **exception**; hover it for the exception's pattern. **Not covered**
+  means some of its connections are ones the policy does not reach:
+  passthrough, where the client's TLS is with the upstream, and the
+  secure ingress's own outer handshake. A row whose hosts are under
+  more than one policy lists each. **Would refuse**
+  (amber) means some of its connections in the 7 days were not
+  post-quantum while Require was in report-only mode. The marks stay what
+  was recorded: after you change the policy, a host keeps them until they
+  age out of the 7 days.
 
 Upstream rows count the connections the proxy opened to the host, and the
 passthrough tunnels to it, whose key exchange the client agreed with the
@@ -71,8 +89,11 @@ it opens this list with the system's name in the search.
 
 **Export inventory** saves the rows the filters keep, one line per host, as
 CSV or JSON: the system, host, ports, direction, key exchange, the
-connections of each kind, the groups and TLS versions seen, and when a
-classical key exchange was last agreed.
+connections of each kind, the groups and TLS versions seen, when a
+classical key exchange was last agreed, the host's policy (`prefer`,
+`report`, `require`, `classical_only` or `not_covered`, several separated
+by `;`), the exception patterns that set it, and its connections marked as
+would refuse.
 
 ## Who can do what
 

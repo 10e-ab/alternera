@@ -1165,6 +1165,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         handshake_duration_us: c.handshake_duration_us,
         tls_session_resumed: c.tls_session_resumed,
         key_exchange: c.key_exchange,
+        key_exchange_would_refuse: c.key_exchange_would_refuse,
         client_offered_post_quantum: c.client_offered_post_quantum,
         connected_at: c.connected_at,
         disconnected_at: c.disconnected_at,
@@ -1219,6 +1220,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         handshake_duration_us: c.handshake_duration_us,
         tls_session_resumed: c.tls_session_resumed,
         key_exchange: c.key_exchange,
+        key_exchange_would_refuse: c.key_exchange_would_refuse,
         max_concurrent_streams: c.max_concurrent_streams,
         initial_window_size: c.initial_window_size,
         connected_at: c.connected_at,
@@ -1302,6 +1304,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
       key_exchange: c.key_exchange,
+      key_exchange_would_refuse: c.key_exchange_would_refuse,
       client_offered_post_quantum: c.client_offered_post_quantum,
       client_id: type(c.client_id, :string),
       client_cert_fingerprint: c.client_cert_fingerprint,
@@ -1356,7 +1359,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       tcp_connect_duration_us: c.tcp_connect_duration_us,
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
-      key_exchange: c.key_exchange
+      key_exchange: c.key_exchange,
+      key_exchange_would_refuse: c.key_exchange_would_refuse
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)

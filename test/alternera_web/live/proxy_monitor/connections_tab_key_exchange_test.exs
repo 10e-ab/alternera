@@ -63,7 +63,13 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTabKeyExchangeTest do
       from(c in "inbound_connections", where: c.id == type(^pq.id, :binary_id))
       |> Alternera.Repo.update_all(set: [client_offered_post_quantum: true])
 
-    {:ok, conn: log_in_user(conn, user), pq: pq, classical: classical, old: old, unknown: unknown}
+    {:ok,
+     conn: log_in_user(conn, user),
+     tenant: tenant,
+     pq: pq,
+     classical: classical,
+     old: old,
+     unknown: unknown}
   end
 
   defp open_tab(conn) do
@@ -87,6 +93,23 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTabKeyExchangeTest do
     unknown = view |> element("#connections-#{ctx.unknown.id}") |> render()
     refute unknown =~ "Post-quantum"
     refute unknown =~ "Classical"
+  end
+
+  test "a row the policy marked says Would refuse, and only that row", %{conn: conn} = ctx do
+    marked =
+      create_inbound_connection(ctx.tenant, %{
+        target_host: "marked.example.test",
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519",
+        key_exchange_would_refuse: true
+      })
+
+    view = open_tab(conn)
+
+    assert view |> element("#connections-#{marked.id}") |> render() =~
+             ~r/alternera-pill-amber[^>]*>\s*Would refuse\s*</
+
+    refute view |> element("#connections-#{ctx.classical.id}") |> render() =~ "Would refuse"
   end
 
   test "the Classical filter keeps every row whose pill reads Classical", %{conn: conn} = ctx do
