@@ -177,14 +177,20 @@ A tenant export can include the tenant's requests as well (see
 types. Three come with the product, each a copy of the tenant's own to
 change as it likes:
 
-- **New integration**: the business purpose, the systems, direction,
-  trigger, frequency and volume, the data and its classification, format,
-  authentication, environments, error handling, desired date, priority and
-  dependencies.
-- **New API consumer**: who will call which API, what for, how much, and
-  how they authenticate.
+- **New integration**: the business purpose, what should happen, the
+  systems, direction, trigger, frequency and volume, the data and its
+  classification, format, authentication, environments, error handling,
+  desired date, priority and dependencies.
+- **New API consumer**: who will call which API, what for, what should
+  happen, how much, and how they authenticate.
 - **Change to an existing flow**: which pipeline, what should change and
-  why, and whether current consumers must change too.
+  why, what should happen, and whether current consumers must change too.
+
+Each has **What should happen**: step by step, one line each, what
+happens when it works and when something fails. The builder's
+[Hand over](work.md#hand-over) checks the result against each line. A
+tenant that already has its copy of a type keeps it as it is; add the
+question to it under **Request types** to get the same.
 
 A type's name and the sentence under it are edited in place. Its
 questions are rows: the question and a hint under it, the kind of answer,

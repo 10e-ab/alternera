@@ -25,21 +25,25 @@ defmodule AlterneraWeb.SubsetKeySignInTest do
   } do
     Alternera.Licensing.put_test_override(:features, %{multi_user: true})
 
-    {:ok, view, html} = live(conn, "/sign-in")
+    {:ok, view, _html} = live(conn, "/sign-in")
 
     refute has_element?(view, "#free-mode-sign-in-form")
     assert has_element?(view, "input[name='user[email]'][type='email']")
-    assert html =~ "Forgot your password?"
+    assert has_element?(view, "#sign-in-use-password")
 
     view
-    |> form("form#user-password-sign-in-with-password",
-      user: %{email: to_string(user.email), password: @password}
-    )
-    |> render_submit()
+    |> form("#sign-in-form", user: %{email: to_string(user.email)})
+    |> render_submit(%{"way" => "password"})
+
+    assert has_element?(view, "#sign-in-forgot", "Forgot your password?")
+
+    view
+    |> form("#sign-in-form", user: %{email: to_string(user.email), password: @password})
+    |> render_submit(%{"way" => "sign_in"})
 
     conn =
       view
-      |> form("#user-password-sign-in-with-password-sign-in-with-token")
+      |> form("#sign-in-with-token-form")
       |> follow_trigger_action(conn)
 
     assert conn.request_path =~ "sign_in_with_token"

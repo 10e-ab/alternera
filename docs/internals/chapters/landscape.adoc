@@ -90,7 +90,11 @@ the fourth and fifth rules.
 only ids, names and host fields, the tenant's reverse sites (their
 upstream host and port), pipelines (`host_pattern`), API definitions
 (`hosts`), auth profiles (`host_pattern`), upstream client certificates
-(`host_patterns`) and CA certificates (`pinned_host`). It is called only
+(`host_patterns`) and CA certificates (`pinned_host`). Beside them it
+selects what a system's Connections tab shows: a pipeline's
+`description` (What it does), an auth profile's `enabled`, a client
+certificate's `active` (as `enabled`) and `valid_until`, and a CA
+certificate's `valid_until` (the sign-in table's State). It is called only
 after the caller's read of the system was authorised, so an API-key user
 of MCP sees the same list a member does. A kind whose read fails is
 logged and comes back as `{:error, :failed}`; the page and the tool say
@@ -437,3 +441,18 @@ The People pages (`AlterneraWeb.PeopleLive`, `/people`, and
 `set_person_part`, the part `none` removing one) call `Landscape.People`
 under the same rules as the system pages; `get_system` lists the system's
 `people` with their parts.
+
+What waits on a person and when they were last heard from come from
+`Work.Waiting` (in the Work boundary, which may read requests, tasks and
+messages), read as the viewer, and only for the people asked about. `on/3`
+takes the open tasks given to them or their logins (late when the due day
+has passed); the submitted requests that name a system one of them
+decides about and that has no yes from it, read only when one of them
+decides about a system (the deciders read once, as `Intakes.Owners.asks/1`
+reads them); and the requests in `needs_information` their logins asked
+for. Each read selects only the columns the items need. `last_heard/3`
+takes the newest message whose `author_person_id` is the person or whose
+`author_user_id` is their login, the assistant's own left out, and its
+kind says how ("by mail", "on a call", "in Alternera"). The People list
+reads both for everyone at once; a person's page for that person, again on
+`:tasks_changed` and `:conversation_changed`.

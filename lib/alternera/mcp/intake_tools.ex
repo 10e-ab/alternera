@@ -815,6 +815,7 @@ defmodule Alternera.Mcp.IntakeTools do
       description: intake.description,
       systems: intake.systems,
       flows: intake.flows,
+      checks: intake.checks || [],
       data_rows: intake.data_rows,
       drafted_by_assistant: intake.drafted_fields,
       answers:

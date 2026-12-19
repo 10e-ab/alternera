@@ -31,6 +31,19 @@
       </:lead>
       <:help><.help_link topic={:person_page} /></:help>
       <:actions>
+        <.link
+          id="person-write-to"
+          class="alternera-btn alternera-btn-secondary"
+          patch={
+            AlterneraWeb.SystemsLive.Components.href(
+              @tenant_query,
+              "/people/#{@person.id}",
+              %{"tab" => "conversation"}
+            )
+          }
+        >
+          Write to {name}
+        </.link>
         <AlterneraWeb.Components.AskAssistant.button
           id="person-open-assistant"
           label="Open in assistant"
@@ -65,6 +78,10 @@
       <% end %></span>
       <% decides = decides_about(@person) %>
       <span :if={decides != []}>Decides about <strong>{Enum.join(decides, ", ")}</strong></span>
+      <span :if={@heard} id="person-heard">
+        Last heard from
+        <strong>{Alternera.Work.Waiting.heard_words(@heard, Date.utc_today())}</strong>
+      </span>
       <span :if={away_text(@person)} class="alternera-pill alternera-pill-amber" id="person-away">
         {away_text(@person)}
       </span>
@@ -728,6 +745,29 @@
               >{value}</span>
               <span :if={!@can_admin} class={field == "email" && "font-mono"}>{value || "-"}</span>
               <small>{label}</small>
+            </li>
+          </ul>
+        </.rail_card>
+
+        <.rail_card :if={@waiting != []} title={"Waiting on #{name}"} id="person-waiting">
+          <ul class="alternera-facts" style="margin:0">
+            <li :for={item <- @waiting} data-kind="warn">
+              <.link
+                class="alternera-link"
+                navigate={
+                  if item.path,
+                    do: AlterneraWeb.SystemsLive.Components.href(@tenant_query, item.path),
+                    else:
+                      AlterneraWeb.SystemsLive.Components.href(
+                        @tenant_query,
+                        "/people/#{@person.id}",
+                        %{"tab" => "tasks"}
+                      )
+                }
+              >
+                {Alternera.Work.Waiting.line(item)}
+              </.link>
+              <span :if={item.late} class="alternera-pill alternera-pill-orange">Late</span>
             </li>
           </ul>
         </.rail_card>

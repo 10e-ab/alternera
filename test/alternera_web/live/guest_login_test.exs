@@ -379,7 +379,11 @@ defmodule AlterneraWeb.GuestLoginTest do
     before = link_tokens(subject)
 
     {:ok, view, _html} = live(build_conn(), "/sign-in")
-    view |> form("#sign-in-link-form", %{email: ctx.sam.email}) |> render_submit()
+
+    view
+    |> form("#sign-in-form", user: %{email: ctx.sam.email})
+    |> render_submit(%{"way" => "link"})
+
     assert render(view) =~ "one is on its way"
 
     # Asked in the background, through the strategy's request action.
@@ -389,7 +393,11 @@ defmodule AlterneraWeb.GuestLoginTest do
 
     # An address with no link login is answered the same, and sent nothing.
     {:ok, view, _html} = live(build_conn(), "/sign-in")
-    view |> form("#sign-in-link-form", %{email: ctx.admin.email}) |> render_submit()
+
+    view
+    |> form("#sign-in-form", user: %{email: ctx.admin.email})
+    |> render_submit(%{"way" => "link"})
+
     assert render(view) =~ "one is on its way"
     refute_receive {:email, _}, 200
   end

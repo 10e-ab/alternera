@@ -54,6 +54,9 @@ defmodule AlterneraWeb.SystemsLive.Show do
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @tabs ~w(about connections traffic requests tasks alerts conversation files)
+  # A sign-in certificate shows "Expires in N days" from this many days
+  # before it expires (the mockup warns at 81 days).
+  @expiry_warning_days 90
   @periods %{"24h" => {1, :hour}, "7d" => {7, :day}, "30d" => {30, :day}}
   @write_events ~w(inline_save pick toggle_yes add_host delete_system open_hosts add_endpoint
                    delete_endpoint open_people add_person open_callers add_caller remove_caller)
@@ -239,7 +242,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
      assign(
        socket,
        :task_count,
-       Tasks.open_count(tenant_id, actor, %{system_id: system.id})
+       Tasks.open_count(tenant_id, actor, %{about_system: system.id})
      )}
   end
 
@@ -623,10 +626,11 @@ defmodule AlterneraWeb.SystemsLive.Show do
     %{tenant_id: tenant_id, current_user: actor, system: system} = socket.assigns
 
     requests =
-      case Submissions.for_system(tenant_id, actor, system.id) do
-        {:ok, requests} ->
-          requests
-
+      with {:ok, requests} <- Submissions.for_system(tenant_id, actor, system.id),
+           # What came of each (its links), for the Came of it column.
+           {:ok, requests} <- Ash.load(requests, :links, actor: actor, tenant: tenant_id) do
+        requests
+      else
         {:error, error} ->
           Logger.error(
             "Systems: failed to list the requests naming #{system.id}: #{inspect(error)}"
@@ -639,7 +643,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
     |> assign(:requests, requests)
     |> assign(
       :task_count,
-      Tasks.open_count(tenant_id, actor, %{system_id: system.id})
+      Tasks.open_count(tenant_id, actor, %{about_system: system.id})
     )
     |> assign(:system_alerts, system_alerts(tenant_id, actor, system))
     |> assign(
@@ -834,9 +838,38 @@ defmodule AlterneraWeb.SystemsLive.Show do
           []
       end
 
+    descriptions = pipeline_descriptions(links, overview)
+
     Enum.map(called ++ configured, fn flow ->
-      Map.put(flow, :name, Map.get(names, flow.pipeline_id, "A pipeline"))
+      flow
+      |> Map.put(:name, Map.get(names, flow.pipeline_id, "A pipeline"))
+      |> Map.put(:description, Map.get(descriptions, flow.pipeline_id))
     end)
+  end
+
+  # What each pipeline does, in its own words (its description), from the
+  # pipelines matched to the system and from every pipeline the overview read.
+  defp pipeline_descriptions(links, overview) do
+    from_overview =
+      case overview do
+        {:ok, %{objects: %{pipelines: {:ok, list}}}} -> descriptions(list)
+        _ -> %{}
+      end
+
+    from_links =
+      case links && links[:pipelines] do
+        {:ok, list} -> descriptions(list)
+        _ -> %{}
+      end
+
+    Map.merge(from_overview, from_links)
+  end
+
+  defp descriptions(pipelines) do
+    for %{id: id, description: text} <- pipelines,
+        is_binary(text) and String.trim(text) != "",
+        into: %{},
+        do: {id, String.trim(text)}
   end
 
   defp pipeline_names(links, overview) do
@@ -911,6 +944,33 @@ defmodule AlterneraWeb.SystemsLive.Show do
       Map.merge(item, %{kind: kind, kind_label: label})
     end
   end
+
+  @doc """
+  The State of a way Alternera signs in to the system, `{colour, words}`
+  for a pill: switched off, expired, expiring within
+  #{@expiry_warning_days} days, or in use.
+  """
+  def sign_in_state(row, now \\ DateTime.utc_now()) do
+    valid_until = Map.get(row, :valid_until)
+
+    cond do
+      Map.get(row, :enabled) == false ->
+        {"gray", if(row.kind == :auth_profiles, do: "Disabled", else: "Inactive")}
+
+      valid_until && DateTime.compare(valid_until, now) == :lt ->
+        {"orange", "Expired"}
+
+      valid_until && DateTime.diff(valid_until, now, :day) < @expiry_warning_days ->
+        {"amber", expires_in(DateTime.diff(valid_until, now, :day))}
+
+      true ->
+        {"gray", "In use"}
+    end
+  end
+
+  defp expires_in(0), do: "Expires today"
+  defp expires_in(1), do: "Expires in 1 day"
+  defp expires_in(days), do: "Expires in #{days} days"
 
   @doc false
   def other_rows(links) do

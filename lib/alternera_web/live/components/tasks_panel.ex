@@ -5,9 +5,11 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   and the Tasks tab of a system and a person.
 
   `scope` picks the tasks: `:all` (Work), `{:intake, id}`, `{:system, id}`
+  (the system's own tasks and those of the requests that name it)
   or `{:person, id, user_id}` (given to the person or to their login). `layout` picks the columns: `:list` (Task, Comes
   from, Due, State) grouped as Yours, The assistant's and Other people's,
-  or `:request` (Task, Who, State, Time) in one table. With `mine` the
+  `:request` (Task, Who, State, Time) in one table, or `:subject` (Task,
+  Who, Comes from, Due, State) in one table, a system's Tasks tab. With `mine` the
   list keeps the actor's own tasks and the assistant's ones they added.
 
   **Done** asks the minutes the task took, which are recorded as the
@@ -60,7 +62,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     filters =
       case scope do
         {:intake, id} -> %{intake_id: id}
-        {:system, id} -> %{system_id: id}
+        {:system, id} -> %{about_system: id}
         {:person, id, user_id} -> %{person: {id, user_id}}
         :all -> %{}
       end
@@ -405,6 +407,23 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
   defp mine?(task, user), do: task.assignee_user_id == user.id
 
+  # A task set on the system whose tab this is, not from a request or alert.
+  defp own_task?(%{intake_id: nil, alert_id: nil, system_id: id}, {:system, id}), do: true
+  defp own_task?(_task, _scope), do: false
+
+  attr :task, :map, required: true
+
+  defp task_who(assigns) do
+    ~H"""
+    <span class="inline-flex items-center">
+      <span class="alternera-avatar" aria-hidden="true">
+        {if @task.for_assistant, do: "AI", else: initials(who_name(@task))}
+      </span>
+      {who_name(@task)}
+    </span>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -435,10 +454,15 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
               <th>Task</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
             </tr>
           </thead>
+          <thead :if={@layout == :subject}>
+            <tr>
+              <th>Task</th><th>Who</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
+            </tr>
+          </thead>
           <tbody>
             <%= for {label, tasks} <- if(@layout == :list, do: groups(@tasks, @current_user), else: [{nil, @tasks}]) do %>
               <tr :if={label} class="alternera-row-group">
-                <td colspan="5">{label}</td>
+                <td colspan="6">{label}</td>
               </tr>
               <tr :for={task <- tasks} id={"task-#{task.id}"} data-state={task.state}>
                 <td style="min-width:14rem">
@@ -455,19 +479,18 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                   </span>
                   <small :if={task.result} class="block alternera-page-note">{task.result}</small>
                 </td>
-                <td :if={@layout == :list}>
+                <td :if={@layout == :subject}>
+                  <.task_who task={task} />
+                </td>
+                <td :if={@layout == :subject and own_task?(task, @scope)}>This system</td>
+                <td :if={@layout == :list or (@layout == :subject and not own_task?(task, @scope))}>
                   <% href = comes_from_href(@tenant_query, task) %>
                   <.link :if={href} navigate={href} class="alternera-link">{comes_from(task)}</.link>
                   <span :if={is_nil(href)}>{comes_from(task)}</span>
                 </td>
-                <td :if={@layout == :list}>{due(task)}</td>
+                <td :if={@layout in [:list, :subject]}>{due(task)}</td>
                 <td :if={@layout == :request}>
-                  <span class="inline-flex items-center">
-                    <span class="alternera-avatar" aria-hidden="true">
-                      {if task.for_assistant, do: "AI", else: initials(who_name(task))}
-                    </span>
-                    {who_name(task)}
-                  </span>
+                  <.task_who task={task} />
                 </td>
                 <td>
                   <% {colour, words} = state_pill(task, @agent) %>

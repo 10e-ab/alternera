@@ -18,7 +18,11 @@ defmodule Alternera.Plugins.RaiseAlert do
   `summary` is a plain template too. `action` `end` closes the open alert
   with that title, which is how a pipeline's alert "closes by itself": a
   later run that succeeds ends it. `closes_when` says so in words on the
-  alert.
+  alert. `kept` and `lost`, plain templates, say what the pipeline holds
+  back to send again and what is gone ("23 orders", "Nothing"); they go
+  into the alert's `data` and show under In short on its page. Raising it
+  again replaces them, and an `end` step that sets them updates them as
+  it closes the alert ("0 orders").
 
   It writes nothing and never fails the exchange: an alert that cannot be
   raised is logged and the step passes. A dry run, a preview and a
@@ -62,7 +66,9 @@ defmodule Alternera.Plugins.RaiseAlert do
       action: values["action"] || "raise",
       key: values["key"],
       closes_when: values["closes_when"],
-      summary?: is_binary(values["summary"])
+      summary?: is_binary(values["summary"]),
+      kept?: is_binary(values["kept"]),
+      lost?: is_binary(values["lost"])
     }
   end
 
@@ -84,6 +90,13 @@ defmodule Alternera.Plugins.RaiseAlert do
   def call(inputs, opts, context) do
     title = Inputs.resolve(inputs, ["title"])
     summary = if opts.summary?, do: Inputs.resolve(inputs, ["summary"])
+
+    figures =
+      [{"kept", opts.kept?}, {"lost", opts.lost?}]
+      |> Enum.filter(&elem(&1, 1))
+      |> Map.new(fn {key, _set} -> {key, inputs |> Inputs.resolve([key]) |> to_string()} end)
+      |> Map.reject(fn {_key, value} -> String.trim(value) == "" end)
+
     tenant_id = context[:tenant_id]
 
     target =
@@ -94,14 +107,22 @@ defmodule Alternera.Plugins.RaiseAlert do
 
     with true <- is_binary(tenant_id) || {:error, "no tenant"},
          [_ | _] = about <- about(tenant_id, context, target, opts) do
-      act(opts.action, tenant_id, about, context, %{
-        "title" => title,
-        "summary" => summary,
-        "key" => opts.key || title,
-        "closes_when" => opts.closes_when,
-        "raised_by_kind" => :pipeline,
-        "raised_by" => context[:pipeline_name] || "a pipeline"
-      })
+      act(
+        opts.action,
+        tenant_id,
+        about,
+        context,
+        %{
+          "title" => title,
+          "summary" => summary,
+          "key" => opts.key || title,
+          "closes_when" => opts.closes_when,
+          "raised_by_kind" => :pipeline,
+          "raised_by" => context[:pipeline_name] || "a pipeline"
+        }
+        # An alert's data is never nil: without figures it is left alone.
+        |> then(&if(figures == %{}, do: &1, else: Map.put(&1, "data", figures)))
+      )
     else
       [] ->
         Logger.error(
@@ -186,9 +207,13 @@ defmodule Alternera.Plugins.RaiseAlert do
   defp act("end", tenant_id, about, context, attrs) do
     how = "Closed by its pipeline #{context[:pipeline_name] || ""}" |> String.trim()
 
-    case Book.end_by_key(tenant_id, about, attrs["key"], how) do
-      {:ok, _} -> :ok
+    with {:ok, %{} = alert} <- Book.end_by_key(tenant_id, about, attrs["key"], how),
+         %{} = figures <- attrs["data"],
+         {:ok, _} <- Book.seen(alert, %{"data" => Map.merge(alert.data || %{}, figures)}) do
+      :ok
+    else
       {:error, error} -> Logger.error("Raise an alert: ending failed: #{inspect(error)}")
+      _nothing_open_or_no_figures -> :ok
     end
   end
 
@@ -241,6 +266,28 @@ defmodule Alternera.Plugins.RaiseAlert do
         max_length: 2000,
         description:
           "The detail: what is affected, the error, the order (a template; never a secret)."
+      },
+      %{
+        key: "kept",
+        type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "kept",
+        required: false,
+        max_length: 200,
+        description:
+          "What the pipeline holds back to send again, shown on the alert as Kept (\"${var.kept} orders\"; a template; never a secret)."
+      },
+      %{
+        key: "lost",
+        type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "lost",
+        required: false,
+        max_length: 200,
+        description:
+          "What is gone for good, shown on the alert as Lost (\"Nothing\"; a template; never a secret)."
       },
       %{
         key: "action",

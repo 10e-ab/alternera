@@ -2,9 +2,15 @@ defmodule AlterneraWeb.SignInLive do
   @moduledoc """
   Sign-in page.
 
-  PRO installations render the stock
-  `AshAuthentication.Phoenix.Components.SignIn` (email + password, reset
-  link), exactly like the library's `SignInLive` this module replaces.
+  Licensed installations ask for the mail address first
+  (`stakeholder-login-page.html` screen 5). With mail on, the card offers
+  **Send me a link** and **Use a password**; the second shows the password
+  field under the address, on the page itself, so the page never tells
+  which addresses sign in with a password. With mail off there is no link,
+  so the password field shows at once. The password goes through the
+  `:password` strategy's sign-in action, as on the Free page, and the token
+  it gives is posted to the exchange. `/reset` still renders the stock
+  `AshAuthentication.Phoenix.Components.SignIn` reset request form.
 
   Free-mode installations are single-user: the page renders a username +
   password form where the only accepted username is `admin` (mapped to the
@@ -29,8 +35,8 @@ defmodule AlterneraWeb.SignInLive do
   ## A link by mail
 
   Guests sign in with a link by mail (plan 072 phase 9). On a licensed
-  installation that sends mail, the page has a "Send me a link" form under
-  the password: it runs the `:magic_link` strategy's request, and then says
+  installation that sends mail, "Send me a link" runs the `:magic_link`
+  strategy's request, and then says
   "Check your mail" whether or not the address has a login, so nobody can
   find out who has one (`Senders.SendSignInLink` decides whether to send).
   `?link=expired`, where `AuthController.failure/3` sends a link that has
@@ -100,14 +106,10 @@ defmodule AlterneraWeb.SignInLive do
       |> assign(:link_sent, nil)
       |> assign(:link_expired?, false)
 
-    socket =
-      if socket.assigns.free_mode? do
-        assign_free_mode(socket)
-      else
-        socket
-      end
-
-    {:ok, socket}
+    {:ok,
+     socket
+     |> assign(:password?, not socket.assigns.link?)
+     |> assign_password_sign_in()}
   end
 
   # The sign-in action counts failed attempts per client address
@@ -144,7 +146,7 @@ defmodule AlterneraWeb.SignInLive do
   def handle_params(params, _uri, socket),
     do: {:noreply, assign(socket, :link_expired?, params["link"] == "expired")}
 
-  defp assign_free_mode(socket) do
+  defp assign_password_sign_in(socket) do
     strategy = Info.strategy!(User, :password)
     subject_name = Info.authentication_subject_name!(User)
     prefix = socket.assigns.auth_routes_prefix
@@ -155,7 +157,7 @@ defmodule AlterneraWeb.SignInLive do
     |> assign(:auth_failed?, false)
     |> assign(:throttle_message, nil)
     |> assign(:username, "")
-    |> assign(:reset_command, console_reset_command())
+    |> assign(:reset_command, if(socket.assigns.free_mode?, do: console_reset_command()))
     # auth_path only needs the socket when no auth_routes_prefix is
     # configured; the router always passes one, so nil is safe here.
     |> assign(:fallback_action, auth_path(nil, subject_name, prefix, strategy, :sign_in))
@@ -164,10 +166,13 @@ defmodule AlterneraWeb.SignInLive do
       auth_path(nil, subject_name, prefix, strategy, :sign_in_with_token)
     )
     |> assign(:sign_in_token, nil)
-    |> assign_free_mode_form()
+    |> assign_password_form()
   end
 
-  defp assign_free_mode_form(socket) do
+  defp form_id(%{assigns: %{free_mode?: true}}), do: "free-mode-sign-in-form"
+  defp form_id(_socket), do: "sign-in-form"
+
+  defp assign_password_form(socket) do
     strategy = socket.assigns.strategy
 
     context =
@@ -182,7 +187,7 @@ defmodule AlterneraWeb.SignInLive do
       |> Form.for_action(strategy.sign_in_action_name,
         domain: Info.authentication_domain!(strategy.resource),
         as: "user",
-        id: "free-mode-sign-in-form",
+        id: form_id(socket),
         context: context
       )
       |> to_form()
@@ -191,6 +196,25 @@ defmodule AlterneraWeb.SignInLive do
   end
 
   @impl true
+  # The licensed card: one form, the button pressed says what to do.
+  def handle_event("sign_in", %{"user" => params} = all, socket) do
+    email = if is_binary(params["email"]), do: String.trim(params["email"]), else: ""
+
+    case all["way"] do
+      "link" when socket.assigns.link? ->
+        handle_event("send_link", %{"email" => email}, socket)
+
+      "password" ->
+        {:noreply,
+         socket
+         |> assign(password?: true, username: email, auth_failed?: false, throttle_message: nil)
+         |> assign_password_form()}
+
+      _sign_in ->
+        handle_event("submit", %{"user" => params}, assign(socket, :password?, true))
+    end
+  end
+
   def handle_event("send_link", %{"email" => email}, socket) when is_binary(email) do
     email = String.trim(email)
     strategy = Info.strategy!(User, :magic_link)
@@ -216,7 +240,9 @@ defmodule AlterneraWeb.SignInLive do
   end
 
   def handle_event("new_link", _params, socket),
-    do: {:noreply, assign(socket, link_sent: nil, link_expired?: false)}
+    do:
+      {:noreply,
+       assign(socket, link_sent: nil, link_expired?: false, password?: not socket.assigns.link?)}
 
   def handle_event("submit", %{"user" => params}, socket) do
     case Form.submit(socket.assigns.form, params: params, read_one?: true) do
@@ -258,7 +284,9 @@ defmodule AlterneraWeb.SignInLive do
   defp fail_sign_in(socket, params, throttle_message) do
     # The generic banner is deliberate: like the stock page, don't reveal
     # whether the username or the password was wrong.
-    Logger.warning("Free-mode sign-in failed")
+    Logger.warning(
+      if socket.assigns.free_mode?, do: "Free-mode sign-in failed", else: "Sign-in failed"
+    )
 
     # Keep the username as the user typed it. Never render the form's own
     # :email value here — the FreeModeAdminSignIn preparation rewrites that
@@ -275,7 +303,7 @@ defmodule AlterneraWeb.SignInLive do
     |> assign(:auth_failed?, true)
     |> assign(:throttle_message, throttle_message)
     |> assign(:username, username)
-    |> assign_free_mode_form()
+    |> assign_password_form()
   end
 
   @impl true
@@ -374,7 +402,7 @@ defmodule AlterneraWeb.SignInLive do
           </div>
         </div>
       <% else %>
-        <div :if={@link_sent || @link_expired?} class="alternera-gate">
+        <div :if={@link_sent || @link_expired?} class="alternera-gate w-full">
           <div class="alternera-card alternera-gate-box" id="sign-in-link-state">
             <div class="alternera-gate-brand">
               <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" /> Alternera
@@ -407,7 +435,7 @@ defmodule AlterneraWeb.SignInLive do
           </div>
         </div>
         <.live_component
-          :if={!(@link_sent || @link_expired?)}
+          :if={@live_action == :reset and !(@link_sent || @link_expired?)}
           module={Components.SignIn}
           otp_app={@otp_app}
           live_action={@live_action}
@@ -423,36 +451,109 @@ defmodule AlterneraWeb.SignInLive do
           gettext_fn={@gettext_fn}
         />
         <div
-          :if={@link? and !(@link_sent || @link_expired?)}
-          class="mx-auto w-full max-w-md px-4 pb-12"
+          :if={@live_action != :reset and !(@link_sent || @link_expired?)}
+          class="alternera-gate w-full"
         >
-          <form
-            id="sign-in-link-form"
-            phx-submit="send_link"
-            class="bg-white dark:bg-slate-800 rounded-xl shadow border border-gray-200 dark:border-slate-700 p-6"
-          >
-            <h2 class="text-base font-semibold text-gray-900 dark:text-white mb-1">
-              No password? Sign in with a link
-            </h2>
-            <p class="text-sm text-gray-600 dark:text-slate-400 mb-3">
-              If you were invited to sign in with a link by mail, type your address.
-            </p>
-            <label for="sign-in-link-email" class="sr-only">Your mail address</label>
-            <div class="flex gap-2">
-              <input
-                type="email"
-                id="sign-in-link-email"
-                name="email"
-                autocomplete="email"
-                placeholder="Your mail address"
-                class="alternera-input grow"
-                required
-              />
-              <button type="submit" id="sign-in-link-send" class="alternera-btn alternera-btn-primary">
-                Send me a link
-              </button>
+          <div class="alternera-card alternera-gate-box" id="sign-in-box">
+            <div class="alternera-gate-brand">
+              <img src="/images/alternera-logo.svg" class="w-7 h-7" alt="" /> Alternera
             </div>
-          </form>
+            <h1>Sign in</h1>
+            <.callout :if={@auth_failed?} id="sign-in-error" kind={:error}>
+              {@throttle_message || "Incorrect mail address or password"}
+            </.callout>
+            <.form
+              for={@form}
+              id="sign-in-form"
+              phx-submit="sign_in"
+              action={@fallback_action}
+              method="POST"
+              class="grid gap-4"
+            >
+              <div>
+                <label class="f" for="sign-in-email">Your mail address</label>
+                <input
+                  type="email"
+                  name={@form[:email].name}
+                  id="sign-in-email"
+                  value={@username}
+                  autocomplete="email"
+                  autofocus={!@password?}
+                  required
+                  class="alternera-input w-full"
+                />
+              </div>
+              <div :if={@password?}>
+                <label class="f" for="sign-in-password">Password</label>
+                <input
+                  type="password"
+                  name={@form[:password].name}
+                  id="sign-in-password"
+                  autocomplete="current-password"
+                  autofocus={@username != ""}
+                  class="alternera-input w-full"
+                />
+              </div>
+              <%= if @password? do %>
+                <button
+                  type="submit"
+                  id="sign-in-submit"
+                  name="way"
+                  value="sign_in"
+                  class="alternera-btn alternera-btn-primary"
+                  phx-disable-with="Signing in..."
+                >
+                  Sign in
+                </button>
+                <button
+                  :if={@link?}
+                  type="submit"
+                  id="sign-in-send-link"
+                  name="way"
+                  value="link"
+                  formnovalidate
+                  class="alternera-btn alternera-btn-secondary"
+                >
+                  Send me a link instead
+                </button>
+              <% else %>
+                <button
+                  type="submit"
+                  id="sign-in-send-link"
+                  name="way"
+                  value="link"
+                  class="alternera-btn alternera-btn-primary"
+                >
+                  Send me a link
+                </button>
+                <button
+                  type="submit"
+                  id="sign-in-use-password"
+                  name="way"
+                  value="password"
+                  formnovalidate
+                  class="alternera-btn alternera-btn-secondary"
+                >
+                  Use a password
+                </button>
+              <% end %>
+            </.form>
+            <p :if={@password? and @email_reset?}>
+              <.link id="sign-in-forgot" navigate={@reset_path || "/reset"} class="alternera-link">
+                Forgot your password?
+              </.link>
+            </p>
+            <.form
+              for={%{}}
+              id="sign-in-with-token-form"
+              action={@sign_in_with_token_action}
+              method="POST"
+              phx-trigger-action={@sign_in_token != nil}
+              class="hidden"
+            >
+              <input type="hidden" name="token" value={@sign_in_token} />
+            </.form>
+          </div>
         </div>
       <% end %>
     </main>

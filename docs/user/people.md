@@ -33,8 +33,18 @@ no separate permission screen.
 
 The list shows each person or team with what they do (or, for a team or an
 outside contact, what kind of contact they are), what they have a say about
-(their parts, or **Builds for every system** for a tenant admin), and their
-access:
+(their parts, or **Builds for every system** for a tenant admin), what is
+waiting on them, when they were last heard from, and their access.
+
+**Waiting on them** counts the tasks given to them, or to their login, that
+are not done, the requests that wait for their yes, and the requests they
+asked for that wait for their answer: "1 task, 1 yes", "2 tasks, late"
+(a task's due day has passed), or **Nothing**. **Last heard from** is the
+newest message they said, anywhere, and how: "Today, in Alternera", "10
+Dec, by mail", "on a call", "in a meeting", "in a chat"; **-** when they
+have said nothing yet. The assistant's own messages do not count.
+
+The access is one of:
 
 - **No login**: they hear from Alternera by mail only;
 - **Invited**: sent an invitation they have not opened yet;
@@ -54,8 +64,9 @@ company, and opens the new page. Names are unique in the tenant.
 
 The name and the line under it are edited in place: click, type, and the
 page saves when you leave the field and shows **Saved**. Under them, the
-access, where they work, the systems they decide about, and an absence that
-is under way or ahead.
+access, where they work, the systems they decide about, when they were last
+heard from, and an absence that is under way or ahead. **Write to …** opens
+the **Conversation** tab, where a message to them is written.
 
 **About** holds three short texts written in place: what the person
 decides, how to work with them, and anything good to know.
@@ -87,7 +98,9 @@ set them to begin with, and a guest changes them afterwards. Sending mail
 to anyone but you is part of licensing as well.
 
 The panel on the right shows how to reach the person (mail, phone and
-when), edited in place, and the details: where they work, what they do, who
+when), edited in place; **Waiting on …**, when something is: each task (it
+opens the **Tasks** tab), each yes a request waits for and each answer a
+request needs, which open the request; and the details: where they work, what they do, who
 stands in while they are away, the absence itself, when they were added and
 who changed the record last.
 
@@ -177,9 +190,11 @@ give, change or take away shows on the guest's open pages at once.
   used and had refused, the APIs it may call, its keys and what happened
   with them.
 
-Later they sign in on the sign-in page, with their password or
-with **Send me a link**; the page says the same whether or not the address
-has a login, and a link that has run out has a page of its own that offers
+Later they sign in on the sign-in page: it asks for the mail address first
+and offers **Send me a link** and **Use a password**, which shows the
+password field under the address (where the installation sends no mail, the
+password field is there at once). The page says the same whether or not the
+address has a login, and never tells who signs in with a password, and a link that has run out has a page of its own that offers
 a new one. How many links may be asked for is limited, so nobody can fill
 a guest's mailbox, but asking from where the guest signed in before is
 never held back by what others asked: nobody can lock a guest out.

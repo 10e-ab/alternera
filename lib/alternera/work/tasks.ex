@@ -36,8 +36,10 @@ defmodule Alternera.Work.Tasks do
   @doc """
   The tenant's tasks, open ones first and then by due date. Filters:
   `intake_id`, `system_id`, `assignee_user_id`, `assignee_person_id`,
-  `open: true` (not done), and `person: {person_id, user_id | nil}` (the
-  tasks given to someone in People, or to their login).
+  `open: true` (not done), `person: {person_id, user_id | nil}` (the
+  tasks given to someone in People, or to their login), and
+  `about_system: system_id` (the system's own tasks and the tasks of the
+  requests that name it, `Submissions.for_system/3`).
   """
   @spec list(String.t(), term(), map()) :: {:ok, [Task.t()]} | {:error, term()}
   def list(tenant_id, actor, filters \\ %{})
@@ -55,9 +57,29 @@ defmodule Alternera.Work.Tasks do
     end
   end
 
+  def list(tenant_id, actor, %{about_system: system_id} = filters) do
+    rest = Map.delete(filters, :about_system)
+
+    with {:ok, own} <- list(tenant_id, actor, Map.put(rest, :system_id, system_id)),
+         {:ok, requests} <- Submissions.for_system(tenant_id, actor, system_id),
+         {:ok, of_requests} <-
+           (case Enum.map(requests, & &1.id) do
+              [] -> {:ok, []}
+              ids -> list(tenant_id, actor, Map.put(rest, :intake_ids, ids))
+            end) do
+      {:ok, (own ++ of_requests) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(&order/1)}
+    end
+  end
+
   def list(tenant_id, actor, filters) do
     Task
     |> filter(:intake_id, filters[:intake_id])
+    |> then(fn query ->
+      case filters[:intake_ids] do
+        nil -> query
+        ids -> Ash.Query.filter(query, intake_id in ^ids)
+      end
+    end)
     |> filter(:system_id, filters[:system_id])
     |> filter(:alert_id, filters[:alert_id])
     |> filter(:assignee_user_id, filters[:assignee_user_id])
