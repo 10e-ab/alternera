@@ -25,8 +25,11 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
     end
   end
 
+  # The shape is checked on the value given, in Elixir: an action that uses
+  # this validation runs it before the write, not as an atomic expression.
   @impl true
-  def atomic(changeset, opts, context), do: validate(changeset, opts, context)
+  def atomic(_changeset, _opts, _context),
+    do: {:not_atomic, "the shape of checks is validated on the value given"}
 
   defp check_all(checks) do
     lines = Enum.map(checks, &(is_map(&1) && &1["line"]))

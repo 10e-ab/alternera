@@ -87,18 +87,14 @@ defmodule Alternera.Work.Waiting do
     end
   end
 
-  defp task_person(task, ids, by_user) do
-    cond do
-      task.assignee_person_id != nil and MapSet.member?(ids, task.assignee_person_id) ->
-        task.assignee_person_id
+  # A task is given to one of a person or a login (`Changes.OneAssignee`).
+  defp task_person(%{assignee_person_id: person_id}, ids, _by_user) when person_id != nil,
+    do: if(MapSet.member?(ids, person_id), do: person_id)
 
-      task.assignee_user_id != nil ->
-        Map.get(by_user, task.assignee_user_id)
+  defp task_person(%{assignee_user_id: user_id}, _ids, by_user) when user_id != nil,
+    do: Map.get(by_user, user_id)
 
-      true ->
-        nil
-    end
-  end
+  defp task_person(_task, _ids, _by_user), do: nil
 
   defp requests(tenant_id, actor, ids, by_user),
     do: yeses(tenant_id, actor, ids) ++ answers(tenant_id, actor, by_user)
