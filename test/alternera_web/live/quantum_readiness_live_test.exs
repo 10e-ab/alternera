@@ -155,6 +155,37 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
            )
   end
 
+  test "the policy tile counts the marked side and names the enforced one", ctx do
+    {:ok, tenant} =
+      Tenant.update(
+        ctx.tenant,
+        %{
+          key_exchange_upstream: :require,
+          key_exchange_upstream_report_only: false,
+          key_exchange_client: :require,
+          key_exchange_client_report_only: true
+        },
+        authorize?: false
+      )
+
+    Settings.update_tenant_settings(tenant.id, tenant)
+
+    create_inbound_connection(ctx.tenant, %{
+      target_host: "shop.example",
+      tls_version: "TLS 1.3",
+      key_exchange: "x25519",
+      key_exchange_would_refuse: true
+    })
+
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#quantum-tile-policy [data-field=note]",
+             "Upstream: not post-quantum is refused; Clients: 1 host would have been refused"
+           )
+  end
+
   test "a row's policy lines: one per label, the exceptions together" do
     assert [
              %{label: "Allow classical", exceptions: ["a.legacy.example", "b.legacy.example"]},
