@@ -360,6 +360,7 @@ defmodule Alternera.Intakes.IntakesTest do
                })
 
       {:ok, intake} = Submissions.submit(intake, viewer, %{})
+      intake = Alternera.RequestHelpers.reviewed!(intake, ctx.admin)
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :approved)
 
       assert {:error, error} = Submissions.save(intake, ctx.admin, %{title: "Late"})

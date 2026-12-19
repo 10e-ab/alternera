@@ -512,16 +512,24 @@ defmodule Alternera.Mcp.SystemTools do
   defp environment(_tenant_id, ""), do: {:ok, nil}
 
   defp environment(tenant_id, name_or_id) do
+    # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes a
+    # 16-character name as a raw id.
     query =
-      case Ecto.UUID.cast(name_or_id) do
+      case byte_size(name_or_id) == 36 && Ecto.UUID.cast(name_or_id) do
         {:ok, id} -> Ash.Query.filter(Alternera.Testing.Environment, id == ^id)
-        :error -> Ash.Query.filter(Alternera.Testing.Environment, name == ^name_or_id)
+        _name -> Ash.Query.filter(Alternera.Testing.Environment, name == ^name_or_id)
       end
 
     case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
-      {:ok, %{id: id}} -> {:ok, id}
-      {:ok, nil} -> {:error, "Environment not found: #{name_or_id}"}
-      {:error, error} -> {:error, error}
+      {:ok, %{id: id}} ->
+        {:ok, id}
+
+      {:ok, nil} ->
+        {:error, "Environment not found: #{name_or_id}"}
+
+      {:error, error} ->
+        Logger.error("System tools: failed to read environment #{name_or_id}: #{inspect(error)}")
+        {:error, error}
     end
   end
 

@@ -39,6 +39,24 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     |> Ash.run_action()
   end
 
+  # What approval waits for: the builder's review done.
+  defp reviewed!(id, ctx) do
+    {:ok, _} =
+      Alternera.Mcp.WorkTools
+      |> Ash.ActionInput.for_action(
+        :plan_request,
+        %{
+          request: id,
+          checked: ~w(request systems technical files),
+          flows: [%{"name" => "Orders"}],
+          estimate: %{"agent" => 60}
+        },
+        actor: ctx.admin,
+        tenant: ctx.tenant.id
+      )
+      |> Ash.run_action()
+  end
+
   test "a log viewer starts, fills in and submits their own intake; a system by key", ctx do
     viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
     {:ok, _} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [])
@@ -131,6 +149,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
       )
 
     {:ok, _} = run(:submit_intake, %{intake: id}, ctx.tenant, ctx.admin)
+    reviewed!(id, ctx)
 
     assert {:ok, %{status: :approved}} =
              run(

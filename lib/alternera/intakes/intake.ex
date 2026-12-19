@@ -175,6 +175,7 @@ defmodule Alternera.Intakes.Intake do
 
       argument :note, :string, allow_nil?: true, constraints: [max_length: 4000]
 
+      validate Alternera.Intakes.Validations.Reviewed, before_action?: true
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
       change {Changes.RecordEvent, kind: :status}

@@ -9,6 +9,7 @@ defmodule Alternera.Work.TasksTest do
   use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
+  import Alternera.RequestHelpers
 
   alias Alternera.Assistant.Conversations
   alias Alternera.Intakes.Submissions
@@ -156,6 +157,7 @@ defmodule Alternera.Work.TasksTest do
     {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     {:ok, request} = force_submitted(request)
+    request = reviewed!(request, ctx.admin)
 
     assert {:error, error} = Submissions.transition(request, ctx.admin, :approved)
     assert Exception.message(error) =~ "Sam Cole"
@@ -174,6 +176,7 @@ defmodule Alternera.Work.TasksTest do
     {:ok, _} = Systems.update(ctx.erp, ctx.admin, %{requires_yes: true})
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     {:ok, request} = force_submitted(request)
+    request = reviewed!(request, ctx.admin)
 
     {:ok, request} =
       Submissions.plan(request, ctx.admin, %{yes_waived: %{"reason" => "In a hurry."}})

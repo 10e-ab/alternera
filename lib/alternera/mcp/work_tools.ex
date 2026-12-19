@@ -20,7 +20,9 @@ defmodule Alternera.Mcp.WorkTools do
 
   require Logger
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
@@ -186,12 +188,18 @@ defmodule Alternera.Mcp.WorkTools do
       argument :decisions, :string,
         description: "What was decided while scoping, as prose; replaces what is there"
 
+      argument :yeses, {:array, :map},
+        description:
+          "Owners' yeses given elsewhere: [{system, note}]; a person's, not the assistant's"
+
       run fn input, context ->
         with_context(context, "plan_request", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, request} <- fetch_request(tenant_id, actor, args.request),
                {:ok, attrs} <- plan_attrs(request, actor, args),
+               {:ok, yeses} <- yeses(tenant_id, actor, args[:yeses]),
+               {:ok, request} <- Owners.record_yeses(request, actor, yeses),
                {:ok, request} <- Submissions.plan(request, actor, attrs) do
             {:ok,
              %{
@@ -199,7 +207,8 @@ defmodule Alternera.Mcp.WorkTools do
                review: request.review,
                flows: request.flows,
                estimate: request.estimate,
-               decisions: request.decisions
+               decisions: request.decisions,
+               yeses: request.yeses
              }}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -353,6 +362,35 @@ defmodule Alternera.Mcp.WorkTools do
     do: Tasks.set_state(task, actor, state)
 
   defp state(task, _actor, _args), do: {:ok, task}
+
+  # `%{system id => note}` from `[{system, note}]`. A person records a yes: the
+  # assistant may not say someone agreed.
+  defp yeses(_tenant_id, _actor, blank) when blank in [nil, []], do: {:ok, %{}}
+
+  defp yeses(tenant_id, actor, given) do
+    if assistant?(actor) do
+      Logger.warning("[Assistant] refused: may not record an owner's yes")
+      {:error, "the assistant may not record an owner's yes: ask a person to"}
+    else
+      Enum.reduce_while(given, {:ok, %{}}, fn yes, {:ok, kept} ->
+        yes = stringify(yes)
+
+        case maybe_system(tenant_id, actor, yes["system"]) do
+          {:ok, %{id: id}} -> {:cont, {:ok, Map.put(kept, id, blank_to_nil(yes["note"]))}}
+          {:ok, nil} -> {:halt, {:error, "Each yes names its system"}}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
+    end
+  end
+
+  defp blank_to_nil(text) when is_binary(text),
+    do: if(String.trim(text) == "", do: nil, else: String.trim(text))
+
+  defp blank_to_nil(_text), do: nil
+
+  defp assistant?(actor),
+    do: match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor))
 
   defp plan_attrs(request, actor, args) do
     checked = args[:checked] || []

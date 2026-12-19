@@ -46,13 +46,22 @@ defmodule Alternera.Intakes.Types do
     end
   end
 
-  @doc "One type by id or key, `{:ok, nil}` when there is none."
+  @doc """
+  One type by id or key, `{:ok, nil}` when there is none. Copies of the
+  shipped types are made first, as `list/3` does, so a client that starts
+  a request by a shipped type's key need not list the types before.
+  """
   @spec get(String.t(), term(), String.t()) :: {:ok, IntakeType.t() | nil} | {:error, term()}
   def get(tenant_id, actor, id_or_key) when is_binary(id_or_key) do
+    _ = ensure_defaults(tenant_id)
+
+    # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes any
+    # 16-byte binary as a raw id, which a 16-character key such as
+    # `new-api-consumer` is.
     query =
-      case Ecto.UUID.cast(id_or_key) do
+      case byte_size(id_or_key) == 36 && Ecto.UUID.cast(id_or_key) do
         {:ok, id} -> Ash.Query.filter(IntakeType, id == ^id)
-        :error -> Ash.Query.filter(IntakeType, key == ^id_or_key)
+        _key -> Ash.Query.filter(IntakeType, key == ^id_or_key)
       end
 
     Ash.read_one(query, actor: actor, tenant: tenant_id)

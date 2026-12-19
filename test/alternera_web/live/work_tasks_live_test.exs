@@ -11,6 +11,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.RequestHelpers
 
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.Submissions
@@ -160,6 +161,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
   end
 
   test "approving without the yes keeps the reason and tells the owner", ctx do
+    reviewed!(ctx.request, ctx.admin)
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}")
     view |> element("#open-waive") |> render_click()
     view |> form("#waive-yes", %{"reason" => "Sam is away; it only reads."}) |> render_submit()
@@ -175,6 +177,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, request} =
       Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
 
+    request = reviewed!(request, ctx.admin)
     {:ok, _} = Submissions.transition(request, ctx.admin, :approved)
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=handover")

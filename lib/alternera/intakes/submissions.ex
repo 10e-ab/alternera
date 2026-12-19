@@ -20,6 +20,7 @@ defmodule Alternera.Intakes.Submissions do
   """
 
   require Ash.Query
+  require Logger
 
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
@@ -270,7 +271,6 @@ defmodule Alternera.Intakes.Submissions do
         |> Enum.sort_by(&String.downcase(&1.name))
 
       {:error, error} ->
-        require Logger
         Logger.error("Intake: failed to read the members of #{tenant_id}: #{inspect(error)}")
         []
     end
