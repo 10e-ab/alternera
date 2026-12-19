@@ -57,6 +57,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
           session: %{editor_id: String.t(), pid: pid(), participant_id: String.t()} | nil,
           reveal: {String.t(), reference()} | nil,
           step: String.t() | nil,
+          hand_over: String.t() | nil,
           draft: %{name: String.t() | nil, pipeline: map()} | nil,
           outer_ids: [String.t()],
           called_drafts: %{String.t() => map()}
@@ -69,7 +70,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   drafts of the flows open beside it that its preview runs in place of
   saved pipelines (`Workbench.PipelineFlowItem.sync_called_drafts/2`).
   `presence`, once the editor has told it, is who is in its draft, for the
-  Workbench's title row (`FlowComponents.frame_presence/1`).
+  Workbench's title row (`FlowComponents.frame_presence/1`). `hand_over`
+  is the flow's own participant in the draft when the editor was drawn,
+  whose place the editor's join takes (`set_layout/3`).
   """
   @spec new() :: t()
   def new,
@@ -78,6 +81,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
       session: nil,
       reveal: nil,
       step: nil,
+      hand_over: nil,
       draft: nil,
       outer_ids: [],
       called_drafts: %{}
@@ -130,11 +134,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   The layout picked (`"parallel"`, `"text"` or `"canvas"`, the Horizontal
   or Vertical the canvas hook keeps). Into Parallel or Text the flow's own
   edit mode ends (the editor edits the draft) and the step selected is
-  brought into view; between the two the editor stays in its session;
-  back on the canvas the editor's session is left and the draft drawn
-  again. The step last gone into in the editor (`step`) waits for
-  `select_step/2`: a draft joined only by the editor is out of reach until
-  the flow joins it itself (`FlowEditing.settle/2`).
+  brought into view. The flow's own participant in the draft is not left
+  here: the editor's join takes its place (`hand_over`, `Session.join/3`'s
+  `replaces:`), so the session is never without a participant in between,
+  where it could idle out and take a new pipeline's draft, and what was
+  typed on the canvas, with it. Between the two the editor stays in its
+  session; back on the canvas the editor's session is left and the draft
+  drawn again. The step last gone into in the editor (`step`) waits for
+  `select_step/2`: a draft joined only by the editor is out of reach
+  until the flow joins it itself (`FlowEditing.settle/2`).
   """
   @spec set_layout(map(), String.t(), term()) :: map()
   def set_layout(state, name, _user) when is_map_key(@layouts, name) do
@@ -148,12 +156,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
         text_comparison(%{state | layout: layout})
 
       available?(state) ->
-        state = FlowEditing.stop(state)
+        state = FlowEditing.stand_down(state)
 
         text_comparison(%{
           state
           | layout: layout,
-            parallel: %{state.parallel | reveal: reveal(state), step: nil}
+            parallel: %{
+              state.parallel
+              | reveal: reveal(state),
+                step: nil,
+                hand_over: state.own_client
+            }
         })
 
       true ->
@@ -356,6 +369,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
       opened_is_selection: state.preview_choice == :selected,
       opened_from_exchange_id: state.opened_exchange_id,
       reveal_step: state.parallel.reveal,
+      hand_over: state.parallel.hand_over,
       host_tag: host_tag,
       called_drafts: state.parallel.called_drafts,
       dom_prefix: dom_prefix,
@@ -469,7 +483,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   defp effect(state, :none), do: {state, []}
 
   # The session the drawn editor joined; an editor of another pipeline
-  # (an older render) leaves at once.
+  # (an older render) leaves at once. The flow's own participant, kept
+  # through the switch (`set_layout/3`), is gone by now (the editor's join
+  # took its place) or leaves here (an editor that only watches).
   defp effect(state, {:session, editor_id, pid, participant_id}) do
     session = %{editor_id: editor_id, pid: pid, participant_id: participant_id}
 
@@ -479,6 +495,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
         _same_or_none -> :ok
       end
 
+      state = FlowEditing.leave(state)
       {put_in(state.parallel.session, session), []}
     else
       ModalEditorNav.leave(session)

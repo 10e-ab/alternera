@@ -148,7 +148,11 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     # (`Sessions.with_session/3`).
     open_opts = open_opts(given, socket.assigns.tenant_id)
 
-    case Sessions.with_session(key, open_opts, &join_as(&1, user, mode)) do
+    # The host's own participant whose place this join takes (the flow's,
+    # `FlowParallel.set_layout/3`), so the draft is never without one.
+    replaces = socket.assigns[:hand_over]
+
+    case Sessions.with_session(key, open_opts, &join_as(&1, user, mode, replaces)) do
       {:ok, pid, participant_id, snapshot, watching} ->
         SessionWatch.watch(pid, {:editing, key})
 
@@ -210,8 +214,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   # Joins in `mode`. Without the `:collaborative_editing` gate a session
   # takes one editing user: refused, the editor watches instead and names
   # who edits (`watching`, nil when editing).
-  defp join_as(pid, user, mode) do
-    case Session.join(pid, user, mode: mode) do
+  defp join_as(pid, user, mode, replaces) do
+    case Session.join(pid, user, mode: mode, replaces: replaces) do
       {:ok, participant_id, snapshot} ->
         {:ok, pid, participant_id, snapshot, nil}
 

@@ -228,6 +228,13 @@ defmodule Alternera.Editing.Session do
   the presence, but learns of changes as an observer (`observe/2`). The
   flow view joins so: its process may also host the pipeline's editor
   (the Workbench), which would otherwise be handed every message twice.
+
+  `replaces: participant_id` takes the place of a participant the same
+  process holds, in the same call: the flow hands its draft to the editor
+  so (`FlowParallel.set_layout/3`). The session is never without a
+  participant in between, where it could idle out and take a new
+  pipeline's draft with it, and nobody sees the two side by side. A
+  participant of another process, or one not there, stays as it is.
   """
   @spec join(pid(), term(), keyword()) ::
           {:ok, String.t(), map()} | {:error, :denied | :unknown}
@@ -455,6 +462,8 @@ defmodule Alternera.Editing.Session do
           mode: mode,
           joined_at: participant.joined_at || DateTime.utc_now()
       }
+
+      state = drop_replaced(state, Keyword.get(opts, :replaces), participant.pid)
 
       state =
         cancel_idle(%{
@@ -1623,6 +1632,22 @@ defmodule Alternera.Editing.Session do
         {:error, :not_joined}
     end
   end
+
+  # The participant a join takes the place of (`join/3`'s `replaces:`),
+  # when the joining process holds it. Told of with the join, once.
+  defp drop_replaced(state, participant_id, pid) when is_binary(participant_id) and is_pid(pid) do
+    case Map.get(state.participants, participant_id) do
+      %Participant{pid: ^pid} = participant ->
+        if participant.ref, do: Process.demonitor(participant.ref, [:flush])
+        delete_row(state, participant_id)
+        %{state | participants: Map.delete(state.participants, participant_id)}
+
+      _other ->
+        state
+    end
+  end
+
+  defp drop_replaced(state, _participant_id, _pid), do: state
 
   defp drop_participant(state, participant_id) do
     case Map.pop(state.participants, participant_id) do

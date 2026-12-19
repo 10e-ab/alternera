@@ -991,7 +991,16 @@ too, and the routing would hand that editor the flow participant's messages
 as well. On the page `settle/2` runs from a message sent to itself on
 mount, after the first render, so a busy session does not hold the flow up.
 Another tab stands down and stays joined (`FlowEditing.stand_down/1`), so
-the draft stays drawn and closing still asks about it. The flow leaves its
+the draft stays drawn and closing still asks about it. Into Parallel or
+Text (`FlowParallel.set_layout/3`) the flow does not leave first: it
+stands down and names its participant to the editor (`hand_over` in
+`FlowParallel.editor_assigns/4`), whose join takes that participant's
+place in the same call (`Session.join/3`'s `replaces:`, honoured only for
+a participant of the joining process). The session is never without a
+participant in between, where it could idle out (`idle_ms`, 100 ms in the
+test build) and take a new pipeline's draft, and what was typed on the
+canvas, with it; nor does the editor's presence show the flow's
+participant beside its own. The flow leaves its
 participant when its Workbench tab is
 no longer drawn (`rejoin/2` joins again when it is shown), and with its
 process. Its add, move and remove name a

@@ -103,4 +103,24 @@ defmodule Alternera.Editing.SessionPresenceTest do
     Session.cursor(ctx.session, "lv:nobody", :pointer, %{"node" => "tag"})
     refute_receive {_tag, {:editing, _, {:cursor, _}}}, 100
   end
+
+  # The flow hands its draft to the editor so (`FlowParallel.set_layout/3`):
+  # the session is never without a participant in between, and the two are
+  # never shown side by side.
+  test "a join that replaces the joining process's own participant takes its place", ctx do
+    ids = fn ->
+      ctx.session |> Session.snapshot() |> Map.fetch!(:participants) |> Enum.map(& &1.id)
+    end
+
+    {:ok, flow, _snapshot} = Session.join(ctx.session, ctx.ada, quiet: true)
+    {:ok, editor, snapshot} = Session.join(ctx.session, ctx.ada, replaces: flow)
+
+    refute flow in Enum.map(snapshot.participants, & &1.id)
+    assert editor in ids.()
+    refute flow in ids.()
+
+    # Another process's participant is not this join's to take.
+    {:ok, _editor, _snapshot} = Session.join(ctx.session, ctx.ada, replaces: ctx.a)
+    assert ctx.a in ids.()
+  end
 end
