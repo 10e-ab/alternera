@@ -1498,7 +1498,13 @@ callback `Plugin.Host` declares.
   2019-09 as 2020-12 (an embedded resource's `$schema` too, though not one
   inside `const`, `enum`, `default` or `examples`, which are data), drafts
   4 and 6 by `JsonXema` as before `JSV`, and any other `$schema` is
-  refused. A known `format` is asserted; an unknown one is ignored
+  refused. `JsonXema` reads a match that ran out of backtracking as no
+  match, which under `not` or for a `patternProperties` member lets a
+  value through, so before it runs every pattern of the schema is tried,
+  with `JSV`'s budget (10,000 steps plus 50 a byte, at most 10,000,000),
+  on every text and member name in the value, and one it cannot decide
+  refuses the value (`backtracks too far to check against <pattern>`),
+  even where the schema would not have applied that pattern. A known `format` is asserted; an unknown one is ignored
   (`JsonSchema.AnyFormat` claims it and checks nothing, since `JSV` refuses
   a format no validator claims; should `JSV` refuse one anyway, the schema
   is built again with formats as annotations and a warning logged). No `$ref` is fetched: `JSV`

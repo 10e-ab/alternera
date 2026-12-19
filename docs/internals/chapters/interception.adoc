@@ -5292,8 +5292,10 @@ output's entries as headers.
 A step reads them through `Location.read/2` (`%{in: :steps, id:, output:,
 key:, path:}`, read only), `HttpUtils.resolve_variables/2`
 (`${steps.<id>.<output>[.<key or path>]}`, from `data[:pipeline_steps]`,
-which `Template.resolve/3` fills from the view; substituted last, so no
-other placeholder's value is read as one), `Matcher`'s `step` node
+which `Template.resolve/3` fills from the view; like every placeholder,
+found in the template as written and replaced in one pass, so no value
+put in is read again: a request path or variable holding
+`${steps.token.body}` comes out as that text), `Matcher`'s `step` node
 condition, and a Script's `steps` global (`Script.Lua.steps_table/3`: a
 read-only table, an empty one whose metatable reads the data and refuses
 a write, at the top and in each step's entry). All of them go through
