@@ -95,6 +95,16 @@ defmodule AlterneraWeb.PeopleWaitingTest do
         body: "Every five minutes is fine."
       })
 
+    # A mail from three days ago, recorded after the call: the newest said
+    # counts, not the last recorded.
+    {:ok, _message, _} =
+      Threads.record_said(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+        how: :mail,
+        name: "Sam Cole",
+        body: "Can we talk about the schedule?",
+        said_at: DateTime.add(DateTime.utc_now(), -3, :day)
+      })
+
     heard = Waiting.last_heard(ctx.tenant.id, ctx.admin, [ctx.sam, ctx.mia])
     assert %{kind: :call} = heard[ctx.sam.id]
     refute Map.has_key?(heard, ctx.mia.id)

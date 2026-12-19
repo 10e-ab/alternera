@@ -127,7 +127,11 @@ line keyed by the line's text (`line`, `test_ids`, `note`, `verdict`,
 `plan_request`'s `checks`, both through `Intakes.Built.put_check/4`,
 which drops a check left empty and refuses a test that is not among
 `Built.choice_ids/2`, the enabled tests of the pipelines linked to the
-request. `Built.result/2` decides a line: a
+request. `Intakes.Validations.ChecksShape`, on `:plan` and `:import`,
+refuses any other shape: a check has exactly those five keys, a line
+that is not blank and appears once, UUIDs in `test_ids`, text or nil in
+`note` and `verdict`, and a boolean in `holds`. The import turns a note or
+verdict that is not text into nil and keeps one check per line. `Built.result/2` decides a line: a
 failing test (failed, stopped matching, answered by another, error)
 fails it whatever was written; else a written verdict decides, a pass
 unless `holds` is false; else all tests passed is a pass, and a test

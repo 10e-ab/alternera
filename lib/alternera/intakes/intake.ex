@@ -119,6 +119,7 @@ defmodule Alternera.Intakes.Intake do
         :checks
       ]
 
+      validate Validations.ChecksShape
       change Changes.DeriveAnswers
     end
 
@@ -186,6 +187,7 @@ defmodule Alternera.Intakes.Intake do
       description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses, a reason to go on without one and what checks each line of What should happen. A tenant admin or the request's builder."
       accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows, :checks]
       require_atomic? false
+      validate Validations.ChecksShape
     end
 
     update :assign do

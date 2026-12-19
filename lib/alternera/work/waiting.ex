@@ -226,6 +226,10 @@ defmodule Alternera.Work.Waiting do
     Message
     |> Ash.Query.filter(author_person_id in ^person_ids or author_user_id in ^user_ids)
     |> Ash.Query.filter(kind != :assistant)
+    # The newest per author, picked in the database (DISTINCT ON), so a long
+    # history reads one row per author rather than all of it.
+    |> Ash.Query.distinct([:author_person_id, :author_user_id])
+    |> Ash.Query.distinct_sort(said_at: :desc)
     |> Ash.Query.select([:author_person_id, :author_user_id, :said_at, :kind])
     |> Ash.read(actor: actor, tenant: tenant_id)
     |> case do

@@ -106,6 +106,32 @@ defmodule Alternera.Mcp.WorkToolsTest do
     assert Exception.message(error) =~ "Unknown sections"
   end
 
+  test "checks that are not the shape Hand over reads are refused", ctx do
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+
+    good = %{
+      "line" => "The order is in the ERP",
+      "test_ids" => [],
+      "note" => "40 orders",
+      "verdict" => nil,
+      "holds" => true
+    }
+
+    assert {:ok, _} = Submissions.plan(request, ctx.actor, %{checks: [good]})
+
+    for bad <- [
+          [Map.put(good, "holds", "yes")],
+          [Map.put(good, "test_ids", ["not-a-uuid"])],
+          [Map.put(good, "line", " ")],
+          [Map.put(good, "extra", 1)],
+          [Map.delete(good, "note")],
+          [good, good]
+        ] do
+      assert {:error, error} = Submissions.plan(request, ctx.actor, %{checks: bad})
+      assert Exception.message(error) =~ "check"
+    end
+  end
+
   test "plan_request sets what checks a line of What should happen", ctx do
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
 

@@ -910,14 +910,17 @@ defmodule Alternera.ExportImport.IntakeRecords do
             id = Map.get(ids, {pipeline, test}),
             do: id
           ),
-        "note" => check["note"],
-        "verdict" => check["verdict"],
+        "note" => text_or_nil(check["note"]),
+        "verdict" => text_or_nil(check["verdict"]),
         "holds" => check["holds"] != false
       }
     end
+    |> Enum.uniq_by(& &1["line"])
   end
 
   defp request_checks(_checks, _tenant_id), do: []
+  defp text_or_nil(text) when is_binary(text), do: text
+  defp text_or_nil(_other), do: nil
 
   defp test_ids([], _tenant_id), do: %{}
 
