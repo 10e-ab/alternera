@@ -83,6 +83,7 @@ defmodule AlterneraWeb.Admin.AssistantCard do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Assistant.Access
   alias Alternera.Assistant.Availability
   alias Alternera.Assistant.Backends
   alias Alternera.Assistant.Folders
@@ -316,10 +317,16 @@ defmodule AlterneraWeb.Admin.AssistantCard do
 
     default_record_tenant_id = (socket.assigns.tenant && socket.assigns.tenant.id) || ""
 
+    tenant_options = record_tenant_options()
+
     socket
     |> assign(:assistant_saved, saved)
     |> assign(:typed_api_keys, fn -> %{} end)
-    |> assign(:record_tenant_options, record_tenant_options())
+    |> assign(:record_tenant_options, tenant_options)
+    |> assign(
+      :own_backend_tenants,
+      Map.new(Map.keys(@api_key_fields), &{&1, Access.tenants_on_own_backend(&1, tenant_options)})
+    )
     |> assign(:agent_configured_path, Availability.configured_executable())
     |> assign(:agent_found?, Availability.found?())
     |> assign(:agent_executable, Availability.executable())
@@ -869,6 +876,7 @@ defmodule AlterneraWeb.Admin.AssistantCard do
   attr :version, :integer, required: true
   attr :stored?, :boolean, required: true
   attr :from_env?, :boolean, required: true
+  attr :own_tenants, :list, default: [], doc: "the tenants on their own key, `{id, name}`"
 
   defp assistant_key_field(assigns) do
     assigns =
@@ -912,9 +920,29 @@ defmodule AlterneraWeb.Admin.AssistantCard do
         checked={@form[@clear_field].value == "true"}
         class="mt-2"
       />
+      <.callout
+        :if={@own_tenants != []}
+        id={"#{@id_prefix}-own-tenants"}
+        kind={:info}
+        size={:sm}
+        class="mt-3"
+      >
+        <%= for {{tenant_id, name}, index} <- Enum.with_index(@own_tenants) do %>
+          {list_separator(index, length(@own_tenants))}<.link
+            navigate={~p"/tenants/#{tenant_id}?tenants_tab=assistant"}
+            class="font-medium underline"
+          >{name}</.link>
+        <% end %>
+        {if length(@own_tenants) == 1, do: "uses its", else: "use their"} own key and settings for this backend, so the key here is not used there.
+      </.callout>
     </div>
     """
   end
+
+  # The words before the `index`th of `count` names: "", ", " or " and ".
+  defp list_separator(0, _count), do: ""
+  defp list_separator(index, count) when index == count - 1, do: " and "
+  defp list_separator(_index, _count), do: ", "
 
   @doc """
   What a backend is, in one line under its name: what it calls and what it
