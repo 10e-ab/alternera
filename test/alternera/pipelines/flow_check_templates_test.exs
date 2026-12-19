@@ -9,13 +9,7 @@ defmodule Alternera.Pipelines.FlowCheckTemplatesTest do
   alias Alternera.Pipelines.FlowCheck
   alias Alternera.Plugin.RowError
   alias Alternera.Plugin.Template
-
-  # Wherever the SDK dependency lives: the alternera-sdk checkout under deps/
-  # or the one ALTERNERA_SDK_PATH names.
-  @sdk_lib Path.join(
-             Mix.Project.deps_paths()[:alternera_plugin_sdk],
-             "lib/alternera/plugin"
-           )
+  alias Alternera.Plugin.Variables
 
   defp set(value),
     do: %{
@@ -59,42 +53,25 @@ defmodule Alternera.Pipelines.FlowCheckTemplatesTest do
       assert message =~ "did you mean ${client_ip}?"
     end
 
-    # The vocabulary is written out by hand; this reads the names the
-    # resolver's own patterns and literals use (`Plugin.Variables`, and
-    # `Plugin.StepOutputs` for `${steps.…}`) and holds the two together.
+    # The vocabulary is written out by hand; this holds it to what
+    # `Plugin.Variables` fills: every name it lists is replaced, and the
+    # slips `check/1` names are left as written.
     test "the vocabulary is what the resolver substitutes" do
-      sources =
-        for file <- ~w(variables.ex step_outputs.ex),
-            do: File.read!(Path.join(@sdk_lib, file))
-
-      # `~r/\$\{var\.`, `~r/\$\{(input|context)\.` and `"${client_ip}"`.
-      pattern = Regex.compile!(~S<~r/\\\$\\\{\(?([a-z_|]+)|"\$\{([a-z_]+)\}">)
-
-      found =
-        for source <- sources,
-            [_ | groups] <- Regex.scan(pattern, source),
-            group <- groups,
-            name <- String.split(group, "|"),
-            name != "",
-            into: MapSet.new(),
-            do: name
-
       %{facts: facts, namespaces: namespaces, error_fields: error_fields} =
         Template.vocabulary()
 
-      assert found == MapSet.new(facts ++ namespaces)
+      references =
+        Enum.map(facts, &"${#{&1}}") ++
+          Enum.map(namespaces -- ["error", "steps"], &"${#{&1}.x}") ++
+          ["${steps.a.b}", "${error.outputs.x}"] ++
+          Enum.map(error_fields -- ["outputs"], &"${error.#{&1}}")
 
-      # `~r/\$\{error\.(type|message|…)` and `~r/\$\{error\.outputs\.`.
-      error_pattern = Regex.compile!(~S"\\\$\\\{error\\\.\(?([a-z_|]+)")
+      for reference <- references,
+          do: refute(Variables.resolve(reference, %{}) == reference, reference)
 
-      found_fields =
-        for source <- sources,
-            [_, group] <- Regex.scan(error_pattern, source),
-            name <- String.split(group, "|"),
-            into: MapSet.new(),
-            do: name
-
-      assert found_fields == MapSet.new(error_fields)
+      for slip <- ~w(${vars.x} ${request.method} ${step.a.b} ${clientip} ${header.x}
+                     ${caller.x} ${error.mesage} ${input} ${steps.a}),
+          do: assert(Variables.resolve(slip, %{}) == slip, slip)
     end
 
     test "an error field is checked too, its fixed names known" do

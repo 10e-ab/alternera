@@ -332,7 +332,7 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
 under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
-(`~> 0.10.3` for `alternera_plugin_sdk`, `~> 0.10.1` for
+(`~> 0.10.4` for `alternera_plugin_sdk`, `~> 0.10.1` for
 `alternera_plugin_editor` and `alternera_ui_kit`, `~> 0.10.0` for the two
 resource packages),
 or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
