@@ -107,13 +107,48 @@ defmodule Alternera.Intakes.Built do
         %{"line" => line, "test_ids" => [], "note" => nil, "verdict" => nil, "holds" => true}
 
   @doc """
+  The ids of the tests a line may be checked with: the enabled tests of
+  the pipelines linked to the request (`links`, resolved), as `built/3`
+  offers them in `choices`.
+  """
+  @spec choice_ids(String.t(), [map()]) :: [String.t()]
+  def choice_ids(tenant_id, links) do
+    pipeline_ids =
+      for %{link: %{kind: :pipeline, target_id: id}, exists?: true} <- links, do: id
+
+    if pipeline_ids == [] do
+      []
+    else
+      PipelineTest
+      |> Ash.Query.filter(pipeline_id in ^pipeline_ids and enabled == true)
+      |> Ash.Query.select([:id])
+      |> Ash.read(tenant: tenant_id, authorize?: false)
+      |> case do
+        {:ok, tests} ->
+          Enum.map(tests, &to_string(&1.id))
+
+        {:error, error} ->
+          Logger.error(
+            "Intakes: failed to read the tests of pipelines #{inspect(pipeline_ids)} in " <>
+              "#{tenant_id}: #{inspect(error)}"
+          )
+
+          []
+      end
+    end
+  end
+
+  @doc """
   `checks` with `line`'s check replaced by `attrs` (`test_ids`, `note`,
   `verdict`, `holds`, string or atom keys): `{:ok, checks}`, the line's
   check dropped when it names no test, no note and no verdict, or
-  `{:error, message}` for a test id that is not a UUID or an empty line.
+  `{:error, message}` for an empty line, a test id that is not a UUID, or
+  a test that is not among `allowed` (`choice_ids/2`: the tests of the
+  pipelines linked to the request).
   """
-  @spec put_check([map()], String.t(), map()) :: {:ok, [map()]} | {:error, String.t()}
-  def put_check(checks, line, attrs) do
+  @spec put_check([map()], String.t(), map(), [String.t()]) ::
+          {:ok, [map()]} | {:error, String.t()}
+  def put_check(checks, line, attrs, allowed) do
     line = String.trim(to_string(line || ""))
     ids = attrs |> get(:test_ids) |> List.wrap() |> Enum.map(&to_string/1) |> Enum.uniq()
 
@@ -123,6 +158,10 @@ defmodule Alternera.Intakes.Built do
 
       bad = Enum.find(ids, &(Ecto.UUID.cast(&1) == :error)) ->
         {:error, "#{inspect(bad)} is not a test id."}
+
+      bad = Enum.find(ids, &(&1 not in allowed)) ->
+        {:error,
+         "#{bad} is not a test of a pipeline linked to this request: link the pipeline first."}
 
       true ->
         check = %{

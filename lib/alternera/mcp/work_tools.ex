@@ -401,15 +401,25 @@ defmodule Alternera.Mcp.WorkTools do
   defp checks(_request, nil), do: {:ok, nil}
 
   defp checks(request, given) do
-    Enum.reduce_while(given, {:ok, request.checks}, fn check, {:ok, acc} ->
-      check = stringify(check)
+    given = Enum.map(given, &stringify/1)
 
-      case Built.put_check(acc, check["line"], %{
-             test_ids: check["tests"],
-             note: check["note"],
-             verdict: check["verdict"],
-             holds: check["holds"]
-           }) do
+    allowed =
+      if Enum.any?(given, &(List.wrap(&1["tests"]) != [])),
+        do: Built.choice_ids(request.tenant_id, Submissions.resolve_links(request)),
+        else: []
+
+    Enum.reduce_while(given, {:ok, request.checks}, fn check, {:ok, acc} ->
+      case Built.put_check(
+             acc,
+             check["line"],
+             %{
+               test_ids: check["tests"],
+               note: check["note"],
+               verdict: check["verdict"],
+               holds: check["holds"]
+             },
+             allowed
+           ) do
         {:ok, acc} -> {:cont, {:ok, acc}}
         {:error, message} -> {:halt, {:error, message}}
       end

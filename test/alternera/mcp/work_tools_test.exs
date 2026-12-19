@@ -12,7 +12,9 @@ defmodule Alternera.Mcp.WorkToolsTest do
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.People
   alias Alternera.Mcp.WorkTools
+  alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTest
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -105,7 +107,37 @@ defmodule Alternera.Mcp.WorkToolsTest do
   end
 
   test "plan_request sets what checks a line of What should happen", ctx do
-    test_id = Ecto.UUID.generate()
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
+
+    test =
+      Ash.create!(
+        PipelineTest,
+        %{
+          pipeline_id: pipeline.id,
+          name: "accepts a paid order",
+          input: %{"method" => "POST", "url" => "http://shop.example/orders"}
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    test_id = test.id
+
+    # A test of a pipeline the request does not link is refused.
+    assert {:error, error} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [%{"line" => "The order is in the ERP", "tests" => [test_id]}]
+               },
+               ctx
+             )
+
+    assert Exception.message(error) =~ "not a test of a pipeline linked to this request"
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    {:ok, _link} = Submissions.link(request, ctx.actor, :pipeline, pipeline.id)
 
     assert {:ok, %{checks: [check]}} =
              run(

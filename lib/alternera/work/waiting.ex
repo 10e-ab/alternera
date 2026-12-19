@@ -8,23 +8,26 @@ defmodule Alternera.Work.Waiting do
   Something waits on a person when
     * a task not done is given to them, or to their login (`:task`; late
       when its due day has passed);
-    * a submitted request asks them for a yes they have not given
-      (`:yes`, `Intakes.Owners.asks/1`);
+    * a submitted request names a system they decide about, and that
+      system has not said yes (`:yes`, as `Intakes.Owners.asks/1` reads it);
     * a request they asked for needs information from them (`:answer`).
 
   They were last heard from at the newest message they said: written by
   them in People (`author_person_id`), or typed here by their login
   (`author_user_id`). How (`:mail`, `:call`, ...) is the message's kind.
 
-  Everything is read as `actor`, so a reader sees only what they may.
+  Everything is read as `actor`, so a reader sees only what they may, and
+  only for the people asked about: their open tasks, the requests their
+  logins asked for, and the submitted requests only when one of them
+  decides about a system.
   """
 
   require Logger
 
   alias Alternera.Conversations.Message
-  alias Alternera.Intakes.Owners
-  alias Alternera.Intakes.Submissions
-  alias Alternera.Work.Tasks
+  alias Alternera.Intakes.Intake
+  alias Alternera.Landscape.People
+  alias Alternera.Work.Task
 
   require Ash.Query
 
@@ -53,8 +56,18 @@ defmodule Alternera.Work.Waiting do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
+  # The open tasks given to these people or to their logins, and no other.
   defp tasks(tenant_id, actor, ids, by_user, today) do
-    case Tasks.list(tenant_id, actor, %{open: true}) do
+    person_ids = MapSet.to_list(ids)
+    user_ids = Map.keys(by_user)
+
+    Task
+    |> Ash.Query.filter(state != :done)
+    |> Ash.Query.filter(assignee_person_id in ^person_ids or assignee_user_id in ^user_ids)
+    |> Ash.Query.select([:title, :due_on, :assignee_person_id, :assignee_user_id])
+    |> Ash.Query.sort(due_on: :asc_nils_last, inserted_at: :asc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
       {:ok, tasks} ->
         for task <- tasks,
             person_id = task_person(task, ids, by_user),
@@ -87,31 +100,69 @@ defmodule Alternera.Work.Waiting do
     end
   end
 
-  defp requests(tenant_id, actor, ids, by_user) do
-    yeses =
-      for intake <- read_requests(tenant_id, actor, "submitted"),
-          ask <- asks(intake),
-          is_nil(ask.yes),
-          MapSet.member?(ids, ask.decider_id),
-          uniq: true do
-        {ask.decider_id, request_item(:yes, intake)}
-      end
+  defp requests(tenant_id, actor, ids, by_user),
+    do: yeses(tenant_id, actor, ids) ++ answers(tenant_id, actor, by_user)
 
-    answers =
-      for intake <- read_requests(tenant_id, actor, "needs_information"),
-          person_id = Map.get(by_user, intake.requester_id),
-          person_id != nil do
-        {person_id, request_item(:answer, intake)}
-      end
+  # A submitted request waits on the decider of each system it names that
+  # has not said yes (as `Intakes.Owners.asks/1` reads it). The deciders
+  # are read once, and only requests are read when one of these people
+  # decides about a system.
+  defp yeses(tenant_id, actor, ids) do
+    case People.deciders(tenant_id, actor) do
+      {:ok, deciders} ->
+        decides =
+          for {system_id, %{id: person_id}} <- deciders,
+              MapSet.member?(ids, person_id),
+              into: %{},
+              do: {system_id, person_id}
 
-    yeses ++ answers
+        if decides == %{} do
+          []
+        else
+          for intake <- read_requests(tenant_id, actor, :submitted, nil),
+              %{"id" => system_id} <- intake.systems || [],
+              person_id = Map.get(decides, system_id),
+              person_id != nil,
+              is_nil(Map.get(intake.yeses || %{}, system_id)),
+              uniq: true do
+            {person_id, request_item(:yes, intake)}
+          end
+        end
+
+      {:error, error} ->
+        Logger.error("People: failed to read the deciders of #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  # A request that needs information waits on its requester.
+  defp answers(_tenant_id, _actor, by_user) when by_user == %{}, do: []
+
+  defp answers(tenant_id, actor, by_user) do
+    for intake <- read_requests(tenant_id, actor, :needs_information, Map.keys(by_user)),
+        person_id = Map.get(by_user, intake.requester_id),
+        person_id != nil do
+      {person_id, request_item(:answer, intake)}
+    end
   end
 
   defp request_item(kind, intake),
     do: %{kind: kind, title: intake.title, path: "/requests/#{intake.id}", late: false}
 
-  defp read_requests(tenant_id, actor, status) do
-    case Submissions.list(tenant_id, actor, %{status: status}) do
+  # The requests in `status`, with only what the items need; those asked
+  # for by `requester_ids` when given.
+  defp read_requests(tenant_id, actor, status, requester_ids) do
+    Intake
+    |> Ash.Query.filter(status == ^status)
+    |> then(fn query ->
+      if requester_ids,
+        do: Ash.Query.filter(query, requester_id in ^requester_ids),
+        else: query
+    end)
+    |> Ash.Query.select([:title, :systems, :yeses, :requester_id])
+    |> Ash.Query.sort(submitted_at: :asc_nils_last, inserted_at: :asc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
       {:ok, intakes} ->
         intakes
 
@@ -120,17 +171,6 @@ defmodule Alternera.Work.Waiting do
           "People: failed to read the #{status} requests of #{tenant_id}: #{inspect(error)}"
         )
 
-        []
-    end
-  end
-
-  defp asks(intake) do
-    case Owners.asks(intake) do
-      {:ok, asks} ->
-        asks
-
-      {:error, error} ->
-        Logger.error("People: failed to read who is asked on #{intake.id}: #{inspect(error)}")
         []
     end
   end

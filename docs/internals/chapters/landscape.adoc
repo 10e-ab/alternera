@@ -444,10 +444,13 @@ under the same rules as the system pages; `get_system` lists the system's
 
 What waits on a person and when they were last heard from come from
 `Work.Waiting` (in the Work boundary, which may read requests, tasks and
-messages), read as the viewer. `on/3` takes the tenant's open tasks given
-to a person or their login (late when the due day has passed), the
-submitted requests whose `Intakes.Owners.asks/1` entry for them has no yes,
-and the requests in `needs_information` they asked for. `last_heard/3`
+messages), read as the viewer, and only for the people asked about. `on/3`
+takes the open tasks given to them or their logins (late when the due day
+has passed); the submitted requests that name a system one of them
+decides about and that has no yes from it, read only when one of them
+decides about a system (the deciders read once, as `Intakes.Owners.asks/1`
+reads them); and the requests in `needs_information` their logins asked
+for. Each read selects only the columns the items need. `last_heard/3`
 takes the newest message whose `author_person_id` is the person or whose
 `author_user_id` is their login, the assistant's own left out, and its
 kind says how ("by mail", "on a call", "in Alternera"). The People list

@@ -102,7 +102,7 @@ requester wrote under **What should happen** (a list's bullets and
 numbers are left off; a request type without that question is checked
 against its first long-text answer). **Set** on a row picks the tests
 that check the line, from the tests of the pipelines linked to the
-request, and takes a note on what else checks it ("40 orders in the test
+request (the assistant, too, may name only those), and takes a note on what else checks it ("40 orders in the test
 environment") and, when tests do not settle it, a result in words that
 passes or falls short. **Checked by** names the tests and the note.
 **Result** says **Passes** in sky blue when every test passed, **Fails**

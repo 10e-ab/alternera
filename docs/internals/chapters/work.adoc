@@ -124,8 +124,10 @@ long-text one), split on line breaks with a list's bullets and numbers
 taken off. What checks a line is the intake's `checks`, one map per
 line keyed by the line's text (`line`, `test_ids`, `note`, `verdict`,
 `holds`), written through the `:plan` action from the tab's Set form or
-`plan_request`'s `checks`, both through `Intakes.Built.put_check/3`,
-which drops a check left empty. `Built.result/2` decides a line: a
+`plan_request`'s `checks`, both through `Intakes.Built.put_check/4`,
+which drops a check left empty and refuses a test that is not among
+`Built.choice_ids/2`, the enabled tests of the pipelines linked to the
+request. `Built.result/2` decides a line: a
 failing test (failed, stopped matching, answered by another, error)
 fails it whatever was written; else a written verdict decides, a pass
 unless `holds` is false; else all tests passed is a pass, and a test

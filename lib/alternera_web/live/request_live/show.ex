@@ -498,7 +498,13 @@ defmodule AlterneraWeb.RequestLive.Show do
       holds: params["holds"] != "false"
     }
 
-    case Built.put_check(request.checks, params["line"], attrs) do
+    allowed =
+      case socket.assigns[:built] do
+        %{choices: choices} -> Enum.map(choices, & &1.id)
+        _ -> Built.choice_ids(socket.assigns.tenant_id, socket.assigns.links)
+      end
+
+    case Built.put_check(request.checks, params["line"], attrs, allowed) do
       {:ok, checks} ->
         socket |> assign(:checking, nil) |> plan(%{checks: checks}, "the checks")
 
