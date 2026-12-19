@@ -140,6 +140,20 @@ defmodule Alternera.Assistant.Access do
   def tenant_problem(tenant_id, id), do: tenant_problem_in(TenantConfig.get(tenant_id), id)
 
   @doc """
+  Of `tenants` (`{id, name}` pairs), those that run API backend `id` on
+  their own settings and key (`source/3` is `:tenant` there for everyone),
+  so the installation's key and settings are not used in them. Empty
+  without `:multi_user`, and for the coding agent.
+  """
+  @spec tenants_on_own_backend(String.t(), [{String.t(), String.t()}]) ::
+          [{String.t(), String.t()}]
+  def tenants_on_own_backend(id, tenants) do
+    if tenant_backends?() and Backends.kind(id) == :api,
+      do: Enum.filter(tenants, fn {tenant_id, _name} -> tenant_problem(tenant_id, id) == nil end),
+      else: []
+  end
+
+  @doc """
   The backend a new conversation of `user` in `tenant_id` runs on: their
   choice (`assistant_backend`) when offered, else the tenant's default, else
   the installation's, else the first offered; nil when none is.
