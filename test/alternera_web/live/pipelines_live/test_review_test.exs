@@ -531,6 +531,11 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
     bob_view = open_page(log_in_user(build_conn(), bob))
 
     ada_view |> element("#pipelines-review-failures") |> render_click()
+    # The click opens the review with `send_update`, which the page handles
+    # after the click's reply: until a render waits for it, Ada's opening
+    # (a run of the tests, the join, the claim) races Bob's, and when his
+    # claim lands first he is the one on the first item.
+    assert has_element?(ada_view, "#pipeline-test-review-position", "1 of 2")
     bob_view |> element("#pipelines-review-failures") |> render_click()
 
     # Bob's claim passes over the item Ada is on.
