@@ -116,6 +116,33 @@ progress. **Hand over and mark as done** posts the message as a note in
 the request's conversation and transitions to `:done` with it as the
 note.
 
+Hand over's tables are read only while that tab is open. The "What
+should happen" lines are `Builder.asked_lines/1`: the answer
+`Builder.what_should_happen/1` picks (the field whose key has "happen",
+which every shipped type has as `what_should_happen`, else the first
+long-text one), split on line breaks with a list's bullets and numbers
+taken off. What checks a line is the intake's `checks`, one map per
+line keyed by the line's text (`line`, `test_ids`, `note`, `verdict`,
+`holds`), written through the `:plan` action from the tab's Set form or
+`plan_request`'s `checks`, both through `Intakes.Built.put_check/3`,
+which drops a check left empty. `Built.result/2` decides a line: a
+failing test (failed, stopped matching, answered by another, error)
+fails it whatever was written; else a written verdict decides, a pass
+unless `holds` is false; else all tests passed is a pass, and a test
+not run leaves it not run. A check whose line is no longer in the
+answer stays stored and is not shown.
+
+What was built is `Intakes.Built.built/3` over the resolved links: a
+pipeline's environments are those of `EnvironmentReleases.overview/1`
+whose `items` carry it, and its kind names the highest-numbered release
+among them, else the revision it runs. The tests row counts the linked
+pipelines' enabled tests, read as the system actor, with their outcomes
+from `PipelineTests.latest_results/2`; the same read takes in any other
+test a check names, for its name and outcome. An export carries the
+checks with their tests by pipeline and test name
+(`ExportImport.IntakeRecords`), and the import names the target's test
+of those names.
+
 === MCP and export
 
 `Mcp.WorkTools` offers `list_tasks`, `add_task`, `update_task`,

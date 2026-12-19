@@ -101,6 +101,28 @@ defmodule Alternera.Plugins.RaiseAlertTest do
     assert alert.ended_how =~ "orders-to-erp"
   end
 
+  test "kept and lost go on the alert, raised again replace them, and an end sets them", ctx do
+    settings = %{"title" => "Orders wait", "kept" => "23 orders", "lost" => "Nothing"}
+    run(ctx.tenant.id, settings)
+
+    {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+    assert alert.data == %{"kept" => "23 orders", "lost" => "Nothing"}
+
+    run(ctx.tenant.id, Map.put(settings, "kept", "24 orders"))
+    {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+    assert alert.data["kept"] == "24 orders"
+
+    # A blank figure is not set; an end step without figures leaves them.
+    run(ctx.tenant.id, %{"title" => "Orders wait", "kept" => " "})
+    {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+    assert alert.data["kept"] == "24 orders"
+
+    run(ctx.tenant.id, %{"title" => "Orders wait", "action" => "end", "kept" => "0 orders"})
+    {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+    assert alert.state == :over
+    assert alert.data == %{"kept" => "0 orders", "lost" => "Nothing"}
+  end
+
   test "the step adds a system and leaves out the host", ctx do
     run(ctx.tenant.id, %{"title" => "Down", "also_about" => "erp", "leave_out" => "h"})
 

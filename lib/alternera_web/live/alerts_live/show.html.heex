@@ -105,53 +105,70 @@
                 <.callout kind={:error}>
                   The calls to {hd(@systems).name} could not be read.
                 </.callout>
-              <% %{summary: summary} -> %>
-                <% bars = hours(summary) %>
-                <% max = bars |> Enum.map(&elem(&1, 0)) |> Enum.max(fn -> 0 end) %>
-                <%= if max == 0 do %>
-                  <p class="alternera-page-note">
-                    No recorded calls to {hd(@systems).name} in these 24 hours.
+              <% %{recent: recent} -> %>
+                <%= if recent.calls == 0 do %>
+                  <p class="alternera-page-note" id="alert-calls-quiet">
+                    No recorded calls to {hd(@systems).name} {hour_words(@alert)}.
                   </p>
                 <% else %>
+                  <% max = recent.minutes |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end) %>
                   <div
                     class="alternera-stack-bars"
+                    id="alert-chart"
                     role="img"
-                    aria-label={"Calls to #{hd(@systems).name} per hour, failed ones apart"}
+                    aria-label={"Calls to #{hd(@systems).name} per minute, refused and answered"}
                   >
                     <span
-                      :for={{calls, failed} <- bars}
-                      title={"#{calls} calls, #{failed} failed"}
+                      :for={{at, calls, refused} <- recent.minutes}
+                      title={"#{minute_clock(at)}: #{calls_word(calls)}, #{refused} refused"}
                     >
-                      <i class="ok" style={"height:#{bar_height(calls - failed, max)}px"}></i>
-                      <i class="bad" style={"height:#{bar_height(failed, max)}px"}></i>
+                      <i class="ok" style={"height:#{bar_height(calls - refused, max)}px"}></i>
+                      <i class="bad" style={"height:#{bar_height(refused, max)}px"}></i>
                     </span>
                   </div>
-                  <div class="alternera-chart-axis" aria-hidden="true">
-                    <span>24 hours before</span><span>{if @alert.state == :over,
-                      do: "when it ended",
-                      else: "now"}</span>
+                  <div class="alternera-chart-axis relative" aria-hidden="true">
+                    <span>{recent.minutes |> hd() |> elem(0) |> minute_clock()}</span>
+                    <%= case first_refused(recent) do %>
+                      <% {time, left} when left >= 12 and left <= 85 -> %>
+                        <span
+                          class="absolute"
+                          style={"left:#{left}%"}
+                          id="alert-chart-first-refused"
+                        >{time}</span>
+                      <% _ -> %>
+                    <% end %>
+                    <span>{if @alert.state == :over, do: "when it ended", else: "now"}</span>
                   </div>
                 <% end %>
                 <div class="alternera-legend">
-                  <span><i style="background:#ea580c"></i>Failed</span>
+                  <span><i style="background:#ea580c"></i>Refused</span>
                   <span><i style="background:#93c5fd"></i>Answered</span>
-                  <span>Calls to {hd(@systems).name} per hour</span>
+                  <span>Calls to {hd(@systems).name} per minute, {hour_words(@alert, :short)}</span>
                 </div>
             <% end %>
           </div>
 
           <%= case @calls do %>
-            <% %{summary: %{flows: [_ | _] = flows}, names: names} -> %>
+            <% %{recent: recent, names: names} -> %>
               <h3 class="alternera-group-label">What it touches</h3>
               <div class="alternera-card p-4 mb-4" id="alert-touches">
-                <ul class="space-y-1 text-sm">
-                  <li :for={flow <- flows}>
-                    <b>{if flow.pipeline_id,
-                      do: Map.get(names, flow.pipeline_id, "A pipeline"),
-                      else: "Calls no pipeline touched"}</b>
-                    <span class="alternera-page-note">· {flow.calls} calls, {flow.failed} failed in 24 hours</span>
+                <ul :if={recent.flows != []} class="alternera-facts" style="margin:0">
+                  <li
+                    :for={flow <- recent.flows}
+                    id={"alert-touches-#{flow.pipeline_id || "none"}"}
+                    data-kind={if flow.refused > 0, do: "warn", else: "ok"}
+                  >
+                    <div>
+                      <b>{if flow.pipeline_id,
+                        do: Map.get(names, flow.pipeline_id, "A pipeline"),
+                        else: "Calls not through a pipeline"}</b>
+                      <span>· {flow_line(flow)} {hour_words(@alert)}</span>
+                    </div>
                   </li>
                 </ul>
+                <p :if={recent.flows == []} class="alternera-page-note" id="alert-touches-none">
+                  Nothing: no recorded calls to {hd(@systems).name} {hour_words(@alert)}.
+                </p>
               </div>
             <% _ -> %>
           <% end %>
@@ -169,6 +186,39 @@
               </li>
             </ol>
           </div>
+
+          <%= case @calls do %>
+            <% %{recent: %{hosts: [_ | _]} = recent} -> %>
+              <h3 class="alternera-group-label">The last refused call</h3>
+              <%= if call = recent.last_refused do %>
+                <.code_block
+                  id="alert-last-call"
+                  label="The last refused call"
+                  title="Copy the call"
+                  phx-no-format
+                >{call.method} {call.url}
+{status_line(call)}{if call.body, do: "\n" <> call.body}</.code_block>
+                <p class="alternera-page-note mt-2 mb-4" id="alert-last-call-links">
+                  At {clock(call.at)} ·
+                  <.link
+                    navigate={call_path(recent, @tenant_id, @current_user)}
+                    class="alternera-link"
+                    id="alert-last-call-monitor"
+                  >Open it in Monitor</.link>
+                  ·
+                  <.link
+                    navigate={refused_path(recent, @tenant_id, @current_user)}
+                    class="alternera-link"
+                    id="alert-refused-monitor"
+                  >Open the refused calls in Monitor</.link>
+                </p>
+              <% else %>
+                <p class="alternera-page-note mb-4" id="alert-last-call-none">
+                  No call to {hd(@systems).name} was refused {since_words(recent)}.
+                </p>
+              <% end %>
+            <% _ -> %>
+          <% end %>
 
           <.link
             :for={system <- @systems}
@@ -478,21 +528,25 @@
         <.rail_card title="In short" id="alert-short">
           <dl class="alternera-rail-props">
             <%= case @calls do %>
-              <% %{summary: %{} = s} -> %>
-                <dt>Failed</dt><dd>{s.failed} calls</dd>
-                <dt>Calls</dt><dd>{s.calls} in 24 hours</dd>
+              <% %{recent: recent} -> %>
+                <dt>Refused</dt>
+                <dd id="alert-refused">
+                  {calls_word(recent.refused_since)}{if !recent.whole_alert?,
+                    do: " in the last 24 hours"}
+                </dd>
               <% _ -> %>
+            <% end %>
+            <%!-- What its pipeline says it keeps and lost ("Raise an alert"'s
+                  kept and lost), only when it said so. --%>
+            <%= if kept = figure(@alert, "kept") do %>
+              <dt>Kept</dt><dd id="alert-kept">{kept}</dd>
+            <% end %>
+            <%= if lost = figure(@alert, "lost") do %>
+              <dt>Lost</dt><dd id="alert-lost">{lost}</dd>
             <% end %>
             <dt>Opened</dt><dd>{day(@alert.opened_at)}</dd>
             <dt>Before</dt>
-            <dd>
-              {case length(@before) do
-                0 -> "Never"
-                1 -> "Once"
-                2 -> "Twice"
-                n -> "#{n} times"
-              end}
-            </dd>
+            <dd id="alert-before-count">{before_words(@before)}</dd>
           </dl>
         </.rail_card>
 

@@ -148,6 +148,60 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert again.intakes.unchanged == 1, inspect(again.intakes)
   end
 
+  test "a request's checks name their tests by pipeline and test name", ctx do
+    source_test =
+      pipeline_test!(ctx.source, pipeline_id(ctx.source, "Orders"), "accepts an order")
+
+    target_test = pipeline_test!(ctx.target, ctx.target_pipeline.id, "accepts an order")
+
+    {:ok, [listed]} = Submissions.list(ctx.source.id, ctx.source_admin, %{})
+    {:ok, intake} = Submissions.get(ctx.source.id, ctx.source_admin, listed.id)
+
+    {:ok, _} =
+      Submissions.plan(intake, ctx.source_admin, %{
+        checks: [
+          %{
+            "line" => "The order is sent",
+            "test_ids" => [source_test.id, Ecto.UUID.generate()],
+            "note" => "Read by Anna",
+            "verdict" => nil,
+            "holds" => true
+          }
+        ]
+      })
+
+    {:ok, %{intakes: [doc]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+
+    assert [%{"line" => "The order is sent", "tests" => [%{"pipeline" => "Orders"}]}] =
+             doc["checks"]
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only)
+
+    assert results.intakes.created == 1, inspect(results.intakes)
+
+    {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
+
+    assert [%{"line" => "The order is sent", "test_ids" => [id], "note" => "Read by Anna"}] =
+             imported.checks
+
+    assert id == to_string(target_test.id)
+  end
+
+  defp pipeline_test!(tenant, pipeline_id, name) do
+    Ash.create!(
+      Alternera.Testing.PipelineTest,
+      %{
+        pipeline_id: pipeline_id,
+        name: name,
+        input: %{"method" => "GET", "url" => "http://orders.example/"}
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+  end
+
   test "intakes are left out unless the export asks, or when the import leaves them out", ctx do
     {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
     assert results.intake_types.created == 1

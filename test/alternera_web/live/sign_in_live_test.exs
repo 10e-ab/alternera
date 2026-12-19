@@ -119,29 +119,61 @@ defmodule AlterneraWeb.SignInLiveTest do
       %{admin: admin}
     end
 
-    test "renders the stock email sign-in with the reset link", %{conn: conn} do
+    test "asks for the address first, with a link or a password", %{conn: conn} do
       {:ok, view, html} = live(conn, "/sign-in")
 
-      assert has_element?(view, "input[name='user[email]'][type='email']")
-      assert html =~ "Forgot your password?"
+      assert has_element?(view, "#sign-in-form input[name='user[email]'][type='email']")
+      assert has_element?(view, "#sign-in-send-link", "Send me a link")
+      assert has_element?(view, "#sign-in-use-password", "Use a password")
+      refute has_element?(view, "#sign-in-password")
+      refute html =~ "Forgot your password?"
       refute has_element?(view, "#free-mode-sign-in-form")
+
+      # The password field shows under the address the user typed, with no
+      # look-up: the page never tells who signs in with a password.
+      view
+      |> form("#sign-in-form", user: %{email: "someone@example.com"})
+      |> render_submit(%{"way" => "password"})
+
+      assert has_element?(view, "#sign-in-password")
+      assert has_element?(view, "#sign-in-email[value='someone@example.com']")
+      assert has_element?(view, "#sign-in-submit", "Sign in")
+      assert has_element?(view, "#sign-in-send-link", "Send me a link instead")
+      assert has_element?(view, "#sign-in-forgot", "Forgot your password?")
+      refute has_element?(view, "#sign-in-error")
     end
 
-    # Overrides are compile-time, but the override LIST is a runtime assign:
-    # SignInLive puts AuthOverrides.EmailDisabled in front of it, which turns
-    # off the library's own reset switch (toggle AND request form).
-    test "offers no password reset while email is off", %{conn: conn} do
+    test "with email off the password shows at once and no reset is offered", %{conn: conn} do
       Alternera.SystemSettings.put_test_override(:email, %{enabled: false})
 
       {:ok, view, html} = live(conn, "/sign-in")
 
-      assert has_element?(view, "input[name='user[email]'][type='email']")
-      assert has_element?(view, "#user-password-sign-in-with-password")
+      assert has_element?(view, "#sign-in-email")
+      assert has_element?(view, "#sign-in-password")
+      refute has_element?(view, "#sign-in-send-link")
+      refute has_element?(view, "#sign-in-use-password")
       refute html =~ "Forgot your password?"
-      refute has_element?(view, "form#user-password-request-password-reset-token")
-      # Still the stock page, not the free-mode one.
       refute has_element?(view, "#free-mode-sign-in-form")
       refute html =~ "alternera.reset_admin_password"
+    end
+
+    test "a wrong password gets the same answer as an unknown address", %{
+      conn: conn,
+      admin: admin
+    } do
+      Alternera.SystemSettings.put_test_override(:email, %{enabled: false})
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      for email <- [to_string(admin.email), "nobody@example.com"] do
+        view
+        |> form("#sign-in-form", user: %{email: email, password: "wrong-password"})
+        |> render_submit(%{"way" => "sign_in"})
+
+        assert view |> element("#sign-in-error") |> render() =~
+                 "Incorrect mail address or password"
+
+        assert has_element?(view, "#sign-in-email[value='#{email}']")
+      end
     end
 
     test "/reset goes back to sign-in, saying nothing, while email is off", %{conn: conn} do
@@ -157,20 +189,19 @@ defmodule AlterneraWeb.SignInLiveTest do
       assert has_element?(view, "form#user-password-request-password-reset-token")
     end
 
-    test "the stock form posts the sign-in token instead of redirecting with it", %{
+    test "the password posts the sign-in token instead of redirecting with it", %{
       conn: conn,
       admin: admin
     } do
+      Alternera.SystemSettings.put_test_override(:email, %{enabled: false})
       {:ok, view, _html} = live(conn, "/sign-in")
 
       view
-      |> form("#user-password-sign-in-with-password",
-        user: %{email: to_string(admin.email), password: @password}
-      )
-      |> render_submit()
+      |> form("#sign-in-form", user: %{email: to_string(admin.email), password: @password})
+      |> render_submit(%{"way" => "sign_in"})
 
-      token_form = "#user-password-sign-in-with-password-sign-in-with-token"
-      assert has_element?(view, token_form)
+      token_form = "#sign-in-with-token-form"
+      assert has_element?(view, "#{token_form}[method='post']")
 
       conn = follow_trigger_action(form(view, token_form), conn)
 
@@ -189,15 +220,14 @@ defmodule AlterneraWeb.SignInLiveTest do
       {:ok, view, _html} = live(conn, "/sign-in")
 
       view
-      |> form("#user-password-sign-in-with-password",
-        user: %{email: to_string(admin.email), password: @password}
-      )
-      |> render_submit()
+      |> form("#sign-in-form", user: %{email: to_string(admin.email)})
+      |> render_submit(%{"way" => "password"})
 
-      follow_trigger_action(
-        form(view, "#user-password-sign-in-with-password-sign-in-with-token"),
-        conn
-      )
+      view
+      |> form("#sign-in-form", user: %{email: to_string(admin.email), password: @password})
+      |> render_submit(%{"way" => "sign_in"})
+
+      follow_trigger_action(form(view, "#sign-in-with-token-form"), conn)
 
       reloaded =
         Ash.get!(Alternera.Accounts.User, admin.id,
@@ -213,7 +243,7 @@ defmodule AlterneraWeb.SignInLiveTest do
     # after a reconnect). Assert the id and drive both of its events, so the
     # replacement can't silently rot against the library component.
     test "the password-reset request form has a DOM id and handles its events", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/sign-in")
+      {:ok, view, _html} = live(conn, "/reset")
 
       reset_form = "form#user-password-request-password-reset-token"
       assert has_element?(view, reset_form)
@@ -268,24 +298,23 @@ defmodule AlterneraWeb.SignInLiveTest do
       refute has_element?(view, "#free-mode-sign-in-with-token-form input[name='token'][value]")
     end
 
-    test "the licensed page shows it on the password field", %{conn: conn, admin: admin} do
+    test "the licensed page says so instead of calling the password wrong", %{
+      conn: conn,
+      admin: admin
+    } do
       Alternera.Licensing.put_test_override(:pro, true)
+      Alternera.SystemSettings.put_test_override(:email, %{enabled: false})
       {:ok, view, _html} = live(conn, "/sign-in")
 
       for password <- ["wrong-password", "wrong-password", @password] do
         view
-        |> form("#user-password-sign-in-with-password",
-          user: %{email: to_string(admin.email), password: password}
-        )
-        |> render_submit()
+        |> form("#sign-in-form", user: %{email: to_string(admin.email), password: password})
+        |> render_submit(%{"way" => "sign_in"})
       end
 
-      assert render(view) =~ "Too many sign-in attempts"
+      assert view |> element("#sign-in-error") |> render() =~ "Too many sign-in attempts"
       # The token input only gets a value once a sign-in succeeds.
-      refute has_element?(
-               view,
-               "#user-password-sign-in-with-password-sign-in-with-token input[name='token'][value]"
-             )
+      refute has_element?(view, "#sign-in-with-token-form input[name='token'][value]")
     end
 
     test "the form POST counts failures per client address", %{conn: conn, admin: admin} do

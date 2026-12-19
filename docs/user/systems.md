@@ -155,15 +155,21 @@ the system.
 and **Good to know**, each edited in place the same way, and **How it is
 connected**: a picture of the clients and pipelines that called the system
 in the last 7 days. **Open in assistant** asks the assistant about the
-system, for instance to draft these texts.
+system, for instance to draft these texts. **New request about the …**
+opens [a new request](work.md) with the system already named on it.
 
 **Connections** lists:
 
 - **Flows that call it**: the pipelines that ran on calls to it in the
-  last 7 days, with their calls and failures, and the pipelines whose host
-  pattern lies entirely within its endpoints;
+  last 7 days, with **What it does** (the pipeline's description), their
+  calls and failures, and the pipelines whose host pattern lies entirely
+  within its endpoints;
 - **How Alternera signs in to it**: the auth profiles, upstream client
-  certificates and CA certificates pinned to its hosts;
+  certificates and CA certificates pinned to its hosts, each with its
+  **State**: **In use**, **Disabled** or **Inactive** when it is switched
+  off, **Expires in** so many days from 90 days before a certificate
+  expires, and **Expired**. One that reaches further than this system says
+  **Wider than this system** beside its hosts;
 - **Other things on its hosts**: sites (by their upstream), API
   definitions, and pipelines that reach further than this system. **Wider**
   names the hosts of an object that overlaps the system but does not lie
@@ -178,11 +184,17 @@ edited.
 **30 days**, and lists the system's hosts with their connections, bytes
 sent and received and protocols over the last 7 days.
 
-**Requests** lists the requests that name the system, with their status.
+**Requests** lists the requests that name the system: who asked, when,
+their state, and **Came of it**, the pipelines and other objects linked to
+each request as its result.
 **Conversation** and **Files** hold what was said and handed over about the
 system, and what is on those requests; see
-[Conversation and files](conversation.md). **Tasks** holds work on the
-system that is not part of a request; see
+[Conversation and files](conversation.md). **Tasks** lists what someone has
+to do about the system: the tasks set on the system itself (**This
+system**) and the tasks of the requests that name it, each with the request
+it **comes from**, with **Who** has each task and
+**Remind**, which leaves a reminder in the conversation of a person a task
+is given to; **See all tasks under Work** opens every task. See
 [Building a request and tasks](work.md). **Alerts** lists the system's
 alerts of the last 90 days; see [Alerts](alerts.md).
 

@@ -10,11 +10,13 @@ defmodule AlterneraWeb.AlertsLiveTest do
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.ListFixtures
 
   alias Alternera.Alerts.About
   alias Alternera.Alerts.Book
   alias Alternera.Alerts.Settings
   alias Alternera.Landscape.Systems
+  alias Alternera.PipelineFactory
   alias Alternera.SystemActor
   alias Alternera.Work.Tasks
 
@@ -135,6 +137,89 @@ defmodule AlterneraWeb.AlertsLiveTest do
 
     view |> element("#alert-tabs button[phx-value-tab=told]") |> render_click()
     assert has_element?(view, "#alert-told")
+  end
+
+  test "what is happening: calls per minute, what it touches, the last refused call", ctx do
+    {:ok, carrier} =
+      Systems.create(ctx.tenant.id, ctx.admin, %{key: "carrier", name: "Carrier"}, [
+        %{host_pattern: "api.carrier.example"}
+      ])
+
+    {:ok, alert, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(carrier)], SystemActor.new(), %{
+        "title" => "The carrier refuses calls",
+        "raised_by_kind" => :watch,
+        "rule" => "failing"
+      })
+
+    flow = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "book-shipment"})
+
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.carrier.example/rates",
+      status_code: 200,
+      applied_pipeline_ids: [flow.id]
+    })
+
+    last =
+      create_http_exchange(ctx.tenant, %{
+        method: "POST",
+        url: "https://api.carrier.example/shipments?key=hidden",
+        status_code: 503,
+        response_time_us: 31_000,
+        applied_pipeline_ids: [flow.id],
+        response_storage_type: :inline_text,
+        response_text_body: ~s({ "error": "backend not available" })
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/alerts/ALR-#{alert.number}")
+    render_async(view)
+
+    assert view |> element("#alert-chart") |> render() =~ "1 refused"
+    assert has_element?(view, "#alert-chart > span:nth-child(60)")
+    refute has_element?(view, "#alert-chart > span:nth-child(61)")
+    assert view |> element("#alert-calls") |> render() =~ "per minute, last hour"
+
+    touches = view |> element("#alert-touches-#{flow.id}") |> render()
+    assert touches =~ "book-shipment"
+    assert touches =~ "1 of 2 calls refused in the last hour"
+    assert has_element?(view, ~s(#alert-touches-#{flow.id}[data-kind="warn"]))
+
+    call = view |> element("#alert-last-call-code") |> render()
+    assert call =~ "POST https://api.carrier.example/shipments"
+    refute call =~ "hidden"
+    assert call =~ "503 Service Unavailable · after 31 ms"
+    assert call =~ "backend not available"
+
+    assert has_element?(
+             view,
+             ~s(#alert-last-call-monitor[href*="monitor_tab=http"][href*="id=#{last.id}"])
+           )
+
+    assert has_element?(
+             view,
+             ~s(#alert-refused-monitor[href*="status=5xx"][href*="url=api.carrier.example"])
+           )
+
+    assert view |> element("#alert-refused") |> render() =~ "1 call"
+    refute has_element?(view, "#alert-kept")
+    refute has_element?(view, "#alert-lost")
+
+    # What its pipeline keeps and lost, as a Raise an alert step says it.
+    {:ok, _} = Book.seen(alert, %{"data" => %{"kept" => "23 orders", "lost" => "Nothing"}})
+    {:ok, view, _html} = live(ctx.conn, "/alerts/ALR-#{alert.number}")
+    assert view |> element("#alert-kept") |> render() =~ "23 orders"
+    assert view |> element("#alert-lost") |> render() =~ "Nothing"
+  end
+
+  test "a quiet system's alert says nothing was refused and touches nothing", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/alerts/ALR-#{ctx.open.number}")
+    render_async(view)
+
+    assert has_element?(view, "#alert-calls-quiet")
+    assert has_element?(view, "#alert-touches-none")
+    refute has_element?(view, "#alert-last-call-code")
+    assert view |> element("#alert-refused") |> render() =~ "0 calls"
+    assert view |> element("#alert-before-count") |> render() =~ "Never"
   end
 
   test "a system's Alerts tab shows its open alerts, and takes one", ctx do

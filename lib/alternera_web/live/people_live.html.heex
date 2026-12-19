@@ -154,8 +154,17 @@
               </div>
             </td>
             <td>{says(person, Map.get(@access, person.id, :none))}</td>
-            <td>Nothing</td>
-            <td><span class="alternera-page-note">-</span></td>
+            <td id={"person-waiting-#{person.id}"}>
+              {Alternera.Work.Waiting.words(Map.get(@waiting, person.id, []))}
+            </td>
+            <td id={"person-heard-#{person.id}"}>
+              <%= case Map.get(@heard, person.id) do %>
+                <% nil -> %>
+                  <span class="alternera-page-note">-</span>
+                <% heard -> %>
+                  {Alternera.Work.Waiting.heard_words(heard, Date.utc_today())}
+              <% end %>
+            </td>
             <td>
               <% {colour, words} = access_pill(Map.get(@access, person.id, :none), person) %>
               <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>

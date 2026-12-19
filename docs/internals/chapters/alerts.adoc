@@ -273,7 +273,7 @@ and `over_after`, and return the raises per day and the first few.
 
 `Plugins.RaiseAlert` (id `raise_alert`, `previews: :skip`,
 `any_phase: true`) raises an alert from a pipeline. Its settings are
-`title` and `summary` (plain templates), `action` (`raise` or `end`),
+`title`, `summary`, `kept` and `lost` (plain templates), `action` (`raise` or `end`),
 `key`, `closes_when`, and `also_about` and `leave_out`, comma lists of
 system keys (`leave_out` also takes a host or a name);
 `settings_opts/1` refuses another action. Its signature reads the
@@ -283,7 +283,11 @@ pipeline first, then the system the upstream URL's host belongs to (from
 the systems `also_about` names, less what `leave_out` names. `call/3`
 raises with `raised_by_kind: :pipeline` and the pipeline's name, or with
 `action: end` ends the open alert with that key and first thing through
-`Book.end_by_key/4`. It always answers `{:ok, []}`: an unknown system, an
+`Book.end_by_key/4`. A `kept` or `lost` that is not blank goes into the
+alert's `data` (`"kept"`, `"lost"`): raising again replaces `data`
+with them, and an `end` step that sets them merges them into the closed
+alert's `data` with `Book.seen/2`; the alert's page shows them under In
+short. It always answers `{:ok, []}`: an unknown system, an
 alert about nothing or a failed write is logged and the request goes
 on. A dry run, a preview
 and a pipeline test skip it.
@@ -303,10 +307,23 @@ choices while one is picked. A row's things are `about_things/1`, which
 the rules page also uses.
 
 `AlterneraWeb.AlertsLive.Show` serves `/alerts/:id` (an id or
-`ALR-<n>`). It reads the alert's systems, the first system's calls over
-the 24 hours before now, or before the alert ended, with
-`Landscape.Overview.read/5` in a `start_async` (none without a system),
-and every system's people with `People.roles_of/2`. **Make it a task**
+`ALR-<n>`). It reads the alert's systems, the first system's calls with
+`Alerts.RecentCalls.read/5` in a `start_async` (none without a system),
+and every system's people with `People.roles_of/2`. `RecentCalls` reads
+`http_exchanges` as `Landscape.Calls` does (the host of `forwarded_url`,
+else `url`, given to a system by `Landscape.Matcher`; refused means no
+status or a status of 500 or more), bounded by the UUIDv7 `id`: one read
+grouped by host and port over the window finds the system's hosts and
+counts the calls refused since the alert opened (at most the last 24
+hours); then, for those hosts alone, the calls per minute over the 60
+minutes up to now or up to when the alert ended (the chart), the
+pipelines those calls went through in that hour (**What it touches**),
+and the newest of the last 20 refused calls on a port the system owns
+(**The last refused call**: method, the URL without its query string,
+status, time taken, and the first 300 characters of an answer stored as
+text). Its links open the monitor's HTTP tab on a custom range from the
+alert's start to its end in the user's timezone, with the call's `id`,
+or with `status=5xx` and the system's hosts as `url`. **Make it a task**
 adds a `Work.Task` with `alert_id` and the first system's id, given to
 the user, and an `:task` event.
 

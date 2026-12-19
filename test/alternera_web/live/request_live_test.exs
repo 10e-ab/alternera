@@ -15,6 +15,10 @@ defmodule AlterneraWeb.RequestLiveTest do
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.Systems
+  alias Alternera.PipelineFactory
+  alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestResult
+  alias Alternera.Testing.PipelineTestRun
   alias AlterneraWeb.RequestLive.Components
 
   setup %{conn: conn} do
@@ -269,6 +273,145 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, type} = Types.get(ctx.tenant.id, ctx.admin, ctx.type.id)
     assert type.current_version == version + 1
+  end
+
+  test "Hand over checks each line asked for and lists what was built with its tests", ctx do
+    request = request!(ctx)
+
+    {:ok, request} =
+      Submissions.save(request, ctx.admin, %{
+        answers: %{
+          "business_purpose" => "Stop typing orders.",
+          "what_should_happen" =>
+            "- The web shop sends the order to Alternera\n\n2. A sales order is created"
+        }
+      })
+
+    {:ok, request} =
+      request
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:status, :in_progress)
+      |> Ash.update(authorize?: false)
+
+    pipeline =
+      PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
+
+    {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, pipeline.id)
+
+    [passing, failing, never_ran] =
+      for name <- ["accepts a paid order", "answers with the number", "keeps the order"] do
+        Ash.create!(
+          PipelineTest,
+          %{
+            pipeline_id: pipeline.id,
+            name: name,
+            input: %{"method" => "POST", "url" => "http://shop.example/orders"}
+          },
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+      end
+
+    run =
+      Ash.create!(PipelineTestRun, %{trigger: :manual, scope: %{"all" => true}},
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    for {test, outcome} <- [{passing, :passed}, {failing, :failed}] do
+      Ash.create!(
+        PipelineTestResult,
+        %{
+          run_id: run.id,
+          pipeline_test_id: test.id,
+          pipeline_id: pipeline.id,
+          outcome: outcome
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+    end
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=handover")
+
+    assert view |> element("#handover-asked-0") |> render() =~
+             "The web shop sends the order to Alternera"
+
+    assert view |> element("#handover-asked-1") |> render() =~ "A sales order is created"
+    refute has_element?(view, "#handover-asked-2")
+    assert view |> element("#handover-asked-0") |> render() =~ "Not checked"
+
+    [link] = reload(ctx, request).links
+    built = view |> element("#handover-built-#{link.id}") |> render()
+    assert built =~ "orders-to-erp"
+    assert built =~ "/pipelines/#{pipeline.id}/flow"
+    assert built =~ "Live"
+
+    tests = view |> element("#handover-built-tests") |> render()
+    assert tests =~ "3 tests"
+    assert tests =~ "Pipeline tests"
+    assert tests =~ "1 passes, 1 fails, 1 not run yet"
+    assert tests =~ "/pipelines/#{pipeline.id}/flow?pipeline_tab=tests"
+
+    # The builder sets what checks each line: its tests, a note, a verdict.
+    set_check(view, 0, "The web shop sends the order to Alternera", %{
+      "test_ids" => ["", passing.id]
+    })
+
+    assert has_element?(view, "#handover-asked-0 td", ~s(Test "accepts a paid order"))
+    assert has_element?(view, "#handover-asked-0-result.alternera-pill-sky", "Passes")
+
+    set_check(view, 1, "A sales order is created", %{
+      "test_ids" => ["", failing.id, never_ran.id],
+      "note" => "Read by Anna on 10 Jan"
+    })
+
+    assert has_element?(
+             view,
+             "#handover-asked-1 td",
+             ~s(Tests "answers with the number", "keeps the order"; Read by Anna on 10 Jan)
+           )
+
+    assert has_element?(view, "#handover-asked-1-result.alternera-pill-orange", "Fails")
+
+    # A written verdict that falls short, with no failing test.
+    set_check(view, 0, "The web shop sends the order to Alternera", %{
+      "test_ids" => [""],
+      "verdict" => "Not on Sundays 02 to 04",
+      "holds" => "false"
+    })
+
+    assert has_element?(
+             view,
+             "#handover-asked-0-result.alternera-pill-orange",
+             "Not on Sundays 02 to 04"
+           )
+
+    assert [%{"line" => "A sales order is created"}, %{"holds" => false}] =
+             reload(ctx, request).checks
+  end
+
+  defp set_check(view, index, line, fields) do
+    view |> element("#handover-asked-#{index}-edit") |> render_click()
+
+    view
+    |> element("#handover-asked-#{index}-form")
+    |> render_submit(%{"check" => Map.merge(%{"line" => line, "holds" => "true"}, fields)})
+  end
+
+  test "Hand over says when nothing is built yet", ctx do
+    {:ok, request} =
+      ctx
+      |> request!()
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:status, :in_progress)
+      |> Ash.update(authorize?: false)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=handover")
+
+    assert view |> element("#handover-asked") |> render() =~ "says nothing under"
+    assert view |> element("#handover-built") |> render() =~ "Nothing yet."
+    refute has_element?(view, "#handover-built-tests")
   end
 
   # Answers for the required questions not on The request tab.

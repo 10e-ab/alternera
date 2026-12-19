@@ -59,12 +59,20 @@ API and a client's the tenant's clients; a host nobody has named has
 **Name it**.
 **I have it** takes it; **Give it back** leaves it to nobody.
 
-- **What is happening**: the first system's recorded calls per hour over
-  the 24 hours before now (or before it ended), failed ones apart (an
-  alert about no system shows none); the flows
-  the calls went through; and **As it happened**, the alert's timeline:
-  raised, raised again, who was told, who took it, quiet, tasks made, and
-  how it ended.
+- **What is happening**: the first system's recorded calls per minute
+  over the last hour (or the hour before it ended), refused ones apart:
+  a call is refused when it got no answer or a status of 500 or more (an
+  alert about no system shows none); **What it touches**, the pipelines
+  those calls went through and how many of their calls were refused;
+  **As it happened**, the alert's timeline: raised, raised again, who
+  was told, who took it, quiet, tasks made, and how it ended; and **The
+  last refused call** since the alert opened: its method and address,
+  its status and how long it took, and the start of the answer, with
+  links that open it, or all the refused calls, in
+  [**HTTP**](app:/monitor?monitor_tab=http). In the rail, **In short**
+  says how many calls were refused since the alert opened, what its
+  pipeline keeps and lost when its [Raise an alert](plugin-raise_alert.md)
+  step says so, and how often the same alert happened before.
 - **What to do**: first the [Solved before](#solved-before) entry for
   this alert, if there is one: its steps to tick off as you go, and
   **Was this the right entry?** with **It helped** and **Not this**. Under

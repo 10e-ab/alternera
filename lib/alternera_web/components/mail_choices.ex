@@ -85,7 +85,7 @@ defmodule AlterneraWeb.Components.MailChoices do
 
       <.alternera_section
         title={"About #{your(@who)} systems"}
-        description={systems_words(@decided, @told, @who)}
+        description={systems_words(@person, @who)}
         padding="compact"
       >
         <table class="alternera-table alternera-table-plain text-sm">
@@ -209,18 +209,27 @@ defmodule AlterneraWeb.Components.MailChoices do
   defp words([one]), do: one
   defp words(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
 
-  defp systems_words([], [], who),
-    do: "#{String.capitalize(you(who))} #{have(who)} no part in a system yet."
+  # "The ERP, which you decide about, the Weather service, which you look
+  # after, and Payments, which you are told about." Each part says only the
+  # systems the person has that part in.
+  defp systems_words(person, who) do
+    parts =
+      for {part, verb} <- [
+            decides: "#{decide(who)} about",
+            looks_after: "#{look(who)} after",
+            is_told: "#{are(who)} told about"
+          ],
+          names = names(person, [part]),
+          names != [] do
+        "#{words(names)}, which #{you(who)} #{verb}"
+      end
 
-  defp systems_words(decided, [], who),
-    do: "#{words(decided)}, which #{you(who)} #{decide(who)} about."
-
-  defp systems_words([], told, who),
-    do: "#{words(told)}, which #{you(who)} #{are(who)} told about."
-
-  defp systems_words(decided, told, who),
-    do:
-      "#{words(decided)}, which #{you(who)} #{decide(who)} about, and #{words(told)}, which #{you(who)} #{are(who)} told about."
+    case parts do
+      [] -> "#{String.capitalize(you(who))} #{have(who)} no part in a system yet."
+      [one] -> one <> "."
+      many -> Enum.join(Enum.drop(many, -1), ", ") <> ", and " <> List.last(many) <> "."
+    end
+  end
 
   defp you(nil), do: "you"
   defp you(name), do: name

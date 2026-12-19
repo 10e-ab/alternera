@@ -22,6 +22,8 @@ to a pipeline from [**Pipelines**](app:/pipelines).
     title: Orders are not reaching the ERP
     summary: Order ${var.order_id} failed three times.
     closes_when: Closes when an order goes through
+    kept: ${var.kept_orders} orders
+    lost: Nothing
 ```
 
 - **Sentence** (`title`): what is happening, a template of at most 300
@@ -36,6 +38,12 @@ to a pipeline from [**Pipelines**](app:/pipelines).
 - **Key** (`key`), optional: what makes it the same alert, when the
   sentence changes from run to run.
 - **Closes when** (`closes_when`), optional: shown on the alert.
+- **Kept** (`kept`) and **Lost** (`lost`), optional: what the pipeline
+  holds back to send again and what is gone for good, templates of at
+  most 200 bytes ("23 orders", "Nothing"). They show under **In short**
+  on the alert's page, only when set. Raising the alert again replaces
+  them; an `end` step that sets them updates them as it closes the alert
+  ("0 orders").
 - **Also about** (`also_about`), optional: more systems the alert is
   about, by key, comma separated.
 - **Leave out** (`leave_out`), optional: systems (by key) or hosts the

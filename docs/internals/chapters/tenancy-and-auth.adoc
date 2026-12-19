@@ -635,7 +635,14 @@ its sign-in read takes only a user made for a guest and refuses a
 disabled one. Its sender, `Senders.SendSignInLink`, sends only to a
 guest whose login signs in with a link (`GuestLogins.link_allowed?/1`).
 The sign-in page's own form (`SignInLive`; the strategy's stock form is
-hidden through `AuthOverrides`) asks `SignInThrottle.link_request/3`
+hidden through `AuthOverrides`) asks for the address first. Its buttons
+submit the one form with a `way`: `link` asks for a link, `password` only
+shows the password field under the address, with no look-up, so the page
+never tells which addresses have a password, and `sign_in` runs the
+`:password` strategy's sign-in action (as the Free page does, so the
+throttle and the token exchange by POST are the same). With mail off the
+password field shows at once; `/reset` still renders the stock
+component's reset form. A link request asks `SignInThrottle.link_request/3`
 first, then makes the request off the page's process, so it says "Check
 your mail" at once whatever the address, and it takes as long whether or
 not one is sent.

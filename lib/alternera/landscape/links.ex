@@ -46,7 +46,9 @@ defmodule Alternera.Landscape.Links do
   so an MCP client would see no sites. The objects are therefore read as
   the system, filtered to the tenant: call `read_objects/1` only once the
   caller's read of the system itself was authorized (`Landscape.Systems.get/3`
-  as the caller). Only names, ids and hosts are read. A kind whose read
+  as the caller). Only names, ids and hosts are read, and what a system's
+  page shows beside them: a pipeline's `description`, an auth profile's
+  `enabled`, a certificate's `active` and `valid_until`. A kind whose read
   failed comes back as `{:error, :failed}` (logged), never as an empty list.
   """
 
@@ -59,10 +61,13 @@ defmodule Alternera.Landscape.Links do
 
   @type match :: :full | :partial
   @type link :: %{
-          id: String.t(),
-          name: String.t(),
-          hosts: [String.t()],
-          match: match()
+          required(:id) => String.t(),
+          required(:name) => String.t(),
+          required(:hosts) => [String.t()],
+          required(:match) => match(),
+          optional(:description) => String.t() | nil,
+          optional(:enabled) => boolean(),
+          optional(:valid_until) => DateTime.t() | nil
         }
   @type kind ::
           :reverse_sites
@@ -133,7 +138,15 @@ defmodule Alternera.Landscape.Links do
         match =
           if Enum.any?(matched, &match?({_, :full}, &1)), do: :full, else: :partial
 
-        [%{id: row.id, name: row.name, hosts: Enum.map(matched, &elem(&1, 0)), match: match}]
+        # The kind's own fields (a description, a state) ride along.
+        [
+          Map.merge(Map.drop(row, [:id, :name, :hosts]), %{
+            id: row.id,
+            name: row.name,
+            hosts: Enum.map(matched, &elem(&1, 0)),
+            match: match
+          })
+        ]
     end
   end
 
@@ -249,11 +262,16 @@ defmodule Alternera.Landscape.Links do
   defp read_kind(:pipelines, tenant_id) do
     read(
       Alternera.Pipelines.Pipeline,
-      [:name, :host_pattern],
+      [:name, :host_pattern, :description],
       tenant_id,
       "pipelines",
       fn pipeline ->
-        %{id: pipeline.id, name: pipeline.name, hosts: List.wrap(pipeline.host_pattern)}
+        %{
+          id: pipeline.id,
+          name: pipeline.name,
+          hosts: List.wrap(pipeline.host_pattern),
+          description: pipeline.description
+        }
       end
     )
   end
@@ -273,11 +291,16 @@ defmodule Alternera.Landscape.Links do
   defp read_kind(:auth_profiles, tenant_id) do
     read(
       Alternera.Testing.AuthProfile,
-      [:name, :host_pattern],
+      [:name, :host_pattern, :enabled],
       tenant_id,
       "auth profiles",
       fn profile ->
-        %{id: profile.id, name: profile.name, hosts: List.wrap(profile.host_pattern)}
+        %{
+          id: profile.id,
+          name: profile.name,
+          hosts: List.wrap(profile.host_pattern),
+          enabled: profile.enabled
+        }
       end
     )
   end
@@ -285,11 +308,17 @@ defmodule Alternera.Landscape.Links do
   defp read_kind(:client_certificates, tenant_id) do
     read(
       Alternera.SSL.UpstreamClientCertificate,
-      [:name, :host_patterns],
+      [:name, :host_patterns, :active, :valid_until],
       tenant_id,
       "upstream client certificates",
       fn certificate ->
-        %{id: certificate.id, name: certificate.name, hosts: certificate.host_patterns || []}
+        %{
+          id: certificate.id,
+          name: certificate.name,
+          hosts: certificate.host_patterns || [],
+          enabled: certificate.active,
+          valid_until: certificate.valid_until
+        }
       end
     )
   end
@@ -297,12 +326,18 @@ defmodule Alternera.Landscape.Links do
   defp read_kind(:ca_certificates, tenant_id) do
     read(
       Alternera.SSL.UpstreamCaCertificate,
-      [:name, :pinned_host],
+      [:name, :pinned_host, :valid_until],
       tenant_id,
       "upstream CA certificates",
       fn certificate ->
         hosts = if certificate.pinned_host in [nil, ""], do: [], else: [certificate.pinned_host]
-        %{id: certificate.id, name: certificate.name, hosts: hosts}
+
+        %{
+          id: certificate.id,
+          name: certificate.name,
+          hosts: hosts,
+          valid_until: certificate.valid_until
+        }
       end
     )
   end

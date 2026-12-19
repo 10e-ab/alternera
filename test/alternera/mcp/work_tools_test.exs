@@ -103,4 +103,63 @@ defmodule Alternera.Mcp.WorkToolsTest do
 
     assert Exception.message(error) =~ "Unknown sections"
   end
+
+  test "plan_request sets what checks a line of What should happen", ctx do
+    test_id = Ecto.UUID.generate()
+
+    assert {:ok, %{checks: [check]}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [
+                   %{
+                     "line" => "The order is in the ERP within a minute",
+                     "tests" => [test_id],
+                     "note" => "40 orders in the test environment",
+                     "verdict" => "Not on Sundays 02 to 04",
+                     "holds" => false
+                   }
+                 ]
+               },
+               ctx
+             )
+
+    assert check == %{
+             "line" => "The order is in the ERP within a minute",
+             "test_ids" => [test_id],
+             "note" => "40 orders in the test environment",
+             "verdict" => "Not on Sundays 02 to 04",
+             "holds" => false
+           }
+
+    # The assistant reads them back with the request.
+    assert {:ok, %{checks: [%{"line" => "The order is in the ERP within a minute"}]}} =
+             Alternera.Mcp.IntakeTools
+             |> Ash.ActionInput.for_action(:get_intake, %{intake: ctx.request.id},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    # A check with nothing in it clears the line's.
+    assert {:ok, %{checks: []}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [%{"line" => "The order is in the ERP within a minute"}]
+               },
+               ctx
+             )
+
+    assert {:error, error} =
+             run(
+               :plan_request,
+               %{request: ctx.request.id, checks: [%{"line" => "x", "tests" => ["nope"]}]},
+               ctx
+             )
+
+    assert Exception.message(error) =~ "is not a test id"
+  end
 end

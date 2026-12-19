@@ -13,6 +13,9 @@ defmodule AlterneraWeb.RequestLive.New do
       kept for the person to write from.
     * **Start with an empty page** starts a draft with nothing but a title.
 
+  `?system=<id or key>` (a system page's "New request about the …") names
+  that system on the request it starts.
+
   Any member of the tenant starts their own requests.
   """
 
@@ -22,7 +25,9 @@ defmodule AlterneraWeb.RequestLive.New do
 
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Landscape.Systems
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -32,7 +37,7 @@ defmodule AlterneraWeb.RequestLive.New do
   """
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     user = socket.assigns.current_user
     tenant_id = user && user.current_tenant_id
 
@@ -50,7 +55,44 @@ defmodule AlterneraWeb.RequestLive.New do
      |> assign(:types, types)
      |> assign(:type_id, types |> List.first() |> then(&(&1 && &1.id)))
      |> assign(:text, "")
+     |> assign(:system, named_system(tenant_id, user, params["system"]))
      |> assign(:error, nil)}
+  end
+
+  defp named_system(nil, _user, _id), do: nil
+  defp named_system(_tenant_id, _user, nil), do: nil
+
+  defp named_system(tenant_id, user, id) when is_binary(id) do
+    case Systems.get(tenant_id, user, id) do
+      {:ok, system} ->
+        system
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to read the system #{inspect(id)} to name: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp named_system(_tenant_id, _user, _id), do: nil
+
+  # The system the page was opened from, named on the new request.
+  defp name_system(request, _user, nil), do: request
+
+  defp name_system(request, user, system) do
+    case Submissions.save(request, user, %{systems: [%{"id" => system.id, "role" => "other"}]}) do
+      {:ok, request} ->
+        request
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to name the system #{system.id} on #{request.id}: #{inspect(error)}"
+        )
+
+        request
+    end
   end
 
   defp list_types(nil, _user), do: []
@@ -115,6 +157,8 @@ defmodule AlterneraWeb.RequestLive.New do
 
     case result do
       {:ok, request} ->
+        request = name_system(request, user, socket.assigns.system)
+
         case Threads.record_source(request, user) do
           {:ok, _message} ->
             :ok
@@ -176,6 +220,9 @@ defmodule AlterneraWeb.RequestLive.New do
         </div>
         <p class="alternera-page-lede">
           Describe it in your own words, or paste the mail or chat where it was asked for. The assistant turns it into a request you can check and complete.
+        </p>
+        <p :if={@system} class="alternera-page-note mb-3" id="request-system">
+          About the system <strong>{@system.name}</strong>: the request names it.
         </p>
 
         <.callout :if={@error} kind={:error} id="request-start-error" class="mb-3">{@error}</.callout>
