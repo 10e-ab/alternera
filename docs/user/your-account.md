@@ -54,8 +54,9 @@ Both pause preferences are described from the monitor's side under
 ### Light and dark theme
 
 **Theme** under Display has three buttons: light, dark and
-system (follows the OS setting). The choice is stored in the browser,
-not in your account, and this page is the only place to change it.
+system (follows the OS setting). The menu under your initials in the
+navigation bar has the same three. The choice is stored in the browser,
+not in your account.
 
 ## Assistant
 

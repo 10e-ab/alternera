@@ -363,7 +363,7 @@ with what its last alert was about. Each change of the numbers asks
 `Alerts.Preview` in a `start_async`, cancelling the one before. A member
 who is not a tenant admin sees it with every control disabled.
 
-The header's count is `AlterneraWeb.AlertsCount`, an `on_mount` hook of
+The count beside the header's Alerts link is `AlterneraWeb.AlertsCount`, an `on_mount` hook of
 the `:authenticated_routes` live session: it assigns
 `Book.unattended_count/1` (open alerts with no holder) at mount,
 subscribes a connected view to the tenant's topic, and recounts on each

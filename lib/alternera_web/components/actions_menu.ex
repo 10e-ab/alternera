@@ -40,7 +40,10 @@ defmodule AlterneraWeb.Components.ActionsMenu do
       "names the row in the command palette, which qualifies each item with it " <>
         "when the page holds more than one menu"
 
-  attr :class, :string, default: "relative", doc: "the wrapper's layout and position"
+  attr :class, :any,
+    default: "relative",
+    doc: "the wrapper's layout and position (a string or a class list)"
+
   attr :width, :string, default: "w-56", doc: "the menu's width class"
 
   attr :fixed, :boolean,
@@ -48,7 +51,11 @@ defmodule AlterneraWeb.Components.ActionsMenu do
     doc: "position the menu against the viewport, for a menu inside a clipping ancestor"
 
   attr :trigger_id, :string, default: nil
-  attr :trigger_class, :string, default: "alternera-btn alternera-btn-secondary alternera-btn-sm"
+
+  attr :trigger_class, :any,
+    default: "alternera-btn alternera-btn-secondary alternera-btn-sm",
+    doc: "a string or a class list"
+
   attr :menu_id, :string, default: nil
 
   slot :trigger, doc: "the trigger's content; an ellipsis and \"Actions\" by default"

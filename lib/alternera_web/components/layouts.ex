@@ -184,16 +184,19 @@ defmodule AlterneraWeb.Layouts do
     # `data-palette-global`: the command palette keeps the header's entries
     # while a dialog or the Workbench covers the page, whose own it leaves out.
     ~H"""
+    <%!-- Left to right: the logo, where you go (the section links, each
+         with its name), then on the right where you are (the tenant and the
+         environment, one compact chip), the tools (palette, Workbench,
+         Assistant) and you (Settings, Admin, the bell, help and the avatar
+         menu). Every control is h-8 on the bar's centre line. --%>
     <header
       data-palette-global
-      class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
+      class="sticky top-0 z-40 flex items-center gap-2 sm:gap-3 px-3 sm:px-6 2xl:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
     >
       <%!-- Logo (never shrinks: a box that could would let the name run
-           under the buttons beside it). The name needs room the nav's
-           labels take until well past 2xl: with every label showing it
-           pushed the nav 33 px past a 1600 px window, so it shows from
-           1700. --%>
-      <div class="flex-1 shrink-0 flex items-center gap-3">
+           under the links beside it). The name shows from 1700 px, where
+           the bar has room for it beside every label. --%>
+      <div class="shrink-0 flex items-center gap-3">
         <.link
           navigate="/"
           class="flex items-center gap-2 whitespace-nowrap shrink-0"
@@ -237,111 +240,26 @@ defmodule AlterneraWeb.Layouts do
         </div>
       </div>
 
-      <%!-- Command palette button (centered) --%>
-      <button
-        type="button"
-        x-data="paletteButton"
-        x-on:click="requestPalette"
-        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-        title="Open command palette"
-        data-palette-exclude
-      >
-        <.icon name="hero-magnifying-glass" class="w-3.5 h-3.5" />
-        <span x-cloak x-text="shortcutLabel" class="font-mono hidden 2xl:inline">
-          Command K
-        </span>
-      </button>
-
-      <%!-- The Workbench switcher (`Workbench.Switcher`), drawn by the
-           Workbench: the hook catches the click (`data-workbench-switcher`).
-           The label is the active Workbench's name and tab count, copied in
-           by the hook from `#workbench-state`, so it sits in
-           `phx-update="ignore"`. Shown only while a Workbench is on the
-           page (`html[data-workbench-ready]` in app.css): a page of another
-           live_session has none. --%>
-      <button
-        :if={@current_user && Alternera.Features.workbench_enabled?()}
-        type="button"
-        id="workbench-switcher-toggle"
-        data-workbench-switcher
-        aria-haspopup="dialog"
-        aria-label="Workbenches"
-        title="Workbenches: open, switch, name or save the Workbench's tabs"
-        data-palette-section="Actions"
-        data-palette-order="990"
-        class="alternera-header-toggle alternera-workbench-toggle"
-      >
-        <.icon name="hero-briefcase" class="w-3.5 h-3.5" />
-        <span id="workbench-header-label" phx-update="ignore" class="flex items-center gap-1">
-          <span data-workbench-name class="hidden xl:inline max-w-32 truncate">Workbench</span>
-          <span data-workbench-count class="tabular-nums"></span>
-        </span>
-        <.icon name="hero-chevron-down" class="w-3 h-3" />
-      </button>
-
-      <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
-      <button
-        :if={assistant_sidebar?(@current_user)}
-        type="button"
-        id="assistant-toggle"
-        phx-click="assistant_toggle"
-        data-shortcut="G ?"
-        aria-label="Assistant"
-        aria-pressed={to_string(Map.get(@current_user, :assistant_sidebar_open) == true)}
-        title="Assistant (G ?)"
-        data-palette-section="Actions"
-        data-palette-order="990"
-        class="alternera-header-toggle"
-      >
-        <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
-        <span class="hidden xl:inline">Assistant</span>
-      </button>
-
-      <%!-- Navigation (fills remaining space, right-aligned). Labels show
-            in steps, the most used first (sm, lg, xl, 2xl), so that the
-            header of an admin with Resources and the Observatory on fits
-            each width: with the next step's labels it ran past 768 and
-            1024 px, and with Resources, the Observatory, Settings, Docs and
-            Sign Out labelled from lg or xl it ran up to 211 px past a
-            1024-1600 px window, and every page scrolled sideways. Each link
-            keeps its name in `title`. --%>
+      <%!-- Where you go: the sections, each with its name. From xl every
+           one sits in the bar; between lg and xl Systems, Work and Resources
+           move into More, and the Observatory up to 2xl; below lg the row folds into the menu
+           the Menu button opens (`data-open` on `#main-nav-links`, `.alternera-nav-links` in
+           app.css), and More goes with it. The links in the row are the
+           ones the G shortcuts and the palette use, wherever they are shown
+           (`data-palette-collapsed`); More's copies are left out of the
+           palette. --%>
       <nav
-        class="flex-1 flex items-center justify-end gap-1"
+        class="flex items-center gap-1 shrink-0"
         aria-label="Main"
         data-palette-section="Navigation"
         phx-click-away={close_main_nav()}
         phx-window-keydown={close_main_nav()}
         phx-key="Escape"
       >
-        <%= if @current_user && @current_user.current_tenant_id && Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
-          <.tenant_switcher
-            current_user={@current_user}
-            current_uri={@current_uri}
-            user_tenants={@user_tenants}
-            default_tenant_id={@default_tenant_id}
-          />
-        <% end %>
-
-        <.environment_picker
-          :if={@environment_picker}
-          picker={@environment_picker}
-          current_uri={@current_uri}
-        />
-
-        <%!-- Below lg the page links do not fit beside the pickers and
-             toggles (at 375 px the bar was 552 px wide, at 768 px 789 px,
-             and every page scrolled sideways), so they fold into a menu
-             this button opens: `data-open` on `#main-nav-links` shows it
-             as a panel under the bar (`.alternera-nav-links` in app.css).
-             It closes on Escape, a click outside, and the navigation a
-             pick starts, which renders the page afresh. The links are the
-             same elements at every width, so the G shortcuts find one of
-             each; the palette lists them while folded
-             (`data-palette-collapsed`), and leaves this button out. --%>
         <button
           type="button"
           id="main-nav-toggle"
-          class="alternera-icon-btn p-2 lg:hidden"
+          class="alternera-icon-btn p-1.5 sm:p-2 lg:hidden"
           aria-label="Menu"
           title="Menu"
           aria-controls="main-nav-links"
@@ -358,7 +276,6 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :monitor}
             icon="hero-eye"
             label="Live"
-            label_class="hidden sm:inline"
             shortcut="G L"
           />
           <.nav_link
@@ -366,7 +283,6 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :search}
             icon="hero-magnifying-glass"
             label="Search"
-            label_class="hidden sm:inline"
             shortcut="G S"
           />
           <.nav_link
@@ -374,7 +290,6 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :tests}
             icon="hero-beaker"
             label="Tests"
-            label_class="hidden xl:inline"
             shortcut="G T"
           />
           <.nav_link
@@ -382,114 +297,305 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :pipelines}
             icon="hero-share"
             label="Pipelines"
-            label_class="hidden xl:inline"
             shortcut="G P"
           />
-          <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
-          <%= if resources_nav?() do %>
-            <.nav_link
-              navigate={"/resources" <> nav_query(@current_uri)}
-              active={@active_section == :resources}
-              icon="hero-table-cells"
-              label="Resources"
-              label_class="hidden 2xl:inline"
-              shortcut="G R"
-            />
-          <% end %>
+          <%!-- Alerts: named, never folded into More, with the open alerts
+               nobody has as its count. --%>
+          <.nav_link
+            id="header-alerts"
+            navigate={"/alerts" <> nav_query(@current_uri)}
+            active={@active_section == :alerts}
+            icon="hero-bell"
+            label="Alerts"
+            shortcut="G E"
+            count={@alerts_count}
+            count_label="open, nobody has it"
+          />
           <.nav_link
             navigate={"/systems" <> nav_query(@current_uri)}
             active={@active_section == :systems}
             icon="hero-server-stack"
             label="Systems"
-            label_class="hidden 2xl:inline"
             shortcut="G Y"
+            class="lg:max-xl:hidden"
           />
           <.nav_link
             navigate={"/work" <> nav_query(@current_uri)}
             active={@active_section == :work}
             icon="hero-inbox-stack"
             label="Work"
-            label_class="hidden 2xl:inline"
             shortcut="G W"
+            class="lg:max-xl:hidden"
+          />
+          <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
+          <.nav_link
+            :if={resources_nav?()}
+            navigate={"/resources" <> nav_query(@current_uri)}
+            active={@active_section == :resources}
+            icon="hero-table-cells"
+            label="Resources"
+            shortcut="G R"
+            class="lg:max-xl:hidden"
           />
           <.nav_link
-            navigate={"/alerts" <> nav_query(@current_uri)}
-            active={@active_section == :alerts}
-            icon="hero-bell-alert"
-            label="Alerts"
-            label_class="hidden 2xl:inline"
-            shortcut="G E"
-            count={@alerts_count}
-            count_label="open, nobody has it"
+            :if={Alternera.Features.observatory_enabled?()}
+            navigate={"/observatory" <> observatory_nav_query(@current_uri)}
+            active={@active_section == :observatory}
+            icon="hero-chart-bar-square"
+            label="Observatory"
+            shortcut="G O"
+            class="lg:max-2xl:hidden"
           />
-          <%= if Alternera.Features.observatory_enabled?() do %>
-            <.nav_link
-              navigate={"/observatory" <> observatory_nav_query(@current_uri)}
-              active={@active_section == :observatory}
-              icon="hero-chart-bar-square"
-              label="Observatory"
-              label_class="hidden 2xl:inline"
-              shortcut="G O"
-            />
-          <% end %>
+          <%!-- On a phone the bar has no room for Settings, Admin and
+               help: their copies sit in this menu (the bar's own links keep
+               the shortcuts). --%>
           <.nav_link
             navigate={"/settings" <> nav_query(@current_uri)}
             active={@active_section == :settings}
             icon="hero-cog-6-tooth"
             label="Settings"
-            label_class="hidden 2xl:inline"
-            shortcut="G ,"
+            palette={false}
+            class="sm:hidden"
           />
-          <%= if @current_user do %>
-            <%= cond do %>
-              <% @current_user.is_super_admin && Alternera.Licensing.feature_enabled?(:super_admin_bypass) -> %>
-                <.nav_link
-                  navigate={AdminReturn.target(nav_query(@current_uri))}
-                  active={@active_section == :admin}
-                  icon="hero-shield-check"
-                  label="Admin"
-                  label_class="hidden xl:inline"
-                  shortcut="G A"
-                />
-              <% @current_user.current_tenant_id -> %>
-                <.nav_link
-                  navigate={"/tenants/#{@current_user.current_tenant_id}" <> nav_query(@current_uri)}
-                  active={@active_section == :admin}
-                  icon="hero-shield-check"
-                  label="Admin"
-                  label_class="hidden xl:inline"
-                  shortcut="G A"
-                />
-              <% true -> %>
-            <% end %>
-          <% end %>
+          <.nav_link
+            :if={admin_href(@current_user, @current_uri)}
+            navigate={admin_href(@current_user, @current_uri)}
+            active={@active_section == :admin}
+            icon="hero-shield-check"
+            label="Admin"
+            palette={false}
+            class="sm:hidden"
+          />
           <.nav_link
             navigate={~p"/docs"}
             active={@active_section == :docs}
-            icon="hero-book-open"
+            icon="hero-question-mark-circle"
             label="Docs"
-            label_class="hidden 2xl:inline"
-            shortcut="G D"
+            palette={false}
+            class="sm:hidden"
           />
-
-          <%= if @current_scope do %>
-            <.link
-              href="/sign-out"
-              method="delete"
-              data-palette-section="Actions"
-              data-palette-order="999"
-              phx-keydown={close_main_nav_from_link()}
-              phx-key="Escape"
-              class="alternera-nav-sign-out px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 whitespace-nowrap"
-              title="Sign Out"
-              aria-label="Sign Out"
-            >
-              <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
-              <span class="hidden max-lg:inline 2xl:inline ml-1">Sign Out</span>
-            </.link>
-          <% end %>
         </div>
+
+        <%!-- More: what the row has no room for. Systems, Work and
+             Resources between lg and xl; the Observatory, when it is on,
+             up to 2xl. --%>
+        <.actions_menu
+          id="main-nav-more"
+          palette_scope=""
+          class={[
+            "relative hidden",
+            if(Alternera.Features.observatory_enabled?(),
+              do: "lg:max-2xl:block",
+              else: "lg:max-xl:block"
+            )
+          ]}
+          width="w-48"
+          trigger_id="main-nav-more-button"
+          trigger_class={[
+            "alternera-nav-link",
+            @active_section in more_sections() && "alternera-nav-link-active"
+          ]}
+        >
+          <:trigger>
+            More <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-0.5" />
+          </:trigger>
+          <:group>
+            <.nav_link
+              navigate={"/systems" <> nav_query(@current_uri)}
+              active={@active_section == :systems}
+              icon="hero-server-stack"
+              label="Systems"
+              in_menu
+              palette={false}
+              class="xl:hidden"
+            />
+            <.nav_link
+              navigate={"/work" <> nav_query(@current_uri)}
+              active={@active_section == :work}
+              icon="hero-inbox-stack"
+              label="Work"
+              in_menu
+              palette={false}
+              class="xl:hidden"
+            />
+            <.nav_link
+              :if={resources_nav?()}
+              navigate={"/resources" <> nav_query(@current_uri)}
+              active={@active_section == :resources}
+              icon="hero-table-cells"
+              label="Resources"
+              in_menu
+              palette={false}
+              class="xl:hidden"
+            />
+            <.nav_link
+              :if={Alternera.Features.observatory_enabled?()}
+              navigate={"/observatory" <> observatory_nav_query(@current_uri)}
+              active={@active_section == :observatory}
+              icon="hero-chart-bar-square"
+              label="Observatory"
+              in_menu
+              palette={false}
+              class="2xl:hidden"
+            />
+          </:group>
+        </.actions_menu>
       </nav>
+
+      <div class="flex-1"></div>
+
+      <%!-- Where you are: the tenant and the environment this tab looks
+           at, two pickers drawn as one compact chip. --%>
+      <div
+        :if={tenant_switcher?(@current_user) || @environment_picker}
+        id="header-context"
+        class="alternera-header-context"
+      >
+        <.tenant_switcher
+          :if={tenant_switcher?(@current_user)}
+          current_user={@current_user}
+          current_uri={@current_uri}
+          user_tenants={@user_tenants}
+          default_tenant_id={@default_tenant_id}
+        />
+        <span
+          :if={tenant_switcher?(@current_user) && @environment_picker}
+          class="hidden sm:inline text-gray-400 dark:text-gray-500"
+          aria-hidden="true"
+        >
+          /
+        </span>
+        <.environment_picker
+          :if={@environment_picker}
+          picker={@environment_picker}
+          current_uri={@current_uri}
+        />
+      </div>
+
+      <span class="alternera-header-sep max-sm:hidden" aria-hidden="true"></span>
+
+      <%!-- Tools. --%>
+      <div class="flex items-center gap-0.5 shrink-0">
+        <%!-- Command palette --%>
+        <button
+          type="button"
+          x-data="paletteButton"
+          x-on:click="requestPalette"
+          class="alternera-nav-link gap-1.5"
+          title="Open command palette"
+          aria-label="Command palette"
+          data-palette-exclude
+        >
+          <.icon name="hero-magnifying-glass" class="w-4 h-4" />
+          <span x-cloak x-text="shortcutLabel" class="alternera-kbd hidden 2xl:inline">
+            Command K
+          </span>
+        </button>
+
+        <%!-- The Workbench switcher (`Workbench.Switcher`), drawn by the
+             Workbench: the hook catches the click (`data-workbench-switcher`).
+             The label is the active Workbench's name and tab count, copied in
+             by the hook from `#workbench-state`, so it sits in
+             `phx-update="ignore"`. Shown only while a Workbench is on the
+             page (`html[data-workbench-ready]` in app.css): a page of another
+             live_session has none. Not on a phone, where the bar has no
+             room for it. --%>
+        <button
+          :if={@current_user && Alternera.Features.workbench_enabled?()}
+          type="button"
+          id="workbench-switcher-toggle"
+          data-workbench-switcher
+          aria-haspopup="dialog"
+          aria-label="Workbenches"
+          title="Workbenches: open, switch, name or save the Workbench's tabs"
+          data-palette-section="Actions"
+          data-palette-order="990"
+          class="alternera-nav-link alternera-workbench-toggle gap-1.5 max-sm:hidden"
+        >
+          <.icon name="hero-briefcase" class="w-4 h-4" />
+          <span id="workbench-header-label" phx-update="ignore" class="flex items-center gap-1">
+            <span data-workbench-name class="hidden 2xl:inline max-w-32 truncate">Workbench</span>
+            <span data-workbench-count class="tabular-nums"></span>
+          </span>
+          <.icon name="hero-chevron-down" class="w-3 h-3" />
+        </button>
+
+        <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
+        <button
+          :if={assistant_sidebar?(@current_user)}
+          type="button"
+          id="assistant-toggle"
+          phx-click="assistant_toggle"
+          data-shortcut="G ?"
+          aria-label="Assistant"
+          aria-pressed={to_string(Map.get(@current_user, :assistant_sidebar_open) == true)}
+          title="Assistant (G ?)"
+          data-palette-section="Actions"
+          data-palette-order="990"
+          class="alternera-nav-link gap-1.5"
+        >
+          <.icon name="hero-sparkles" class="w-4 h-4" />
+          <span class="hidden 2xl:inline">Assistant</span>
+        </button>
+      </div>
+
+      <span class="alternera-header-sep max-sm:hidden" aria-hidden="true"></span>
+
+      <%!-- You: Settings and Admin (their names from xl, an icon below),
+           help and the avatar menu. On a phone Settings, Admin and help are
+           hidden here and shown as rows of the Menu button's list, whose
+           copies the palette leaves out; `data-palette-collapsed` keeps these
+           listed while hidden, so the palette still finds them. --%>
+      <div
+        class="flex items-center gap-0.5 shrink-0"
+        data-palette-section="Navigation"
+        data-palette-collapsed
+      >
+        <.nav_link
+          navigate={"/settings" <> nav_query(@current_uri)}
+          active={@active_section == :settings}
+          icon="hero-cog-6-tooth"
+          label="Settings"
+          shortcut="G ,"
+          compact
+          class="max-sm:hidden"
+        />
+        <.nav_link
+          :if={admin_href(@current_user, @current_uri)}
+          navigate={admin_href(@current_user, @current_uri)}
+          active={@active_section == :admin}
+          icon="hero-shield-check"
+          label="Admin"
+          shortcut="G A"
+          compact
+          class="max-sm:hidden"
+        />
+
+        <%!-- Help: the user guide. --%>
+        <a
+          href={~p"/docs"}
+          data-phx-link="redirect"
+          data-phx-link-state="push"
+          data-shortcut="G D"
+          data-palette-section="Navigation"
+          id="header-docs"
+          class={[
+            "alternera-nav-link alternera-nav-icon max-sm:hidden",
+            @active_section == :docs && "alternera-nav-link-active"
+          ]}
+          aria-label="Docs"
+          title="Docs"
+          aria-current={@active_section == :docs && "page"}
+        >
+          <.icon name="hero-question-mark-circle" class="w-5 h-5" />
+        </a>
+
+        <.user_menu
+          :if={@current_user}
+          current_user={@current_user}
+          current_scope={@current_scope}
+        />
+      </div>
     </header>
 
     <%!-- The banners sit under the header, where the open assistant
@@ -617,6 +723,126 @@ defmodule AlterneraWeb.Layouts do
     Application.get_env(:alternera, :show_navbar_memory, false)
   end
 
+  # The tenant switcher: a signed-in user in a tenant, with more than one
+  # tenant licensed.
+  defp tenant_switcher?(%{current_tenant_id: tenant_id}) when not is_nil(tenant_id),
+    do: Alternera.Licensing.feature_enabled?(:multi_tenant)
+
+  defp tenant_switcher?(_user), do: false
+
+  # The sections More holds at some width; More is marked active on them.
+  defp more_sections, do: [:systems, :resources, :work, :observatory]
+
+  attr :current_user, :map, required: true
+  attr :current_scope, :map, default: nil
+
+  # The avatar menu: who is signed in, the theme and Sign out.
+  defp user_menu(assigns) do
+    ~H"""
+    <.actions_menu
+      id="header-user-menu"
+      palette_scope=""
+      width="w-60"
+      trigger_id="header-user-button"
+      trigger_class="alternera-nav-link alternera-nav-icon"
+    >
+      <:trigger>
+        <span class="alternera-header-avatar" aria-hidden="true">
+          {user_initials(@current_user)}
+        </span>
+        <span class="sr-only">Your menu</span>
+      </:trigger>
+      <:group>
+        <div class="px-4 py-2 text-xs text-gray-500 dark:text-gray-300 truncate" data-palette-exclude>
+          Signed in as
+          <span class="block text-sm text-gray-900 dark:text-gray-100 truncate">
+            {user_display(@current_user)}
+          </span>
+        </div>
+      </:group>
+      <:group>
+        <div class="px-4 pt-1 pb-2" data-palette-exclude>
+          <span class="block text-xs text-gray-500 dark:text-gray-300 mb-1.5">Theme</span>
+          <div class="alternera-segmented w-full" role="group" aria-label="Theme">
+            <button
+              :for={
+                {theme, label, icon} <- [
+                  {"light", "Light", "hero-sun-micro"},
+                  {"dark", "Dark", "hero-moon-micro"},
+                  {"system", "System", "hero-computer-desktop-micro"}
+                ]
+              }
+              type="button"
+              class="alternera-segment alternera-theme-segment flex-1 inline-flex items-center justify-center px-2"
+              phx-click={JS.dispatch("phx:set-theme")}
+              data-phx-theme={theme}
+              title={"#{label} theme"}
+            >
+              <.icon name={icon} class="size-4" />
+              <span class="ml-1">{label}</span>
+            </button>
+          </div>
+        </div>
+      </:group>
+      <:group :if={@current_scope}>
+        <.link
+          href="/sign-out"
+          method="delete"
+          id="header-sign-out"
+          data-palette-section="Actions"
+          data-palette-order="999"
+          class="alternera-menu-item alternera-menu-item-danger"
+        >
+          <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4 mr-2" /> Sign out
+        </.link>
+      </:group>
+    </.actions_menu>
+    """
+  end
+
+  # Where Admin goes for this user, or nil when there is no Admin: a super
+  # admin's own admin area, else the tenant's admin page.
+  defp admin_href(nil, _current_uri), do: nil
+
+  defp admin_href(user, current_uri) do
+    cond do
+      Map.get(user, :is_super_admin) &&
+          Alternera.Licensing.feature_enabled?(:super_admin_bypass) ->
+        AdminReturn.target(nav_query(current_uri))
+
+      Map.get(user, :current_tenant_id) ->
+        "/tenants/#{user.current_tenant_id}" <> nav_query(current_uri)
+
+      true ->
+        nil
+    end
+  end
+
+  defp user_display(user) do
+    case Map.get(user, :name) do
+      name when is_binary(name) and name != "" -> name
+      _ -> to_string(Map.get(user, :email) || "")
+    end
+  end
+
+  # Two letters for the avatar: the name's first two words, else the
+  # email's local part.
+  defp user_initials(user) do
+    case Map.get(user, :name) do
+      name when is_binary(name) and name != "" ->
+        guest_initials(name)
+
+      _ ->
+        user
+        |> Map.get(:email)
+        |> to_string()
+        |> String.split("@")
+        |> hd()
+        |> String.slice(0, 2)
+        |> String.upcase()
+    end
+  end
+
   # Every param only the Observatory reads. The list had drifted behind
   # the filter panel — `filter_payload`, `filter_protocol`,
   # `filter_suite` and `filter_target` were riding along to /monitor and
@@ -646,6 +872,9 @@ defmodule AlterneraWeb.Layouts do
   @doc """
   The header's environment picker (`AlterneraWeb.EnvironmentPicker`):
   the environment this tab looks at, as the `environment` URL parameter.
+  Its menu is `fixed`: the hook places it under the trigger and keeps it
+  on the screen, which an `absolute right-0` panel would leave on a phone,
+  where the picker sits near the middle of the bar.
   Each choice navigates to the current page with the parameter set (Any
   drops it); Live is the default environment, `none`.
   """
@@ -661,8 +890,9 @@ defmodule AlterneraWeb.Layouts do
     <.actions_menu
       id="environment-picker"
       palette_scope="Environment"
-      class="relative inline-block"
-      trigger_class="flex items-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+      class="relative min-w-0"
+      fixed
+      trigger_class="alternera-header-context-btn gap-1.5"
     >
       <:trigger>
         <span
@@ -671,10 +901,13 @@ defmodule AlterneraWeb.Layouts do
           aria-hidden="true"
         ></span>
         <span class="sr-only">Environment:</span>
-        <span id="environment-picker-current" class="hidden sm:inline whitespace-nowrap">
+        <span
+          id="environment-picker-current"
+          class="sr-only sm:not-sr-only sm:inline-block sm:whitespace-nowrap sm:max-w-32 sm:truncate"
+        >
           {picker_label(@chosen, @picker.current)}
         </span>
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
+        <.icon name="hero-chevron-down" class="w-3.5 h-3.5" />
       </:trigger>
       <:group>
         <.link
@@ -723,7 +956,7 @@ defmodule AlterneraWeb.Layouts do
   end
 
   defp picker_label(nil, "none"), do: "Live"
-  defp picker_label(nil, _current), do: "Any environment"
+  defp picker_label(nil, _current), do: "Any"
   defp picker_label(environment, _current), do: environment.name
 
   defp picker_colour(%{color: color}, _current) when is_binary(color), do: color
@@ -1034,7 +1267,7 @@ defmodule AlterneraWeb.Layouts do
     --%>
     <div
       data-palette-section="Actions"
-      class="relative"
+      class="relative min-w-0"
       phx-update="ignore"
       id="tenant-switcher"
       phx-hook="TenantSwitcher"
@@ -1048,13 +1281,13 @@ defmodule AlterneraWeb.Layouts do
         aria-label="Change tenant"
         data-focus-target="#tenant-switcher-button"
         data-palette-order="998"
-        class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+        class="alternera-header-context-btn"
       >
-        <.icon name="hero-building-office" class="w-4 h-4 mr-2" />
-        <span class="hidden sm:inline whitespace-nowrap">
+        <.icon name="hero-building-office" class="w-4 h-4 sm:hidden" />
+        <span class="sr-only sm:not-sr-only sm:inline-block sm:whitespace-nowrap sm:max-w-32 sm:truncate">
           {if @current_tenant, do: @current_tenant.name, else: "Select Tenant"}
         </span>
-        <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+        <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
       </button>
 
       <div
@@ -1380,10 +1613,33 @@ defmodule AlterneraWeb.Layouts do
   attr :active, :boolean, default: false
   attr :icon, :string, required: true
   attr :label, :string, required: true
-  attr :label_class, :string, default: "hidden xl:inline"
   attr :shortcut, :string, default: nil
+  attr :id, :string, default: nil
   attr :count, :integer, default: nil, doc: "A count shown after the label when above 0."
   attr :count_label, :string, default: nil
+
+  attr :in_menu, :boolean,
+    default: false,
+    doc: """
+    A row of one of the header's menus (More, the bell, the avatar menu)
+    rather than a link in the bar: an `alternera-menu-item` with its icon.
+    """
+
+  attr :palette, :boolean,
+    default: true,
+    doc: """
+    Whether the command palette lists the link. More's rows are copies of
+    links the bar holds, which the palette lists already.
+    """
+
+  attr :compact, :boolean,
+    default: false,
+    doc: """
+    A link of the bar's right-hand group (Settings, Admin): its icon below
+    xl, its name from xl, where the bar has room for it.
+    """
+
+  attr :class, :string, default: nil, doc: "breakpoint visibility"
 
   # The anchor is written out rather than routed through `<.link navigate=>` on
   # purpose. `link/1` declares everything except href as `attr :rest, :global`
@@ -1392,39 +1648,58 @@ defmodule AlterneraWeb.Layouts do
   # data-shortcut were re-sent with it every time — about half of each patch
   # diff, for bytes that never change. Spelled out here, only the href moves.
   # data-phx-link/-state are what `link/1` emits for live navigation.
+  #
+  # In the bar a link is its name alone; its icon shows only below lg, where
+  # the row is the folded menu. During a live navigation (>200ms) the icon
+  # cross-fades into a spinner (LiveView puts phx-click-loading on the link);
+  # in the bar the top loading bar says the same.
   def nav_link(assigns) do
     ~H"""
     <a
+      id={@id}
       href={@navigate}
       data-phx-link="redirect"
       data-phx-link-state="push"
       data-shortcut={@shortcut}
-      phx-keydown={close_main_nav_from_link()}
-      phx-key="Escape"
+      data-palette-section={@in_menu && @palette && "Navigation"}
+      data-palette-exclude={!@palette}
+      phx-keydown={!@in_menu && close_main_nav_from_link()}
+      phx-key={!@in_menu && "Escape"}
       class={[
-        "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
-        @active && "alternera-pill-blue",
-        !@active &&
-          "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+        if(@in_menu, do: "alternera-menu-item", else: "alternera-nav-link"),
+        @compact && "alternera-nav-compact",
+        @active && !@in_menu && "alternera-nav-link-active",
+        @class
       ]}
-      title={@label}
+      aria-current={@active && "page"}
+      title={!@in_menu && @label}
     >
-      <%!-- During live navigation (>200ms) the icon cross-fades into a
-           spinner — LiveView puts phx-click-loading on the link itself. --%>
-      <span class="relative inline-flex w-4 h-4 shrink-0">
-        <.icon name={@icon} class="delayed-spinner-original w-4 h-4" />
-        <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
+      <span class={[
+        "relative inline-flex shrink-0",
+        if(@compact, do: "w-5 h-5 xl:hidden", else: "w-4 h-4"),
+        !@in_menu && !@compact && "lg:hidden"
+      ]}>
+        <.icon name={@icon} class="delayed-spinner-original w-full h-full" />
+        <.icon
+          name="hero-arrow-path"
+          class="delayed-spinner absolute inset-0 w-full h-full animate-spin"
+        />
       </span>
-      <%!-- Below lg the link is a row of the folded menu, which always
-           shows its name. --%>
-      <span class={[@label_class, "max-lg:inline ml-1"]}>{@label}</span>
+      <span class={
+        if(@compact,
+          do: "sr-only xl:not-sr-only",
+          else: ["ml-2", !@in_menu && "lg:ml-0"]
+        )
+      }>
+        {@label}
+      </span>
       <span
         :if={@count && @count > 0}
-        class="alternera-count ml-1"
+        id={@id && "#{@id}-count"}
+        class={if(@in_menu, do: "alternera-count ml-auto", else: "alternera-nav-count")}
         title={"#{@count} #{@count_label}"}
-        aria-label={"#{@count} #{@count_label}"}
       >
-        {@count}
+        {@count}<span :if={@count_label} class="sr-only">{" #{@count_label}"}</span>
       </span>
     </a>
     """

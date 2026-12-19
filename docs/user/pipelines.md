@@ -2339,7 +2339,7 @@ cap, and every other case in
   stream the body. Each step that ran on such a body says so in its
   execution (`over_limit`, with the body's size and the limit), the log
   gets a warning at most once a minute, and the tenant gets one
-  notification per pipeline in the bell with how many bodies went over
+  notification per pipeline in **Alerts** with how many bodies went over
   and the largest. The notification stays until someone acknowledges it
   or the pipeline stops warning on that body: **Over the limit** set to
   **Refuse** or **Bypass**, or a **Body limit** of 0 or at least that

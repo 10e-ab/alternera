@@ -116,7 +116,7 @@ sign-out broadcasts `"disconnect"` on it. It cannot use the library's `clear_ses
 revokes for every authenticated resource and raises on `Tenant`, which
 has no token resource. A failed revocation is logged and the sign-out
 still completes. `GET /sign-out` is the library's confirmation page, so
-the navbar link sends the DELETE itself. The session lives in the
+the header's Sign out entry sends the DELETE itself. The session lives in the
 `_alternera_key` cookie, signed and encrypted, with a `max_age` of 14
 days (the session token's lifetime) and `secure` in production
 (`:secure_session_cookie`, compile-time): signed alone, the cookie let
