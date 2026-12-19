@@ -22,9 +22,9 @@ to.
 
 ## The list
 
-[**Alerts**](app:/alerts) in the top navigation (**G E**) lists the alerts
-of the last 30 days, newest first. The number beside **Alerts** in the
-header is the open alerts nobody has.
+[**Alerts**](app:/alerts) in the navigation bar (**G E**) lists the
+alerts of the last 30 days, newest first. The number beside its name is
+the open alerts nobody has.
 
 The search narrows the list by a word, any thing an alert is about, a
 person or a pipeline;

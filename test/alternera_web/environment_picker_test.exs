@@ -66,7 +66,7 @@ defmodule AlterneraWeb.EnvironmentPickerTest do
       |> Ash.create!(authorize?: false)
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{foreign.id}")
-    assert view |> element("#environment-picker-current") |> render() =~ "Any environment"
+    assert view |> element("#environment-picker-current") |> render() =~ "Any"
   end
 
   test "none picks the default environment, Live", ctx do
@@ -89,7 +89,7 @@ defmodule AlterneraWeb.EnvironmentPickerTest do
     {:ok, saved} = Environment.saved(ctx.tenant.id)
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{ctx.qa.id}")
-    assert view |> element("#environment-picker-current") |> render() =~ "Any environment"
+    assert view |> element("#environment-picker-current") |> render() =~ "Any"
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{saved.id}")
     assert view |> element("#environment-picker-current") |> render() =~ "Saved"

@@ -176,21 +176,72 @@
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
-  /* The header's grey pill toggles beside the command palette (Layouts.app):
-   * the Workbench switcher and the Assistant, which shows its open state
-   * with aria-pressed="true". */
-  .alternera-header-toggle {
-    @apply flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors whitespace-nowrap shrink-0 text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white;
+  /* A link, tool or menu trigger in the header (Layouts.app): a section's
+   * name, More, the palette, Workbench and Assistant buttons, the bell,
+   * help and the avatar. `-active` marks the page's section or the menu
+   * that holds it, and `aria-pressed="true"` the open Assistant;
+   * `alternera-nav-icon` is one holding only an icon, a square, and
+   * `alternera-nav-compact` one that is a square below xl (Settings, Admin).
+   * Every control of the bar is h-8, so all sit on one centre line. */
+  .alternera-nav-link {
+    @apply relative inline-flex items-center h-8 px-2 rounded-md text-sm font-medium whitespace-nowrap text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500;
   }
-  .alternera-header-toggle[aria-pressed="true"] {
-    @apply bg-blue-50 text-blue-700 border-blue-200 dark:bg-gray-700 dark:text-blue-300 dark:border-blue-700;
+  .alternera-nav-link.alternera-nav-link-active,
+  .alternera-nav-link[aria-pressed="true"] {
+    @apply bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:hover:text-blue-100;
+  }
+  .alternera-nav-icon {
+    @apply w-8 px-0 justify-center;
+  }
+  .alternera-nav-compact {
+    @apply max-xl:w-8 max-xl:px-0 max-xl:justify-center;
   }
 
-  /* The header's page links (Layouts.app, `#main-nav-links`). From lg they
-   * sit in the bar; below it they fold into the menu the Menu button opens
-   * (`data-open`): the `.alternera-menu-panel` look, under the bar's right
-   * end (the sticky header is the containing block), one full-width row
-   * per link and Sign Out apart under a divider. */
+  /* A thin rule between the header's groups. */
+  .alternera-header-sep {
+    @apply w-px h-5 shrink-0 bg-gray-200 dark:bg-gray-700;
+  }
+
+  /* A key hint beside a header tool (the palette's Command K). */
+  .alternera-kbd {
+    @apply px-1.5 rounded border border-gray-200 text-[11px] font-mono font-normal text-gray-500 dark:border-gray-600 dark:text-gray-300;
+  }
+
+  /* A count after a header link's name (the open alerts on Alerts). */
+  .alternera-nav-count {
+    @apply ml-1.5 min-w-5 h-5 px-1.5 rounded-full text-xs leading-5 font-semibold text-center bg-red-600 text-white;
+  }
+
+  /* The avatar menu's trigger: the signed-in user's initials. */
+  .alternera-header-avatar {
+    @apply inline-grid place-items-center w-6 h-6 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-100;
+  }
+
+  /* The tenant and environment pickers, drawn as one compact outlined
+   * chip: two buttons of h-8 inside a 1px border, so the chip is h-8 too.
+   * It is the one part of the bar that gives way when a long tenant or
+   * environment name meets a narrow window: it shrinks and the names
+   * truncate. */
+  .alternera-header-context {
+    @apply flex items-center h-8 min-w-0 rounded-md border border-gray-200 dark:border-gray-600;
+  }
+  .alternera-header-context-btn {
+    @apply flex items-center min-w-0 max-w-full h-[30px] px-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-200 dark:hover:text-white dark:hover:bg-gray-700;
+  }
+
+  /* The avatar menu's theme picker marks the theme in use, as the theme
+   * toggle in Settings does (root.html.heex sets data-theme-mode). */
+  [data-theme-mode="manual"][data-theme="light"] .alternera-theme-segment[data-phx-theme="light"],
+  [data-theme-mode="manual"][data-theme="dark"] .alternera-theme-segment[data-phx-theme="dark"],
+  [data-theme-mode="system"] .alternera-theme-segment[data-phx-theme="system"] {
+    @apply bg-blue-600 text-white dark:bg-blue-500;
+  }
+
+  /* The header's section links (Layouts.app, `#main-nav-links`). From lg
+   * they sit in the bar; below it they fold into the menu the Menu button
+   * opens (`data-open`): the `.alternera-menu-panel` look, under the bar
+   * (the sticky header is the containing block), one full-width row per
+   * link. */
   .alternera-nav-links {
     @apply flex items-center gap-1;
   }
@@ -199,13 +250,10 @@
       @apply hidden;
     }
     .alternera-nav-links[data-open] {
-      @apply absolute right-4 top-full mt-1 z-50 w-56 flex flex-col items-stretch gap-0 py-1 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black;
+      @apply absolute left-4 top-full mt-1 z-50 w-56 flex flex-col items-stretch gap-0 py-1 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black/5 dark:ring-gray-700;
     }
     .alternera-nav-links > a {
-      @apply rounded-none px-4;
-    }
-    .alternera-nav-links > .alternera-nav-sign-out {
-      @apply mt-1 border-t border-gray-100 dark:border-gray-700;
+      @apply rounded-none px-4 py-2;
     }
   }
 
@@ -2244,8 +2292,11 @@
 }
 
 /* Opened from a modal (its Assistant button, below), the sidebar shows over
-   the dialog at every width; from lg up the dialog also makes room. */
-body:has([role="dialog"][aria-modal="true"]) #assistant-sidebar[data-state="open"] {
+   the dialog at every width; from lg up the dialog also makes room. The
+   command palette's panel is a modal dialog that is always in the page,
+   hidden while closed: counted, it lifted the sidebar over the header on
+   every page, over the header's bell and avatar menus. */
+body:has([role="dialog"][aria-modal="true"]:not(#palette-panel)) #assistant-sidebar[data-state="open"] {
   z-index: 60;
 }
 

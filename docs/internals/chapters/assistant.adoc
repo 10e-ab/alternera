@@ -1862,8 +1862,10 @@ page's LiveView, and as a modal has no current user it is rendered hidden
 and shown by `assets/css/app.css` only where the navbar's
 `#assistant-toggle` exists. While a modal is open the same file lifts the
 open sidebar to `z-index: 60`, so a permission card can be answered with
-the pipeline editor open, and from the `lg` breakpoint up ends the
-modal's panel area (its scrolling `fixed inset-0 z-10` layer) at the
+the pipeline editor open; the command palette's panel (`#palette-panel`),
+a modal dialog that is always in the page, does not count, or the
+sidebar would cover the header's menus on every page. From the `lg`
+breakpoint up the same file ends the modal's panel area (its scrolling `fixed inset-0 z-10` layer) at the
 sidebar's left edge; the backdrop keeps the full width, so the navbar dims
 evenly. Below `lg` the sidebar lies over the dialog. The toast region
 (`#toast-region`, built in `app.js`) is `z-[70]`, over both.

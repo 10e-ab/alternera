@@ -57,7 +57,9 @@ defmodule AlterneraWeb.AlertsLiveTest do
     assert has_element?(view, "#alert-#{ctx.open.id}")
     assert has_element?(view, "#alert-#{ctx.over.id}")
     assert view |> element("#alerts-figures") |> render() =~ "1 of 1"
-    assert has_element?(view, "a[href='/alerts'] span[aria-label='1 open, nobody has it']")
+
+    assert view |> element("#header-alerts-count") |> render() =~
+             ~r/1<span class="sr-only"> open, nobody has it/
 
     {:ok, view, _html} = live(ctx.conn, "/alerts?state=open")
     refute has_element?(view, "#alert-#{ctx.over.id}")

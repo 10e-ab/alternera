@@ -3342,7 +3342,8 @@ in the same sessionStorage copy (`toStored` in `workbench_state.js`).
 The switcher (`Workbench.Switcher`) is a panel the Workbench draws under
 the header. The header's Workbench button (`Layouts.app`, hidden by
 `app.css` until the hook sets `data-workbench-ready` on `<html>`, so a page
-of another live_session, which has no Workbench, shows none) and the name
+of another live_session, which has no Workbench, shows none, and hidden
+below the `sm` breakpoint, where the bar has no room for it) and the name
 button in the frame's tab row are marked `data-workbench-switcher`. A
 capture-phase listener in the hook turns their click into
 `toggle_switcher` and stops it, so the click never reaches the panel's

@@ -135,37 +135,55 @@ explains how to set one up.
 
 ### The navigation bar
 
-The bar at the top of every page carries, from left to right, the
-command palette button, the **Workbench** button
-([the Workbench](#the-workbench)), the **Assistant** button for a super
-admin while the assistant is available
-([who sees it](assistant.md#who-sees-it)), the environment picker on the
-pages that have one ([Saved and Live](variables-and-auth-profiles.md#saved-and-live)),
-and the links [**Live**](app:/monitor) (the monitor),
-[**Search**](app:/search), [**Tests**](app:/tests),
-[**Pipelines**](app:/pipelines), **Resources** (with the `resources`
-gate and a resource package in the build),
-[**Settings**](app:/settings), **Admin**, **Docs** (this guide) and
-**Sign Out**. Below a wide window (1536 pixels) **Resources**,
-**Settings**, **Docs** and **Sign Out** show as icons, and
-on a narrower window the other labels collapse to icons too; hover for
-the name. Below 1024 pixels, on a tablet or a phone, the links fold into
-a menu button (three lines) at the right end of the bar, which lists
-each of them with its name; **Escape** or a click beside the menu closes
-it. The keyboard shortcuts and the command palette reach the links
-either way.
+The bar at the top of every page has the sections on the left and
+where you are, the tools and you on the right. Every control in it is
+the same height, on one line.
+
+After the logo come the sections, each with its name:
+[**Live**](app:/monitor) (the monitor), [**Search**](app:/search),
+[**Tests**](app:/tests), [**Pipelines**](app:/pipelines),
+[**Alerts**](app:/alerts) with the number of open alerts nobody has,
+[**Systems**](app:/systems), [**Work**](app:/work), what waits for
+someone to take it, **Resources** (with the `resources` gate and a
+resource package in the build), and the Observatory when it is on.
+Between 1024 and 1280 pixels **Systems**, **Work** and **Resources**
+move into **More**, and the Observatory does below 1536 pixels.
+**Alerts** never does. Below 1024 pixels, on a tablet or a phone, the
+sections fold into a menu button (three lines), which lists each of
+them; **Escape** or a click beside the menu closes it.
+
+On the right, in order:
+
+* One compact chip says where you are: the
+  [tenant](#the-tenant-switcher) (with the `multi_tenant` gate) and,
+  on the pages that have one, the environment
+  ([Saved and Live](variables-and-auth-profiles.md#saved-and-live)),
+  **Any** when the page shows every environment. Each half opens its own
+  menu. A long name is cut short when the window is narrow; on a phone
+  the chip shows the tenant's icon and the environment's colour.
+* The tools: the command palette button, the **Workbench** button
+  ([the Workbench](#the-workbench); not on a phone) and the
+  **Assistant** button for a super admin while the assistant is
+  available ([who sees it](assistant.md#who-sees-it)).
+* You: [**Settings**](app:/settings) and **Admin**, with their names
+  from 1280 pixels and as icons below; **help** (the question mark), which opens this guide; and your
+  **initials**, which open a menu with who is signed in, the theme
+  (light, dark or following the system) and **Sign out**. On a phone
+  **Settings**, **Admin** and help are rows of the menu button's list
+  instead.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
 pages need a tenant admin), or the [Admin page](app:/admin) for a super
 admin on an installation with the `super_admin_bypass` gate; without a
-current tenant the link is not shown. The links keep the current page's
-query string, which is how a tenant chosen for one browser tab follows
-you from page to page.
+current tenant it is not shown. The keyboard shortcuts and the command
+palette reach every section and menu entry at any width. The links keep
+the current page's query string, which is how a tenant chosen for one
+browser tab follows you from page to page.
 
 ### The tenant switcher [pro]
 
-With the `multi_tenant` gate on, a button left of the links names the
-current tenant (**Select Tenant** when there is none) and lists every
+With the `multi_tenant` gate on, the chip at the left of the bar names
+the current tenant (**Select Tenant** when there is none) and lists every
 enabled membership with its role. Picking one reloads the page with
 `?tenant_id=` set, so the choice belongs to that browser tab: two tabs
 can sit on two tenants. The Live, Search, Tests, Pipelines and Settings
@@ -189,8 +207,8 @@ enabled membership at the next page load.
 
 ### The command palette
 
-**Command K** (**Control K** elsewhere), or the search button in the
-middle of the navigation bar, opens a palette that fuzzy-searches
+**Command K** (**Control K** elsewhere), or the search button on the
+right of the navigation bar, opens a palette that fuzzy-searches
 everything visible on the current page: links, buttons, fields,
 checkboxes and table rows. Results are grouped by where they come from:
 **Navigation**, **Actions** and **Filters** first, then the page's own
