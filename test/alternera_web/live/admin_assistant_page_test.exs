@@ -436,6 +436,32 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
       refute has_element?(view, "#system-assistant-anthropic-clear-key")
     end
 
+    test "a tenant on its own key is named under the key it does not use", %{
+      conn: conn,
+      admin: admin
+    } do
+      tenant = create_tenant()
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#system-assistant-anthropic-own-tenants")
+
+      {:ok, _settings} =
+        TenantConfig.put(
+          tenant.id,
+          %{backends: %{"anthropic_api" => %{"enabled" => true}}, anthropic_api_key: "sk-tenant"},
+          admin
+        )
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#system-assistant-anthropic-own-tenants a[href='/tenants/#{tenant.id}?tenants_tab=assistant']",
+               tenant.name
+             )
+
+      refute has_element?(view, "#system-assistant-openai-own-tenants")
+    end
+
     test "saving the backends, a key and the default in one call", %{conn: conn} do
       {:ok, view, _html} = live(conn, @path)
 

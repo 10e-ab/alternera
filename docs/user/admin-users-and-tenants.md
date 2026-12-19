@@ -957,7 +957,11 @@ A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank
 keeps it. A key in the proxy's environment replaces the stored one, and
 the card says so: `ASSISTANT_PROVIDER_API_KEY` for the **Anthropic
-API**, `ASSISTANT_CHAT_API_KEY` for the **OpenAI-compatible API**. **Default backend** is what a new conversation runs on for a user
+API**, `ASSISTANT_CHAT_API_KEY` for the **OpenAI-compatible API**.
+A tenant that switched on an API backend of its own, with its own key,
+runs on that key and not on this one; the card names each such tenant
+under the key field and links to its Assistant settings, where its key
+is changed. **Default backend** is what a new conversation runs on for a user
 who has not picked one. **Models users may pick**, per backend, is a
 comma-separated list (the coding agent's short model names for the
 coding agent, model ids for the APIs) offered in the sidebar's model
