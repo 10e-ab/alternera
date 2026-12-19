@@ -5,10 +5,12 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   agree a classical key exchange, read from the recorded connections of the
   last seven days (`Landscape.KeyExchangeInventory`).
 
-  Three figures head it (the share of connections that were post-quantum,
-  the upstream hosts that were not, and the clients whose hello offered no
-  post-quantum group), then one row per system and direction, a host no
-  system claims on a row of its own. The rows can be filtered and exported
+  Four figures head it (the share of connections that were post-quantum,
+  the upstream hosts that were not, the clients whose hello offered no
+  post-quantum group, and the tenant's key exchange policy with the hosts it
+  marked as would refuse), then one row per system and direction, a host no
+  system claims on a row of its own, each with the policy its hosts have
+  (`Inventory.with_policy/3`). The rows can be filtered and exported
   as CSV or JSON. The figures are read once connected, off the process; a
   failed read says so and shows none.
   """
@@ -21,7 +23,9 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   alias Alternera.Landscape.Overview
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
+  alias Alternera.Settings
   alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -50,6 +54,10 @@ defmodule AlterneraWeb.QuantumReadinessLive do
      |> assign(:inventory, :loading)
      |> assign(:filters, Map.put(@empty_filters, "find", find_param(params)))
      |> assign(:filters_collapsed, false)
+     |> assign(
+       :can_admin,
+       SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
+     )
      |> load_registry()
      |> read_inventory()}
   end
@@ -97,14 +105,37 @@ defmodule AlterneraWeb.QuantumReadinessLive do
     with {:ok, rows} <- Inventory.read(tenant_id, from, to),
          {:ok, clients} <- Inventory.clients(tenant_id, from, to) do
       names = Map.new(systems, &{&1.id, &1.name})
+      settings = Settings.get_settings(tenant_id)
+
+      entries =
+        rows
+        |> Inventory.entries(Systems.matcher_of(systems), names)
+        |> Inventory.with_policy(settings)
 
       {:ok,
        %{
-         entries: Inventory.entries(rows, Systems.matcher_of(systems), names),
+         entries: entries,
          totals: Inventory.totals(rows),
-         clients: clients
+         clients: clients,
+         policy: policy_summary(settings, rows)
        }}
     end
+  end
+
+  # The tile's figures: each direction's own setting (an exception sets a
+  # host, not the direction), the exceptions, and the hosts the rows list
+  # with connections marked as would refuse in the window, by direction:
+  # counted from the same rows as the list, so the tile and the rows agree.
+  defp policy_summary(settings, rows) do
+    marked = Enum.filter(rows, &(&1.would_refuse > 0))
+
+    %{
+      upstream: KeyExchangePolicy.mode_for(settings, :upstream, nil),
+      client: KeyExchangePolicy.mode_for(settings, :client, nil),
+      exceptions: length(Map.get(settings, :key_exchange_exceptions, [])),
+      marked_upstream: Enum.count(marked, &(&1.direction == :upstream)),
+      marked_client: Enum.count(marked, &(&1.direction == :inbound))
+    }
   end
 
   @impl true
@@ -231,6 +262,69 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   def kind_color(:classical), do: "orange"
   def kind_color(:tls12), do: "orange"
   def kind_color(:unrecorded), do: "gray"
+
+  @doc """
+  A policy mode in words, as the tenant's Key exchange tab names them.
+  """
+  def mode_label(:prefer), do: "Prefer"
+  def mode_label(:report), do: "Require, report only"
+  def mode_label(:require), do: "Require, enforced"
+  def mode_label(:classical_only), do: "Classical only"
+
+  # A host's policy: its mode, or what the exception that sets it does.
+  defp policy_label(%{mode: :prefer, exception: pattern}) when is_binary(pattern),
+    do: "Allow classical"
+
+  defp policy_label(%{mode: :not_covered}), do: "Not covered"
+  defp policy_label(%{mode: mode}), do: mode_label(mode)
+
+  @doc """
+  A row's policy lines: one per label, with the exception patterns that set
+  it (two hosts allowed classical by two exceptions read as one line).
+  """
+  def policy_lines(policies) do
+    policies
+    |> Enum.group_by(&{policy_label(&1), is_binary(&1.exception)}, & &1.exception)
+    |> Enum.map(fn {{label, exception?}, patterns} ->
+      %{label: label, exceptions: if(exception?, do: Enum.sort(patterns), else: [])}
+    end)
+    |> Enum.sort_by(&{&1.label == "Not covered", &1.label})
+  end
+
+  # The tile's sentence: what each side does, each side named when they
+  # differ, so an enforced side is not hidden behind a report-only one.
+  defp policy_note(policy) do
+    sides = [
+      {"Upstream", side_note(policy.upstream, policy.marked_upstream)},
+      {"Clients", side_note(policy.client, policy.marked_client)}
+    ]
+
+    case Enum.reject(sides, fn {_side, note} -> is_nil(note) end) do
+      [] ->
+        "Nothing is refused"
+
+      # Both sides alike, and no count that would read as one side's.
+      [{_, note}, {_, note}] when policy.marked_upstream + policy.marked_client == 0 ->
+        String.capitalize(note, :ascii)
+
+      notes ->
+        Enum.map_join(notes, "; ", fn {side, note} -> "#{side}: #{note}" end)
+    end
+  end
+
+  defp side_note(_mode, marked) when marked > 0,
+    do: "#{marked} #{plural(marked, "host")} would have been refused"
+
+  defp side_note(:report, _marked), do: "nothing would have been refused"
+  defp side_note(:require, _marked), do: "not post-quantum is refused"
+  defp side_note(_mode, _marked), do: nil
+
+  defp exceptions_note(0), do: nil
+  defp exceptions_note(count), do: "#{count} #{plural(count, "exception")} by host"
+
+  @doc "`word`, in the plural unless `count` is 1."
+  def plural(1, word), do: word
+  def plural(_count, word), do: word <> "s"
 
   defp direction_label(:upstream), do: "Upstream"
   defp direction_label(:inbound), do: "Inbound"

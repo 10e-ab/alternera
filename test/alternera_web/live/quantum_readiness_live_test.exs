@@ -11,7 +11,9 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
   import Alternera.ListFixtures
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias Alternera.Accounts.Tenant
   alias Alternera.Landscape.Systems
+  alias Alternera.Settings
   alias AlterneraWeb.QuantumReadinessLive
 
   setup %{conn: conn} do
@@ -68,6 +70,103 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
     |> render_change()
 
     assert has_element?(view, "#quantum-empty")
+  end
+
+  test "the policy tile and column say each host's policy and what it marked", ctx do
+    {:ok, tenant} =
+      Tenant.update(
+        ctx.tenant,
+        %{
+          key_exchange_upstream: :require,
+          key_exchange_upstream_report_only: true,
+          key_exchange_exceptions: [
+            %{
+              "pattern" => "box.legacy.example",
+              "direction" => "upstream",
+              "setting" => "allow_classical",
+              "reason" => "Old appliance"
+            }
+          ]
+        },
+        authorize?: false
+      )
+
+    Settings.update_tenant_settings(tenant.id, tenant)
+
+    create_outbound_connection(ctx.tenant, %{
+      host: "old.example",
+      tls_version: "TLSv1.2",
+      key_exchange_would_refuse: true
+    })
+
+    outbound(ctx, "box.legacy.example", "TLSv1.2", nil)
+
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#quantum-tile-policy [data-field=upstream]",
+             "Require, report only"
+           )
+
+    assert has_element?(view, "#quantum-tile-policy [data-field=client]", "Prefer")
+
+    assert has_element?(
+             view,
+             "#quantum-tile-policy [data-field=note]",
+             "Upstream: 1 host would have been refused"
+           )
+
+    assert has_element?(view, "#quantum-tile-policy [data-field=note]", "1 exception by host")
+    assert has_element?(view, "#quantum-policy-link[href*='tenants_tab=key_exchange']")
+
+    row = "#quantum-row-upstream-host-old\\.example [data-field=policy]"
+    assert has_element?(view, row, "Require, report only")
+    assert has_element?(view, "#{row} [data-field=would-refuse]", "Would refuse")
+
+    legacy = "#quantum-row-upstream-host-box\\.legacy\\.example [data-field=policy]"
+    assert has_element?(view, legacy, "Allow classical")
+    assert has_element?(view, legacy, "exception")
+    refute has_element?(view, "#{legacy} [data-field=would-refuse]")
+  end
+
+  test "the policy tile names each side when one is enforced and one reports", ctx do
+    {:ok, tenant} =
+      Tenant.update(
+        ctx.tenant,
+        %{
+          key_exchange_upstream: :require,
+          key_exchange_upstream_report_only: false,
+          key_exchange_client: :require,
+          key_exchange_client_report_only: true
+        },
+        authorize?: false
+      )
+
+    Settings.update_tenant_settings(tenant.id, tenant)
+    outbound(ctx, "api.erp.example", "TLSv1.3", "x25519")
+
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#quantum-tile-policy [data-field=note]",
+             "Upstream: not post-quantum is refused; Clients: nothing would have been refused"
+           )
+  end
+
+  test "a row's policy lines: one per label, the exceptions together" do
+    assert [
+             %{label: "Allow classical", exceptions: ["a.legacy.example", "b.legacy.example"]},
+             %{label: "Prefer", exceptions: []},
+             %{label: "Not covered", exceptions: []}
+           ] =
+             AlterneraWeb.QuantumReadinessLive.policy_lines([
+               %{mode: :prefer, exception: "b.legacy.example"},
+               %{mode: :not_covered, exception: nil},
+               %{mode: :prefer, exception: nil},
+               %{mode: :prefer, exception: "a.legacy.example"}
+             ])
   end
 
   test "exports the rows the filters keep", ctx do

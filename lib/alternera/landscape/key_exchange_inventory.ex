@@ -32,6 +32,12 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   `clients/3` adds the clients whose hello offered no post-quantum group,
   known only where the proxy reads the hello first (reverse sites and
   passthrough, `client_offered_post_quantum`).
+
+  Each host also counts the connections the key exchange policy marked as
+  would refuse and those it does not cover, and keeps the names the policy
+  looks it up by; `with_policy/2` puts the tenant's policy on the entries
+  (`SSL.KeyExchangePolicy`): each host's mode as it stands now and the
+  exception that sets it.
   """
 
   require Logger
@@ -41,6 +47,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   alias Alternera.Proxy.HostTrafficSummary
   alias Alternera.Repo
   alias Alternera.SSL.KeyExchange
+  alias Alternera.SSL.KeyExchangePolicy
 
   @type kind :: :post_quantum | :mixed | :classical | :tls12 | :unrecorded
   @type direction :: :upstream | :inbound
@@ -55,7 +62,10 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
           unrecorded: non_neg_integer(),
           groups: [String.t()],
           versions: [String.t()],
-          last_classical_at: DateTime.t() | nil
+          last_classical_at: DateTime.t() | nil,
+          would_refuse: non_neg_integer(),
+          uncovered: non_neg_integer(),
+          policy_hosts: [String.t()]
         }
 
   @type entry :: %{
@@ -70,6 +80,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
           groups: [String.t()],
           versions: [String.t()],
           last_classical_at: DateTime.t() | nil,
+          would_refuse: non_neg_integer(),
+          uncovered: non_neg_integer(),
           kind: kind()
         }
 
@@ -77,7 +89,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   @pq "COALESCE(key_exchange ILIKE '%mlkem%' OR key_exchange ILIKE '%kyber%', false)"
   @tls13 "tls_version IN ('TLS 1.3', 'TLSv1.3')"
 
-  defp sql(host, port, table, only) do
+  defp sql({host, port, table, only, uncovered, policy_host}) do
     """
     SELECT LOWER(#{host}), #{port}::bigint,
            COUNT(*) FILTER (WHERE #{@pq})::bigint,
@@ -86,7 +98,10 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
            COUNT(*) FILTER (WHERE NOT #{@pq} AND #{@tls13} AND key_exchange IS NULL)::bigint,
            ARRAY_AGG(DISTINCT key_exchange) FILTER (WHERE key_exchange IS NOT NULL),
            ARRAY_AGG(DISTINCT tls_version),
-           MAX(connected_at) FILTER (WHERE NOT #{@pq} AND (key_exchange IS NOT NULL OR NOT #{@tls13}))
+           MAX(connected_at) FILTER (WHERE NOT #{@pq} AND (key_exchange IS NOT NULL OR NOT #{@tls13})),
+           COUNT(*) FILTER (WHERE key_exchange_would_refuse)::bigint,
+           COUNT(*) FILTER (WHERE #{uncovered})::bigint,
+           ARRAY_AGG(DISTINCT LOWER(#{policy_host})) FILTER (WHERE NOT #{uncovered})
     FROM #{table}
     WHERE #{HostTrafficSummary.window_sql()}
       AND tls_version IS NOT NULL AND tls_version <> ''
@@ -96,18 +111,28 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     """
   end
 
-  # {host column, port column, table, extra condition} per source. A host is
-  # read lower-cased, as system host patterns are stored, so `Example.com`
-  # and `example.com` are one row and both match their system. An inbound
-  # TLS connection that named no host (no target host and no SNI, a client
-  # dialling an address) has no host to list and is left out.
+  # {host column, port column, table, extra condition, not covered, policy
+  # host} per source. A host is read lower-cased, as system host patterns
+  # are stored, so `Example.com` and `example.com` are one row and both
+  # match their system. An inbound TLS connection that named no host (no
+  # target host and no SNI, a client dialling an address) has no host to
+  # list and is left out.
+  #
+  # The last two follow `ConnectionRecorder`, which marks a connection as
+  # would refuse: the connections the key exchange policy does not cover
+  # (passthrough, whose TLS is the client's with the upstream, and the secure
+  # ingress's outer handshake, `tls_to_proxy`), and the name the policy
+  # looked the mode up by, which for an inbound connection is its SNI first,
+  # not the host the row is listed under.
   @upstream_sources [
-    {"host", "port", "outbound_connections", ""},
-    {"target_host", "target_port", "inbound_connections", "AND connection_type = 'passthrough'"}
+    {"host", "port", "outbound_connections", "", "false", "host"},
+    {"target_host", "target_port", "inbound_connections", "AND connection_type = 'passthrough'",
+     "true", "target_host"}
   ]
   @inbound_sources [
     {"COALESCE(NULLIF(target_host, ''), sni_hostname)", "target_port", "inbound_connections",
-     "AND connection_type <> 'passthrough'"}
+     "AND connection_type <> 'passthrough'", "COALESCE(tls_to_proxy, false)",
+     "COALESCE(NULLIF(sni_hostname, ''), target_host)"}
   ]
 
   @clients_sql """
@@ -165,8 +190,10 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   end
 
   defp read_sources(sources, params, direction) do
-    Enum.reduce_while(sources, {:ok, []}, fn {host, port, table, only}, {:ok, acc} ->
-      case Repo.query(sql(host, port, table, only), params) do
+    Enum.reduce_while(sources, {:ok, []}, fn source, {:ok, acc} ->
+      table = elem(source, 2)
+
+      case Repo.query(sql(source), params) do
         {:ok, %{rows: rows}} ->
           {:cont, {:ok, acc ++ Enum.map(rows, &host_row(direction, &1))}}
 
@@ -180,7 +207,20 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     end)
   end
 
-  defp host_row(direction, [host, port, pq, classical, tls12, unrecorded, groups, versions, last]) do
+  defp host_row(direction, [
+         host,
+         port,
+         pq,
+         classical,
+         tls12,
+         unrecorded,
+         groups,
+         versions,
+         last,
+         would_refuse,
+         uncovered,
+         policy_hosts
+       ]) do
     %{
       direction: direction,
       host: host,
@@ -191,7 +231,10 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
       unrecorded: unrecorded,
       groups: groups || [],
       versions: versions || [],
-      last_classical_at: utc(last)
+      last_classical_at: utc(last),
+      would_refuse: would_refuse,
+      uncovered: uncovered,
+      policy_hosts: policy_hosts || []
     }
   end
 
@@ -209,7 +252,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
       |> Map.merge(%{
         direction: direction,
         host: host,
-        ports: rows |> Enum.flat_map(& &1.ports) |> Enum.uniq() |> Enum.sort()
+        ports: rows |> Enum.flat_map(& &1.ports) |> Enum.uniq() |> Enum.sort(),
+        policy_hosts: rows |> Enum.flat_map(& &1.policy_hosts) |> Enum.uniq() |> Enum.sort()
       })
     end)
     |> Enum.sort_by(&{&1.direction, &1.host})
@@ -333,6 +377,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
       classical: sum(rows, :classical),
       tls12: sum(rows, :tls12),
       unrecorded: sum(rows, :unrecorded),
+      would_refuse: sum(rows, :would_refuse),
+      uncovered: sum(rows, :uncovered),
       groups: rows |> Enum.flat_map(& &1.groups) |> Enum.uniq() |> Enum.sort(),
       versions: rows |> Enum.flat_map(& &1.versions) |> Enum.uniq() |> Enum.sort(:desc),
       last_classical_at:
@@ -433,6 +479,58 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     end
   end
 
+  @doc """
+  The entries with the tenant's key exchange policy on each host and entry
+  (`settings`, the tenant's cached settings). A host gets `policies`: its
+  mode as the policy stands now for each name the policy looks it up by
+  (`policy_hosts`; `KeyExchangePolicy.mode_for/3`, `:upstream` for an
+  upstream host, `:client` for an inbound one), with the exception pattern
+  that sets it, and `%{mode: :not_covered}` when some of its connections are
+  ones the policy does not cover. An entry gets its hosts' policies without
+  repeats. Most hosts have one.
+
+  The mode is today's, the `would_refuse` counts are what the window
+  recorded: a host marked under Require in report-only mode keeps its marks
+  after the policy changes.
+  """
+  @spec with_policy([entry()], map()) :: [map()]
+  def with_policy(entries, settings) do
+    exceptions = Map.get(settings, :key_exchange_exceptions, [])
+
+    Enum.map(entries, fn entry ->
+      direction = policy_direction(entry.direction)
+
+      hosts =
+        Enum.map(entry.hosts, fn host ->
+          Map.put(host, :policies, host_policies(host, settings, exceptions, direction))
+        end)
+
+      entry
+      |> Map.put(:hosts, hosts)
+      |> Map.put(:policies, hosts |> Enum.flat_map(& &1.policies) |> Enum.uniq())
+    end)
+  end
+
+  defp host_policies(host, settings, exceptions, direction) do
+    covered =
+      Enum.map(host.policy_hosts, fn name ->
+        exception = KeyExchangePolicy.exception_for(exceptions, direction, name)
+
+        %{
+          mode: KeyExchangePolicy.mode_for(settings, direction, name),
+          exception: exception && exception["pattern"]
+        }
+      end)
+
+    uncovered = if host.uncovered > 0, do: [%{mode: :not_covered, exception: nil}], else: []
+    Enum.uniq(covered ++ uncovered)
+  end
+
+  # The inventory says inbound, the policy says client: the same leg, the
+  # client's connection to the proxy.
+  defp policy_direction(:upstream), do: :upstream
+  defp policy_direction(:inbound), do: :client
+
   defp kind_rank(kind), do: Enum.find_index(@kind_order, &(&1 == kind))
 
   defp name(%{system: %{name: name}}), do: name
@@ -440,8 +538,12 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
 
   @doc """
   The entries as an export, one line per host: CSV (`:csv`) or JSON
-  (`:json`), with the system it belongs to. A CSV text cell that would run
-  as a spreadsheet formula is written as text (`CSVFormula`).
+  (`:json`), with the system it belongs to, its would-refuse connections
+  and, after `with_policy/3`, the host's policy mode (`prefer`, `report`,
+  `require`, `classical_only`, or `not_covered` for connections the policy
+  does not cover; several joined by `;`) and the exception patterns that
+  set it. A CSV text cell that would run as a spreadsheet formula is
+  written as text (`CSVFormula`).
   """
   @spec export([entry()], :csv | :json) :: String.t()
   def export(entries, format) do
@@ -460,7 +562,10 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
           "groups" => host.groups,
           "tls_versions" => host.versions,
           "last_classical_at" =>
-            host.last_classical_at && DateTime.to_iso8601(host.last_classical_at)
+            host.last_classical_at && DateTime.to_iso8601(host.last_classical_at),
+          "policy" => policy_value(host, & &1.mode),
+          "policy_exception" => policy_value(host, & &1.exception),
+          "would_refuse_connections" => host.would_refuse
         }
       end
 
@@ -469,7 +574,18 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
 
   @columns ~w(system host ports direction key_exchange post_quantum_connections
               classical_connections tls12_connections unrecorded_connections groups
-              tls_versions last_classical_at)
+              tls_versions last_classical_at policy policy_exception
+              would_refuse_connections)
+
+  # An export of entries `with_policy/3` did not see leaves the policy out.
+  defp policy_value(%{policies: policies}, field) do
+    case policies |> Enum.map(field) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] -> nil
+      values -> Enum.map_join(values, ";", &to_string/1)
+    end
+  end
+
+  defp policy_value(_host, _field), do: nil
 
   defp encode(lines, :json), do: Jason.encode!(lines, pretty: true)
 

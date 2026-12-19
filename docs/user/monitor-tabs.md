@@ -263,6 +263,12 @@ The proxy offers the post-quantum group first on both legs, and an
 upstream or client that supports it gets it. The outbound side shows
 which of your upstreams do not.
 
+When the tenant's [key exchange policy](certificates.md#post-quantum-key-exchange)
+requires post-quantum in report-only mode, a connection that was not
+gets an amber **Would refuse** pill beside its key exchange, and its
+expanded row a **Policy** field saying so. It says what the policy was
+when the connection was made, not what it is now.
+
 ### Following a connection
 
 Each row ends with buttons that open the related lists filtered to that

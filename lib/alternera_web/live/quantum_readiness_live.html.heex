@@ -106,7 +106,7 @@
       <% {:ok, inventory} = @inventory %>
       <% t = inventory.totals %>
       <% known = t.post_quantum + t.classical + t.tls12 %>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4" id="quantum-tiles">
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-4" id="quantum-tiles">
         <div class="alternera-card p-4" id="quantum-tile-connections">
           <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
             Connections post-quantum
@@ -169,6 +169,33 @@
               of {inventory.clients.known} whose hello the proxy read offered no post-quantum group
             <% end %>
           </div>
+        </div>
+        <% policy = inventory.policy %>
+        <div class="alternera-card p-4" id="quantum-tile-policy">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
+            Key exchange policy
+          </div>
+          <.alternera_detail_list layout="rows" size="xs" label_width="w-16">
+            <:item label="Upstream" class="font-semibold text-gray-900 dark:text-white">
+              <span data-field="upstream">{mode_label(policy.upstream)}</span>
+            </:item>
+            <:item label="Clients" class="font-semibold text-gray-900 dark:text-white">
+              <span data-field="client">{mode_label(policy.client)}</span>
+            </:item>
+          </.alternera_detail_list>
+          <div class="text-xs text-gray-600 dark:text-gray-300 mt-1" data-field="note">
+            {policy_note(policy)}<span :if={exceptions_note(policy.exceptions)}>; {exceptions_note(
+              policy.exceptions
+            )}</span>
+          </div>
+          <.link
+            :if={@can_admin}
+            id="quantum-policy-link"
+            navigate={"/tenants/#{@tenant_id}?tenants_tab=key_exchange"}
+            class="text-xs mt-2 inline-block"
+          >
+            Change the policy
+          </.link>
         </div>
       </div>
     <% end %>
@@ -271,10 +298,11 @@
                 <th>System / host</th>
                 <th>Direction</th>
                 <th>Key exchange</th>
-                <th class="hidden lg:table-cell">Best seen</th>
+                <th class="hidden xl:table-cell">Best seen</th>
                 <th class="hidden md:table-cell">TLS</th>
                 <th class="text-right">Connections</th>
                 <th class="hidden md:table-cell">Last classical</th>
+                <th class="hidden sm:table-cell">Policy</th>
               </tr>
             </thead>
             <tbody>
@@ -311,7 +339,7 @@
                   </div>
                 </td>
                 <td
-                  class="hidden lg:table-cell font-mono text-xs"
+                  class="hidden xl:table-cell font-mono text-xs"
                   title={group_title(entry.groups)}
                 >
                   <%= case best(entry) do %>
@@ -325,6 +353,24 @@
                 <td class="text-right tabular-nums">{number(Inventory.connections(entry))}</td>
                 <td class="hidden md:table-cell text-xs">
                   {SystemsComponents.ago(entry.last_classical_at)}
+                </td>
+                <td class="hidden sm:table-cell text-xs" data-field="policy">
+                  <div :for={line <- policy_lines(entry.policies)} class="whitespace-nowrap">
+                    {line.label}<span
+                      :if={line.exceptions != []}
+                      class="text-gray-500 dark:text-gray-400"
+                      title={"#{plural(length(line.exceptions), "Exception")} #{Enum.join(line.exceptions, ", ")}"}
+                    > · {plural(length(line.exceptions), "exception")}</span>
+                  </div>
+                  <.alternera_badge
+                    :if={entry.would_refuse > 0}
+                    color="amber"
+                    class="mt-1"
+                    title={"#{entry.would_refuse} #{plural(entry.would_refuse, "connection")} in the last 7 days would have been refused"}
+                    data-field="would-refuse"
+                  >
+                    Would refuse
+                  </.alternera_badge>
                 </td>
               </tr>
             </tbody>

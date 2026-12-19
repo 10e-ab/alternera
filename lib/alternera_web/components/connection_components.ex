@@ -109,7 +109,11 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       <%!-- Its own column, so the key exchange can be read down the list at a
            glance; empty for a row without TLS or without a recorded group. --%>
       <:col :let={conn} label="Key Exchange" class="hidden lg:block w-36">
-        <.key_exchange_badge tls_version={conn.tls_version} key_exchange={conn[:key_exchange]} />
+        <.key_exchange_badge
+          tls_version={conn.tls_version}
+          key_exchange={conn[:key_exchange]}
+          would_refuse={conn[:key_exchange_would_refuse] == true}
+        />
       </:col>
       <%!-- Inbound only, and deliberately its OWN column rather than sharing
             the TLS one (feature 029). Two orthogonal facts were being read as
@@ -247,7 +251,11 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       <%!-- Its own column, so the key exchange can be read down the list at a
            glance; empty for a row without TLS or without a recorded group. --%>
       <:col :let={conn} label="Key Exchange" class="hidden lg:block w-36">
-        <.key_exchange_badge tls_version={conn.tls_version} key_exchange={conn[:key_exchange]} />
+        <.key_exchange_badge
+          tls_version={conn.tls_version}
+          key_exchange={conn[:key_exchange]}
+          would_refuse={conn[:key_exchange_would_refuse] == true}
+        />
       </:col>
       <:col :let={conn} label="Handshake" class="hidden 2xl:block w-32">
         {format_us(conn.handshake_duration_us)}
@@ -976,11 +984,15 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
   How a connection's key exchange stands, in a word and a colour-blind-safe
   colour (sky for post-quantum, orange for classical): see
   `Alternera.SSL.KeyExchange.kind/2` and `label/1`. Nothing for a connection
-  without TLS, or one whose group was not recorded. Rendered inside stream
-  rows, so the pill classes are written out rather than `<.alternera_badge>`.
+  without TLS, or one whose group was not recorded. `would_refuse` adds an
+  amber **Would refuse** pill: the tenant's key exchange policy required
+  post-quantum in report-only mode and this connection was not
+  (`key_exchange_would_refuse`). Rendered inside stream rows, so the pill
+  classes are written out rather than `<.alternera_badge>`.
   """
   attr :tls_version, :string, default: nil
   attr :key_exchange, :string, default: nil
+  attr :would_refuse, :boolean, default: false
 
   def key_exchange_badge(assigns) do
     kind = KeyExchange.kind(assigns.tls_version, assigns.key_exchange)
@@ -996,6 +1008,13 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       title={@key_exchange}
     >
       {@label}
+    </span>
+    <span
+      :if={@would_refuse}
+      class="alternera-pill alternera-pill-amber"
+      title="The key exchange policy requires post-quantum in report-only mode: this connection would have been refused"
+    >
+      Would refuse
     </span>
     """
   end
@@ -1013,6 +1032,12 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </span>
       <.key_exchange_badge tls_version={@conn.tls_version} key_exchange={@conn[:key_exchange]} />
     </.details_field>
+    <%!-- What was recorded, not today's policy, which may have changed. --%>
+    <.details_field
+      :if={@conn[:key_exchange_would_refuse] == true}
+      label="Policy"
+      value="Would have been refused: the policy required post-quantum, in report-only mode"
+    />
     """
   end
 
