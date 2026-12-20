@@ -132,6 +132,24 @@ defmodule Alternera.ExportImport.PicturesImportTest do
     assert Pictures.image(:people, sam.id) == :none
   end
 
+  test "letters in a file are stored as the dialog stores them", ctx do
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+
+    docs =
+      Map.update!(docs, :systems, fn systems ->
+        Enum.map(systems, fn
+          %{"key" => "crm"} = doc -> put_in(doc, ["picture", "letters"], " cr ")
+          doc -> doc
+        end)
+      end)
+
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+    {:ok, _} = Importer.apply_import(zip, ctx.target.id, :create_only)
+
+    {:ok, crm} = Systems.get(ctx.target.id, ctx.target_admin, "crm")
+    assert crm.picture_letters == "CR"
+  end
+
   test "an image that is not a data URI is refused", ctx do
     {:ok, docs} = TenantResources.export(ctx.source.id)
 

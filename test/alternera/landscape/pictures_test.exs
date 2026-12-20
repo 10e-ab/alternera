@@ -126,7 +126,9 @@ defmodule Alternera.Landscape.PicturesTest do
             "rect{fill:&#x75;rl(https://example.com/a)}",
             "<![CDATA[@import url(https://example.com/a.css);]]>",
             "\\40 import 'https://example.com/a.css';",
-            "rect{fill:u\\72l(https://example.com/a)}"
+            "rect{fill:u\\72l(https://example.com/a)}",
+            "rect{fill:image-set('https://example.com/a.png' 1x)}",
+            "@font-face{font-family:x;src('https://example.com/f.woff')}"
           ] do
         assert {:ok, clean} = PictureFile.clean_svg("<svg><style>#{css}</style><rect/></svg>")
         refute clean =~ "import", css

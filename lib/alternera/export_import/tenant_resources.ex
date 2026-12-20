@@ -1318,7 +1318,11 @@ defmodule Alternera.ExportImport.TenantResources do
 
       attrs =
         if owner == :system,
-          do: Map.merge(attrs, %{picture_icon: icon, picture_letters: picture["letters"]}),
+          do:
+            Map.merge(attrs, %{
+              picture_icon: icon,
+              picture_letters: Pictures.letters(picture["letters"])
+            }),
           else: attrs
 
       {:ok, if(image, do: Map.put(attrs, :picture_image, %{"data" => image}), else: attrs)}

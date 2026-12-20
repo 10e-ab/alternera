@@ -361,6 +361,8 @@ defmodule Alternera.Landscape.PictureFile do
     not String.contains?(css, "\\") and
       not String.contains?(lower, [
         "@import",
+        "image-set(",
+        "src(",
         "expression(",
         "javascript:",
         "behavior:",

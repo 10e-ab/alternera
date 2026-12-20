@@ -345,8 +345,8 @@ outside it go with what they hold, `on*` attributes go, an `href` stays
 only when it points inside the file (`#…`) or is a PNG, JPEG, GIF or WebP data
 URI, a `url()` only to `#…`, a style (the element or the attribute,
 read with its entities decoded) only without a backslash (a CSS escape
-would hide what is checked), `@import`, `expression(`, `javascript:` and
-the like, and a
+would hide what is checked), `@import`, `image-set(`, `src(`,
+`expression(`, `javascript:` and the like, and a
 DOCTYPE, an entity, a root other than `svg` or an unclosed tag refuses
 the file. The root's box (its `viewBox`, else its `width` and `height`
 in px, else the 300 × 150 a browser assumes) is widened to a square
@@ -395,7 +395,10 @@ back to initials on an update too; `picture: null` resets the picture,
 and a document without the key leaves it as it is, so a file from before
 pictures changes nothing. A person's mail sent at once with a `from_person_id`
 whose photo is a PNG or JPEG gets an HTML body with the photo as an
-inline attachment (`cid:photo`); the morning summary stays text.
+inline attachment (`cid:photo`); the morning summary stays text. The
+photo goes without the picture route's guest rules: whoever is mailed is
+in the conversation and already reads the writer's name and words, so
+the writer's face tells them nothing more.
 
 === What people are sent by mail
 

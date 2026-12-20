@@ -160,12 +160,17 @@ defmodule Alternera.Landscape.Pictures do
   defp atom(value, allowed) when is_atom(value), do: if(value in allowed, do: value)
   defp atom(_value, _allowed), do: nil
 
-  defp letters(value) when is_binary(value) do
+  @doc """
+  A system's picture letters as they are stored: trimmed and upper-cased,
+  nil for none. The dialog and an import both go through it.
+  """
+  @spec letters(term()) :: String.t() | nil
+  def letters(value) when is_binary(value) do
     case value |> String.trim() |> String.upcase() do
       "" -> nil
       letters -> letters
     end
   end
 
-  defp letters(_value), do: nil
+  def letters(_value), do: nil
 end
