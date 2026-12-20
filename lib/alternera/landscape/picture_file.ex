@@ -348,16 +348,20 @@ defmodule Alternera.Landscape.PictureFile do
   defp safe_href?(value),
     do: Regex.match?(~r/\Adata:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=\s]*\z/, value)
 
+  # A backslash is refused outright: CSS escapes any character with one
+  # (`\40 import` is `@import`, `u\72l(` is `url(`), which no plain-text
+  # check below would see, and a logo's style has no need of it.
   defp safe_css?(css) do
     lower = String.downcase(css)
 
-    not String.contains?(lower, [
-      "@import",
-      "expression(",
-      "javascript:",
-      "behavior:",
-      "-moz-binding"
-    ]) and
+    not String.contains?(css, "\\") and
+      not String.contains?(lower, [
+        "@import",
+        "expression(",
+        "javascript:",
+        "behavior:",
+        "-moz-binding"
+      ]) and
       safe_urls?(css)
   end
 

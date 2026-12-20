@@ -124,13 +124,23 @@ defmodule Alternera.Landscape.PicturesTest do
       for css <- [
             "&#64;import url(#a); rect{fill:red}",
             "rect{fill:&#x75;rl(https://example.com/a)}",
-            "<![CDATA[@import url(https://example.com/a.css);]]>"
+            "<![CDATA[@import url(https://example.com/a.css);]]>",
+            "\\40 import 'https://example.com/a.css';",
+            "rect{fill:u\\72l(https://example.com/a)}"
           ] do
         assert {:ok, clean} = PictureFile.clean_svg("<svg><style>#{css}</style><rect/></svg>")
         refute clean =~ "import", css
         refute clean =~ "example.com", css
         refute clean =~ "&#", css
+        refute clean =~ "\\", css
       end
+
+      assert {:ok, clean} =
+               PictureFile.clean_svg(
+                 ~S|<svg><rect style="fill:u\72l(https://example.com/a)"/></svg>|
+               )
+
+      refute clean =~ "style="
 
       assert {:ok, clean} =
                PictureFile.clean_svg("<svg><style>rect{fill:url(#g)} a&gt;b{}</style></svg>")
