@@ -76,6 +76,38 @@ defmodule AlterneraWeb.PeopleWaitingTest do
              Enum.map(waiting[ctx.sam.id], &Waiting.line/1)
   end
 
+  test "a question waits for its answer by when each was said", ctx do
+    # The requester, as a person with a sign-in.
+    requester = %{ctx.mia | user_id: ctx.admin.id}
+
+    {:ok, _asked} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :question,
+        body: "Which fields does an order carry?"
+      })
+
+    # Recorded after the question, but said the day before it (a mail
+    # brought in later): it does not answer the question.
+    {:ok, _old} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :note,
+        body: "The order number and the lines.",
+        said_at: DateTime.add(DateTime.utc_now(), -1, :day)
+      })
+
+    waiting = Waiting.on(ctx.tenant.id, ctx.admin, [requester])
+    assert "An answer on \"Orders\"" in Enum.map(waiting[ctx.mia.id], &Waiting.line/1)
+
+    {:ok, _now} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :note,
+        body: "Order number, lines and the delivery address."
+      })
+
+    waiting = Waiting.on(ctx.tenant.id, ctx.admin, [requester])
+    refute Enum.any?(Map.get(waiting, ctx.mia.id, []), &(&1.kind == :answer))
+  end
+
   test "a yes once given no longer waits", ctx do
     Alternera.Repo.query!("UPDATE intakes SET yeses = $1 WHERE id = $2", [
       %{ctx.erp.id => %{"by" => "Sam Cole"}},

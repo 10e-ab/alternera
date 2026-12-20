@@ -188,7 +188,7 @@ defmodule Alternera.Work.Waiting do
       ids ->
         Message
         |> Ash.Query.filter(intake_id in ^ids)
-        |> Ash.Query.select([:intake_id, :kind, :author_user_id, :said_at, :inserted_at])
+        |> Ash.Query.select([:intake_id, :kind, :author_user_id, :said_at])
         |> Ash.read(actor: actor, tenant: tenant_id)
         |> case do
           {:ok, messages} ->
@@ -211,7 +211,8 @@ defmodule Alternera.Work.Waiting do
     end
   end
 
-  # The newest question is newer than the requester's newest message.
+  # The newest question is newer than the requester's newest message, by
+  # when each was said (a mail imported later keeps its own date).
   defp unanswered?(messages, requester_id) do
     asked = newest(Enum.filter(messages, &(&1.kind == :question)))
 
@@ -224,7 +225,7 @@ defmodule Alternera.Work.Waiting do
   defp newest([]), do: nil
 
   defp newest(messages),
-    do: messages |> Enum.map(& &1.inserted_at) |> Enum.max(DateTime)
+    do: messages |> Enum.map(& &1.said_at) |> Enum.max(DateTime)
 
   defp request_item(kind, intake),
     do: %{kind: kind, title: intake.title, path: "/requests/#{intake.id}", late: false}

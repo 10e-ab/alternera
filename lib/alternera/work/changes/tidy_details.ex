@@ -47,5 +47,10 @@ defmodule Alternera.Work.Changes.TidyDetails do
 
   defp to_text(nil), do: ""
   defp to_text(text) when is_binary(text), do: String.trim(text)
-  defp to_text(other), do: other |> to_string() |> String.trim()
+
+  defp to_text(value) when is_number(value) or is_atom(value),
+    do: value |> to_string() |> String.trim()
+
+  # A map or a list is no step's text: the step is dropped like a blank one.
+  defp to_text(_other), do: ""
 end

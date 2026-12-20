@@ -43,6 +43,7 @@ defmodule Alternera.Work.TaskDetailsTest do
         steps: [
           %{"text" => " A test key works "},
           %{"text" => "  "},
+          %{"text" => %{"not" => "text"}},
           %{text: "Stored", done: true}
         ]
       })
