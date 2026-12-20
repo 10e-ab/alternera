@@ -101,7 +101,8 @@ defmodule Alternera.Pipelines.Validation do
 
     unless errors == [] do
       Logger.info(
-        "Pipeline validation for tenant #{tenant_id}: #{Enum.map_join(errors, "; ", & &1.message)}"
+        "Validation of #{ValidateSections.log_label(changeset)}: " <>
+          Enum.map_join(errors, "; ", & &1.message)
       )
     end
 

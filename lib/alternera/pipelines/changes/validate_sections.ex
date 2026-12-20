@@ -99,6 +99,26 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
   def warnings_key, do: @warnings_key
 
   @doc """
+  How a log line names the pipeline a changeset writes: `Pipeline "name"
+  (id)` for a stored one, and by its tenant for a new one, whose name may
+  still be empty (a draft is checked on every edit, before it has one).
+  """
+  @spec log_label(Ash.Changeset.t()) :: String.t()
+  def log_label(changeset) do
+    name = Ash.Changeset.get_attribute(changeset, :name)
+    named = if name in [nil, ""], do: "unnamed", else: inspect(name)
+
+    tenant_id =
+      Ash.Changeset.get_attribute(changeset, :tenant_id) ||
+        if is_binary(changeset.tenant), do: changeset.tenant
+
+    case changeset do
+      %{action_type: :create} -> "New pipeline #{named} of tenant #{tenant_id}"
+      %{data: %{id: id}} -> "Pipeline #{named} (#{id}) of tenant #{tenant_id}"
+    end
+  end
+
+  @doc """
   The changeset context an import writes a pipeline with
   (`Ash.Changeset.for_create/4`, `for_update/4` `:context`), so a step
   naming a plugin that is not installed is kept rather than refused.
@@ -389,7 +409,7 @@ defmodule Alternera.Pipelines.Changes.ValidateSections do
 
         Enum.each(
           warnings,
-          &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
+          &Logger.warning("#{log_label(changeset)}: #{&1}")
         )
 
         changeset =

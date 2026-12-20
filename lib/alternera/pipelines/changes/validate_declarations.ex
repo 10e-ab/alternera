@@ -244,7 +244,7 @@ defmodule Alternera.Pipelines.Changes.ValidateDeclarations do
 
         Enum.each(
           warnings,
-          &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
+          &Logger.warning("#{ValidateSections.log_label(changeset)}: #{&1}")
         )
 
         Ash.Changeset.put_context(
@@ -716,7 +716,7 @@ defmodule Alternera.Pipelines.Changes.ValidateDeclarations do
   defp add_warnings(changeset, warnings) do
     Enum.each(
       warnings,
-      &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
+      &Logger.warning("#{ValidateSections.log_label(changeset)}: #{&1}")
     )
 
     Ash.Changeset.put_context(
