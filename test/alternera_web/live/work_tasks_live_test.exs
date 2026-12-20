@@ -40,6 +40,9 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
       request
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
       |> Ash.Changeset.force_change_attribute(:status, :submitted)
+      # Submitted is version 1, as a real submit makes it.
+      |> Ash.Changeset.force_change_attribute(:version, 1)
+      |> Ash.Changeset.force_change_attribute(:decision_version, 1)
       |> Ash.update(authorize?: false)
 
     {:ok, sam} = People.create(tenant.id, admin, %{name: "Sam Cole"})
@@ -101,6 +104,105 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     view |> element("#remind-#{theirs.id}") |> render_click()
     {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:person, ctx.sam.id})
     assert Enum.any?(messages, &(&1.body =~ "Get a key"))
+  end
+
+  test "a task opens on its own page, where its details are kept and it is talked about",
+       ctx do
+    {:ok, other} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Open the firewall", intake_id: ctx.request.id})
+
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{
+        title: "Get a key",
+        intake_id: ctx.request.id,
+        assignee_person_id: ctx.sam.id
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
+    assert has_element?(view, "#request-rail")
+
+    view |> element("#open-#{task.id}") |> render_click()
+    assert has_element?(view, "#request-tasks-task-title", "Get a key")
+    # The task takes the right-hand column's width.
+    refute has_element?(view, "#request-rail")
+    # Going to the section it is already on keeps the task open and wide.
+    render_patch(view, "/requests/#{ctx.request.id}?tab=work")
+    assert has_element?(view, "#request-tasks-task-title", "Get a key")
+    refute has_element?(view, "#request-rail")
+
+    view
+    |> form("#request-tasks-task-add-step", %{step: %{text: "A test key works"}})
+    |> render_submit()
+
+    view |> element("#request-tasks-task-step-0-box") |> render_click()
+    assert has_element?(view, "#request-tasks-task-steps", "1 of 1")
+
+    view
+    |> form("#request-tasks-task-properties-form", %{
+      task: %{priority: "high", estimate: "1 h 30"}
+    })
+    |> render_change()
+
+    view
+    |> form("#request-tasks-task-add-wait", %{wait: %{id: other.id}})
+    |> render_change()
+
+    assert has_element?(view, "#request-tasks-task-waits-on", "Open the firewall")
+
+    view
+    |> form("#request-tasks-task-comment", %{comment: %{text: "Ask Sam for the test tenant."}})
+    |> render_submit()
+
+    assert has_element?(view, "#request-tasks-task-activity", "Ask Sam for the test tenant.")
+
+    {:ok, task} = Tasks.get(ctx.tenant.id, ctx.admin, task.id)
+    assert task.priority == :high
+    assert task.estimate_minutes == 90
+    assert task.steps == [%{"text" => "A test key works", "done" => true}]
+    assert task.waits_on_ids == [other.id]
+
+    # The comment is in the request's conversation, marked with the task.
+    assert has_element?(view, "#request-tasks-task-activity-where", "request's conversation")
+    {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    comment = Enum.find(messages, &(&1.task_id == task.id))
+    assert comment.body == "Ask Sam for the test tenant."
+
+    view
+    |> form("#reply-form-#{comment.id}", %{comment: %{text: "Done, since Monday."}})
+    |> render_submit()
+
+    assert has_element?(
+             view,
+             "#task-entry-#{comment.id} [data-kind=reply]",
+             "Done, since Monday."
+           )
+
+    # The conversation shows each one on the task, the reply as a reply.
+    {:ok, conversation, _html} =
+      live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+
+    assert has_element?(conversation, "#message-task-#{comment.id}", "On task: Get a key")
+    {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    reply = Enum.find(messages, &(&1.reply_to_id == comment.id))
+    assert has_element?(conversation, "#message-reply-#{reply.id}", "Reply to")
+
+    # Its "On task" opens the task on the request's Tasks section.
+    {:ok, opened, _html} =
+      live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+
+    assert has_element?(opened, "#request-tasks-task-title", "Get a key")
+
+    # An estimate that cannot be read says so and keeps the one before.
+    view
+    |> form("#request-tasks-task-properties-form", %{task: %{estimate: "soon"}})
+    |> render_change()
+
+    assert has_element?(view, "#request-tasks-error", "estimate")
+    assert {:ok, %{estimate_minutes: 90}} = Tasks.get(ctx.tenant.id, ctx.admin, task.id)
+
+    view |> element("#request-tasks-task-back") |> render_click()
+    assert has_element?(view, "#request-rail")
+    assert has_element?(view, "#open-#{task.id}")
   end
 
   test "a task is added from the Work tab of a request", ctx do
@@ -171,7 +273,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(messages, &(&1.body =~ "without your yes"))
   end
 
-  test "Hand over posts the message and marks the request done", ctx do
+  test "Hand over posts the message and marks the request built as of its version", ctx do
     {:ok, request} =
       Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
 
@@ -184,7 +286,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     |> render_submit()
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
-    assert request.status == :done
+    assert request.status == :built
+    assert request.built_version == 1
     assert has_element?(view, "#handover-done")
     {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
     assert Enum.any?(messages, &(&1.body =~ "It runs."))

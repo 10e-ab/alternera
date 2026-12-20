@@ -27,14 +27,16 @@ defmodule AlterneraWeb.GuestLive.Scope do
 
   alias Alternera.Alerts.{About, Book}
   alias Alternera.Conversations.Threads
-  alias Alternera.Intakes.{Form, Intake, Owners, Submissions, Types}
+  alias Alternera.Intakes.{Form, Intake, Owners, Submissions, Types, Versions}
   alias Alternera.Landscape.{ClientPart, SystemRole}
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.SystemActor
 
   @order [:decides, :looks_after, :is_told]
   @full [:decides, :looks_after]
-  @waiting_statuses [:submitted, :needs_information]
+  # A request asks for a yes from its first submit on, also after it is
+  # built: a later version can change what was decided.
+  @waiting_statuses [:submitted, :approved, :in_progress, :built]
 
   @doc "Every system the person has a part in, `[{system, part}]`, decides first."
   def systems(person) do
@@ -110,6 +112,49 @@ defmodule AlterneraWeb.GuestLive.Scope do
       {:error, error} ->
         Logger.error("Guest: reading who is asked on #{request.id} failed: #{inspect(error)}")
         []
+    end
+  end
+
+  @doc """
+  What changed since the person's earlier yes, when the saved version asks
+  them again: `%{from:, to:, decides: [row], other: [row]}`, each row
+  `%{key, label, from, to, by}` (`decides` the parts the type marks
+  "changes the decision"), or nil while their yes stands. A guest reads
+  the saved versions only, never a draft change.
+  """
+  def since_yes(request, asks) do
+    with [_ | _] = earlier <- for(ask <- asks, is_nil(ask.yes) and ask.earlier, do: ask.earlier),
+         from = earlier |> Enum.map(&(Owners.yes_version(&1) || 1)) |> Enum.min(),
+         {:ok, %{saved: saved}} <- Versions.list(request, SystemActor.new()),
+         {:ok, version} <- Submissions.version(request) do
+      marked = Versions.marked_keys(request)
+      authors = Map.new(saved, &{&1.number, &1})
+
+      rows =
+        for {key, change} <- Versions.between(saved, from, request.version) do
+          last =
+            saved
+            |> Enum.filter(&((&1.number || 0) > from and Map.has_key?(&1.changes, key)))
+            |> Enum.max_by(& &1.number, fn -> nil end)
+
+          %{
+            key: key,
+            label: Versions.label(key, version.fields),
+            from: change["from"],
+            to: change["to"],
+            by: last && Map.get(authors, last.number)
+          }
+        end
+
+      {decides, other} = Enum.split_with(rows, &(&1.key in marked))
+      %{from: from, to: request.version, decides: decides, other: other}
+    else
+      [] ->
+        nil
+
+      {:error, error} ->
+        Logger.error("Guest: reading what changed on #{request.id} failed: #{inspect(error)}")
+        nil
     end
   end
 
@@ -278,7 +323,8 @@ defmodule AlterneraWeb.GuestLive.Scope do
   @doc """
   The person's yes on `request` for `system_id`, which they must decide
   about and which must still wait for it, with an optional note; a message
-  on the request says so.
+  on the request says so. The yes is given to the request's saved version
+  ("Yes to version N").
   """
   def say_yes(tenant_id, person, request, system_id, note) do
     with %{} <-
@@ -286,7 +332,8 @@ defmodule AlterneraWeb.GuestLive.Scope do
          yes = %{
            "by" => person.name,
            "at" => DateTime.to_iso8601(DateTime.utc_now()),
-           "note" => blank(note)
+           "note" => blank(note),
+           "version" => request.version
          },
          {:ok, request} <-
            Ash.update(request, %{yeses: Map.put(request.yeses || %{}, system_id, yes)},
@@ -306,17 +353,26 @@ defmodule AlterneraWeb.GuestLive.Scope do
     name = Enum.find_value(asks(request), "the system", &(&1.system_id == system_id && &1.system))
 
     case blank(note) do
-      nil -> "Yes, go ahead for #{name}."
-      note -> "Yes, go ahead for #{name}. #{note}"
+      nil -> "Yes to version #{request.version}, go ahead for #{name}."
+      note -> "Yes to version #{request.version}, go ahead for #{name}. #{note}"
     end
   end
 
-  @doc "The person's no, as a message on the request with the reason."
+  @doc """
+  The person's "Not this", as a message on the request with the reason.
+  The version stays saved and what was built stays as it is.
+  """
   def say_no(tenant_id, person, request, reason) do
     if blank(reason) == nil do
       {:error, "Say why, so the team knows what to change."}
     else
-      say(tenant_id, person, request, :note, "No: " <> String.trim(reason))
+      say(
+        tenant_id,
+        person,
+        request,
+        :note,
+        "Not version #{request.version}: " <> String.trim(reason)
+      )
     end
   end
 

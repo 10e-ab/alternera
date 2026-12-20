@@ -22,6 +22,7 @@ defmodule Alternera.Pipelines.Releases do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Pipelines.ActivationGuards
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.ChangeRevert
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
@@ -331,16 +332,41 @@ defmodule Alternera.Pipelines.Releases do
   {:trigger_kinds, clashes}}` while a trigger it froze has the name of one
   here of the other kind (`Triggers.Transfer.kind_clashes/3`): a trigger
   keeps its kind, so writing it would fail after the pipelines went live.
+  Refused with a guard's reason (`ActivationGuards`), such as `{:error,
+  {:waits_for_yes, waits}}` while a pipeline is built against a request
+  version that waits for a decider's yes.
   """
   @spec activate(Tenant.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def activate(%Tenant{} = tenant, release_id, actor) do
     with {:ok, release} <- get(tenant.id, release_id, actor),
          :ok <- variables_ready(release),
          :ok <- triggers_ready(release),
+         :ok <- guards_pass(release),
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
       OverLimitNotices.release_activated(tenant.id, activated.items)
       {:ok, activated}
+    end
+  end
+
+  # Other parts' checks on going live (`ActivationGuards`): a request
+  # version that waits for a decider's yes holds its release back.
+  defp guards_pass(%PipelineRelease{activated_at: %DateTime{}}), do: :ok
+
+  defp guards_pass(release) do
+    case ActivationGuards.check(
+           release.tenant_id,
+           Map.keys(release.selection || %{})
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Release #{release.number} of tenant #{release.tenant_id} not activated: #{inspect(reason)}"
+        )
+
+        {:error, reason}
     end
   end
 

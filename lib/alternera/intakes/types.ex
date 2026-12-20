@@ -91,16 +91,19 @@ defmodule Alternera.Intakes.Types do
 
     transaction(fn ->
       with {:ok, type} <- Ash.create(IntakeType, attrs, actor: actor, tenant: tenant_id),
-           {:ok, type, _version} <- add_version(type, actor, fields, opts[:note]) do
+           {:ok, type, _version} <-
+             add_version(type, actor, fields, opts[:note], opts[:decision_keys]) do
         type
       end
     end)
   end
 
   @doc """
-  Saves a type: its name, key and description, and, when `fields` differ
-  from the current version's, a new version that new intakes use (FR-005).
-  `{:ok, type, version_or_nil}`, the version only when one was made.
+  Saves a type: its name, key and description, and, when `fields` or
+  `attrs[:decision_keys]` (the keys whose change asks the deciders for a
+  fresh yes) differ from the current version's, a new version that new
+  intakes use (FR-005). `{:ok, type, version_or_nil}`, the version only
+  when one was made.
   """
   @spec save(IntakeType.t(), term(), map(), [map()] | nil, String.t() | nil) ::
           {:ok, IntakeType.t(), IntakeTypeVersion.t() | nil} | {:error, term()}
@@ -108,10 +111,15 @@ defmodule Alternera.Intakes.Types do
     transaction(fn ->
       with {:ok, type} <- update_attrs(type, actor, take_attrs(attrs)),
            {:ok, current} <- current_version(type, actor) do
-        if is_nil(fields) or (current && same_fields?(current.fields, fields)) do
+        decides = decision_keys(attrs)
+        fields = fields_to_save(fields, decides, current)
+
+        if unchanged?(current, fields, decides) do
           {type, nil}
         else
-          case add_version(type, actor, fields, note) do
+          decides = decides || (current && current.decision_keys)
+
+          case add_version(type, actor, fields, note, decides) do
             {:ok, type, version} -> {type, version}
             {:error, error} -> {:error, error}
           end
@@ -122,6 +130,20 @@ defmodule Alternera.Intakes.Types do
       {:ok, {type, version}} -> {:ok, type, version}
       {:error, error} -> {:error, error}
     end
+  end
+
+  # Only the keys that change the decision given: the current fields again.
+  defp fields_to_save(nil, decides, %{fields: fields}) when is_list(decides), do: fields
+  defp fields_to_save(fields, _decides, _current), do: fields
+
+  # Nothing to save as a version: no fields given, or the same fields and
+  # the same keys that change the decision as the current version.
+  defp unchanged?(_current, nil, _decides), do: true
+  defp unchanged?(nil, _fields, _decides), do: false
+
+  defp unchanged?(current, fields, decides) do
+    same_fields?(current.fields, fields) and
+      (is_nil(decides) or Enum.sort(decides) == Enum.sort(current.decision_keys))
   end
 
   @doc "A copy of a type, with its current fields, under a new name and key."
@@ -136,7 +158,10 @@ defmodule Alternera.Intakes.Types do
         description: type.description
       }
 
-      create(type.tenant_id, actor, attrs, fields, note: "Copied from #{type.name}")
+      create(type.tenant_id, actor, attrs, fields,
+        note: "Copied from #{type.name}",
+        decision_keys: current && current.decision_keys
+      )
     end
   end
 
@@ -213,13 +238,15 @@ defmodule Alternera.Intakes.Types do
 
   # ── helpers ───────────────────────────────────────────────────────────
 
-  defp add_version(type, actor, fields, note) do
-    attrs = %{
-      intake_type_id: type.id,
-      number: type.current_version + 1,
-      fields: fields,
-      note: note
-    }
+  defp add_version(type, actor, fields, note, decision_keys) do
+    attrs =
+      %{
+        intake_type_id: type.id,
+        number: type.current_version + 1,
+        fields: fields,
+        note: note
+      }
+      |> then(&if(decision_keys, do: Map.put(&1, :decision_keys, decision_keys), else: &1))
 
     with {:ok, version} <-
            Ash.create(IntakeTypeVersion, attrs, actor: actor, tenant: type.tenant_id),
@@ -242,6 +269,13 @@ defmodule Alternera.Intakes.Types do
     case Form.normalize(fields) do
       {:ok, cleaned} -> cleaned == stored
       {:error, _} -> false
+    end
+  end
+
+  defp decision_keys(attrs) do
+    case attrs[:decision_keys] || attrs["decision_keys"] do
+      keys when is_list(keys) -> keys |> Enum.map(&to_string/1) |> Enum.uniq()
+      _ -> nil
     end
   end
 

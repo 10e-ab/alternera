@@ -38,13 +38,19 @@ defmodule Alternera.Plugins.ValidateApi.CheckJsonNumberTest do
     })
   end
 
-  test "a 1.3-million-digit number is not JSON, refused at once" do
+  test "a 1.3-million-digit number is not JSON, not a step error" do
     body = ~s({"n": ) <> String.duplicate("9", 1_300_000) <> "}"
 
-    {us, result} = :timer.tc(fn -> errors(body) end)
+    assert [%{"message" => "the request body is not JSON"}] = errors(body)
+  end
 
-    assert [%{"message" => "the request body is not JSON"}] = result
-    assert us < 100_000, "took #{div(us, 1000)} ms"
+  # Under the system_limit, stdlib decodes this literal into a bignum, slowly,
+  # and the body passes as an object: only the length bound refuses it. No
+  # wall clock: a shared CI runner made a 100 ms bound fail at 528 ms.
+  test "a million-digit number is refused before it is turned into an integer" do
+    body = ~s({"n": ) <> String.duplicate("9", 1_000_000) <> "}"
+
+    assert [%{"message" => "the request body is not JSON"}] = errors(body)
   end
 
   test "ordinary numbers pass" do

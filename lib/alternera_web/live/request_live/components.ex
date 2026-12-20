@@ -5,18 +5,23 @@ defmodule AlterneraWeb.RequestLive.Components do
   missing, the status pill, people's names, the answer controls of the
   Technical details tab, and the picture of a request's systems.
 
-  A request is an `Alternera.Intakes.Intake`. Its long answers are the
-  prose of **The request** tab; every other answer is a row of
-  **Technical details**; its systems, flows and data rows are **Systems
-  and data**.
+  A request is an `Alternera.Intakes.Intake`. Each answer is on the tab
+  its question's section names (`Intakes.Form.tab/1`): **The request**,
+  **Systems and data** (beside the systems, flows and data rows) or
+  **Technical details**. On a tab, a long answer is prose and any other a
+  row.
   """
 
   use Phoenix.Component
 
+  import AlterneraWeb.CoreComponents, only: [icon: 1]
+
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
+  alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Avatar
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.Components.RecordPage
@@ -46,11 +51,19 @@ defmodule AlterneraWeb.RequestLive.Components do
   def fields(%{intake_type_version: %{fields: fields}}) when is_list(fields), do: fields
   def fields(_intake), do: []
 
-  @doc "The long answers: the prose of The request tab."
-  def prose_fields(intake), do: Enum.filter(shown(intake), &(&1["type"] == "long_text"))
+  @doc "The long answers shown now, on every tab."
+  def prose_fields(intake), do: Enum.filter(shown(intake), &prose?/1)
 
-  @doc "Every other answer: the rows of Technical details."
-  def detail_fields(intake), do: Enum.reject(shown(intake), &(&1["type"] == "long_text"))
+  @doc "The long answers on `tab`: its prose."
+  def prose_fields(intake, tab), do: Enum.filter(tab_fields(intake, tab), &prose?/1)
+
+  @doc "The other answers on `tab`: its rows."
+  def detail_fields(intake, tab), do: Enum.reject(tab_fields(intake, tab), &prose?/1)
+
+  @doc "The answers on `tab`, shown now, in the version's order."
+  def tab_fields(intake, tab), do: Enum.filter(shown(intake), &(tab_of(&1) == tab))
+
+  defp prose?(field), do: field["type"] == "long_text"
 
   @doc "The required fields shown now and not answered, in order."
   def missing(intake) do
@@ -67,23 +80,49 @@ defmodule AlterneraWeb.RequestLive.Components do
     {done, length(shown)}
   end
 
-  @doc "The tab a field is on: `request` for long answers, `technical` otherwise."
-  def tab_of(%{"type" => "long_text"}), do: "request"
-  def tab_of(_field), do: "technical"
+  @doc "The tab a field is on: `request`, `systems` or `technical` (`Form.tab/1`)."
+  def tab_of(field), do: Form.tab(field)
+
+  @doc "A tab of answers as the page's menu names it."
+  def tab_words("request"), do: "What is asked"
+  def tab_words("systems"), do: "Systems and data"
+  def tab_words("technical"), do: "Technical details"
+
+  @doc """
+  The sections holding an answer of `draft` (your draft change, or nil):
+  their menu entries carry the draft's pencil. The title and the one-line
+  description sit above every section and mark none.
+  """
+  def drafted_tabs(_intake, draft) when not is_map(draft), do: []
+
+  def drafted_tabs(intake, draft) do
+    by_key = Map.new(fields(intake), &{&1["key"], tab_of(&1)})
+
+    draft.values
+    |> Map.keys()
+    |> Enum.map(fn
+      key when key in ["_systems", "_flows", "_data_rows"] -> "systems"
+      key when key in ["_title", "_description"] -> nil
+      key -> Map.get(by_key, key, "technical")
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
 
   @doc """
   A tab's mark: `:done` (a dot in sky) when nothing required on it is
   missing, `:missing` (orange) when something is, nil for a tab without
   questions.
   """
-  def tab_mark(intake, "systems"),
-    do: if(intake.systems == [], do: :missing, else: :done)
+  def tab_mark(intake, "systems") do
+    if intake.systems == [] or Enum.any?(missing(intake), &(tab_of(&1) == "systems")),
+      do: :missing,
+      else: :done
+  end
 
   def tab_mark(intake, tab) when tab in ["request", "technical"] do
-    fields = Enum.filter(shown(intake), &(tab_of(&1) == tab))
-
     cond do
-      fields == [] -> nil
+      tab_fields(intake, tab) == [] -> nil
       Enum.any?(missing(intake), &(tab_of(&1) == tab)) -> :missing
       true -> :done
     end
@@ -93,6 +132,10 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   @doc "The status pill's colour and words."
   def status_pill(status), do: {Flow.color(status), Flow.label(status)}
+
+  @doc "A request's status pill, built ones naming the version: `Built · version 4`."
+  def status_pill(status, built_version),
+    do: {Flow.color(status), Flow.label(status, built_version)}
 
   @doc "A user's name, or the words for nobody."
   def person_name(nil, nobody), do: nobody
@@ -113,6 +156,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   def day(nil), do: nil
   def day(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b")
   def day(%NaiveDateTime{} = at), do: Calendar.strftime(at, "%-d %b")
+  def day(%Date{} = date), do: Calendar.strftime(date, "%-d %b")
 
   def day(text) when is_binary(text) do
     case Date.from_iso8601(text) do
@@ -131,75 +175,135 @@ defmodule AlterneraWeb.RequestLive.Components do
   def requester?(%{requester_id: id}, %{id: id}) when is_binary(id), do: true
   def requester?(_intake, _user), do: false
 
-  @doc "Whether `user` may write the request's answers now."
+  @doc """
+  Whether `user` may change the request's answers: its requester, its
+  builder or a tenant admin, in any status (the answers are never locked;
+  after the first submit a change goes into the draft change).
+  """
   def can_edit?(intake, user, can_admin),
-    do: Flow.editable?(intake.status) and (can_admin or requester?(intake, user))
+    do: can_admin or requester?(intake, user) or builder_of?(intake, user)
+
+  @doc "Whether `user` is the request's builder."
+  def builder_of?(%{assignee_id: id}, %{id: id}) when is_binary(id), do: true
+  def builder_of?(_intake, _user), do: false
+
+  # ---- A request that keeps changing ---------------------------------------
 
   @doc """
-  The last "needs information" note: `{who, when, note}` from the history,
-  the builder's question, or nil.
+  What changed each key of a request, for its marks: key =>
+  `%{draft:, in_draft:, was:, coming:, saved:}`. `draft` is the draft
+  change's mark on the key (`%{"by", "at"}`) when the reader sees the
+  draft, `in_draft` that a draft they do not see touches it, `was` the
+  saved value a drafted key had, `coming` the first coming change naming
+  the key, `saved` the newest version after the first that changed it.
   """
-  def question(%{status: :needs_information, events: events}) when is_list(events) do
-    events
-    |> Enum.filter(&(&1.kind == :status and &1.to_status == :needs_information))
-    |> Enum.max_by(& &1.inserted_at, DateTime, fn -> nil end)
-    |> case do
-      nil -> nil
-      event -> {person_name(event.actor, "Someone"), event.inserted_at, event.note}
+  def change_marks(request, draft, drafting, versions) do
+    saved_versions = Enum.filter(versions.saved, &((&1.number || 0) > 1))
+
+    keys =
+      Enum.uniq(
+        Map.keys((draft && draft.values) || %{}) ++
+          Enum.flat_map(versions.coming, &Map.keys(&1.changes)) ++
+          Enum.flat_map(saved_versions, &Map.keys(&1.changes))
+      )
+
+    Map.new(keys, fn key ->
+      in_draft = draft != nil and Map.has_key?(draft.values, key)
+
+      {key,
+       %{
+         draft: if(drafting and in_draft, do: Map.get(draft.marks, key, %{})),
+         in_draft: in_draft and not drafting,
+         was: if(drafting and in_draft, do: Versions.value(request, key)),
+         coming: Enum.find(versions.coming, &Map.has_key?(&1.changes, key)),
+         saved: Enum.find(saved_versions, &Map.has_key?(&1.changes, key))
+       }}
+    end)
+  end
+
+  @doc "A value of `key` as words: an answer as its field shows it, a part in plain words."
+  def value_words(_key, value, _fields, _names) when value in [nil, "", []], do: "Nothing"
+
+  def value_words("_systems", systems, _fields, names) when is_list(systems),
+    do: Enum.map_join(systems, ", ", &Map.get(names, &1["id"], "a removed system"))
+
+  def value_words(key, value, fields, _names) do
+    case Enum.find(fields, &(&1["key"] == key)) do
+      nil -> Markdown.plain(value)
+      field -> Answers.display(field, value)
     end
   end
 
-  def question(_intake), do: nil
-
-  attr :id, :string, required: true
+  attr :key, :string, required: true
+  attr :marks, :map, required: true
   attr :request, :map, required: true
-  attr :can_admin, :boolean, default: false
-  attr :missing, :integer, default: 0
+  attr :fields, :list, default: []
+  attr :names, :map, default: %{}
+  attr :yes_from, :list, default: [], doc: "the deciders a change to this key asks again"
 
   @doc """
-  Says why the answers cannot be changed (they are locked once the request
-  is submitted, `Flow.editable?/1`), and offers a tenant admin the way to
-  open them again: sending the request back as "needs information".
+  The marks under one answer: the saved value struck out and a pencil while
+  it sits in the reader's draft change, "In the draft: changed" while it
+  sits in someone else's, a hollow dot for a coming change and a filled one
+  for the version that last changed it.
   """
-  def answers_locked(assigns) do
+  def change_mark(assigns) do
+    assigns = assign(assigns, :mark, Map.get(assigns.marks, assigns.key))
+
     ~H"""
-    <AlterneraWeb.Components.Callout.callout id={@id} kind={:info} class="mb-4">
-      <:title>The answers are locked</:title>
-      <p>
-        They are fixed once a request is submitted, and this one is {String.downcase(
-          Flow.label(@request.status)
-        )}.<span :if={@missing > 0}>{@missing} still {if @missing == 1, do: "needs", else: "need"} an answer.</span>
-        <%= if @can_admin and :needs_information in Flow.next(@request.status) do %>
-          Send it back as needing information, saying what is missing; then you or the requester fill them in and submit again.
-        <% else %>
-          The builder can send it back as needing information, and then they can be filled in.
-        <% end %>
-      </p>
-      <form
-        :if={@can_admin and :needs_information in Flow.next(@request.status)}
-        id={"#{@id}-form"}
-        phx-submit="move"
-        class="mt-2"
-      >
-        <input type="hidden" name="to" value="needs_information" />
-        <textarea
-          id={"#{@id}-note"}
-          name="note"
-          rows="2"
-          required
-          class="alternera-input-sm w-full"
-          aria-label="What is missing"
-          placeholder="What is missing, for the requester: they see this on the request"
-        ></textarea>
-        <button
-          type="submit"
-          id={"#{@id}-reopen"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-2"
-        >
-          Send it back to fill in
-        </button>
-      </form>
-    </AlterneraWeb.Components.Callout.callout>
+    <%= if @mark do %>
+      <span :if={@mark.draft} class="alternera-was">{value_words(@key, @mark.was, @fields, @names)}</span>
+      <span :if={@mark.draft} class="alternera-change-mark" data-mark="draft">
+        <.icon name="hero-pencil-square-mini" class="alternera-draft-mark" />In the draft · <b>{@mark.draft["by"] || "someone"}</b>{if @mark.draft[
+                                                                                                                                         "at"
+                                                                                                                                       ],
+                                                                                                                                       do:
+                                                                                                                                         ", " <>
+                                                                                                                                           day(
+                                                                                                                                             @mark.draft[
+                                                                                                                                               "at"
+                                                                                                                                             ]
+                                                                                                                                           )}{if @yes_from !=
+                                                                                                                                                   [],
+                                                                                                                                                 do:
+                                                                                                                                                   " · will need #{Enum.join(@yes_from, " and ")}'s yes"}
+      </span>
+      <span :if={@mark.in_draft} class="alternera-change-mark" data-mark="in-draft">In the draft: changed</span>
+      <span :if={@mark.coming} class="alternera-change-mark" data-mark="coming">
+        <span class="alternera-change-dot" data-coming></span>Coming {day(@mark.coming.starts_on)}: <b>{value_words(@key, get_in(@mark.coming.changes, [@key, "to"]), @fields, @names)}</b>{if @mark.coming.author_name,
+          do: " · #{@mark.coming.author_name}"}{source_words(@mark.coming.source)}
+      </span>
+      <span :if={@mark.saved && is_nil(@mark.draft)} class="alternera-change-mark" data-mark="saved">
+        <span class="alternera-change-dot"></span>Version {@mark.saved.number} · {day(
+          @mark.saved.inserted_at
+        )} · <b>{@mark.saved.author_name || "someone"}</b>{source_words(@mark.saved.source)}{if not_built?(
+                                                                                                  @request,
+                                                                                                  @mark.saved.number
+                                                                                                ),
+                                                                                                do:
+                                                                                                  " · not built yet"}
+      </span>
+    <% end %>
+    """
+  end
+
+  defp source_words(%{"kind" => "message", "label" => label}) when is_binary(label),
+    do: ", from #{label}"
+
+  defp source_words(_source), do: ""
+
+  @doc "Whether version `number` came after what was built from the request."
+  def not_built?(%{built_version: built}, number) when is_integer(built), do: number > built
+  def not_built?(_request, _number), do: false
+
+  attr :names, :list, required: true
+  attr :waits, :list, default: []
+
+  @doc "The pill beside a part the deciders said yes to: who did, and who it waits for."
+  def decides_pill(assigns) do
+    ~H"""
+    <span :for={name <- @names} class="alternera-decides">{name} said yes to this</span>
+    <span :for={name <- @waits} class="alternera-decides" data-waits>waits for {name}'s yes</span>
     """
   end
 

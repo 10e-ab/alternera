@@ -504,6 +504,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/show.html.heex"
     ),
     tab.(
+      :request_changes,
+      "request_live/show.html.heex",
+      "changes",
+      "/requests/:id?tab=changes",
+      :request_changes,
+      "request_live/changes.ex"
+    ),
+    tab.(
       :request_brief,
       "request_live/show.html.heex",
       "brief",

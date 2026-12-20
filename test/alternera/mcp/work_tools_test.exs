@@ -188,6 +188,8 @@ defmodule Alternera.Mcp.WorkToolsTest do
              "test_ids" => [test_id],
              "note" => "40 orders in the test environment",
              "verdict" => "Not on Sundays 02 to 04",
+             # Version 0: the request was put straight into submitted.
+             "version" => nil,
              "holds" => false
            }
 

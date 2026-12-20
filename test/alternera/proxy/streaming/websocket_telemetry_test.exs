@@ -80,9 +80,15 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
       assert {:ok, ^server_frame} = :gen_tcp.recv(ctx.client, byte_size(server_frame), 2_000)
 
       # ── message: one per completed message, per direction ───────────
+      # The relay sends a frame on before it feeds the recorder that emits
+      # this, so the event can trail the bytes the test just read; a loaded
+      # CI runner took longer than the default 1 s.
       messages =
         for direction <- [:c2u, :u2c] do
-          assert_event(ctx.ref, @message, only: Map.put(ctx.only, :direction, direction))
+          assert_event(ctx.ref, @message,
+            timeout: 5_000,
+            only: Map.put(ctx.only, :direction, direction)
+          )
         end
 
       Enum.each(messages, fn {measurements, meta} ->

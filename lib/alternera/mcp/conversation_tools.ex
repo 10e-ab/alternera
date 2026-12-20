@@ -95,14 +95,14 @@ defmodule Alternera.Mcp.ConversationTools do
     end
 
     action :suggest_answers, :map do
-      description "Suggest the answers a message on a request changes. Each shows under the message for a person to apply or dismiss; nothing changes until they do."
+      description "Suggest the answers a message on a request changes. Each shows under the message for a person to apply or dismiss; nothing changes until they do; on a submitted request applying one saves a version."
 
       argument :message, :string, allow_nil?: false, description: "The message's id"
 
       argument :suggestions, {:array, :map} do
         allow_nil? false
 
-        description "Each {answer, value, reason}: answer is a question key of the request (get_intake lists them), value its new answer"
+        description "Each {answer, value, reason, starts_on}: answer a question key (get_intake lists them), value its new answer, starts_on an optional YYYY-MM-DD it starts on"
       end
 
       run fn input, context ->
@@ -360,7 +360,14 @@ defmodule Alternera.Mcp.ConversationTools do
       on_request: on_title(message),
       suggestions: message.suggestions
     }
+    |> put_task(message)
   end
+
+  # A comment on a task names the task and the comment it answers.
+  defp put_task(map, %{task: %{id: id, title: title}} = message),
+    do: Map.merge(map, %{task: %{id: id, title: title}, reply_to: message.reply_to_id})
+
+  defp put_task(map, _message), do: map
 
   defp format_document(document) do
     %{

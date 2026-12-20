@@ -30,7 +30,7 @@ defmodule AlterneraWeb.HomeLive do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @waiting_statuses [:submitted, :needs_information]
+  @waiting_statuses [:submitted, :approved, :in_progress, :built]
   @lately_days 14
   @lately_max 8
 

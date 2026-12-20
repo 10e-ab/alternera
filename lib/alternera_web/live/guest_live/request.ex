@@ -10,6 +10,13 @@ defmodule AlterneraWeb.GuestLive.Request do
   (`Intake.yeses`, as the builder's "record a yes" does) with the note,
   **Ask a question first** and **No** add the note to the conversation
   (a no needs a reason). Every write goes through `GuestLive.Scope`.
+
+  When a saved version changes what they said yes to, their yes no longer
+  counts and the page opens on a change since their yes
+  (`Scope.since_yes/2`): what changes their decision first, everything
+  else that changed since for reading only, and **Yes to version N** or
+  **Not this** (a sentence to the request's conversation; the version
+  stays saved). A guest sees saved versions only, never a draft change.
   """
 
   use AlterneraWeb, :live_view
@@ -56,6 +63,7 @@ defmodule AlterneraWeb.GuestLive.Request do
          asks: Scope.asks(request),
          my_asks: mine,
          open_asks: Enum.filter(mine, &is_nil(&1.yes)),
+         since_yes: Scope.since_yes(request, mine),
          answers: Scope.answers(request),
          messages: Scope.messages(tenant_id, {:intake, request.id})
        )}
@@ -220,6 +228,64 @@ defmodule AlterneraWeb.GuestLive.Request do
 
         <div class="alternera-page-grid mt-6">
           <div>
+            <div
+              :if={@tab == "decide" and @since_yes}
+              class="alternera-card mb-6 overflow-hidden"
+              id="guest-since-yes"
+            >
+              <div class="px-[18px] py-3.5 border-b border-gray-200 dark:border-gray-700">
+                <b class="text-base">{@request.title}: a change since you said yes</b>
+                <span class="block text-sm alternera-page-sub">
+                  You said yes to version {@since_yes.from}. Version {@since_yes.to} changes what you decided about. Everything else that changed since then is listed below it, for reading only.
+                </span>
+              </div>
+              <div class="px-[18px] py-3.5 grid gap-3 text-sm">
+                <div :if={@since_yes.decides != []} id="guest-since-yes-decides">
+                  <div class="alternera-page-note mb-1">Changes what you decided about</div>
+                  <.since_row :for={row <- @since_yes.decides} row={row} />
+                </div>
+                <div :if={@since_yes.other != []} id="guest-since-yes-other">
+                  <div class="alternera-page-note mb-1">Also changed since your yes</div>
+                  <.since_row :for={row <- @since_yes.other} row={row} />
+                </div>
+              </div>
+              <form
+                id="guest-since-yes-answer"
+                phx-change="note"
+                class="flex flex-wrap items-center gap-2.5 px-[18px] py-3 border-t border-gray-200 dark:border-gray-700"
+              >
+                <input
+                  name="note"
+                  value={@note}
+                  class="alternera-input-sm grow"
+                  placeholder="A word with your answer (shown on the request)"
+                  aria-label="Your note"
+                />
+                <button
+                  type="button"
+                  class="alternera-btn alternera-btn-outline alternera-btn-sm"
+                  phx-click="no"
+                  id="guest-not-this"
+                >
+                  Not this
+                </button>
+                <button
+                  :for={ask <- @open_asks}
+                  type="button"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm"
+                  phx-click="yes"
+                  phx-value-system={ask.system_id}
+                  id={"guest-yes-version-#{ask.system_id}"}
+                >
+                  {if length(@open_asks) == 1,
+                    do: "Yes to version #{@request.version}",
+                    else: "Yes to version #{@request.version} for #{ask.system}"}
+                </button>
+              </form>
+              <p :if={@error} class="text-sm text-red-700 dark:text-red-300 px-[18px] pb-3">
+                {@error}
+              </p>
+            </div>
             <section :if={@tab == "decide"} id="guest-request-decide" class="alternera-prose">
               <%= for ask <- @my_asks do %>
                 <h3>What it means for {ask.system}</h3>
@@ -281,11 +347,27 @@ defmodule AlterneraWeb.GuestLive.Request do
                   <.alternera_badge :if={message.kind == :question} color="amber">
                     Question
                   </.alternera_badge>
+                  <%!-- A comment on one of the builders' tasks: the guest
+                   reads which task, and cannot open it. --%>
+                  <.alternera_badge
+                    :if={match?(%{title: _}, message.task)}
+                    id={"guest-message-task-#{message.id}"}
+                    color="purple"
+                  >
+                    On task: {message.task.title}
+                  </.alternera_badge>
                   <span class="alternera-page-sub">{HomeLive.day(message.said_at)} {Calendar.strftime(
                     message.said_at,
                     "%H:%M"
                   )}</span>
                 </div>
+                <p
+                  :if={message.reply_to_id}
+                  class="alternera-page-sub text-xs mb-1"
+                  id={"guest-message-reply-#{message.id}"}
+                >
+                  Reply to {replied_to(@messages, message.reply_to_id)}
+                </p>
                 <div class="alternera-prose-text text-sm">{message.body}</div>
               </div>
               <.form for={%{}} as={:message} id="guest-request-post" phx-submit="post" class="mt-4">
@@ -308,7 +390,11 @@ defmodule AlterneraWeb.GuestLive.Request do
           </div>
 
           <aside class="space-y-4" aria-label="Your answer and the people">
-            <div :if={@open_asks != []} class="alternera-card p-4" id="guest-answer">
+            <div
+              :if={@open_asks != [] and is_nil(@since_yes)}
+              class="alternera-card p-4"
+              id="guest-answer"
+            >
               <h4 class="text-sm font-semibold mb-2">Your answer</h4>
               <p class="text-sm mb-3">
                 You decide about {Enum.map_join(@open_asks, " and ", & &1.system)}, so this {if Enum.any?(
@@ -384,14 +470,36 @@ defmodule AlterneraWeb.GuestLive.Request do
     """
   end
 
+  attr :row, :map, required: true
+
+  defp since_row(assigns) do
+    ~H"""
+    <div class="alternera-change-row">
+      <span>{@row.label}</span>
+      <div>
+        <%= if Alternera.Intakes.Versions.same?(@row.from, nil) do %>
+          <ins class="no-underline font-semibold">{Alternera.Intakes.Markdown.plain(@row.to)}</ins>
+        <% else %>
+          <del class="text-gray-400 dark:text-gray-500">{Alternera.Intakes.Markdown.plain(@row.from)}</del>
+          → <ins class="no-underline font-semibold">{Alternera.Intakes.Markdown.plain(@row.to)}</ins>
+        <% end %>
+        <div :if={@row.by} class="alternera-change-src">
+          Version {@row.by.number}{if @row.by.author_name, do: ", #{@row.by.author_name}"}{if @row.by.why,
+            do: ": “#{@row.by.why}”"}
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   defp status_words(request, open) do
-    if open != [] and request.status in [:submitted, :needs_information],
+    if open != [] and request.status not in [:draft, :declined],
       do: "Waiting for your yes",
       else: Flow.label(request.status)
   end
 
   defp status_colour(request, open) do
-    if open != [] and request.status in [:submitted, :needs_information],
+    if open != [] and request.status not in [:draft, :declined],
       do: "amber",
       else: Flow.color(request.status)
   end
@@ -407,4 +515,12 @@ defmodule AlterneraWeb.GuestLive.Request do
   end
 
   defp yes_day(_yes), do: "a while ago"
+
+  # Who wrote the comment a reply answers, as the page names them.
+  defp replied_to(messages, id) do
+    case Enum.find(messages, &(&1.id == id)) do
+      %{author_name: name} when is_binary(name) -> name
+      _ -> "a comment"
+    end
+  end
 end

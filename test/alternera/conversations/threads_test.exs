@@ -103,6 +103,27 @@ defmodule Alternera.Conversations.ThreadsTest do
                %{"answer" => "no_such", "value" => "x"}
              ])
 
+    # A day it starts on that is not a date is refused, not taken as today.
+    assert {:error, error} =
+             Threads.suggest(message, assistant(ctx.admin), [
+               %{"answer" => "error_handling", "value" => "x", "starts_on" => "next Monday"}
+             ])
+
+    assert error =~ "starts_on must be a date"
+
+    # A day with spaces round it is stored as the date it reads as, so
+    # applying it reads it the same way.
+    {:ok, spaced} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{body: "Later"})
+
+    {:ok, spaced} =
+      Threads.suggest(spaced, assistant(ctx.admin), [
+        %{"answer" => "error_handling", "value" => "x", "starts_on" => " 2099-12-25 "},
+        %{"answer" => "error_handling", "value" => "y", "starts_on" => " "}
+      ])
+
+    assert ["2099-12-25", nil] = Enum.map(spaced.suggestions, & &1["starts_on"])
+
     {:ok, message} =
       Threads.suggest(message, assistant(ctx.admin), [
         %{
@@ -130,6 +151,25 @@ defmodule Alternera.Conversations.ThreadsTest do
       })
 
     assert request.answer_sources == %{}
+  end
+
+  test "a reply answers a message of its own thread, one level deep", ctx do
+    add = fn subject, attrs ->
+      Threads.add_message(ctx.tenant.id, ctx.admin, subject, Map.put(attrs, :kind, :note))
+    end
+
+    {:ok, asked} = add.({:intake, ctx.request.id}, %{body: "Which queue?"})
+    {:ok, answer} = add.({:intake, ctx.request.id}, %{body: "Orders.", reply_to_id: asked.id})
+    assert answer.reply_to_id == asked.id
+
+    # Not on another subject, not to a reply, not to a message that is not there.
+    assert {:error, _} = add.({:system, ctx.erp.id}, %{body: "Here?", reply_to_id: asked.id})
+
+    assert {:error, _} =
+             add.({:intake, ctx.request.id}, %{body: "Deeper", reply_to_id: answer.id})
+
+    assert {:error, _} =
+             add.({:intake, ctx.request.id}, %{body: "Gone", reply_to_id: Ecto.UUID.generate()})
   end
 
   test "a dismissed suggestion changes nothing on the request", ctx do

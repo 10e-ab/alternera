@@ -17,6 +17,11 @@ defmodule Alternera.Intakes.Defaults do
   volume, data objects and their classification, format and protocol,
   authentication, environments, error handling, desired date, priority and
   dependencies.
+
+  Each field's section is the tab of the request's page it is on
+  (`Intakes.Form.sections/0`): who asks, why, what and by when on The
+  request; the systems, flows, APIs and volumes on Systems and data; how
+  it connects, where it runs and what it breaks on Technical details.
   """
 
   @environments ["Test", "Acceptance", "Production"]
@@ -127,32 +132,32 @@ defmodule Alternera.Intakes.Defaults do
       name: "New API consumer",
       description: "Give a partner or an application access to one of the tenant's APIs.",
       fields: [
-        f("consumer_name", "Consumer", "short_text", "Consumer",
+        f("consumer_name", "Consumer", "short_text", "The request",
           required: true,
           help: "The partner or application that will call the API."
         ),
-        f("consumer_system", "Consumer's system", "system", "Consumer",
+        f("consumer_system", "Consumer's system", "system", "Systems and data",
           help: "The consumer's system, when it is in the registry."
         ),
-        f("technical_contact", "Technical contact", "short_text", "Consumer",
+        f("technical_contact", "Technical contact", "short_text", "The request",
           help: "Who to talk to on the consumer's side."
         ),
-        f("business_purpose", "Business purpose", "long_text", "Access", required: true),
-        f("what_should_happen", "What should happen", "long_text", "Access",
+        f("business_purpose", "Business purpose", "long_text", "The request", required: true),
+        f("what_should_happen", "What should happen", "long_text", "The request",
           help:
             "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
         ),
-        f("api_definition", "API", "api_definition", "Access",
+        f("api_definition", "API", "api_definition", "Systems and data",
           required: true,
           help: "The API the consumer needs."
         ),
-        f("operations", "Operations needed", "long_text", "Access",
+        f("operations", "Operations needed", "long_text", "The request",
           help: "The operations or paths the consumer calls; all when blank."
         ),
-        f("expected_volume", "Expected volume", "short_text", "Access",
+        f("expected_volume", "Expected volume", "short_text", "Systems and data",
           help: "Calls per day and at peak."
         ),
-        f("authentication", "Authentication", "single_choice", "Access",
+        f("authentication", "Authentication", "single_choice", "Technical details",
           required: true,
           options: [
             "API key",
@@ -162,12 +167,12 @@ defmodule Alternera.Intakes.Defaults do
             "Not decided"
           ]
         ),
-        f("environments", "Environments", "multiple_choice", "Delivery",
+        f("environments", "Environments", "multiple_choice", "Technical details",
           required: true,
           options: @environments
         ),
-        f("desired_date", "Desired date", "date", "Delivery"),
-        f("priority", "Priority", "single_choice", "Delivery",
+        f("desired_date", "Desired date", "date", "The request"),
+        f("priority", "Priority", "single_choice", "The request",
           required: true,
           options: @priorities
         )
@@ -183,33 +188,33 @@ defmodule Alternera.Intakes.Defaults do
       description:
         "Change what an existing pipeline does: a new field, a new rule, a new target.",
       fields: [
-        f("pipeline", "Flow to change", "pipeline", "Change",
+        f("pipeline", "Flow to change", "pipeline", "Systems and data",
           required: true,
           help: "The pipeline the change is about."
         ),
-        f("change_description", "What should change", "long_text", "Change", required: true),
-        f("reason", "Why", "long_text", "Change", required: true),
-        f("what_should_happen", "What should happen", "long_text", "Change",
+        f("change_description", "What should change", "long_text", "The request", required: true),
+        f("reason", "Why", "long_text", "The request", required: true),
+        f("what_should_happen", "What should happen", "long_text", "The request",
           help:
             "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
         ),
-        f("affected_system", "Affected system", "system", "Change",
+        f("affected_system", "Affected system", "system", "Systems and data",
           help: "The system most affected, when one is."
         ),
-        f("breaking", "Breaks current consumers", "yes_no", "Impact",
+        f("breaking", "Breaks current consumers", "yes_no", "Technical details",
           required: true,
           help: "Whether someone calling the flow today must change too."
         ),
-        f("breaking_details", "Who must change, and how", "long_text", "Impact",
+        f("breaking_details", "Who must change, and how", "long_text", "Technical details",
           required: true,
           show_when: %{"field" => "breaking", "values" => ["true"]}
         ),
-        f("environments", "Environments", "multiple_choice", "Delivery",
+        f("environments", "Environments", "multiple_choice", "Technical details",
           required: true,
           options: @environments
         ),
-        f("desired_date", "Desired date", "date", "Delivery"),
-        f("priority", "Priority", "single_choice", "Delivery",
+        f("desired_date", "Desired date", "date", "The request"),
+        f("priority", "Priority", "single_choice", "The request",
           required: true,
           options: @priorities
         )

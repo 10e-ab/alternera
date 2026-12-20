@@ -19,6 +19,8 @@ defmodule Alternera.Intakes.IntakeTypeVersion do
     table "intake_type_versions"
     repo Alternera.Repo
 
+    migration_defaults decision_keys: ~s|["_systems", "_data_rows"]|
+
     references do
       reference :tenant, on_delete: :delete
       reference :intake_type, on_delete: :delete
@@ -30,7 +32,7 @@ defmodule Alternera.Intakes.IntakeTypeVersion do
 
     create :create do
       primary? true
-      accept [:intake_type_id, :number, :fields, :note]
+      accept [:intake_type_id, :number, :fields, :note, :decision_keys]
       change Alternera.Intakes.Changes.NormalizeFields
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :author_id}
     end
@@ -76,6 +78,14 @@ defmodule Alternera.Intakes.IntakeTypeVersion do
       default []
       public? true
       description "The form's fields in order, as `Alternera.Intakes.Form` describes them."
+    end
+
+    attribute :decision_keys, {:array, :string} do
+      allow_nil? false
+      default ["_systems", "_data_rows"]
+      public? true
+
+      description "What changes the deciders' decision: field keys, and `_systems` and `_data_rows` for the systems and the data that moves. A saved change that touches one asks the deciders for a fresh yes."
     end
 
     attribute :note, :string do

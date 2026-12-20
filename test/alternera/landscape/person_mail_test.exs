@@ -23,6 +23,7 @@ defmodule Alternera.Landscape.PersonMailTest do
   alias Alternera.Repo
   alias Alternera.SystemActor
   alias Alternera.SystemSettings
+  alias Alternera.Work.Tasks
 
   require Ash.Query
 
@@ -201,20 +202,20 @@ defmodule Alternera.Landscape.PersonMailTest do
       assert_no_email_sent()
     end
 
-    test "done tells the people with a part, each as they chose", ctx do
+    test "built tells the people with a part, each as they chose", ctx do
       mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_request_done: :summary})
       {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :is_told)
       request = request!(ctx, "Orders into the ERP", [ctx.erp])
       drain()
 
-      RequestMail.status_changed(%{request | status: :done}, :in_progress)
+      RequestMail.status_changed(%{request | status: :built}, :in_progress)
 
       assert_email_sent(
-        subject: "Done: Orders into the ERP",
+        subject: "Built: Orders into the ERP",
         to: [{"Sam Cole", "sam.cole@example.com"}]
       )
 
-      assert [%{kind: :request_done, subject: "Done: Orders into the ERP"}] = items(mia)
+      assert [%{kind: :request_done, subject: "Built: Orders into the ERP"}] = items(mia)
     end
 
     test "what has waited three days is reminded once, then not for three days", ctx do
@@ -223,7 +224,7 @@ defmodule Alternera.Landscape.PersonMailTest do
 
       four_days_ago = DateTime.add(DateTime.utc_now(), -4 * 86_400, :second)
 
-      Repo.query!("UPDATE intakes SET submitted_at = $1 WHERE id = $2", [
+      Repo.query!("UPDATE intakes SET decision_changed_at = $1 WHERE id = $2", [
         four_days_ago,
         Ecto.UUID.dump!(request.id)
       ])
@@ -289,6 +290,27 @@ defmodule Alternera.Landscape.PersonMailTest do
 
       # Sam decides about it and takes conversations in the summary.
       assert [%{kind: :conversation}] = items(ctx.sam)
+    end
+
+    test "a comment on a task tells the person it is given to, and names the task", ctx do
+      ana = person!(ctx.tenant, ctx.admin, "Ana Lind", %{mail_conversation: :at_once})
+
+      {:ok, task} =
+        Tasks.add(ctx.tenant.id, ctx.admin, %{
+          title: "Renew the certificate",
+          system_id: ctx.erp.id,
+          assignee_person_id: ana.id
+        })
+
+      {:ok, message} = Tasks.comment(task, ctx.admin, "It runs out on Friday.")
+      assert message.system_id == ctx.erp.id
+      assert message.task_id == task.id
+
+      assert_email_sent(fn mail ->
+        assert mail.to == [{"Ana Lind", "ana.lind@example.com"}]
+        assert mail.subject =~ ~s[wrote about the task "Renew the certificate" on ERP]
+        assert mail.text_body =~ "It runs out on Friday."
+      end)
     end
 
     test "by default a copy of what was written in someone's name waits for the morning", ctx do

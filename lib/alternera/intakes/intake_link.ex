@@ -45,9 +45,15 @@ defmodule Alternera.Intakes.IntakeLink do
 
     create :create do
       primary? true
-      accept [:intake_id, :kind, :target_id, :target_name, :via]
+      accept [:intake_id, :kind, :target_id, :target_name, :via, :built_version]
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :created_by_id}
       change {Alternera.Intakes.Changes.RecordLinkEvent, kind: :linked}
+    end
+
+    update :built_against do
+      description "Say which version of the request the linked object is built against (the builder brought it up to a newer one)."
+      accept [:built_version]
+      require_atomic? false
     end
 
     destroy :destroy do
@@ -75,6 +81,24 @@ defmodule Alternera.Intakes.IntakeLink do
     policy action_type(:create) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+
+    policy action(:built_against) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if Alternera.Intakes.Checks.ViaApiKey
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+
+      authorize_if expr(
+                     intake.assignee_id == ^actor(:id) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
     end
 
     policy action_type(:destroy) do
@@ -122,6 +146,13 @@ defmodule Alternera.Intakes.IntakeLink do
       default :manual
       public? true
       constraints one_of: [:manual, :assistant]
+    end
+
+    attribute :built_version, :integer do
+      allow_nil? true
+      public? true
+
+      description "The version of the request the object is built against: the request's version when it was linked, moved on when the builder brings it up to a newer one. Nil when it was linked before the first submit."
     end
 
     create_timestamp :inserted_at

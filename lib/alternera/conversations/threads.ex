@@ -25,6 +25,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Email
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Person
   alias Alternera.Landscape.PersonMail
@@ -60,7 +61,8 @@ defmodule Alternera.Conversations.Threads do
 
   @doc """
   The messages a subject shows, oldest first, each with `:on`, the request
-  it came from when that is not the subject itself (`%{id, title}` or nil).
+  it came from when that is not the subject itself (`%{id, title}` or nil),
+  and `task` loaded with its request: the task a comment is on, or nil.
   """
   @spec messages(String.t(), term(), subject()) :: {:ok, [map()]} | {:error, term()}
   def messages(tenant_id, actor, subject) do
@@ -70,8 +72,11 @@ defmodule Alternera.Conversations.Threads do
              Message,
              tenant_id,
              actor,
-             # The author's person, for their picture (`<.alternera_avatar>`).
-             Message |> filter(subject, Map.keys(requests)) |> Ash.Query.load(:author_person)
+             # The author's person, for their picture (`<.alternera_avatar>`),
+             # and the task a comment is on, for its pill.
+             subject
+             |> then(&filter(Message, &1, Map.keys(requests)))
+             |> Ash.Query.load([:author_person, task: :intake])
            ) do
       messages =
         messages
@@ -261,12 +266,21 @@ defmodule Alternera.Conversations.Threads do
   @doc """
   Adds a message to a subject. `attrs`: `kind` (note, question, mail, chat,
   call, meeting), `body`, and for what someone else said `author_name`,
-  `author_person_id`, `said_at`, and for a mail `subject`, `forwarded_by`.
+  `author_person_id`, `said_at`, and for a mail `subject`, `forwarded_by`;
+  for a comment on a task `task_id` and `reply_to_id`. `opts[:mail]` adds
+  to the mail that tells the conversation's people (`Mail.written/2`).
   """
-  @spec add_message(String.t(), term(), subject(), map()) :: {:ok, Message.t()} | {:error, term()}
-  def add_message(tenant_id, actor, {kind, id}, attrs) do
+  @spec add_message(String.t(), term(), subject(), map(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def add_message(tenant_id, actor, {kind, id}, attrs, opts \\ []) do
     attrs = Map.put(attrs, Map.fetch!(@subject_field, kind), id)
-    Ash.create(Message, attrs, action: :add, actor: actor, tenant: tenant_id)
+
+    Ash.create(Message, attrs,
+      action: :add,
+      actor: actor,
+      tenant: tenant_id,
+      context: %{mail: Keyword.get(opts, :mail, %{})}
+    )
   end
 
   @doc """
@@ -766,7 +780,8 @@ defmodule Alternera.Conversations.Threads do
   def suggest(%Message{intake_id: intake_id} = message, actor, suggestions)
       when is_binary(intake_id) do
     with {:ok, intake} <- request(message, actor),
-         :ok <- known_answers(intake, suggestions) do
+         :ok <- known_answers(intake, suggestions),
+         :ok <- known_days(message, suggestions) do
       Ash.update(message, %{add: suggestions},
         action: :suggest,
         actor: actor,
@@ -779,23 +794,74 @@ defmodule Alternera.Conversations.Threads do
     do: {:error, "only a message on a request takes suggestions"}
 
   @doc """
-  Applies one open suggestion: the request's answer becomes its value, the
-  message is kept as the answer's source, and the suggestion is marked
-  applied. Refused, with nothing changed, when the request cannot be
-  edited by the actor or the suggestion is not open.
+  Applies one open suggestion and marks it applied. On a draft request the
+  answer simply becomes its value; on a submitted one the change is saved as
+  the request's next version (a coming one when the suggestion names a day
+  ahead), with the message as its source and the suggestion's reason as its
+  why. With `first: true` the value goes into the request's draft change
+  instead, to be changed and saved there. Refused, with nothing changed,
+  when the actor may not change the request or the suggestion is not open.
   """
-  @spec apply_suggestion(Message.t(), term(), String.t()) :: {:ok, Message.t()} | {:error, term()}
-  def apply_suggestion(%Message{} = message, actor, suggestion_id) do
+  @spec apply_suggestion(Message.t(), term(), String.t(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def apply_suggestion(%Message{} = message, actor, suggestion_id, opts \\ []) do
     with {:ok, suggestion} <- open_suggestion(message, suggestion_id),
          {:ok, intake} <- request(message, actor),
-         {:ok, _intake} <-
-           Submissions.save(intake, actor, %{
-             answers: Map.put(intake.answers, suggestion["answer"], suggestion["value"]),
-             answer_sources:
-               Map.put(intake.answer_sources || %{}, suggestion["answer"], message.id)
-           }) do
+         {:ok, _result} <- apply_to(intake, message, actor, suggestion, opts) do
       settle(message, actor, suggestion_id, :applied)
     end
+  end
+
+  defp apply_to(%{version: 0} = intake, message, actor, suggestion, _opts) do
+    Submissions.save(intake, actor, %{
+      answers: Map.put(intake.answers, suggestion["answer"], suggestion["value"]),
+      answer_sources: Map.put(intake.answer_sources || %{}, suggestion["answer"], message.id)
+    })
+  end
+
+  defp apply_to(intake, message, actor, suggestion, opts) do
+    if Keyword.get(opts, :first, false) do
+      Versions.put(intake, actor, %{suggestion["answer"] => suggestion["value"]})
+    else
+      with {:ok, starts_on} <- starts_on(message, suggestion) do
+        Versions.save_changes(intake, actor, %{suggestion["answer"] => suggestion["value"]},
+          why: suggestion["reason"] || "Said in a message",
+          starts_on: starts_on,
+          source: %{
+            "kind" => "message",
+            "message_id" => message.id,
+            "label" => message_label(message)
+          }
+        )
+      end
+    end
+  end
+
+  # The day a suggestion starts on. `suggest/3` refuses one that is not a
+  # date, so a stored one always reads; if it does not, the suggestion is
+  # refused rather than applied today.
+  defp starts_on(_message, %{"starts_on" => nil}), do: {:ok, nil}
+
+  defp starts_on(message, %{"starts_on" => text} = suggestion) when is_binary(text) do
+    case Date.from_iso8601(text) do
+      {:ok, day} ->
+        {:ok, day}
+
+      {:error, error} ->
+        Logger.error(
+          "Conversations: suggestion #{suggestion["id"]} on message #{message.id} starts on " <>
+            "#{inspect(text)}, not a date: #{inspect(error)}"
+        )
+
+        {:error, "the day it starts on, #{inspect(text)}, is not a date"}
+    end
+  end
+
+  defp starts_on(_message, _suggestion), do: {:ok, nil}
+
+  defp message_label(message) do
+    who = message.author_name || "a message"
+    "#{who}'s #{message.kind || :message}"
   end
 
   @doc "Dismisses one open suggestion."
@@ -839,6 +905,28 @@ defmodule Alternera.Conversations.Threads do
     if unknown == [],
       do: :ok,
       else: {:error, "the request asks no question #{Enum.join(unknown, ", ")}"}
+  end
+
+  # A day a suggestion starts on is a date (YYYY-MM-DD) or none: one that
+  # does not read is refused, not stored as "now".
+  defp known_days(message, suggestions) do
+    bad =
+      for suggestion <- suggestions,
+          day = suggestion["starts_on"] || suggestion[:starts_on],
+          is_binary(day) and String.trim(day) != "",
+          match?({:error, _}, Date.from_iso8601(String.trim(day))),
+          do: day
+
+    if bad == [] do
+      :ok
+    else
+      Logger.warning(
+        "Conversations: suggestions on message #{message.id} refused: " <>
+          "#{inspect(bad)} not a date"
+      )
+
+      {:error, "starts_on must be a date, YYYY-MM-DD: #{Enum.map_join(bad, ", ", &inspect/1)}"}
+    end
   end
 
   # ---- Documents ------------------------------------------------------------

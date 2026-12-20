@@ -114,8 +114,14 @@ defmodule AlterneraWeb.ConversationLiveTest do
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     assert request.answers["error_handling"] == "Keep the order and try again later."
 
-    {:ok, page, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
-    assert has_element?(page, ".alternera-source", "From Sam Cole's mail")
+    # Error handling's section is Technical details: it is written there.
+    {:ok, page, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=technical")
+
+    assert has_element?(
+             page,
+             "#request-prose-error_handling .alternera-source",
+             "From Sam Cole's mail"
+           )
   end
 
   test "files: upload, write a page in place, add the brief, download", ctx do

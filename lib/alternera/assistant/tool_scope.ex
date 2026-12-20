@@ -138,6 +138,11 @@ defmodule Alternera.Assistant.ToolScope do
     :run_pipeline_trigger_now,
     # The whole file of a release, recorded values with it.
     :export_pipeline_release,
+    # Saving or throwing away a request's draft change is a person's
+    # call: the assistant reads the saved version and suggests a change on
+    # a message (`suggest_answers`), which a person applies.
+    :save_request_change,
+    :discard_request_change,
     :fetch_auth_profile_token,
     :export_all,
     :export_settings,
@@ -435,6 +440,7 @@ defmodule Alternera.Assistant.ToolScope do
     :start_intake,
     :update_intake,
     :submit_intake,
+    :list_request_versions,
     :change_intake_status,
     :assign_intake,
     :link_intake,

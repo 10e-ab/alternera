@@ -476,8 +476,10 @@ as "Builds the integrations".
 signed-in user's own authority like every page under the user session: the
 person is the one whose `user_id` is that login, or, for a tenant admin,
 `?person=<id>`, which marks the page as a preview. "Waiting for you" lists
-the requests in `:submitted` or `:needs_information` for which
-`Intakes.Owners.asks/1` names that person as decider and finds no yes. "Your
+the requests in `:submitted`, `:approved`, `:in_progress` or `:built`
+for which `Intakes.Owners.asks/1` names that person as decider and finds
+no yes that holds (a yes to a version before the newest one that changed
+what decides does not). "Your
 systems" is the person's `roles`, decides first, each with
 `Calls.for_system/2` over a seven-day `Overview.read/4` (started async, as
 on the system page) and the open alerts of `Alerts.Book.list/3`. "Lately"
@@ -546,8 +548,10 @@ takes the open tasks given to them or their logins (late when the due day
 has passed); the submitted requests that name a system one of them
 decides about and that has no yes from it, read only when one of them
 decides about a system (the deciders read once, as `Intakes.Owners.asks/1`
-reads them); and the requests in `needs_information` their logins asked
-for. Each read selects only the columns the items need. `last_heard/3`
+reads them); the requests their logins asked for that have a Question
+in their conversation newer than the requester's own newest message; and
+the draft changes their logins started and nobody touched for
+`Intakes.Versions.stale_draft_days/0` (14) days (`:draft`). Each read selects only the columns the items need. `last_heard/3`
 takes the newest message whose `author_person_id` is the person or whose
 `author_user_id` is their login, the assistant's own left out, and its
 kind says how ("by mail", "on a call", "in Alternera"). The People list

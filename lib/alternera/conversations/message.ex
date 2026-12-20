@@ -22,6 +22,12 @@ defmodule Alternera.Conversations.Message do
   the address a copy went to, so the person could correct it, and
   `copy_sent_at` when (`Threads.record_said/5`).
 
+  A comment on a task is a message in the conversation the task belongs
+  to (its request's, else its system's) carrying `task_id`; a reply to
+  one carries the comment it answers as `reply_to_id` (`Work.Tasks.comment/4`).
+  A message outlives its task and the comment it answers: both are
+  cleared, not the message.
+
   `suggestions` are the assistant's proposed changes to the request a
   message is on: `%{"id", "answer", "value", "reason", "state"}`, `state`
   `open`, `applied` or `dismissed` (`Changes.NormalizeSuggestions`). Only a
@@ -57,6 +63,8 @@ defmodule Alternera.Conversations.Message do
       reference :person, on_delete: :delete
       reference :author_person, on_delete: :nilify
       reference :author_user, on_delete: :nilify
+      reference :task, on_delete: :nilify
+      reference :reply_to, on_delete: :nilify
     end
 
     custom_indexes do
@@ -64,6 +72,10 @@ defmodule Alternera.Conversations.Message do
       index [:tenant_id, :system_id]
       index [:tenant_id, :person_id]
       index [:tenant_id, :author_person_id]
+      index [:tenant_id, :task_id]
+      # Deleting a message clears `reply_to_id` on its replies: found here,
+      # not by a scan of every message.
+      index [:reply_to_id], all_tenants?: true
 
       # The hourly copy limit (`Threads`) counts a member's copies across
       # every tenant.
@@ -97,13 +109,16 @@ defmodule Alternera.Conversations.Message do
         :subject,
         :body,
         :said_at,
-        :forwarded_by
+        :forwarded_by,
+        :task_id,
+        :reply_to_id
       ]
 
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :author_user_id}
       change Changes.DefaultAuthor
       change Changes.MailPeople
       validate Validations.OneSubject
+      validate Validations.SameThread
     end
 
     create :import do
@@ -124,6 +139,9 @@ defmodule Alternera.Conversations.Message do
         :copy_sent_to,
         :copy_sent_at,
         :suggestions,
+        :task_id,
+        :reply_to_id,
+        :author_user_id,
         :inserted_at
       ]
 
@@ -307,6 +325,16 @@ defmodule Alternera.Conversations.Message do
     belongs_to :person, Alternera.Landscape.Person, public?: true
     belongs_to :author_person, Alternera.Landscape.Person, public?: true
     belongs_to :author_user, Alternera.Accounts.User, public?: true
+
+    belongs_to :task, Alternera.Work.Task do
+      public? true
+      description "The task a comment is on."
+    end
+
+    belongs_to :reply_to, __MODULE__ do
+      public? true
+      description "The comment on a task this one answers."
+    end
   end
 
   @doc "The kinds a message has."

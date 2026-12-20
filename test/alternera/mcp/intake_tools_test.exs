@@ -155,15 +155,24 @@ defmodule Alternera.Mcp.IntakeToolsTest do
                ctx.admin
              )
 
-    assert {:ok, %{answers: [%{key: "purpose", label: "Purpose", value: "Sync"} | _], links: [_]}} =
+    assert {:ok, %{answers: answers, links: [_]}} =
              run(:get_intake, %{intake: id}, ctx.tenant, ctx.admin)
+
+    # Each answer names the tab it is on: a field with no section of the
+    # three is placed by its kind.
+    assert [
+             %{key: "purpose", label: "Purpose", value: "Sync", section: "The request"},
+             %{key: "trigger", section: "Technical details"} | _
+           ] = answers
 
     assert {:ok, %{markdown: markdown}} =
              run(:get_intake, %{intake: id, format: "markdown"}, ctx.tenant, ctx.admin)
 
     assert markdown =~ "# Orders"
-    assert markdown =~ "## Purpose"
+    assert markdown =~ "## The request\n\n### Purpose\n\nSync\n"
+    assert markdown =~ "## Technical details\n\n- trigger: Event\n"
     assert markdown =~ "## Unanswered"
+    assert markdown =~ "- providing_system: Providing system, on Technical details"
     assert markdown =~ "Pipeline: Orders flow"
     assert markdown =~ "Approved"
 

@@ -36,6 +36,23 @@ A document has a `kind` (`:file`, `:page`, `:generated`), a `name`, a
 `message_id` ties a file to the message it came with; deleting the message
 leaves the file (`on_delete: :nilify`).
 
+A comment on a task is a message too: `task_id` names the task and
+`reply_to_id` the comment it answers, both `on_delete: :nilify`, so a
+message outlives its task and the comment it replied to. The `:add`
+action's `SameThread` validation refuses a reply whose message is on
+another subject or task, or is itself a reply, so a thread stays one
+level deep; whether the task belongs to the subject is `Work.Tasks`'s
+check, as this domain does not reach into Work. `Work.Tasks`
+writes them into the task's request or system conversation (<<work>>),
+and `Threads.messages/3` loads each message's `task` with its request, which
+the conversation shows as an **On task** link to the task's page
+(`?task=<id>` on the request's Tasks section, the system's Tasks tab or
+the Work page, which `TasksPanel` opens once). A request's Tasks section
+is its builders' (`RequestLive.Builder.builder?/3`), so for anyone else
+a request task's pill names the task without a link; the guest's page
+names it the same way, and `list_messages` gives the task's id and
+title and the comment a reply answers (`reply_to`).
+
 === Who writes
 
 Every member of the tenant reads and adds; a member deletes what they
@@ -148,10 +165,17 @@ as it is now, so the brief follows the request.
 `Threads.suggest/3` attaches the assistant's suggested answers to a
 message on a request (`:suggest`, `AddSuggestions`). Each is a map with
 `id`, `answer` (a field key of the request's version, checked), `value`,
-`reason` and `state` (`open`, `applied`, `dismissed`); a new suggestion
-for the same answer replaces an open one. `apply_suggestion/3` saves the
-answer through `Submissions.save/3` with `answer_sources[key]` set to the
-message's id and marks it applied; `dismiss_suggestion/3` marks it
+`reason`, `starts_on` (an ISO date the message names for the change, or
+nil) and `state` (`open`, `applied`, `dismissed`); a new suggestion for
+the same answer replaces an open one. `apply_suggestion/4` marks it
+applied after it is written: on a draft never submitted, through
+`Submissions.save/3` with `answer_sources[key]` set to the message's id;
+after the first submit, through `Intakes.Versions.save_changes/4` as the
+next version (a coming change when `starts_on` is after today), with the
+reason as its why and `%{"kind" => "message", "message_id", "label"}` as
+its source, which sets the answer's source in the same action. With
+`first: true` ("Change it first") it goes into the request's draft
+change instead (`Versions.put/3`), for a person to adjust and save; `dismiss_suggestion/3` marks it
 dismissed. Nothing changes the request until a person applies it.
 
 `Intake.answer_sources` maps an answer key to the message it came from.
@@ -177,7 +201,8 @@ under the document's policy, so a document of another tenant is a 404.
 `suggest_answers`, `list_files`, `read_file` (a text file up to 200 KB) and
 `write_page`, every role, through `Threads`. Format version 23 carries
 messages and documents with the requests, under `conversation_messages/`
-and `conversation_files/` (`ExportImport.ConversationRecords`): a subject
+and `conversation_files/` (`ExportImport.ConversationRecords`), less the
+comments on tasks, which travel with their task: a subject
 travels as a request's id, type, title and submission time, a system's key
 or a person's name, a file's bytes as base64. The import runs after the
 requests, finds an imported request by type, title and submission time,
@@ -232,7 +257,7 @@ Mail going out about an alert is `Alerts.Mail` (<<alerts>>), under the
 `people_mail` gate, with the system's address as Reply-To. A message added
 to a system or a request (`Message`'s `:add`, whatever added it) is handed
 by `Changes.MailPeople`, after its transaction, to
-`Conversations.Mail.written/1`, which in a task (inline with `config
+`Conversations.Mail.written/2`, which in a task (inline with `config
 :alternera, Alternera.Conversations.Mail, async: false`) tells the people
 in that conversation through `Landscape.PersonMail` as `:conversation`:
 on a system, those with a `decides` or `looks_after` part in it; on a
@@ -240,5 +265,9 @@ request, those with such a part in a system it names and the person whose
 login asked for it; on either, every person who wrote in it before
 (`author_person_id`). The writer (`author_person_id`, or the person whose
 `user_id` is `author_user_id`) is left out; a message on a person tells
-nobody. Each mail answers to the subject's inbound address and carries up
+nobody. The action's context may add people under `:mail` (`tell`, ids
+in People) and words before the subject's name (`about`): a comment on a
+task tells the person the task is given to that way and its mail reads
+"wrote about the task "…" on …", since `Conversations` may not refer to
+`Work`. Each mail answers to the subject's inbound address and carries up
 to 600 characters of the message.

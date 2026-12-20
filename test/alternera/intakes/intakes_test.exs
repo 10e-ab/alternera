@@ -343,32 +343,23 @@ defmodule Alternera.Intakes.IntakesTest do
   end
 
   describe "the status flow" do
-    test "needs information, answered, approved, in progress, done, all in the history", ctx do
+    test "approved, in progress, built as of its version, all in the history", ctx do
       type = type!(ctx)
       viewer = member(ctx.tenant, "log_viewer")
       intake = submitted!(ctx, viewer, type)
+      assert intake.version == 1
 
-      assert {:error, error} = Submissions.transition(intake, ctx.admin, :needs_information)
-      assert Exception.message(error) =~ "say what information is needed"
-
-      {:ok, intake} =
-        Submissions.transition(intake, ctx.admin, :needs_information, "Which ERP company?")
-
-      assert {:ok, intake} =
-               Submissions.save(intake, viewer, %{
-                 answers: %{"purpose" => "Sync company 10", "trigger" => "Event"}
-               })
-
-      {:ok, intake} = Submissions.submit(intake, viewer, %{})
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :approved)
 
+      # After the first submit the answers change as a version, never directly.
       assert {:error, error} = Submissions.save(intake, ctx.admin, %{title: "Late"})
-      assert Exception.message(error) =~ "Needs information first"
+      assert Exception.message(error) =~ "draft change"
 
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)
       {:ok, intake} = Submissions.assign(intake, ctx.admin, ctx.admin.id)
-      {:ok, intake} = Submissions.transition(intake, ctx.admin, :done)
-      assert intake.status == :done
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :built)
+      assert intake.status == :built
+      assert intake.built_version == 1
 
       intake = reload!(ctx, intake)
 
@@ -376,26 +367,17 @@ defmodule Alternera.Intakes.IntakesTest do
                :created,
                :status,
                :status,
-               :answers_changed,
-               :status,
-               :status,
                :status,
                :assigned,
                :status
              ]
-
-      note = Enum.find(intake.events, &(&1.to_status == :needs_information))
-      assert note.note == "Which ERP company?"
-
-      change = Enum.find(intake.events, &(&1.kind == :answers_changed))
-      assert change.details["purpose"] == %{"from" => "Sync", "to" => "Sync company 10"}
     end
 
     test "a move the flow has not is refused", ctx do
       type = type!(ctx)
       intake = start!(ctx, ctx.admin, type)
-      assert {:error, error} = Submissions.transition(intake, ctx.admin, :done)
-      assert Exception.message(error) =~ "cannot move from Draft to Done"
+      assert {:error, error} = Submissions.transition(intake, ctx.admin, :built)
+      assert Exception.message(error) =~ "cannot move from Draft to Built"
     end
   end
 

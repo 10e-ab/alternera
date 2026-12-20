@@ -26,8 +26,10 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.SystemSettings
+  alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -196,6 +198,16 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   def handle_event("apply", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.apply_suggestion/3, "applied")
+
+  def handle_event("change_first", %{"message" => id, "suggestion" => suggestion}, socket),
+    do:
+      settle(
+        socket,
+        id,
+        suggestion,
+        &Threads.apply_suggestion(&1, &2, &3, first: true),
+        "put in the draft change"
+      )
 
   def handle_event("dismiss", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.dismiss_suggestion/3, "dismissed")
@@ -452,7 +464,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     end
   end
 
-  defp value_text(value) when is_list(value), do: Enum.join(value, ", ")
+  defp value_text(nil), do: ""
+  defp value_text(value) when is_list(value), do: Enum.map_join(value, ", ", &value_text/1)
   defp value_text(%{"name" => name}), do: name
   defp value_text(value), do: to_string(value)
 
@@ -463,9 +476,29 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     for {key, id} <- request.answer_sources || %{}, id == message.id, do: label_of(request, key)
   end
 
-  defp can_delete?(message, user, can_admin), do: can_admin or message.author_user_id == user.id
+  defp present?(value), do: not Versions.same?(value, nil)
 
-  defp can_apply?(nil, _user, _can_admin), do: false
+  # What Apply does: on a draft it sets the answer; after the first submit
+  # it saves the next version, or a coming one on the suggestion's day.
+  defp apply_label(%{version: 0}, _suggestion), do: "Apply"
+
+  defp apply_label(request, suggestion) do
+    with day when is_binary(day) <- suggestion["starts_on"],
+         {:ok, date} <- Date.from_iso8601(day),
+         true <- Date.after?(date, Date.utc_today()) do
+      "Save as coming, #{Calendar.strftime(date, "%-d %b")}"
+    else
+      _ -> "Make it version #{request.version + 1}"
+    end
+  end
+
+  defp yes_note(request, key) do
+    if Versions.decision_keys(request, [key]) == [],
+      do: "needs no new yes",
+      else: "needs the decider's yes again"
+  end
+
+  defp can_delete?(message, user, can_admin), do: can_admin or message.author_user_id == user.id
 
   defp can_apply?(request, user, can_admin),
     do: AlterneraWeb.RequestLive.Components.can_edit?(request, user, can_admin)
@@ -540,11 +573,38 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           >
             On: {message.on.title}
           </.link>
+          <%= if match?(%{title: _}, message.task) do %>
+            <.link
+              :if={opens_task?(message.task, @current_user, @can_admin)}
+              id={"message-task-#{message.id}"}
+              class="alternera-pill alternera-pill-purple"
+              style="text-decoration:none"
+              navigate={task_href(@tenant_query, message.task)}
+            >
+              On task: {message.task.title}
+            </.link>
+            <%!-- Only a request's builders open its Tasks section: the others
+             read which task it is about. --%>
+            <span
+              :if={not opens_task?(message.task, @current_user, @can_admin)}
+              id={"message-task-#{message.id}"}
+              class="alternera-pill alternera-pill-purple"
+            >
+              On task: {message.task.title}
+            </span>
+          <% end %>
           <time class="alternera-message-time" datetime={DateTime.to_iso8601(message.said_at)}>
             {when_said(message.said_at, @zone)}
           </time>
         </header>
         <p :if={message.subject} class="alternera-message-sub">{message.subject}</p>
+        <p
+          :if={message.reply_to_id}
+          class="alternera-message-sub"
+          id={"message-reply-#{message.id}"}
+        >
+          Reply to {replied_to(@messages, message.reply_to_id)}
+        </p>
         <p class="alternera-message-body">{message.body}</p>
         <p :if={message.recorded_by} class="alternera-message-by" id={"recorded-#{message.id}"}>
           Recorded by <b>{message.recorded_by}</b>
@@ -575,11 +635,28 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           id={"suggestion-#{suggestion["id"]}"}
         >
           <span class="grow">
-            <b>Suggested by the assistant:</b>
-            set "{label_of(@request, suggestion["answer"])}" to "{value_text(suggestion["value"])}".
+            <b class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Suggested change</b>
+            <span class="block">
+              {label_of(@request, suggestion["answer"])}:
+              <del
+                :if={
+                  @request.version > 0 and
+                    present?(Versions.value(@request, suggestion["answer"]))
+                }
+                class="text-gray-400 dark:text-gray-500"
+              >{value_text(Versions.value(@request, suggestion["answer"]))}</del>
+              <span :if={
+                @request.version > 0 and
+                  present?(Versions.value(@request, suggestion["answer"]))
+              }>→</span>
+              <ins class="no-underline font-semibold">{value_text(suggestion["value"])}</ins>
+            </span>
             <small :if={suggestion["reason"]} class="block alternera-page-note">{suggestion["reason"]}</small>
           </span>
-          <span :if={can_apply?(@request, @current_user, @can_admin)} class="flex gap-2">
+          <span
+            :if={can_apply?(@request, @current_user, @can_admin)}
+            class="flex flex-wrap items-center gap-2"
+          >
             <button
               type="button"
               id={"apply-#{suggestion["id"]}"}
@@ -589,12 +666,24 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               phx-value-message={message.id}
               phx-value-suggestion={suggestion["id"]}
             >
-              Apply
+              {apply_label(@request, suggestion)}
+            </button>
+            <button
+              :if={@request.version > 0}
+              type="button"
+              id={"change-first-#{suggestion["id"]}"}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              phx-click="change_first"
+              phx-target={@myself}
+              phx-value-message={message.id}
+              phx-value-suggestion={suggestion["id"]}
+            >
+              Change it first
             </button>
             <button
               type="button"
               id={"dismiss-#{suggestion["id"]}"}
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              class="alternera-link-btn"
               phx-click="dismiss"
               phx-target={@myself}
               phx-value-message={message.id}
@@ -602,6 +691,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             >
               Dismiss
             </button>
+            <small :if={@request.version > 0} class="alternera-page-note">
+              {yes_note(@request, suggestion["answer"])}
+            </small>
           </span>
         </footer>
         <p
@@ -815,4 +907,44 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     do: "Write a note, or a question for the requester"
 
   defp placeholder(_kind, label, _subject, _values, _people), do: "Write a note about #{label}"
+
+  # Whether the reader can open a comment's task: a system's Tasks tab is
+  # every member's; a request's Tasks section only its builders'
+  # (`RequestLive.Builder.builder?/3`).
+  defp opens_task?(%{intake_id: id, intake: %{} = request}, user, can_admin) when is_binary(id),
+    do: Builder.builder?(request, user, can_admin)
+
+  defp opens_task?(%{intake_id: id}, _user, _can_admin) when is_binary(id), do: false
+  defp opens_task?(_task, _user, _can_admin), do: true
+
+  # Where a comment's task opens: its request's Tasks section, else its
+  # system's Tasks tab.
+  defp task_href(tenant_query, %{intake_id: id} = task) when is_binary(id),
+    do:
+      SystemsComponents.href(tenant_query, "/requests/#{id}", %{
+        "tab" => "work",
+        "task" => task.id
+      })
+
+  defp task_href(tenant_query, %{system_id: id} = task) when is_binary(id),
+    do:
+      SystemsComponents.href(tenant_query, "/systems/#{id}", %{
+        "tab" => "tasks",
+        "task" => task.id
+      })
+
+  defp task_href(tenant_query, task),
+    do:
+      SystemsComponents.href(tenant_query, "/work", %{
+        "list" => "tasks",
+        "whose" => "everyone",
+        "task" => task.id
+      })
+
+  defp replied_to(messages, id) do
+    case Enum.find(messages, &(&1.id == id)) do
+      %{author_name: name} -> name
+      nil -> "a comment"
+    end
+  end
 end

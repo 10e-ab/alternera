@@ -9,6 +9,7 @@ defmodule Alternera.ExportImport.WorkImportTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.Conversations.Threads
   alias Alternera.ExportImport.{Archive, Importer, IntakeRecords, TenantResources, WorkRecords}
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
@@ -45,12 +46,20 @@ defmodule Alternera.ExportImport.WorkImportTest do
 
     {:ok, _} = Tasks.finish(mapped, source_admin, 45)
 
-    {:ok, _} =
+    {:ok, key} =
       Tasks.add(source.id, source_admin, %{
         title: "Get a key",
         intake_id: request.id,
-        assignee_person_id: sam.id
+        assignee_person_id: sam.id,
+        priority: :high,
+        estimate_minutes: 90,
+        steps: [%{"text" => "A test key works", "done" => true}],
+        waits_on_ids: [mapped.id]
       })
+
+    {:ok, comment} = Tasks.comment(key, source_admin, "Ask for the test tenant first.")
+    sam_login = admin(source)
+    {:ok, _} = Tasks.comment(key, sam_login, "It is ready.", comment.id)
 
     {:ok, _} =
       Tasks.add(source.id, source_admin, %{
@@ -59,7 +68,7 @@ defmodule Alternera.ExportImport.WorkImportTest do
         for_assistant: true
       })
 
-    %{source: source, target: target, target_admin: target_admin}
+    %{source: source, target: target, target_admin: target_admin, sam_login: sam_login}
   end
 
   defp admin(tenant) do
@@ -105,7 +114,30 @@ defmodule Alternera.ExportImport.WorkImportTest do
     assert mapped.state == :done
     assert Tasks.person_minutes(mapped) == 45
     {:ok, sam} = People.get(ctx.target.id, ctx.target_admin, "Sam Cole")
-    assert Enum.find(tasks, &(&1.title == "Get a key")).assignee_person_id == sam.id
+    key = Enum.find(tasks, &(&1.title == "Get a key"))
+    assert key.assignee_person_id == sam.id
+    assert key.priority == :high
+    assert key.estimate_minutes == 90
+    assert key.steps == [%{"text" => "A test key works", "done" => true}]
+    # What it waits on is read through the new id of the task in the file.
+    assert key.waits_on_ids == [mapped.id]
+
+    {:ok, %{thread: entries}} = Tasks.details(ctx.target.id, ctx.target_admin, key.id)
+
+    assert Enum.map(entries, &{&1.kind, &1.text}) == [
+             {:added, "added it, given to Sam Cole"},
+             {:comment, "Ask for the test tenant first."},
+             {:comment, "It is ready."}
+           ]
+
+    [_added, asked, answered] = entries
+    assert answered.parent_id == asked.id
+    # The comments are in the request's conversation there, on the task.
+    {:ok, messages} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+    assert Enum.count(messages, &(&1.task_id == key.id)) == 2
+    # A commenter who is neither the task's creator nor its assignee keeps
+    # their login through the file.
+    assert answered.user_id == ctx.sam_login.id
 
     assert {:ok, [%{for_assistant: true}]} =
              Tasks.list(ctx.target.id, ctx.target_admin, %{system_id: erp.id})

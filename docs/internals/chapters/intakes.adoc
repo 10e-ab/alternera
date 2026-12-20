@@ -49,9 +49,14 @@ environment, pipeline, API definition), each field a map with string keys
 every version's create (`Changes.NormalizeFields`): it refuses an empty
 form, a key outside `^[a-z][a-z0-9_]{0,63}$` or used twice, a choice field
 without options, `min` above `max`, and a `show_when` that does not name
-an earlier choice or yes/no field and values it offers. A section is a run
-of consecutive fields with the same `section`; one show-when rule per field
-is all the form language has.
+an earlier choice or yes/no field and values it offers. One show-when
+rule per field is all the form language has. A field's `section` is the
+tab of the request's page its answer is on, by name (`Form.sections/0`:
+The request, Systems and data, Technical details); `Form.tab/1` reads
+it, and places a field with any other section, or none, by its kind: a
+long answer on The request, any other on Technical details. The shipped
+types (`Intakes.Defaults`) use the three names; the type editor offers
+only them.
 
 `Intakes.Types.save/5` writes a new version only when the normalised fields
 differ from the current one, then moves `current_version`; a type's create
@@ -74,9 +79,10 @@ so the name survives the object. `Answers.validate/2` checks required
 fields and limits on the visible fields only: a field whose `show_when`
 does not hold is dropped from the answers on submit.
 
-`Changes.NormalizeRows` runs on `edit` first: it keeps a system row's
-role to `sends`, `receives`, `looked_up` or `other` (anything else becomes
-`other`), keeps only the known keys of each row, trims the text and drops
+`Changes.NormalizeRows` runs on `edit` and `apply_version` first: it
+refuses a system row whose role is not `sends`, `receives`, `looked_up`
+or `other`, keeps only the known keys of each row (string keys, or the
+same names as atoms, made at compile time), trims the text and drops
 a row without its main column (the system id, the flow's name, the data's
 what).
 
@@ -115,18 +121,22 @@ your text" banner shows while a draft started from text has any.
 | From | To
 
 | `draft` | `submitted`
-| `submitted` | `needs_information`, `approved`, `declined`
-| `needs_information` | `submitted`, `declined`
-| `approved` | `in_progress`, `needs_information`, `declined`, `done`
-| `in_progress` | `done`, `needs_information`, `declined`
-| `done` | `in_progress`
+| `submitted` | `approved`, `declined`
+| `approved` | `in_progress`, `declined`, `built`
+| `in_progress` | `built`, `declined`
+| `built` | `in_progress`
 | `declined` | `submitted`
 |===
 
 `submit` is its own action (`Validations.Submittable`,
 `Changes.ValidateSubmission`), so `transition` refuses `submitted` and
-says so. Moving to `needs_information` needs a note. Only `draft` and
-`needs_information` are editable (`Validations.Editable`).
+says so. The status says only where the work is: a question for the
+requester is a Question message in the conversation, not a status. Only
+a `draft` is written directly by `edit` (`Validations.Editable`,
+`Flow.direct?/1`); after the first submit every change goes through the
+draft change and becomes a version (below). A move to `built`
+stamps `built_version` with the request's version (`Changes.StampBuilt`),
+and `Flow.label/2` shows it as "Built · version N".
 
 Reading, `start` and the type reads are open to any member of the tenant
 (tenant admin, test admin, log viewer) or an API key of those roles.
@@ -149,15 +159,112 @@ action. In a task (inline with `config :alternera, Alternera.Intakes.Mail,
 async: false`, as in test) it tells, through `Landscape.PersonMail`
 (<<landscape>>): on `submitted`, each decider `Owners.asks/1` names with
 no yes, less the person whose login asked for it, as `:waiting`; on
-`needs_information`, the person whose `user_id` is the requester, as
-`:waiting`; on `done`, the people with a `decides`, `looks_after` or
-`is_told` part in a named system and the requester's person, once each,
-as `:request_done`. `Intakes.Mail.send_reminders/1` is the morning's
-reminder run: `waiting_since/1` finds, in every tenant with such a
-request (one `SELECT DISTINCT tenant_id FROM intakes`), the requests in
-`submitted` or `needs_information` whose `submitted_at` is more than
-`PersonMail.reminder_days/0` (3) days ago, groups them by the person they
-wait for, and calls `PersonMail.remind/3` for each.
+`built`, the people with a `decides`, `looks_after` or `is_told` part in
+a named system and the requester's person, once each, as
+`:request_done`. A saved version that changes what decides calls
+`Intakes.Mail.yes_asked_again/1`, which tells each decider whose yes no
+longer counts, as `:waiting`. `Intakes.Mail.send_reminders/1` is the
+morning's reminder run: `waiting_since/1` finds, in every tenant with
+such a request (one `SELECT DISTINCT tenant_id FROM intakes`), the
+requests in `submitted`, `approved`, `in_progress` or `built` whose
+`decision_changed_at` (the first submit, or the last version that
+changed what decides) is more than `PersonMail.reminder_days/0` (3) days
+ago, groups them by the person they wait for, and calls
+`PersonMail.remind/3` for each.
+
+=== Versions and the draft change
+
+`Intakes.Versions` is the one door for a request that keeps changing:
+the request page, the MCP tools, an accepted suggestion, the import and
+`Workers.ComingChangesWorker` all go through it.
+
+The request carries four numbers: `version` (the saved version, 0 for a
+draft never submitted), `decision_version` (the newest version that
+changed what decides, from which a yes counts), `decision_changed_at`
+(when that happened) and `built_version` (the version it was built as
+of). `Changes.RecordVersion` writes an `IntakeVersion` row in the action's
+transaction, so no change goes unrecorded:
+
+* `kind: :submit`, on `submit` and on a guest's `ask`: the first submit is
+  version 1, why "Submitted", and sets `decision_version` 1. A request
+  submitted again after it was declined keeps its number.
+* `kind: :change`, on `apply_version`: one more than the saved version,
+  with `changes` (each changed key's value before and after,
+  `Versions.diff/3`), `why`, `source` (`%{"kind" => "person"}` by default,
+  `"message"` with a `message_id` for an accepted suggestion, `"import"`
+  from an export, each with an optional `"label"`) and `author_name`. When a
+  changed key is one the type version marks in `decision_keys`
+  (`Versions.decision_keys/2`), `decision_version` and
+  `decision_changed_at` move to it.
+
+`IntakeVersion` (`intake_versions`, unique `(intake_id, number)`) has a
+`state` of `:saved` or `:coming`. A coming change has no number and a
+`starts_on` day; `task_made` says its builder task was made. The resource
+is `global?` in its multitenancy, so the hourly job reads every tenant's
+coming changes in one query; its read policy still keeps a member to
+their own tenants, and every write is the system actor's.
+
+The keys are the type version's field keys plus the parts
+`Versions.parts/0`: `_title`, `_description`, `_systems`, `_flows` and
+`_data_rows`. A type version's `decision_keys` defaults to `_systems` and
+`_data_rows`; the request types page and `save_intake_type` set it, and
+`Types.save/5` makes a new type version when it differs.
+
+**The draft change.** After the first submit, `Versions.put/3` gathers a
+change in the request's one `IntakeDraftChange` (`intake_draft_changes`,
+unique per request): `values` (key to new value) and `marks` (key to
+`%{"by", "by_id", "at"}`). It is written only by `Versions`, as the
+system actor, once `Ash.can?` allowed the actor `apply_version` on the
+request; its read policy lets in the requester, the builder and a tenant
+admin, and nobody else. A value put back to the saved one leaves the
+draft (`undo/3` does it for one key), and an emptied draft is destroyed.
+`Versions.view/2` lays the draft over the request for its editors;
+everything else (deciders, guests, the assistant, `Markdown.render/2`,
+releases) reads `Intake.answers`. `save/3` (why required) turns the draft
+into the next version, or into a coming change when `starts_on` is after
+today, and destroys it; `discard/2` destroys it. `stale_drafts/3` lists
+the requests whose draft a user started and nobody touched for
+`stale_draft_days/0` (14) days: `WorkLive` puts them under "Waiting for
+you" and `Work.Waiting` counts them as `:draft` items.
+
+**After a save** (`after_save/3`): a version that changed what decides
+calls `Intakes.Mail.yes_asked_again/1`, and when something is linked to
+the request (`built_something?/1`) the builder gets one open task, "Bring
+<the first linked pipeline, else the request's title> up to version N" (`Work.Task.request_version`;
+an open one is moved to the newest version rather than added).
+`Submissions.built_against/4` sets a link's `built_version` and calls
+`close_built_tasks/1`, which marks such a task done once every link is at
+its version or later.
+
+**Coming changes.** `apply_due/1`, run hourly at minute 5 by
+`Workers.ComingChangesWorker` (unique for 3,000 seconds), reads the coming
+changes whose day is at most `ahead_days/0` (14) days away and either
+due or without a task. One whose day is still ahead gets a builder task
+due on its day (`request_change_id`), once; one whose day has come is
+applied over the request as it is then, gets its number and becomes
+`:saved`. `reschedule/4` moves a coming change (a day not after today
+applies it now) and `withdraw/3` deletes it.
+
+**Yeses.** A yes (`Intake.yeses[system_id]`) carries the `"version"` it
+was given to. `Owners.holds?/2` counts it when that version is at least
+`decision_version` (a yes without a version counts as given to version
+1); `Owners.asks/1` returns each ask with `yes` (one that holds) and
+`earlier` (one that no longer does). `Intakes.ReleaseGate.check/2` is
+registered as a release guard (`config :alternera, :release_guards`,
+read by `Pipelines.ActivationGuards`, so Pipelines does not depend on
+Intakes): it refuses to activate a release of a pipeline linked to a
+request when the link is built against a version at or past
+`decision_version` that has not got its yes (`Owners.approvable/1`).
+
+**Over MCP** (`Mcp.IntakeTools`), `update_intake` writes a draft
+directly and, after the first submit, puts the change into the draft
+change; `save_request_change` saves it (why, and `starts_on` for a
+coming change), `discard_request_change` throws it away and
+`list_request_versions` lists the versions, coming changes and, for an
+editor, the draft. `Assistant.ToolScope` never offers the save and the
+discard to an assistant conversation, and `Versions` refuses a
+conversation's key a draft at all: the assistant reads the saved
+version and suggests changes on messages (<<conversations>>).
 
 === Links
 
@@ -198,8 +305,8 @@ to a conversation's key: the assistant fills in drafts, the user submits.
 === The screens
 
 Work (`WorkLive`, `/work`) lists the requests through
-`Submissions.list/3` and keeps Open (every status but done and declined)
-in the LiveView. The start screen (`RequestLive.New`, `/requests/new`)
+`Submissions.list/3` and keeps Open (every status but built and declined,
+and a built request with a version not built yet) in the LiveView. The start screen (`RequestLive.New`, `/requests/new`)
 starts a draft with `start` and the text as `source_text`, its first line
 as the title, and opens the request with `?draft=1`. There
 `RequestLive.Show` pushes `alternera:ask-assistant-now` with `fresh: true`
@@ -212,17 +319,37 @@ page's writes go through `Submissions.save/3` (`edit`), `submit/5`,
 the resource's policies. The request types (`RequestLive.Types`,
 `/requests/types/:id`) are a tenant admin's: the rows are kept in the
 LiveView until **Save as version**, which runs `Form.normalize/1` and
-`Types.save/5`.
+`Types.save/5`, with the type version's `decision_keys`. The type's name
+and sentence are edited in place under `phx-update="ignore"`, so their
+element ids carry the type's id: a patch to another type replaces them
+instead of keeping the last type's words. On the request page each tab
+draws the answers `Form.tab/1` puts on it: the long ones as prose
+(`Show.prose_cards/1`), the others as rows (`Show.answer_rows/1`), and
+its mark (`Components.tab_mark/2`) counts the required answers missing
+on it, on Systems and data with the systems. The request
+page (`RequestLive.Show`) keeps the draft change in the first row of the
+Versions rail card (`RequestLive.Changes.draft_row/1`, its save form
+opened and closed on the client), the Changes tab in
+`RequestLive.Changes`, and the marks under each answer in
+`RequestLive.Components.change_marks/4`; its sections are a
+`<.side_nav>` whose entries carry a pencil while they hold a drafted
+answer (`RequestLive.Components.drafted_tabs/2`); the guest's request page
+shows what changed since their yes (`GuestLive.Scope.since_yes/2`) and
+records a yes to the saved version.
 
 === Exports
 
 `Intakes.Markdown.render/2` writes one intake as the brief an agent
-reads: the title and description, the facts, `## Answers` with the short
-answers as `key: value` lines, `## Unanswered` with every visible question
-that has no answer (an agent is told to ask, not guess), the long answers
-as sections, `## Systems` with their roles, `## Flows`, `## Data that
+reads: the title and description, the facts, one heading per tab with
+answers (`## The request`, `## Systems and data`, `## Technical
+details`) with its short answers as `key: value` lines and its long ones
+as `###` sections, `## Unanswered` with every visible question that has
+no answer and its tab (an agent is told to ask, not guess),
+`## Systems` with their roles, `## Flows`, `## Data that
 moves` as a table, the Result and the history.
 `IntakeMarkdownController` serves it at `/requests/:id/markdown`,
 `get_intake` returns it with `format: "brief"` (or `"markdown"`), and the
-request page's **What the assistant reads** tab shows it. The tenant
-export and import (format 22) are in <<programmatic-surfaces>>.
+request page's **What the assistant reads** tab shows it, always from the
+saved version. The tenant export and import (format 26 carries the
+versions, coming changes and the draft change) are in
+<<programmatic-surfaces>>.

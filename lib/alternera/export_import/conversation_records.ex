@@ -17,7 +17,8 @@ defmodule Alternera.ExportImport.ConversationRecords do
   message or file whose subject is in neither the tenant nor the file is
   refused with that reason. One the tenant already has (the same id, or
   the same subject, author, time and text) is left as it is: an import
-  never changes one. Every write runs as the system actor through the
+  never changes one. A comment on a task is not here: it travels with
+  its task (`ExportImport.WorkRecords`). Every write runs as the system actor through the
   resources' `:import` actions. A message's answer sources on its request
   are not rewritten: they keep pointing at the message by its old id when
   the message got a new one.
@@ -55,6 +56,9 @@ defmodule Alternera.ExportImport.ConversationRecords do
   @spec export(String.t()) :: {:ok, map()} | {:error, String.t()}
   def export(tenant_id) do
     with {:ok, messages} <- read(Message, tenant_id, false),
+         # A comment on a task travels with its task (`WorkRecords`), which
+         # the import writes after the conversations.
+         messages = Enum.filter(messages, &is_nil(&1.task_id)),
          {:ok, documents} <- read(Document, tenant_id, true),
          {:ok, subjects} <- subjects(tenant_id) do
       emails =

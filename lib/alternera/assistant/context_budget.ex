@@ -175,8 +175,19 @@ defmodule Alternera.Assistant.ContextBudget do
     # operations (`ApiDefinitions.Access`), with their descriptions cut to
     # the minimum; about 350 bytes (199,878 and 238,282 measured locally,
     # 199,925 and 238,330 in CI on the same commit).
-    config_only: %{tools: 200_700, count: 279},
-    masked: %{tools: 239_100, count: 321},
+    # 201,200 and 239,600 on 2026-12-20: a request that keeps changing,
+    # list_request_versions (the versions, coming changes and the draft
+    # change), a suggestion's starts_on, and update_intake writing the
+    # draft change after the first submit, with descriptions cut to the
+    # minimum; about 1,000 bytes (200,940 and 239,345 measured).
+    # save_request_change and discard_request_change are a person's call
+    # and not offered (`ToolScope`).
+    # 201,600 and 240,000 on 2026-12-20: add_task and update_task take a
+    # task's priority, estimate, steps and what it waits on, and
+    # update_task a comment, with the descriptions cut to the minimum;
+    # about 325 bytes (201,525 and 239,930 measured).
+    config_only: %{tools: 201_600, count: 279},
+    masked: %{tools: 240_000, count: 321},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

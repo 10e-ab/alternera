@@ -157,11 +157,21 @@ defmodule Alternera.ExportImport.Format do
       system by key and the alert it came from by id
       (`ExportImport.AlertRecords`, plan 072 phases 6 and 7). A version
       24 document has none: nothing to convert.
+    * 26 — a request carries its versions and coming changes, its version
+      numbers and its draft change, each link the version it is built
+      against, and a request type version what changes the decision
+      (`ExportImport.IntakeRecords`); a task carries its priority,
+      estimate, steps, the tasks it waits on (by id)
+      and its comments (taken out of the conversation's messages) and
+      activity (`ExportImport.WorkRecords`). A
+      version 25 document has none; its
+      statuses "needs_information" and "done" import as submitted and
+      built, and a submitted request as at version 1.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 25
+  @current_version 26
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -274,6 +284,10 @@ defmodule Alternera.ExportImport.Format do
   # A version 24 document has no alerts and no rule settings: nothing to
   # convert (see the moduledoc).
   def migrate(data, 24), do: migrate(data, 25)
+
+  # A version 25 document has no request versions; `IntakeRecords` reads
+  # its old statuses (see the moduledoc).
+  def migrate(data, 25), do: migrate(data, 26)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

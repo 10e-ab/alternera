@@ -1,40 +1,41 @@
 defmodule Alternera.Intakes.Flow do
   @moduledoc """
-  The one status flow of every intake, the same for every type and tenant
-  (spec 071, FR-009):
+  The one status flow of every request, the same for every type and tenant.
+  The status says only where the work is; the answers are never locked
+  (`Intakes.Versions`):
 
-      draft ─submit→ submitted ─→ needs_information ─resubmit→ submitted
-                         │                │
-                         ├─→ approved ─→ in_progress ─→ done
-                         └─→ declined
+      draft ─submit→ submitted ─→ approved ─→ in_progress ─→ built
+                         │            │            │           │
+                         └─→ declined ←────────────┘     (back to in_progress)
 
-  `next/1` lists where an intake may go from a status. Who may move it
-  (`Intake`'s policies, FR-010): the requester or a tenant admin submits a
-  draft and resubmits after "needs information" (`:submit`); every other
-  move is a tenant admin's (`:transition`). Answers change only in draft
-  and needs information, so an answer changed after approval goes back
-  through needs information and is in the history.
+  `next/1` lists where a request may go from a status. Who may move it
+  (`Intake`'s policies): the requester or a tenant admin submits a draft
+  (`:submit`); every other move is a tenant admin's or the builder's
+  (`:transition`). A question to the requester is a Question message in
+  the conversation, not a status.
+
+  Before the first submit the whole request is a draft and is written
+  directly (`direct?/1`); after it, a change goes into the request's draft
+  change and becomes a version when it is saved.
   """
 
-  @statuses [:draft, :submitted, :needs_information, :approved, :in_progress, :done, :declined]
+  @statuses [:draft, :submitted, :approved, :in_progress, :built, :declined]
 
   @next %{
     draft: [:submitted],
-    submitted: [:needs_information, :approved, :declined],
-    needs_information: [:submitted, :declined],
-    approved: [:in_progress, :needs_information, :declined, :done],
-    in_progress: [:done, :needs_information, :declined],
-    done: [:in_progress],
+    submitted: [:approved, :declined],
+    approved: [:in_progress, :declined, :built],
+    in_progress: [:built, :declined],
+    built: [:in_progress],
     declined: [:submitted]
   }
 
   @labels %{
     draft: "Draft",
     submitted: "Submitted",
-    needs_information: "Needs information",
     approved: "Approved",
     in_progress: "In progress",
-    done: "Done",
+    built: "Built",
     declined: "Declined"
   }
 
@@ -42,7 +43,7 @@ defmodule Alternera.Intakes.Flow do
   @spec statuses() :: [atom()]
   def statuses, do: @statuses
 
-  @doc "The statuses an intake may move to from `status`."
+  @doc "The statuses a request may move to from `status`."
   @spec next(atom()) :: [atom()]
   def next(status), do: Map.get(@next, status, [])
 
@@ -50,18 +51,27 @@ defmodule Alternera.Intakes.Flow do
   @spec allowed?(atom(), atom()) :: boolean()
   def allowed?(from, to), do: to in next(from)
 
-  @doc "Statuses in which the answers and title may change."
-  @spec editable?(atom()) :: boolean()
-  def editable?(status), do: status in [:draft, :needs_information]
+  @doc """
+  Whether the answers are written directly (a draft before its first
+  submit); otherwise a change goes through the draft change and is saved
+  as a version.
+  """
+  @spec direct?(atom()) :: boolean()
+  def direct?(status), do: status == :draft
 
   @doc "Statuses from which the requester submits (`:submit`)."
   @spec submittable?(atom()) :: boolean()
-  def submittable?(status), do: status in [:draft, :needs_information]
+  def submittable?(status), do: status == :draft
 
-  @doc "A status's name on screen."
-  @spec label(atom() | String.t()) :: String.t()
-  def label(status) when is_binary(status), do: label(parse(status) || status)
-  def label(status), do: Map.get(@labels, status, to_string(status))
+  @doc "A status's name on screen; `built_version` adds the version it was built as of."
+  @spec label(atom() | String.t(), pos_integer() | nil) :: String.t()
+  def label(status, built_version \\ nil)
+
+  def label(status, built_version) when is_binary(status),
+    do: label(parse(status) || status, built_version)
+
+  def label(:built, version) when is_integer(version), do: "Built · version #{version}"
+  def label(status, _built_version), do: Map.get(@labels, status, to_string(status))
 
   @doc "A status named in text, or nil."
   @spec parse(term()) :: atom() | nil
@@ -74,16 +84,15 @@ defmodule Alternera.Intakes.Flow do
 
   @doc """
   A status's badge colour. Outcome pairs stay readable with red-green colour
-  blindness: done is sky, declined orange, and the badge says the status in
+  blindness: built is sky, declined orange, and the badge says the status in
   words.
   """
   @spec color(atom()) :: String.t()
   def color(:draft), do: "gray"
   def color(:submitted), do: "blue"
-  def color(:needs_information), do: "amber"
   def color(:approved), do: "indigo"
   def color(:in_progress), do: "purple"
-  def color(:done), do: "sky"
+  def color(:built), do: "sky"
   def color(:declined), do: "orange"
   def color(_other), do: "gray"
 end

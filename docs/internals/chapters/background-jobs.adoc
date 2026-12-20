@@ -92,6 +92,13 @@ pinned to it (<<boot-and-supervision>>).
   and reports it. The partition worker keys its own interval on its
   completed Oban jobs, so a manual run does not move its schedule.
 
+| `Workers.ComingChangesWorker`
+| hourly, at minute 5
+| `Intakes.Versions.apply_due/1` (<<intakes>>): a request's coming change
+  whose day has come becomes its next version, and one due within 14
+  days gives the request's builder a task once. Unique for 3,000 seconds
+  among incomplete jobs, so an overlapping tick runs nothing twice.
+
 | `Workers.MorningMailWorker`
 | hourly; works at 07 on working days
 | When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
@@ -561,7 +568,14 @@ them after its activation commits, on the same rules; a release file's
 import writes none until then. `Releases.activate/3` first refuses with
 `{:error, {:trigger_kinds, clashes}}` while a frozen trigger has the name
 of one of the other kind here (`Transfer.kind_clashes/3`), which
-`ReleaseApi` answers as an `InvalidArgument` on `triggers`.
+`ReleaseApi` answers as an `InvalidArgument` on `triggers`. Both
+`Releases.activate/3` and `EnvironmentReleases.activate/4` then ask the
+guards in `config :alternera, :release_guards`
+(`Pipelines.ActivationGuards`): today `Intakes.ReleaseGate`, which
+refuses with `{:error, {:waits_for_yes, waits}}` while a pipeline of the
+release is built against a request version that waits for a decider's
+yes (<<intakes>>). `Releases.activate/3` does not ask again for a release
+that was activated before (a rollback to it).
 
 A document names where its trigger runs by environment name:
 `environments`, the names sorted, when it runs in any, and

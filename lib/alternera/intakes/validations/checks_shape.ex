@@ -3,7 +3,8 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
   Refuses `checks` that are not the shape Hand over reads: a list of maps
   with exactly the keys `"line"` (text, not blank), `"test_ids"` (a list
   of UUIDs), `"note"` and `"verdict"` (text or nil) and `"holds"` (a
-  boolean), one check per line. `Intakes.Built.put_check/4` writes this
+  boolean), and `"version"`, the request version it was checked against
+  (a whole number, or nil), one check per line. `Intakes.Built.put_check/4` writes this
   shape; the validation keeps an MCP or import payload that went around it
   from being stored as it came.
   """
@@ -12,7 +13,7 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
 
   require Logger
 
-  @keys ~w(holds line note test_ids verdict)
+  @keys ~w(holds line note test_ids verdict version)
 
   @impl true
   def validate(changeset, _opts, _context) do
@@ -49,10 +50,13 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
   defp problem(check) when not is_map(check), do: "a check is not a map"
 
   defp problem(check) do
-    cond do
-      Enum.sort(Map.keys(check)) != @keys ->
-        "a check has the keys #{Enum.join(@keys, ", ")}"
+    if Enum.sort(Map.keys(check)) in [@keys, @keys -- ["version"]],
+      do: value_problem(check) || version_problem(check),
+      else: "a check has the keys #{Enum.join(@keys, ", ")}"
+  end
 
+  defp value_problem(check) do
+    cond do
       not (is_binary(check["line"]) and String.trim(check["line"]) != "") ->
         "a check needs the line it is for"
 
@@ -69,6 +73,12 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
         nil
     end
   end
+
+  defp version_problem(%{"version" => version})
+       when not is_nil(version) and not is_integer(version),
+       do: "a check's version is a whole number"
+
+  defp version_problem(_check), do: nil
 
   defp uuid?(id), do: is_binary(id) and match?({:ok, _}, Ecto.UUID.cast(id))
 end

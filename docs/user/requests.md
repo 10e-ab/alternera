@@ -15,7 +15,7 @@ chats, the request holds them in one page that people and agents read the
 same way.
 
 [**Work**](app:/work) in the top navigation (**G W**) lists the tenant's
-requests, newest first. **Open** shows the ones not yet done or declined,
+requests, newest first. **Open** shows the ones not yet built or declined,
 **Mine** the ones you asked for, **Everything** all of them; the box finds
 a request by its words. Requests are part of every installation, the free
 one included.
@@ -49,10 +49,11 @@ What the assistant wrote stays marked **drafted** until a person changes
 it, so you can see what you have checked. A banner says the request was
 drafted from your text until you dismiss it with **Got it**.
 
-The tabs:
+The page's sections are listed down the left side, in groups (on a
+phone, a list above the page). **The request** holds what was asked:
 
-- **The request**: the long answers (why it is needed, what should
-  happen, what counts as done) as paragraphs, each edited in place.
+- **What is asked**: the answers whose section is **The request**, such
+  as why it is needed and what should happen.
 - **Systems and data**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
   [systems](systems.md) you already have; the part each plays (**Sends**,
@@ -60,17 +61,30 @@ The tabs:
   it sits in the picture. Each system's card says where it is reached and
   who owns it. **What happens, flow by flow** has one row per thing
   Alternera is to do, and **Data that moves** one row per kind of data,
-  with its sensitivity.
-- **Technical details**: every other answer, each saved as you change it.
-  An answer that is required and still empty says so.
+  with its sensitivity. The answers whose section is **Systems and data**
+  follow them.
+- **Technical details**: the answers whose section is **Technical
+  details**.
+
+On each of the three, a long answer is a paragraph edited in place and
+any other answer a row saved as you change it. An answer that is
+required and still empty says so, and the dot beside the tab's name turns
+orange.
+**Talk** holds the conversation:
+
 - **Conversation**: the text the request was started from, notes,
   questions and mail about it, and the assistant's suggestions to apply;
   see [Conversation and files](conversation.md).
 - **Files**: files, pages and the request's brief.
-- **Result and history**: what was built from it, and everything that
-  happened to it.
 - **What the assistant reads**: the request as an agent gets it, see
   below.
+
+**History** holds what happened to it:
+
+- **Changes**: every saved version and every coming change, once the
+  request is submitted; see [When a request changes](#when-a-request-changes).
+- **Result and history**: what was built from it, against which version,
+  and everything that happened to it.
 
 A tab with a required answer still empty has a hollow orange dot; one
 with nothing missing a sky dot. The **Still missing** panel on the right
@@ -83,10 +97,9 @@ Some answers pick a record instead of taking text: a **System**,
 the tenant's. A question can be shown only when an earlier answer has a
 given value; a question not shown is not required.
 
-**Submit** is offered while the request is a draft or needs information,
-and says how many required answers are missing; it can be pressed only
-when none are. A refused submit marks the answers to fix and changes
-nothing.
+**Submit** is offered while the request is a draft, and says how many
+required answers are missing; it can be pressed only when none are. A
+refused submit marks the answers to fix and changes nothing.
 
 ## The status of a request
 
@@ -96,24 +109,17 @@ Every request goes through the same statuses:
 |---|---|
 | Draft | Being written; not yet asked for. |
 | Submitted | Asked for, waiting for a builder to look at it. |
-| Needs information | The builder asked a question; the requester answers it, and the answer goes with the request when it is submitted again. |
 | Approved | Accepted for building. |
 | In progress | Being built. |
-| Done | Built. |
+| Built | Built, as of a version: "Built · version 3". When a later version is saved, the request says **Not built yet** beside it and the builder has a task to bring what was built up to it. |
 | Declined | Not built. A tenant admin can reopen it. |
 
-A tenant admin moves a request from its actions menu (**Mark as …**). The
-question of "Needs information" is shown at the top of **Technical
-details** until the requester answers it with **Send answer**, which
-submits the request again. The answers of a request can be changed only
-while it is a draft or needs information, so an answer that changes after
-approval always goes through "Needs information" and is in the history.
-Once a request is submitted, **The request**, **Systems and data** and
-**Technical details** say that the answers are locked. A tenant admin
-writes what is missing in the box there and picks **Send it back to fill
-in** (or **Send back for more information** in the actions menu, which
-opens that box): the request needs information again, the note is the
-question, and the answers can be changed until it is submitted again.
+A tenant admin moves a request from its actions menu (**Mark as …**). A
+request is never locked: its answers stay editable for whoever may change
+it, whatever its status, and every change after the first submit is a
+new version (below). A question for the requester is a **Question** on
+its [conversation](conversation.md); it waits on them until they write
+on the request again.
 
 A tenant admin picks the **Builder** in the line under the title. The
 builder reviews, scopes, approves and hands over a submitted request from
@@ -123,8 +129,7 @@ its systems: see [Building a request and tasks](work.md).
 ## Who may do what
 
 Every member of the tenant, whatever their role, reads every request,
-starts requests, and changes and submits their own, including answering
-a "Needs information" question. Changing someone else's request, every
+starts requests, and changes and submits their own. Changing someone else's request, every
 other move between statuses, assigning a builder, linking results and
 changing the request types need a tenant admin. A tenant admin may delete
 a request from its actions menu.
@@ -132,23 +137,93 @@ a request from its actions menu.
 An API key acts with its own role: a key below tenant admin changes only
 its holder's own requests, even when the holder is a tenant admin.
 
+## When a request changes
+
+A request is a living page: the ask changes as people learn more. From
+its first submit on, it has **versions**. Submitting makes version 1;
+each change saved after it makes the next, with who saved it, when, why,
+where it came from (a person on the page, a message, the assistant) and
+each answer before and after. The line under the title says **Now on
+version N**.
+
+**The draft change.** After the first submit, an edit does not change
+the request at once: it goes into the request's one **draft change**,
+which every editor of the request (its requester, its builder, a tenant
+admin) joins. Only they see it; the deciders, the builder's reader view,
+the assistant, releases and guests read the saved version. A changed
+answer shows its old value struck through under a pencil mark, with who
+changed it and when, and **Undo** puts one answer back. A pencil beside
+a section in the page's menu says it holds a changed answer. The draft
+is the first row of the **Versions** card on the right, **Draft**, above
+**Now**: the version it would become and what is in it, with
+
+- **Save…**: asks **Why did it change?** (required), and **Save as
+  version N+1** saves the version. Tick **Starts on** and pick a day to
+  save it as a **coming change** instead (below). It also says whose yes
+  the change needs again, if any.
+- **Throw away**: drops the whole draft change.
+
+On a narrow screen, where that card sits below the page, a line at the
+top says there is a draft change and leads to it.
+
+Another editor who opens the page while a draft change is open sees a
+quiet line saying who is changing it, and **Look at the draft** to join
+in. A draft change left untouched for two weeks waits on whoever started
+it, in **Work** (as "Waiting for you") and on their [People](people.md)
+row, until it is saved or thrown away.
+
+**A change that needs a new yes.** The request type marks which questions
+**change the decision** (by default the systems and the data that moves).
+A saved version that changes one of them needs the decider's yes again:
+the request says **Waits for <name>'s yes**, the bar says so before
+saving, the decider is mailed, and their earlier yes is kept but no
+longer counts. A change to anything else keeps the yes. A
+[release](pipelines.md) of a pipeline built against a version still
+waiting for its yes is refused until the yes comes.
+
+**Coming changes.** A change with a day ahead is saved as coming: it is
+shown under the answer with a hollow dot and on the **Changes** tab with
+a dashed border, it gets a builder task two weeks before its day, and on
+the day it becomes the next version by itself. **Change the date** moves
+it, and **Withdraw it** drops it.
+
+**The Changes tab** lists the versions newest first, each a card with its
+number, why, who and when, each changed answer before and after (a list
+row added or struck), its source, and pills saying which version is
+**Now**, which is **Built**, which is **Not built yet** and who said yes
+to it. **All**, **Since it was built** and **Since <decider>'s yes** pick
+the cards; **Compare** shows what changed between any two versions. The
+**Versions** card on the right says the same in a few lines, with **See
+every change**.
+
+**Changes from messages.** When a mail or note on the conversation says
+an answer changed, the assistant can suggest the change on that message
+(see [Conversation and files](conversation.md)). The card shows the
+answer, the old value struck and the new one, and whether it needs the
+decider's yes again. **Make it version N+1** saves it with the message
+as its source (or **Save as coming** when the message gives a day);
+**Change it first** puts it into the draft change to adjust before
+saving; **Dismiss** drops it.
+
 ## Result and history
 
 **What came of it** lists what was built from the request: pipelines, API
 definitions, sites, clients and other requests, each linking to its own
-screen, which lists the requests behind it. Deleting a linked object does
+screen, which lists the requests behind it. Each says the version it was
+built against; the builder marks it **up to version N** when it catches
+up, which closes the task to bring it up. Deleting a linked object does
 not touch the request: it keeps the name the object had and says it was
 removed. In the same way, an answer that named a system or pipeline since
 deleted keeps its name.
 
 **History** lists everything that happened: when it was started, each move
-with its note, answers changed after it was first submitted, assignments,
-and links added or removed, each with who did it and when.
+with its note, each version saved, assignments, and links added or
+removed, each with who did it and when.
 
 ## The assistant and requests
 
-**Open in assistant** opens the assistant with the request as its
-context. A conversation started on a request's page, or first used there,
+The **Assistant** button in the top bar opens the assistant with the
+request as its context. A conversation started on a request's page, or first used there,
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
@@ -161,12 +236,14 @@ change its status or assign it.
 same text an agent gets from the `get_intake` tool with `format: "brief"`
 (see [MCP](mcp.md)) and **Download as Markdown** in the actions menu
 saves. It starts with the facts (type, status, requester, builder,
-dates), then the short answers as `key: value` lines, then
-`## Unanswered`, the questions with no answer yet, which an agent is told
-to ask about rather than guess, then the long answers as sections, the
+dates), then the answers under the three tabs, `## The request`,
+`## Systems and data` and `## Technical details`, each with its short
+answers as `key: value` lines and its long answers as sections, then
+`## Unanswered`, the questions with no answer yet and the tab each is on,
+which an agent is told to ask about rather than guess, then the
 systems with their parts, the flows, the data that moves, the result and
-the history. It is built from the request as it is now: change an answer
-and the brief changes.
+the history. It is built from the saved version, never from a draft
+change: save a version and the brief changes.
 
 A tenant export can include the tenant's requests as well (see
 [import and export](import-export.md)).
@@ -194,9 +271,14 @@ question to it under **Request types** to get the same.
 
 A type's name and the sentence under it are edited in place. Its
 questions are rows: the question and a hint under it, the kind of answer,
-whether it is required, the section it is listed under and, for a choice,
-the choices, one a line. A long-text question is asked on **The request**
-tab, the others under **Technical details**. **Add a question**, the
+whether it is required, its **Section**, whether it
+**Changes the decision** (a saved change to it needs the deciders' yes
+again) and, for a choice, the choices, one a line. **Systems** and **Data
+that moves** below the questions mark the same for those two parts of a
+request; both are ticked unless you untick them. The **Section** is the
+tab of the request the answer is on: **The request (What is asked)**,
+**Systems and data** or **Technical details**, whatever its kind. **Add
+a question**, the
 arrows and × add, move and remove rows; **Save as version** saves them
 together, and **Discard** drops the changes.
 
@@ -209,6 +291,7 @@ New requests use the latest version. A request always keeps the version it
 was started on, so changing a type never changes the questions or answers
 of an earlier request. A type with no questions cannot be saved.
 
-**Copy** makes a new type from a type's current questions. **Archive**
+**Copy** makes a new type from a type's current questions and what
+changes the decision. **Archive**
 retires a type: no new requests start from it, and the requests of it stay
 as they are. **Use again** brings it back. Types are never deleted.

@@ -140,7 +140,8 @@ defmodule Alternera.Intakes.Built do
 
   @doc """
   `checks` with `line`'s check replaced by `attrs` (`test_ids`, `note`,
-  `verdict`, `holds`, string or atom keys): `{:ok, checks}`, the line's
+  `verdict`, `holds` and `version`, the request version it is checked
+  against; string or atom keys): `{:ok, checks}`, the line's
   check dropped when it names no test, no note and no verdict, or
   `{:error, message}` for an empty line, a test id that is not a UUID, or
   a test that is not among `allowed` (`choice_ids/2`: the tests of the
@@ -169,7 +170,8 @@ defmodule Alternera.Intakes.Built do
           "test_ids" => ids,
           "note" => blank(get(attrs, :note)),
           "verdict" => blank(get(attrs, :verdict)),
-          "holds" => get(attrs, :holds) not in [false, "false"]
+          "holds" => get(attrs, :holds) not in [false, "false"],
+          "version" => version(get(attrs, :version))
         }
 
         rest = Enum.reject(checks || [], &(&1["line"] == line))
@@ -181,6 +183,9 @@ defmodule Alternera.Intakes.Built do
   end
 
   defp get(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
+  defp version(version) when is_integer(version) and version > 0, do: version
+  defp version(_version), do: nil
 
   defp blank(nil), do: nil
 
