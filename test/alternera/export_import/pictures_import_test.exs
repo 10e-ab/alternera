@@ -150,6 +150,50 @@ defmodule Alternera.ExportImport.PicturesImportTest do
     assert crm.picture_letters == "CR"
   end
 
+  test "an image's type is read from its bytes, not from the data URI", ctx do
+    svg =
+      ~s|<svg viewBox="0 0 10 10"><script>alert(1)</script><rect width="10" height="10"/></svg>|
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+
+    docs =
+      Map.update!(docs, :systems, fn systems ->
+        Enum.map(systems, fn
+          %{"key" => "crm"} = doc ->
+            put_in(doc, ["picture"], %{
+              "kind" => "image",
+              "image" => "data:image/png;base64," <> Base.encode64(svg)
+            })
+
+          doc ->
+            doc
+        end)
+      end)
+
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+    {:ok, _} = Importer.apply_import(zip, ctx.target.id, :create_only)
+
+    {:ok, crm} = Systems.get(ctx.target.id, ctx.target_admin, "crm")
+    assert {:ok, image} = Pictures.image(:systems, crm.id)
+    assert image.content_type == "image/svg+xml"
+    assert image.data =~ "<rect"
+    refute image.data =~ "script"
+  end
+
+  test "people may not import an SVG declared as a photo", ctx do
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+    svg = ~s(<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>)
+
+    docs =
+      Map.update!(docs, :people, fn [sam] ->
+        [put_in(sam, ["picture", "image"], "data:image/png;base64," <> Base.encode64(svg))]
+      end)
+
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+    assert results.people.failed == 1
+  end
+
   test "an image that is not a data URI is refused", ctx do
     {:ok, docs} = TenantResources.export(ctx.source.id)
 
