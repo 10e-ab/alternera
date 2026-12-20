@@ -50,6 +50,8 @@ defmodule AlterneraWeb.SystemsLive.Show do
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.Picture
+  alias AlterneraWeb.Components.PictureSetting
+  alias Phoenix.LiveView.JS
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -234,6 +236,23 @@ defmodule AlterneraWeb.SystemsLive.Show do
   end
 
   def handle_info({:alerts_here_changed, _kind, _id}, socket), do: {:noreply, socket}
+
+  # The picture setting saved: the system as it is now, with its loads.
+  def handle_info({:picture_saved, saved}, socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    case Systems.get(tenant_id, user, saved.id) do
+      {:ok, %{} = system} ->
+        {:noreply, assign(socket, :system, system)}
+
+      other ->
+        Logger.error(
+          "System page: reading #{saved.id} after its picture changed failed: #{inspect(other)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
 
   def handle_info({:tasks_changed, _scope}, socket) do
     %{tenant_id: tenant_id, current_user: actor, system: system} = socket.assigns

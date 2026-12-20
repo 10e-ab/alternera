@@ -2740,6 +2740,23 @@ html:has([data-modal-panel]) {
   --alternera-page-edge: #9ca3af;
   --alternera-page-new-text: #1d4ed8;
   --alternera-page-needed: #b45309;
+  /* The tints of a picture (`<.alternera_avatar>`): they mean nothing. */
+  --alternera-tint-blue-bg: #dbeafe;
+  --alternera-tint-blue: #1e40af;
+  --alternera-tint-teal-bg: #ccfbf1;
+  --alternera-tint-teal: #115e59;
+  --alternera-tint-violet-bg: #ede9fe;
+  --alternera-tint-violet: #5b21b6;
+  --alternera-tint-amber-bg: #fef3c7;
+  --alternera-tint-amber: #92400e;
+  --alternera-tint-rose-bg: #ffe4e6;
+  --alternera-tint-rose: #9f1239;
+  --alternera-tint-slate-bg: #e2e8f0;
+  --alternera-tint-slate: #334155;
+  --alternera-tint-green-bg: #dcfce7;
+  --alternera-tint-green: #166534;
+  --alternera-tint-sky-bg: #e0f2fe;
+  --alternera-tint-sky: #075985;
 }
 
 [data-theme="dark"] {
@@ -2755,6 +2772,22 @@ html:has([data-modal-panel]) {
   --alternera-page-edge: #6b7280;
   --alternera-page-new-text: #93c5fd;
   --alternera-page-needed: #fbbf24;
+  --alternera-tint-blue-bg: #1e3a8a;
+  --alternera-tint-blue: #dbeafe;
+  --alternera-tint-teal-bg: #134e4a;
+  --alternera-tint-teal: #ccfbf1;
+  --alternera-tint-violet-bg: #4c1d95;
+  --alternera-tint-violet: #ede9fe;
+  --alternera-tint-amber-bg: #78350f;
+  --alternera-tint-amber: #fef3c7;
+  --alternera-tint-rose-bg: #881337;
+  --alternera-tint-rose: #ffe4e6;
+  --alternera-tint-slate-bg: #334155;
+  --alternera-tint-slate: #e2e8f0;
+  --alternera-tint-green-bg: #14532d;
+  --alternera-tint-green: #dcfce7;
+  --alternera-tint-sky-bg: #0c4a6e;
+  --alternera-tint-sky: #e0f2fe;
 }
 
 @layer components {
@@ -2793,9 +2826,64 @@ html:has([data-modal-panel]) {
   .alternera-page-add { margin-top: 12px; }
 
   .alternera-count { display: inline-block; font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); color: var(--alternera-page-muted); }
-  .alternera-avatar { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); font-size: 10px; font-weight: 600; color: var(--alternera-page-text); margin-right: 6px; vertical-align: -4px; }
-  .alternera-avatar-lg { width: 30px; height: 30px; font-size: 11px; margin: 0; }
-  .alternera-square { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); font-size: 12px; font-weight: 700; color: var(--alternera-page-muted); }
+  /* The picture of a system (a rounded square) or a person (round):
+     `<.alternera_avatar>` (components/avatar.ex). Initials or an icon on a
+     tint, or an uploaded image; without a record, grey text (AI, ?). */
+  .alternera-avatar { display: inline-grid; place-items: center; flex: none; overflow: hidden; width: 20px; height: 20px; border-radius: 50%; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); font-size: 9px; font-weight: 700; letter-spacing: 0.01em; line-height: 1; color: var(--alternera-page-text); margin-right: 6px; vertical-align: -5px; }
+  .alternera-avatar[data-shape="square"] { border-radius: 22%; }
+  .alternera-avatar[data-tint] { border-color: transparent; }
+  .alternera-avatar[data-kind="image"] { background: #ffffff; border-color: var(--alternera-page-line); }
+  .alternera-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .alternera-avatar svg { width: 58%; height: 58%; }
+  .alternera-avatar-sm { width: 28px; height: 28px; font-size: 11px; margin: 0; vertical-align: middle; }
+  .alternera-avatar-md { width: 40px; height: 40px; font-size: 14px; margin: 0; vertical-align: middle; }
+  .alternera-avatar-lg { width: 56px; height: 56px; font-size: 19px; margin: 0; vertical-align: middle; }
+  .alternera-avatar-xl { width: 96px; height: 96px; font-size: 32px; margin: 0; vertical-align: middle; }
+  /* The tints: a light fill and dark ink, a dark fill and light ink. */
+  [data-tint="blue"] { --alternera-tint-bg: var(--alternera-tint-blue-bg); --alternera-tint-ink: var(--alternera-tint-blue); }
+  [data-tint="teal"] { --alternera-tint-bg: var(--alternera-tint-teal-bg); --alternera-tint-ink: var(--alternera-tint-teal); }
+  [data-tint="violet"] { --alternera-tint-bg: var(--alternera-tint-violet-bg); --alternera-tint-ink: var(--alternera-tint-violet); }
+  [data-tint="amber"] { --alternera-tint-bg: var(--alternera-tint-amber-bg); --alternera-tint-ink: var(--alternera-tint-amber); }
+  [data-tint="rose"] { --alternera-tint-bg: var(--alternera-tint-rose-bg); --alternera-tint-ink: var(--alternera-tint-rose); }
+  [data-tint="slate"] { --alternera-tint-bg: var(--alternera-tint-slate-bg); --alternera-tint-ink: var(--alternera-tint-slate); }
+  [data-tint="green"] { --alternera-tint-bg: var(--alternera-tint-green-bg); --alternera-tint-ink: var(--alternera-tint-green); }
+  [data-tint="sky"] { --alternera-tint-bg: var(--alternera-tint-sky-bg); --alternera-tint-ink: var(--alternera-tint-sky); }
+  .alternera-avatar[data-tint] { background: var(--alternera-tint-bg); color: var(--alternera-tint-ink); }
+  .alternera-pic-tint { fill: var(--alternera-tint-bg); }
+  .alternera-pic-tint-ink { stroke: var(--alternera-tint-ink); }
+  .alternera-pic-tint-t { font-weight: 700; fill: var(--alternera-tint-ink); }
+  .alternera-pic-frame { fill: none; stroke: var(--alternera-page-line); }
+  .alternera-pic-owner { stroke: var(--alternera-page-card); stroke-width: 2; }
+  .alternera-pic-owner-ring { fill: none; stroke: var(--alternera-page-card); stroke-width: 2; }
+  .alternera-pic-more { fill: var(--alternera-page-soft); stroke: var(--alternera-page-card); stroke-width: 2; }
+  .alternera-pic-more-t { font-size: 10.5px; font-weight: 700; fill: var(--alternera-page-muted); }
+  a:hover > .alternera-pic-owner, a:focus-visible > .alternera-pic-owner-ring { stroke: var(--alternera-page-accent); }
+  /* The picture beside a page's title, as a button that opens its setting. */
+  .alternera-avatar-button { position: relative; display: inline-grid; flex: none; padding: 0; border: 0; background: none; border-radius: 12px; cursor: pointer; }
+  .alternera-avatar-button:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: 2px; }
+  .alternera-avatar-button-mark { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--alternera-page-card); border: 1px solid var(--alternera-page-line-strong); color: var(--alternera-page-muted); opacity: 0; transition: opacity 0.15s; }
+  .alternera-avatar-button:hover .alternera-avatar-button-mark, .alternera-avatar-button:focus-visible .alternera-avatar-button-mark { opacity: 1; color: var(--alternera-page-accent); }
+  /* The picture's setting (components/picture_setting.ex). */
+  .alternera-pic-set { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .alternera-pic-set-preview { display: grid; justify-items: center; gap: 10px; }
+  .alternera-pic-set-preview small { color: var(--alternera-page-muted); font-size: 12px; text-align: center; }
+  .alternera-pic-set-sizes { display: flex; align-items: end; gap: 8px; }
+  .alternera-pic-set-label { font-size: 13px; font-weight: 600; margin: 16px 0 8px; color: var(--alternera-page-text); }
+  .alternera-pic-set-hint { font-size: 12.5px; color: var(--alternera-page-muted); margin: 8px 0 0; }
+  .alternera-pic-set-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  .alternera-pic-set-swatch { width: 30px; height: 30px; border-radius: 8px; border: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; cursor: pointer; background: var(--alternera-tint-bg); color: var(--alternera-tint-ink); }
+  .alternera-pic-set-swatch[aria-checked="true"] { outline: 2px solid var(--alternera-page-accent); outline-offset: 2px; }
+  .alternera-pic-set-swatch:focus-visible { outline: 2px solid var(--alternera-page-text); outline-offset: 2px; }
+  .alternera-pic-set-icons { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; }
+  .alternera-pic-set-icon { width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--alternera-page-line); background: var(--alternera-page-card); color: var(--alternera-page-text); display: grid; place-items: center; cursor: pointer; }
+  .alternera-pic-set-icon svg { width: 20px; height: 20px; }
+  .alternera-pic-set-icon[aria-checked="true"] { border-color: var(--alternera-page-accent); background: var(--alternera-page-accent-soft); color: var(--alternera-page-accent); box-shadow: 0 0 0 1px var(--alternera-page-accent); }
+  .alternera-pic-set-icon:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: 2px; }
+  .alternera-pic-set-drop { border: 1.5px dashed var(--alternera-page-line-strong); border-radius: 10px; padding: 18px; display: flex; gap: 14px; align-items: center; color: var(--alternera-page-muted); font-size: 13px; }
+  .alternera-pic-set-drop[data-over] { border-color: var(--alternera-page-accent); background: var(--alternera-page-accent-soft); }
+  .alternera-pic-set-drop b { color: var(--alternera-page-text); }
+  .alternera-pic-set-drop:focus-within { outline: 2px solid var(--alternera-page-accent); outline-offset: 2px; }
+  @media (max-width: 640px) { .alternera-pic-set { grid-template-columns: 1fr; } }
   .alternera-row-link { color: inherit; text-decoration: none; font-weight: 600; }
   .alternera-row-link:hover { color: var(--alternera-page-accent); }
   .alternera-link-btn { background: none; border: 0; padding: 0; color: var(--alternera-page-accent); font-size: 13px; cursor: pointer; text-decoration: none; }
@@ -3172,9 +3260,8 @@ html:has([data-modal-panel]) {
   a.alternera-person-chip:hover { border-color: var(--alternera-page-accent); }
   .alternera-person-chip b { display: block; font-size: 14px; }
   .alternera-person-chip span { font-size: 12.5px; color: var(--alternera-page-muted); }
-  /* A person's page (people-page.html): the big initials, a list row's
+  /* A person's page (people-page.html): the big picture, a list row's
      name, the ways to reach them, the mail options and the login card. */
-  .alternera-avatar-xl { width: 54px; height: 54px; font-size: 18px; font-weight: 650; margin: 0; border-color: var(--alternera-page-line-strong); }
   .alternera-person-head { display: flex; gap: 16px; align-items: flex-start; }
   .alternera-person-name { display: flex; align-items: center; gap: 8px; }
   .alternera-person-name small { color: var(--alternera-page-muted); font-size: 12.5px; display: block; font-weight: 400; }

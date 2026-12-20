@@ -48,6 +48,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   alias Alternera.Work.Tasks
   alias Alternera.Work.Waiting
   alias AlterneraWeb.Components.MailChoices
+  alias AlterneraWeb.Components.PictureSetting
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   require Ash.Query
@@ -145,7 +146,28 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   # Anything else (the test mail adapter tells the sending process of each
   # mail, and an invitation is sent from this page) is not for this page.
+  # The picture setting saved: the person as they are now.
+  def handle_info({:picture_saved, saved}, socket) do
+    %{tenant_id: tenant_id, current_user: actor} = socket.assigns
+
+    case People.get(tenant_id, actor, saved.id) do
+      {:ok, %Person{} = person} ->
+        {:noreply, assign(socket, :person, person)}
+
+      other ->
+        Logger.error(
+          "People: reading #{saved.id} after its picture changed failed: #{inspect(other)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  @doc "A tenant admin sets anyone's picture; a person with a login their own."
+  def picture_editable?(person, user, can_admin),
+    do: can_admin or (not is_nil(person.user_id) and person.user_id == user.id)
 
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in @tabs,

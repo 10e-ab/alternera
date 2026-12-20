@@ -10,6 +10,7 @@ defmodule Alternera.Landscape.PersonMailTest do
   # process-global, and every test here sends with them on.
   use Alternera.DataCase, async: false
 
+  import Alternera.PictureFixtures
   import Alternera.TestHelpers
   import Swoosh.TestAssertions
 
@@ -17,7 +18,7 @@ defmodule Alternera.Landscape.PersonMailTest do
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.{Intake, Types}
   alias Alternera.Intakes.Mail, as: RequestMail
-  alias Alternera.Landscape.{MailItem, People, PersonMail, Systems}
+  alias Alternera.Landscape.{MailItem, People, PersonMail, Pictures, Systems}
   alias Alternera.Licensing
   alias Alternera.Repo
   alias Alternera.SystemActor
@@ -235,6 +236,41 @@ defmodule Alternera.Landscape.PersonMailTest do
   end
 
   describe "conversations" do
+    test "a mail at once from someone with a photo carries it inline", ctx do
+      mia = person!(ctx.tenant, ctx.admin, "Mia Ross")
+
+      {:ok, _} =
+        Pictures.set(mia, ctx.admin, %{"kind" => "image", "image" => png(40, 40)})
+
+      item = %{
+        subject: "Mia wrote",
+        text: "See <this>: \"https://example.com/a?b=1&c=2\".",
+        path: "/guest",
+        from_person_id: mia.id
+      }
+
+      assert PersonMail.tell(ctx.sam, :waiting, item) == :sent
+
+      assert_email_sent(fn mail ->
+        assert mail.text_body =~ "See <this>:"
+        assert mail.html_body =~ ~s(src="cid:photo")
+        assert mail.html_body =~ "See &lt;this&gt;:"
+
+        assert mail.html_body =~
+                 ~s(&quot;<a href="https://example.com/a?b=1&amp;c=2" style="color:#2563eb">https://example.com/a?b=1&amp;c=2</a>&quot;)
+
+        assert [%{type: :inline, cid: "photo", content_type: "image/png"}] = mail.attachments
+      end)
+
+      plain = %{item | from_person_id: ctx.sam.id}
+      assert PersonMail.tell(ctx.sam, :waiting, plain) == :sent
+
+      assert_email_sent(fn mail ->
+        assert mail.html_body == nil
+        assert mail.attachments == []
+      end)
+    end
+
     test "someone writing tells the people in it, never the writer", ctx do
       mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_conversation: :at_once})
       {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :looks_after)

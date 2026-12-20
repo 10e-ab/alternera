@@ -148,7 +148,12 @@ defmodule AlterneraWeb.SystemsLiveTest do
       assert has_element?(view, "#system-card-#{crm.id}", "3 things to look at")
     end)
 
-    refute :sys.get_state(view.pid).socket.assigns.alerts_refresh_pending
+    # Under load the alerts can land more than one refresh apart: the first
+    # read already shows all three and a late message schedules one more,
+    # which clears the flag again. None is left pending.
+    assert_eventually(fn ->
+      refute :sys.get_state(view.pid).socket.assigns.alerts_refresh_pending
+    end)
   end
 
   test "one filter keeps systems in the list and on the map", ctx do

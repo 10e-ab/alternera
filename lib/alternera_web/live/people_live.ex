@@ -16,7 +16,6 @@ defmodule AlterneraWeb.PeopleLive do
 
   require Logger
 
-  import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.PeopleLive.Components
 
   alias Alternera.Conversations.Inbound

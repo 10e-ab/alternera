@@ -18,6 +18,14 @@
       lede={@system.description}
       editable={@can_admin}
     >
+      <:lead>
+        <PictureSetting.picture_button
+          id="system-picture"
+          for={@system}
+          target="system-picture-setting"
+          editable={@can_admin}
+        />
+      </:lead>
       <:help><.help_link topic={:system_page} /></:help>
       <:actions>
         <AlterneraWeb.Components.AskAssistant.button
@@ -38,6 +46,14 @@
         </.link>
         <.actions_menu :if={@can_admin} id="system-actions" palette_scope="System">
           <:group>
+            <button
+              type="button"
+              id="system-open-picture"
+              class="alternera-menu-item"
+              phx-click={JS.push("open", target: "#system-picture-setting")}
+            >
+              Change the picture
+            </button>
             <button type="button" class="alternera-menu-item" phx-click="open_hosts">
               Change its hosts
             </button>
@@ -123,7 +139,7 @@
       <div id="system-owner">
         <span class="alternera-fact-grid-label">Owner</span>
         <%= if owner do %>
-          <span class="alternera-avatar" aria-hidden="true">{initials(owner.name)}</span><.link
+          <.alternera_avatar for={owner} /><.link
             class="alternera-row-link"
             navigate={href(@tenant_query, "/people/#{owner.id}")}
           ><strong>{owner.name}</strong></.link>
@@ -209,9 +225,7 @@
               class="alternera-person-chip"
               navigate={href(@tenant_query, "/people/#{person.id}")}
             >
-              <span class="alternera-avatar alternera-avatar-lg" aria-hidden="true">{initials(
-                person.name
-              )}</span>
+              <.alternera_avatar for={person} size="sm" />
               <div>
                 <b>{person.name}</b><span>{part}{if person.hours && part == "Outside contact",
                   do: " · #{person.hours}"}</span>
@@ -247,6 +261,8 @@
                 %{
                   name: @system.name,
                   badge: badge(@system.name),
+                  picture: Alternera.Landscape.Avatar.of(@system),
+                  owners: Picture.owners_of(@system),
                   sub:
                     case summary(@overview, @system) do
                       nil -> nil
@@ -829,4 +845,11 @@
       <.alternera_button variant="secondary" phx-click="close_modal">Close</.alternera_button>
     </:actions>
   </.alternera_modal>
+  <.live_component
+    :if={@system && @can_admin}
+    module={PictureSetting}
+    id="system-picture-setting"
+    record={@system}
+    actor={@current_user}
+  />
 </Layouts.app>

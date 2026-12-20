@@ -93,6 +93,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     # the router as a public PEM for client pinning, but it sits
                     # in the authenticated scope — session-gated in fact.
                     {:get, "/api/certificates/endpoint/download"},
+                    {:get, "/pictures/:owner/:id/:digest"},
                     {:get, "/api/certificates/tenant/:id/download"},
                     {:get, "/api/certificates/tenant/:tenant_id/all-bundle"},
                     {:get, "/api/certificates/tenant/:tenant_id/domain-bundle"},

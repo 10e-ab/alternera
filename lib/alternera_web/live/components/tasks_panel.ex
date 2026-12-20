@@ -24,8 +24,6 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
   require Logger
 
-  import AlterneraWeb.Components.RecordPage, only: [initials: 1]
-
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Submissions
@@ -351,6 +349,13 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   defp who_name(%{assignee_person: %{name: name}}), do: name
   defp who_name(_task), do: "Nobody yet"
 
+  # Whose picture a task shows: the person's, or a member's name on its
+  # colour; none for the assistant or nobody.
+  defp who_picture(%{for_assistant: true}), do: nil
+  defp who_picture(%{assignee_person: %{name: _} = person}), do: person
+  defp who_picture(%{assignee_user: %{} = user}), do: %{name: Submissions.user_name(user)}
+  defp who_picture(_task), do: nil
+
   defp due(%{due_on: nil}), do: "No date"
 
   defp due(%{due_on: date, state: state}) do
@@ -416,9 +421,11 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   defp task_who(assigns) do
     ~H"""
     <span class="inline-flex items-center">
-      <span class="alternera-avatar" aria-hidden="true">
-        {if @task.for_assistant, do: "AI", else: initials(who_name(@task))}
-      </span>
+      <.alternera_avatar
+        for={who_picture(@task)}
+        shape={:round}
+        text={if @task.for_assistant, do: "AI", else: "?"}
+      />
       {who_name(@task)}
     </span>
     """
@@ -473,9 +480,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                     }
                     class="ml-2 inline-flex items-center"
                   >
-                    <span class="alternera-avatar" aria-hidden="true">{initials(who_name(task))}</span>{who_name(
-                      task
-                    )}
+                    <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
                   </span>
                   <small :if={task.result} class="block alternera-page-note">{task.result}</small>
                 </td>

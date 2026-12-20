@@ -17,6 +17,8 @@ defmodule AlterneraWeb.RequestLive.Components do
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Submissions
+  alias Alternera.Landscape.Avatar
+  alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.Components.RecordPage
 
   @role_labels [
@@ -324,6 +326,8 @@ defmodule AlterneraWeb.RequestLive.Components do
         id: system.id,
         name: system.name,
         badge: RecordPage.initials(system.name),
+        picture: system[:system] && Avatar.of(system.system),
+        owners: Picture.owners_of(system[:system]),
         sub: role_label(system.role),
         href: href.(system.id),
         planned: true

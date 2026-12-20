@@ -66,7 +66,13 @@ defmodule Alternera.Conversations.Threads do
   def messages(tenant_id, actor, subject) do
     with {:ok, requests} <- requests_of(tenant_id, actor, subject),
          {:ok, messages} <-
-           read(Message, tenant_id, actor, filter(Message, subject, Map.keys(requests))) do
+           read(
+             Message,
+             tenant_id,
+             actor,
+             # The author's person, for their picture (`<.alternera_avatar>`).
+             Message |> filter(subject, Map.keys(requests)) |> Ash.Query.load(:author_person)
+           ) do
       messages =
         messages
         |> Enum.sort_by(& &1.said_at, DateTime)

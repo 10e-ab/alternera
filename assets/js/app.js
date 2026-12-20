@@ -29,7 +29,7 @@ import UnsavedGuard, { allowLiveReload } from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
-import { InlineEdit, SavedMark, PictureExport } from "./hooks/record_page";
+import { InlineEdit, SavedMark, PictureExport, PictureSetting } from "./hooks/record_page";
 import ResetPicker from "./hooks/reset_picker";
 import AccessPicker from "./hooks/access_picker";
 import FileDragHint from "./hooks/file_drag_hint";
@@ -2294,6 +2294,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     InlineEdit,
     SavedMark,
     PictureExport,
+    PictureSetting,
     UnsavedGuard: UnsavedGuard,
     ModalFocus: ModalFocus,
     ModalStack: ModalStack,

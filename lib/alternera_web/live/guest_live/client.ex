@@ -208,6 +208,7 @@ defmodule AlterneraWeb.GuestLive.Client do
     ~H"""
     <Layouts.guest
       flash={@flash}
+      current_user={@current_user}
       person={@person}
       tenants={@guest_tenants}
       tenant_id={@tenant_id}

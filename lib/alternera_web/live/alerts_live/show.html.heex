@@ -561,7 +561,7 @@
                     navigate={href(@tenant_query, "/people/#{person.id}")}
                     class="alternera-row-link"
                   >
-                    <span class="alternera-avatar" aria-hidden="true">{initials(person.name)}</span>{person.name}
+                    <.alternera_avatar for={person} />{person.name}
                   </.link>
                 </dd>
               <% end %>

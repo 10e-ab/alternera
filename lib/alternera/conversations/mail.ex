@@ -48,7 +48,9 @@ defmodule Alternera.Conversations.Mail do
           subject: "#{who(message)} wrote about #{about}",
           text: excerpt(message.body),
           path: path,
-          reply_to: reply_to
+          reply_to: reply_to,
+          # Their photo goes inline in a mail at once (`PersonMail`).
+          from_person_id: message.author_person_id
         }
 
         people

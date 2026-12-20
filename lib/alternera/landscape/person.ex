@@ -26,6 +26,8 @@ defmodule Alternera.Landscape.Person do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshPaperTrail.Resource]
 
+  alias Alternera.Landscape.Avatar
+
   @kinds [:person, :team]
   @prose [:what_they_decide, :how_to_work_with, :good_to_know]
   @fields [
@@ -43,7 +45,9 @@ defmodule Alternera.Landscape.Person do
             :away_from,
             :away_until,
             :stands_in_id,
-            :user_id
+            :user_id,
+            :picture_kind,
+            :picture_colour
           ] ++ @prose
 
   # What the person is sent by mail, and when (screen "What I am sent by
@@ -110,12 +114,42 @@ defmodule Alternera.Landscape.Person do
     create :create do
       primary? true
       accept @fields ++ @mail_fields
+
+      argument :picture_image, :map do
+        allow_nil? true
+
+        description "An uploaded photo, `%{\"data\" => bytes}`: a square PNG or JPEG of at most 256 px."
+      end
+
+      change {Alternera.Landscape.Changes.SetPicture, owner: :person}
     end
 
     update :update do
       primary? true
       accept @fields ++ @mail_fields
       require_atomic? false
+
+      argument :picture_image, :map do
+        allow_nil? true
+
+        description "An uploaded photo, `%{\"data\" => bytes}`: a square PNG or JPEG of at most 256 px."
+      end
+
+      change {Alternera.Landscape.Changes.SetPicture, owner: :person}
+    end
+
+    update :set_picture do
+      description "The person's picture, initials on a colour or a photo: by a tenant admin, or by the person themselves when they have a login (a guest's included)."
+      accept [:picture_kind, :picture_colour]
+      require_atomic? false
+
+      argument :picture_image, :map do
+        allow_nil? true
+
+        description "An uploaded photo, `%{\"data\" => bytes}`: a square PNG or JPEG of at most 256 px."
+      end
+
+      change {Alternera.Landscape.Changes.SetPicture, owner: :person}
     end
 
     update :set_mail do
@@ -152,8 +186,9 @@ defmodule Alternera.Landscape.Person do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
-    # The person sets their own mail through their login; an admin may too.
-    policy action(:set_mail) do
+    # The person sets their own mail and picture through their login (a
+    # guest's too); an admin may too.
+    policy action([:set_mail, :set_picture]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if expr(not is_nil(user_id) and user_id == ^actor(:id))
 
@@ -359,6 +394,29 @@ defmodule Alternera.Landscape.Person do
       description "When the person is mailed that a request about one of their systems, or one they asked for, is done."
     end
 
+    attribute :picture_kind, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: Avatar.person_kinds()
+      description "What the person's picture is: initials or image (a photo). Unset, initials."
+    end
+
+    attribute :picture_colour, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: Avatar.colours()
+      description "The colour behind the initials; unset, one that follows from the name."
+    end
+
+    attribute :picture_digest, :string do
+      allow_nil? true
+      public? true
+      writable? false
+      constraints max_length: 64
+
+      description "The version of the uploaded photo (`Landscape.PictureImage`); nil when there is none."
+    end
+
     timestamps()
   end
 
@@ -366,6 +424,11 @@ defmodule Alternera.Landscape.Person do
     belongs_to :tenant, Alternera.Accounts.Tenant do
       allow_nil? false
       public? true
+    end
+
+    has_one :picture_image, Alternera.Landscape.PictureImage do
+      public? false
+      destination_attribute :person_id
     end
 
     belongs_to :stands_in, __MODULE__ do

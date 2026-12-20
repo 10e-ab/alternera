@@ -147,6 +147,7 @@ defmodule AlterneraWeb do
       import AlterneraWeb.Components.Icon, only: [icon: 1]
       import AlterneraWeb.Components.InputField, only: [input: 1, error: 1]
       import AlterneraWeb.Components.Callout, only: [callout: 1]
+      import AlterneraWeb.Components.Avatar, only: [alternera_avatar: 1]
       import AlterneraWeb.Components.CopyButton, only: [copy_button: 1, code_block: 1]
       import AlterneraWeb.Components.ScrollText, only: [scroll_pre: 1]
 

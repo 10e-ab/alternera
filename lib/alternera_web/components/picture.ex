@@ -17,9 +17,19 @@ defmodule AlterneraWeb.Components.Picture do
   Planned things (from an open request) are drawn dashed and blue, with
   the word "planned" in their label, so the difference never rests on
   colour alone.
+
+  A system is drawn with its picture (`:picture`, `Landscape.Avatar.of/1`;
+  `AlterneraWeb.Components.Avatar.svg_avatar/1`), or grey initials
+  (`:badge`) for a node that is no system. In Detailed, a node's `:owners`
+  (maps with `:name`, `:role`, `:href` and `:picture`) sit round on its
+  lower edge, three and then "+N", each with a title of name and role and
+  a link to the person; `near/1` shows all of the system's owners on its
+  own box. Simple leaves owners out, as it leaves out the figures.
   """
 
   use Phoenix.Component
+
+  import AlterneraWeb.Components.Avatar, only: [svg_avatar: 1]
 
   alias Phoenix.LiveView.JS
 
@@ -105,8 +115,9 @@ defmodule AlterneraWeb.Components.Picture do
   @doc """
   What reaches one system. `flows` are maps with `:from` (the caller's
   name), `:name`, `:sub` (a figure, shown when detailed), and optionally
-  `:planned`, `:timed` (a schedule rather than a caller) and `:href`.
-  `target` has `:name`, `:badge` and `:sub`.
+  `:planned`, `:timed` (a schedule rather than a caller), `:href` and
+  `:from_picture` (the caller's picture). `target` has `:name`, `:badge`
+  or `:picture`, `:sub` and `:owners`.
   """
   attr :flows, :list, required: true
   attr :target, :map, required: true
@@ -133,6 +144,7 @@ defmodule AlterneraWeb.Components.Picture do
         hub_h: hub_h,
         target_y: target_y,
         rows: flows,
+        owners: assigns.target[:owners] || [],
         empty?: assigns.flows == []
       )
 
@@ -156,7 +168,18 @@ defmodule AlterneraWeb.Components.Picture do
         />
         <g class="alternera-pic-node" data-ghost={flow[:timed]}>
           <rect class="box" x="30" y={flow.y} width="180" height="52" rx="12" />
-          <text class="alternera-pic-name" x="46" y={flow.y + 31}>{clip(flow.from, 20)}</text>
+          <%= if flow[:from_picture] do %>
+            <.svg_avatar
+              picture={flow.from_picture}
+              id={"near-from-#{flow.y}"}
+              x={42}
+              y={flow.y + 12}
+              size={28}
+            />
+            <text class="alternera-pic-name" x="80" y={flow.y + 31}>{clip(flow.from, 16)}</text>
+          <% else %>
+            <text class="alternera-pic-name" x="46" y={flow.y + 31}>{clip(flow.from, 20)}</text>
+          <% end %>
         </g>
         <.maybe_link href={flow[:href]}>
           <g class="alternera-pic-chip" data-planned={flow[:planned]}>
@@ -170,24 +193,37 @@ defmodule AlterneraWeb.Components.Picture do
       <% end %>
       <path class="alternera-pic-arrow" d={"M758 #{@target_y - 7} l12 7 l-12 7 z"} />
       <g class="alternera-pic-node" data-self>
-        <rect class="box" x="770" y={@target_y - 60} width="200" height="120" rx="14" />
-        <rect class="alternera-pic-badge" x="788" y={@target_y - 40} width="40" height="40" rx="10" />
-        <text class="alternera-pic-badge-t" x="808" y={@target_y - 15} text-anchor="middle">
-          {@target.badge}
-        </text>
-        <text class="alternera-pic-name" x="840" y={@target_y - 23}>{clip(@target.name, 14)}</text>
-        <text class="alternera-pic-sub" x="840" y={@target_y - 5}>this system</text>
-        <text :if={@detailed && @target[:sub]} class="alternera-pic-sub" x="788" y={@target_y + 36}>
+        <rect class="box" x="770" y={@target_y - 70} width="200" height="140" rx="14" />
+        <%= if @target[:picture] do %>
+          <.svg_avatar
+            picture={@target.picture}
+            id="near-self"
+            x={788}
+            y={@target_y - 52}
+            size={44}
+          />
+        <% else %>
+          <rect class="alternera-pic-badge" x="788" y={@target_y - 52} width="44" height="44" rx="11" />
+          <text class="alternera-pic-badge-t" x="810" y={@target_y - 26} text-anchor="middle">
+            {@target.badge}
+          </text>
+        <% end %>
+        <text class="alternera-pic-name" x="844" y={@target_y - 33}>{clip(@target.name, 14)}</text>
+        <text class="alternera-pic-sub" x="844" y={@target_y - 15}>this system</text>
+        <text :if={@detailed && @target[:sub]} class="alternera-pic-sub" x="788" y={@target_y + 12}>
           {@target.sub}
         </text>
+        <text :if={@owners != []} class="alternera-pic-sub" x="788" y={@target_y + 32}>Owners</text>
       </g>
+      <.owners id="near-owner" owners={@owners} x={788} y={@target_y + 40} max={7} />
     </svg>
     """
   end
 
   @doc """
   Every system and the flows between them. `left` and `right` are system
-  nodes (`:id`, `:name`, `:badge`, `:sub`, `:href`, `:planned`; `:warn`
+  nodes (`:id`, `:name`, `:picture` or `:badge`, `:sub`, `:href`,
+  `:planned`, `:owners`; `:warn`
   draws an orange dot for something to look at, and `:open`, a group's
   key, makes the node a button that sends `open_event` with it); `flows` are
   chips (`:id`, `:name`, `:planned`, `:from` and `:to`, lists of node ids,
@@ -310,17 +346,32 @@ defmodule AlterneraWeb.Components.Picture do
             data-group={node[:open] && "true"}
           >
             <rect class="box" x={node.x} y={node.y} width="190" height="60" rx="12" />
-            <rect
-              class="alternera-pic-badge"
-              x={node.x + 12}
-              y={node.y + 14}
-              width="32"
-              height="32"
-              rx="8"
-            />
-            <text class="alternera-pic-badge-t" x={node.x + 28} y={node.y + 35} text-anchor="middle">
-              {node.badge}
-            </text>
+            <%= if node[:picture] do %>
+              <.svg_avatar
+                picture={node.picture}
+                id={"land-#{node.x}-#{node.y}"}
+                x={node.x + 12}
+                y={node.y + 14}
+                size={32}
+              />
+            <% else %>
+              <rect
+                class="alternera-pic-badge"
+                x={node.x + 12}
+                y={node.y + 14}
+                width="32"
+                height="32"
+                rx="8"
+              />
+              <text
+                class="alternera-pic-badge-t"
+                x={node.x + 28}
+                y={node.y + 35}
+                text-anchor="middle"
+              >
+                {node.badge}
+              </text>
+            <% end %>
             <text
               class="alternera-pic-name"
               x={node.x + 56}
@@ -342,8 +393,73 @@ defmodule AlterneraWeb.Components.Picture do
             </circle>
           </g>
         </.maybe_link>
+        <.owners
+          :if={@detailed && node[:owners] not in [nil, []]}
+          id={"land-owner-#{node.x}-#{node.y}"}
+          owners={node.owners}
+          right={node.x + 182}
+          y={node.y + 48}
+          max={3}
+        />
       <% end %>
     </svg>
+    """
+  end
+
+  # A system's owners as overlapping round pictures, up to `max` and then
+  # "+N": from `x` rightwards, or ending at `right`. Each links to the
+  # person and names them and their part in a title.
+  attr :id, :string, required: true
+  attr :owners, :list, required: true
+  attr :x, :integer, default: nil
+  attr :right, :integer, default: nil
+  attr :y, :integer, required: true
+  attr :max, :integer, required: true
+
+  defp owners(assigns) do
+    size = 24
+    step = 18
+    shown = Enum.take(assigns.owners, assigns.max)
+    more = length(assigns.owners) - length(shown)
+    width = size + step * (length(shown) - 1 + if(more > 0, do: 1, else: 0))
+    x = assigns.x || assigns.right - width
+
+    assigns =
+      assign(assigns,
+        size: size,
+        shown: shown |> Enum.with_index() |> Enum.map(fn {o, i} -> {o, x + i * step, i} end),
+        more: more,
+        more_x: x + length(shown) * step
+      )
+
+    ~H"""
+    <%= for {owner, x, index} <- @shown do %>
+      <.maybe_link href={owner[:href]}>
+        <g>
+          <title>{owner.name}{if owner[:role], do: " · #{owner.role}"}</title>
+          <circle class="alternera-pic-owner" cx={x + @size / 2} cy={@y + @size / 2} r={@size / 2} />
+          <.svg_avatar picture={owner.picture} id={"#{@id}-#{index}"} x={x} y={@y} size={@size} />
+          <circle
+            class="alternera-pic-owner-ring"
+            cx={x + @size / 2}
+            cy={@y + @size / 2}
+            r={@size / 2}
+          />
+        </g>
+      </.maybe_link>
+    <% end %>
+    <g :if={@more > 0}>
+      <title>{@more} more</title>
+      <circle class="alternera-pic-more" cx={@more_x + @size / 2} cy={@y + @size / 2} r={@size / 2} />
+      <text
+        class="alternera-pic-more-t"
+        x={@more_x + @size / 2}
+        y={@y + @size / 2 + 4}
+        text-anchor="middle"
+      >
+        +{@more}
+      </text>
+    </g>
     """
   end
 
@@ -377,6 +493,27 @@ defmodule AlterneraWeb.Components.Picture do
     <.link navigate={@href}>{render_slot(@inner_block)}</.link>
     """
   end
+
+  @doc """
+  The owners of a system with its roles loaded (`roles: [person: …]`), for
+  a node's `:owners`: who decides about it, then who looks after it.
+  """
+  @spec owners_of(map()) :: [map()]
+  def owners_of(%{roles: roles}) when is_list(roles) do
+    roles
+    |> Enum.filter(&(&1.part in [:decides, :looks_after] and is_map(&1.person)))
+    |> Enum.sort_by(&{if(&1.part == :decides, do: 0, else: 1), &1.person.name})
+    |> Enum.map(fn role ->
+      %{
+        name: role.person.name,
+        role: if(role.part == :decides, do: "decides", else: "looks after"),
+        href: "/people/#{role.person.id}",
+        picture: Alternera.Landscape.Avatar.of(role.person)
+      }
+    end)
+  end
+
+  def owners_of(_system), do: []
 
   @doc """
   Mermaid flowchart text for nodes and flows: `nodes` are `{id, name}`,

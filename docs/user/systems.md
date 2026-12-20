@@ -113,8 +113,12 @@ systems its calls reached). A side with more than 8 systems shows one
 box per kind with how many there are and their calls; clicking a box opens
 it, and **Group them again** closes them. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the
-labels on the lines; the picture can be saved as SVG or PNG, or copied as
-Mermaid text.
+labels on the lines; **Detailed** also puts the round pictures of the
+people who decide about or look after a system on its box's lower edge,
+up to three and then **+N**, each naming the person and their part and
+opening their page. The drawing can be saved as SVG or PNG, with the
+uploaded pictures in the file, or copied as Mermaid text, which has no
+pictures.
 
 **Seen in traffic, not named yet** lists the hosts that carried traffic
 and that no system claims, busiest first, with what each one looks like:
@@ -157,6 +161,29 @@ connected**: a picture of the clients and pipelines that called the system
 in the last 7 days. **Open in assistant** asks the assistant about the
 system, for instance to draft these texts. **New request about the …**
 opens [a new request](work.md) with the system already named on it.
+
+### Its picture
+
+Every system has a picture, a rounded square that stands for it on the
+cards, the map, requests and conversations. Until you choose one it is
+the first letters of its name on a colour that follows from the name.
+Click the picture beside the name, or **Change the picture** in
+**Actions**, to choose:
+
+- **Initials**: up to three letters or digits;
+- **Icon**: one of twenty plain icons (a database, a cart, a bank, a
+  truck…);
+- **Image**: a PNG, JPG or SVG of up to 256 KB, such as the logo of a
+  product you run. A PNG or JPG is cropped to a square in your browser
+  before it is sent; an SVG is fitted whole into a square, centred, and
+  cleaned of scripts, event handlers and links to other files.
+
+Initials and icons sit on one of eight colours, each with a lighter and a
+darker shade for the two themes. A colour means nothing: it only tells
+systems apart. **Back to initials** returns to the picture a system starts
+with. The dialog shows the picture at the sizes it is drawn at, and
+**Save** keeps it; **Cancel**, the ×, or Escape leave it as it was.
+Pictures stay inside this installation: nothing is looked up elsewhere.
 
 **Connections** lists:
 
@@ -219,8 +246,9 @@ picking one another system has says which.
 
 Every member who can read the tenant's pipelines can read its systems.
 Creating, changing and deleting systems and endpoints, and dismissing and
-restoring hosts, needs the `tenant_admin` role; other members see the pages without the
-controls that change them. The same rules hold over
+restoring hosts, and choosing a system's picture, needs the `tenant_admin`
+role; other members see the pages without the controls that change them. The same rules hold over
 [MCP](mcp.md), whose system tools do what this page does. Systems, their
-endpoints and the dismissed hosts are part of a tenant's
+endpoints, their pictures (an uploaded image inside the file) and the
+dismissed hosts are part of a tenant's
 [export and import](import-export.md).

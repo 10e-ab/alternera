@@ -216,6 +216,10 @@ defmodule AlterneraWeb.Router do
     # intake's own policy as the signed-in user.
     get "/requests/:id/markdown", IntakeMarkdownController, :show
     get "/documents/:id/download", DocumentController, :download
+
+    # The uploaded picture of a system or a person; the digest names the
+    # version, so a new upload has a new address.
+    get "/pictures/:owner/:id/:digest", PictureController, :show
   end
 
   # Browser-authenticated export routes (session auth, not API key)

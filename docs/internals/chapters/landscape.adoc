@@ -303,6 +303,98 @@ the mail settings through the `:set_mail` action, whose policy lets the
 person whose `user_id` is the actor write them, and a tenant admin. A
 person without a login sees nothing.
 
+[[landscape-pictures]]
+=== Pictures
+
+A system and a person each have a picture: `picture_kind` (`:initials`,
+`:icon` for a system, `:image`), and for a system `picture_letters` (one
+to three letters or digits) and `picture_icon`, plus `picture_colour` and
+`picture_digest`. `Landscape.Avatar` holds the eight colours and twenty
+icon names and turns a record into what the components draw (`of/2`):
+the shape (a system square, a person round), the letters (the given ones,
+else the first two of one word or the first letters of the first two
+words), the colour (the chosen one, else `:erlang.phash2/2` of the
+lower-cased name over the eight) and, for an image, its path. A kind
+that cannot be drawn (an image without a digest, an icon without a name)
+falls back to initials. The colours are CSS custom properties in
+`assets/css/app.css` (`--alternera-tint-<colour>-bg` and
+`--alternera-tint-<colour>`), a pair for each theme; `data-tint` on an
+avatar picks the pair.
+
+The bytes live apart from the records, in `Landscape.PictureImage`
+(table `picture_images`: `content_type`, `data`, `digest`, and either an
+`external_system_id` or a `person_id`, unique, the foreign key cascading
+on delete), so a record and its AshPaperTrail versions stay small. Its
+tenancy is `global? true`: the picture route reads an image by its
+owner's id and checks the reader itself. Its create and destroy policies
+forbid every actor; only `Changes.SetPicture` writes it, with
+`authorize?: false`, after the owner's own write passed its policy.
+
+`SetPicture` runs on a system's and a person's `create`, `update` and
+`set_picture`. Given a `picture_image` argument (`%{"data" => bytes}`)
+it checks the bytes with `Landscape.PictureFile`, sets the kind to
+`:image` and the digest (the first 16 hex digits of the SHA-256), and in
+`after_action` replaces the image row. Another kind clears the digest and
+deletes the row; `:image` with neither bytes nor a stored image is
+refused. `PictureFile.check/2` reads the type from the first bytes, never
+the name: a PNG or JPEG must be square and at most 256 px (the browser
+crops and scales before it sends), a system's file at most 256 KB, a
+person's at most 1 MB, and an SVG is a system's only. An SVG is parsed by
+a small tokenizer and written out again from an allow-list: elements
+outside it go with what they hold, `on*` attributes go, an `href` stays
+only when it points inside the file (`#…`) or is a PNG, JPEG, GIF or WebP data
+URI, a `url()` only to `#…`, a style (the element or the attribute)
+only without `@import`, `expression(`, `javascript:` and the like, and a
+DOCTYPE, an entity, a root other than `svg` or an unclosed tag refuses
+the file. The root's box (its `viewBox`, else its `width` and `height`
+in px, else the 300 × 150 a browser assumes) is widened to a square
+around its middle, with `preserveAspectRatio="xMidYMid meet"` and a
+256 px size, so a wide logo sits whole and centred in the square picture.
+
+`Landscape.Pictures` is the facade: `set/3` runs `:set_picture` as the
+actor (a system's update policy, or a person's `[:set_mail,
+:set_picture]` policy, which lets the person whose `user_id` is the
+actor and a tenant admin write it), `image/2` reads the bytes,
+`data_uris/2` and `tenant_data_uris/1` give images as data URIs for an
+export. `AlterneraWeb.PictureController` serves
+`/pictures/systems|people/:id/:digest` in the `:browser_authenticated`
+scope: a member of the image's tenant sees every picture there; a guest
+the pictures of the systems they have a part in, their own, the
+non-guests', and another guest's only when the two share a system;
+anything else is a 404. A response carries `nosniff`, a
+`default-src 'none'; style-src 'unsafe-inline'; sandbox` policy and
+`cross-origin-resource-policy: same-origin`, and is cached for a year when
+the digest in the path is the stored one (a new image has a new path).
+
+`AlterneraWeb.Components.Avatar` draws a picture in HTML
+(`alternera_avatar/1`) and in SVG (`svg_avatar/1`, an image clipped to the
+shape, or a tinted shape with an icon or letters).
+`AlterneraWeb.Components.PictureSetting` is the dialog, a LiveComponent
+opened by `open`; its `PictureSetting` hook crops and scales a dropped PNG
+or JPEG to a square of at most 256 px on a canvas, reads an SVG as it is,
+and pushes `image` with base64 bytes, which the component checks with
+`PictureFile.check/2` before it previews them. A save sends
+`{:picture_saved, record}` to the page; the guest layout handles it with a
+`handle_info` hook attached by `GuestAuth`.
+
+In the drawings (`Components.Picture`) a node's `:picture` replaces the
+grey badge, and its `:owners` (`Picture.owners_of/1`: who decides, then
+who looks after it) are drawn on its lower edge when detailed, three and
+then "+N", and on the near drawing's own box up to seven. Before an SVG or
+PNG export the `PictureExport` hook fetches every `<image>` and writes it
+in as a data URI, so the file stands alone; an image it cannot fetch is
+left out. The Mermaid text has no pictures.
+
+Export and import carry a `picture` map in a system's and a person's
+document (`kind`, `letters`, `icon`, `colour`, and `image` as a data
+URI), `kind: initials` alone for the picture a record starts with. A
+stated map is written whole, so a picture taken back to initials goes
+back to initials on an update too; `picture: null` resets the picture,
+and a document without the key leaves it as it is, so a file from before
+pictures changes nothing. A person's mail sent at once with a `from_person_id`
+whose photo is a PNG or JPEG gets an HTML body with the photo as an
+inline attachment (`cid:photo`); the morning summary stays text.
+
 === What people are sent by mail
 
 `Landscape.PersonMail` is the one way mail about their work reaches a

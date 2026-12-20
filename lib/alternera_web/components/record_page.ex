@@ -70,7 +70,7 @@ defmodule AlterneraWeb.Components.RecordPage do
   attr :title_placeholder, :string, default: "Name"
   slot :actions
   slot :help
-  slot :lead, doc: "Shown before the title, such as a person's initials."
+  slot :lead, doc: "Shown before the title, such as the record's picture."
 
   def page_titlebar(assigns) do
     ~H"""

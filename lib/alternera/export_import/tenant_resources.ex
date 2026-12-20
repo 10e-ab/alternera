@@ -52,6 +52,12 @@ defmodule Alternera.ExportImport.TenantResources do
       the person's parts the file's. A login does not travel. A stands-in
       who is neither here nor earlier in the file is left unset, with a
       warning; a part in a system that is not here refuses the person.
+    * a system's and a person's **picture** is a `picture` map (`kind`,
+      `letters`, `icon`, `colour`, and an uploaded `image` as a data URI),
+      `kind: initials` alone for the picture a record starts with. A stated
+      map is written whole, so a picture taken back to initials is taken
+      back on an update too; `picture: null` resets it, and a document
+      without the key (a file from before pictures) leaves it as it is.
     * a **client** is matched by its `display_name` and carries its
       access settings, with its reverse sites, usage plan and environment
       by name. Its
@@ -98,10 +104,12 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
   alias Alternera.HostPattern
+  alias Alternera.Landscape.Avatar
   alias Alternera.Landscape.DismissedHost
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Matcher
   alias Alternera.Landscape.Person
+  alias Alternera.Landscape.Pictures
   alias Alternera.Landscape.SystemEndpoint
   alias Alternera.Landscape.SystemRole
   alias Alternera.Proxy.ReverseSite
@@ -226,7 +234,7 @@ defmodule Alternera.ExportImport.TenantResources do
            |> sort(:clients),
          systems: systems |> Enum.map(&system_doc(&1, env_names, refs)) |> sort(:systems),
          dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts),
-         people: people |> Enum.map(&person_doc(&1, person_names)) |> sort(:people)
+         people: people |> Enum.map(&person_doc(&1, person_names, refs)) |> sort(:people)
        }}
     end
   end
@@ -304,6 +312,7 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Map.new(&{to_string(&1), plain(Map.get(system, &1))})
     |> Map.merge(%{
       "key" => system.key,
+      "picture" => picture_doc(system, refs),
       "callers" => caller_docs(system.callers, refs),
       "endpoints" =>
         system.endpoints
@@ -342,11 +351,25 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp dismissed_doc(dismissed), do: %{"host" => dismissed.host}
 
-  defp person_doc(person, person_names) do
+  # A system's or a person's picture: what it is, and an uploaded image as
+  # a data URI. Always stated, the plain picture as `kind: initials`, so an
+  # update takes a picture that went back to initials back there too.
+  defp picture_doc(record, refs) do
+    compact(%{
+      "kind" => plain(record.picture_kind || :initials),
+      "letters" => Map.get(record, :picture_letters),
+      "icon" => plain(Map.get(record, :picture_icon)),
+      "colour" => plain(record.picture_colour),
+      "image" => record.picture_digest && Map.get(refs.pictures, record.id)
+    })
+  end
+
+  defp person_doc(person, person_names, refs) do
     @person_fields
     |> Map.new(&{to_string(&1), plain(Map.get(person, &1))})
     |> Map.merge(%{
       "name" => person.name,
+      "picture" => picture_doc(person, refs),
       "stands_in" => Map.get(person_names, person.stands_in_id),
       "parts" =>
         person.roles
@@ -1244,10 +1267,12 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp attrs(:systems, doc, _existing, refs, _supplied) do
     with {:ok, fields} <- typed_fields(doc, @system_fields, @system_atoms),
+         {:ok, picture_attrs} <- picture_attrs(doc, :system),
          {:ok, endpoints} <- endpoint_attrs(doc, refs),
          {:ok, callers, warnings} <- caller_attrs(doc, refs) do
       attrs = Map.put(fields, :key, doc["key"])
       attrs = if endpoints, do: Map.put(attrs, :endpoints, endpoints), else: attrs
+      attrs = Map.merge(attrs, picture_attrs)
       attrs = if callers, do: Map.put(attrs, :callers, callers), else: attrs
       {:ok, attrs, warnings}
     end
@@ -1258,6 +1283,7 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp attrs(:people, doc, _existing, refs, _supplied) do
     with {:ok, fields} <- typed_fields(doc, @person_fields, @person_atoms),
+         {:ok, picture_attrs} <- picture_attrs(doc, :person),
          {:ok, parts} <- part_attrs(doc, refs) do
       # A stand-in the file adds is set once the whole group is written
       # (`set_stands_in/3`): it may come later in the file than the person.
@@ -1270,10 +1296,71 @@ defmodule Alternera.ExportImport.TenantResources do
       attrs =
         fields
         |> Map.put(:name, doc["name"])
+        |> Map.merge(picture_attrs)
         |> stated(doc, stands_in: {:stands_in_id, stands_in})
         |> then(&if(parts, do: Map.put(&1, :parts, parts), else: &1))
 
       {:ok, attrs, warnings}
+    end
+  end
+
+  # A stated picture is written whole (a key it leaves out is unset); left
+  # out, the record keeps its picture. An image travels as a data URI and
+  # is checked here as an upload is (`Landscape.PictureFile`).
+  defp picture_attrs(%{"picture" => picture}, owner) when is_map(picture) do
+    kinds = if owner == :system, do: Avatar.system_kinds(), else: Avatar.person_kinds()
+
+    with {:ok, kind} <- picture_atom(picture, "kind", kinds),
+         {:ok, colour} <- picture_atom(picture, "colour", Avatar.colours()),
+         {:ok, icon} <- picture_atom(picture, "icon", Avatar.icons()),
+         {:ok, image} <- picture_image(picture["image"]) do
+      attrs = %{picture_kind: kind || :initials, picture_colour: colour}
+
+      attrs =
+        if owner == :system,
+          do: Map.merge(attrs, %{picture_icon: icon, picture_letters: picture["letters"]}),
+          else: attrs
+
+      {:ok, if(image, do: Map.put(attrs, :picture_image, %{"data" => image}), else: attrs)}
+    end
+  end
+
+  defp picture_attrs(%{"picture" => nil}, owner),
+    do:
+      {:ok,
+       Map.merge(
+         %{picture_kind: :initials, picture_colour: nil},
+         if(owner == :system, do: %{picture_icon: nil, picture_letters: nil}, else: %{})
+       )}
+
+  defp picture_attrs(%{"picture" => other}, _owner),
+    do: {:error, "picture #{inspect(other)} is not a map"}
+
+  defp picture_attrs(_doc, _owner), do: {:ok, %{}}
+
+  defp picture_atom(picture, field, allowed) do
+    case picture[field] do
+      nil ->
+        {:ok, nil}
+
+      value ->
+        case Enum.find(allowed, &(to_string(&1) == to_string(value))) do
+          nil ->
+            {:error,
+             "picture #{field} #{inspect(value)} is not one of #{Enum.join(allowed, ", ")}"}
+
+          atom ->
+            {:ok, atom}
+        end
+    end
+  end
+
+  defp picture_image(nil), do: {:ok, nil}
+
+  defp picture_image(uri) do
+    case Pictures.from_data_uri(uri) do
+      {:ok, data} -> {:ok, data}
+      :error -> {:error, "picture image is not a base64 data URI"}
     end
   end
 
@@ -1537,7 +1624,7 @@ defmodule Alternera.ExportImport.TenantResources do
          clients: by_key(:clients, users, &user_doc(&1, site_names, refs)),
          systems: by_key(:systems, systems, &system_doc(&1, env_names, refs)),
          dismissed_hosts: by_key(:dismissed_hosts, dismissed, &dismissed_doc/1),
-         people: by_key(:people, people, &person_doc(&1, person_names))
+         people: by_key(:people, people, &person_doc(&1, person_names, refs))
        }}
     end
   end
@@ -1573,10 +1660,12 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, certs} <- read(ServerCertificate, tenant_id),
          {:ok, systems} <- read(ExternalSystem, tenant_id),
          {:ok, clients} <- read(Client, tenant_id),
-         {:ok, people} <- read(Person, tenant_id) do
+         {:ok, people} <- read(Person, tenant_id),
+         {:ok, pictures} <- Pictures.tenant_data_uris(tenant_id) do
       {:ok,
        %{
          tenant_id: tenant_id,
+         pictures: pictures,
          client_ids: unique_ids(clients, :display_name),
          client_names: Map.new(clients, &{to_string(&1.id), &1.display_name}),
          site_names: Map.new(sites, &{to_string(&1.id), &1.name}),
