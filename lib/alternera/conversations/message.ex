@@ -73,6 +73,9 @@ defmodule Alternera.Conversations.Message do
       index [:tenant_id, :person_id]
       index [:tenant_id, :author_person_id]
       index [:tenant_id, :task_id]
+      # Deleting a message clears `reply_to_id` on its replies: found here,
+      # not by a scan of every message.
+      index [:reply_to_id], all_tenants?: true
 
       # The hourly copy limit (`Threads`) counts a member's copies across
       # every tenant.
