@@ -122,6 +122,16 @@ repositories"). Do them right after the visibility flip.
   `system_test/` and `load_test/` to the renamed API. Nothing to open
   upstream first: the two closed upstream timeout issues (#13, #39) are
   about other timeouts.
+- [ ] Run the Claude Code review in CI on the SDK and plugin repositories,
+  not only here. Only this repo has `.github/workflows/claude-code-review.yml`
+  (and `claude.yml`); alternera-sdk, alternera-finance, alternera-sqs,
+  alternera-camel, alternera-wasm and alternera-anypoint-mq run only their
+  `ci.yml`, so their PRs get no review. Copy the workflow (its allowed tools,
+  the posted-review check and the transcript upload are what make it work)
+  and adapt its prompt to each repo. Each repo needs a
+  `CLAUDE_CODE_OAUTH_TOKEN` secret: alternera-finance has one since
+  2026-12-06 but no workflow uses it; the others are unchecked (listing
+  org secrets needs admin).
 - [ ] Can we start fresh with one migration? (The UUIDv7/rename batch it was going to umbrella is all DONE as of 2026-09-05, so this stands on its own now.)
 
 ## Maybe/Future Ideas
