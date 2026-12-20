@@ -1898,7 +1898,8 @@ defmodule Alternera.Proxy.Connect do
 
               {:error, reason} ->
                 Logger.warning(
-                  "[streaming] HTTPS forward error (tenant=#{tenant_id}): #{inspect(reason)}"
+                  "[streaming] HTTPS forward error (tenant=#{tenant_id}, " <>
+                    "CONNECT #{connect_host}:#{connect_port}): #{inspect(reason)}"
                 )
 
                 :handled

@@ -93,7 +93,10 @@ defmodule AlterneraWeb.Endpoint do
   def log_level(_), do: :info
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json, AshJsonApi.Plug.Parser],
+    # No `AshJsonApi.Plug.Parser`: it parses only Ash's file-upload format
+    # (`multipart/x.ash+form-data`), which no resource here takes, and its
+    # 1.8.0 init passes Plug a deprecated `:multipart_to_params` MFA.
+    parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 
