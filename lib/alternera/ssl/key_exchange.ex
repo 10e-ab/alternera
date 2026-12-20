@@ -70,6 +70,26 @@ defmodule Alternera.SSL.KeyExchange do
 
   def name(_other), do: nil
 
+  @doc """
+  The IANA names of the groups a dialed socket offered in its hello, best
+  first, from `:ssl.connection_information/2`'s `:supported_groups`, which
+  OTP reports as the options the handshake ran with: a plain list, or the
+  `{:supported_groups, list}` record when no list was given and its default
+  applied. `nil` when it reports none (a TLS 1.2-only dial offers curves,
+  not groups).
+  """
+  @spec offered_names(term()) :: [String.t()] | nil
+  def offered_names({:supported_groups, groups}), do: offered_names(groups)
+
+  def offered_names([_ | _] = groups) do
+    case groups |> Enum.map(&name/1) |> Enum.reject(&is_nil/1) do
+      [] -> nil
+      names -> names
+    end
+  end
+
+  def offered_names(_other), do: nil
+
   @doc "Whether a group (an IANA name, OTP atom or registry id) includes ML-KEM or Kyber."
   @spec post_quantum?(term()) :: boolean()
   def post_quantum?(nil), do: false

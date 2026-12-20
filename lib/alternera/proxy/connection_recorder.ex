@@ -376,6 +376,10 @@ defmodule Alternera.Proxy.ConnectionRecorder do
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
     would_refuse = outbound_would_refuse(attrs)
+    # The groups the dial's hello offered, read from its socket by the
+    # connector (`KeyExchange.offered_names/1`): what the handshake ran
+    # with, whatever set it (the tenant's policy, a plugin's own options).
+    offered = attrs[:key_exchange_offered]
 
     db_record =
       %{
@@ -408,6 +412,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
       |> maybe_put(:key_exchange, attrs[:key_exchange])
       |> maybe_put(:key_exchange_would_refuse, would_refuse)
+      |> maybe_put(:key_exchange_offered, offered)
 
     spawn_open_writer(id, "outbound connection insert", fn ->
       # on_conflict: :nothing — same retry-idempotence rationale as the inbound
@@ -434,6 +439,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
          tls_session_resumed: attrs[:tls_session_resumed],
          key_exchange: attrs[:key_exchange],
          key_exchange_would_refuse: would_refuse,
+         key_exchange_offered: offered,
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
          server_cert_subject: attrs[:server_cert_subject],
          server_cert_issuer: attrs[:server_cert_issuer],

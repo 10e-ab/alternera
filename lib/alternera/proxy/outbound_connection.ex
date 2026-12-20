@@ -296,6 +296,10 @@ defmodule Alternera.Proxy.OutboundConnection do
       description "IANA name of the key-exchange group the TLS handshake used (X25519MLKEM768, x25519, secp256r1); a name with MLKEM is post-quantum. Nil when unknown (plain HTTP, a TLS 1.2 passthrough)"
     end
 
+    attribute :key_exchange_offered, {:array, :string} do
+      description "IANA names of the key-exchange groups the proxy offered the upstream in its hello, best first, as the dialed socket reports them (KeyExchange.offered_names/1): the tenant's key exchange policy narrows them, a plugin's own TLS options may set them. Nil for plain HTTP, a TLS 1.2-only dial and rows recorded before it was"
+    end
+
     attribute :key_exchange_would_refuse, :boolean do
       description "True when the tenant's key exchange policy is Require in report-only mode for this host and the connection was not post-quantum: enforced, it would have been refused. Nil otherwise"
     end

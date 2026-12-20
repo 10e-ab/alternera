@@ -86,7 +86,8 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         bytes_received: c.bytes_received,
         tls_version: c.tls_version,
         max_concurrent_streams: c.max_concurrent_streams,
-        key_exchange: c.key_exchange
+        key_exchange: c.key_exchange,
+        key_exchange_offered: c.key_exchange_offered
       }
     )
     |> TrafficRepo.one()
@@ -387,6 +388,7 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id,
           tls_version: "TLSv1.3",
           key_exchange: "x25519",
+          key_exchange_offered: ["X25519MLKEM768", "x25519"],
           max_concurrent_streams: 100
         })
 
@@ -396,6 +398,8 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
         assert conn.tls_version == "TLSv1.3"
         assert conn.key_exchange == "x25519"
         assert conn.max_concurrent_streams == 100
+        # The groups the dial's socket offered, as the connector read them.
+        assert conn.key_exchange_offered == ["X25519MLKEM768", "x25519"]
       end)
     end
 

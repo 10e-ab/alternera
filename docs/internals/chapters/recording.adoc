@@ -1856,6 +1856,16 @@ exchange policy for the row's host is Require in report-only mode and
 An inbound row is looked up by its SNI, else its target host, and a
 passthrough row or one of the secure ingress's own TLS (`tls_to_proxy`)
 is never marked: the policy cannot act on those legs.
+The outbound row also carries `key_exchange_offered`, the groups the
+dial's hello offered by IANA name, best first. `H1Connection` and
+`H2ConnectionHolder` read them from the dialed socket with the TLS
+version (`:ssl.connection_information/2`'s `:supported_groups`, named by
+`KeyExchange.offered_names/1`), so the row holds what the handshake ran
+with, whatever set it: the tenant's policy (the hybrid groups under
+Require, the classical ones under Classical only, OTP's default list
+otherwise) or a plugin's own TLS options for a name it claims. It is
+`nil` without TLS and for a TLS 1.2-only dial, which offers curves, not
+groups.
 The reverse site and HTTP/2 handler rows record the TLS version and
 cipher suite from the same call.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
