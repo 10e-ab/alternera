@@ -771,16 +771,17 @@ defmodule Alternera.Work.Tasks do
   `"1.5 h"`, `"45 min"`. `{:ok, nil}` for nothing written, `:error` when
   it cannot be read.
   """
+  # Hours (`2`, `1.5`, then `h`, `hr`, `hours`), then minutes (`30`,
+  # `30 m`, `30 min`); either may be left out.
+  @minutes ~r/^(?:(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*(?:m|mins?|minutes?)?)?$/
+
   @spec parse_minutes(String.t() | nil) :: {:ok, non_neg_integer() | nil} | :error
   def parse_minutes(nil), do: {:ok, nil}
 
   def parse_minutes(text) when is_binary(text) do
     text = text |> String.downcase() |> String.replace(",", ".") |> String.trim()
 
-    case Regex.run(
-           ~r/^(?:(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*(?:m|mins?|minutes?)?)?$/,
-           text
-         ) do
+    case Regex.run(@minutes, text) do
       _ when text == "" -> {:ok, nil}
       [_all, hours] -> {:ok, hours_minutes(hours)}
       [_all, hours, minutes] -> {:ok, hours_minutes(hours) + String.to_integer(minutes)}

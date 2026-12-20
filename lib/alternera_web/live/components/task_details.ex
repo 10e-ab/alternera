@@ -370,8 +370,8 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
               id={"reply-form-#{entry.id}"}
               class="hidden alternera-task-replies mt-2"
               phx-submit={
-                JS.push("comment", target: @target)
-                |> JS.hide(to: "#reply-form-#{entry.id}")
+                JS.hide(to: "#reply-form-#{entry.id}")
+                |> JS.push("comment", target: @target)
                 |> JS.show(to: "#reply-#{entry.id}")
               }
             >

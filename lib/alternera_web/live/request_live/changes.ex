@@ -332,8 +332,8 @@ defmodule AlterneraWeb.RequestLive.Changes do
             id="change-bar-open"
             class="alternera-btn alternera-btn-primary alternera-btn-xs"
             phx-click={
-              JS.show(to: "#change-bar")
-              |> JS.hide(to: "#change-bar-actions")
+              JS.hide(to: "#change-bar-actions")
+              |> JS.show(to: "#change-bar")
               |> JS.focus(to: "#change-bar-why")
             }
           >
