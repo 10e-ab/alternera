@@ -38,7 +38,11 @@ leaves the file (`on_delete: :nilify`).
 
 A comment on a task is a message too: `task_id` names the task and
 `reply_to_id` the comment it answers, both `on_delete: :nilify`, so a
-message outlives its task and the comment it replied to. `Work.Tasks`
+message outlives its task and the comment it replied to. The `:add`
+action's `SameThread` validation refuses a reply whose message is on
+another subject or task, or is itself a reply, so a thread stays one
+level deep; whether the task belongs to the subject is `Work.Tasks`'s
+check, as this domain does not reach into Work. `Work.Tasks`
 writes them into the task's request or system conversation (<<work>>),
 and `Threads.messages/3` loads each message's `task` with its request, which
 the conversation shows as an **On task** link to the task's page

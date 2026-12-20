@@ -118,6 +118,7 @@ defmodule Alternera.Conversations.Message do
       change Changes.DefaultAuthor
       change Changes.MailPeople
       validate Validations.OneSubject
+      validate Validations.SameThread
     end
 
     create :import do

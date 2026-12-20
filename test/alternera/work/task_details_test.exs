@@ -165,6 +165,15 @@ defmodule Alternera.Work.TaskDetailsTest do
 
     {:ok, other} = Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Other", intake_id: request.id})
     assert {:error, _} = Tasks.comment(other, ctx.admin, "Wrong place.", asked.id)
+
+    # A deleted task leaves its comments as plain notes on the request:
+    # no task to show, the replies still answering their comment.
+    :ok = Tasks.delete(task, ctx.admin)
+    {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, request.id})
+    kept = Enum.filter(messages, &(&1.id in [asked.id, answer.id, again.id]))
+
+    assert Enum.map(kept, &{&1.task_id, &1.task}) == [{nil, nil}, {nil, nil}, {nil, nil}]
+    assert Enum.map(kept, & &1.reply_to_id) == [nil, asked.id, asked.id]
   end
 
   test "a reply to a comment still kept on the task stays there with it", ctx do

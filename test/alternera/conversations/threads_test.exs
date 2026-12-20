@@ -153,6 +153,25 @@ defmodule Alternera.Conversations.ThreadsTest do
     assert request.answer_sources == %{}
   end
 
+  test "a reply answers a message of its own thread, one level deep", ctx do
+    add = fn subject, attrs ->
+      Threads.add_message(ctx.tenant.id, ctx.admin, subject, Map.put(attrs, :kind, :note))
+    end
+
+    {:ok, asked} = add.({:intake, ctx.request.id}, %{body: "Which queue?"})
+    {:ok, answer} = add.({:intake, ctx.request.id}, %{body: "Orders.", reply_to_id: asked.id})
+    assert answer.reply_to_id == asked.id
+
+    # Not on another subject, not to a reply, not to a message that is not there.
+    assert {:error, _} = add.({:system, ctx.erp.id}, %{body: "Here?", reply_to_id: asked.id})
+
+    assert {:error, _} =
+             add.({:intake, ctx.request.id}, %{body: "Deeper", reply_to_id: answer.id})
+
+    assert {:error, _} =
+             add.({:intake, ctx.request.id}, %{body: "Gone", reply_to_id: Ecto.UUID.generate()})
+  end
+
   test "a dismissed suggestion changes nothing on the request", ctx do
     {:ok, message} =
       Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{body: "Maybe."})
