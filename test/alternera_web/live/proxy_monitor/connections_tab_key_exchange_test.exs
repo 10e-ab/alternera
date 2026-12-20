@@ -155,4 +155,36 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTabKeyExchangeTest do
 
     assert classical =~ "x25519"
   end
+
+  test "an outbound row's details name the groups the proxy offered", %{conn: conn} = ctx do
+    offered =
+      create_outbound_connection(ctx.tenant, %{
+        host: "bank.example.test",
+        tls_version: "TLSv1.3",
+        key_exchange: "X25519MLKEM768",
+        key_exchange_offered: ["X25519MLKEM768", "SecP256r1MLKEM768"]
+      })
+
+    older =
+      create_outbound_connection(ctx.tenant, %{host: "old.example.test", tls_version: "TLSv1.3"})
+
+    view = open_tab(conn)
+
+    view
+    |> with_target("#connections-tab")
+    |> render_click("switch_subtab", %{"subtab" => "outbound"})
+
+    # A row recorded before the field was says nothing rather than guess.
+    refute view
+           |> with_target("#connections-tab")
+           |> render_click("toggle_expand", %{"id" => older.id}) =~ "Proxy Offered"
+
+    html =
+      view
+      |> with_target("#connections-tab")
+      |> render_click("toggle_expand", %{"id" => offered.id})
+
+    assert html =~ "Proxy Offered"
+    assert html =~ "X25519MLKEM768, SecP256r1MLKEM768"
+  end
 end

@@ -86,4 +86,71 @@ defmodule Alternera.SSL.KeyExchangeTest do
       assert KeyExchange.kind("TLSv1.3", "") == nil
     end
   end
+
+  describe "offered_names/1" do
+    test "names a socket's own list, OTP's default record, and nothing else" do
+      assert KeyExchange.offered_names([:x25519mlkem768, :x25519]) == ["X25519MLKEM768", "x25519"]
+
+      assert KeyExchange.offered_names({:supported_groups, [:x25519, :secp256r1]}) ==
+               ["x25519", "secp256r1"]
+
+      assert KeyExchange.offered_names(nil) == nil
+      assert KeyExchange.offered_names([]) == nil
+      # A TLS 1.2 curve list: OIDs, no group to name.
+      assert KeyExchange.offered_names([{1, 2, 840, 10_045, 3, 1, 7}]) == nil
+    end
+
+    # What the connectors read from a dialed socket: the groups its hello
+    # carried, the dial's own list or, without one, OTP's default.
+    test "reads what a dialed socket offered, best first" do
+      port = serve()
+
+      assert offered_by_dial(port, supported_groups: [:x25519, :secp256r1]) ==
+               ["x25519", "secp256r1"]
+
+      assert offered_by_dial(port, []) == Enum.map(:ssl.groups(:default), &KeyExchange.name/1)
+    end
+  end
+
+  defp offered_by_dial(port, opts) do
+    {:ok, socket} =
+      :ssl.connect(~c"localhost", port, [verify: :verify_none, active: false] ++ opts, 5_000)
+
+    {:ok, info} = :ssl.connection_information(socket, [:supported_groups])
+    :ssl.close(socket)
+    KeyExchange.offered_names(info[:supported_groups])
+  end
+
+  # A TLS 1.3 server that accepts two handshakes and keeps each open briefly.
+  defp serve do
+    %{server_config: server_config} =
+      :public_key.pkix_test_data(%{
+        server_chain: %{
+          root: [{:key, {:rsa, 2048, 65_537}}],
+          peer: [{:key, {:rsa, 2048, 65_537}}]
+        },
+        client_chain: %{
+          root: [{:key, {:rsa, 2048, 65_537}}],
+          peer: [{:key, {:rsa, 2048, 65_537}}]
+        }
+      })
+
+    server_opts = Keyword.take(server_config, [:cert, :key, :cacerts])
+    {:ok, listen} = :ssl.listen(0, server_opts ++ [active: false, reuseaddr: true])
+    {:ok, {_, port}} = :ssl.sockname(listen)
+
+    test_pid = self()
+
+    spawn_link(fn ->
+      for _ <- 1..2 do
+        {:ok, socket} = :ssl.transport_accept(listen, 5_000)
+        {:ok, _} = :ssl.handshake(socket, 5_000)
+      end
+
+      ref = Process.monitor(test_pid)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end)
+
+    port
+  end
 end

@@ -1032,6 +1032,13 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </span>
       <.key_exchange_badge tls_version={@conn.tls_version} key_exchange={@conn[:key_exchange]} />
     </.details_field>
+    <%!-- Outbound only: the groups the proxy's hello offered the upstream,
+         best first, as the policy set them when the connection opened. --%>
+    <.details_field :if={@conn[:key_exchange_offered] not in [nil, []]} label="Proxy Offered">
+      <span class="text-sm font-mono text-gray-600 dark:text-gray-300 break-words">
+        {Enum.join(@conn.key_exchange_offered, ", ")}
+      </span>
+    </.details_field>
     <%!-- What was recorded, not today's policy, which may have changed. --%>
     <.details_field
       :if={@conn[:key_exchange_would_refuse] == true}

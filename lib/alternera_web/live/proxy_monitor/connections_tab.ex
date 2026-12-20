@@ -1221,6 +1221,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         tls_session_resumed: c.tls_session_resumed,
         key_exchange: c.key_exchange,
         key_exchange_would_refuse: c.key_exchange_would_refuse,
+        key_exchange_offered: c.key_exchange_offered,
         max_concurrent_streams: c.max_concurrent_streams,
         initial_window_size: c.initial_window_size,
         connected_at: c.connected_at,
@@ -1360,7 +1361,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
       key_exchange: c.key_exchange,
-      key_exchange_would_refuse: c.key_exchange_would_refuse
+      key_exchange_would_refuse: c.key_exchange_would_refuse,
+      key_exchange_offered: c.key_exchange_offered
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)

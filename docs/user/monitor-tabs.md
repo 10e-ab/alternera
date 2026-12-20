@@ -230,7 +230,7 @@ Resumption** as **Resumed (abbreviated handshake)** or **Full
 handshake**, the proxy's certificate subject, fingerprint and validity
 and the client's certificate subject, issuer and fingerprint; a plain
 connection reads **No TLS (plain HTTP connection)**). An outbound row
-adds **TCP Connect**, **Connection Reuses**, the upstream's **Max
+adds **Proxy Offered**, **TCP Connect**, **Connection Reuses**, the upstream's **Max
 Concurrent Streams** and **Initial Window Size**, and the server
 certificate's subject, issuer, fingerprint, validity, **Subject Alt
 Names** and **Key**.
@@ -262,6 +262,15 @@ post-quantum.
 The proxy offers the post-quantum group first on both legs, and an
 upstream or client that supports it gets it. The outbound side shows
 which of your upstreams do not.
+
+An outbound row's **Proxy Offered** field lists the groups the proxy's
+hello offered that upstream, best first, such as `X25519MLKEM768, x25519,
+…`. When the policy requires post-quantum and is enforced, it lists
+only the post-quantum groups, and under **Classical only** only the
+classical ones; in report-only mode the list is not narrowed. It is read
+from the connection itself, so it shows what the upstream was given to
+choose from when the connection was made. A connection recorded before
+the proxy kept the list leaves it out.
 
 When the tenant's [key exchange policy](certificates.md#post-quantum-key-exchange)
 requires post-quantum in report-only mode, a connection that was not
