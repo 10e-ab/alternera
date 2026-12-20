@@ -382,6 +382,21 @@ defmodule Alternera.Intakes.VersionsTest do
                Versions.list(intake, ctx.admin)
     end
 
+    test "a coming change holds only the values that differ from the saved version", ctx do
+      saved = Versions.value(ctx.intake, "often")
+
+      assert {:ok, %{coming: coming}} =
+               Versions.save_changes(
+                 ctx.intake,
+                 ctx.admin,
+                 %{"often" => saved, "address" => "GET /v4/stock"},
+                 why: "Only the address moves",
+                 starts_on: Date.add(Date.utc_today(), 3)
+               )
+
+      assert Map.keys(coming.changes) == ["address"]
+    end
+
     test "a coming change moved to today is a version now; one withdrawn never is", ctx do
       {:ok, %{coming: coming}} =
         Versions.save_changes(ctx.intake, ctx.admin, %{"often" => "Hourly"},

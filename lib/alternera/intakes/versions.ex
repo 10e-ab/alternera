@@ -232,12 +232,41 @@ defmodule Alternera.Intakes.Versions do
   end
 
   defp write_draft(intake, nil, values, marks, actor) do
-    Ash.create(
-      IntakeDraftChange,
+    IntakeDraftChange
+    |> Ash.create(
       %{intake_id: intake.id, values: values, marks: marks, started_by_id: user_id(actor)},
       actor: SystemActor.new(),
       tenant: intake.tenant_id
     )
+    |> case do
+      {:ok, draft} ->
+        {:ok, draft}
+
+      {:error, error} ->
+        # Another editor may have started the draft a moment before (one
+        # draft per request): join theirs instead of failing.
+        case draft(intake, actor) do
+          {:ok, %IntakeDraftChange{} = draft} ->
+            Logger.info(
+              "Requests: joined the draft change of #{intake.id} started meanwhile: #{inspect(error)}"
+            )
+
+            write_draft(
+              intake,
+              draft,
+              Map.merge(draft.values, values),
+              Map.merge(draft.marks, marks),
+              actor
+            )
+
+          _ ->
+            Logger.error(
+              "Requests: failed to start the draft change of #{intake.id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+    end
   end
 
   defp write_draft(intake, draft, values, marks, _actor) do
@@ -276,10 +305,10 @@ defmodule Alternera.Intakes.Versions do
     with {:ok, draft} <- draft(intake, actor),
          {:ok, draft} <- present(draft),
          {:ok, result} <- save_values(intake, actor, draft.values, draft.marks, opts) do
-      case drop_draft(intake, draft) do
-        :ok -> {:ok, result}
-        {:error, error} -> {:error, error}
-      end
+      # The change is saved: a draft that would not go (drop_draft logs
+      # it) must not make the caller save it again.
+      _ = drop_draft(intake, draft)
+      {:ok, result}
     end
   end
 
@@ -386,7 +415,7 @@ defmodule Alternera.Intakes.Versions do
 
   defp coming(intake, actor, values, marks, why, starts_on, source, today) do
     changes =
-      for {key, to} <- values, into: %{} do
+      for {key, to} <- changed(intake, values), into: %{} do
         {key, %{"from" => value(intake, key), "to" => to, "by" => get_in(marks, [key, "by"])}}
       end
 
