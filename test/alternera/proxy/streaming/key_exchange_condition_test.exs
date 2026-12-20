@@ -3,7 +3,8 @@ defmodule Alternera.Proxy.Streaming.KeyExchangeConditionTest do
   A `key_exchange` condition through the HTTP/1.1 door, on real sockets: the
   client connection's key exchange is on the request from the first phase,
   and the upstream's on the exchange once the response head arrives. Each
-  branch of an After choice sets a response header naming what it read. The
+  branch of an After choice sets a response header naming what it read, and
+  a Rewrite writes both with `${key_exchange}` and `${upstream_key_exchange}`. The
   HTTP/2 door's request map is checked directly.
   """
   # async: false — the application's recorder writes the rows, reaching the
@@ -51,6 +52,7 @@ defmodule Alternera.Proxy.Streaming.KeyExchangeConditionTest do
 
     assert head =~ ~r/\r\nx-client: none\r\n/i
     assert head =~ ~r/\r\nx-upstream: none\r\n/i
+    assert head =~ ~r/\r\nx-template: none\/none\r\n/i
   end
 
   test "a post-quantum client and a classical TLS 1.3 upstream", %{tenant: tenant, cert: cert} do
@@ -59,6 +61,7 @@ defmodule Alternera.Proxy.Streaming.KeyExchangeConditionTest do
 
     assert head =~ ~r/\r\nx-client: post_quantum\r\n/i
     assert head =~ ~r/\r\nx-upstream: classical\r\n/i
+    assert head =~ ~r/\r\nx-template: post_quantum\/classical\r\n/i
   end
 
   test "a TLS 1.2 upstream, and a post-quantum one", %{tenant: tenant, cert: cert} do
@@ -137,9 +140,26 @@ defmodule Alternera.Proxy.Streaming.KeyExchangeConditionTest do
       name: "key exchange",
       host_pattern: "localhost",
       enabled: true,
-      after: [choice.("client"), choice.("upstream")]
+      after: [choice.("client"), choice.("upstream"), template_step()]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  # The same two values written by `${key_exchange}` and
+  # `${upstream_key_exchange}` (`Plugin.Variables`).
+  defp template_step do
+    %{
+      "id" => "ke-template",
+      "plugin" => "rewrite",
+      "settings" => %{
+        "rewrites" => [
+          %{
+            "type" => "headers",
+            "set" => %{"X-Template" => "${key_exchange}/${upstream_key_exchange}"}
+          }
+        ]
+      }
+    }
   end
 
   # A one-shot upstream, plain or TLS with `opts`.

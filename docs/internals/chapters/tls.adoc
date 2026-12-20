@@ -983,6 +983,11 @@ condition only compares strings.
   `:key_exchange` as `client_key_exchange`, and `H1PoolForwarder.init_state`
   takes it from the `forward_call` option instead of asking the socket; a
   call with no exchange (a message source, a schedule) has nil.
+* *Templates*: `${key_exchange}` and `${upstream_key_exchange}`
+  (`Plugin.Variables`, in the SDK) read the same two request keys, the
+  same words, and resolve to nothing while a value is absent or nil, so
+  the upstream's reads empty on the request side; nothing refuses it
+  there.
 * *Where it may stand*: `FlowCheck.condition_error/2` refuses an
   `upstream` condition on the request side, and
   `Pipelines.Changes.ValidateConditions` refuses one in the pipeline match.
