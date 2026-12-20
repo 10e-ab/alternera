@@ -120,6 +120,32 @@ defmodule Alternera.Landscape.PicturesTest do
   end
 
   describe "SVG cleaning" do
+    test "a style is checked with its entities decoded" do
+      for css <- [
+            "&#64;import url(#a); rect{fill:red}",
+            "rect{fill:&#x75;rl(https://example.com/a)}",
+            "<![CDATA[@import url(https://example.com/a.css);]]>"
+          ] do
+        assert {:ok, clean} = PictureFile.clean_svg("<svg><style>#{css}</style><rect/></svg>")
+        refute clean =~ "import", css
+        refute clean =~ "example.com", css
+        refute clean =~ "&#", css
+      end
+
+      assert {:ok, clean} =
+               PictureFile.clean_svg("<svg><style>rect{fill:url(#g)} a&gt;b{}</style></svg>")
+
+      assert clean =~ "<style>rect{fill:url(#g)} a&gt;b{}</style>"
+    end
+
+    test "a long malformed tag is refused quickly" do
+      svg = "<svg" <> String.duplicate(~s( a="1"), 40_000) <> ~s( b="unclosed><rect/></svg>)
+      assert byte_size(svg) < PictureFile.system_limit()
+      {micros, result} = :timer.tc(fn -> PictureFile.clean_svg(svg) end)
+      assert {:error, _} = result
+      assert micros < 2_000_000
+    end
+
     test "a wide or tall drawing is widened to a square around its middle" do
       root = fn svg ->
         {:ok, clean} = PictureFile.clean_svg(svg)

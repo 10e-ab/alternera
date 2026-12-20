@@ -343,8 +343,9 @@ person's at most 1 MB, and an SVG is a system's only. An SVG is parsed by
 a small tokenizer and written out again from an allow-list: elements
 outside it go with what they hold, `on*` attributes go, an `href` stays
 only when it points inside the file (`#…`) or is a PNG, JPEG, GIF or WebP data
-URI, a `url()` only to `#…`, a style (the element or the attribute)
-only without `@import`, `expression(`, `javascript:` and the like, and a
+URI, a `url()` only to `#…`, a style (the element or the attribute,
+read with its entities decoded) only without `@import`, `expression(`,
+`javascript:` and the like, and a
 DOCTYPE, an entity, a root other than `svg` or an unclosed tag refuses
 the file. The root's box (its `viewBox`, else its `width` and `height`
 in px, else the 300 × 150 a browser assumes) is widened to a square

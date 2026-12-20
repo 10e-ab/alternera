@@ -236,8 +236,12 @@ defmodule Alternera.Landscape.PictureFile do
 
   defp kept_all?(stack), do: Enum.all?(stack, &elem(&1, 1))
 
+  # A style's text is checked as a parser reads it, its entities decoded
+  # (`&#64;import` is `@import`), and written out from that decoded text,
+  # escaped again, so what is kept is exactly what was checked.
   defp text_out(out, [{"style", true} | _] = stack, body) do
-    if kept_all?(stack) and safe_css?(body), do: [body | out], else: out
+    css = unescape(body)
+    if kept_all?(stack) and safe_css?(css), do: [escape_text(css) | out], else: out
   end
 
   defp text_out(out, stack, body) do

@@ -29,7 +29,8 @@ defmodule Alternera.Repo.Migrations.AddPictures do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
 
       add :external_system_id,
           references(:external_systems,
