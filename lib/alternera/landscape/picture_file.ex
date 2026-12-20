@@ -371,10 +371,11 @@ defmodule Alternera.Landscape.PictureFile do
       safe_urls?(css)
   end
 
+  @url_target ~r/url\(\s*['"]?([^)'"]*)/i
+
   # Every url(…) points inside the file.
   defp safe_urls?(value) do
-    ~r/url\(\s*['"]?([^)'"]*)/i
-    |> Regex.scan(value, capture: :all_but_first)
+    Regex.scan(@url_target, value, capture: :all_but_first)
     |> Enum.all?(fn [target] -> String.starts_with?(String.trim(target), "#") end)
   end
 
