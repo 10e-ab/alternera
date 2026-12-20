@@ -117,6 +117,7 @@ defmodule AlterneraWeb.GuestAuth do
 
       socket
       |> attach_hook(:guest_status, :handle_info, &status/2)
+      |> attach_hook(:guest_picture, :handle_info, &picture_saved/2)
       |> attach_hook(:guest_uri, :handle_params, fn _params, uri, socket ->
         {:cont, assign(socket, :guest_uri, uri)}
       end)
@@ -124,6 +125,17 @@ defmodule AlterneraWeb.GuestAuth do
       socket
     end
   end
+
+  # The guest saved their picture (`PictureSetting`): their person again,
+  # with its parts, so the menu and the page show the new one.
+  defp picture_saved({:picture_saved, %{id: id}}, %{assigns: %{person: %{id: id}}} = socket) do
+    case Guests.person_of(socket.assigns.guest_login) do
+      {:ok, person} -> {:halt, assign(socket, :person, person)}
+      _other -> {:halt, socket}
+    end
+  end
+
+  defp picture_saved(_message, socket), do: {:cont, socket}
 
   defp status(message, socket) when message in [:sessions_revoked, :user_disabled] do
     {:halt,

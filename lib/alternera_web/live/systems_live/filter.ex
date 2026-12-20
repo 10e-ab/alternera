@@ -29,6 +29,9 @@ defmodule AlterneraWeb.SystemsLive.Filter do
 
   import AlterneraWeb.SystemsLive.Components, only: [kind_label: 1, compact: 1, badge: 1]
 
+  alias Alternera.Landscape.Avatar
+  alias AlterneraWeb.Components.Picture
+
   alias Alternera.Landscape.Systems
 
   @group_above 8
@@ -337,6 +340,8 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       id: node_id,
       name: entry.system.name,
       badge: badge(entry.system.name),
+      picture: Avatar.of(entry.system),
+      owners: Picture.owners_of(entry.system),
       sub:
         "#{kind_label(entry.system.kind)} · " <>
           if(calls == 0,
@@ -377,6 +382,8 @@ defmodule AlterneraWeb.SystemsLive.Filter do
           id: "system:" <> id,
           name: entry.system.name,
           badge: badge(entry.system.name),
+          picture: Avatar.of(entry.system),
+          owners: Picture.owners_of(entry.system),
           sub:
             "#{hosts} #{if hosts == 1, do: "host", else: "hosts"} · " <>
               if(calls == 0,

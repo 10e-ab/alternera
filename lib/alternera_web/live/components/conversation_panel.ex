@@ -24,8 +24,6 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   require Logger
 
-  import AlterneraWeb.Components.RecordPage, only: [initials: 1]
-
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.People
@@ -361,6 +359,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   # ---- For the template ---------------------------------------------------
 
+  # Who said it, for the picture: their person when they are in People,
+  # else their name on its colour; none for the assistant.
+  defp author_picture(%{kind: :assistant}), do: nil
+  defp author_picture(%{author_person: %Alternera.Landscape.Person{} = person}), do: person
+  defp author_picture(%{author_name: name}), do: %{name: name}
+
   defp kind_label(%{kind: :mail, forwarded_by: by}) when is_binary(by),
     do: "Mail, forwarded by #{by}"
 
@@ -516,9 +520,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         class={["alternera-message", message.kind == :assistant && "alternera-message-quiet"]}
       >
         <header class="alternera-message-head">
-          <span class="alternera-avatar alternera-avatar-lg" aria-hidden="true">
-            {if message.kind == :assistant, do: "AI", else: initials(message.author_name)}
-          </span>
+          <.alternera_avatar
+            for={author_picture(message)}
+            shape={:round}
+            size="sm"
+            text="AI"
+          />
           <b>{message.author_name}</b>
           <span class="alternera-pill alternera-pill-gray">{kind_label(message)}</span>
           <.link

@@ -39,7 +39,7 @@ defmodule Alternera.Landscape.PersonMail do
   import Swoosh.Email
 
   alias Alternera.{Email, EndpointConfig, Licensing, SystemActor, SystemSettings}
-  alias Alternera.Landscape.{MailItem, Person}
+  alias Alternera.Landscape.{MailItem, Person, Pictures}
 
   @kinds %{
     waiting: :mail_waiting,
@@ -64,7 +64,8 @@ defmodule Alternera.Landscape.PersonMail do
           required(:subject) => String.t(),
           optional(:text) => String.t() | nil,
           optional(:path) => String.t() | nil,
-          optional(:reply_to) => String.t() | nil
+          optional(:reply_to) => String.t() | nil,
+          optional(:from_person_id) => String.t() | nil
         }
   @type result ::
           :sent | :queued | :off | {:not_sent, :not_licensed | :mail_off | :no_address | :failed}
@@ -108,7 +109,9 @@ defmodule Alternera.Landscape.PersonMail do
   (`:off`, or `{:not_sent, reason}` when it could not go; logged).
 
   `item`: `subject` (one line), `text` (a few lines), `path` (where to see
-  it, a path in Alternera) and `reply_to` (where an answer goes). Options:
+  it, a path in Alternera), `reply_to` (where an answer goes) and
+  `from_person_id` (who said it: their photo goes inline in a mail at
+  once, never in the summary). Options:
   `settings:` from `gate/0`.
   """
   @spec tell(Person.t(), kind(), item(), keyword()) :: result()
@@ -144,7 +147,10 @@ defmodule Alternera.Landscape.PersonMail do
   defp address(_person), do: {:error, :no_address}
 
   defp send_now(person, kind, item, address, settings) do
-    mail = mail(person, address, item.subject, body([item], person), item[:reply_to], settings)
+    mail =
+      person
+      |> mail(address, item.subject, body([item], person), item[:reply_to], settings)
+      |> with_photo(item, person)
 
     case Email.deliver(mail, settings) do
       {:ok, _} ->
@@ -249,6 +255,64 @@ defmodule Alternera.Landscape.PersonMail do
     |> text_body(body)
     |> then(&if(reply_to, do: reply_to(&1, reply_to), else: &1))
   end
+
+  # A mail at once about what someone said carries their photo inline,
+  # beside the same text as HTML; the plain text stays for every reader.
+  # The morning summary stays text.
+  defp with_photo(mail, %{from_person_id: id} = item, person) when is_binary(id) do
+    case Pictures.image(:people, id) do
+      {:ok, %{content_type: type, data: data}} when type in ["image/png", "image/jpeg"] ->
+        extension = if type == "image/png", do: "png", else: "jpg"
+
+        mail
+        |> html_body(html(item, person))
+        |> attachment(
+          Swoosh.Attachment.new({:data, data},
+            filename: "photo.#{extension}",
+            content_type: type,
+            type: :inline,
+            cid: "photo"
+          )
+        )
+
+      _none ->
+        mail
+    end
+  end
+
+  defp with_photo(mail, _item, _person), do: mail
+
+  defp html(item, person) do
+    escape = &(&1 |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string())
+    link = see_it(person, item[:path] && link(item[:path]))
+
+    paragraphs =
+      [item[:text], link, footer(person)]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.map_join(fn text ->
+        "<p style=\"margin:0 0 12px\">" <>
+          (text |> escape.() |> linked() |> String.replace("\n", "<br>")) <> "</p>"
+      end)
+
+    """
+    <div style="font-family:sans-serif;font-size:14px;line-height:1.5;color:#111827">
+    <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px"><tr>
+    <td style="padding-right:10px"><img src="cid:photo" width="40" height="40" alt="" style="border-radius:50%;display:block"></td>
+    <td><b>#{escape.(item.subject)}</b></td>
+    </tr></table>
+    #{paragraphs}
+    </div>
+    """
+  end
+
+  # The addresses in escaped text as links, as a mail program does with the
+  # text body: the link to the item and the mail settings among them. An
+  # escaped `&` stays inside an address (`&amp;` is right in `href`), any
+  # other entity (`&quot;`, `&lt;`) ends it.
+  @address ~r/https?:\/\/(?:[^\s<&]|&amp;)+/
+
+  defp linked(escaped),
+    do: Regex.replace(@address, escaped, &~s(<a href="#{&1}" style="color:#2563eb">#{&1}</a>))
 
   defp body(items, person) do
     lines =

@@ -1059,6 +1059,7 @@ defmodule AlterneraWeb.Layouts do
   """
   attr :flash, :map, required: true
   attr :person, :map, default: nil, doc: "the guest's person in People"
+  attr :current_user, :map, default: nil, doc: "the guest's user, who sets their own picture"
   attr :active, :atom, default: :home
   attr :tenants, :list, default: [], doc: "the tenants the user is a guest in"
   attr :tenant_id, :string, default: nil, doc: "the one shown"
@@ -1106,7 +1107,7 @@ defmodule AlterneraWeb.Layouts do
         trigger_class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100"
       >
         <:trigger>
-          <span class="alternera-avatar" aria-hidden="true">{guest_initials(@person.name)}</span>
+          <.alternera_avatar for={@person} />
           {@person.name}
           <.icon name="hero-chevron-down" class="w-3.5 h-3.5" />
         </:trigger>
@@ -1122,6 +1123,15 @@ defmodule AlterneraWeb.Layouts do
           </.link>
         </:group>
         <:group>
+          <button
+            :if={@current_user}
+            type="button"
+            class="alternera-menu-item"
+            id="guest-menu-picture"
+            phx-click={JS.push("open", target: "#guest-picture-setting")}
+          >
+            My picture
+          </button>
           <.link
             navigate="/guest/mail"
             class="alternera-menu-item"
@@ -1147,6 +1157,13 @@ defmodule AlterneraWeb.Layouts do
     <main class="px-4 sm:px-6 lg:px-8 py-6 max-w-5xl mx-auto">
       {render_slot(@inner_block)}
     </main>
+    <.live_component
+      :if={@person && @current_user}
+      module={AlterneraWeb.Components.PictureSetting}
+      id="guest-picture-setting"
+      record={@person}
+      actor={@current_user}
+    />
     <.flash_group flash={@flash} />
     """
   end

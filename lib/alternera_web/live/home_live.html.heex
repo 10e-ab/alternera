@@ -112,7 +112,7 @@
             id={"home-system-#{system.id}"}
           >
             <div class="flex items-center gap-3">
-              <span class="alternera-avatar alternera-avatar-lg">{initials(system.name)}</span>
+              <.alternera_avatar for={system} size="sm" />
               <div>
                 <b>{system.name}</b>
                 <div class="alternera-home-who">{part_label(part, @preview, @person)}</div>

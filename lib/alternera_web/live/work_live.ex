@@ -17,7 +17,6 @@ defmodule AlterneraWeb.WorkLive do
 
   require Logger
 
-  import AlterneraWeb.Components.RecordPage, only: [initials: 1]
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Submissions
@@ -356,9 +355,7 @@ defmodule AlterneraWeb.WorkLive do
                   </td>
                   <td>
                     <span class="inline-flex items-center">
-                      <span class="alternera-avatar" aria-hidden="true">
-                        {initials(person_name(request.requester, "?"))}
-                      </span>
+                      <.alternera_avatar for={request.requester} shape={:round} />
                       {person_name(request.requester, "Unknown")}
                     </span>
                   </td>

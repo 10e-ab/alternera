@@ -87,6 +87,7 @@ defmodule AlterneraWeb.GuestLive.System do
     ~H"""
     <Layouts.guest
       flash={@flash}
+      current_user={@current_user}
       person={@person}
       tenants={@guest_tenants}
       tenant_id={@tenant_id}
@@ -98,9 +99,12 @@ defmodule AlterneraWeb.GuestLive.System do
           <.link navigate="/guest">Home</.link> / Systems / <b>{@system.name}</b>
         </div>
         <div class="alternera-page-titlebar">
-          <div>
-            <h1 class="alternera-page-title" id="guest-system-title">{@system.name}</h1>
-            <p :if={@system.description} class="alternera-page-lede">{@system.description}</p>
+          <div class="alternera-person-head">
+            <.alternera_avatar for={@system} size="lg" />
+            <div>
+              <h1 class="alternera-page-title" id="guest-system-title">{@system.name}</h1>
+              <p :if={@system.description} class="alternera-page-lede">{@system.description}</p>
+            </div>
           </div>
           <div class="alternera-page-actions">
             <.link

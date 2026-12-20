@@ -174,9 +174,7 @@
       <% {colour, words} = status_pill(@request.status) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
       <span class="inline-flex items-center gap-1.5">
-        <span class="alternera-avatar" aria-hidden="true">{initials(
-          person_name(@request.requester, "?")
-        )}</span>
+        <.alternera_avatar for={@request.requester} shape={:round} />
         <span>Requested by <strong>{person_name(@request.requester, "Unknown")}</strong>, {day(
           @request.inserted_at
         )}</span>
@@ -790,7 +788,7 @@
               id={"request-system-#{system.id}"}
             >
               <div class="flex items-start gap-2">
-                <span class="alternera-avatar" aria-hidden="true">{initials(system.name)}</span>
+                <.alternera_avatar for={system.system} shape={:square} size="sm" />
                 <div class="min-w-0 grow">
                   <.link
                     :if={system.system}

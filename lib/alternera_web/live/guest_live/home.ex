@@ -79,6 +79,7 @@ defmodule AlterneraWeb.GuestLive.Home do
     ~H"""
     <Layouts.guest
       flash={@flash}
+      current_user={@current_user}
       person={@person}
       tenants={@guest_tenants}
       tenant_id={@tenant_id}
@@ -179,7 +180,7 @@ defmodule AlterneraWeb.GuestLive.Home do
             id={"guest-system-#{system.id}"}
           >
             <div class="flex items-center gap-3">
-              <span class="alternera-avatar alternera-avatar-lg">{HomeLive.initials(system.name)}</span>
+              <.alternera_avatar for={system} size="sm" />
               <div>
                 <b>{system.name}</b>
                 <div class="alternera-home-who">{part_words(part)}</div>
@@ -218,9 +219,11 @@ defmodule AlterneraWeb.GuestLive.Home do
             id={"guest-client-#{card.client.id}"}
           >
             <div class="flex items-center gap-3">
-              <span class="alternera-avatar alternera-avatar-lg">{HomeLive.initials(
-                card.client.display_name
-              )}</span>
+              <.alternera_avatar
+                text={HomeLive.initials(card.client.display_name)}
+                shape={:square}
+                size="sm"
+              />
               <div>
                 <b>{card.client.display_name}</b>
                 <div class="alternera-home-who">You handle its keys</div>

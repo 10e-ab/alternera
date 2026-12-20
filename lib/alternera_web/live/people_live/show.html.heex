@@ -25,9 +25,12 @@
       lede_placeholder={"Say in one sentence who #{name} is to your integrations."}
     >
       <:lead>
-        <span class="alternera-avatar alternera-avatar-xl" aria-hidden="true">{initials(
-          @person.name
-        )}</span>
+        <PictureSetting.picture_button
+          id="person-picture"
+          for={@person}
+          target="person-picture-setting"
+          editable={picture_editable?(@person, @current_user, @can_admin)}
+        />
       </:lead>
       <:help><.help_link topic={:person_page} /></:help>
       <:actions>
@@ -53,6 +56,16 @@
           text={"About #{@person.name}, #{sub_line(@person)}: "}
         />
         <.actions_menu :if={@can_admin} id="person-actions" palette_scope="Person">
+          <:group>
+            <button
+              type="button"
+              id="person-open-picture"
+              class="alternera-menu-item"
+              phx-click={JS.push("open", target: "#person-picture-setting")}
+            >
+              Change the picture
+            </button>
+          </:group>
           <:group>
             <button
               type="button"
@@ -160,7 +173,7 @@
                         )
                       }
                     >
-                      {role.external_system.name}
+                      <.alternera_avatar for={role.external_system} />{role.external_system.name}
                     </.link>
                   </td>
                   <td>
@@ -857,4 +870,11 @@
       </aside>
     </div>
   </div>
+  <.live_component
+    :if={@person && picture_editable?(@person, @current_user, @can_admin)}
+    module={PictureSetting}
+    id="person-picture-setting"
+    record={@person}
+    actor={@current_user}
+  />
 </Layouts.app>

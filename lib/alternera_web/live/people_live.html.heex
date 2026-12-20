@@ -136,7 +136,7 @@
           <tr :for={person <- rows} id={"person-row-#{person.id}"}>
             <td>
               <div class="alternera-person-name">
-                <span class="alternera-avatar" aria-hidden="true">{initials(person.name)}</span>
+                <.alternera_avatar for={person} size="sm" />
                 <div>
                   <.link
                     class="alternera-row-link"

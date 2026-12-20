@@ -113,9 +113,44 @@ const STYLE_PROPS = [
   "letter-spacing",
 ];
 
+// The pictures of systems and people are linked by address in the page;
+// a saved file carries them as data URIs instead, so it looks the same
+// anywhere, and a PNG (drawn from the SVG as an image) shows them at all.
+const embedImages = async (copy) => {
+  const images = Array.from(copy.querySelectorAll("image"));
+  const cache = new Map();
+  await Promise.all(
+    images.map(async (image) => {
+      const href = image.getAttribute("href") || image.getAttribute("xlink:href");
+      if (!href || href.startsWith("data:")) return;
+      if (!cache.has(href)) {
+        cache.set(
+          href,
+          fetch(href, { credentials: "same-origin" })
+            .then((response) => (response.ok ? response.blob() : null))
+            .then(
+              (blob) =>
+                blob &&
+                new Promise((resolve) => {
+                  const reader = new FileReader();
+                  reader.onload = () => resolve(reader.result);
+                  reader.onerror = () => resolve(null);
+                  reader.readAsDataURL(blob);
+                }),
+            )
+            .catch(() => null),
+        );
+      }
+      const data = await cache.get(href);
+      if (data) image.setAttribute("href", data);
+      else image.remove();
+    }),
+  );
+};
+
 // A copy of the svg with each element's computed look written on it, so the
 // file looks the same outside the page (no stylesheet, no custom properties).
-const standalone = (svg) => {
+const standalone = async (svg) => {
   const copy = svg.cloneNode(true);
   const source = svg.querySelectorAll("*");
   const target = copy.querySelectorAll("*");
@@ -140,6 +175,7 @@ const standalone = (svg) => {
   rect.setAttribute("height", box.height);
   rect.setAttribute("fill", background || "#ffffff");
   copy.insertBefore(rect, copy.firstChild);
+  await embedImages(copy);
   return new XMLSerializer().serializeToString(copy);
 };
 
@@ -154,13 +190,13 @@ const download = (href, name) => {
 
 export const PictureExport = {
   mounted() {
-    this.el.addEventListener("click", (event) => {
+    this.el.addEventListener("click", async (event) => {
       const button = event.target.closest("[data-export]");
       if (!button) return;
       const svg = this.el.querySelector("svg[data-picture]");
       if (!svg) return;
       const name = this.el.dataset.name || "picture";
-      const text = standalone(svg);
+      const text = await standalone(svg);
 
       if (button.dataset.export === "svg") {
         const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
@@ -182,5 +218,81 @@ export const PictureExport = {
         image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
       }
     });
+  },
+};
+
+// PictureSetting: the drop zone of a picture's setting (components/
+// picture_setting.ex). A dropped or chosen file is checked for type and
+// size; a PNG or JPEG is cropped to its middle square and scaled to at
+// most 256 px, an SVG is sent as it is (the server cleans it). The result
+// goes to the component as base64 ("image"); a refusal as "image_refused".
+const PICTURE_SIDE = 256;
+
+export const PictureSetting = {
+  mounted() {
+    const input = this.el.querySelector("input[type=file]");
+    if (input) input.addEventListener("change", () => input.files[0] && this.take(input.files[0]));
+    this.el.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      this.el.setAttribute("data-over", "");
+    });
+    this.el.addEventListener("dragleave", () => this.el.removeAttribute("data-over"));
+    this.el.addEventListener("drop", (event) => {
+      event.preventDefault();
+      this.el.removeAttribute("data-over");
+      const file = event.dataTransfer && event.dataTransfer.files[0];
+      if (file) this.take(file);
+    });
+  },
+  refuse(reason) {
+    this.pushEventTo(this.el, "image_refused", { reason });
+  },
+  take(file) {
+    const system = this.el.dataset.owner === "system";
+    const limit = Number(this.el.dataset.limit);
+    const types = system ? ["image/png", "image/jpeg", "image/svg+xml"] : ["image/png", "image/jpeg"];
+    if (!types.includes(file.type)) {
+      return this.refuse(system ? "Choose a PNG, JPG or SVG file." : "Choose a PNG or JPG file.");
+    }
+    if (file.size > limit) {
+      return this.refuse(`The file is larger than ${limit >= 1048576 ? limit / 1048576 + " MB" : limit / 1024 + " KB"}.`);
+    }
+    const reader = new FileReader();
+    if (file.type === "image/svg+xml") {
+      reader.onload = () => this.send(reader.result.split(",")[1]);
+      reader.readAsDataURL(file);
+      return;
+    }
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const side = Math.min(image.naturalWidth, image.naturalHeight);
+        const out = Math.min(side, PICTURE_SIDE);
+        const canvas = document.createElement("canvas");
+        canvas.width = out;
+        canvas.height = out;
+        const context = canvas.getContext("2d");
+        context.imageSmoothingQuality = "high";
+        context.drawImage(
+          image,
+          (image.naturalWidth - side) / 2,
+          (image.naturalHeight - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          out,
+          out,
+        );
+        const type = file.type === "image/png" ? "image/png" : "image/jpeg";
+        this.send(canvas.toDataURL(type, 0.9).split(",")[1]);
+      };
+      image.onerror = () => this.refuse("The file could not be read as an image.");
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  },
+  send(data) {
+    this.pushEventTo(this.el, "image", { data });
   },
 };

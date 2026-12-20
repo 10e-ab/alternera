@@ -26,6 +26,8 @@ defmodule Alternera.Landscape.ExternalSystem do
     extensions: [AshPaperTrail.Resource],
     notifiers: [Alternera.Landscape.ChangedNotifier]
 
+  alias Alternera.Landscape.Avatar
+
   @kinds [:saas, :erp, :database, :partner_api, :internal_service, :other]
   @lifecycles [:planned, :active, :retiring, :retired]
   @criticalities [:low, :medium, :high, :critical]
@@ -41,7 +43,7 @@ defmodule Alternera.Landscape.ExternalSystem do
             :requires_yes,
             :callers
           ] ++
-            @prose
+            @prose ++ [:picture_kind, :picture_letters, :picture_icon, :picture_colour]
 
   @doc "The kinds of system, in the order a picker offers them."
   def kinds, do: @kinds
@@ -99,15 +101,41 @@ defmodule Alternera.Landscape.ExternalSystem do
         description "Endpoints to create with the system, each `%{host_pattern: …, environment_id: …}`."
       end
 
+      argument :picture_image, :map do
+        allow_nil? true
+        description "An uploaded image for the picture, `%{\"data\" => bytes}`: PNG, JPEG or SVG."
+      end
+
       # In the same transaction, through the endpoint's own create action,
       # so each one is checked (tier, ties) and versioned.
       change manage_relationship(:endpoints, type: :create)
+      change {Alternera.Landscape.Changes.SetPicture, owner: :system}
     end
 
     update :update do
       primary? true
       accept @fields
       require_atomic? false
+
+      argument :picture_image, :map do
+        allow_nil? true
+        description "An uploaded image for the picture, `%{\"data\" => bytes}`: PNG, JPEG or SVG."
+      end
+
+      change {Alternera.Landscape.Changes.SetPicture, owner: :system}
+    end
+
+    update :set_picture do
+      description "The system's picture: initials, an icon or an uploaded image, on a colour."
+      accept [:picture_kind, :picture_letters, :picture_icon, :picture_colour]
+      require_atomic? false
+
+      argument :picture_image, :map do
+        allow_nil? true
+        description "An uploaded image, `%{\"data\" => bytes}`: PNG, JPEG or SVG up to 256 KB."
+      end
+
+      change {Alternera.Landscape.Changes.SetPicture, owner: :system}
     end
 
     destroy :destroy do
@@ -156,6 +184,11 @@ defmodule Alternera.Landscape.ExternalSystem do
     validate string_length(:name, min: 1, max: 120)
 
     validate {Alternera.Landscape.Validations.Callers, []}
+
+    validate match(:picture_letters, ~r/\A[\p{L}\p{N}]{1,3}\z/u) do
+      where present(:picture_letters)
+      message "is one to three letters or digits"
+    end
 
     validate match(:key, ~r/\A[a-z0-9][a-z0-9_-]{0,63}\z/) do
       message "is 1 to 64 lower-case letters, digits, - or _, starting with a letter or digit"
@@ -263,6 +296,43 @@ defmodule Alternera.Landscape.ExternalSystem do
                     "as the system's calls to Alternera."
     end
 
+    attribute :picture_kind, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: Avatar.system_kinds()
+      description "What the system's picture is: initials, icon or image. Unset, its initials."
+    end
+
+    attribute :picture_letters, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 3
+      description "Up to three letters for the picture; unset, the first letters of the name."
+    end
+
+    attribute :picture_icon, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: Avatar.icons()
+      description "The generic icon the picture shows when `picture_kind` is icon."
+    end
+
+    attribute :picture_colour, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: Avatar.colours()
+      description "The colour behind the initials or icon; unset, one that follows from the name."
+    end
+
+    attribute :picture_digest, :string do
+      allow_nil? true
+      public? true
+      writable? false
+      constraints max_length: 64
+
+      description "The version of the uploaded image (`Landscape.PictureImage`); nil when there is none."
+    end
+
     timestamps()
   end
 
@@ -270,6 +340,11 @@ defmodule Alternera.Landscape.ExternalSystem do
     belongs_to :tenant, Alternera.Accounts.Tenant do
       allow_nil? false
       public? true
+    end
+
+    has_one :picture_image, Alternera.Landscape.PictureImage do
+      public? false
+      destination_attribute :external_system_id
     end
 
     has_many :endpoints, Alternera.Landscape.SystemEndpoint do

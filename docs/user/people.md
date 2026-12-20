@@ -71,6 +71,16 @@ the **Conversation** tab, where a message to them is written.
 **About** holds three short texts written in place: what the person
 decides, how to work with them, and anything good to know.
 
+A person's picture is round: their initials on a colour that follows from
+their name, until someone chooses otherwise. Click it beside the name, or
+**Change the picture** in **Actions**, to choose another colour for the
+initials or a **Photo**: a PNG or JPG of up to 1 MB, cropped to a circle in
+the browser and stored small (256 px). A colour means nothing. **Back to
+initials** removes the photo; deleting the person deletes it too. An
+admin sets anyone's picture, a person with a login their own, and a guest
+theirs under **My picture** in their menu. No picture is looked up
+elsewhere by the address.
+
 **Systems and roles** lists the person's part in each system with what it
 means and since when. Click the part to change it, or **No part** to take
 the person off the system. Choosing **Decides** for a system someone else
@@ -211,6 +221,9 @@ who already had a login here before the invitation keeps it, and the
 page says so. **Sign out everywhere** ends every session of theirs,
 the one they are in too.
 
+**My picture**, in the same menu, opens the dialog described in
+[A person's page](#a-persons-page): a colour for their initials or a photo.
+
 **What I am sent by mail**, in the same menu, shows the address mail
 goes to and the cards described in
 [What people are sent by mail](#what-people-are-sent-by-mail). Each change
@@ -290,8 +303,10 @@ ignores.
 
 Every member who can read the tenant's systems can read its people.
 Adding, changing and deleting people and their parts needs the
-`tenant_admin` role. The same rules hold over [MCP](mcp.md). People and
-their parts are part of a tenant's [export and import](import-export.md).
+`tenant_admin` role; a person with a login, a guest too, also sets their
+own picture. The same rules hold over [MCP](mcp.md). People, their parts
+and their pictures (a photo inside the file) are part of a tenant's
+[export and import](import-export.md).
 
 ## What people are sent by mail
 
@@ -318,6 +333,10 @@ Each person in People chooses, for each kind of mail, whether it comes
 Two mails always go at once and cannot be turned off: the sign-in link
 they ask for, and the mail that their login was taken away or their part
 in a system changed.
+
+A mail sent at once about something a person wrote shows the writer's
+photo beside the text, inside the mail itself, when they have one. The
+morning summary is text only.
 
 The morning summary is one mail with everything kept for it, grouped as
 waiting, alerts, conversations and requests done. It goes at 07:00 on
