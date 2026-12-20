@@ -47,7 +47,12 @@ defmodule Alternera.Mcp.SessionToolsDisabledTenantTest do
     %{user | __metadata__: Map.put(user.__metadata__ || %{}, :api_key, api_key)}
   end
 
-  defp run_action(action, args, actor, context \\ %{session_id: "test-session"}) do
+  # The session store is one ETS table for the whole VM, and a session id
+  # stays with the user who first switched it: a fixed id would be owned by
+  # an earlier test's user, so every call gets an id of its own.
+  defp run_action(action, args, actor) do
+    context = %{session_id: "test-session-#{System.unique_integer([:positive])}"}
+
     SessionTools
     |> Ash.ActionInput.for_action(action, args, actor: actor, context: context)
     |> Ash.run_action()
