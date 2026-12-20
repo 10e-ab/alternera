@@ -65,7 +65,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
           last_classical_at: DateTime.t() | nil,
           would_refuse: non_neg_integer(),
           uncovered: non_neg_integer(),
-          policy_hosts: [String.t()]
+          policy_hosts: [String.t()],
+          site_hosts: [String.t()]
         }
 
   @type entry :: %{
@@ -89,7 +90,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   @pq "COALESCE(key_exchange ILIKE '%mlkem%' OR key_exchange ILIKE '%kyber%', false)"
   @tls13 "tls_version IN ('TLS 1.3', 'TLSv1.3')"
 
-  defp sql({host, port, table, only, uncovered, policy_host}) do
+  defp sql({host, port, table, only, uncovered, policy_host, site}) do
     """
     SELECT LOWER(#{host}), #{port}::bigint,
            COUNT(*) FILTER (WHERE #{@pq})::bigint,
@@ -101,7 +102,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
            MAX(connected_at) FILTER (WHERE NOT #{@pq} AND (key_exchange IS NOT NULL OR NOT #{@tls13})),
            COUNT(*) FILTER (WHERE key_exchange_would_refuse)::bigint,
            COUNT(*) FILTER (WHERE #{uncovered})::bigint,
-           ARRAY_AGG(DISTINCT LOWER(#{policy_host})) FILTER (WHERE NOT #{uncovered})
+           ARRAY_AGG(DISTINCT LOWER(#{policy_host})) FILTER (WHERE NOT #{uncovered} AND NOT #{site}),
+           ARRAY_AGG(DISTINCT LOWER(#{policy_host})) FILTER (WHERE NOT #{uncovered} AND #{site})
     FROM #{table}
     WHERE #{HostTrafficSummary.window_sql()}
       AND tls_version IS NOT NULL AND tls_version <> ''
@@ -123,16 +125,20 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   # (passthrough, whose TLS is the client's with the upstream, and the secure
   # ingress's outer handshake, `tls_to_proxy`), and the name the policy
   # looked the mode up by, which for an inbound connection is its SNI first,
-  # not the host the row is listed under.
+  # not the host the row is listed under. The last says whether the row is
+  # the reverse door's (`auth_method` `reverse_site`, which only that door
+  # writes): its names are looked up with the site's own setting, the
+  # forward door's with the tenant's alone (`site_hosts`).
+  @reverse_door "COALESCE(auth_method = 'reverse_site', false)"
   @upstream_sources [
-    {"host", "port", "outbound_connections", "", "false", "host"},
+    {"host", "port", "outbound_connections", "", "false", "host", "false"},
     {"target_host", "target_port", "inbound_connections", "AND connection_type = 'passthrough'",
-     "true", "target_host"}
+     "true", "target_host", "false"}
   ]
   @inbound_sources [
     {"COALESCE(NULLIF(target_host, ''), sni_hostname)", "target_port", "inbound_connections",
      "AND connection_type <> 'passthrough'", "COALESCE(tls_to_proxy, false)",
-     "COALESCE(NULLIF(sni_hostname, ''), target_host)"}
+     "COALESCE(NULLIF(sni_hostname, ''), target_host)", @reverse_door}
   ]
 
   @clients_sql """
@@ -172,6 +178,62 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     {"host", "outbound_connections", "upstream"},
     {"COALESCE(NULLIF(sni_hostname, ''), target_host)", "inbound_connections", "client"}
   ]
+
+  # One reverse site's client connections on the reverse door, matched by
+  # SNI to its exact hostnames ($5) and its `*.suffix` hostnames as LIKE
+  # patterns ($6). No other site can hold a name these cover: a save refuses
+  # a hostname that overlaps another site's (`ReverseSite.Changes.ManageHostnames`).
+  @site_sql """
+  SELECT COUNT(*)::bigint,
+         COUNT(*) FILTER (WHERE #{@pq})::bigint,
+         COUNT(*) FILTER (WHERE key_exchange_would_refuse)::bigint,
+         COUNT(DISTINCT COALESCE(client_id::text, client_ip))
+           FILTER (WHERE key_exchange_would_refuse)::bigint
+  FROM inbound_connections
+  WHERE #{HostTrafficSummary.window_sql()}
+    AND tls_version IS NOT NULL AND tls_version <> ''
+    AND #{@reverse_door}
+    AND connection_type <> 'passthrough'
+    AND NOT COALESCE(tls_to_proxy, false)
+    AND (LOWER(sni_hostname) = ANY($5) OR LOWER(sni_hostname) LIKE ANY($6))
+  """
+
+  @doc """
+  A reverse site's TLS client connections on the reverse door over
+  `from..to`, by the SNI its `hostnames` match: `connections`, how many were `post_quantum`, how many
+  the policy marked as `would_refuse` (Require in report-only mode) and
+  from how many `refused_clients` (a client id, else an address). A
+  handshake that Require refused is not recorded, so it is not counted.
+  """
+  @spec site_summary(binary(), [String.t()], DateTime.t(), DateTime.t()) ::
+          {:ok, map()} | {:error, term()}
+  def site_summary(tenant_id, hostnames, %DateTime{} = from, %DateTime{} = to) do
+    hosts = Enum.map(hostnames, &String.downcase/1)
+    {wildcards, exact} = Enum.split_with(hosts, &String.starts_with?(&1, "*."))
+    patterns = Enum.map(wildcards, fn "*" <> suffix -> "%" <> like_escape(suffix) end)
+    params = HostTrafficSummary.window_params(tenant_id, from, to) ++ [exact, patterns]
+
+    query_site_summary(params)
+  end
+
+  defp query_site_summary(params) do
+    case Repo.query(@site_sql, params) do
+      {:ok, %{rows: [[connections, post_quantum, would_refuse, refused_clients]]}} ->
+        {:ok,
+         %{
+           connections: connections,
+           post_quantum: post_quantum,
+           would_refuse: would_refuse,
+           refused_clients: refused_clients
+         }}
+
+      {:error, error} = failure ->
+        Logger.error("Key exchange site summary failed: #{inspect(error)}")
+        failure
+    end
+  end
+
+  defp like_escape(text), do: String.replace(text, ["\\", "%", "_"], &("\\" <> &1))
 
   @doc """
   The tenant's TLS hosts over `from..to`, one row per direction and host,
@@ -219,7 +281,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
          last,
          would_refuse,
          uncovered,
-         policy_hosts
+         policy_hosts,
+         site_hosts
        ]) do
     %{
       direction: direction,
@@ -234,7 +297,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
       last_classical_at: utc(last),
       would_refuse: would_refuse,
       uncovered: uncovered,
-      policy_hosts: policy_hosts || []
+      policy_hosts: policy_hosts || [],
+      site_hosts: site_hosts || []
     }
   end
 
@@ -253,7 +317,8 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
         direction: direction,
         host: host,
         ports: rows |> Enum.flat_map(& &1.ports) |> Enum.uniq() |> Enum.sort(),
-        policy_hosts: rows |> Enum.flat_map(& &1.policy_hosts) |> Enum.uniq() |> Enum.sort()
+        policy_hosts: rows |> Enum.flat_map(& &1.policy_hosts) |> Enum.uniq() |> Enum.sort(),
+        site_hosts: rows |> Enum.flat_map(& &1.site_hosts) |> Enum.uniq() |> Enum.sort()
       })
     end)
     |> Enum.sort_by(&{&1.direction, &1.host})
@@ -487,14 +552,17 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
   upstream host, `:client` for an inbound one), with the exception pattern
   that sets it, and `%{mode: :not_covered}` when some of its connections are
   ones the policy does not cover. An entry gets its hosts' policies without
-  repeats. Most hosts have one.
+  repeats. Most hosts have one. `site_of` gives the reverse site that
+  serves a client host, or nil: a site's own setting applies to the names
+  its reverse-door connections were for (`site_hosts`,
+  `KeyExchangePolicy.site_mode_for/3`), not to the forward door's.
 
   The mode is today's, the `would_refuse` counts are what the window
   recorded: a host marked under Require in report-only mode keeps its marks
   after the policy changes.
   """
-  @spec with_policy([entry()], map()) :: [map()]
-  def with_policy(entries, settings) do
+  @spec with_policy([entry()], map(), (String.t() -> map() | nil)) :: [map()]
+  def with_policy(entries, settings, site_of \\ fn _host -> nil end) do
     exceptions = Map.get(settings, :key_exchange_exceptions, [])
 
     Enum.map(entries, fn entry ->
@@ -502,7 +570,7 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
 
       hosts =
         Enum.map(entry.hosts, fn host ->
-          Map.put(host, :policies, host_policies(host, settings, exceptions, direction))
+          Map.put(host, :policies, host_policies(host, settings, exceptions, direction, site_of))
         end)
 
       entry
@@ -511,13 +579,19 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     end)
   end
 
-  defp host_policies(host, settings, exceptions, direction) do
+  defp host_policies(host, settings, exceptions, direction, site_of) do
+    # The forward door's names follow the tenant; the reverse door's the
+    # site that served them (`site_hosts`).
+    named =
+      Enum.map(host.policy_hosts, &{&1, fn _name -> nil end}) ++
+        Enum.map(Map.get(host, :site_hosts, []), &{&1, site_of})
+
     covered =
-      Enum.map(host.policy_hosts, fn name ->
+      Enum.map(named, fn {name, site_of} ->
         exception = KeyExchangePolicy.exception_for(exceptions, direction, name)
 
         %{
-          mode: KeyExchangePolicy.mode_for(settings, direction, name),
+          mode: host_mode(settings, direction, name, site_of),
           exception: exception && exception["pattern"]
         }
       end)
@@ -525,6 +599,18 @@ defmodule Alternera.Landscape.KeyExchangeInventory do
     uncovered = if host.uncovered > 0, do: [%{mode: :not_covered, exception: nil}], else: []
     Enum.uniq(covered ++ uncovered)
   end
+
+  # A client host a reverse site serves is under the site's own setting,
+  # when it has one.
+  defp host_mode(settings, :client, name, site_of) do
+    case site_of.(name) do
+      %{} = site -> KeyExchangePolicy.site_mode_for(settings, site, name)
+      nil -> KeyExchangePolicy.mode_for(settings, :client, name)
+    end
+  end
+
+  defp host_mode(settings, direction, name, _site_of),
+    do: KeyExchangePolicy.mode_for(settings, direction, name)
 
   # The inventory says inbound, the policy says client: the same leg, the
   # client's connection to the proxy.

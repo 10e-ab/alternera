@@ -530,6 +530,10 @@ defmodule Alternera.Proxy.SiteCache do
       # against. Decoded here once per refresh, not per handshake.
       client_certificate: site.client_certificate,
       client_cas: client_cas(site),
+      # The site's own client key exchange setting, nil to follow the
+      # tenant; read per handshake by `KeyExchangePolicy.site_mode/3`.
+      key_exchange_client: site.key_exchange_client,
+      key_exchange_client_report_only: site.key_exchange_client_report_only,
       hostname: hostname_row.hostname
     }
     |> put_security_policy()

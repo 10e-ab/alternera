@@ -186,8 +186,12 @@ defmodule Alternera.Assistant.ContextBudget do
     # task's priority, estimate, steps and what it waits on, and
     # update_task a comment, with the descriptions cut to the minimum;
     # about 325 bytes (201,525 and 239,930 measured).
-    config_only: %{tools: 201_600, count: 279},
-    masked: %{tools: 240_000, count: 321},
+    # 201,950 and 240,350 on 2026-12-20: create_reverse_site's and
+    # update_reverse_site's key_exchange_client, a site's own client key
+    # exchange setting in one argument with its description cut to the
+    # minimum; about 340 bytes.
+    config_only: %{tools: 201_950, count: 279},
+    masked: %{tools: 240_350, count: 321},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

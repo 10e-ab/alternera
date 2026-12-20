@@ -29,6 +29,7 @@ defmodule Alternera.Integration.ReverseProxyRecordingTest do
 
   import Alternera.TestHelpers
 
+  alias Alternera.Proxy.SiteCache
   alias Alternera.RateLimiting.RateLimitChecker
   alias Alternera.ReverseProxyTestHelpers, as: RP
   alias Alternera.Testing.Test, as: MockTest
@@ -285,6 +286,84 @@ defmodule Alternera.Integration.ReverseProxyRecordingTest do
         end,
         timeout: 10_000
       )
+    end
+  end
+
+  describe "a site's own client key exchange setting" do
+    defp set_site_key_exchange(ctx, setting, report_only) do
+      {:ok, _} =
+        ctx.site
+        |> Ash.Changeset.for_update(:update, %{
+          key_exchange_client: setting,
+          key_exchange_client_report_only: report_only
+        })
+        |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
+
+      :ok = SiteCache.refresh()
+    end
+
+    defp classical_client(ctx),
+      do:
+        RP.open_tls_client(ctx.tls_port,
+          sni: ctx.host,
+          alpn: ["http/1.1"],
+          ssl: [supported_groups: [:x25519]]
+        )
+
+    test "Require in report-only lets a classical client through and marks it", ctx do
+      # The tenant prefers; the site's own setting is what marks the row.
+      set_site_key_exchange(ctx, :require, true)
+
+      {:ok, %{transport: :ssl, socket: sock}} = classical_client(ctx)
+
+      :ok =
+        :ssl.send(
+          sock,
+          "GET /site-report HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+        )
+
+      assert ssl_recv_response(sock) =~ "HTTP/1.1 200"
+      :ssl.close(sock)
+
+      inbound_id =
+        assert_eventually(
+          fn ->
+            assert [[id] | _] =
+                     exchange_rows(ctx.tenant.id, "/site-report", "inbound_connection_id")
+
+            assert id != nil
+            id
+          end,
+          timeout: 10_000
+        )
+
+      assert_eventually(
+        fn ->
+          assert [[true]] =
+                   traffic_query(
+                     "SELECT key_exchange_would_refuse FROM inbound_connections WHERE id = $1",
+                     [inbound_id]
+                   )
+        end,
+        timeout: 10_000
+      )
+    end
+
+    @tag capture_log: true
+    test "Require enforced refuses a classical client in the handshake", ctx do
+      set_site_key_exchange(ctx, :require, false)
+
+      assert {:error, _reason} = classical_client(ctx)
+
+      # A client that offers the hybrid still gets through.
+      {:ok, %{transport: :ssl, socket: sock}} =
+        RP.open_tls_client(ctx.tls_port, sni: ctx.host, alpn: ["http/1.1"])
+
+      :ok =
+        :ssl.send(sock, "GET /site-pq HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n")
+
+      assert ssl_recv_response(sock) =~ "HTTP/1.1 200"
+      :ssl.close(sock)
     end
   end
 

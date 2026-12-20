@@ -672,6 +672,7 @@ defmodule Alternera.ReverseProxy.Ingress do
       |> maybe_put(:sni_hostname, meta[:sni_hostname])
       |> maybe_put(:alpn_protocol, meta[:alpn_protocol])
       |> maybe_put(:client_offered_post_quantum, meta[:client_offered_post_quantum])
+      |> maybe_put(:key_exchange_mode, meta[:key_exchange_mode])
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue

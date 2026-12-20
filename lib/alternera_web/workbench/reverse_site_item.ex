@@ -45,7 +45,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   import AlterneraWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias AlterneraWeb.Components.EnvironmentTag
-  alias AlterneraWeb.TenantShow.{ReverseSiteForm, ReverseSitesTab, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ReverseSiteForm, ReverseSitesTab, SiteKeyExchange, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.EditorActions
 
@@ -235,7 +235,12 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
       environments: EnvironmentTag.stages(tenant_id, current_user),
       server_certificates: ReverseSiteForm.load_certificates(tenant_id, current_user),
       trusted_issuers: ReverseSiteForm.load_trusted_issuers(tenant_id, current_user),
-      usage_plans: UsagePlansTab.load_plans(tenant_id, current_user)
+      usage_plans: UsagePlansTab.load_plans(tenant_id, current_user),
+      # The tenant's settings, for what the site's key exchange choice
+      # inherits and what an exception overrides, and the site's last days
+      # of client connections.
+      settings: Alternera.Settings.get_settings(tenant_id),
+      key_exchange_summary: SiteKeyExchange.summary(tenant_id, site)
     }
   end
 
@@ -827,6 +832,13 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         class="font-mono"
         phx-debounce="300"
         help="The CA certificates a client certificate must chain to. Needs a server certificate."
+      />
+
+      <SiteKeyExchange.site_field
+        form={@state.form}
+        settings={@state.settings}
+        summary={@state.key_exchange_summary}
+        prefix={@prefix}
       />
     </.section>
     """

@@ -380,6 +380,30 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert read_all(Client, ctx.target) == []
   end
 
+  test "an update sets a site back to the tenant's key exchange setting", ctx do
+    zip = export!(ctx.source)
+
+    {:ok, _} =
+      Importer.apply_import(zip, ctx.target.id, :create_only, secrets: %{"TOKEN" => "x"})
+
+    [site] = read_all(ReverseSite, ctx.target)
+
+    site
+    |> Ash.Changeset.for_update(
+      :update,
+      %{key_exchange_client: :require, key_exchange_client_report_only: false},
+      tenant: ctx.target.id
+    )
+    |> Ash.update!(authorize?: false)
+
+    # The source's site follows the tenant: its file says null.
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+
+    assert [%{key_exchange_client: nil, key_exchange_client_report_only: true}] =
+             read_all(ReverseSite, ctx.target)
+  end
+
   test "a short document keeps what it leaves out, and is no change applied twice", ctx do
     hostname = "short-#{System.unique_integer([:positive])}.example.test"
 

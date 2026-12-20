@@ -13,6 +13,67 @@ defmodule Alternera.SSL.KeyExchangePolicyTest do
   defp exception(pattern, direction, setting),
     do: %{"pattern" => pattern, "direction" => direction, "setting" => setting, "reason" => "r"}
 
+  describe "site_mode_for/3" do
+    @client_report %{key_exchange_client: :require, key_exchange_client_report_only: true}
+
+    test "a site with no setting of its own follows the tenant's client setting" do
+      assert KeyExchangePolicy.site_mode_for(@client_report, %{}, "shop.example") == :report
+
+      assert KeyExchangePolicy.site_mode_for(
+               @client_report,
+               %{key_exchange_client: nil, key_exchange_client_report_only: false},
+               "shop.example"
+             ) == :report
+
+      assert KeyExchangePolicy.site_mode_for(nil, %{}, "shop.example") == :prefer
+    end
+
+    test "a site's own setting wins over the tenant's, with its own report-only flag" do
+      prefer = %{key_exchange_client: :prefer, key_exchange_client_report_only: true}
+      report = %{key_exchange_client: :require, key_exchange_client_report_only: true}
+      enforced = %{key_exchange_client: :require, key_exchange_client_report_only: false}
+
+      assert KeyExchangePolicy.site_mode_for(@client_report, prefer, "shop.example") == :prefer
+      assert KeyExchangePolicy.site_mode_for(%{}, report, "shop.example") == :report
+      assert KeyExchangePolicy.site_mode_for(%{}, enforced, "shop.example") == :require
+      assert KeyExchangePolicy.site_mode_for(nil, enforced, "shop.example") == :require
+    end
+
+    test "a client exception for the host wins over the site's own setting" do
+      settings = %{
+        key_exchange_exceptions: [
+          exception("*.bank.example", "client", "require"),
+          exception("old.bank.example", "client", "classical_only"),
+          exception("api.bank.example", "upstream", "allow_classical")
+        ]
+      }
+
+      prefer = %{key_exchange_client: :prefer}
+
+      assert KeyExchangePolicy.site_mode_for(settings, prefer, "cards.bank.example") == :require
+
+      assert KeyExchangePolicy.site_mode_for(settings, prefer, "old.bank.example") ==
+               :classical_only
+
+      # An upstream exception does not touch a client.
+      assert KeyExchangePolicy.site_mode_for(settings, prefer, "api.bank.example") == :require
+      assert KeyExchangePolicy.site_mode_for(settings, prefer, "shop.example") == :prefer
+    end
+
+    test "site_setting/1 says whether a site has a setting of its own" do
+      assert KeyExchangePolicy.site_setting(%{key_exchange_client: nil}) == nil
+      assert KeyExchangePolicy.site_setting(%{}) == nil
+
+      assert KeyExchangePolicy.site_setting(%{key_exchange_client: :require}) ==
+               {:require, true}
+
+      assert KeyExchangePolicy.site_setting(%{
+               key_exchange_client: :require,
+               key_exchange_client_report_only: false
+             }) == {:require, false}
+    end
+  end
+
   describe "mode_for/3" do
     test "Prefer is the default, and a tenant with no settings is Prefer" do
       assert KeyExchangePolicy.mode_for(%{}, :upstream, "api.example.com") == :prefer

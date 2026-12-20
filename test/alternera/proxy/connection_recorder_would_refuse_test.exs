@@ -104,6 +104,17 @@ defmodule Alternera.Proxy.ConnectionRecorderWouldRefuseTest do
     assert inbound(tenant, %{tls_to_proxy: true}) == nil
   end
 
+  test "a reverse site's connection is marked by the mode its handshake ran under",
+       %{tenant: tenant} do
+    # The tenant requires report-only; a site that prefers marks nothing,
+    # and one in report-only marks what the tenant alone would not.
+    assert inbound(tenant, %{key_exchange_mode: :prefer}) == nil
+    assert inbound(tenant, %{key_exchange_mode: :report})
+
+    assert inbound(tenant, %{key_exchange_mode: :report, key_exchange: "x25519mlkem768"}) ==
+             nil
+  end
+
   test "nothing is marked while the tenant prefers post-quantum" do
     tenant = create_tenant()
     Settings.update_tenant_settings(tenant.id, tenant)

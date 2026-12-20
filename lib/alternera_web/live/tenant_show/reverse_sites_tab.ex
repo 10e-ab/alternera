@@ -17,7 +17,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   alias Alternera.Settings.Defaults
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
-  alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, SiteKeyExchange, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
 

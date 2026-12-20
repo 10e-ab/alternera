@@ -885,6 +885,17 @@ direction's setting gives `:prefer`, or for Require `:report` with
 report-only on and `:require` with it off. A leg with no tenant is
 `:prefer`.
 
+A reverse site can set the client direction for itself: `ReverseSite`'s
+`key_exchange_client` (`nil` to follow the tenant, `:prefer` or
+`:require`) and `key_exchange_client_report_only` (`true` by default), which
+`Proxy.SiteCache` copies into each of the site's vhost entries.
+`KeyExchangePolicy.site_mode/3` takes the tenant, the entry and the SNI:
+an exception for the host decides first, as above, then the site's own
+setting (`site_setting/1`, `{setting, report_only}` or `nil`), then the
+tenant's client setting. A change reaches the next handshake on the
+cache's refresh; it does not enter the entry's `security_policy` hash, so
+open connections keep theirs.
+
 The modes become `:ssl` options. `:prefer` and `:report` keep OTP's
 groups, which offer `x25519mlkem768` first; `:require` sets
 `versions: [:"tlsv1.3"]` and `supported_groups` to the hybrids OTP has of
@@ -918,12 +929,16 @@ Where each direction is applied:
   `SettingsCache`'s `@upstream_trust_keys`, so a change retires the
   tenant's pools and holders like a verification change.
 * *Client*, reverse site: `ReverseProxy.Listener` already pauses at the
-  hello. Under `:require` a hello whose groups include no post-quantum one
+  hello, with the site's entry from `SiteCache.match/1`, and takes the mode
+  from `site_mode/3`. Under `:require` a hello whose groups include no post-quantum one
   is cancelled before a certificate is served, with
   `[:alternera, :reverse_proxy, :handshake_refused]` and reason
   `:key_exchange_required`; otherwise the mode's options join the
   `:ssl.handshake_continue/3` options, which OTP applies to the server's
-  choice of version and group.
+  choice of version and group. The mode rides in the connection's TLS
+  metadata as `key_exchange_mode` to `ReverseProxy.Ingress`, which passes it
+  to `ConnectionRecorder.record_inbound_open/1`, so the row is marked by the
+  mode the handshake ran under, the site's included.
 * *Client*, intercepted `CONNECT`: `Connect.perform_ssl_handshake` and the
   secure ingress's inner handshake (`inner_tls_options/4`) take the mode
   for the `CONNECT` host, so under `:require` a client with no hybrid group
@@ -941,11 +956,23 @@ marks with the rest of each inventory row instead, so they land on the
 host the row lists (an inbound one is its target host first) and the tile
 counts the same hosts as the rows. Each row also counts the connections
 the policy does not cover (the two above) and keeps the names the policy
-looked it up by, and `KeyExchangeInventory.with_policy/2` puts on each
+looked it up by, and `KeyExchangeInventory.with_policy/3` puts on each
 host its mode as the policy stands now for each of those names
-(`mode_for/3`, the inventory's `:inbound` read as `:client`), with the
+(`mode_for/3`, the inventory's `:inbound` read as `:client`). A name the
+reverse door's connections were for (`site_hosts`: rows whose
+`auth_method` is `reverse_site`, which only `ReverseProxy.Ingress`
+writes) goes through `site_mode_for/3` instead when one of the tenant's
+reverse sites serves it, found with `SiteCache.match/1`; the forward
+door's own TLS with a client going to the same name stays under the
+tenant's setting. Each comes with the
 exception pattern that sets it, and `:not_covered` when it had
-connections the policy does not cover. The Monitor reads the row's own `key_exchange_would_refuse`
+connections the policy does not cover. The site editor's summary is
+`KeyExchangeInventory.site_summary/4`: a site's TLS client connections of
+the last 7 days on the reverse door (`auth_method` `reverse_site`) whose
+SNI is one of its exact hostnames or falls under one
+of its `*.` hostnames, with the post-quantum ones, the marked ones and the
+clients (a client id, else an address) they came from; a handshake that
+Require refused leaves no row, so it is not counted. The Monitor reads the row's own `key_exchange_would_refuse`
 for its *Would refuse* pill, which live rows get from the recorder's
 broadcast.
 

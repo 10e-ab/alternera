@@ -46,6 +46,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "server_certificate_id" => "",
       "client_certificate" => "off",
       "client_ca_pem" => "",
+      "key_exchange_client" => "tenant",
+      "key_exchange_client_report_only" => "true",
       "sign_in" => "open",
       "sign_in_methods" => ["api_key"],
       "api_key_header" => "",
@@ -92,6 +94,16 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "pass_token_upstream" => to_string(site.pass_token_upstream == true)
     }
     |> Map.merge(usage_plan_form(site))
+    |> Map.merge(key_exchange_form(site))
+  end
+
+  # The site's own client key exchange setting; "tenant" when it has none.
+  defp key_exchange_form(site) do
+    %{
+      "key_exchange_client" => to_string(site.key_exchange_client || :tenant),
+      "key_exchange_client_report_only" =>
+        to_string(site.key_exchange_client_report_only != false)
+    }
   end
 
   # The usage plans and the environment: the site's other references.
@@ -149,6 +161,22 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       hostnames: hostnames
     })
     |> Map.merge(client_certificate_attrs(params))
+    |> Map.merge(key_exchange_attrs(params))
+  end
+
+  # "Tenant setting" is nil, the site following the tenant. Report only
+  # matters only under Require; it is kept as posted otherwise, so switching
+  # back to Require brings the choice back.
+  defp key_exchange_attrs(params) do
+    %{
+      key_exchange_client:
+        case params["key_exchange_client"] do
+          "prefer" -> :prefer
+          "require" -> :require
+          _tenant -> nil
+        end,
+      key_exchange_client_report_only: params["key_exchange_client_report_only"] != "false"
+    }
   end
 
   # "Off" sends no bundle, which also clears a stored one on an edit, the

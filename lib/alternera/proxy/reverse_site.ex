@@ -125,6 +125,8 @@ defmodule Alternera.Proxy.ReverseSite do
       :upstream_http2_connections,
       :client_certificate,
       :client_ca_pem,
+      :key_exchange_client,
+      :key_exchange_client_report_only,
       :environment_id,
       :hostnames,
       :inserted_at,
@@ -159,6 +161,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :upstream_http2_connections,
         :client_certificate,
         :client_ca_pem,
+        :key_exchange_client,
+        :key_exchange_client_report_only,
         :sign_in,
         :sign_in_methods,
         :api_key_header,
@@ -217,6 +221,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :upstream_http2_connections,
         :client_certificate,
         :client_ca_pem,
+        :key_exchange_client,
+        :key_exchange_client_report_only,
         :sign_in,
         :sign_in_methods,
         :api_key_header,
@@ -535,6 +541,25 @@ defmodule Alternera.Proxy.ReverseSite do
       constraints max_length: 262_144
 
       description "PEM bundle of the CA certificates a client certificate must chain to. Needed unless client_certificate is off."
+    end
+
+    # Read by the TLS listener per handshake through the site cache entry
+    # (`KeyExchangePolicy.site_mode/3`): a host exception wins over it, and
+    # it wins over the tenant's client setting.
+    attribute :key_exchange_client, :atom do
+      allow_nil? true
+      public? true
+      constraints one_of: [:prefer, :require]
+
+      description "This site's own post-quantum key exchange setting for its clients: prefer accepts a classical client, require refuses a client whose hello offers no hybrid group or that cannot do TLS 1.3. Empty follows the tenant's client setting. A host exception for one of the site's hostnames wins over it."
+    end
+
+    attribute :key_exchange_client_report_only, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "With key_exchange_client require: true lets every client through and marks the ones require would refuse; false refuses them in the handshake."
     end
 
     # A plain id, not a `belongs_to`: `Testing.Environment` sits in a

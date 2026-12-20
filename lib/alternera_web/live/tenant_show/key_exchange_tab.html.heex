@@ -18,7 +18,8 @@
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-5 max-w-3xl">
         A hybrid key exchange (X25519 plus ML-KEM) keeps recorded traffic safe from a future
         quantum computer. Each side of the proxy is negotiated on its own, so an upstream can be
-        post-quantum while an older client stays as it is.
+        post-quantum while an older client stays as it is. A host exception wins over a site's
+        own setting, and a site's own setting wins over the client setting here.
       </p>
 
       <div class="grid gap-6 lg:grid-cols-2">
@@ -84,7 +85,7 @@
           <legend class="text-sm font-semibold text-gray-900 dark:text-white mb-3">
             Client connections
             <span class="font-normal text-gray-500 dark:text-gray-400">
-              (sites and the forward proxy's TLS to clients)
+              (the forward proxy's TLS to clients, and sites that follow the tenant)
             </span>
           </legend>
           <div class="space-y-3">
@@ -134,6 +135,37 @@
                 label="Report only: mark the connection, do not refuse it"
               />
             </div>
+          </div>
+          <div
+            :if={@own_sites != []}
+            id="key-exchange-own-sites"
+            class="mt-4 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2"
+          >
+            <p class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Sites with their own setting
+            </p>
+            <table class="alternera-table alternera-table-plain text-sm">
+              <tbody>
+                <tr :for={{site, mode} <- @own_sites} id={"key-exchange-own-site-#{site.id}"}>
+                  <td>
+                    <button
+                      type="button"
+                      phx-click="open_site"
+                      phx-value-id={site.id}
+                      phx-target={@myself}
+                      class="text-blue-700 dark:text-blue-300 hover:underline text-left"
+                    >
+                      {site.name}
+                    </button>
+                  </td>
+                  <td class="whitespace-nowrap">
+                    <.alternera_badge color={SiteKeyExchange.mode_color(mode)}>
+                      {SiteKeyExchange.mode_label(mode)}
+                    </.alternera_badge>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </fieldset>
       </div>
@@ -188,7 +220,8 @@
   >
     <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-1">Exceptions by host</h2>
     <p class="text-sm text-gray-600 dark:text-gray-300 mb-4 max-w-3xl">
-      A host that matches an exception uses its setting instead of the one above. A pattern is a
+      A host that matches an exception uses its setting instead of a site's own setting or the
+      one above. A pattern is a
       host (<code>legacy.example.com</code>) or <code>*.example.com</code>, every host below
       example.com; an exact host wins over a wildcard. Turning post-quantum off is only possible
       here, for a host, and every exception needs a reason.
