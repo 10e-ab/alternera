@@ -39,6 +39,12 @@ defmodule Alternera.ExportImport.IntakeRecords do
   test name; the import names the tenant's test of those names (the
   archive's pipelines and tests land before the intakes), and leaves out
   one the tenant lacks.
+  A request carries its versions and coming changes (format 26, each with
+  why, who by email, source and what it changed; systems in a change by
+  key), its version numbers, its draft change, and each link the version
+  it is built against; a type version carries what changes the decision.
+  A document from before format 26 names the old statuses "needs
+  information" and "done": they import as submitted and built.
   An intake the tenant already has (the same id, or the same type, title
   and submission time) is left as it is: an intake is a record of what
   happened, so an import never changes one. One whose type or version is
@@ -112,7 +118,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp read_intakes(_tenant_id, false), do: {:ok, []}
 
   defp read_intakes(tenant_id, true),
-    do: read(Intake, tenant_id, load: [:intake_type, :intake_type_version, :events, :links])
+    do:
+      read(Intake, tenant_id,
+        load: [:intake_type, :intake_type_version, :events, :links, :versions, :draft_change]
+      )
 
   defp read(resource, tenant_id, opts) do
     resource
@@ -137,7 +146,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
       Enum.flat_map(types, fn type -> Enum.map(type.versions, & &1.author_id) end) ++
         Enum.flat_map(intakes, fn intake ->
           [intake.requester_id, intake.assignee_id] ++
-            Enum.flat_map(intake.events, &[&1.actor_id, &1.details["assignee_id"]])
+            Enum.flat_map(intake.events, &[&1.actor_id, &1.details["assignee_id"]]) ++
+            Enum.map(intake.versions, & &1.saved_by_id) ++
+            [intake.draft_change && intake.draft_change.started_by_id]
         end)
 
     case ids |> Enum.filter(&is_binary/1) |> Enum.uniq() do
@@ -175,6 +186,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
             "number" => version.number,
             "fields" => version.fields,
             "note" => version.note,
+            "decision_keys" => version.decision_keys,
             "author" => Map.get(emails, version.author_id),
             "created_at" => time(version.inserted_at)
           })
@@ -241,11 +253,76 @@ defmodule Alternera.ExportImport.IntakeRecords do
             "kind" => to_string(link.kind),
             "target_id" => link.target_id,
             "name" => link.target_name,
-            "via" => to_string(link.via)
+            "via" => to_string(link.via),
+            "built_version" => link.built_version
           }
         end)
     })
+    |> Map.merge(versions_doc(intake, emails, keys))
   end
+
+  # Its versions (format 26): the saved one's number, from which a yes
+  # counts, and as of which it was built; every version and coming change;
+  # the draft change not saved yet.
+  defp versions_doc(intake, emails, keys) do
+    compact(%{
+      "request_version" => intake.version,
+      "decision_version" => intake.decision_version,
+      "decision_changed_at" => time(intake.decision_changed_at),
+      "built_version" => intake.built_version,
+      "versions" =>
+        intake.versions
+        |> Enum.sort_by(&{&1.number || 1_000_000, &1.inserted_at})
+        |> Enum.map(&version_doc(&1, emails, keys)),
+      "draft_change" => draft_doc(intake.draft_change, emails, keys)
+    })
+  end
+
+  defp draft_doc(%{} = draft, emails, keys) do
+    %{
+      "values" => keyed_values(draft.values, keys),
+      "marks" => draft.marks,
+      "started_by" => Map.get(emails, draft.started_by_id),
+      "started_at" => time(draft.inserted_at)
+    }
+  end
+
+  defp draft_doc(_draft, _emails, _keys), do: nil
+
+  defp version_doc(version, emails, keys) do
+    compact(%{
+      "number" => version.number,
+      "state" => to_string(version.state),
+      "why" => version.why,
+      "starts_on" => version.starts_on && Date.to_iso8601(version.starts_on),
+      "changes" =>
+        Map.new(version.changes, fn {key, change} ->
+          {key,
+           change
+           |> Map.update("from", nil, &keyed_value(key, &1, keys))
+           |> Map.update("to", nil, &keyed_value(key, &1, keys))}
+        end),
+      "decision_keys" => version.decision_keys,
+      "source" => Map.delete(version.source || %{}, "message_id"),
+      "by" => version.author_name,
+      "saved_by" => Map.get(emails, version.saved_by_id),
+      "applied_at" => time(version.applied_at),
+      "task_made" => if(version.task_made, do: true),
+      "created_at" => time(version.inserted_at)
+    })
+  end
+
+  # A change of the systems names them by key, as the request does.
+  defp keyed_values(values, keys),
+    do: Map.new(values, fn {key, value} -> {key, keyed_value(key, value, keys)} end)
+
+  defp keyed_value("_systems", systems, keys) when is_list(systems) do
+    for %{"id" => id} = system <- systems,
+        key = Map.get(keys, id),
+        do: %{"system" => key, "role" => system["role"]}
+  end
+
+  defp keyed_value(_key, value, _keys), do: value
 
   defp event_doc(event, emails) do
     details =
@@ -475,7 +552,21 @@ defmodule Alternera.ExportImport.IntakeRecords do
       when is_integer(number) and number > 0 ->
         case Form.normalize(fields) do
           {:ok, cleaned} ->
-            {:cont, {:ok, acc ++ [%{number: number, fields: cleaned, note: version["note"]}]}}
+            {:cont,
+             {:ok,
+              acc ++
+                [
+                  %{
+                    number: number,
+                    fields: cleaned,
+                    note: version["note"],
+                    decision_keys:
+                      case version["decision_keys"] do
+                        keys when is_list(keys) -> Enum.filter(keys, &is_binary/1)
+                        _ -> ["_systems", "_data_rows"]
+                      end
+                  }
+                ]}}
 
           {:error, messages} ->
             {:halt, {:refused, "version #{number}: #{Enum.join(messages, " ")}"}}
@@ -663,17 +754,27 @@ defmodule Alternera.ExportImport.IntakeRecords do
                  status: status,
                  requester_id: Map.get(users, email(doc["requester"])),
                  assignee_id: Map.get(users, email(doc["assignee"])),
-                 submitted_at: parse_time(doc["submitted_at"])
+                 submitted_at: parse_time(doc["submitted_at"]),
+                 version: request_version(doc, status),
+                 decision_version: doc["decision_version"] || request_version(doc, status),
+                 decision_changed_at:
+                   parse_time(doc["decision_changed_at"]) || parse_time(doc["submitted_at"]),
+                 built_version: doc["built_version"] || if(status == :built, do: 1)
                },
                Keyword.put(opts, :action, :import)
              ),
-           :ok <- create_events(intake, doc["events"] || [], users, opts) do
+           :ok <- create_events(intake, doc["events"] || [], users, opts),
+           :ok <- create_versions(intake, doc, users, tenant_id, opts),
+           :ok <- create_draft(intake, doc["draft_change"], users, tenant_id, opts) do
         intake
       end
     end)
   end
 
   defp status(nil), do: {:ok, :draft}
+  # The statuses before format 26.
+  defp status("needs_information"), do: {:ok, :submitted}
+  defp status("done"), do: {:ok, :built}
 
   defp status(text) do
     case Flow.parse(text) do
@@ -704,14 +805,131 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp answers(_fields, _answers, _tenant_id), do: %{}
 
+  # A document from before format 26 has no version numbers: a submitted
+  # request is at version 1.
+  defp request_version(%{"request_version" => n}, _status) when is_integer(n), do: n
+  defp request_version(_doc, :draft), do: 0
+  defp request_version(_doc, _status), do: 1
+
+  # The file's versions; a document from before format 26 has none, and a
+  # submitted request gets its version 1.
+  defp version_rows(_intake, %{"versions" => [_ | _] = list}), do: list
+
+  defp version_rows(%{version: version}, doc) when version >= 1 do
+    [
+      %{
+        "number" => 1,
+        "state" => "saved",
+        "why" => "Submitted",
+        "source" => %{"kind" => "submit"},
+        "applied_at" => doc["submitted_at"]
+      }
+    ]
+  end
+
+  defp version_rows(_intake, _doc), do: []
+
+  defp create_versions(intake, doc, users, tenant_id, opts) do
+    versions = version_rows(intake, doc)
+    ids = system_ids(tenant_id)
+
+    Enum.reduce_while(versions, :ok, fn version, :ok ->
+      attrs = version_attrs(intake, version, users, ids)
+
+      case Ash.create(Alternera.Intakes.IntakeVersion, attrs, Keyword.put(opts, :action, :import)) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp version_attrs(intake, version, users, ids) do
+    %{
+      intake_id: intake.id,
+      number: version["number"],
+      state: if(version["state"] == "coming", do: :coming, else: :saved),
+      why: version["why"],
+      starts_on: parse_date(version["starts_on"]),
+      changes:
+        Map.new(version["changes"] || %{}, fn {key, change} ->
+          {key,
+           change
+           |> Map.update("from", nil, &local_value(key, &1, ids))
+           |> Map.update("to", nil, &local_value(key, &1, ids))}
+        end),
+      decision_keys: List.wrap(version["decision_keys"]),
+      source:
+        Map.put(
+          version["source"] || %{},
+          "kind",
+          get_in(version, ["source", "kind"]) || "import"
+        ),
+      author_name: version["by"],
+      saved_by_id: Map.get(users, email(version["saved_by"])),
+      applied_at: parse_time(version["applied_at"]),
+      task_made: version["task_made"] == true,
+      inserted_at: parse_time(version["created_at"]) || DateTime.utc_now()
+    }
+  end
+
+  defp create_draft(_intake, nil, _users, _tenant_id, _opts), do: :ok
+
+  defp create_draft(intake, draft, users, tenant_id, opts) when is_map(draft) do
+    ids = system_ids(tenant_id)
+
+    attrs = %{
+      intake_id: intake.id,
+      values:
+        Map.new(draft["values"] || %{}, fn {key, value} -> {key, local_value(key, value, ids)} end),
+      marks: draft["marks"] || %{},
+      started_by_id: Map.get(users, email(draft["started_by"])),
+      inserted_at: parse_time(draft["started_at"]) || DateTime.utc_now()
+    }
+
+    case Ash.create(
+           Alternera.Intakes.IntakeDraftChange,
+           attrs,
+           Keyword.put(opts, :action, :import)
+         ) do
+      {:ok, _} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp create_draft(_intake, _draft, _users, _tenant_id, _opts), do: :ok
+
+  defp system_ids(tenant_id) do
+    case read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
+      {:ok, records} -> Map.new(records, &{&1.key, &1.id})
+      {:error, _message} -> %{}
+    end
+  end
+
+  defp local_value("_systems", systems, ids) when is_list(systems) do
+    for %{"system" => key} = system <- systems,
+        id = Map.get(ids, key),
+        do: %{"id" => id, "role" => system["role"]}
+  end
+
+  defp local_value(_key, value, _ids), do: value
+
+  defp parse_date(text) when is_binary(text) do
+    case Date.from_iso8601(text) do
+      {:ok, date} -> date
+      _ -> nil
+    end
+  end
+
+  defp parse_date(_other), do: nil
+
   defp create_events(intake, events, users, opts) do
     Enum.reduce_while(events, :ok, fn event, :ok ->
       with {:ok, kind} <- one_of(event["kind"], IntakeEvent.kinds()),
            attrs = %{
              intake_id: intake.id,
              kind: kind,
-             from_status: Flow.parse(event["from_status"]),
-             to_status: Flow.parse(event["to_status"]),
+             from_status: old_status(event["from_status"]),
+             to_status: old_status(event["to_status"]),
              note: event["note"],
              details: event_details(event["details"], users),
              actor_id: Map.get(users, email(event["actor"])),
@@ -724,6 +942,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
       end
     end)
   end
+
+  defp old_status("needs_information"), do: :submitted
+  defp old_status("done"), do: :built
+  defp old_status(status), do: Flow.parse(status)
 
   defp event_details(details, users) when is_map(details) do
     case Map.pop(details, "assignee") do
@@ -748,7 +970,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
                  kind: kind,
                  target_id: target_id,
                  target_name: link["name"] || target_id,
-                 via: if(link["via"] == "assistant", do: :assistant, else: :manual)
+                 via: if(link["via"] == "assistant", do: :assistant, else: :manual),
+                 built_version: if(is_integer(link["built_version"]), do: link["built_version"])
                },
                opts
              ) do

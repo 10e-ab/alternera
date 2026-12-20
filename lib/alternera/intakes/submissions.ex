@@ -27,6 +27,7 @@ defmodule Alternera.Intakes.Submissions do
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeLink
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Versions
 
   @list_limit 500
 
@@ -157,8 +158,8 @@ defmodule Alternera.Intakes.Submissions do
   end
 
   @doc """
-  Saves the title and answers of a draft or of an intake that needs
-  information. `expected_updated_at` (the `updated_at` the editor read)
+  Saves the title and answers of a draft, before its first submit (after
+  it, a change is a version: `Intakes.Versions`). `expected_updated_at` (the `updated_at` the editor read)
   refuses the save when someone saved since.
   """
   @spec save(Intake.t(), term(), map(), DateTime.t() | nil) ::
@@ -172,7 +173,8 @@ defmodule Alternera.Intakes.Submissions do
   end
 
   @doc """
-  Submits (or resubmits) with the given title and answers. Refused with
+  Submits a draft with the given title and answers; the first submit makes
+  version 1. Refused with
   `{:error, {:invalid_answers, %{key => message}}}` when a required field is
   empty or a limit is broken, before anything is written, so a form marks
   the fields; the same check runs in the action.
@@ -309,7 +311,8 @@ defmodule Alternera.Intakes.Submissions do
           kind: kind,
           target_id: id,
           target_name: name,
-          via: opts[:via] || :manual
+          via: opts[:via] || :manual,
+          built_version: if((intake.version || 0) >= 1, do: intake.version)
         },
         actor: actor,
         tenant: intake.tenant_id
@@ -324,6 +327,25 @@ defmodule Alternera.Intakes.Submissions do
     do: {:error, "no #{Links.kind_label(kind) |> String.downcase()} of the tenant has that id"}
 
   defp present(name, _kind), do: {:ok, name}
+
+  @doc """
+  Marks a linked object as built against `version` of its request (the
+  builder brought it up to it). The request's open task to bring what was
+  built up to a version is done once every linked object is at it.
+  """
+  @spec built_against(IntakeLink.t(), Intake.t(), term(), pos_integer()) ::
+          {:ok, IntakeLink.t()} | {:error, term()}
+  def built_against(%IntakeLink{} = link, %Intake{} = intake, actor, version) do
+    with {:ok, link} <-
+           Ash.update(link, %{built_version: version},
+             action: :built_against,
+             actor: actor,
+             tenant: link.tenant_id
+           ) do
+      Versions.close_built_tasks(intake)
+      {:ok, link}
+    end
+  end
 
   @doc "Removes a link (a tenant admin); the object itself is untouched."
   @spec unlink(IntakeLink.t(), term()) :: :ok | {:error, term()}

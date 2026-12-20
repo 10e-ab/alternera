@@ -40,6 +40,9 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
       request
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
       |> Ash.Changeset.force_change_attribute(:status, :submitted)
+      # Submitted is version 1, as a real submit makes it.
+      |> Ash.Changeset.force_change_attribute(:version, 1)
+      |> Ash.Changeset.force_change_attribute(:decision_version, 1)
       |> Ash.update(authorize?: false)
 
     {:ok, sam} = People.create(tenant.id, admin, %{name: "Sam Cole"})
@@ -171,7 +174,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(messages, &(&1.body =~ "without your yes"))
   end
 
-  test "Hand over posts the message and marks the request done", ctx do
+  test "Hand over posts the message and marks the request built as of its version", ctx do
     {:ok, request} =
       Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
 
@@ -184,7 +187,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     |> render_submit()
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
-    assert request.status == :done
+    assert request.status == :built
+    assert request.built_version == 1
     assert has_element?(view, "#handover-done")
     {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
     assert Enum.any?(messages, &(&1.body =~ "It runs."))

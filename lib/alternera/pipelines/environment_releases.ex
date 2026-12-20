@@ -39,6 +39,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   require Logger
 
   alias Alternera.Licensing
+  alias Alternera.Pipelines.ActivationGuards
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
   alias Alternera.Pipelines.Changes.ApplyRelease
@@ -847,14 +848,21 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   `{:error, {:missing_variables, items}}` while a variable its pipelines
   reference is missing (`Releases.variable_check/1`), unless the
   environment is remote: its variables are on its own installation, which
-  checks them when it makes the release live. `{:ok, activation}`.
+  checks them when it makes the release live, and with a guard's reason
+  (`ActivationGuards`), such as `{:waits_for_yes, waits}`. `{:ok,
+  activation}`.
   """
   @spec activate(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
   def activate(tenant_id, release_id, environment_id, actor) do
     with {:ok, location} <- takes_releases(tenant_id, environment_id),
          {:ok, release} <- Releases.get(tenant_id, release_id, actor),
-         :ok <- variables_ready(release, location) do
+         :ok <- variables_ready(release, location),
+         :ok <-
+           ActivationGuards.check(
+             tenant_id,
+             Map.keys(release.selection || %{})
+           ) do
       record(tenant_id, environment_id, actor, release, fn base ->
         with {:ok, items} <- over(base, release.selection || %{}, tenant_id),
              {:ok, versions} <- recorded_versions(release),

@@ -25,6 +25,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Email
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Person
   alias Alternera.Landscape.PersonMail
@@ -779,23 +780,59 @@ defmodule Alternera.Conversations.Threads do
     do: {:error, "only a message on a request takes suggestions"}
 
   @doc """
-  Applies one open suggestion: the request's answer becomes its value, the
-  message is kept as the answer's source, and the suggestion is marked
-  applied. Refused, with nothing changed, when the request cannot be
-  edited by the actor or the suggestion is not open.
+  Applies one open suggestion and marks it applied. On a draft request the
+  answer simply becomes its value; on a submitted one the change is saved as
+  the request's next version (a coming one when the suggestion names a day
+  ahead), with the message as its source and the suggestion's reason as its
+  why. With `first: true` the value goes into the request's draft change
+  instead, to be changed and saved there. Refused, with nothing changed,
+  when the actor may not change the request or the suggestion is not open.
   """
-  @spec apply_suggestion(Message.t(), term(), String.t()) :: {:ok, Message.t()} | {:error, term()}
-  def apply_suggestion(%Message{} = message, actor, suggestion_id) do
+  @spec apply_suggestion(Message.t(), term(), String.t(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def apply_suggestion(%Message{} = message, actor, suggestion_id, opts \\ []) do
     with {:ok, suggestion} <- open_suggestion(message, suggestion_id),
          {:ok, intake} <- request(message, actor),
-         {:ok, _intake} <-
-           Submissions.save(intake, actor, %{
-             answers: Map.put(intake.answers, suggestion["answer"], suggestion["value"]),
-             answer_sources:
-               Map.put(intake.answer_sources || %{}, suggestion["answer"], message.id)
-           }) do
+         {:ok, _result} <- apply_to(intake, message, actor, suggestion, opts) do
       settle(message, actor, suggestion_id, :applied)
     end
+  end
+
+  defp apply_to(%{version: 0} = intake, message, actor, suggestion, _opts) do
+    Submissions.save(intake, actor, %{
+      answers: Map.put(intake.answers, suggestion["answer"], suggestion["value"]),
+      answer_sources: Map.put(intake.answer_sources || %{}, suggestion["answer"], message.id)
+    })
+  end
+
+  defp apply_to(intake, message, actor, suggestion, opts) do
+    if Keyword.get(opts, :first, false) do
+      Versions.put(intake, actor, %{suggestion["answer"] => suggestion["value"]})
+    else
+      Versions.save_changes(intake, actor, %{suggestion["answer"] => suggestion["value"]},
+        why: suggestion["reason"] || "Said in a message",
+        starts_on: starts_on(suggestion["starts_on"]),
+        source: %{
+          "kind" => "message",
+          "message_id" => message.id,
+          "label" => message_label(message)
+        }
+      )
+    end
+  end
+
+  defp starts_on(nil), do: nil
+
+  defp starts_on(text) do
+    case Date.from_iso8601(text) do
+      {:ok, day} -> day
+      {:error, _} -> nil
+    end
+  end
+
+  defp message_label(message) do
+    who = message.author_name || "a message"
+    "#{who}'s #{message.kind || :message}"
   end
 
   @doc "Dismisses one open suggestion."

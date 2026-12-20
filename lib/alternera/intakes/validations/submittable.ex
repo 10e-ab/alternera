@@ -1,5 +1,5 @@
 defmodule Alternera.Intakes.Validations.Submittable do
-  @moduledoc "Only a draft or an intake that needs information is submitted."
+  @moduledoc "Only a draft is submitted; after that a change is saved as a version."
 
   use Ash.Resource.Validation
 

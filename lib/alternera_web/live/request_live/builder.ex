@@ -182,8 +182,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
          do: "All four sections checked",
          else: "#{checked} of 4 sections checked"
        )},
-      {"questions", not asked and request.status != :needs_information,
-       "No question waiting for an answer"},
+      {"questions", not asked, "No question waiting for an answer"},
       {"flows", request.flows != [], "Flows written down"},
       {"estimate", is_integer((request.estimate || %{})["agent"]), "Estimate set"}
     ] ++

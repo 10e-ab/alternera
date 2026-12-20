@@ -95,7 +95,7 @@ rounds up to whole minutes. It reads the table directly because `Work`
 sits below `Assistant` in the boundaries: `ExportImport` depends on
 `Work`, and `Assistant` on `ExportImport`.
 
-`Tasks.suggest_estimate/3` lists up to five finished (`:done`) requests
+`Tasks.suggest_estimate/3` lists up to five built (`:built`) requests
 naming any of the same systems that recorded time, with their agent and
 people minutes; the Scope tab shows them under the estimate.
 
@@ -111,10 +111,15 @@ login). After a change it sends its LiveView `{:tasks_changed, scope}`.
 The request page shows **Review**, **Scope**, **Work** and **Hand over**
 to `Builder.builder?/3`: a tenant admin or the request's builder, on any
 request past draft. A builder lands on Review while the request is
-submitted or needs information, and on Work once it is approved or in
-progress. **Hand over and mark as done** posts the message as a note in
-the request's conversation and transitions to `:done` with it as the
-note.
+submitted, and on Work once it is approved or in progress. **Hand over
+and mark as built** posts the message as a note in the request's
+conversation and transitions to `:built` with it as the note, which
+stamps `built_version` (<<intakes>>). Each check (`Intakes.Built.put_check/4`)
+records the request `version` it was made against, and Hand over's table
+marks one older than the request. A task of a request may carry
+`request_version` (bring what was built up to that version) or
+`request_change_id` (get ready for a coming change); `Intakes.Versions`
+makes and closes both.
 
 Hand over's tables are read only while that tab is open. The "What
 should happen" lines are `Builder.asked_lines/1`: the answer

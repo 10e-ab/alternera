@@ -1056,6 +1056,11 @@ config :alternera, Oban,
     observatory_scheduler: 1
   ]
 
+# What else must hold before a release goes live (`Pipelines.ActivationGuards`):
+# a release built against a request version that waits for a decider's yes
+# is not made live.
+config :alternera, :release_guards, [Alternera.Intakes.ReleaseGate]
+
 # The plugins this installation builds with (docs/WRITING_PLUGINS.md): a
 # plain data file, `%{deps: [...], plugins: [...], resource_domains: [...]}`,
 # which mix.exs reads for `deps` and `mix alternera.plugin` writes. Imported

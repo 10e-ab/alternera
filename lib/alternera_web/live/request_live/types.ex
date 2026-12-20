@@ -6,7 +6,10 @@ defmodule AlterneraWeb.RequestLive.Types do
   sentence edited in place, and its questions as rows (label, type,
   required, section, choices) that are edited, added, moved and removed in
   the page and saved together as a new version (`Intakes.Types.save/5`):
-  requests already started keep the version they were started on.
+  requests already started keep the version they were started on. A
+  question marked "Changes the decision", and the systems and the data
+  that moves when ticked, ask the deciders for a fresh yes when a saved
+  version of a request changes them (`IntakeTypeVersion.decision_keys`).
 
   Copy makes a new type from this one; Archive stops new requests of it.
   Only a tenant admin reaches the page.
@@ -45,6 +48,7 @@ defmodule AlterneraWeb.RequestLive.Types do
       |> assign(:types, [])
       |> assign(:type, nil)
       |> assign(:fields, [])
+      |> assign(:decides, [])
       |> assign(:dirty, false)
       |> assign(:errors, [])
 
@@ -89,22 +93,23 @@ defmodule AlterneraWeb.RequestLive.Types do
         socket
 
       type ->
-        fields =
+        {fields, decides} =
           case Types.current_version(type, socket.assigns.current_user) do
             {:ok, nil} ->
-              []
+              {[], ["_systems", "_data_rows"]}
 
             {:ok, version} ->
-              version.fields
+              {version.fields, version.decision_keys}
 
             {:error, error} ->
               Logger.error("Requests: failed to read the fields of #{type.id}: #{inspect(error)}")
-              []
+              {[], []}
           end
 
         assign(socket,
           type: type,
           fields: fields,
+          decides: decides,
           dirty: false,
           errors: [],
           page_title: type.name
@@ -137,13 +142,15 @@ defmodule AlterneraWeb.RequestLive.Types do
     end
   end
 
-  defp edit("change_fields", %{"fields" => given}, socket) do
+  defp edit("change_fields", %{"fields" => given} = params, socket) do
     fields =
       given
       |> Enum.sort_by(fn {index, _} -> String.to_integer(index) end)
       |> Enum.map(fn {_index, field} -> field_from_form(field) end)
 
-    {:noreply, assign(socket, fields: fields, dirty: true)}
+    decides = for {key, "true"} <- params["decides"] || %{}, do: key
+
+    {:noreply, assign(socket, fields: fields, decides: decides, dirty: true)}
   end
 
   defp edit("add_field", _params, socket) do
@@ -176,10 +183,14 @@ defmodule AlterneraWeb.RequestLive.Types do
   defp edit("discard", _params, socket), do: {:noreply, open(socket, socket.assigns.type.id)}
 
   defp edit("save_fields", _params, socket) do
-    %{type: type, fields: fields, current_user: user} = socket.assigns
+    %{type: type, fields: fields, decides: decides, current_user: user} = socket.assigns
+    keys = MapSet.new(fields, & &1["key"])
+
+    decides =
+      Enum.filter(decides, &(&1 in ["_systems", "_data_rows"] or MapSet.member?(keys, &1)))
 
     with {:ok, fields} <- Form.normalize(fields),
-         {:ok, _type, _version} <- Types.save(type, user, %{}, fields) do
+         {:ok, _type, _version} <- Types.save(type, user, %{decision_keys: decides}, fields) do
       {:noreply,
        socket
        |> load_types()
@@ -414,6 +425,16 @@ defmodule AlterneraWeb.RequestLive.Types do
                             checked={field["required"] == true}
                           /> Required
                         </label>
+                        <label class="flex items-center gap-1.5 mt-1 text-xs">
+                          <input type="hidden" name={"decides[#{field["key"]}]"} value="false" />
+                          <input
+                            type="checkbox"
+                            class="alternera-check"
+                            name={"decides[#{field["key"]}]"}
+                            value="true"
+                            checked={field["key"] in @decides}
+                          /> Changes the decision
+                        </label>
                         <small :if={field["type"] == "long_text"} class="block alternera-page-note">On The request tab</small>
                       </td>
                       <td>
@@ -468,6 +489,34 @@ defmodule AlterneraWeb.RequestLive.Types do
                   </tbody>
                 </table>
               </div>
+              <fieldset class="alternera-card p-4 mt-3" id="request-type-decides">
+                <legend class="sr-only">What changes the decision</legend>
+                <p class="text-sm mb-2">
+                  <b>Changes the decision.</b>
+                  <span class="alternera-page-note">
+                    When a saved version of a request changes one of these, whoever decides about its systems is asked for a fresh yes, and a release built against it waits for that yes. Any other change only tells the builder.
+                  </span>
+                </p>
+                <div class="flex flex-wrap gap-4 text-sm">
+                  <label
+                    :for={
+                      {key, label} <- [{"_systems", "Systems"}, {"_data_rows", "Data that moves"}]
+                    }
+                    class="inline-flex items-center gap-1.5"
+                  >
+                    <input type="hidden" name={"decides[#{key}]"} value="false" />
+                    <input
+                      type="checkbox"
+                      class="alternera-check"
+                      name={"decides[#{key}]"}
+                      value="true"
+                      checked={key in @decides}
+                      id={"request-type-decides#{key}"}
+                    /> {label}
+                  </label>
+                  <span class="alternera-page-note">and each question ticked "Changes the decision" above</span>
+                </div>
+              </fieldset>
               <div class="flex items-center gap-2 mt-3">
                 <button
                   type="button"

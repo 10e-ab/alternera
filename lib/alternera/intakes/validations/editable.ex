@@ -1,8 +1,9 @@
 defmodule Alternera.Intakes.Validations.Editable do
   @moduledoc """
-  An intake's title and answers change only in draft and in "needs
-  information" (spec 071): after submission an answer changes by moving the
-  intake back to "needs information", so the change is in its history.
+  `:edit` writes the answers directly only before the first submit, while
+  the whole request is a draft. After it, a change goes into the request's
+  draft change and is saved as a version (`Intakes.Versions`), so every
+  change after the first submit is kept with who, when and why.
   """
 
   use Ash.Resource.Validation
@@ -11,17 +12,15 @@ defmodule Alternera.Intakes.Validations.Editable do
 
   @impl true
   def validate(changeset, _opts, _context) do
-    status = changeset.data.status
-
-    if Flow.editable?(status),
+    if Flow.direct?(changeset.data.status),
       do: :ok,
       else:
         {:error,
          field: :status,
          message:
-           "an intake that is #{Flow.label(status)} cannot be edited; move it to Needs information first"}
+           "the request was submitted: change it through its draft change, which is saved as a version"}
   end
 
   @impl true
-  def describe(_opts), do: [message: "the intake is not editable in its status", vars: []]
+  def describe(_opts), do: [message: "the request is not a draft", vars: []]
 end

@@ -7,8 +7,9 @@ defmodule AlterneraWeb.WorkLive do
   admin also reaches the request types.
 
   Requests and Tasks (phase 5, `builder-page.html`): **Requests** groups
-  the requests by who they wait for (you, someone else, being built, done)
-  with the next step of each; **Tasks** is the one task list for people
+  the requests by who they wait for (you, someone else, being built, done;
+  a draft change you started and left untouched for two weeks waits for
+  you) with the next step of each; **Tasks** is the one task list for people
   and the assistant (`Live.Components.TasksPanel`). **Mine** keeps what you
   asked for, build or were given; **Everyone's** shows the whole tenant.
   """
@@ -20,12 +21,13 @@ defmodule AlterneraWeb.WorkLive do
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Versions
   alias Alternera.Work.Tasks
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @open ~w(draft submitted needs_information approved in_progress)a
+  @open ~w(draft submitted approved in_progress)a
 
   @impl true
   def mount(_params, _session, socket) do
@@ -49,6 +51,7 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:mine, true)
      |> assign(:find, "")
      |> assign(:requests, [])
+     |> assign(:stale_drafts, MapSet.new())
      |> assign(:tasks_by_request, %{})
      |> assign(:task_count, 0)
      |> assign(:agent, %{})
@@ -91,6 +94,7 @@ defmodule AlterneraWeb.WorkLive do
 
       socket
       |> assign(requests: requests, list_error: nil)
+      |> assign(:stale_drafts, Versions.stale_drafts(tenant_id, user, user.id))
       |> assign(:tasks_by_request, Enum.group_by(tasks, & &1.intake_id))
       |> assign(:agent, Tasks.agent_minutes(tenant_id, open_tasks))
       |> assign(:task_count, count_tasks(open_tasks, socket.assigns.mine, user))
@@ -112,15 +116,24 @@ defmodule AlterneraWeb.WorkLive do
 
   # ---- Who a request waits for -------------------------------------------------
 
-  # :you, :others, :building or :closed, for the user looking.
-  defp waiting(request, user, can_admin) do
+  # :you, :others, :building or :closed, for the user looking. A draft
+  # change of theirs left untouched for two weeks waits for them.
+  defp waiting(request, user, can_admin, stale) do
     builder? = request.assignee_id == user.id or (can_admin and is_nil(request.assignee_id))
     requester? = request.requester_id == user.id
 
-    waiting_for(request.status, builder?, requester?)
+    cond do
+      MapSet.member?(stale, request.id) -> :you
+      request.status == :built and not_built?(request) -> if(builder?, do: :you, else: :building)
+      true -> waiting_for(request.status, builder?, requester?)
+    end
   end
 
-  defp waiting_for(status, _builder?, requester?) when status in [:draft, :needs_information],
+  # Built, and a version saved since that is not built yet.
+  defp not_built?(request),
+    do: request.status == :built and request.version > (request.built_version || 0)
+
+  defp waiting_for(:draft, _builder?, requester?),
     do: if(requester?, do: :you, else: :others)
 
   defp waiting_for(:submitted, builder?, _requester?), do: if(builder?, do: :you, else: :others)
@@ -128,16 +141,23 @@ defmodule AlterneraWeb.WorkLive do
   defp waiting_for(:in_progress, _builder?, _requester?), do: :building
   defp waiting_for(_status, _builder?, _requester?), do: :closed
 
-  defp groups(requests, user, can_admin) do
-    grouped = Enum.group_by(requests, &waiting(&1, user, can_admin))
+  defp groups(requests, user, can_admin, stale) do
+    grouped = Enum.group_by(requests, &waiting(&1, user, can_admin, stale))
 
     [
       {"Waiting for you", Map.get(grouped, :you, [])},
       {"Waiting for someone else", Map.get(grouped, :others, [])},
       {"Being built", Map.get(grouped, :building, [])},
-      {"Done or declined", Map.get(grouped, :closed, [])}
+      {"Built or declined", Map.get(grouped, :closed, [])}
     ]
     |> Enum.reject(fn {_label, list} -> list == [] end)
+  end
+
+  defp next_step(request, user, tasks, agent, stale) do
+    if MapSet.member?(stale, request.id),
+      do:
+        "Your draft change waited #{Versions.stale_draft_days()} days: save it or throw it away",
+      else: next_step(request, user, tasks, agent)
   end
 
   defp next_step(request, user, tasks, agent) do
@@ -152,19 +172,16 @@ defmodule AlterneraWeb.WorkLive do
       :submitted ->
         "Review it · submitted #{ago(request.submitted_at)}"
 
-      :needs_information ->
-        if request.requester_id == user.id,
-          do: "Answer the question",
-          else: "Asked #{requester} #{ago(request.updated_at)}"
-
       :approved ->
         "Start building"
 
       :in_progress ->
         building(tasks, agent)
 
-      :done ->
-        "Handed over"
+      :built ->
+        if not_built?(request),
+          do: "Bring it up to version #{request.version}",
+          else: "Built as of version #{request.built_version || request.version}"
 
       :declined ->
         "Declined"
@@ -208,9 +225,9 @@ defmodule AlterneraWeb.WorkLive do
     |> then(fn p -> if mine, do: p, else: Map.put(p, "whose", "everyone") end)
   end
 
-  defp summary(requests, user, can_admin) do
-    open = Enum.count(requests, &(&1.status in @open))
-    yours = Enum.count(requests, &(waiting(&1, user, can_admin) == :you))
+  defp summary(requests, user, can_admin, stale) do
+    open = Enum.count(requests, &(&1.status in @open or not_built?(&1)))
+    yours = Enum.count(requests, &(waiting(&1, user, can_admin, stale) == :you))
     "#{open} open · #{yours} waiting for you"
   end
 
@@ -272,7 +289,12 @@ defmodule AlterneraWeb.WorkLive do
               {label}
               <span class="alternera-count">
                 {if value == "requests",
-                  do: Enum.count(@requests, &(&1.status in @open_statuses)),
+                  do:
+                    Enum.count(
+                      @requests,
+                      &(&1.status in @open_statuses or
+                          (&1.status == :built and &1.version > (&1.built_version || 0)))
+                    ),
                   else: @task_count}
               </span>
             </.link>
@@ -305,7 +327,7 @@ defmodule AlterneraWeb.WorkLive do
           </form>
           <span class="grow"></span>
           <span :if={@list == "requests"} class="alternera-page-note" id="work-summary">
-            {summary(@requests, @current_user, @can_admin)}
+            {summary(@requests, @current_user, @can_admin, @stale_drafts)}
           </span>
         </div>
 
@@ -339,7 +361,7 @@ defmodule AlterneraWeb.WorkLive do
                   <% end %>
                 </td>
               </tr>
-              <%= for {label, requests} <- groups(@requests, @current_user, @can_admin) do %>
+              <%= for {label, requests} <- groups(@requests, @current_user, @can_admin, @stale_drafts) do %>
                 <tr class="alternera-row-group">
                   <td colspan="5">{label}</td>
                 </tr>
@@ -361,7 +383,7 @@ defmodule AlterneraWeb.WorkLive do
                   </td>
                   <td>{wanted_by(request)}</td>
                   <td>
-                    <% {colour, words} = status_pill(request.status) %>
+                    <% {colour, words} = status_pill(request.status, request.built_version) %>
                     <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
                   </td>
                   <td>
@@ -369,7 +391,8 @@ defmodule AlterneraWeb.WorkLive do
                       request,
                       @current_user,
                       Map.get(@tasks_by_request, request.id, []),
-                      @agent
+                      @agent,
+                      @stale_drafts
                     )}
                   </td>
                 </tr>

@@ -148,10 +148,17 @@ as it is now, so the brief follows the request.
 `Threads.suggest/3` attaches the assistant's suggested answers to a
 message on a request (`:suggest`, `AddSuggestions`). Each is a map with
 `id`, `answer` (a field key of the request's version, checked), `value`,
-`reason` and `state` (`open`, `applied`, `dismissed`); a new suggestion
-for the same answer replaces an open one. `apply_suggestion/3` saves the
-answer through `Submissions.save/3` with `answer_sources[key]` set to the
-message's id and marks it applied; `dismiss_suggestion/3` marks it
+`reason`, `starts_on` (an ISO date the message names for the change, or
+nil) and `state` (`open`, `applied`, `dismissed`); a new suggestion for
+the same answer replaces an open one. `apply_suggestion/4` marks it
+applied after it is written: on a draft never submitted, through
+`Submissions.save/3` with `answer_sources[key]` set to the message's id;
+after the first submit, through `Intakes.Versions.save_changes/4` as the
+next version (a coming change when `starts_on` is after today), with the
+reason as its why and `%{"kind" => "message", "message_id", "label"}` as
+its source, which sets the answer's source in the same action. With
+`first: true` ("Change it first") it goes into the request's draft
+change instead (`Versions.put/3`), for a person to adjust and save; `dismiss_suggestion/3` marks it
 dismissed. Nothing changes the request until a person applies it.
 
 `Intake.answer_sources` maps an answer key to the message it came from.

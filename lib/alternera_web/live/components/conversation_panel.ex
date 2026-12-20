@@ -26,6 +26,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.SystemSettings
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
@@ -196,6 +197,16 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   def handle_event("apply", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.apply_suggestion/3, "applied")
+
+  def handle_event("change_first", %{"message" => id, "suggestion" => suggestion}, socket),
+    do:
+      settle(
+        socket,
+        id,
+        suggestion,
+        &Threads.apply_suggestion(&1, &2, &3, first: true),
+        "put in the draft change"
+      )
 
   def handle_event("dismiss", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.dismiss_suggestion/3, "dismissed")
@@ -452,7 +463,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     end
   end
 
-  defp value_text(value) when is_list(value), do: Enum.join(value, ", ")
+  defp value_text(nil), do: ""
+  defp value_text(value) when is_list(value), do: Enum.map_join(value, ", ", &value_text/1)
   defp value_text(%{"name" => name}), do: name
   defp value_text(value), do: to_string(value)
 
@@ -463,9 +475,29 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     for {key, id} <- request.answer_sources || %{}, id == message.id, do: label_of(request, key)
   end
 
-  defp can_delete?(message, user, can_admin), do: can_admin or message.author_user_id == user.id
+  defp present?(value), do: not Versions.same?(value, nil)
 
-  defp can_apply?(nil, _user, _can_admin), do: false
+  # What Apply does: on a draft it sets the answer; after the first submit
+  # it saves the next version, or a coming one on the suggestion's day.
+  defp apply_label(%{version: 0}, _suggestion), do: "Apply"
+
+  defp apply_label(request, suggestion) do
+    with day when is_binary(day) <- suggestion["starts_on"],
+         {:ok, date} <- Date.from_iso8601(day),
+         true <- Date.after?(date, Date.utc_today()) do
+      "Save as coming, #{Calendar.strftime(date, "%-d %b")}"
+    else
+      _ -> "Make it version #{request.version + 1}"
+    end
+  end
+
+  defp yes_note(request, key) do
+    if Versions.decision_keys(request, [key]) == [],
+      do: "needs no new yes",
+      else: "needs the decider's yes again"
+  end
+
+  defp can_delete?(message, user, can_admin), do: can_admin or message.author_user_id == user.id
 
   defp can_apply?(request, user, can_admin),
     do: AlterneraWeb.RequestLive.Components.can_edit?(request, user, can_admin)
@@ -575,11 +607,28 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           id={"suggestion-#{suggestion["id"]}"}
         >
           <span class="grow">
-            <b>Suggested by the assistant:</b>
-            set "{label_of(@request, suggestion["answer"])}" to "{value_text(suggestion["value"])}".
+            <b class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Suggested change</b>
+            <span class="block">
+              {label_of(@request, suggestion["answer"])}:
+              <del
+                :if={
+                  @request.version > 0 and
+                    present?(Versions.value(@request, suggestion["answer"]))
+                }
+                class="text-gray-400 dark:text-gray-500"
+              >{value_text(Versions.value(@request, suggestion["answer"]))}</del>
+              <span :if={
+                @request.version > 0 and
+                  present?(Versions.value(@request, suggestion["answer"]))
+              }>→</span>
+              <ins class="no-underline font-semibold">{value_text(suggestion["value"])}</ins>
+            </span>
             <small :if={suggestion["reason"]} class="block alternera-page-note">{suggestion["reason"]}</small>
           </span>
-          <span :if={can_apply?(@request, @current_user, @can_admin)} class="flex gap-2">
+          <span
+            :if={can_apply?(@request, @current_user, @can_admin)}
+            class="flex flex-wrap items-center gap-2"
+          >
             <button
               type="button"
               id={"apply-#{suggestion["id"]}"}
@@ -589,12 +638,24 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               phx-value-message={message.id}
               phx-value-suggestion={suggestion["id"]}
             >
-              Apply
+              {apply_label(@request, suggestion)}
+            </button>
+            <button
+              :if={@request.version > 0}
+              type="button"
+              id={"change-first-#{suggestion["id"]}"}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              phx-click="change_first"
+              phx-target={@myself}
+              phx-value-message={message.id}
+              phx-value-suggestion={suggestion["id"]}
+            >
+              Change it first
             </button>
             <button
               type="button"
               id={"dismiss-#{suggestion["id"]}"}
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              class="alternera-link-btn"
               phx-click="dismiss"
               phx-target={@myself}
               phx-value-message={message.id}
@@ -602,6 +663,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             >
               Dismiss
             </button>
+            <small :if={@request.version > 0} class="alternera-page-note">
+              {yes_note(@request, suggestion["answer"])}
+            </small>
           </span>
         </footer>
         <p

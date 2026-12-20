@@ -32,7 +32,9 @@ defmodule Alternera.Work.Task do
     :assignee_user_id,
     :assignee_person_id,
     :for_assistant,
-    :due_on
+    :due_on,
+    :request_version,
+    :request_change_id
   ]
 
   postgres do
@@ -179,6 +181,17 @@ defmodule Alternera.Work.Task do
     attribute :due_on, :date do
       public? true
       description "When it is due."
+    end
+
+    attribute :request_version, :integer do
+      public? true
+
+      description "The version of its request this task brings what was built up to; made when that version was saved (`Intakes.Versions`)."
+    end
+
+    attribute :request_change_id, :uuid do
+      public? true
+      description "The coming change of its request this task gets ready for, ahead of its day."
     end
 
     attribute :result, :string do

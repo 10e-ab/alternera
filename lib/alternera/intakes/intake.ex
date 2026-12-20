@@ -15,10 +15,23 @@ defmodule Alternera.Intakes.Intake do
 
   Every member of the tenant (tenant admin, test admin, log viewer) reads
   every intake, starts one (`:start`, as its requester), and edits and
-  submits their own (`:edit`, `:submit`), including answering a "needs
-  information" note. A tenant admin also edits anyone's, moves an intake
-  along the flow (`:transition`), assigns a builder (`:assign`) and deletes.
-  A requester may delete their own draft.
+  submits their own (`:edit`, `:submit`). A tenant admin also edits
+  anyone's, moves an intake along the flow (`:transition`), assigns a
+  builder (`:assign`) and deletes. A requester may delete their own draft.
+
+  ## Versions
+
+  The answers are never locked. Before the first submit the request is a
+  draft written directly (`:edit`). The first submit makes version 1;
+  after it a change goes into the request's draft change and becomes the
+  next version when it is saved (`:apply_version`, through
+  `Intakes.Versions`, which the requester, the builder and a tenant admin
+  may do in any status). `answers`, `title` and the rest are always the
+  saved version, which is all the deciders, the assistant, releases and
+  guests read. `version` is the current version's number, `decision_version`
+  the newest version that changed something the deciders decided about
+  (a yes counts only from it on, `Intakes.Owners`), and `built_version`
+  the version it was built as of.
 
   An API key is held to its own role: a key below tenant admin acts as its
   holder only for their own intakes, even when the holder is a tenant admin
@@ -90,6 +103,7 @@ defmodule Alternera.Intakes.Intake do
       change Changes.DeriveAnswers
       change set_attribute(:status, :submitted)
       change set_attribute(:submitted_at, &DateTime.utc_now/0)
+      change {Changes.RecordVersion, kind: :submit}
       change {Changes.RecordEvent, kind: :created}
       change Changes.MailPeople
     end
@@ -116,7 +130,11 @@ defmodule Alternera.Intakes.Intake do
         :decisions,
         :yeses,
         :yes_waived,
-        :checks
+        :checks,
+        :version,
+        :decision_version,
+        :decision_changed_at,
+        :built_version
       ]
 
       validate Validations.ChecksShape
@@ -124,7 +142,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :edit do
-      description "Change the title and answers of a draft or of an intake that needs information."
+      description "Change the title and answers of a draft, before its first submit. After it, a change is saved as a version (`:apply_version`)."
       accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
       require_atomic? false
 
@@ -145,7 +163,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :submit do
-      description "Submit a draft, or resubmit after \"needs information\": every required field answered."
+      description "Submit a draft: every required field answered. The first submit makes version 1."
       accept [:title, :answers]
       require_atomic? false
       validate Alternera.Intakes.Validations.NotByAssistant
@@ -160,8 +178,27 @@ defmodule Alternera.Intakes.Intake do
       change Changes.ValidateSubmission
       change set_attribute(:status, :submitted)
       change set_attribute(:submitted_at, &DateTime.utc_now/0)
+      change {Changes.RecordVersion, kind: :submit}
       change {Changes.RecordEvent, kind: :status}
       change Changes.MailPeople
+    end
+
+    update :apply_version do
+      description "Save a change of the request as its next version: the draft change, an accepted suggestion or a coming change on its day (`Intakes.Versions`). The requester, the builder or a tenant admin, in any status after the first submit."
+      accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
+      require_atomic? false
+
+      argument :why, :string, allow_nil?: true, constraints: [max_length: 1000]
+      argument :source, :map, allow_nil?: true
+      argument :marks, :map, allow_nil?: true
+      argument :coming_id, :uuid, allow_nil?: true
+
+      validate Validations.NotByAssistant
+      validate Validations.Versioned
+      change Changes.NormalizeRows
+      change Changes.DeriveAnswers
+      change Changes.KeepSources
+      change {Changes.RecordVersion, kind: :change}
     end
 
     update :transition do
@@ -179,6 +216,7 @@ defmodule Alternera.Intakes.Intake do
 
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
+      change Changes.StampBuilt
       change {Changes.RecordEvent, kind: :status}
       change Changes.MailPeople
     end
@@ -233,8 +271,8 @@ defmodule Alternera.Intakes.Intake do
       forbid_if always()
     end
 
-    # Their own, any member; anyone's, a tenant admin.
-    policy action([:edit, :submit]) do
+    # Their own, any member; anyone's, a tenant admin; the builder theirs.
+    policy action([:edit, :submit, :apply_version]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
                  roles: [:tenant_admin, :test_admin, :log_viewer]}
 
@@ -330,7 +368,7 @@ defmodule Alternera.Intakes.Intake do
       public? true
       constraints one_of: Flow.statuses()
 
-      description "draft, submitted, needs_information, approved, in_progress, done or declined."
+      description "draft, submitted, approved, in_progress, built or declined."
     end
 
     attribute :answers, :map do
@@ -456,6 +494,35 @@ defmodule Alternera.Intakes.Intake do
       description "The systems the answers name in system fields, for the filter and a system's page."
     end
 
+    attribute :version, :integer do
+      allow_nil? false
+      default 0
+      public? true
+
+      description "The saved version's number: 0 before the first submit, 1 after it, one more with each saved change."
+    end
+
+    attribute :decision_version, :integer do
+      allow_nil? false
+      default 0
+      public? true
+
+      description "The newest version that changed what the deciders decided about; a yes counts from it on."
+    end
+
+    attribute :decision_changed_at, :utc_datetime_usec do
+      allow_nil? true
+      public? true
+
+      description "When the deciders were last asked for a yes (the version that changed their decision was saved)."
+    end
+
+    attribute :built_version, :integer do
+      allow_nil? true
+      public? true
+      description "The version it was built as of, set when it is marked built."
+    end
+
     attribute :submitted_at, :utc_datetime_usec do
       allow_nil? true
       public? true
@@ -503,6 +570,14 @@ defmodule Alternera.Intakes.Intake do
     has_many :links, Alternera.Intakes.IntakeLink do
       public? true
       sort inserted_at: :asc
+    end
+
+    has_many :versions, Alternera.Intakes.IntakeVersion do
+      public? true
+    end
+
+    has_one :draft_change, Alternera.Intakes.IntakeDraftChange do
+      public? true
     end
   end
 end

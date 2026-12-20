@@ -42,6 +42,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     requests: {"requests", nil},
     request_page: {"requests", "a-requests-page"},
     request_types: {"requests", "request-types"},
+    request_changes: {"requests", "when-a-request-changes"},
     conversation: {"conversation", nil},
     files: {"conversation", "files"},
     tasks: {"work", nil},

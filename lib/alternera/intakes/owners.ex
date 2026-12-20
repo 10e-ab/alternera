@@ -8,6 +8,11 @@ defmodule Alternera.Intakes.Owners do
   without (`Intake.yes_waived`). A system with "Nothing is built without a
   yes" (`ExternalSystem.requires_yes`) needs its yes whatever the reason.
 
+  A yes is given to a version (`"version"` in the yes). It counts while no
+  version after it changed what the deciders decide about: from the
+  request's `decision_version` on. An earlier yes is kept as `earlier`
+  ("You said yes to version 3"), and the decider is asked again.
+
   Read as the system actor: the rule holds whoever asks.
   """
 
@@ -24,7 +29,8 @@ defmodule Alternera.Intakes.Owners do
           decider: String.t(),
           decider_id: String.t(),
           required: boolean(),
-          yes: map() | nil
+          yes: map() | nil,
+          earlier: map() | nil
         }
 
   @doc "Who is asked for a yes on `intake`, one entry per system with a decider."
@@ -47,12 +53,29 @@ defmodule Alternera.Intakes.Owners do
              decider: person.name,
              decider_id: person.id,
              required: system.requires_yes,
-             yes: Map.get(intake.yeses || %{}, system.id)
+             yes: current(intake, Map.get(intake.yeses || %{}, system.id)),
+             earlier: earlier(intake, Map.get(intake.yeses || %{}, system.id))
            }
          end}
       end
     end
   end
+
+  @doc "Whether `yes` counts for the request's saved version."
+  @spec holds?(map(), map() | nil) :: boolean()
+  def holds?(_intake, nil), do: false
+
+  def holds?(intake, yes) do
+    # A yes recorded without a version was given to the first one.
+    (yes_version(yes) || 1) >= max(intake.decision_version || 0, 1)
+  end
+
+  @doc "The version a yes was given to, or nil."
+  def yes_version(%{"version" => version}) when is_integer(version), do: version
+  def yes_version(_yes), do: nil
+
+  defp current(intake, yes), do: if(holds?(intake, yes), do: yes)
+  defp earlier(intake, yes), do: if(yes != nil and not holds?(intake, yes), do: yes)
 
   defp systems(tenant_id, ids) do
     ExternalSystem

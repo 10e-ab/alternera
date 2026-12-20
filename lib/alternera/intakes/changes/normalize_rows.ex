@@ -15,6 +15,13 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
     data_rows: {~w(what from to sensitivity note), "what"}
   }
 
+  # A row may come with atom keys too; these are made here, at compile
+  # time, so reading one never depends on the atom existing already.
+  @atoms for {_field, {keys, _main}} <- @keys,
+             key <- keys,
+             into: %{},
+             do: {key, String.to_atom(key)}
+
   @doc "The roles a system plays in a request."
   def roles, do: @roles
 
@@ -48,7 +55,7 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
 
   defp row(row, keys) when is_map(row) do
     for key <- keys,
-        value = row[key] || row[String.to_existing_atom(key)],
+        value = row[key] || row[Map.fetch!(@atoms, key)],
         is_binary(value),
         value = String.trim(value),
         value != "",

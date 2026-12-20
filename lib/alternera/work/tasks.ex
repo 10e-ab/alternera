@@ -331,7 +331,7 @@ defmodule Alternera.Work.Tasks do
       |> Enum.flat_map(fn system_id ->
         case Submissions.list(tenant_id, actor, %{
                system_id: system_id,
-               status: :done
+               status: :built
              }) do
           {:ok, requests} ->
             requests

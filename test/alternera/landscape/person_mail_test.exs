@@ -201,20 +201,20 @@ defmodule Alternera.Landscape.PersonMailTest do
       assert_no_email_sent()
     end
 
-    test "done tells the people with a part, each as they chose", ctx do
+    test "built tells the people with a part, each as they chose", ctx do
       mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_request_done: :summary})
       {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :is_told)
       request = request!(ctx, "Orders into the ERP", [ctx.erp])
       drain()
 
-      RequestMail.status_changed(%{request | status: :done}, :in_progress)
+      RequestMail.status_changed(%{request | status: :built}, :in_progress)
 
       assert_email_sent(
-        subject: "Done: Orders into the ERP",
+        subject: "Built: Orders into the ERP",
         to: [{"Sam Cole", "sam.cole@example.com"}]
       )
 
-      assert [%{kind: :request_done, subject: "Done: Orders into the ERP"}] = items(mia)
+      assert [%{kind: :request_done, subject: "Built: Orders into the ERP"}] = items(mia)
     end
 
     test "what has waited three days is reminded once, then not for three days", ctx do
@@ -223,7 +223,7 @@ defmodule Alternera.Landscape.PersonMailTest do
 
       four_days_ago = DateTime.add(DateTime.utc_now(), -4 * 86_400, :second)
 
-      Repo.query!("UPDATE intakes SET submitted_at = $1 WHERE id = $2", [
+      Repo.query!("UPDATE intakes SET decision_changed_at = $1 WHERE id = $2", [
         four_days_ago,
         Ecto.UUID.dump!(request.id)
       ])

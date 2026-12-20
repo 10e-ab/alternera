@@ -14,6 +14,7 @@ defmodule AlterneraWeb.RequestLiveTest do
 
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
   alias Alternera.PipelineFactory
   alias Alternera.Testing.PipelineTest
@@ -185,22 +186,70 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert %{status: :submitted} = reload(ctx, request)
   end
 
-  test "a submitted request says its answers are locked and is sent back with a note", ctx do
-    request = reload(ctx, request!(ctx))
-    {:ok, request} = Submissions.save(request, ctx.admin, %{answers: fill_all(request)})
-    {:ok, request} = Submissions.submit(request, ctx.admin, %{}, nil, nil)
+  test "after the submit a change goes into the draft change and is saved as version 2", ctx do
+    request = submitted!(ctx)
+    key = long_text_key(request)
+    before = request.answers[key]
 
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=technical")
-    assert has_element?(view, "#technical-answers-locked")
-    refute has_element?(view, "#request-answers select")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
+    refute has_element?(view, "#change-bar")
+    render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Every 2 minutes"})
+
+    # The saved version is unchanged; the editor sees the draft and the bar.
+    assert reload(ctx, request).answers[key] == before
+    assert has_element?(view, "#request-draft", "Draft change to version 1")
+    assert has_element?(view, "#change-bar-count", "1 answer")
+    assert has_element?(view, "#undo-#{key}")
+
+    view |> element("#change-bar-keep") |> render_click()
+    refute has_element?(view, "#change-bar")
+    view |> element("#request-draft-open") |> render_click()
 
     view
-    |> form("#technical-answers-locked-form", note: "Say which environments.")
-    |> render_submit()
+    |> element("#change-bar")
+    |> render_submit(%{"change" => %{"why" => "Anna asked on the call"}})
 
-    assert %{status: :needs_information} = reload(ctx, request)
-    refute has_element?(view, "#technical-answers-locked")
-    assert has_element?(view, "#request-question", "Say which environments.")
+    request = reload(ctx, request)
+    assert request.version == 2
+    assert request.answers[key] == "Every 2 minutes"
+    refute has_element?(view, "#change-bar")
+    assert view |> element("#request-version") |> render() =~ "version 2"
+
+    view |> element("#request-tabs button[phx-value-tab=changes]") |> render_click()
+    assert has_element?(view, "#change-version-2", "Anna asked on the call")
+    assert has_element?(view, "#change-version-1", "Submitted")
+  end
+
+  test "a change saved for a later day is coming until then, and can be withdrawn", ctx do
+    request = submitted!(ctx)
+    key = long_text_key(request)
+    day = Date.add(Date.utc_today(), 30)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
+    render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Hourly"})
+
+    view
+    |> element("#change-bar")
+    |> render_submit(%{
+      "change" => %{
+        "why" => "The ERP moves",
+        "starts" => "true",
+        "starts_on" => Date.to_iso8601(day)
+      }
+    })
+
+    assert reload(ctx, request).version == 1
+    view |> element("#request-tabs button[phx-value-tab=changes]") |> render_click()
+    {:ok, %{coming: [coming]}} = Versions.list(reload(ctx, request), ctx.admin)
+    assert has_element?(view, "#change-coming-#{coming.id}", "The ERP moves")
+
+    view |> element("#change-coming-#{coming.id}-date") |> render_click()
+
+    view
+    |> element("#change-coming-#{coming.id} button[phx-click=withdraw_coming]")
+    |> render_click()
+
+    refute has_element?(view, "#change-coming-#{coming.id}")
   end
 
   test "a tenant admin moves a request, asks a question and assigns a builder", ctx do
@@ -218,21 +267,6 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     view |> element("#request-tabs button[phx-value-tab=result]") |> render_click()
     assert has_element?(view, "#request-history", "Approved")
-  end
-
-  test "the requester answers a question and the request is submitted again", ctx do
-    request = reload(ctx, request!(ctx))
-    {:ok, request} = Submissions.save(request, ctx.admin, %{answers: fill_all(request)})
-    {:ok, request} = Submissions.submit(request, ctx.admin, %{}, nil, nil)
-
-    {:ok, request} =
-      Submissions.transition(request, ctx.admin, :needs_information, "Which ERP company?")
-
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=technical")
-    assert has_element?(view, "#request-question", "Which ERP company?")
-
-    view |> form("#request-answer-form", %{"answer" => "The Swedish one."}) |> render_submit()
-    assert %{status: :submitted} = reload(ctx, request)
   end
 
   test "a member who did not ask reads the request and cannot change it", ctx do
@@ -420,6 +454,19 @@ defmodule AlterneraWeb.RequestLiveTest do
     |> Components.missing()
     |> Enum.reject(&(&1["type"] == "long_text"))
     |> Map.new(&{&1["key"], value_for(&1)})
+  end
+
+  defp submitted!(ctx) do
+    request = reload(ctx, request!(ctx))
+    {:ok, request} = Submissions.save(request, ctx.admin, %{answers: fill_all(request)})
+    {:ok, request} = Submissions.submit(request, ctx.admin, %{}, nil, nil)
+    reload(ctx, request)
+  end
+
+  defp long_text_key(request) do
+    {:ok, version} = Submissions.version(request)
+    %{"key" => key} = Enum.find(version.fields, &(&1["type"] == "long_text"))
+    key
   end
 
   defp fill_all(request) do

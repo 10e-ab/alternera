@@ -76,10 +76,15 @@ wrote it in.
 
 On a request, **What does this change?** under a message asks the
 assistant to read it and say which answers it changes. Each suggestion
-shows under the message: **Suggested by the assistant: set "…" to "…"**,
-with why. **Apply** sets the answer and keeps the message as where the
-answer came from; **Dismiss** leaves the request as it is. Nothing changes
-until a person applies it.
+shows under the message as a **Suggested change**: the answer, its old
+value struck and the new one, why, and whether it needs the decider's
+yes again. On a draft, **Apply** sets the answer. Once the request is
+submitted, **Make it version N+1** saves the change as the next
+[version](requests.md#when-a-request-changes) with the message as its
+source (**Save as coming, <day>** when the message says the change
+starts on a later day), and **Change it first** puts it into the draft
+change to adjust before saving. **Dismiss** leaves the request as it is.
+Nothing changes until a person applies it.
 
 An answer taken from a message says so on the request: **From Sam Cole's
 mail, 10 Dec**, under the answer, and the message says which answers it

@@ -12,11 +12,14 @@
 >
   <div :if={@request} class="alternera-page" id="request-page">
     <% editable = can_edit?(@request, @current_user, @can_admin) %>
-    <% missing = missing(@request) %>
+    <% missing = missing(@view) %>
     <% submittable =
       Alternera.Intakes.Flow.submittable?(@request.status) and
         (@can_admin or requester?(@request, @current_user)) %>
-    <% systems = request_systems(@request, @registry, @deciders) %>
+    <% systems = request_systems(@view, @registry, @deciders) %>
+    <% names = system_names(@registry) %>
+    <% all_fields = fields(@request) %>
+    <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
     <% builder = Builder.builder?(@request, @current_user, @can_admin) %>
     <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
@@ -51,8 +54,8 @@
 
     <.page_titlebar
       id="request"
-      title={@request.title}
-      lede={@request.description}
+      title={@view.title}
+      lede={@view.description}
       editable={editable}
       title_field="title"
       lede_field="description"
@@ -69,7 +72,7 @@
           text={"About the request #{@request.title} (intake #{@request.id}): "}
         />
         <button
-          :if={builder and @can_admin and @request.status in [:submitted, :needs_information]}
+          :if={builder and @can_admin and @request.status == :submitted}
           type="button"
           id="request-decline"
           class="alternera-btn alternera-btn-danger-outline"
@@ -127,24 +130,10 @@
             </a>
           </:group>
           <:group :if={@can_admin and Alternera.Intakes.Flow.next(@request.status) != []}>
-            <.link
-              :if={:needs_information in Alternera.Intakes.Flow.next(@request.status)}
-              id="request-move-needs_information"
-              class="alternera-menu-item"
-              patch={
-                AlterneraWeb.SystemsLive.Components.href(
-                  @tenant_query,
-                  "/requests/#{@request.id}",
-                  %{"tab" => "technical"}
-                )
-              }
-            >
-              Send back for more information
-            </.link>
             <button
               :for={
                 to <-
-                  Alternera.Intakes.Flow.next(@request.status) -- [:submitted, :needs_information]
+                  Alternera.Intakes.Flow.next(@request.status) -- [:submitted]
               }
               type="button"
               id={"request-move-#{to}"}
@@ -171,8 +160,17 @@
     </.page_titlebar>
 
     <div class="alternera-page-meta" id="request-meta">
-      <% {colour, words} = status_pill(@request.status) %>
+      <% {colour, words} = status_pill(@request.status, @request.built_version) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
+      <span :if={@request.version > 0} id="request-version">Now on
+      <strong>version {@request.version}</strong></span>
+      <span
+        :if={waits != [] and @request.status not in [:draft, :declined]}
+        class="alternera-pill alternera-pill-amber"
+        id="request-waits"
+      >
+        Waits for {Enum.join(waits, " and ")}'s yes
+      </span>
       <span class="inline-flex items-center gap-1.5">
         <.alternera_avatar for={@request.requester} shape={:round} />
         <span>Requested by <strong>{person_name(@request.requester, "Unknown")}</strong>, {day(
@@ -227,6 +225,12 @@
       <:tab id="technical" label="Technical details" mark={tab_mark(@request, "technical")} />
       <:tab id="conversation" label="Conversation" count={@counts.messages} />
       <:tab id="files" label="Files" count={@counts.documents} />
+      <:tab
+        :if={not Flow.direct?(@request.status)}
+        id="changes"
+        label="Changes"
+        count={length(@versions.saved) + length(@versions.coming)}
+      />
       <:tab id="result" label="Result and history" />
       <:tab id="brief" label="What the assistant reads" />
     </.alternera_tabs>
@@ -235,6 +239,18 @@
 
     <div class="alternera-page-grid">
       <div>
+        <.change_notices
+          :if={@tab in ~w(request systems technical)}
+          request={@request}
+          draft={@draft}
+          drafting={@drafting}
+          bar={@bar}
+          versions={@versions}
+          waits={waits}
+          links={@links}
+          fields={all_fields}
+          names={names}
+        />
         <%!-- REVIEW (the builder) --%>
         <section :if={@tab == "review"} id="request-review">
           <p class="alternera-section-sub">
@@ -495,7 +511,8 @@
                 <table class="alternera-table" id="handover-asked">
                   <thead>
                     <tr>
-                      <th>Asked for</th><th>Checked by</th><th>Result</th><th></th>
+                      <th>Asked for</th><th>Checked by</th><th>Result</th><th>Against</th><th>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -515,9 +532,15 @@
                             {words}
                           </.alternera_badge>
                         </td>
+                        <td id={"handover-asked-#{index}-against"}>
+                          <span
+                            :if={is_integer(check["version"])}
+                            class={check["version"] < @request.version && "alternera-needed"}
+                          >Version {check["version"]}</span>
+                        </td>
                         <td class="text-right">
                           <button
-                            :if={@request.status != :done and @checking != index}
+                            :if={@request.status != :built and @checking != index}
                             type="button"
                             id={"handover-asked-#{index}-edit"}
                             class="alternera-btn alternera-btn-outline alternera-btn-xs"
@@ -529,7 +552,7 @@
                         </td>
                       </tr>
                       <tr :if={@checking == index} id={"handover-asked-#{index}-row"}>
-                        <td colspan="4">
+                        <td colspan="5">
                           <form
                             id={"handover-asked-#{index}-form"}
                             phx-submit="check_line"
@@ -658,7 +681,7 @@
               </tbody>
             </table>
           </div>
-          <%= if @request.status == :done do %>
+          <%= if @request.status == :built do %>
             <.callout kind={:success} id="handover-done">
               Handed over. This page stays as the record of what was asked and what was built.
             </.callout>
@@ -696,7 +719,7 @@
                   class="alternera-btn alternera-btn-primary alternera-btn-sm"
                   disabled={not @can_admin or @request.status not in [:approved, :in_progress]}
                 >
-                  Hand over and mark as done
+                  Hand over and mark as built
                 </button>
               </div>
             </form>
@@ -704,17 +727,10 @@
         </section>
         <%!-- THE REQUEST --%>
         <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
-          <.answers_locked
-            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
-            id={"#{@tab}-answers-locked"}
-            request={@request}
-            can_admin={@can_admin}
-            missing={length(missing)}
-          />
           <% written =
             Enum.filter(
               prose_fields(@request),
-              &(Map.get(@request.answers, &1["key"]) not in [nil, ""])
+              &(Map.get(@view.answers, &1["key"]) not in [nil, ""])
             ) %>
           <% drafted = Enum.filter(written, &(&1["key"] in @request.drafted_fields)) %>
           <%!-- One mark when the assistant wrote every paragraph there is; a mark on each
@@ -726,17 +742,27 @@
           >
             Drafted by the assistant from your text · click any paragraph to edit it
           </p>
-          <.prose_section
-            :for={field <- prose_fields(@request)}
-            id={"request-answer-#{field["key"]}"}
-            heading={field["label"]}
-            field={"answer:" <> field["key"]}
-            value={Map.get(@request.answers, field["key"])}
-            editable={editable}
-            drafted={field["key"] in @request.drafted_fields and drafted != written}
-            source={source_line(@request, field["key"], @sources)}
-            empty={field["help"] || "Nothing written yet."}
-          />
+          <div :for={field <- prose_fields(@view)} id={"request-prose-#{field["key"]}"}>
+            <.prose_section
+              id={"request-answer-#{field["key"]}"}
+              heading={field["label"]}
+              field={"answer:" <> field["key"]}
+              value={Map.get(@view.answers, field["key"])}
+              editable={editable}
+              drafted={field["key"] in @request.drafted_fields and drafted != written}
+              source={source_line(@request, field["key"], @sources)}
+              empty={field["help"] || "Nothing written yet."}
+            />
+            <.mark_line
+              key={field["key"]}
+              marks={@marks}
+              request={@request}
+              fields={all_fields}
+              names={names}
+              asks={@asks}
+              editable={editable}
+            />
+          </div>
           <p :if={prose_fields(@request) == []} class="alternera-page-note">
             This type of request asks no questions in words; its answers are under Technical details.
           </p>
@@ -754,14 +780,7 @@
 
         <%!-- SYSTEMS AND DATA --%>
         <section :if={@tab == "systems"} id="request-systems">
-          <.answers_locked
-            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
-            id={"#{@tab}-answers-locked"}
-            request={@request}
-            can_admin={@can_admin}
-            missing={length(missing)}
-          />
-          <% picture = picture(systems, @request.flows, &href.("/systems/#{&1}")) %>
+          <% picture = picture(systems, @view.flows, &href.("/systems/#{&1}")) %>
           <Picture.picture_card
             id="request-picture"
             name={"request-#{@request.id}"}
@@ -777,7 +796,19 @@
             <:legend><span><i data-planned></i>This request</span></:legend>
           </Picture.picture_card>
 
-          <h2 class="alternera-page-h2">Systems in this request</h2>
+          <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+            Systems in this request <% deciders = deciders_of(@request, @asks, "_systems") %>
+            <.decides_pill names={deciders.yes} waits={deciders.waits} />
+          </h2>
+          <.mark_line
+            key="_systems"
+            marks={@marks}
+            request={@request}
+            fields={all_fields}
+            names={names}
+            asks={@asks}
+            editable={editable}
+          />
           <p class="alternera-page-sub">
             Pick from the systems you already have. The part each one plays decides where it sits in the picture.
           </p>
@@ -844,7 +875,7 @@
             </p>
           </div>
           <% free =
-            Enum.reject(@registry, fn s -> Enum.any?(@request.systems, &(&1["id"] == s.id)) end) %>
+            Enum.reject(@registry, fn s -> Enum.any?(@view.systems, &(&1["id"] == s.id)) end) %>
           <form
             :if={editable and free != []}
             id="request-add-system"
@@ -868,6 +899,15 @@
           </form>
 
           <h2 class="alternera-page-h2">What happens, flow by flow</h2>
+          <.mark_line
+            key="_flows"
+            marks={@marks}
+            request={@request}
+            fields={all_fields}
+            names={names}
+            asks={@asks}
+            editable={editable}
+          />
           <p class="alternera-page-sub">
             One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows.
           </p>
@@ -882,11 +922,11 @@
                 </tr>
               </thead>
               <tbody>
-                <tr :if={@request.flows == []}>
+                <tr :if={@view.flows == []}>
                   <td colspan="4" class="alternera-page-note">No flows yet.</td>
                 </tr>
                 <tr
-                  :for={{flow, index} <- Enum.with_index(@request.flows)}
+                  :for={{flow, index} <- Enum.with_index(@view.flows)}
                   id={"request-flow-#{index}"}
                 >
                   <td>{flow["starts_when"]}</td>
@@ -938,7 +978,19 @@
             >Add a flow</button>
           </form>
 
-          <h2 class="alternera-page-h2">Data that moves</h2>
+          <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+            Data that moves <% deciders = deciders_of(@request, @asks, "_data_rows") %>
+            <.decides_pill names={deciders.yes} waits={deciders.waits} />
+          </h2>
+          <.mark_line
+            key="_data_rows"
+            marks={@marks}
+            request={@request}
+            fields={all_fields}
+            names={names}
+            asks={@asks}
+            editable={editable}
+          />
           <div class="alternera-card" style="overflow:hidden">
             <table class="alternera-table" id="request-data">
               <thead>
@@ -950,11 +1002,11 @@
                 </tr>
               </thead>
               <tbody>
-                <tr :if={@request.data_rows == []}>
+                <tr :if={@view.data_rows == []}>
                   <td colspan="6" class="alternera-page-note">Nothing listed yet.</td>
                 </tr>
                 <tr
-                  :for={{row, index} <- Enum.with_index(@request.data_rows)}
+                  :for={{row, index} <- Enum.with_index(@view.data_rows)}
                   id={"request-data-#{index}"}
                 >
                   <td><strong>{row["what"]}</strong></td>
@@ -1027,47 +1079,8 @@
 
         <%!-- TECHNICAL DETAILS --%>
         <section :if={@tab == "technical"} id="request-technical">
-          <.answers_locked
-            :if={not editable and not Alternera.Intakes.Flow.editable?(@request.status)}
-            id={"#{@tab}-answers-locked"}
-            request={@request}
-            can_admin={@can_admin}
-            missing={length(missing)}
-          />
-          <% question = question(@request) %>
-          <div
-            :if={question}
-            class="alternera-card alternera-request-question"
-            id="request-question"
-          >
-            <% {who, at, note} = question %>
-            <p class="alternera-page-note"><b>{who}</b> asked, {day(at)}</p>
-            <p class="whitespace-pre-line">{note || "They need more information."}</p>
-            <form
-              :if={@can_admin or requester?(@request, @current_user)}
-              id="request-answer-form"
-              phx-submit="answer_question"
-              class="mt-3"
-            >
-              <textarea
-                name="answer"
-                rows="3"
-                class="alternera-input w-full"
-                aria-label="Your answer"
-                placeholder="Answer"
-              ></textarea>
-              <button
-                type="submit"
-                id="send-answer"
-                class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
-              >
-                Send answer
-              </button>
-            </form>
-          </div>
-
           <form id="request-answers" phx-change="save_answers" phx-submit="save_answers">
-            <%= for {section, fields} <- Alternera.Intakes.Form.sections(detail_fields(@request)) do %>
+            <%= for {section, fields} <- Alternera.Intakes.Form.sections(detail_fields(@view)) do %>
               <div class="alternera-page-group">{section || "Details"}</div>
               <div class="alternera-card alternera-answers">
                 <div
@@ -1075,6 +1088,7 @@
                   class="alternera-answer-row"
                   id={"request-field-#{field["key"]}"}
                   data-missing={field in missing}
+                  data-changed={match?(%{draft: %{}}, @marks[field["key"]])}
                 >
                   <div class="alternera-answer-label">
                     {field["label"]}
@@ -1087,7 +1101,7 @@
                   <div class="alternera-answer-value">
                     <.answer_control
                       field={field}
-                      value={Map.get(@request.answers, field["key"])}
+                      value={Map.get(@view.answers, field["key"])}
                       options={Map.get(@options, field["type"], [])}
                       editable={editable}
                     />
@@ -1101,6 +1115,15 @@
                     >
                       {source_line(@request, field["key"], @sources)}
                     </span>
+                    <.mark_line
+                      key={field["key"]}
+                      marks={@marks}
+                      request={@request}
+                      fields={all_fields}
+                      names={names}
+                      asks={@asks}
+                      editable={editable}
+                    />
                     <span :if={@submit_errors[field["key"]]} class="alternera-field-error">{@submit_errors[
                       field["key"]
                     ]}</span>
@@ -1109,7 +1132,7 @@
               </div>
             <% end %>
           </form>
-          <p :if={detail_fields(@request) == []} class="alternera-page-note">
+          <p :if={detail_fields(@view) == []} class="alternera-page-note">
             This type of request asks nothing here.
           </p>
         </section>
@@ -1144,24 +1167,80 @@
           />
         </section>
 
+        <%!-- CHANGES --%>
+        <section :if={@tab == "changes"} id="request-changes">
+          <.changes_tab
+            request={@request}
+            versions={@versions}
+            asks={@asks}
+            filter={@changes_filter}
+            compare={@compare}
+            rescheduling={@rescheduling}
+            editable={editable}
+            fields={all_fields}
+            names={names}
+            links={@links}
+          />
+        </section>
+
         <%!-- RESULT AND HISTORY --%>
         <section :if={@tab == "result"} id="request-result">
-          <div class="alternera-page-group">What came of it</div>
-          <div class="alternera-card p-4" id="request-links">
-            <p :if={@links == []} class="alternera-page-note">
+          <div class="alternera-page-group">What was built</div>
+          <p class="alternera-page-sub">
+            Each thing names the version of the request it was built against.
+          </p>
+          <div class="alternera-card" style="overflow-x:auto" id="request-links">
+            <p :if={@links == []} class="alternera-page-note p-4">
               Nothing yet. The pipelines and APIs built from this request will be listed here.
             </p>
-            <ul :if={@links != []} class="space-y-1">
-              <li :for={%{link: link, name: name, exists?: exists?} <- @links}>
-                {Alternera.Intakes.Links.kind_label(link.kind)}:
-                <.link
-                  :if={exists?}
-                  class="alternera-row-link"
-                  navigate={Alternera.Intakes.Links.href(link.kind, link.target_id, @tenant_id)}
-                >{name}</.link>
-                <span :if={not exists?}>{name} (removed)</span>
-              </li>
-            </ul>
+            <table :if={@links != []} class="alternera-table" id="request-built">
+              <thead>
+                <tr>
+                  <th>Built</th><th>Against</th><th>Still to do</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={%{link: link, name: name, exists?: exists?} <- @links}
+                  id={"request-built-#{link.id}"}
+                >
+                  <% against = link.built_version || @request.built_version %>
+                  <td>
+                    <.link
+                      :if={exists?}
+                      class="alternera-row-link"
+                      navigate={
+                        Alternera.Intakes.Links.href(link.kind, link.target_id, @tenant_id)
+                      }
+                    >{name}</.link>
+                    <span :if={not exists?}>{name} (removed)</span>
+                    · {String.downcase(Alternera.Intakes.Links.kind_label(link.kind))}
+                  </td>
+                  <td>{if against, do: "Version #{against}", else: "Not said"}</td>
+                  <td>
+                    <.still_to_do
+                      request={@request}
+                      against={against}
+                      versions={@versions}
+                      fields={all_fields}
+                      names={names}
+                    />
+                  </td>
+                  <td class="text-right">
+                    <button
+                      :if={builder and is_integer(against) and against < @request.version}
+                      type="button"
+                      id={"request-built-#{link.id}-up"}
+                      class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                      phx-click="built_against"
+                      phx-value-link={link.id}
+                    >
+                      It is up to version {@request.version}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
           <div class="alternera-page-group">History</div>
           <div class="alternera-card p-4" id="request-history">
@@ -1189,8 +1268,16 @@
       </div>
 
       <aside class="alternera-rail" id="request-rail">
+        <.versions_card
+          :if={@request.version > 0 and not (builder and @tab in ~w(review scope work handover))}
+          request={@request}
+          versions={@versions}
+          asks={@asks}
+          links={@links}
+          tasks={@tasks}
+        />
         <div
-          :if={builder and @request.status in [:submitted, :needs_information]}
+          :if={builder and @request.status == :submitted}
           class="alternera-card"
           id="request-before-approve"
         >
@@ -1284,7 +1371,7 @@
         </div>
 
         <div
-          :if={builder and @request.status in [:approved, :in_progress, :done]}
+          :if={builder and @request.status in [:approved, :in_progress, :built]}
           class="alternera-card"
           id="request-time"
         >
@@ -1324,7 +1411,7 @@
           id="request-missing"
         >
           <h4>Still missing</h4>
-          <% {done, of} = answered(@request) %>
+          <% {done, of} = answered(@view) %>
           <p class="text-sm"><b>{done} of {of}</b> answered</p>
           <div
             class="alternera-progress"
@@ -1380,5 +1467,13 @@
         </.rail_card>
       </aside>
     </div>
+    <.change_bar
+      :if={@drafting and @bar}
+      request={@request}
+      draft={@draft}
+      fields={all_fields}
+      asks={@asks}
+      links={@links}
+    />
   </div>
 </Layouts.app>

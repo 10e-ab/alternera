@@ -48,6 +48,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.ReleaseDirectory
+  alias Alternera.Intakes.ReleaseGate
   alias Alternera.Licensing
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
@@ -1242,6 +1243,13 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             "The release could not be activated: " <> Transfer.clash_text(clashes)
           )
 
+        # A request it is built against waits for a decider's yes.
+        {:error, {:waits_for_yes, waits}} ->
+          notify_error(
+            socket,
+            "The release could not be activated: " <> ReleaseGate.text(waits)
+          )
+
         # A draft link refused (a release uses released API versions), or
         # another check of the release: its reason, as Create release says.
         {:error, %Ash.Error.Invalid{} = error} ->
@@ -1673,6 +1681,13 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         |> refresh_check(id)
         |> notify_error("The release #{VariableManifest.missing_text(missing)}")
 
+      {:error, {:waits_for_yes, waits}} ->
+        notify_error(
+          socket,
+          "The release could not be made live in #{name}: " <>
+            ReleaseGate.text(waits)
+        )
+
       # The licence lapsed since the tab drew the button (logged by
       # `EnvironmentReleases`).
       {:error, :not_licensed} ->
@@ -1849,6 +1864,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   defp reason_text(:not_licensed), do: "named environments need the environments licence"
   defp reason_text({:missing_variables, missing}), do: VariableManifest.missing_text(missing)
   defp reason_text({:trigger_kinds, clashes}), do: Transfer.clash_text(clashes)
+  defp reason_text({:waits_for_yes, waits}), do: ReleaseGate.text(waits)
 
   defp reason_text(%Ash.Error.Invalid{} = error) do
     case refusal_messages(error) do

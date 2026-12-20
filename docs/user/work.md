@@ -119,9 +119,19 @@ out (passed, failed, not run yet); they run when a pipeline is saved.
 
 Write the message to the requester, or **Draft it with the assistant**
 and paste its text, then
-**Hand over and mark as done**: the message goes into the request's
-conversation and the request is done. The page stays as the record of
-what was asked and what was built.
+**Hand over and mark as built**: the message goes into the request's
+conversation and the request is built, as of the version it is on. The
+page stays as the record of what was asked and what was built.
+
+The table of what to hand over says, in **Against**, the version each
+check was made against, marked when it is older than the request. When a
+built request [changes](requests.md#when-a-request-changes), it says
+**Not built yet** beside the new version, and the builder gets one task,
+**Bring … up to version N**, in **Waiting for you** on Work. **What was
+built** on **Result and history** lists each linked object with the
+version it is built against; **It is up to version N** marks one caught
+up, and the task is done once every one is. A coming change gives the
+builder a task two weeks before its day.
 
 ## Tasks on a system and a person
 

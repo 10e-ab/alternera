@@ -498,6 +498,9 @@ if config_env() != :test do
          # The morning summary and reminders to people (PersonMail): hourly,
          # so that the mail time zone decides when 07:00 is.
          {"0 * * * *", Alternera.Workers.MorningMailWorker},
+         # Coming changes of requests become versions on their day, and their
+         # builders get a task ahead of it (Intakes.Versions).
+         {"5 * * * *", Alternera.Workers.ComingChangesWorker},
          # Remove resource-package records whose tenant is gone (spec 069): the
          # resource repo may be another database, so no FK cascades them.
          {"41 2 * * *", Alternera.Resources.TenantSweeper}

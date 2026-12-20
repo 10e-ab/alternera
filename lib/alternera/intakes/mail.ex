@@ -5,9 +5,10 @@ defmodule Alternera.Intakes.Mail do
 
     * submitted: each person asked for a yes who has not said it is told
       that it waits for them (`:waiting`);
-    * moved to "needs information": the person who asked for it, when they
-      are in People, is told that it waits for their answer (`:waiting`);
-    * done: the people who decide about, look after or are told about a
+    * a saved version that changes what they decided about: each decider
+      whose yes no longer counts is told that it waits for their yes again
+      (`yes_asked_again/1`, `:waiting`);
+    * built: the people who decide about, look after or are told about a
       system it names, and the person who asked for it (`:request_done`).
 
   `Changes.MailPeople` calls `status_changed/2` after a request is
@@ -27,7 +28,9 @@ defmodule Alternera.Intakes.Mail do
   alias Alternera.Repo
   alias Alternera.SystemActor
 
-  @waiting [:submitted, :needs_information]
+  # A request waits for a yes in these statuses (a draft is not asked yet,
+  # a declined one no longer).
+  @waiting [:submitted, :approved, :in_progress, :built]
   @told_when_done [:decides, :looks_after, :is_told]
 
   @doc "Tells the people the move of `intake` from `from` concerns."
@@ -59,21 +62,10 @@ defmodule Alternera.Intakes.Mail do
     |> Enum.each(&PersonMail.tell(&1, :waiting, item))
   end
 
-  defp tell(%Intake{status: :needs_information} = intake) do
+  defp tell(%Intake{status: :built} = intake) do
     item = %{
-      subject: "Waiting for your answer: #{intake.title}",
-      text: "More is needed before your request can go on.",
-      path: "/guest/requests/#{intake.id}",
-      reply_to: MailAddresses.for_request(intake.tenant_id, intake)
-    }
-
-    Enum.each(List.wrap(requester(intake)), &PersonMail.tell(&1, :waiting, item))
-  end
-
-  defp tell(%Intake{status: :done} = intake) do
-    item = %{
-      subject: "Done: #{intake.title}",
-      text: "The request is done.",
+      subject: "Built: #{intake.title}",
+      text: "The request is built, as of version #{intake.built_version || intake.version}.",
       path: "/guest/requests/#{intake.id}"
     }
 
@@ -83,6 +75,34 @@ defmodule Alternera.Intakes.Mail do
   end
 
   defp tell(_intake), do: :ok
+
+  @doc """
+  Tells each decider whose yes no longer counts, after a saved version
+  changed what they decided about, that the request waits for their yes
+  again. Runs like `status_changed/2`: in a task, never failing the save.
+  """
+  def yes_asked_again(%Intake{} = intake) do
+    work = fn ->
+      item = %{
+        subject: "Waiting for your yes again: #{intake.title}",
+        text:
+          "Version #{intake.version} changes what you said yes to. The changes are on the request.",
+        path: "/guest/requests/#{intake.id}",
+        reply_to: MailAddresses.for_request(intake.tenant_id, intake)
+      }
+
+      intake
+      |> asked()
+      |> Enum.reject(&(&1.user_id != nil and &1.user_id == intake.requester_id))
+      |> Enum.each(&PersonMail.tell(&1, :waiting, item))
+    end
+
+    if Application.get_env(:alternera, __MODULE__, [])[:async] == false,
+      do: work.(),
+      else: Task.start(work)
+
+    :ok
+  end
 
   # The people asked for a yes on `intake` who have not said it.
   defp asked(intake) do
@@ -181,8 +201,8 @@ defmodule Alternera.Intakes.Mail do
   @doc """
   What has waited for someone since before `before`, in every tenant:
   `[{person, [request]}]`. A request waits for each person asked for a yes
-  who has not said it while it is submitted, and for the person who asked
-  for it while it needs information.
+  who has not said it (to its newest version that changed their decision)
+  since the deciders were last asked (`decision_changed_at`).
   """
   @spec waiting_since(DateTime.t()) :: [{Person.t(), [Intake.t()]}]
   def waiting_since(before) do
@@ -198,7 +218,7 @@ defmodule Alternera.Intakes.Mail do
   defp tenants_waiting(before) do
     sql = """
     SELECT DISTINCT tenant_id FROM intakes
-    WHERE status = ANY($1) AND submitted_at < $2
+    WHERE status = ANY($1) AND decision_changed_at < $2
     """
 
     case Repo.query(sql, [Enum.map(@waiting, &to_string/1), before]) do
@@ -216,7 +236,7 @@ defmodule Alternera.Intakes.Mail do
 
   defp waiting_in(tenant_id, before) do
     Intake
-    |> Ash.Query.filter(status in ^@waiting and submitted_at < ^before)
+    |> Ash.Query.filter(status in ^@waiting and decision_changed_at < ^before)
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
     |> case do
       {:ok, intakes} ->
@@ -231,8 +251,6 @@ defmodule Alternera.Intakes.Mail do
     end
   end
 
-  defp waiting_for(%Intake{status: :submitted} = intake),
+  defp waiting_for(intake),
     do: Enum.reject(asked(intake), &(&1.user_id != nil and &1.user_id == intake.requester_id))
-
-  defp waiting_for(intake), do: List.wrap(requester(intake))
 end

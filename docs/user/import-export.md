@@ -905,9 +905,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 25`. A file without the field is read as
+A file carries `format_version: 26`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 25. Please upgrade." An older file
+N. This system supports up to version 26. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -1022,6 +1022,13 @@ is brought up to date as it is read, one version at a time:
   watches by name (none for Live): one whose environment the tenant does
   not have is refused, and a rule of the same name is the same rule only
   when it watches the same environment.
+- Version 26 adds a request's [versions](requests.md#when-a-request-changes):
+  its version numbers, every saved version and coming change (who, when,
+  why, where it came from, each answer before and after), its open draft
+  change, the version each linked object is built against, and on a
+  request type's versions what changes the decision. A file of an older
+  version carries none: its statuses "needs_information" and "done"
+  import as Submitted and Built, and a submitted request as version 1.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

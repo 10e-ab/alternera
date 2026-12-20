@@ -1334,7 +1334,17 @@ session must stick to one node.
   alert ids map to the alerts as imported (an alert is not imported
   under its own id), numbered under the `kb:` lock `SolvedBefore` takes,
   and brought in with no system when theirs is nowhere;
-  `Format.migrate/2` from 24 changes nothing. The exporter covers
+  `Format.migrate/2` from 24 changes nothing. Format version 26 adds a
+  request's versions to the intake documents (`ExportImport.IntakeRecords`):
+  `request_version`, `decision_version` and `built_version`, `versions`
+  (each saved version and coming change with its number, state, why,
+  `starts_on`, changes with systems by key, `decision_keys`, source, who
+  saved it by email and when), `draft_change` (its values, marks, who
+  started it and when), each link's `built_version`, and on a type
+  version its `decision_keys`. A file of an older version has none: its
+  statuses `needs_information` and `done` import as `submitted` and
+  `built`, a submitted request as version 1 with one "Submitted" version
+  row, and `Format.migrate/2` from 25 changes nothing. The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB

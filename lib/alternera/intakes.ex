@@ -14,7 +14,12 @@ defmodule Alternera.Intakes do
       filled in against (`Intakes.Answers`), its status in the fixed flow
       (`Intakes.Flow`), requester and assignee.
     * `IntakeEvent`: the intake's history, status changes with their notes,
-      answers changed after submission, assignments and links.
+      assignments and links.
+    * `IntakeVersion`: a saved change of a request (a version, from the
+      first submit on) or a change waiting for its day (a coming change).
+    * `IntakeDraftChange`: a request's one unsaved change after its first
+      submit, kept until it is saved as a version or thrown away
+      (`Intakes.Versions`).
     * `IntakeLink`: an object that came of an intake (a pipeline, an API
       definition, a reverse site, a client, another intake), with its name
       kept for when it is gone.
@@ -38,5 +43,7 @@ defmodule Alternera.Intakes do
     resource Alternera.Intakes.Intake
     resource Alternera.Intakes.IntakeEvent
     resource Alternera.Intakes.IntakeLink
+    resource Alternera.Intakes.IntakeVersion
+    resource Alternera.Intakes.IntakeDraftChange
   end
 end
