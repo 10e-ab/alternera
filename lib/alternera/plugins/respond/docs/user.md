@@ -58,6 +58,7 @@ plain variables only, never a secret: `${var.<name>}`, `${error.<name>}`,
 ([what a failed step selected](plugin-request.md#statuses-errors-and-retries)),
 `${method}`, `${path}`, [`${path.<name>}`](pipelines.md#path-templates),
 `${client_ip}`, `${request_id}`, `${timestamp}`,
+[`${key_exchange}` and `${upstream_key_exchange}`](pipelines.md#key-exchange-conditions),
 [`${allowed_methods}`](pipelines.md#answering-405-when-the-path-takes-another-method).
 A `HEAD` request, a 204 and a 304 get no body. The status is one of 200..599: a 1xx is never a final answer.
 

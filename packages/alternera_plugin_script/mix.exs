@@ -37,12 +37,13 @@ defmodule AlterneraPluginScript.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        # 0.10.4 fills a template in one pass; 0.10.3 renamed the caller to the
-        # client, with the editor and the UI kit at 0.10.1; the resource packages stay at 0.10.0.
+        # 0.10.5 adds ${key_exchange}, with the editor at 0.10.2 suggesting it; 0.10.4
+        # fills a template in one pass; the UI kit stays at 0.10.1, the resource packages at 0.10.0.
         requirement =
           case app do
-            :alternera_plugin_sdk -> "~> 0.10.4"
-            app when app in [:alternera_plugin_editor, :alternera_ui_kit] -> "~> 0.10.1"
+            :alternera_plugin_sdk -> "~> 0.10.5"
+            :alternera_plugin_editor -> "~> 0.10.2"
+            :alternera_ui_kit -> "~> 0.10.1"
             _other -> "~> 0.10.0"
           end
 

@@ -1871,6 +1871,15 @@ matches none of these, so one with **is not** matches them all; to flag weak
 upstreams, compare with **Classical (TLS 1.3)**, **TLS 1.2** or **Not
 TLS** rather than negating **Post-quantum**.
 
+To write a key exchange out rather than branch on it, use
+`${key_exchange}` (the client's connection) or `${upstream_key_exchange}`
+(the upstream's) in a [Rewrite](#the-rewrite-and-transform-plugins)
+value, a [Respond](plugin-respond.md) body or another template: each
+reads `post_quantum`, `classical`, `tls12` or `none`, and nothing while
+the proxy cannot tell, as for the upstream before it is reached. A
+header set to `${upstream_key_exchange}` in After lets a search in the
+Monitor find the exchanges whose upstream is not post-quantum.
+
 A call a pipeline makes through the forward side (a
 [Request step](plugin-request.md)'s, say) takes the **Client** key exchange of
 the exchange that made it, since its own connection to the proxy never
@@ -1984,7 +1993,10 @@ What each one does exactly:
   there, found case-insensitively. Remove is case-insensitive. Add, Set
   and Modify values are
   templates: `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
-  seconds), `${method}`, `${path}`, `${client_cert.<field>}` (the verified
+  seconds), `${method}`, `${path}`, `${key_exchange}` and
+  `${upstream_key_exchange}` (a
+  [connection's key exchange](#key-exchange-conditions)),
+  `${client_cert.<field>}` (the verified
   [client certificate](reverse-proxy.md#client-certificates) of a reverse
   site that asks for one), `${client.<field>}` (the
   [signed-in client](reverse-proxy.md#asking-clients-to-sign-in):

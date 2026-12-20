@@ -43,6 +43,8 @@ defmodule Alternera.Plugin.Editor.TemplateSuggestionsTest do
                "client_ip",
                "request_id",
                "timestamp",
+               "key_exchange",
+               "upstream_key_exchange",
                "allowed_methods",
                "input.order_id",
                "var.total",
@@ -66,7 +68,8 @@ defmodule Alternera.Plugin.Editor.TemplateSuggestionsTest do
 
   test "without hints the facts and the caller" do
     assert values(TemplateSuggestions.base(nil)) ==
-             ~w(method path client_ip request_id timestamp allowed_methods) ++ caller()
+             ~w(method path client_ip request_id timestamp key_exchange upstream_key_exchange allowed_methods) ++
+               caller()
   end
 
   test "the caller's fields are always offered" do
