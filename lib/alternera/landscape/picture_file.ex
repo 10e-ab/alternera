@@ -211,7 +211,7 @@ defmodule Alternera.Landscape.PictureFile do
   defp token(text, _groups), do: {:text, keep_entities(text)}
 
   defp close(rest, out, [{name, kept} | below], seen, name) do
-    out = if kept and kept_all?(below), do: ["</#{name}>" | out], else: out
+    out = if kept, do: ["</#{name}>" | out], else: out
     walk(rest, out, below, seen)
   end
 
@@ -234,7 +234,11 @@ defmodule Alternera.Landscape.PictureFile do
   defp open_tag(name, attrs, root?, self_closing?),
     do: ["<", name, clean_attributes(name, attrs, root?), if(self_closing?, do: "/>", else: ">")]
 
-  defp kept_all?(stack), do: Enum.all?(stack, &elem(&1, 1))
+  # An entry's flag is true only when the element and every one around it
+  # are kept (`open/7` sets it so), so the innermost one answers for all
+  # in constant time: a deeply nested file costs no more per tag.
+  defp kept_all?([]), do: true
+  defp kept_all?([{_name, kept} | _]), do: kept
 
   # A style's text is checked as a parser reads it, its entities decoded
   # (`&#64;import` is `@import`), and written out from that decoded text,

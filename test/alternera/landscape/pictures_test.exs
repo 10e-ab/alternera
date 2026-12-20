@@ -148,6 +148,24 @@ defmodule Alternera.Landscape.PicturesTest do
       assert clean =~ "<style>rect{fill:url(#g)} a&gt;b{}</style>"
     end
 
+    test "deep nesting is cleaned in time proportional to its size" do
+      depth = 36_000
+
+      svg =
+        "<svg>" <> String.duplicate("<g>", depth) <> String.duplicate("</g>", depth) <> "</svg>"
+
+      assert byte_size(svg) < PictureFile.system_limit()
+      {micros, result} = :timer.tc(fn -> PictureFile.clean_svg(svg) end)
+      assert {:ok, _} = result
+      assert micros < 2_000_000
+
+      assert {:ok, clean} =
+               PictureFile.clean_svg("<svg><g><script><g><rect/></g></script><rect/></g></svg>")
+
+      assert clean =~ "<g><rect></rect></g>" or clean =~ "<g><rect/></g>"
+      refute clean =~ "script"
+    end
+
     test "a long malformed tag is refused quickly" do
       svg = "<svg" <> String.duplicate(~s( a="1"), 40_000) <> ~s( b="unclosed><rect/></svg>)
       assert byte_size(svg) < PictureFile.system_limit()
