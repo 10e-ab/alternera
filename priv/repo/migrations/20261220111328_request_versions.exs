@@ -163,6 +163,12 @@ defmodule Alternera.Repo.Migrations.RequestVersions do
   end
 
   def down do
+    # Built goes back to Done; a request that needed information stays
+    # Submitted, since nothing records which ones did.
+    execute "UPDATE intakes SET status = 'done' WHERE status = 'built'"
+    execute "UPDATE intake_events SET to_status = 'done' WHERE to_status = 'built'"
+    execute "UPDATE intake_events SET from_status = 'done' WHERE from_status = 'built'"
+
     alter table(:work_tasks) do
       remove :request_change_id
       remove :request_version
