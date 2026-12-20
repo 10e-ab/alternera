@@ -399,10 +399,18 @@ defmodule Alternera.Work.Tasks do
     |> Ash.Query.filter(id == ^id and task_id == ^task.id)
     |> Ash.read_one(actor: actor, tenant: task.tenant_id)
     |> case do
-      {:ok, %{reply_to_id: nil} = comment} -> {:ok, comment.id}
-      {:ok, %{reply_to_id: root}} -> {:ok, root}
-      {:ok, nil} -> {:error, :not_a_message}
-      {:error, error} -> {:error, error}
+      {:ok, %{reply_to_id: nil} = comment} ->
+        {:ok, comment.id}
+
+      {:ok, %{reply_to_id: root}} ->
+        {:ok, root}
+
+      {:ok, nil} ->
+        {:error, :not_a_message}
+
+      {:error, error} ->
+        Logger.error("Work: failed to read comment #{id} of task #{task.id}: #{inspect(error)}")
+        {:error, error}
     end
   end
 
@@ -435,10 +443,18 @@ defmodule Alternera.Work.Tasks do
     |> Ash.Query.filter(id == ^id and task_id == ^task.id and kind == :comment)
     |> Ash.read_one(actor: actor, tenant: task.tenant_id)
     |> case do
-      {:ok, %{parent_id: nil} = comment} -> {:ok, comment.id}
-      {:ok, %{parent_id: parent_id}} -> {:ok, parent_id}
-      {:ok, nil} -> {:error, "the comment to reply to is not on this task"}
-      {:error, error} -> {:error, error}
+      {:ok, %{parent_id: nil} = comment} ->
+        {:ok, comment.id}
+
+      {:ok, %{parent_id: parent_id}} ->
+        {:ok, parent_id}
+
+      {:ok, nil} ->
+        {:error, "the comment to reply to is not on this task"}
+
+      {:error, error} ->
+        Logger.error("Work: failed to read entry #{id} of task #{task.id}: #{inspect(error)}")
+        {:error, error}
     end
   end
 

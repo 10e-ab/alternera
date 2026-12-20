@@ -780,7 +780,8 @@ defmodule Alternera.Conversations.Threads do
   def suggest(%Message{intake_id: intake_id} = message, actor, suggestions)
       when is_binary(intake_id) do
     with {:ok, intake} <- request(message, actor),
-         :ok <- known_answers(intake, suggestions) do
+         :ok <- known_answers(intake, suggestions),
+         :ok <- known_days(message, suggestions) do
       Ash.update(message, %{add: suggestions},
         action: :suggest,
         actor: actor,
@@ -822,26 +823,41 @@ defmodule Alternera.Conversations.Threads do
     if Keyword.get(opts, :first, false) do
       Versions.put(intake, actor, %{suggestion["answer"] => suggestion["value"]})
     else
-      Versions.save_changes(intake, actor, %{suggestion["answer"] => suggestion["value"]},
-        why: suggestion["reason"] || "Said in a message",
-        starts_on: starts_on(suggestion["starts_on"]),
-        source: %{
-          "kind" => "message",
-          "message_id" => message.id,
-          "label" => message_label(message)
-        }
-      )
+      with {:ok, starts_on} <- starts_on(message, suggestion) do
+        Versions.save_changes(intake, actor, %{suggestion["answer"] => suggestion["value"]},
+          why: suggestion["reason"] || "Said in a message",
+          starts_on: starts_on,
+          source: %{
+            "kind" => "message",
+            "message_id" => message.id,
+            "label" => message_label(message)
+          }
+        )
+      end
     end
   end
 
-  defp starts_on(nil), do: nil
+  # The day a suggestion starts on. `suggest/3` refuses one that is not a
+  # date, so a stored one always reads; if it does not, the suggestion is
+  # refused rather than applied today.
+  defp starts_on(_message, %{"starts_on" => nil}), do: {:ok, nil}
 
-  defp starts_on(text) do
+  defp starts_on(message, %{"starts_on" => text} = suggestion) when is_binary(text) do
     case Date.from_iso8601(text) do
-      {:ok, day} -> day
-      {:error, _} -> nil
+      {:ok, day} ->
+        {:ok, day}
+
+      {:error, error} ->
+        Logger.error(
+          "Conversations: suggestion #{suggestion["id"]} on message #{message.id} starts on " <>
+            "#{inspect(text)}, not a date: #{inspect(error)}"
+        )
+
+        {:error, "the day it starts on, #{inspect(text)}, is not a date"}
     end
   end
+
+  defp starts_on(_message, _suggestion), do: {:ok, nil}
 
   defp message_label(message) do
     who = message.author_name || "a message"
@@ -889,6 +905,28 @@ defmodule Alternera.Conversations.Threads do
     if unknown == [],
       do: :ok,
       else: {:error, "the request asks no question #{Enum.join(unknown, ", ")}"}
+  end
+
+  # A day a suggestion starts on is a date (YYYY-MM-DD) or none: one that
+  # does not read is refused, not stored as "now".
+  defp known_days(message, suggestions) do
+    bad =
+      for suggestion <- suggestions,
+          day = suggestion["starts_on"] || suggestion[:starts_on],
+          is_binary(day) and String.trim(day) != "",
+          match?({:error, _}, Date.from_iso8601(String.trim(day))),
+          do: day
+
+    if bad == [] do
+      :ok
+    else
+      Logger.warning(
+        "Conversations: suggestions on message #{message.id} refused: " <>
+          "#{inspect(bad)} not a date"
+      )
+
+      {:error, "starts_on must be a date, YYYY-MM-DD: #{Enum.map_join(bad, ", ", &inspect/1)}"}
+    end
   end
 
   # ---- Documents ------------------------------------------------------------

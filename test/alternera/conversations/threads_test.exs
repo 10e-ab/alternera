@@ -103,6 +103,14 @@ defmodule Alternera.Conversations.ThreadsTest do
                %{"answer" => "no_such", "value" => "x"}
              ])
 
+    # A day it starts on that is not a date is refused, not taken as today.
+    assert {:error, error} =
+             Threads.suggest(message, assistant(ctx.admin), [
+               %{"answer" => "error_handling", "value" => "x", "starts_on" => "next Monday"}
+             ])
+
+    assert error =~ "starts_on must be a date"
+
     {:ok, message} =
       Threads.suggest(message, assistant(ctx.admin), [
         %{
