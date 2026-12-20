@@ -506,12 +506,24 @@ defmodule Alternera.Intakes.Versions do
     |> Ash.read(actor: SystemActor.new(), authorize?: false)
     |> case do
       {:ok, comings} ->
-        Enum.count(comings, &due(&1, today))
+        Enum.count(comings, &safe_due(&1, today))
 
       {:error, error} ->
         Logger.error("Requests: failed to read the coming changes: #{inspect(error)}")
         0
     end
+  end
+
+  # One request that raises must not stop the rest of the batch.
+  defp safe_due(coming, today) do
+    due(coming, today)
+  rescue
+    error ->
+      Logger.error(
+        "Requests: coming change #{coming.id} raised: #{Exception.format(:error, error, __STACKTRACE__)}"
+      )
+
+      false
   end
 
   defp due(coming, today) do
