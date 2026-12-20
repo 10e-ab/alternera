@@ -90,6 +90,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
     assert %{name: "Rita", remote: true, focus: "tag"} = Enum.find(participants, & &1.remote)
     assert %{name: "Ada", remote: false} = Enum.find(participants, &(not &1.remote))
 
+    flush_presence()
     remote_row(ctx, %{last_seen: DateTime.add(DateTime.utc_now(), -91)})
 
     assert_receive {:a, {:editing, _, {:presence, [%{name: "Ada"}]}}}, 1_000
@@ -111,6 +112,18 @@ defmodule Alternera.Editing.SessionInstancesTest do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     write_from_other_instance(ctx, "renamed elsewhere")
     refute_receive {:a, {:editing, _, {:resync, _}}}, 300
+  end
+
+  # The presence the join broadcast (Ada alone) is still in the mailbox
+  # behind the one with the remote participant; left there, a later
+  # `assert_receive` of Ada alone takes it at once instead of waiting for
+  # the beat that ages the remote row out, and the poll is still running.
+  defp flush_presence do
+    receive do
+      {:a, {:editing, _, {:presence, _}}} -> flush_presence()
+    after
+      0 -> :ok
+    end
   end
 
   # What another instance's session does: apply an operation and write it
@@ -135,6 +148,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     remote_row(ctx)
     assert_receive {:a, {:editing, _, {:presence, [_, _]}}}, 1_000
+    flush_presence()
     remote_row(ctx, %{last_seen: DateTime.add(DateTime.utc_now(), -91)})
     assert_receive {:a, {:editing, _, {:presence, [_]}}}, 1_000
 
