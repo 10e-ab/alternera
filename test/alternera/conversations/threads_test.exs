@@ -111,6 +111,19 @@ defmodule Alternera.Conversations.ThreadsTest do
 
     assert error =~ "starts_on must be a date"
 
+    # A day with spaces round it is stored as the date it reads as, so
+    # applying it reads it the same way.
+    {:ok, spaced} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{body: "Later"})
+
+    {:ok, spaced} =
+      Threads.suggest(spaced, assistant(ctx.admin), [
+        %{"answer" => "error_handling", "value" => "x", "starts_on" => " 2099-12-25 "},
+        %{"answer" => "error_handling", "value" => "y", "starts_on" => " "}
+      ])
+
+    assert ["2099-12-25", nil] = Enum.map(spaced.suggestions, & &1["starts_on"])
+
     {:ok, message} =
       Threads.suggest(message, assistant(ctx.admin), [
         %{
