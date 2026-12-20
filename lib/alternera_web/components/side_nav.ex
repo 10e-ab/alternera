@@ -39,6 +39,13 @@ defmodule AlterneraWeb.Components.SideNav do
     attr :label, :string, required: true
     attr :group, :string, required: true
     attr :count, :any, doc: "a count shown beside the label; nil shows none"
+
+    attr :drafted, :boolean,
+      doc: "a pencil after the label: the entry holds an answer of your unsaved draft change"
+
+    attr :mark, :atom,
+      doc:
+        "a dot before the label, as in `<.alternera_tabs>`: `:done` or `:missing`; nil shows none"
   end
 
   def side_nav(assigns) do
@@ -78,7 +85,27 @@ defmodule AlterneraWeb.Components.SideNav do
               aria-current={if tab.id == @active, do: "page"}
               class="alternera-sidenav-item"
             >
-              <span class="truncate">{tab.label}</span>
+              <span class="inline-flex min-w-0 items-center gap-1.5">
+                <span
+                  :if={tab[:mark]}
+                  class="alternera-tab-mark"
+                  data-mark={tab.mark}
+                  title={
+                    if tab.mark == :missing,
+                      do: "Something required is missing",
+                      else: "Nothing missing"
+                  }
+                ></span>
+                <span class="truncate">
+                  {tab.label}<span :if={tab[:mark] == :missing} class="sr-only">, something missing</span>
+                </span>
+                <span
+                  :if={tab[:drafted]}
+                  class="hero-pencil-square w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-blue-400"
+                  title="Holds your draft change"
+                  aria-label="holds your draft change"
+                ></span>
+              </span>
               <span
                 :if={tab[:count]}
                 class="ml-auto text-xs tabular-nums text-gray-600 dark:text-gray-400"

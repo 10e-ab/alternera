@@ -10,6 +10,11 @@ defmodule Alternera.Work.Task do
   that works on it (`conversation_id`, set by `start_task`), and its
   `result`, the assistant's short account of what it did.
 
+  What a task says beyond its line and notes: its `priority`, an
+  `estimate_minutes`, its `steps` (`%{"text", "done"}`, ticked as done) and
+  the tasks it waits on (`waits_on_ids`, in its own tenant; the tasks it blocks are those that wait on it). Its
+  comments and what happened to it are `Work.TaskEntry` rows.
+
   Every member of the tenant reads the tasks and adds one; a tenant admin,
   the task's user or the task's creator changes or deletes it. A key is
   held to its own role.
@@ -22,6 +27,7 @@ defmodule Alternera.Work.Task do
     authorizers: [Ash.Policy.Authorizer]
 
   @states [:not_started, :working, :waiting, :done]
+  @priorities [:low, :normal, :high]
   @members [:tenant_admin, :test_admin, :log_viewer]
   @fields [
     :title,
@@ -34,7 +40,11 @@ defmodule Alternera.Work.Task do
     :for_assistant,
     :due_on,
     :request_version,
-    :request_change_id
+    :request_change_id,
+    :priority,
+    :estimate_minutes,
+    :steps,
+    :waits_on_ids
   ]
 
   postgres do
@@ -68,20 +78,25 @@ defmodule Alternera.Work.Task do
       accept @fields
       change relate_actor(:created_by, allow_nil?: true)
       change Alternera.Work.Changes.OneAssignee
+      change Alternera.Work.Changes.TidyDetails
     end
 
     create :import do
       description "Recreate a task from an export, as it was."
       accept @fields ++ [:state, :result, :started_at, :done_at, :inserted_at]
       change Alternera.Work.Changes.OneAssignee
+      change Alternera.Work.Changes.TidyDetails
     end
 
     update :edit do
       primary? true
-      description "Change a task's title, notes, due date or who it is given to."
+
+      description "Change what a task says: its title, notes, due date, who it is given to, priority, estimate, steps and what it waits on."
+
       accept @fields -- [:intake_id, :system_id, :alert_id]
       require_atomic? false
       change Alternera.Work.Changes.OneAssignee
+      change Alternera.Work.Changes.TidyDetails
     end
 
     update :set_state do
@@ -183,6 +198,34 @@ defmodule Alternera.Work.Task do
       description "When it is due."
     end
 
+    attribute :priority, :atom do
+      allow_nil? false
+      public? true
+      default :normal
+      constraints one_of: @priorities
+      description "low, normal or high."
+    end
+
+    attribute :estimate_minutes, :integer do
+      public? true
+      constraints min: 0, max: 100_000
+      description "How long it is expected to take, in minutes."
+    end
+
+    attribute :steps, {:array, :map} do
+      allow_nil? false
+      public? true
+      default []
+      description ~s[What must be true for it to be done: %{"text", "done"} each, in order.]
+    end
+
+    attribute :waits_on_ids, {:array, :uuid} do
+      allow_nil? false
+      public? true
+      default []
+      description "The tasks that must be done before this one can be."
+    end
+
     attribute :request_version, :integer do
       public? true
 
@@ -235,7 +278,15 @@ defmodule Alternera.Work.Task do
     has_many :time_entries, Alternera.Work.TimeEntry do
       public? true
     end
+
+    has_many :entries, Alternera.Work.TaskEntry do
+      public? true
+      sort inserted_at: :asc
+    end
   end
+
+  @doc "A task's priorities, low to high."
+  def priorities, do: @priorities
 
   @doc "A task's states, in order."
   def states, do: @states

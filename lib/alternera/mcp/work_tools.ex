@@ -68,6 +68,13 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :due_on, :date, description: "When it is due"
 
+      argument :priority, :atom, constraints: [one_of: [:low, :normal, :high]]
+      argument :estimate_minutes, :integer
+
+      argument :steps, {:array, :map}, description: "In full: {text, done}"
+
+      argument :waits_on, {:array, :string}, description: "Task ids, in full"
+
       run fn input, context ->
         with_context(context, "add_task", fn tenant_id, actor ->
           args = input.arguments
@@ -76,6 +83,7 @@ defmodule Alternera.Mcp.WorkTools do
                {:ok, who} <- assignee(tenant_id, actor, args[:assignee]),
                attrs =
                  %{title: args.title, notes: args[:notes], due_on: args[:due_on]}
+                 |> Map.merge(details(args))
                  |> Map.merge(from)
                  |> Map.merge(who),
                {:ok, task} <- Tasks.add(tenant_id, actor, attrs),
@@ -90,12 +98,21 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :update_task, :map do
-      description "Change a task: its title, notes, due date, who does it, or its state (not_started, working, waiting, done; done may record the minutes it took you)."
+      description "Change a task, or its state (not_started, working, waiting, done; done may record the minutes it took you), or comment on it. Returns it with its activity."
 
       argument :task, :string, allow_nil?: false, description: "The task's id"
       argument :title, :string
       argument :notes, :string
       argument :due_on, :date
+
+      argument :priority, :atom, constraints: [one_of: [:low, :normal, :high]]
+      argument :estimate_minutes, :integer
+
+      argument :steps, {:array, :map}, description: "In full: {text, done}"
+
+      argument :waits_on, {:array, :string}, description: "Task ids, in full"
+
+      argument :comment, :string
 
       argument :assignee, :string,
         description: "\"assistant\", a member's email or name, a person in People, or \"nobody\""
@@ -114,8 +131,19 @@ defmodule Alternera.Mcp.WorkTools do
           with {:ok, task} <- fetch(tenant_id, actor, args.task),
                {:ok, task} <- edit(tenant_id, actor, task, args),
                {:ok, task} <- state(task, actor, args),
-               {:ok, task} <- Tasks.get(tenant_id, actor, task.id) do
-            {:ok, format(task, Tasks.agent_minutes(tenant_id, [task]))}
+               :ok <- comment(task, actor, args[:comment]),
+               {:ok, %{task: task} = details} <- Tasks.details(tenant_id, actor, task.id) do
+            {:ok,
+             task
+             |> format(Tasks.agent_minutes(tenant_id, [task]))
+             |> Map.merge(%{
+               blocks: Enum.map(details.blocks, &%{id: &1.id, title: &1.title}),
+               activity:
+                 Enum.map(
+                   details.thread,
+                   &%{kind: &1.kind, by: &1.author_name, text: &1.text, at: &1.at}
+                 )
+             })}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("change the task", error)
@@ -343,9 +371,28 @@ defmodule Alternera.Mcp.WorkTools do
         |> put(:title, args[:title])
         |> put(:notes, args[:notes])
         |> put(:due_on, args[:due_on])
+        |> Map.merge(details(args))
         |> Map.merge(who)
 
       if attrs == %{}, do: {:ok, task}, else: Tasks.edit(task, actor, attrs)
+    end
+  end
+
+  # The task's details from the arguments given; a list replaces the one before.
+  defp details(args) do
+    %{}
+    |> put(:priority, args[:priority])
+    |> put(:estimate_minutes, args[:estimate_minutes])
+    |> put(:steps, args[:steps])
+    |> put(:waits_on_ids, args[:waits_on])
+  end
+
+  defp comment(_task, _actor, nil), do: :ok
+
+  defp comment(task, actor, text) do
+    case Tasks.comment(task, actor, text) do
+      {:ok, _entry} -> :ok
+      error -> error
     end
   end
 
@@ -436,6 +483,10 @@ defmodule Alternera.Mcp.WorkTools do
       request: task.intake && %{id: task.intake.id, title: task.intake.title},
       system: task.system && %{id: task.system.id, key: task.system.key, name: task.system.name},
       due_on: task.due_on,
+      priority: task.priority,
+      estimate_minutes: task.estimate_minutes,
+      steps: task.steps,
+      waits_on: task.waits_on_ids,
       result: task.result,
       agent_minutes: Map.get(agent, task.id, 0),
       people_minutes: Tasks.person_minutes(task),

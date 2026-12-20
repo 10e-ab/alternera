@@ -160,7 +160,11 @@ defmodule Alternera.ExportImport.Format do
     * 26 — a request carries its versions and coming changes, its version
       numbers and its draft change, each link the version it is built
       against, and a request type version what changes the decision
-      (`ExportImport.IntakeRecords`). A version 25 document has none; its
+      (`ExportImport.IntakeRecords`); a task carries its priority,
+      estimate, steps, the tasks it waits on (by id)
+      and its comments (taken out of the conversation's messages) and
+      activity (`ExportImport.WorkRecords`). A
+      version 25 document has none; its
       statuses "needs_information" and "done" import as submitted and
       built, and a submitted request as at version 1.
   """

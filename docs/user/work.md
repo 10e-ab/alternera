@@ -7,8 +7,8 @@ verified: "0.9.0"
 ---
 
 Once a request is submitted, its builder (or a tenant admin) works on it
-from the same page. Four tabs come before the requester's own:
-**Review**, **Scope**, **Work** and **Hand over**. The requester sees
+from the same page. Its steps are the **Build** group of the page's
+sections: **Review**, **Scope**, **Tasks** and **Hand over**. The requester sees
 none of them; they see the status, the conversation and, at the end, the
 message they were handed.
 
@@ -71,9 +71,9 @@ the request and each owner whose yes is missing is told in their
 conversation. A system set to **Nothing is built without a yes** (on its
 [page](systems.md)) takes no reason: its owner's yes is required.
 
-## Work
+## Tasks
 
-**Work** lists the request's tasks with who does each, its state and its
+**Tasks** lists the request's tasks with who does each, its state and its
 time. **Add a task** gives it to you, to someone who logs in, to someone
 in People without a login, to nobody yet, or to the assistant.
 
@@ -88,6 +88,30 @@ it works.
 **Done** on your own task asks how many minutes it took; they are
 recorded as people's time. **Remind** sends whoever the task is given to
 a reminder in their conversation.
+
+A task's title opens its page; **All tasks** goes back to the list. On a
+request the page takes the width of the right-hand column while it is
+open. It holds:
+
+- **What to do**: the task's line and more about it.
+- **Steps**: the things to do, in order. Tick a step when it is done;
+  the task shows how many are ticked, in its page and in the list.
+- **Comments and activity**: comments, with a **Reply** under each, and
+  what happened to the task (added, given to someone, a new due date,
+  started, done, reminded). A comment on a task of a request is part of
+  the request's **Conversation**, and one on a system's task part of the
+  system's: it shows there with **On task**, which opens the task for
+  whoever can open the request's Tasks section. Those
+  in the conversation and the person the task is given to are told as
+  they chose for conversations.
+- Beside them: who does it, the due date, **Priority**, **Estimate**
+  (minutes or hours, such as `90` or `1 h 30 min`), the time spent, the
+  version it is for, the tasks it **Waits on**, and the tasks waiting on
+  it under **Blocks**.
+
+Who may change a task (its creator, the person it is given to, a tenant
+admin, anyone on a task given to the assistant) changes these as they
+type; everyone else reads them and comments.
 
 Once the request is approved, the **Time** card in the right-hand column
 shows the agent time used against the estimate, and people's time.

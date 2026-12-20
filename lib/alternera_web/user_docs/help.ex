@@ -48,7 +48,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     tasks: {"work", nil},
     building: {"work", "review"},
     request_scope: {"work", "scope"},
-    request_work: {"work", "work"},
+    request_work: {"work", "tasks"},
     request_handover: {"work", "hand-over"},
     entity_tasks: {"work", "tasks-on-a-system-and-a-person"},
     alerts: {"alerts", nil},

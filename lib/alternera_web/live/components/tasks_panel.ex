@@ -18,13 +18,20 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   starts and finishes the task itself, and its time is read from that
   conversation. After a change the panel sends its LiveView
   `{:tasks_changed, scope}`.
+
+  A task's title opens its page in the panel (`Live.Components.TaskDetails`):
+  its steps, the tasks it waits on, its comments and
+  activity, and its properties, each saved as it changes. On a request the
+  panel tells its LiveView `{:task_open, open?}`, which gives the page's
+  width to the task.
   """
 
   use AlterneraWeb, :live_component
 
   require Logger
 
-  alias Alternera.Conversations.Threads
+  import AlterneraWeb.Live.Components.TaskDetails, only: [task_details: 1, who_options: 1]
+
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
@@ -45,14 +52,65 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        find: "",
        members: [],
        people: [],
-       reminded: nil
+       reminded: nil,
+       open: nil,
+       open_task: nil
      )}
   end
 
   @impl true
   def update(assigns, socket) do
-    {:ok, socket |> assign(assigns) |> load()}
+    asked = Map.get(assigns, :open_task)
+    asked_before = socket.assigns.open_task
+    socket = socket |> assign(assigns) |> load()
+
+    # A task named in the address (`?task=`, from a comment's "On task" in a
+    # conversation) opens once, when it is first asked for.
+    socket =
+      if is_binary(asked) and asked != asked_before,
+        do: socket |> with_people() |> open(asked) |> tell_if_open(),
+        else: load_open(socket)
+
+    {:ok, socket}
   end
+
+  defp tell_if_open(socket) do
+    if socket.assigns.open, do: tell_open(socket, true)
+    socket
+  end
+
+  # The open task's page, read again after every change.
+  defp load_open(%{assigns: %{open: nil}} = socket), do: socket
+
+  defp load_open(%{assigns: %{open: %{task: %{id: id}}}} = socket), do: open(socket, id)
+
+  defp open(socket, id) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    case Tasks.details(tenant_id, user, id) do
+      {:ok, nil} ->
+        close(socket)
+
+      {:ok, details} ->
+        assign(socket, :open, details)
+
+      {:error, error} ->
+        Logger.error("Tasks: failed to read task #{id} in #{tenant_id}: #{inspect(error)}")
+        assign(socket, :error, "The task could not be read.")
+    end
+  end
+
+  defp close(socket) do
+    if socket.assigns.open, do: tell_open(socket, false)
+    assign(socket, :open, nil)
+  end
+
+  defp tell_open(%{assigns: %{scope: {:intake, _id}}}, open?),
+    do: send(self(), {:task_open, open?})
+
+  defp tell_open(_socket, _open?), do: :ok
+
+  defp refresh(socket), do: socket |> load() |> load_open()
 
   defp load(socket) do
     %{tenant_id: tenant_id, current_user: user, scope: scope} = socket.assigns
@@ -100,21 +158,79 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   # ---- Events -------------------------------------------------------------
 
   @impl true
-  def handle_event("open_add", _params, socket) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+  def handle_event("open_add", _params, socket),
+    do: {:noreply, socket |> with_people() |> assign(:adding, true)}
 
-    people =
-      case People.list(tenant_id, user) do
-        {:ok, people} ->
-          people
+  def handle_event("open_task", %{"task" => id}, socket) do
+    socket = socket |> with_people() |> assign(finishing: nil, error: nil) |> open(id)
+    if socket.assigns.open, do: tell_open(socket, true)
+    {:noreply, socket}
+  end
+
+  def handle_event("close_task", _params, socket),
+    do: {:noreply, socket |> close() |> assign(finishing: nil, error: nil)}
+
+  def handle_event("save_task", %{"task" => params}, socket) do
+    {:noreply, socket} = edit_open(socket, edits(params), "Not saved")
+
+    if Tasks.parse_minutes(params["estimate"]) == :error do
+      {:noreply,
+       assign(socket, :error, "Write the estimate in minutes or hours, such as 90 or 1 h 30 min.")}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_step", %{"index" => index}, socket) do
+    lines =
+      socket.assigns.open.task.steps
+      |> List.update_at(
+        String.to_integer(index),
+        &Map.update(&1, "done", true, fn done -> !done end)
+      )
+
+    edit_open(socket, %{steps: lines}, "Not saved")
+  end
+
+  def handle_event("add_step", %{"step" => %{"text" => text}}, socket) do
+    lines = socket.assigns.open.task.steps ++ [%{"text" => text, "done" => false}]
+    edit_open(socket, %{steps: lines}, "The step was not added")
+  end
+
+  def handle_event("drop_step", %{"index" => index}, socket) do
+    lines = List.delete_at(socket.assigns.open.task.steps, String.to_integer(index))
+    edit_open(socket, %{steps: lines}, "The step was not removed")
+  end
+
+  def handle_event("add_wait", %{"wait" => %{"id" => ""}}, socket), do: {:noreply, socket}
+
+  def handle_event("add_wait", %{"wait" => %{"id" => id}}, socket) do
+    ids = socket.assigns.open.task.waits_on_ids ++ [id]
+    edit_open(socket, %{waits_on_ids: ids}, "Not saved")
+  end
+
+  def handle_event("drop_wait", %{"id" => id}, socket) do
+    ids = List.delete(socket.assigns.open.task.waits_on_ids, id)
+    edit_open(socket, %{waits_on_ids: ids}, "Not saved")
+  end
+
+  def handle_event("comment", %{"comment" => %{"text" => text} = comment}, socket) do
+    task = socket.assigns.open.task
+
+    if String.trim(text) == "" do
+      {:noreply, socket}
+    else
+      case Tasks.comment(task, socket.assigns.current_user, text, comment["reply_to"]) do
+        {:ok, _entry} ->
+          {:noreply, socket |> assign(:error, nil) |> load_open()}
 
         {:error, error} ->
-          Logger.error("Tasks: failed to list people of #{tenant_id}: #{inspect(error)}")
-          []
-      end
+          Logger.error("Tasks: failed to comment on #{task.id}: #{inspect(error)}")
 
-    {:noreply,
-     assign(socket, adding: true, members: Submissions.members(tenant_id), people: people)}
+          {:noreply,
+           assign(socket, :error, "The comment was not saved: " <> ErrorMessage.human(error))}
+      end
+    end
   end
 
   def handle_event("cancel_add", _params, socket),
@@ -162,7 +278,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     with %{} = task <- find(socket, id),
          {:ok, _task} <- Tasks.finish(task, socket.assigns.current_user, minutes(minutes)) do
       changed(socket)
-      {:noreply, socket |> assign(finishing: nil, error: nil) |> load()}
+      {:noreply, socket |> assign(finishing: nil, error: nil) |> refresh()}
     else
       nil ->
         {:noreply, socket}
@@ -177,7 +293,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     with %{} = task <- find(socket, id),
          {:ok, _task} <- Tasks.set_state(task, socket.assigns.current_user, :not_started) do
       changed(socket)
-      {:noreply, load(socket)}
+      {:noreply, refresh(socket)}
     else
       nil ->
         {:noreply, socket}
@@ -197,7 +313,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
         case Tasks.edit(task, socket.assigns.current_user, %{for_assistant: true}) do
           {:ok, task} ->
             changed(socket)
-            {:noreply, socket |> load() |> give(task)}
+            {:noreply, socket |> refresh() |> give(task)}
 
           {:error, error} ->
             Logger.error("Tasks: failed to give #{id} to the assistant: #{inspect(error)}")
@@ -212,23 +328,11 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   end
 
   # A reminder goes into the conversation of the person the task is given
-  # to (someone in People, or the People entry of a login).
+  # to (`Work.Tasks.remind/2`).
   def handle_event("remind", %{"task" => id}, socket) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
-
     with %{} = task <- find(socket, id),
-         {:ok, person_id} <- person_of(tenant_id, user, task),
-         {:ok, _} <-
-           Threads.add_message(tenant_id, user, {:person, person_id}, %{
-             kind: :note,
-             body:
-               "A reminder about the task \"#{task.title}\"" <>
-                 if(task.due_on,
-                   do: ", due #{Calendar.strftime(task.due_on, "%-d %b")}.",
-                   else: "."
-                 )
-           }) do
-      {:noreply, assign(socket, error: nil, reminded: id)}
+         :ok <- Tasks.remind(task, socket.assigns.current_user) do
+      {:noreply, socket |> assign(error: nil, reminded: id) |> load_open()}
     else
       nil ->
         {:noreply, socket}
@@ -246,7 +350,8 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     with %{} = task <- find(socket, id),
          :ok <- Tasks.delete(task, socket.assigns.current_user) do
       changed(socket)
-      {:noreply, load(socket)}
+      socket = if open_id(socket) == id, do: close(socket), else: socket
+      {:noreply, refresh(socket)}
     else
       nil ->
         {:noreply, socket}
@@ -257,27 +362,86 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     end
   end
 
-  defp person_of(_tenant_id, _user, %{assignee_person_id: id}) when is_binary(id), do: {:ok, id}
+  # A field the page sent, as the task's attribute; what was not sent is left.
+  defp edits(params) do
+    params
+    |> Enum.flat_map(fn
+      {"title", title} -> [title: title]
+      {"notes", notes} -> [notes: blank(notes)]
+      {"due_on", due} -> [due_on: date(due)]
+      {"priority", priority} when priority in ~w(low normal high) -> [priority: priority]
+      {"estimate", text} -> estimate(text)
+      {"who", _who} -> Map.to_list(assignee(params))
+      _other -> []
+    end)
+    |> Map.new()
+  end
 
-  defp person_of(tenant_id, user, %{assignee_user_id: user_id}) when is_binary(user_id) do
-    case People.list(tenant_id, user) do
-      {:ok, people} ->
-        case Enum.find(people, &(&1.user_id == user_id)) do
-          nil -> {:error, :no_person}
-          person -> {:ok, person.id}
-        end
-
-      error ->
-        error
+  defp estimate(text) do
+    case Tasks.parse_minutes(text) do
+      {:ok, minutes} -> [estimate_minutes: minutes]
+      :error -> []
     end
   end
 
-  defp person_of(_tenant_id, _user, _task), do: {:error, :no_person}
+  # Who a task goes to from the Who select, every field set so that the
+  # one chosen replaces the one before.
+  defp assignee(params) do
+    Map.merge(
+      %{for_assistant: false, assignee_user_id: nil, assignee_person_id: nil},
+      who(Map.delete(params, "start"))
+    )
+  end
+
+  defp edit_open(socket, attrs, failed) do
+    task = socket.assigns.open.task
+
+    case Tasks.edit(task, socket.assigns.current_user, attrs) do
+      {:ok, _task} ->
+        changed(socket)
+        {:noreply, socket |> assign(:error, nil) |> refresh()}
+
+      {:error, error} ->
+        Logger.error("Tasks: failed to change #{task.id}: #{inspect(error)}")
+
+        {:noreply,
+         socket |> assign(:error, failed <> ": " <> ErrorMessage.human(error)) |> refresh()}
+    end
+  end
 
   defp give(socket, task),
     do: push_event(socket, "alternera:ask-assistant-now", %{text: Tasks.brief(task), fresh: true})
 
-  defp find(socket, id), do: Enum.find(socket.assigns.tasks, &(&1.id == id))
+  defp find(socket, id) do
+    case socket.assigns.open do
+      %{task: %{id: ^id} = task} -> task
+      _ -> Enum.find(socket.assigns.tasks, &(&1.id == id))
+    end
+  end
+
+  defp open_id(%{assigns: %{open: %{task: %{id: id}}}}), do: id
+  defp open_id(_socket), do: nil
+
+  defp with_people(socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    people =
+      case People.list(tenant_id, user) do
+        {:ok, people} ->
+          people
+
+        {:error, error} ->
+          Logger.error("Tasks: failed to list people of #{tenant_id}: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, members: Submissions.members(tenant_id), people: people)
+  end
+
+  defp can_edit?(task, user, can_admin),
+    do:
+      can_admin or task.for_assistant or task.created_by_id == user.id or
+        task.assignee_user_id == user.id
 
   defp changed(socket), do: send(self(), {:tasks_changed, socket.assigns.scope})
 
@@ -437,248 +601,275 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     <div id={@id} class="alternera-tasks">
       <.callout :if={@error} kind={:error} id={"#{@id}-error"} class="mb-3">{@error}</.callout>
 
-      <p :if={@tasks == [] and not @adding} class="alternera-page-note mb-3" id={"#{@id}-empty"}>
-        No tasks yet. A task can be given to someone, or to the assistant, which works from {if match?(
-                                                                                                  {:intake,
-                                                                                                   _},
-                                                                                                  @scope
-                                                                                                ),
-                                                                                                do:
-                                                                                                  "this request",
-                                                                                                else:
-                                                                                                  "where the task comes from"}.
-      </p>
+      <.task_details
+        :if={@open}
+        id={"#{@id}-task"}
+        details={@open}
+        tasks={@tasks}
+        agent={@agent}
+        target={@myself}
+        can_edit={can_edit?(@open.task, @current_user, @can_admin)}
+        can_delete={@can_admin or @open.task.created_by_id == @current_user.id}
+        current_user={@current_user}
+        members={@members}
+        people={@people}
+        finishing={@finishing}
+        reminded={@reminded}
+        state_pill={state_pill(@open.task, @agent)}
+        time={time(@open.task, @agent)}
+      />
 
-      <div :if={@tasks != []} class="alternera-card" style="overflow-x:auto">
-        <table class="alternera-table" id={"#{@id}-table"}>
-          <thead :if={@layout == :request}>
-            <tr>
-              <th>Task</th><th>Who</th><th>State</th><th>Time</th><th></th>
-            </tr>
-          </thead>
-          <thead :if={@layout == :list}>
-            <tr>
-              <th>Task</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
-            </tr>
-          </thead>
-          <thead :if={@layout == :subject}>
-            <tr>
-              <th>Task</th><th>Who</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
-            </tr>
-          </thead>
-          <tbody>
-            <%= for {label, tasks} <- if(@layout == :list, do: groups(@tasks, @current_user), else: [{nil, @tasks}]) do %>
-              <tr :if={label} class="alternera-row-group">
-                <td colspan="6">{label}</td>
+      <div :if={is_nil(@open)} id={"#{@id}-list"}>
+        <p :if={@tasks == [] and not @adding} class="alternera-page-note mb-3" id={"#{@id}-empty"}>
+          No tasks yet. A task can be given to someone, or to the assistant, which works from {if match?(
+                                                                                                    {:intake,
+                                                                                                     _},
+                                                                                                    @scope
+                                                                                                  ),
+                                                                                                  do:
+                                                                                                    "this request",
+                                                                                                  else:
+                                                                                                    "where the task comes from"}.
+        </p>
+
+        <div :if={@tasks != []} class="alternera-card" style="overflow-x:auto">
+          <table class="alternera-table" id={"#{@id}-table"}>
+            <thead :if={@layout == :request}>
+              <tr>
+                <th>Task</th><th>Who</th><th>State</th><th>Time</th><th></th>
               </tr>
-              <tr :for={task <- tasks} id={"task-#{task.id}"} data-state={task.state}>
-                <td style="min-width:14rem">
-                  <b>{task.title}</b>
-                  <span
-                    :if={
-                      @layout == :list and not task.for_assistant and not mine?(task, @current_user)
-                    }
-                    class="ml-2 inline-flex items-center"
-                  >
-                    <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
-                  </span>
-                  <small :if={task.result} class="block alternera-page-note">{task.result}</small>
-                </td>
-                <td :if={@layout == :subject}>
-                  <.task_who task={task} />
-                </td>
-                <td :if={@layout == :subject and own_task?(task, @scope)}>This system</td>
-                <td :if={@layout == :list or (@layout == :subject and not own_task?(task, @scope))}>
-                  <% href = comes_from_href(@tenant_query, task) %>
-                  <.link :if={href} navigate={href} class="alternera-link">{comes_from(task)}</.link>
-                  <span :if={is_nil(href)}>{comes_from(task)}</span>
-                </td>
-                <td :if={@layout in [:list, :subject]}>{due(task)}</td>
-                <td :if={@layout == :request}>
-                  <.task_who task={task} />
-                </td>
-                <td>
-                  <% {colour, words} = state_pill(task, @agent) %>
-                  <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
-                </td>
-                <td :if={@layout == :request} class="whitespace-nowrap">{time(task, @agent)}</td>
-                <td class="text-right whitespace-nowrap">
-                  <%= cond do %>
-                    <% @finishing == task.id -> %>
-                      <form
-                        id={"finish-#{task.id}"}
-                        class="inline-flex items-center gap-2"
-                        phx-submit="finished"
-                        phx-target={@myself}
-                      >
-                        <input type="hidden" name="task" value={task.id} />
-                        <input
-                          name="minutes"
-                          class="alternera-input-xs w-20"
-                          inputmode="numeric"
-                          placeholder="Minutes"
-                          aria-label="Minutes it took you"
-                        />
-                        <button
-                          type="submit"
-                          class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                        >Done</button>
-                        <button
-                          type="button"
-                          class="alternera-link-btn"
-                          phx-click="cancel_finish"
+            </thead>
+            <thead :if={@layout == :list}>
+              <tr>
+                <th>Task</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
+              </tr>
+            </thead>
+            <thead :if={@layout == :subject}>
+              <tr>
+                <th>Task</th><th>Who</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <%= for {label, tasks} <- if(@layout == :list, do: groups(@tasks, @current_user), else: [{nil, @tasks}]) do %>
+                <tr :if={label} class="alternera-row-group">
+                  <td colspan="6">{label}</td>
+                </tr>
+                <tr :for={task <- tasks} id={"task-#{task.id}"} data-state={task.state}>
+                  <td style="min-width:14rem">
+                    <button
+                      type="button"
+                      id={"open-#{task.id}"}
+                      class="alternera-task-title"
+                      phx-click="open_task"
+                      phx-value-task={task.id}
+                      phx-target={@myself}
+                    >
+                      {task.title}
+                    </button>
+                    <span
+                      :if={task.steps != []}
+                      class="ml-1 text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap"
+                      title="Steps done"
+                    >
+                      {Enum.count(task.steps, & &1["done"])}/{length(task.steps)}
+                    </span>
+                    <span
+                      :if={task.priority == :high}
+                      class="alternera-pill alternera-pill-orange ml-1"
+                    >
+                      High
+                    </span>
+                    <span
+                      :if={
+                        @layout == :list and not task.for_assistant and not mine?(task, @current_user)
+                      }
+                      class="ml-2 inline-flex items-center"
+                    >
+                      <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
+                    </span>
+                    <small :if={task.result} class="block alternera-page-note">{task.result}</small>
+                  </td>
+                  <td :if={@layout == :subject}>
+                    <.task_who task={task} />
+                  </td>
+                  <td :if={@layout == :subject and own_task?(task, @scope)}>This system</td>
+                  <td :if={@layout == :list or (@layout == :subject and not own_task?(task, @scope))}>
+                    <% href = comes_from_href(@tenant_query, task) %>
+                    <.link :if={href} navigate={href} class="alternera-link">{comes_from(task)}</.link>
+                    <span :if={is_nil(href)}>{comes_from(task)}</span>
+                  </td>
+                  <td :if={@layout in [:list, :subject]}>{due(task)}</td>
+                  <td :if={@layout == :request}>
+                    <.task_who task={task} />
+                  </td>
+                  <td>
+                    <% {colour, words} = state_pill(task, @agent) %>
+                    <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
+                  </td>
+                  <td :if={@layout == :request} class="whitespace-nowrap">{time(task, @agent)}</td>
+                  <td class="text-right whitespace-nowrap">
+                    <%= cond do %>
+                      <% @finishing == task.id -> %>
+                        <form
+                          id={"finish-#{task.id}"}
+                          class="inline-flex items-center gap-2"
+                          phx-submit="finished"
                           phx-target={@myself}
                         >
-                          Cancel
+                          <input type="hidden" name="task" value={task.id} />
+                          <input
+                            name="minutes"
+                            class="alternera-input-xs w-20"
+                            inputmode="numeric"
+                            placeholder="Minutes"
+                            aria-label="Minutes it took you"
+                          />
+                          <button
+                            type="submit"
+                            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                          >Done</button>
+                          <button
+                            type="button"
+                            class="alternera-link-btn"
+                            phx-click="cancel_finish"
+                            phx-target={@myself}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      <% task.state == :done -> %>
+                        <button
+                          type="button"
+                          id={"reopen-#{task.id}"}
+                          class="alternera-link-btn"
+                          phx-click="reopen"
+                          phx-value-task={task.id}
+                          phx-target={@myself}
+                        >
+                          Open again
                         </button>
-                      </form>
-                    <% task.state == :done -> %>
-                      <button
-                        type="button"
-                        id={"reopen-#{task.id}"}
-                        class="alternera-link-btn"
-                        phx-click="reopen"
-                        phx-value-task={task.id}
-                        phx-target={@myself}
-                      >
-                        Open again
-                      </button>
-                    <% task.for_assistant -> %>
-                      <button
-                        type="button"
-                        id={"give-#{task.id}"}
-                        class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                        phx-click="give"
-                        phx-value-task={task.id}
-                        phx-target={@myself}
-                      >
-                        {if task.state == :not_started, do: "Give to the assistant", else: "Open"}
-                      </button>
-                    <% not mine?(task, @current_user) and (task.assignee_person_id || task.assignee_user_id) -> %>
-                      <span :if={@reminded == task.id} class="alternera-page-note mr-2">Reminded</span>
-                      <button
-                        :if={@reminded != task.id}
-                        type="button"
-                        id={"remind-#{task.id}"}
-                        class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                        phx-click="remind"
-                        phx-value-task={task.id}
-                        phx-target={@myself}
-                      >
-                        Remind
-                      </button>
-                    <% true -> %>
-                      <button
-                        type="button"
-                        id={"done-#{task.id}"}
-                        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                        phx-click="finish"
-                        phx-value-task={task.id}
-                        phx-target={@myself}
-                      >
-                        Done
-                      </button>
-                  <% end %>
-                  <button
-                    :if={@can_admin or task.created_by_id == @current_user.id}
-                    type="button"
-                    class="alternera-icon-btn ml-1"
-                    aria-label={"Delete #{task.title}"}
-                    phx-click="delete"
-                    phx-value-task={task.id}
-                    phx-target={@myself}
-                    data-confirm={"Delete the task #{task.title}?"}
-                  >
-                    <.icon name="hero-trash" class="h-4 w-4" />
-                  </button>
-                </td>
-              </tr>
-            <% end %>
-          </tbody>
-        </table>
+                      <% task.for_assistant -> %>
+                        <button
+                          type="button"
+                          id={"give-#{task.id}"}
+                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                          phx-click="give"
+                          phx-value-task={task.id}
+                          phx-target={@myself}
+                        >
+                          {if task.state == :not_started, do: "Give to the assistant", else: "Open"}
+                        </button>
+                      <% not mine?(task, @current_user) and (task.assignee_person_id || task.assignee_user_id) -> %>
+                        <span :if={@reminded == task.id} class="alternera-page-note mr-2">Reminded</span>
+                        <button
+                          :if={@reminded != task.id}
+                          type="button"
+                          id={"remind-#{task.id}"}
+                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                          phx-click="remind"
+                          phx-value-task={task.id}
+                          phx-target={@myself}
+                        >
+                          Remind
+                        </button>
+                      <% true -> %>
+                        <button
+                          type="button"
+                          id={"done-#{task.id}"}
+                          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                          phx-click="finish"
+                          phx-value-task={task.id}
+                          phx-target={@myself}
+                        >
+                          Done
+                        </button>
+                    <% end %>
+                    <button
+                      :if={@can_admin or task.created_by_id == @current_user.id}
+                      type="button"
+                      class="alternera-icon-btn ml-1"
+                      aria-label={"Delete #{task.title}"}
+                      phx-click="delete"
+                      phx-value-task={task.id}
+                      phx-target={@myself}
+                      data-confirm={"Delete the task #{task.title}?"}
+                    >
+                      <.icon name="hero-trash" class="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+
+        <form
+          :if={@adding}
+          id={"#{@id}-add-form"}
+          class="alternera-card p-4 mt-3 alternera-task-form"
+          phx-submit="add"
+          phx-target={@myself}
+        >
+          <label class="block text-sm font-medium mb-1" for={"#{@id}-title"}>What to do</label>
+          <input id={"#{@id}-title"} name="task[title]" class="alternera-input w-full" required />
+          <label class="block text-sm font-medium mt-3 mb-1" for={"#{@id}-notes"}>More about it</label>
+          <textarea id={"#{@id}-notes"} name="task[notes]" rows="2" class="alternera-input w-full"></textarea>
+          <div class="flex flex-wrap gap-3 mt-3">
+            <div>
+              <label class="block text-sm font-medium mb-1" for={"#{@id}-who"}>Who does it</label>
+              <select id={"#{@id}-who"} name="task[who]" class="alternera-input-sm">
+                <.who_options current_user={@current_user} members={@members} people={@people} />
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1" for={"#{@id}-due"}>Due</label>
+              <input id={"#{@id}-due"} type="date" name="task[due_on]" class="alternera-input-sm" />
+            </div>
+          </div>
+          <div class="flex items-center gap-2 mt-4">
+            <button
+              type="submit"
+              id={"#{@id}-save"}
+              class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            >
+              Add the task
+            </button>
+            <button
+              type="submit"
+              name="task[start]"
+              value="true"
+              id={"#{@id}-save-and-give"}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              Add and give to the assistant
+            </button>
+            <button
+              type="button"
+              class="alternera-link-btn"
+              phx-click="cancel_add"
+              phx-target={@myself}
+            >
+              Cancel
+            </button>
+          </div>
+          <p class="alternera-page-note mt-2">
+            The assistant works from {if match?({:intake, _}, @scope),
+              do: "this request: its flows, answers, example and files",
+              else: "what the task says"}, and its time is recorded on the task.
+          </p>
+        </form>
+
+        <button
+          :if={not @adding}
+          type="button"
+          id={"#{@id}-add"}
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
+          phx-click="open_add"
+          phx-target={@myself}
+        >
+          Add a task
+        </button>
       </div>
-
-      <form
-        :if={@adding}
-        id={"#{@id}-add-form"}
-        class="alternera-card p-4 mt-3 alternera-task-form"
-        phx-submit="add"
-        phx-target={@myself}
-      >
-        <label class="block text-sm font-medium mb-1" for={"#{@id}-title"}>What to do</label>
-        <input id={"#{@id}-title"} name="task[title]" class="alternera-input w-full" required />
-        <label class="block text-sm font-medium mt-3 mb-1" for={"#{@id}-notes"}>More about it</label>
-        <textarea id={"#{@id}-notes"} name="task[notes]" rows="2" class="alternera-input w-full"></textarea>
-        <div class="flex flex-wrap gap-3 mt-3">
-          <div>
-            <label class="block text-sm font-medium mb-1" for={"#{@id}-who"}>Who does it</label>
-            <select id={"#{@id}-who"} name="task[who]" class="alternera-input-sm">
-              <option value={"user:#{@current_user.id}"}>Me</option>
-              <option value="assistant">The assistant</option>
-              <option value="">Nobody yet</option>
-              <optgroup :if={@members != []} label="People who log in">
-                <option
-                  :for={member <- @members}
-                  :if={member.id != @current_user.id}
-                  value={"user:#{member.id}"}
-                >
-                  {member.name}
-                </option>
-              </optgroup>
-              <optgroup :if={@people != []} label="People without a login">
-                <option
-                  :for={person <- @people}
-                  :if={is_nil(person.user_id)}
-                  value={"person:#{person.id}"}
-                >
-                  {person.name}
-                </option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for={"#{@id}-due"}>Due</label>
-            <input id={"#{@id}-due"} type="date" name="task[due_on]" class="alternera-input-sm" />
-          </div>
-        </div>
-        <div class="flex items-center gap-2 mt-4">
-          <button
-            type="submit"
-            id={"#{@id}-save"}
-            class="alternera-btn alternera-btn-primary alternera-btn-sm"
-          >
-            Add the task
-          </button>
-          <button
-            type="submit"
-            name="task[start]"
-            value="true"
-            id={"#{@id}-save-and-give"}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            Add and give to the assistant
-          </button>
-          <button type="button" class="alternera-link-btn" phx-click="cancel_add" phx-target={@myself}>
-            Cancel
-          </button>
-        </div>
-        <p class="alternera-page-note mt-2">
-          The assistant works from {if match?({:intake, _}, @scope),
-            do: "this request: its flows, answers, example and files",
-            else: "what the task says"}, and its time is recorded on the task.
-        </p>
-      </form>
-
-      <button
-        :if={not @adding}
-        type="button"
-        id={"#{@id}-add"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
-        phx-click="open_add"
-        phx-target={@myself}
-      >
-        Add a task
-      </button>
     </div>
     """
   end

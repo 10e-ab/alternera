@@ -360,7 +360,14 @@ defmodule Alternera.Mcp.ConversationTools do
       on_request: on_title(message),
       suggestions: message.suggestions
     }
+    |> put_task(message)
   end
+
+  # A comment on a task names the task and the comment it answers.
+  defp put_task(map, %{task: %{id: id, title: title}} = message),
+    do: Map.merge(map, %{task: %{id: id, title: title}, reply_to: message.reply_to_id})
+
+  defp put_task(map, _message), do: map
 
   defp format_document(document) do
     %{

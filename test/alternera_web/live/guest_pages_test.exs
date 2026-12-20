@@ -17,6 +17,7 @@ defmodule AlterneraWeb.GuestPagesTest do
   alias Alternera.Intakes.{Intake, Submissions, Types, Versions}
   alias Alternera.Landscape.{Guests, People, Systems}
   alias Alternera.SystemActor
+  alias Alternera.Work.Tasks
   alias AlterneraWeb.GuestLive.Scope
 
   setup %{conn: conn} do
@@ -206,6 +207,22 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
     assert request.yeses == %{}
+  end
+
+  test "a comment on a task says which task, and what it answers", ctx do
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{
+        title: "Get a key",
+        intake_id: ctx.orders.id
+      })
+
+    {:ok, asked} = Tasks.comment(task, ctx.admin, "Ready?")
+    {:ok, answer} = Tasks.comment(task, ctx.admin, "Yes.", asked.id)
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+    render_click(view, "tab", %{"tab" => "talk"})
+    assert has_element?(view, "#guest-message-task-#{asked.id}", "On task: Get a key")
+    assert has_element?(view, "#guest-message-reply-#{answer.id}", "Reply to Tom Baker")
   end
 
   test "the guest asks for something in their own words", ctx do

@@ -78,6 +78,40 @@ is held to its own role.
 spent; `Tasks.finish/3` writes it and the `:done` state in one
 transaction.
 
+A task also has a `priority` (`:low`, `:normal`, `:high`), an
+`estimate_minutes`, its `steps` (`%{"text", "done"}`) and
+`waits_on_ids`, the tasks of its tenant it waits on;
+the tasks it blocks are those whose `waits_on_ids` hold it
+(`Tasks.details/3`). `Changes.TidyDetails`, on `:add`, `:edit` and
+`:import`, keeps those lists in shape: blank steps dropped,
+the task itself and repeats taken out of what it waits on; more than 50
+of either is refused. `Tasks.parse_minutes/1` reads an estimate written as `90`, `2 h`,
+`1 h 30` or `1.5 h`, and `:error` for anything else, which the page
+refuses with a message instead of clearing the estimate.
+
+`Work.TaskEntry` (table `work_task_entries`) is a task's activity, and
+the comments of a task with no request or system. `Tasks.add/3`, `edit/3`, `set_state/4`, `remind/2` and
+`start_by_assistant/2` record what they did in words (`:added`,
+`:given`, `:due`, `:state`, `:reminded`) after the change is written; an
+entry that fails is logged and leaves the change standing. A change of
+priority, estimate or the lists is not recorded. `author_name` keeps the
+writer's name as it was (`The assistant` for an assistant conversation's
+key).
+
+`Tasks.comment/4` writes a comment into the conversation the task
+belongs to (`Tasks.home/1`: the request's, else the system's) as a note
+with `task_id`, a reply carrying the comment it answers as `reply_to_id`
+(a reply to a reply answers the same comment; one on another task is
+refused). A reply to a comment still kept as an entry (written before
+comments moved, or from a version 25 file) stays an entry with it. The conversation's mail tells its people and, through the
+action's `:mail` context, the person the task is given to (<<conversations>>).
+A task with neither keeps a comment as a `:comment` entry (`parent_id`
+for a reply) and posts it as a note in the conversation of the person
+the task is given to (`{:person, id}`, the People entry of a login),
+unless the writer is that user. `Tasks.details/3` gives the page its
+`thread`: the entries and the comments in the conversation as one list,
+oldest first.
+
 === The assistant's tasks and its time
 
 **Give to the assistant** pushes `alternera:ask-assistant-now` with
@@ -103,15 +137,25 @@ people minutes; the Scope tab shows them under the estimate.
 
 `Live.Components.TasksPanel` is the one list: the Work page's **Tasks**
 (scope `:all`, grouped Yours, The assistant's, Other people's), a
-request's **Work** tab (`{:intake, id}`, with a Time column), a system's
+request's **Tasks** section (`{:intake, id}`, with a Time column), a system's
 **Tasks** (`{:system, id}`) and a person's (`{:person, id, user_id}`,
 which `Tasks.list/3` reads as the tasks given to the person or to their
 login). After a change it sends its LiveView `{:tasks_changed, scope}`.
 
-The request page shows **Review**, **Scope**, **Work** and **Hand over**
+A task's title opens its page inside the panel
+(`Live.Components.TaskDetails`, the `open` assign, read again with
+`Tasks.details/3` after every change). Its fields save as they change
+(`save_task` on a form's change, the text fields on blur); the steps and
+Waits on save the whole list each time. Only
+someone who may `:edit` the task gets the inputs; anyone comments. On a
+request the panel sends `{:task_open, open?}`, and the page drops its
+right-hand column while a task is open (`task_open`, reset by a patch
+to another section or request).
+
+The request page shows **Review**, **Scope**, **Tasks** and **Hand over**
 to `Builder.builder?/3`: a tenant admin or the request's builder, on any
 request past draft. A builder lands on Review while the request is
-submitted, and on Work once it is approved or in progress. **Hand over
+submitted, and on Tasks once it is approved or in progress. **Hand over
 and mark as built** posts the message as a note in the request's
 conversation and transitions to `:built` with it as the note, which
 stamps `built_version` (<<intakes>>). Each check (`Intakes.Built.put_check/4`)
@@ -158,10 +202,21 @@ of those names.
 
 `Mcp.WorkTools` offers `list_tasks`, `add_task`, `update_task`,
 `start_task`, `finish_task` and `plan_request`, in the assistant's scope
-(`ToolScope`) and the router's tool list. Format version 24
+(`ToolScope`) and the router's tool list. `add_task` and `update_task`
+take the priority, estimate, steps and waits-on (a list
+given replaces the one before), `update_task` a `comment`, and its answer
+carries the task's activity and what it blocks. Format version 24
 (`ExportImport.WorkRecords`) writes `work_tasks/<id>.yaml` with the
 intakes, a task's origin by request id and title or system key, who does
 it by email, person name or `assistant`, and its time entries; the
 intake documents carry the plan fields, the yeses by system key. The
 assistant's time does not travel: an imported task keeps its result and
-counts no agent time.
+counts no agent time. Since version 26 a task carries its priority,
+estimate, steps, the file ids of the tasks it waits on and
+its `activity` (each entry with its id and the comment a reply answers);
+a task's comments in its conversation travel with it (`comments`, not
+under `conversation_messages/`) and are written into its request's or
+system's conversation once the task is; an imported task gets a new id,
+so `WorkRecords.apply/3` sets what each
+new task waits on once all are written, through the ids they were given
+or matched to, and a reply finds its comment the same way.

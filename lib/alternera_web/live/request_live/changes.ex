@@ -1,14 +1,14 @@
 defmodule AlterneraWeb.RequestLive.Changes do
   @moduledoc """
   The parts of a request's page that follow it changing
-  (`Alternera.Intakes.Versions`): the notices above the answers (the draft
-  change, a version waiting for a yes, what changed since it was built),
-  the line under an answer, the change bar that saves the draft change,
-  the **Changes** tab, the **Versions** and **Not built yet** rail cards,
-  and what a built thing still lacks.
+  (`Alternera.Intakes.Versions`): the notices above the answers (someone
+  else's draft change, a version waiting for a yes, what changed since it
+  was built), the line under an answer, the **Changes** tab, the
+  **Versions** rail card with your draft change as its first row (saved or
+  thrown away there), **Not built yet**, and what a built thing still lacks.
 
-  Every event they send (`undo_change`, `discard_change`, `keep_draft`,
-  `open_bar`, `save_change`, `look_at_draft`, `changes_filter`, `compare`,
+  Every event they send (`undo_change`, `discard_change`, `save_change`,
+  `look_at_draft`, `changes_filter`, `compare`,
   `reschedule`, `withdraw_coming`) is handled by `RequestLive.Show`.
   """
 
@@ -88,7 +88,6 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :request, :map, required: true
   attr :draft, :map, default: nil
   attr :drafting, :boolean, default: false
-  attr :bar, :boolean, default: true
   attr :versions, :map, required: true
   attr :waits, :list, default: []
   attr :links, :list, default: []
@@ -114,31 +113,22 @@ defmodule AlterneraWeb.RequestLive.Changes do
       )
 
     ~H"""
-    <.callout :if={@drafting} kind={:info} id="request-draft" class="mb-4">
-      <:title>
-        Draft change to version {@request.version} · {count(
-          map_size(@draft.values),
-          "answer",
-          "answers"
-        )}
-      </:title>
-      <div class="flex flex-wrap items-center gap-3">
-        <p class="grow">
-          Started by {@authors |> List.first() || "someone"}{if @draft.inserted_at,
-            do: " on #{day(@draft.inserted_at)}"}{if length(@authors) > 1,
-            do: "; #{Enum.join(tl(@authors), " and ")} added to it"}. Nobody else sees it until it is saved: they see version {@request.version}.
-        </p>
-        <button
-          :if={not @bar}
-          type="button"
-          id="request-draft-open"
-          class="alternera-btn alternera-btn-primary alternera-btn-sm"
-          phx-click="open_bar"
-        >
-          Save as version {@request.version + 1}…
-        </button>
-      </div>
-    </.callout>
+    <%!-- Your draft change is saved or thrown away in the Versions card;
+         on a narrow screen, where that card sits below the page, this line
+         says it is there. --%>
+    <a
+      :if={@drafting}
+      href="#request-versions"
+      id="request-draft"
+      class="alternera-request-quiet lg:hidden"
+    >
+      <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
+      <span>
+        <b>Your draft change</b>
+        to version {@request.version}: {count(map_size(@draft.values), "answer", "answers")}.
+      </span>
+      <span class="alternera-link-btn ml-auto whitespace-nowrap">Save or throw away</span>
+    </a>
 
     <div :if={@draft && not @drafting} class="alternera-request-quiet" id="request-draft-quiet">
       <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
@@ -293,7 +283,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
     """
   end
 
-  # ---- The change bar -----------------------------------------------------
+  # ---- The draft change, in the Versions card ------------------------------
 
   attr :request, :map, required: true
   attr :draft, :map, required: true
@@ -302,12 +292,13 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :links, :list, default: []
 
   @doc """
-  The bar at the bottom while you have a draft change open: what is in it,
-  Throw it away, Keep it as a draft, and Save as the next version with a
-  why and an optional start date. It says whose yes the change needs again,
-  or that the builder is told.
+  The draft change as the first row of the Versions card, above Now: the
+  next version, what is in it, Save… and Throw away. Save… opens, in the
+  card, the why, an optional start date and whose yes the change needs
+  again (or that the builder is told). The form opens and closes on the
+  client, so it stays open while the page updates.
   """
-  def change_bar(assigns) do
+  def draft_row(assigns) do
     keys = Map.keys(assigns.draft.values)
     decides = Versions.decision_keys(assigns.request, keys)
     deciders = for ask <- assigns.asks, uniq: true, do: ask.decider
@@ -322,94 +313,117 @@ defmodule AlterneraWeb.RequestLive.Changes do
       )
 
     ~H"""
-    <form id="change-bar" class="alternera-changebar" phx-submit="save_change">
-      <div class="alternera-changebar-row">
-        <b>Your draft change:</b>
-        <span id="change-bar-count">{count(length(@keys), "answer", "answers")}</span>
-        <span class="alternera-changebar-note">{Enum.join(labels(@keys, @fields), ", ")}</span>
-        <span class="grow"></span>
-        <button
-          type="button"
-          id="change-bar-discard"
-          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
-          phx-click="discard_change"
-          data-confirm="Throw the draft change away? Everything in it, from everyone, is gone."
-        >
-          Throw it away
-        </button>
-        <button
-          type="button"
-          id="change-bar-keep"
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          phx-click="keep_draft"
-        >
-          Keep it as a draft
-        </button>
-        <button
-          type="submit"
-          id="change-bar-save"
-          class="alternera-btn alternera-btn-primary alternera-btn-sm"
-        >
-          Save as version {@request.version + 1}
-        </button>
+    <li id="request-versions-draft">
+      <span>Draft</span>
+      <div>
+        <b class="inline-flex items-center gap-1">
+          <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
+          Version {@request.version + 1}
+        </b>
+        <small>
+          <span id="change-bar-count">{count(length(@keys), "answer", "answers")}</span>: {Enum.join(
+            labels(@keys, @fields),
+            ", "
+          )}. Only editors see it.
+        </small>
+        <div id="change-bar-actions" class="flex flex-wrap gap-2 mt-2">
+          <button
+            type="button"
+            id="change-bar-open"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            phx-click={
+              JS.show(to: "#change-bar")
+              |> JS.hide(to: "#change-bar-actions")
+              |> JS.focus(to: "#change-bar-why")
+            }
+          >
+            Save…
+          </button>
+          <button
+            type="button"
+            id="change-bar-discard"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+            phx-click="discard_change"
+            data-confirm="Throw the draft change away? Everything in it, from everyone, is gone."
+          >
+            Throw away
+          </button>
+        </div>
+        <form id="change-bar" class="hidden mt-2 space-y-2" phx-submit="save_change">
+          <textarea
+            name="change[why]"
+            id="change-bar-why"
+            class="alternera-input-sm w-full"
+            rows="2"
+            placeholder="Why did it change? For example: asked for on the call on Tuesday"
+            aria-label="Why it changed"
+            required
+            maxlength="1000"
+          ></textarea>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <label class="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                class="alternera-check"
+                name="change[starts]"
+                value="true"
+                id="change-bar-starts"
+                phx-click={JS.toggle_attribute({"disabled", "disabled"}, to: "#change-bar-day")}
+              /> Starts on
+            </label>
+            <input
+              type="date"
+              name="change[starts_on]"
+              id="change-bar-day"
+              class="alternera-input-xs"
+              value={@default_day}
+              min={Date.utc_today() |> Date.to_iso8601()}
+              aria-label="Starts on"
+              disabled
+            />
+          </div>
+          <p
+            :if={@decides != [] and @deciders != []}
+            class="text-xs"
+            id="change-bar-yes"
+          >
+            <b>Needs {Enum.join(@deciders, " and ")}'s yes again.</b>
+            You changed {Enum.join(labels(@decides, @fields), " and ")}, which {Enum.join(
+              @deciders,
+              " and "
+            )} said yes to. They are asked when you save.{if @links != [],
+              do:
+                " #{built_names(@links)} keeps running what was built; a release with this change waits for the yes."}
+          </p>
+          <p
+            :if={@decides == [] or @deciders == []}
+            class="text-xs alternera-page-note"
+            id="change-bar-tell"
+          >
+            {if @builder && @links != [],
+              do: "#{@builder} is told it is not built yet. ",
+              else: ""}No new yes is needed. Until it is saved everyone else sees version {@request.version}.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              id="change-bar-save"
+              class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            >
+              Save as version {@request.version + 1}
+            </button>
+            <button
+              type="button"
+              id="change-bar-cancel"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              phx-click={JS.hide(to: "#change-bar") |> JS.show(to: "#change-bar-actions")}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       </div>
-      <div class="alternera-changebar-note">
-        Kept between sittings until it is saved or thrown away. Until then everyone else sees version {@request.version}.
-      </div>
-      <div class="alternera-changebar-row">
-        <input
-          name="change[why]"
-          id="change-bar-why"
-          class="alternera-input-sm grow"
-          placeholder="Why? For example: asked for on the call on Tuesday"
-          aria-label="Why it changed"
-          required
-          maxlength="1000"
-        />
-        <label class="alternera-changebar-note inline-flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            class="alternera-check"
-            name="change[starts]"
-            value="true"
-            id="change-bar-starts"
-            phx-click={JS.toggle_attribute({"disabled", "disabled"}, to: "#change-bar-day")}
-          /> Starts on
-        </label>
-        <input
-          type="date"
-          name="change[starts_on]"
-          id="change-bar-day"
-          class="alternera-input-sm"
-          value={@default_day}
-          min={Date.utc_today() |> Date.to_iso8601()}
-          aria-label="Starts on"
-          disabled
-        />
-      </div>
-      <div
-        :if={@decides != [] and @deciders != []}
-        class="alternera-changebar-yes"
-        id="change-bar-yes"
-      >
-        <b>Needs {Enum.join(@deciders, " and ")}'s yes again.</b>
-        You changed {Enum.join(labels(@decides, @fields), " and ")}, which {Enum.join(
-          @deciders,
-          " and "
-        )} said yes to. They are asked when you save.{if @links != [],
-          do:
-            " #{built_names(@links)} keeps running what was built; a release with this change waits for the yes."}
-      </div>
-      <div
-        :if={@decides == [] or @deciders == []}
-        class="alternera-changebar-note"
-        id="change-bar-tell"
-      >
-        {if @builder && @links != [],
-          do: "#{@builder} is told it is not built yet. ",
-          else: ""}No new yes is needed.
-      </div>
-    </form>
+    </li>
     """
   end
 
@@ -709,6 +723,8 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :asks, :list, default: []
   attr :links, :list, default: []
   attr :tasks, :list, default: []
+  attr :draft, :map, default: nil, doc: "your draft change, when you are editing one"
+  attr :fields, :list, default: []
 
   @doc "The Versions rail card, and Not built yet with its task while something built lags."
   def versions_card(assigns) do
@@ -736,6 +752,14 @@ defmodule AlterneraWeb.RequestLive.Changes do
     <div class="alternera-card" id="request-versions">
       <h4>Versions</h4>
       <ul class="alternera-versions">
+        <.draft_row
+          :if={@draft}
+          request={@request}
+          draft={@draft}
+          fields={@fields}
+          asks={@asks}
+          links={@links}
+        />
         <li id="request-versions-now">
           <span>Now</span>
           <div>

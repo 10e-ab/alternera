@@ -86,6 +86,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
      |> assign(:last_change, nil)
      |> assign(:environments, [])
      |> assign(:tab, "about")
+     |> assign(:open_task, nil)
      |> assign(:period, "7d")
      |> assign(:overview, :loading)
      |> assign(:key_exchange, :loading)
@@ -112,7 +113,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
     tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
     period = if Map.has_key?(@periods, params["period"]), do: params["period"], else: "7d"
 
-    socket = assign(socket, :tab, tab)
+    socket = assign(socket, tab: tab, open_task: params["task"])
 
     socket =
       if period != socket.assigns.period or socket.assigns.period_calls == :loading,

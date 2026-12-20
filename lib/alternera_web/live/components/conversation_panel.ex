@@ -29,6 +29,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.SystemSettings
+  alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -572,11 +573,38 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           >
             On: {message.on.title}
           </.link>
+          <%= if match?(%{title: _}, message.task) do %>
+            <.link
+              :if={opens_task?(message.task, @current_user, @can_admin)}
+              id={"message-task-#{message.id}"}
+              class="alternera-pill alternera-pill-purple"
+              style="text-decoration:none"
+              navigate={task_href(@tenant_query, message.task)}
+            >
+              On task: {message.task.title}
+            </.link>
+            <%!-- Only a request's builders open its Tasks section: the others
+             read which task it is about. --%>
+            <span
+              :if={not opens_task?(message.task, @current_user, @can_admin)}
+              id={"message-task-#{message.id}"}
+              class="alternera-pill alternera-pill-purple"
+            >
+              On task: {message.task.title}
+            </span>
+          <% end %>
           <time class="alternera-message-time" datetime={DateTime.to_iso8601(message.said_at)}>
             {when_said(message.said_at, @zone)}
           </time>
         </header>
         <p :if={message.subject} class="alternera-message-sub">{message.subject}</p>
+        <p
+          :if={message.reply_to_id}
+          class="alternera-message-sub"
+          id={"message-reply-#{message.id}"}
+        >
+          Reply to {replied_to(@messages, message.reply_to_id)}
+        </p>
         <p class="alternera-message-body">{message.body}</p>
         <p :if={message.recorded_by} class="alternera-message-by" id={"recorded-#{message.id}"}>
           Recorded by <b>{message.recorded_by}</b>
@@ -879,4 +907,44 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     do: "Write a note, or a question for the requester"
 
   defp placeholder(_kind, label, _subject, _values, _people), do: "Write a note about #{label}"
+
+  # Whether the reader can open a comment's task: a system's Tasks tab is
+  # every member's; a request's Tasks section only its builders'
+  # (`RequestLive.Builder.builder?/3`).
+  defp opens_task?(%{intake_id: id, intake: %{} = request}, user, can_admin) when is_binary(id),
+    do: Builder.builder?(request, user, can_admin)
+
+  defp opens_task?(%{intake_id: id}, _user, _can_admin) when is_binary(id), do: false
+  defp opens_task?(_task, _user, _can_admin), do: true
+
+  # Where a comment's task opens: its request's Tasks section, else its
+  # system's Tasks tab.
+  defp task_href(tenant_query, %{intake_id: id} = task) when is_binary(id),
+    do:
+      SystemsComponents.href(tenant_query, "/requests/#{id}", %{
+        "tab" => "work",
+        "task" => task.id
+      })
+
+  defp task_href(tenant_query, %{system_id: id} = task) when is_binary(id),
+    do:
+      SystemsComponents.href(tenant_query, "/systems/#{id}", %{
+        "tab" => "tasks",
+        "task" => task.id
+      })
+
+  defp task_href(tenant_query, task),
+    do:
+      SystemsComponents.href(tenant_query, "/work", %{
+        "list" => "tasks",
+        "whose" => "everyone",
+        "task" => task.id
+      })
+
+  defp replied_to(messages, id) do
+    case Enum.find(messages, &(&1.id == id)) do
+      %{author_name: name} -> name
+      nil -> "a comment"
+    end
+  end
 end

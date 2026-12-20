@@ -74,9 +74,15 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   @doc "The facts beside section `key`."
   def facts("request", request, _systems, _counts, _sources) do
-    written = prose_fields(request)
-    empty = Enum.filter(written, &(Map.get(request.answers, &1["key"]) in [nil, ""]))
-    drafted = Enum.filter(written, &(&1["key"] in (request.drafted_fields || [])))
+    empty =
+      Enum.filter(
+        tab_fields(request, "request"),
+        &(Map.get(request.answers, &1["key"]) in [nil, "", []])
+      )
+
+    drafted =
+      Enum.filter(prose_fields(request), &(&1["key"] in (request.drafted_fields || [])))
+
     who = person_name(request.requester, "someone")
 
     [
@@ -88,7 +94,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
       if(drafted != [],
         do: [
           {:warn, "#{count(drafted, "paragraph")} drafted by the assistant and not changed since",
-           "· confirm or edit them on The request"}
+           "· confirm or edit them where they are"}
         ],
         else: []
       )
@@ -122,11 +128,14 @@ defmodule AlterneraWeb.RequestLive.Builder do
       end)
 
     if(systems == [], do: [{:warn, "No systems are named", nil}], else: named) ++
-      if(request.data_rows == [], do: [{:warn, "No data is listed as moving", nil}], else: [])
+      if(request.data_rows == [], do: [{:warn, "No data is listed as moving", nil}], else: []) ++
+      for field <- tab_fields(request, "systems"),
+          Map.get(request.answers, field["key"]) in [nil, "", []],
+          do: {:warn, "\"#{field["label"]}\" is not answered", nil}
   end
 
   def facts("technical", request, _systems, _counts, sources) do
-    fields = detail_fields(request)
+    fields = tab_fields(request, "technical")
     empty = Enum.filter(fields, &(Map.get(request.answers, &1["key"]) in [nil, "", []]))
 
     from =

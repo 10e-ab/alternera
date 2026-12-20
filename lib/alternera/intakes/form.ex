@@ -11,8 +11,10 @@ defmodule Alternera.Intakes.Form do
     * `"label"`, `"help"`: what the form shows.
     * `"type"`: one of `types/0`.
     * `"required"`: whether submitting needs an answer.
-    * `"section"`: a heading; consecutive fields with the same section are
-      shown under it. Blank for none.
+    * `"section"`: the tab of the request's page the answer is on, one of
+      `sections/0` ("The request", "Systems and data", "Technical
+      details"). Any other value, or none, places it by its kind: a long
+      answer on The request, any other on Technical details (`tab/1`).
     * `"options"`: the choices of `single_choice` and `multiple_choice`.
     * `"max_length"`: the limit of `short_text`, `long_text` and `url`.
     * `"min"`, `"max"`: the limits of `number`.
@@ -216,15 +218,38 @@ defmodule Alternera.Intakes.Form do
 
   def visible?(_field, _answers), do: true
 
+  @tabs [
+    {"request", "The request"},
+    {"systems", "Systems and data"},
+    {"technical", "Technical details"}
+  ]
+
   @doc """
-  The fields grouped for display: `[{section_or_nil, [field]}]`, each run
-  of consecutive fields with the same section one group.
+  The sections a field can be in, `{tab, name}` in the page's order: the
+  tabs of a request's page that hold answers. `"section"` stores the name.
   """
-  @spec sections([field()]) :: [{String.t() | nil, [field()]}]
-  def sections(fields) do
-    fields
-    |> Enum.chunk_by(&blank_to_nil(&1["section"]))
-    |> Enum.map(fn [first | _] = group -> {blank_to_nil(first["section"]), group} end)
+  @spec sections() :: [{String.t(), String.t()}]
+  def sections, do: @tabs
+
+  @doc """
+  The tab a field's answer is on: `"request"`, `"systems"` or
+  `"technical"`, from its section; a field without one of the three is
+  placed by its kind, a long answer on The request and any other on
+  Technical details.
+  """
+  @spec tab(map()) :: String.t()
+  def tab(field) do
+    case List.keyfind(@tabs, field["section"], 1) do
+      {tab, _name} -> tab
+      nil -> if field["type"] == "long_text", do: "request", else: "technical"
+    end
+  end
+
+  @doc "A tab's name, as a section stores it."
+  @spec tab_name(String.t()) :: String.t()
+  def tab_name(tab) do
+    {_tab, name} = List.keyfind(@tabs, tab, 0)
+    name
   end
 
   @doc "A key for a field labelled `label`: lower case, words joined by `_`."
@@ -291,8 +316,4 @@ defmodule Alternera.Intakes.Form do
   defp text(_value), do: ""
 
   defp truthy?(value), do: value in [true, "true", "on", "1", 1]
-
-  defp blank_to_nil(nil), do: nil
-  defp blank_to_nil(""), do: nil
-  defp blank_to_nil(text), do: text
 end

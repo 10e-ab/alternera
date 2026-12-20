@@ -4,14 +4,18 @@ defmodule AlterneraWeb.RequestLive.Show do
   context module's record page: the title and one sentence edited in
   place, a property strip, tabs and a right rail.
 
-    * **The request**: the long answers as prose sections written in
-      place, each marked while it is the assistant's draft.
+    * **The request**: the answers whose section is The request.
     * **Systems and data**: the picture drawn from the request's systems,
       the systems from the registry with the role each plays (sends,
-      receives, looked up), what happens flow by flow, and the data that
-      moves.
-    * **Technical details**: every other answer, one row each, saved as it
-      changes.
+      receives, looked up), what happens flow by flow, the data that
+      moves, and the answers whose section is Systems and data.
+    * **Technical details**: the answers whose section is Technical
+      details.
+
+  On the three, a long answer is a prose section written in place, marked
+  while it is the assistant's draft, and any other a row saved as it
+  changes (`prose_cards/1`, `answer_rows/1`); a question's section decides
+  the tab (`Intakes.Form.tab/1`).
     * **Conversation**: what was said about it, with the assistant's
       suggested changes.
     * **Changes**: every version, newest first, the coming changes above
@@ -39,6 +43,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   require Logger
 
   import AlterneraWeb.Components.RecordPage
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.RequestLive.Components
   import AlterneraWeb.RequestLive.Changes
 
@@ -105,6 +110,8 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:handover_text, nil)
      |> assign(:sources, %{})
      |> assign(:tab, "request")
+     |> assign(:task_open, false)
+     |> assign(:open_task, nil)
      |> assign(:banner, false)
      |> assign(:asked, false)
      |> assign(:error, nil)
@@ -113,7 +120,6 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:draft, nil)
      |> assign(:drafting, false)
      |> assign(:looking, false)
-     |> assign(:bar, true)
      |> assign(:versions, %{saved: [], coming: []})
      |> assign(:marks, %{})
      |> assign(:changes_filter, "all")
@@ -123,8 +129,10 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   @impl true
   def handle_params(%{"id" => id} = params, _uri, socket) do
+    same_request? = match?(%{id: ^id}, socket.assigns.request)
+
     socket =
-      if socket.assigns.request && socket.assigns.request.id == id,
+      if same_request?,
         do: socket,
         else: socket |> load(id) |> assign_banner()
 
@@ -133,7 +141,14 @@ defmodule AlterneraWeb.RequestLive.Show do
     tab =
       if tab in @builder_tabs and not builder_here?(socket), do: "request", else: tab
 
-    socket = socket |> assign(:tab, tab) |> assign_built()
+    # An open task keeps its width while the section stays the same: its
+    # panel is still mounted, with the task open.
+    task_open = socket.assigns.task_open and same_request? and socket.assigns.tab == tab
+
+    socket =
+      socket
+      |> assign(tab: tab, task_open: task_open, open_task: params["task"])
+      |> assign_built()
 
     # Arrived from Draft the request: ask the assistant, once.
     socket =
@@ -199,6 +214,9 @@ defmodule AlterneraWeb.RequestLive.Show do
   def handle_info({:conversation_changed, _subject}, socket), do: {:noreply, reload(socket)}
   def handle_info({:tasks_changed, _scope}, socket), do: {:noreply, reload(socket)}
 
+  # A task's page in the Tasks section takes the right-hand column's width.
+  def handle_info({:task_open, open?}, socket), do: {:noreply, assign(socket, :task_open, open?)}
+
   # Anything else (the test mail adapter tells the sending process of each
   # mail, and a copy of what someone said is mailed from this page) is not
   # for this page.
@@ -219,11 +237,6 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   def handle_event("dismiss_banner", _params, socket),
     do: {:noreply, assign(socket, :banner, false)}
-
-  # The change bar folds away until the next change ("Keep it as a draft")
-  # and opens again from the draft's callout.
-  def handle_event("keep_draft", _params, socket), do: {:noreply, assign(socket, :bar, false)}
-  def handle_event("open_bar", _params, socket), do: {:noreply, assign(socket, :bar, true)}
 
   def handle_event("changes_filter", %{"filter" => filter}, socket)
       when filter in ~w(all built yes) do
@@ -401,7 +414,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   # Looking at a draft change someone else opened: the page shows it, and
   # the next change joins it.
   defp write_event("look_at_draft", _params, socket),
-    do: {:noreply, socket |> assign(looking: true, bar: true) |> reload()}
+    do: {:noreply, socket |> assign(:looking, true) |> reload()}
 
   defp write_event("undo_change", %{"key" => key}, socket) do
     %{request: request, current_user: user} = socket.assigns
@@ -454,14 +467,14 @@ defmodule AlterneraWeb.RequestLive.Show do
       {:ok, %{version: version}} ->
         {:noreply,
          socket
-         |> assign(error: nil, looking: false, bar: true)
+         |> assign(error: nil, looking: false)
          |> reload()
          |> put_flash(:info, "Saved as version #{version.number}.")}
 
       {:ok, %{coming: coming}} ->
         {:noreply,
          socket
-         |> assign(error: nil, looking: false, bar: true)
+         |> assign(error: nil, looking: false)
          |> reload()
          |> put_flash(:info, "Saved as a change coming on #{day(coming.starts_on)}.")}
 
@@ -839,7 +852,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
     case Versions.put(request, user, draft_values(view, attrs)) do
       {:ok, _draft} ->
-        {:noreply, socket |> assign(error: nil, looking: true, bar: true) |> reload()}
+        {:noreply, socket |> assign(error: nil, looking: true) |> reload()}
 
       {:error, error} ->
         Logger.error(
@@ -1189,4 +1202,145 @@ defmodule AlterneraWeb.RequestLive.Show do
   @doc false
   # The registry's names by id, for the words of a change to the systems.
   def system_names(registry), do: Map.new(registry, &{&1.id, &1.name})
+
+  # The long answers on a tab, as prose: each edited in place, with its
+  # draft and version marks. One "drafted" note when the assistant wrote
+  # every paragraph there is on the tab; a mark on each of its paragraphs
+  # once a person has written some of the others.
+  attr :tab, :string, required: true
+  attr :view, :map, required: true
+  attr :request, :map, required: true
+  attr :marks, :map, required: true
+  attr :asks, :any, required: true
+  attr :sources, :any, required: true
+  attr :editable, :boolean, required: true
+  attr :all_fields, :list, required: true
+  attr :names, :map, required: true
+  attr :rest, :global
+
+  defp prose_cards(assigns) do
+    written =
+      Enum.filter(
+        prose_fields(assigns.request, assigns.tab),
+        &(Map.get(assigns.view.answers, &1["key"]) not in [nil, ""])
+      )
+
+    drafted = Enum.filter(written, &(&1["key"] in assigns.request.drafted_fields))
+
+    assigns =
+      assign(assigns,
+        fields: prose_fields(assigns.view, assigns.tab),
+        all_drafted: drafted != [] and drafted == written
+      )
+
+    ~H"""
+    <p
+      :if={@all_drafted}
+      class="alternera-drafted mb-4"
+      id={if @tab == "request", do: "request-drafted-note", else: "request-#{@tab}-drafted-note"}
+    >
+      Drafted by the assistant from your text · click any paragraph to edit it
+    </p>
+    <div
+      :for={field <- @fields}
+      id={"request-prose-#{field["key"]}"}
+      class="alternera-card alternera-prose-card px-5 py-4 mb-3.5"
+    >
+      <.prose_section
+        id={"request-answer-#{field["key"]}"}
+        heading={field["label"]}
+        field={"answer:" <> field["key"]}
+        value={Map.get(@view.answers, field["key"])}
+        editable={@editable}
+        drafted={field["key"] in @request.drafted_fields and not @all_drafted}
+        source={source_line(@request, field["key"], @sources)}
+        empty={field["help"] || "Nothing written yet."}
+      />
+      <.mark_line
+        key={field["key"]}
+        marks={@marks}
+        request={@request}
+        fields={@all_fields}
+        names={@names}
+        asks={@asks}
+        editable={@editable}
+      />
+    </div>
+    """
+  end
+
+  # The other answers on a tab, one row each, saved as they change. The
+  # form of Technical details keeps the id `request-answers`.
+  attr :tab, :string, required: true
+  attr :heading, :string, required: true
+  attr :view, :map, required: true
+  attr :request, :map, required: true
+  attr :marks, :map, required: true
+  attr :asks, :any, required: true
+  attr :sources, :any, required: true
+  attr :options, :map, required: true
+  attr :submit_errors, :map, required: true
+  attr :editable, :boolean, required: true
+  attr :missing, :list, required: true
+  attr :submittable, :boolean, required: true
+  attr :all_fields, :list, required: true
+  attr :names, :map, required: true
+
+  defp answer_rows(assigns) do
+    assigns = assign(assigns, :fields, detail_fields(assigns.view, assigns.tab))
+
+    ~H"""
+    <form
+      :if={@fields != []}
+      id={if @tab == "technical", do: "request-answers", else: "request-answers-#{@tab}"}
+      class="mb-3.5"
+      phx-change="save_answers"
+      phx-submit="save_answers"
+    >
+      <div class="alternera-page-group">{@heading}</div>
+      <div class="alternera-card alternera-answers">
+        <div
+          :for={field <- @fields}
+          class="alternera-answer-row"
+          id={"request-field-#{field["key"]}"}
+          data-missing={field in @missing}
+          data-changed={match?(%{draft: %{}}, @marks[field["key"]])}
+        >
+          <div class="alternera-answer-label">
+            {field["label"]}
+            <span :if={field in @missing} class="alternera-needed">· {if @submittable,
+              do: "needed before you can submit",
+              else: "not answered yet"}</span>
+            <span :if={field["required"] and field not in @missing}>· required</span>
+            <small :if={field["help"]} class="block alternera-page-note">{field["help"]}</small>
+          </div>
+          <div class="alternera-answer-value">
+            <.answer_control
+              field={field}
+              value={Map.get(@view.answers, field["key"])}
+              options={Map.get(@options, field["type"], [])}
+              editable={@editable}
+            />
+            <span :if={field["key"] in @request.drafted_fields} class="alternera-drafted-tag">drafted</span>
+            <span :if={source_line(@request, field["key"], @sources)} class="alternera-source">
+              {source_line(@request, field["key"], @sources)}
+            </span>
+            <.mark_line
+              key={field["key"]}
+              marks={@marks}
+              request={@request}
+              fields={@all_fields}
+              names={@names}
+              asks={@asks}
+              editable={@editable}
+            />
+            <span :if={@submit_errors[field["key"]]} class="alternera-field-error">{@submit_errors[
+              field["key"]
+            ]}</span>
+          </div>
+        </div>
+      </div>
+    </form>
+    """
+  end
 end

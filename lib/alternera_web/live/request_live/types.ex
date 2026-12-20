@@ -5,7 +5,9 @@ defmodule AlterneraWeb.RequestLive.Types do
   record page's style. The list on the left; the chosen type's name and one
   sentence edited in place, and its questions as rows (label, type,
   required, section, choices) that are edited, added, moved and removed in
-  the page and saved together as a new version (`Intakes.Types.save/5`):
+  the page. The section is one of the request page's three tabs of
+  answers (`Intakes.Form.sections/0`) and decides where the answer shows.
+  The questions are saved together as a new version (`Intakes.Types.save/5`):
   requests already started keep the version they were started on. A
   question marked "Changes the decision", and the systems and the data
   that moves when ticked, ask the deciders for a fresh yes when a saved
@@ -155,7 +157,14 @@ defmodule AlterneraWeb.RequestLive.Types do
 
   defp edit("add_field", _params, socket) do
     n = length(socket.assigns.fields) + 1
-    field = %{"key" => "question_#{n}", "label" => "New question", "type" => "short_text"}
+
+    field = %{
+      "key" => "question_#{n}",
+      "label" => "New question",
+      "type" => "short_text",
+      "section" => Form.tab_name("technical")
+    }
+
     {:noreply, assign(socket, fields: socket.assigns.fields ++ [field], dirty: true)}
   end
 
@@ -217,7 +226,8 @@ defmodule AlterneraWeb.RequestLive.Types do
         "key" => "what_is_needed",
         "label" => "What is needed",
         "type" => "long_text",
-        "required" => true
+        "required" => true,
+        "section" => Form.tab_name("request")
       }
     ]
 
@@ -267,6 +277,11 @@ defmodule AlterneraWeb.RequestLive.Types do
         {:noreply, put_flash(socket, :error, "Not changed: " <> ErrorMessage.human(error))}
     end
   end
+
+  # The page's sections by the tab names a request shows; The request is
+  # the What is asked part.
+  defp section_label("request", name), do: "#{name} (What is asked)"
+  defp section_label(_tab, name), do: name
 
   defp field_from_form(field) do
     options =
@@ -329,8 +344,11 @@ defmodule AlterneraWeb.RequestLive.Types do
           </nav>
 
           <div :if={@type} id="request-type">
+            <%!-- The id carries the type: the title and the sentence are
+             kept by the browser while they are edited (`phx-update="ignore"`),
+             so a patch to another type must replace them, not keep them. --%>
             <.page_titlebar
-              id="request-type-title"
+              id={"request-type-title-#{@type.id}"}
               title={@type.name}
               lede={@type.description}
               editable={true}
@@ -435,15 +453,22 @@ defmodule AlterneraWeb.RequestLive.Types do
                             checked={field["key"] in @decides}
                           /> Changes the decision
                         </label>
-                        <small :if={field["type"] == "long_text"} class="block alternera-page-note">On The request tab</small>
                       </td>
                       <td>
-                        <input
+                        <select
                           name={"fields[#{index}][section]"}
-                          value={field["section"]}
-                          class="alternera-input-sm w-28"
+                          id={"request-type-field-#{index}-section"}
+                          class="alternera-input-sm w-60"
                           aria-label="Section"
-                        />
+                        >
+                          <option
+                            :for={{tab, name} <- Form.sections()}
+                            value={name}
+                            selected={Form.tab(field) == tab}
+                          >
+                            {section_label(tab, name)}
+                          </option>
+                        </select>
                       </td>
                       <td>
                         <textarea

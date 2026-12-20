@@ -63,7 +63,7 @@ defmodule AlterneraWeb.WorkLive do
   def handle_params(params, _uri, socket) do
     list = if params["list"] == "tasks", do: "tasks", else: "requests"
     mine = params["whose"] != "everyone"
-    {:noreply, socket |> assign(list: list, mine: mine) |> load()}
+    {:noreply, socket |> assign(list: list, mine: mine, open_task: params["task"]) |> load()}
   end
 
   @impl true
@@ -406,6 +406,7 @@ defmodule AlterneraWeb.WorkLive do
           module={AlterneraWeb.Live.Components.TasksPanel}
           id="work-tasks"
           scope={:all}
+          open_task={@open_task}
           layout={:list}
           mine={@mine}
           find={@find}

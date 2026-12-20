@@ -20,6 +20,7 @@ defmodule AlterneraWeb.RequestLiveTest do
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestResult
   alias Alternera.Testing.PipelineTestRun
+  alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Components
 
   setup %{conn: conn} do
@@ -170,9 +171,26 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-brief-text-code", "Order to ERP")
     assert has_element?(view, "#request-brief-text-code", "## Unanswered")
 
+    # Each answer is on the tab its section names: Requesting team on The
+    # request, Direction on Systems and data, Format and protocol on
+    # Technical details, and Error handling, a long one, written there too.
+    for {tab, form} <- [
+          {"request", "#request-answers-request"},
+          {"systems", "#request-answers-systems"},
+          {"technical", "#request-answers"}
+        ] do
+      view |> element("#request-tabs button[phx-value-tab=#{tab}]") |> render_click()
+      answers = fill_required(request, tab)
+      if answers != %{}, do: view |> form(form, answers: answers) |> render_change()
+    end
+
     view |> element("#request-tabs button[phx-value-tab=technical]") |> render_click()
-    answers = fill_required(request)
-    view |> form("#request-answers", answers: answers) |> render_change()
+    assert has_element?(view, "#request-field-format_protocol")
+    assert has_element?(view, "#request-prose-error_handling")
+    refute has_element?(view, "#request-field-requesting_team")
+    view |> element("#request-tabs button[phx-value-tab=request]") |> render_click()
+    assert has_element?(view, "#request-field-requesting_team")
+    refute has_element?(view, "#request-prose-error_handling")
 
     for %{"key" => key, "type" => "long_text"} <-
           Components.missing(reload(ctx, request)) do
@@ -195,15 +213,15 @@ defmodule AlterneraWeb.RequestLiveTest do
     refute has_element?(view, "#change-bar")
     render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Every 2 minutes"})
 
-    # The saved version is unchanged; the editor sees the draft and the bar.
+    # The saved version is unchanged; the editor sees the draft as the first
+    # row of Versions, a pencil on its section, and the narrow-screen line.
     assert reload(ctx, request).answers[key] == before
-    assert has_element?(view, "#request-draft", "Draft change to version 1")
+    assert has_element?(view, "#request-versions-draft", "Version 2")
     assert has_element?(view, "#change-bar-count", "1 answer")
+    assert has_element?(view, "#request-draft", "to version 1")
+    assert has_element?(view, "#request-tabs-request [title='Holds your draft change']")
+    refute has_element?(view, "#request-tabs-technical [title='Holds your draft change']")
     assert has_element?(view, "#undo-#{key}")
-
-    view |> element("#change-bar-keep") |> render_click()
-    refute has_element?(view, "#change-bar")
-    view |> element("#request-draft-open") |> render_click()
 
     view
     |> element("#change-bar")
@@ -212,7 +230,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     request = reload(ctx, request)
     assert request.version == 2
     assert request.answers[key] == "Every 2 minutes"
-    refute has_element?(view, "#change-bar")
+    refute has_element?(view, "#request-versions-draft")
     assert view |> element("#request-version") |> render() =~ "version 2"
 
     view |> element("#request-tabs button[phx-value-tab=changes]") |> render_click()
@@ -299,14 +317,114 @@ defmodule AlterneraWeb.RequestLiveTest do
 
   test "a tenant admin adds a question to a type as a new version", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/types/#{ctx.type.id}")
-    assert has_element?(view, "#request-type-title-title", ctx.type.name)
+    assert has_element?(view, "#request-type-title-#{ctx.type.id}-title", ctx.type.name)
     version = ctx.type.current_version
+
+    # The section is one of the request's tabs.
+    assert has_element?(
+             view,
+             "#request-type-field-0-section option[selected][value='The request']"
+           )
 
     view |> element("#add-request-field") |> render_click()
     view |> form("#request-type-fields") |> render_submit()
 
     {:ok, type} = Types.get(ctx.tenant.id, ctx.admin, ctx.type.id)
     assert type.current_version == version + 1
+  end
+
+  test "a task comment links to the task only for those who open the Tasks section", ctx do
+    request = submitted!(ctx)
+
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{
+        title: "Get a key",
+        intake_id: request.id
+      })
+
+    {:ok, comment} = Tasks.comment(task, ctx.admin, "Ready?")
+
+    # A tenant admin builds: the pill opens the task.
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=conversation")
+    assert has_element?(view, "a#message-task-#{comment.id}", "On task: Get a key")
+
+    # A member who is neither an admin nor the builder reads it, unlinked.
+    member = create_user()
+    create_membership(member, ctx.tenant, "log_viewer")
+
+    member =
+      Ash.update!(member, %{current_tenant_id: ctx.tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+    conn = log_in_user(build_conn(), member)
+    {:ok, view, _html} = live(conn, "/requests/#{request.id}?tab=conversation")
+    assert has_element?(view, "span#message-task-#{comment.id}", "On task: Get a key")
+    refute has_element?(view, "a#message-task-#{comment.id}")
+  end
+
+  test "the missing list names the tab each answer is on", ctx do
+    request = reload(ctx, request!(ctx))
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
+
+    # Direction is a required Systems and data question.
+    assert has_element?(
+             view,
+             "#request-missing li button[phx-value-tab=systems]",
+             "Systems and data"
+           )
+
+    refute has_element?(view, "#request-missing li button[phx-value-tab=systems]", "Technical")
+  end
+
+  test "moving to another type shows that type's name with its questions", ctx do
+    {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+    change = Enum.find(types, &(&1.default_key == "flow_change"))
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/types/#{change.id}")
+    assert has_element?(view, "#request-type-title-#{change.id}-title", change.name)
+
+    view |> element("#request-type-link-#{ctx.type.id}") |> render_click()
+
+    # The title is kept by the browser while it is edited: it is a new
+    # element for the other type, never the one before.
+    assert has_element?(view, "#request-type-title-#{ctx.type.id}-title", ctx.type.name)
+    refute has_element?(view, "#request-type-title-#{change.id}-title")
+    assert has_element?(view, "#request-type-link-#{ctx.type.id}[aria-current=page]")
+    assert has_element?(view, "#request-type-field-0 input[value='Requesting team']")
+  end
+
+  test "a question's section decides its tab, and the tab's mark", ctx do
+    {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+    change = Enum.find(types, &(&1.default_key == "flow_change"))
+
+    {:ok, request} =
+      Submissions.start(ctx.tenant.id, ctx.admin, change.id, "Add the VAT field", %{
+        "breaking" => true
+      })
+
+    request = reload(ctx, request)
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=technical")
+
+    # A long answer under Technical details is prose there, below its rows.
+    assert has_element?(view, "#request-answers #request-field-breaking")
+    assert has_element?(view, "#request-technical #request-prose-breaking_details")
+    # The pipeline is a Systems and data question; it is missing, so is the tab.
+    assert has_element?(
+             view,
+             "#request-tabs button[phx-value-tab=systems] .alternera-tab-mark[data-mark=missing]"
+           )
+
+    view |> element("#request-tabs button[phx-value-tab=systems]") |> render_click()
+    assert has_element?(view, "#request-answers-systems #request-field-pipeline")
+
+    render_hook(view, "inline_save", %{
+      "field" => "answer:breaking_details",
+      "value" => "The shop reads the new field."
+    })
+
+    assert reload(ctx, request).answers["breaking_details"] == "The shop reads the new field."
   end
 
   test "Hand over checks each line asked for and lists what was built with its tests", ctx do
@@ -449,10 +567,11 @@ defmodule AlterneraWeb.RequestLiveTest do
   end
 
   # Answers for the required questions not on The request tab.
-  defp fill_required(request) do
+  defp fill_required(request, tab) do
     request
     |> Components.missing()
     |> Enum.reject(&(&1["type"] == "long_text"))
+    |> Enum.filter(&(Components.tab_of(&1) == tab))
     |> Map.new(&{&1["key"], value_for(&1)})
   end
 

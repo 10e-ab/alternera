@@ -24,9 +24,11 @@ defmodule Alternera.Intakes.Markdown do
 
   @doc """
   The document, which is also the brief an agent reads (plan 072): a
-  header of facts, the short answers as key and value, the `unanswered`
-  list (the agent must ask, not guess), the long answers and the
-  description as Markdown, the systems with their role, the flows and the
+  header of facts, the answers under the tab of the request's page they
+  are on (`Form.tab/1`: The request, Systems and data, Technical
+  details), each tab's short answers as key and value and its long ones
+  as Markdown, the `unanswered` list (the agent must ask, not guess), the
+  systems with their role, the flows and the
   data that moves, the coming changes, the versions, then the result and
   the history. `removed` and `links` default to none removed and the
   stored links; `system_names` maps a system id to its name (read when not
@@ -51,9 +53,8 @@ defmodule Alternera.Intakes.Markdown do
       "# #{escape(intake.title)}\n",
       description(intake),
       facts(intake),
-      short_answers(shown, intake.answers, removed),
+      answers(shown, intake.answers, removed),
       unanswered(shown, intake.answers),
-      long_answers(shown, intake.answers),
       systems(intake, names),
       flows(intake),
       data_rows(intake),
@@ -146,36 +147,48 @@ defmodule Alternera.Intakes.Markdown do
 
   defp description(_intake), do: nil
 
-  defp short_answers(shown, answers, removed) do
-    rows =
-      for field <- shown,
-          field["type"] != "long_text",
-          value = Map.get(answers, field["key"]),
-          value not in [nil, "", []] do
-        "- #{field["key"]}: #{answer_text(field, value, removed) |> String.trim()}\n"
-      end
+  # Each tab with an answer: its short answers as a list, then its long
+  # ones each under its label.
+  defp answers(shown, answers, removed) do
+    Form.sections()
+    |> Enum.map(fn {tab, name} ->
+      on_tab =
+        Enum.filter(
+          shown,
+          &(Form.tab(&1) == tab and Map.get(answers, &1["key"]) not in [nil, "", []])
+        )
 
-    if rows == [], do: nil, else: "## Answers\n\n" <> Enum.join(rows)
+      {short, long} = Enum.split_with(on_tab, &(&1["type"] != "long_text"))
+
+      rows =
+        Enum.map_join(short, "", fn field ->
+          "- #{field["key"]}: #{answer_text(field, answers[field["key"]], removed) |> String.trim()}\n"
+        end)
+
+      prose =
+        Enum.map(long, fn field ->
+          "### #{escape(field["label"])}\n\n" <>
+            String.trim(to_string(answers[field["key"]])) <> "\n"
+        end)
+
+      body = [rows | prose] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
+      if on_tab == [], do: nil, else: "## #{name}\n\n" <> body
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n")
   end
 
   defp unanswered(shown, answers) do
     rows =
       for field <- shown, Map.get(answers, field["key"]) in [nil, "", []] do
         required = if field["required"], do: " (required)", else: ""
-        "- #{field["key"]}: #{escape(field["label"])}#{required}\n"
+        tab = Form.tab_name(Form.tab(field))
+        "- #{field["key"]}: #{escape(field["label"])}#{required}, on #{tab}\n"
       end
 
     if rows == [],
       do: nil,
       else: "## Unanswered\n\nNot answered yet. Do not guess these: ask.\n\n" <> Enum.join(rows)
-  end
-
-  defp long_answers(shown, answers) do
-    shown
-    |> Enum.filter(&(&1["type"] == "long_text" and Map.get(answers, &1["key"]) not in [nil, ""]))
-    |> Enum.map_join("\n", fn field ->
-      "## #{escape(field["label"])}\n\n" <> String.trim(to_string(answers[field["key"]])) <> "\n"
-    end)
   end
 
   @role_words %{

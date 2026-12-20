@@ -23,6 +23,7 @@ defmodule Alternera.Landscape.PersonMailTest do
   alias Alternera.Repo
   alias Alternera.SystemActor
   alias Alternera.SystemSettings
+  alias Alternera.Work.Tasks
 
   require Ash.Query
 
@@ -289,6 +290,27 @@ defmodule Alternera.Landscape.PersonMailTest do
 
       # Sam decides about it and takes conversations in the summary.
       assert [%{kind: :conversation}] = items(ctx.sam)
+    end
+
+    test "a comment on a task tells the person it is given to, and names the task", ctx do
+      ana = person!(ctx.tenant, ctx.admin, "Ana Lind", %{mail_conversation: :at_once})
+
+      {:ok, task} =
+        Tasks.add(ctx.tenant.id, ctx.admin, %{
+          title: "Renew the certificate",
+          system_id: ctx.erp.id,
+          assignee_person_id: ana.id
+        })
+
+      {:ok, message} = Tasks.comment(task, ctx.admin, "It runs out on Friday.")
+      assert message.system_id == ctx.erp.id
+      assert message.task_id == task.id
+
+      assert_email_sent(fn mail ->
+        assert mail.to == [{"Ana Lind", "ana.lind@example.com"}]
+        assert mail.subject =~ ~s[wrote about the task "Renew the certificate" on ERP]
+        assert mail.text_body =~ "It runs out on Friday."
+      end)
     end
 
     test "by default a copy of what was written in someone's name waits for the morning", ctx do

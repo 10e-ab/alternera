@@ -96,7 +96,8 @@ defmodule Alternera.Mcp.IntakeTools do
       description """
       Create an intake type, or change one: name, key, description, and fields (a new version
       when they differ). Fields: [{key, label, type, required, help, section, options,
-      max_length, min, max, show_when: {field, values}}]; types: #{Enum.join(Form.types(), ", ")}.
+      max_length, min, max, show_when: {field, values}}]; types: #{Enum.join(Form.types(), ", ")};
+      section: the request page's tab, #{Enum.map_join(Form.sections(), ", ", &elem(&1, 1))}.
       """
 
       argument :type, :string, description: "Id or key of the type to change; none creates"
@@ -989,13 +990,13 @@ defmodule Alternera.Mcp.IntakeTools do
         for field <- fields, Form.visible?(field, answers) do
           value = Map.get(answers, field["key"])
 
-          %{key: field["key"], label: field["label"], type: field["type"], value: value}
-          |> then(
-            &if(field["section"] in [nil, ""],
-              do: &1,
-              else: Map.put(&1, :section, field["section"])
-            )
-          )
+          %{
+            key: field["key"],
+            label: field["label"],
+            type: field["type"],
+            section: Form.tab_name(Form.tab(field)),
+            value: value
+          }
           |> then(&if(removed[field["key"]], do: Map.put(&1, :removed, true), else: &1))
         end,
       missing_required: missing(fields, answers),

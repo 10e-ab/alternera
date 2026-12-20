@@ -5,10 +5,11 @@ defmodule AlterneraWeb.RequestLive.Components do
   missing, the status pill, people's names, the answer controls of the
   Technical details tab, and the picture of a request's systems.
 
-  A request is an `Alternera.Intakes.Intake`. Its long answers are the
-  prose of **The request** tab; every other answer is a row of
-  **Technical details**; its systems, flows and data rows are **Systems
-  and data**.
+  A request is an `Alternera.Intakes.Intake`. Each answer is on the tab
+  its question's section names (`Intakes.Form.tab/1`): **The request**,
+  **Systems and data** (beside the systems, flows and data rows) or
+  **Technical details**. On a tab, a long answer is prose and any other a
+  row.
   """
 
   use Phoenix.Component
@@ -50,11 +51,19 @@ defmodule AlterneraWeb.RequestLive.Components do
   def fields(%{intake_type_version: %{fields: fields}}) when is_list(fields), do: fields
   def fields(_intake), do: []
 
-  @doc "The long answers: the prose of The request tab."
-  def prose_fields(intake), do: Enum.filter(shown(intake), &(&1["type"] == "long_text"))
+  @doc "The long answers shown now, on every tab."
+  def prose_fields(intake), do: Enum.filter(shown(intake), &prose?/1)
 
-  @doc "Every other answer: the rows of Technical details."
-  def detail_fields(intake), do: Enum.reject(shown(intake), &(&1["type"] == "long_text"))
+  @doc "The long answers on `tab`: its prose."
+  def prose_fields(intake, tab), do: Enum.filter(tab_fields(intake, tab), &prose?/1)
+
+  @doc "The other answers on `tab`: its rows."
+  def detail_fields(intake, tab), do: Enum.reject(tab_fields(intake, tab), &prose?/1)
+
+  @doc "The answers on `tab`, shown now, in the version's order."
+  def tab_fields(intake, tab), do: Enum.filter(shown(intake), &(tab_of(&1) == tab))
+
+  defp prose?(field), do: field["type"] == "long_text"
 
   @doc "The required fields shown now and not answered, in order."
   def missing(intake) do
@@ -71,23 +80,49 @@ defmodule AlterneraWeb.RequestLive.Components do
     {done, length(shown)}
   end
 
-  @doc "The tab a field is on: `request` for long answers, `technical` otherwise."
-  def tab_of(%{"type" => "long_text"}), do: "request"
-  def tab_of(_field), do: "technical"
+  @doc "The tab a field is on: `request`, `systems` or `technical` (`Form.tab/1`)."
+  def tab_of(field), do: Form.tab(field)
+
+  @doc "A tab of answers as the page's menu names it."
+  def tab_words("request"), do: "What is asked"
+  def tab_words("systems"), do: "Systems and data"
+  def tab_words("technical"), do: "Technical details"
+
+  @doc """
+  The sections holding an answer of `draft` (your draft change, or nil):
+  their menu entries carry the draft's pencil. The title and the one-line
+  description sit above every section and mark none.
+  """
+  def drafted_tabs(_intake, draft) when not is_map(draft), do: []
+
+  def drafted_tabs(intake, draft) do
+    by_key = Map.new(fields(intake), &{&1["key"], tab_of(&1)})
+
+    draft.values
+    |> Map.keys()
+    |> Enum.map(fn
+      key when key in ["_systems", "_flows", "_data_rows"] -> "systems"
+      key when key in ["_title", "_description"] -> nil
+      key -> Map.get(by_key, key, "technical")
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
 
   @doc """
   A tab's mark: `:done` (a dot in sky) when nothing required on it is
   missing, `:missing` (orange) when something is, nil for a tab without
   questions.
   """
-  def tab_mark(intake, "systems"),
-    do: if(intake.systems == [], do: :missing, else: :done)
+  def tab_mark(intake, "systems") do
+    if intake.systems == [] or Enum.any?(missing(intake), &(tab_of(&1) == "systems")),
+      do: :missing,
+      else: :done
+  end
 
   def tab_mark(intake, tab) when tab in ["request", "technical"] do
-    fields = Enum.filter(shown(intake), &(tab_of(&1) == tab))
-
     cond do
-      fields == [] -> nil
+      tab_fields(intake, tab) == [] -> nil
       Enum.any?(missing(intake), &(tab_of(&1) == tab)) -> :missing
       true -> :done
     end

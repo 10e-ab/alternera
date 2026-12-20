@@ -1563,7 +1563,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :update_task, Alternera.Mcp.WorkTools, :update_task do
-      description "Change a task's title, notes, due date, who does it, or its state; done may record your minutes."
+      description "Change a task's title, notes, due, who, priority, estimate, steps, waits-on or state, or comment on it."
     end
 
     tool :start_task, Alternera.Mcp.WorkTools, :start_task do

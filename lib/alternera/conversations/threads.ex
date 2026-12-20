@@ -61,7 +61,8 @@ defmodule Alternera.Conversations.Threads do
 
   @doc """
   The messages a subject shows, oldest first, each with `:on`, the request
-  it came from when that is not the subject itself (`%{id, title}` or nil).
+  it came from when that is not the subject itself (`%{id, title}` or nil),
+  and `task` loaded with its request: the task a comment is on, or nil.
   """
   @spec messages(String.t(), term(), subject()) :: {:ok, [map()]} | {:error, term()}
   def messages(tenant_id, actor, subject) do
@@ -71,8 +72,11 @@ defmodule Alternera.Conversations.Threads do
              Message,
              tenant_id,
              actor,
-             # The author's person, for their picture (`<.alternera_avatar>`).
-             Message |> filter(subject, Map.keys(requests)) |> Ash.Query.load(:author_person)
+             # The author's person, for their picture (`<.alternera_avatar>`),
+             # and the task a comment is on, for its pill.
+             subject
+             |> then(&filter(Message, &1, Map.keys(requests)))
+             |> Ash.Query.load([:author_person, task: :intake])
            ) do
       messages =
         messages
@@ -262,12 +266,21 @@ defmodule Alternera.Conversations.Threads do
   @doc """
   Adds a message to a subject. `attrs`: `kind` (note, question, mail, chat,
   call, meeting), `body`, and for what someone else said `author_name`,
-  `author_person_id`, `said_at`, and for a mail `subject`, `forwarded_by`.
+  `author_person_id`, `said_at`, and for a mail `subject`, `forwarded_by`;
+  for a comment on a task `task_id` and `reply_to_id`. `opts[:mail]` adds
+  to the mail that tells the conversation's people (`Mail.written/2`).
   """
-  @spec add_message(String.t(), term(), subject(), map()) :: {:ok, Message.t()} | {:error, term()}
-  def add_message(tenant_id, actor, {kind, id}, attrs) do
+  @spec add_message(String.t(), term(), subject(), map(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def add_message(tenant_id, actor, {kind, id}, attrs, opts \\ []) do
     attrs = Map.put(attrs, Map.fetch!(@subject_field, kind), id)
-    Ash.create(Message, attrs, action: :add, actor: actor, tenant: tenant_id)
+
+    Ash.create(Message, attrs,
+      action: :add,
+      actor: actor,
+      tenant: tenant_id,
+      context: %{mail: Keyword.get(opts, :mail, %{})}
+    )
   end
 
   @doc """

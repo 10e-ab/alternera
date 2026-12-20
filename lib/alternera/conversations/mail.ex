@@ -9,7 +9,10 @@ defmodule Alternera.Conversations.Mail do
       conversation);
     * on a request: those who decide about or look after a system it
       names, and the person who asked for it;
-    * on either: everyone in People who wrote in it before.
+    * on either: everyone in People who wrote in it before;
+    * on a comment on a task: also the person the task is given to, whom
+      the caller names (`written/2`'s `tell`, ids in People), since a
+      conversation knows nothing of tasks; `about` names the task.
 
   The one who wrote it is never told; a conversation about a person tells
   nobody. `Changes.MailPeople` calls `written/1` after a message is
@@ -28,10 +31,14 @@ defmodule Alternera.Conversations.Mail do
 
   @in_it [:decides, :looks_after]
 
-  @doc "Tells the people in the conversation of `message` that it was written."
-  def written(%Message{} = message) do
+  @doc """
+  Tells the people in the conversation of `message` that it was written;
+  `extra` may name more people in People to tell (`tell`) and what in
+  the conversation it is about (`about`, put before its subject).
+  """
+  def written(%Message{} = message, extra \\ %{}) do
     if message.system_id || message.intake_id do
-      work = fn -> tell(message) end
+      work = fn -> tell(message, extra) end
 
       if Application.get_env(:alternera, __MODULE__, [])[:async] == false,
         do: work.(),
@@ -41,11 +48,11 @@ defmodule Alternera.Conversations.Mail do
     :ok
   end
 
-  defp tell(message) do
+  defp tell(message, extra) do
     case subject(message) do
       {:ok, about, path, reply_to, people} ->
         item = %{
-          subject: "#{who(message)} wrote about #{about}",
+          subject: "#{who(message)} wrote about #{extra[:about]}#{about}",
           text: excerpt(message.body),
           path: path,
           reply_to: reply_to,
@@ -55,6 +62,7 @@ defmodule Alternera.Conversations.Mail do
 
         people
         |> Kernel.++(writers(message))
+        |> Kernel.++(also(message.tenant_id, List.wrap(extra[:tell])))
         |> Enum.uniq_by(& &1.id)
         |> Enum.reject(&author?(&1, message))
         |> Enum.each(&PersonMail.tell(&1, :conversation, item))
@@ -144,6 +152,10 @@ defmodule Alternera.Conversations.Mail do
         []
     end
   end
+
+  defp also(_tenant_id, []), do: []
+
+  defp also(tenant_id, ids), do: read_people(tenant_id, Ash.Query.filter(Person, id in ^ids))
 
   defp read_people(tenant_id, query) do
     case Ash.read(query, actor: SystemActor.new(), tenant: tenant_id) do

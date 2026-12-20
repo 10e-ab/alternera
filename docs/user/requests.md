@@ -49,10 +49,11 @@ What the assistant wrote stays marked **drafted** until a person changes
 it, so you can see what you have checked. A banner says the request was
 drafted from your text until you dismiss it with **Got it**.
 
-The tabs:
+The page's sections are listed down the left side, in groups (on a
+phone, a list above the page). **The request** holds what was asked:
 
-- **The request**: the long answers (why it is needed, what should
-  happen, what counts as done) as paragraphs, each edited in place.
+- **What is asked**: the answers whose section is **The request**, such
+  as why it is needed and what should happen.
 - **Systems and data**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
   [systems](systems.md) you already have; the part each plays (**Sends**,
@@ -60,19 +61,30 @@ The tabs:
   it sits in the picture. Each system's card says where it is reached and
   who owns it. **What happens, flow by flow** has one row per thing
   Alternera is to do, and **Data that moves** one row per kind of data,
-  with its sensitivity.
-- **Technical details**: every other answer, each saved as you change it.
-  An answer that is required and still empty says so.
+  with its sensitivity. The answers whose section is **Systems and data**
+  follow them.
+- **Technical details**: the answers whose section is **Technical
+  details**.
+
+On each of the three, a long answer is a paragraph edited in place and
+any other answer a row saved as you change it. An answer that is
+required and still empty says so, and the dot beside the tab's name turns
+orange.
+**Talk** holds the conversation:
+
 - **Conversation**: the text the request was started from, notes,
   questions and mail about it, and the assistant's suggestions to apply;
   see [Conversation and files](conversation.md).
 - **Files**: files, pages and the request's brief.
+- **What the assistant reads**: the request as an agent gets it, see
+  below.
+
+**History** holds what happened to it:
+
 - **Changes**: every saved version and every coming change, once the
   request is submitted; see [When a request changes](#when-a-request-changes).
 - **Result and history**: what was built from it, against which version,
   and everything that happened to it.
-- **What the assistant reads**: the request as an agent gets it, see
-  below.
 
 A tab with a required answer still empty has a hollow orange dot; one
 with nothing missing a sky dot. The **Still missing** panel on the right
@@ -140,15 +152,19 @@ which every editor of the request (its requester, its builder, a tenant
 admin) joins. Only they see it; the deciders, the builder's reader view,
 the assistant, releases and guests read the saved version. A changed
 answer shows its old value struck through under a pencil mark, with who
-changed it and when, and **Undo** puts one answer back. A bar at the
-bottom of the page counts the changes and offers:
+changed it and when, and **Undo** puts one answer back. A pencil beside
+a section in the page's menu says it holds a changed answer. The draft
+is the first row of the **Versions** card on the right, **Draft**, above
+**Now**: the version it would become and what is in it, with
 
-- **Save as version N+1**: asks **Why did it change?** (required), and
-  saves the version. Tick **Starts on** and pick a day to save it as a
-  **coming change** instead (below).
-- **Keep it as a draft**: folds the bar; a callout at the top of the tab
-  keeps it in reach.
-- **Throw it away**: drops the whole draft change.
+- **Save…**: asks **Why did it change?** (required), and **Save as
+  version N+1** saves the version. Tick **Starts on** and pick a day to
+  save it as a **coming change** instead (below). It also says whose yes
+  the change needs again, if any.
+- **Throw away**: drops the whole draft change.
+
+On a narrow screen, where that card sits below the page, a line at the
+top says there is a draft change and leads to it.
 
 Another editor who opens the page while a draft change is open sees a
 quiet line saying who is changing it, and **Look at the draft** to join
@@ -206,8 +222,8 @@ removed, each with who did it and when.
 
 ## The assistant and requests
 
-**Open in assistant** opens the assistant with the request as its
-context. A conversation started on a request's page, or first used there,
+The **Assistant** button in the top bar opens the assistant with the
+request as its context. A conversation started on a request's page, or first used there,
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
@@ -220,9 +236,11 @@ change its status or assign it.
 same text an agent gets from the `get_intake` tool with `format: "brief"`
 (see [MCP](mcp.md)) and **Download as Markdown** in the actions menu
 saves. It starts with the facts (type, status, requester, builder,
-dates), then the short answers as `key: value` lines, then
-`## Unanswered`, the questions with no answer yet, which an agent is told
-to ask about rather than guess, then the long answers as sections, the
+dates), then the answers under the three tabs, `## The request`,
+`## Systems and data` and `## Technical details`, each with its short
+answers as `key: value` lines and its long answers as sections, then
+`## Unanswered`, the questions with no answer yet and the tab each is on,
+which an agent is told to ask about rather than guess, then the
 systems with their parts, the flows, the data that moves, the result and
 the history. It is built from the saved version, never from a draft
 change: save a version and the brief changes.
@@ -253,12 +271,14 @@ question to it under **Request types** to get the same.
 
 A type's name and the sentence under it are edited in place. Its
 questions are rows: the question and a hint under it, the kind of answer,
-whether it is required, the section it is listed under, whether it
+whether it is required, its **Section**, whether it
 **Changes the decision** (a saved change to it needs the deciders' yes
 again) and, for a choice, the choices, one a line. **Systems** and **Data
 that moves** below the questions mark the same for those two parts of a
-request; both are ticked unless you untick them. A long-text question is asked on **The request**
-tab, the others under **Technical details**. **Add a question**, the
+request; both are ticked unless you untick them. The **Section** is the
+tab of the request the answer is on: **The request (What is asked)**,
+**Systems and data** or **Technical details**, whatever its kind. **Add
+a question**, the
 arrows and × add, move and remove rows; **Save as version** saves them
 together, and **Discard** drops the changes.
 

@@ -9,6 +9,7 @@ defmodule Alternera.Work do
       assistant's conversation is kept on the task, and the time it worked
       is read from that conversation.
     * `TimeEntry`: time a person recorded on a task when finishing it.
+    * `TaskEntry`: a comment on a task, or something that happened to it.
 
   `Work.Tasks` holds the operations the Work page, the request page, the
   MCP tools and the import share. Free in every installation.
@@ -25,5 +26,6 @@ defmodule Alternera.Work do
   resources do
     resource Alternera.Work.Task
     resource Alternera.Work.TimeEntry
+    resource Alternera.Work.TaskEntry
   end
 end

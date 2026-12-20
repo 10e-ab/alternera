@@ -347,11 +347,27 @@ defmodule AlterneraWeb.GuestLive.Request do
                   <.alternera_badge :if={message.kind == :question} color="amber">
                     Question
                   </.alternera_badge>
+                  <%!-- A comment on one of the builders' tasks: the guest
+                   reads which task, and cannot open it. --%>
+                  <.alternera_badge
+                    :if={match?(%{title: _}, message.task)}
+                    id={"guest-message-task-#{message.id}"}
+                    color="purple"
+                  >
+                    On task: {message.task.title}
+                  </.alternera_badge>
                   <span class="alternera-page-sub">{HomeLive.day(message.said_at)} {Calendar.strftime(
                     message.said_at,
                     "%H:%M"
                   )}</span>
                 </div>
+                <p
+                  :if={message.reply_to_id}
+                  class="alternera-page-sub text-xs mb-1"
+                  id={"guest-message-reply-#{message.id}"}
+                >
+                  Reply to {replied_to(@messages, message.reply_to_id)}
+                </p>
                 <div class="alternera-prose-text text-sm">{message.body}</div>
               </div>
               <.form for={%{}} as={:message} id="guest-request-post" phx-submit="post" class="mt-4">
@@ -499,4 +515,12 @@ defmodule AlterneraWeb.GuestLive.Request do
   end
 
   defp yes_day(_yes), do: "a while ago"
+
+  # Who wrote the comment a reply answers, as the page names them.
+  defp replied_to(messages, id) do
+    case Enum.find(messages, &(&1.id == id)) do
+      %{author_name: name} when is_binary(name) -> name
+      _ -> "a comment"
+    end
+  end
 end

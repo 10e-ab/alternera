@@ -13,6 +13,18 @@ defmodule Alternera.ExportImport.WorkRecords do
   carried: it is read from its conversation, which an export does not
   hold, so an imported task keeps its result but counts no agent time.
 
+  A task carries its priority, estimate, steps, the ids
+  in the file of the tasks it waits on (version 26), and
+  its activity (`activity`: id, the comment a reply answers as
+  `reply_to`, kind, text, who as they were named, their email, when). Its
+  comments in its request's or system's conversation travel with it
+  (`comments`: id, `reply_to`, text, who, their email, when said and
+  added) and not with the conversation, which the import writes first:
+  they go back into that conversation once the task is written. An
+  imported task gets a new id, so the tasks
+  it waits on are set once every task of the file is written, each read
+  through the id it was given or matched to.
+
   The import runs after the requests, systems and people. A task the tenant
   already has (the same id, or the same title, origin and creation time) is
   left as it is; one whose request or system is in neither the tenant nor
@@ -24,11 +36,14 @@ defmodule Alternera.ExportImport.WorkRecords do
   require Logger
 
   alias Alternera.Accounts.User
+  alias Alternera.Conversations.Message
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Intake
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Person
   alias Alternera.Work.Task
+  alias Alternera.Work.TaskEntry
+  alias Alternera.Work.Tasks
   alias Alternera.Work.TimeEntry
 
   @groups [:work_tasks]
@@ -47,17 +62,23 @@ defmodule Alternera.ExportImport.WorkRecords do
   @doc "`{:ok, %{work_tasks: [doc]}}` of the tenant, read as the system actor, or `{:error, message}` (logged)."
   @spec export(String.t()) :: {:ok, map()} | {:error, String.t()}
   def export(tenant_id) do
-    with {:ok, tasks} <- read(Ash.Query.load(Task, [:time_entries]), tenant_id, "tasks"),
+    with {:ok, tasks} <- read(Ash.Query.load(Task, [:time_entries, :entries]), tenant_id, "tasks"),
+         {:ok, comments} <- comments(tenant_id),
          {:ok, names} <- names(tenant_id) do
       users =
         tasks
         |> Enum.flat_map(
           &[
             &1.assignee_user_id,
-            &1.created_by_id | Enum.map(&1.time_entries, fn e -> e.user_id end)
+            &1.created_by_id
+            | Enum.map(&1.time_entries ++ &1.entries, fn e -> e.user_id end)
           ]
         )
+        |> Kernel.++(Enum.map(comments, & &1.author_user_id))
         |> emails()
+
+      comments = Enum.group_by(comments, & &1.task_id)
+      tasks = Enum.map(tasks, &Map.put(&1, :comments, Map.get(comments, &1.id, [])))
 
       {:ok,
        %{work_tasks: tasks |> Enum.map(&task_doc(&1, names, users)) |> Enum.sort_by(& &1["id"])}}
@@ -132,6 +153,10 @@ defmodule Alternera.ExportImport.WorkRecords do
       "assignee" => assignee_doc(task, names, users),
       "state" => to_string(task.state),
       "due_on" => task.due_on && Date.to_iso8601(task.due_on),
+      "priority" => if(task.priority != :normal, do: to_string(task.priority)),
+      "estimate_minutes" => task.estimate_minutes,
+      "steps" => task.steps,
+      "waits_on" => task.waits_on_ids,
       "result" => task.result,
       "started_at" => time(task.started_at),
       "done_at" => time(task.done_at),
@@ -144,6 +169,32 @@ defmodule Alternera.ExportImport.WorkRecords do
           &compact(%{
             "minutes" => &1.minutes,
             "note" => &1.note,
+            "user" => Map.get(users, &1.user_id),
+            "added" => time(&1.inserted_at)
+          })
+        ),
+      "comments" =>
+        Enum.map(
+          task.comments,
+          &compact(%{
+            "id" => &1.id,
+            "reply_to" => &1.reply_to_id,
+            "text" => &1.body,
+            "by" => &1.author_name,
+            "user" => Map.get(users, &1.author_user_id),
+            "said_at" => time(&1.said_at),
+            "added" => time(&1.inserted_at)
+          })
+        ),
+      "activity" =>
+        Enum.map(
+          task.entries,
+          &compact(%{
+            "id" => &1.id,
+            "reply_to" => &1.parent_id,
+            "kind" => to_string(&1.kind),
+            "text" => &1.text,
+            "by" => &1.author_name,
             "user" => Map.get(users, &1.user_id),
             "added" => time(&1.inserted_at)
           })
@@ -241,30 +292,67 @@ defmodule Alternera.ExportImport.WorkRecords do
 
     with {:ok, targets} <- targets(tenant_id),
          {:ok, users} <- users(tasks) do
-      Enum.reduce(tasks, results, fn doc, acc ->
-        case plan(doc, targets) do
-          {:create, from} ->
-            case create(doc, from, targets, users, tenant_id) do
-              {:ok, _task} ->
-                update_in(acc, [:work_tasks, :created], &(&1 + 1))
+      # `ids` maps a task's id in the file to its id here; `created` keeps
+      # the new tasks with what they wait on, set once all are written.
+      {results, ids, created} =
+        Enum.reduce(tasks, {results, %{}, []}, fn doc, {acc, ids, created} ->
+          case plan(doc, targets) do
+            {:create, from} ->
+              case create(doc, from, targets, users, tenant_id) do
+                {:ok, task} ->
+                  {update_in(acc, [:work_tasks, :created], &(&1 + 1)),
+                   Map.put(ids, doc["id"], task.id), [{task, doc} | created]}
 
-              {:error, error} ->
-                Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
-                refuse(acc, name(doc), ErrorMessage.human(error))
-            end
+                {:error, error} ->
+                  Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
+                  {refuse(acc, name(doc), ErrorMessage.human(error)), ids, created}
+              end
 
-          {:unchanged, _id} ->
-            update_in(acc, [:work_tasks, :unchanged], &(&1 + 1))
+            {:unchanged, id} ->
+              {update_in(acc, [:work_tasks, :unchanged], &(&1 + 1)), Map.put(ids, doc["id"], id),
+               created}
 
-          {:refused, reason} ->
-            refuse(acc, name(doc), reason)
-        end
-      end)
+            {:refused, reason} ->
+              {refuse(acc, name(doc), reason), ids, created}
+          end
+        end)
+
+      Enum.reduce(created, results, &wait_on(&1, &2, ids, tenant_id))
     else
       {:error, message} ->
         results
         |> update_in([:work_tasks, :failed], &(&1 + length(tasks)))
         |> update_in([:work_tasks, :errors], &(&1 ++ [message]))
+    end
+  end
+
+  # A task of the file that waits on others gets their ids here; one the
+  # import did not write (refused) is left out.
+  defp wait_on({task, doc}, results, ids, tenant_id) do
+    case doc["waits_on"] |> List.wrap() |> Enum.map(&Map.get(ids, &1)) |> Enum.filter(& &1) do
+      [] ->
+        results
+
+      waits_on ->
+        task
+        |> Ash.Changeset.for_update(:edit, %{waits_on_ids: waits_on},
+          actor: Alternera.SystemActor.new(),
+          tenant: tenant_id
+        )
+        |> Ash.update()
+        |> case do
+          {:ok, _task} ->
+            results
+
+          {:error, error} ->
+            Logger.error("Import: could not set what #{name(doc)} waits on: #{inspect(error)}")
+
+            update_in(
+              results,
+              [:work_tasks, :errors],
+              &(&1 ++ ["#{name(doc)}: what it waits on was not set: #{ErrorMessage.human(error)}"])
+            )
+        end
     end
   end
 
@@ -280,7 +368,11 @@ defmodule Alternera.ExportImport.WorkRecords do
       |> Enum.flat_map(fn doc ->
         [
           get_in(doc, ["assignee", "user"]),
-          doc["created_by"] | Enum.map(List.wrap(doc["time"]), & &1["user"])
+          doc["created_by"]
+          | Enum.map(
+              List.wrap(doc["time"]) ++ List.wrap(doc["activity"]) ++ List.wrap(doc["comments"]),
+              & &1["user"]
+            )
         ]
       end)
       |> Enum.filter(&is_binary/1)
@@ -317,6 +409,9 @@ defmodule Alternera.ExportImport.WorkRecords do
       |> Map.merge(%{
         title: doc["title"],
         notes: doc["notes"],
+        priority: doc["priority"],
+        estimate_minutes: doc["estimate_minutes"],
+        steps: doc["steps"],
         for_assistant: assignee["assistant"] == true,
         assignee_user_id: user(users, assignee["user"]),
         assignee_person_id: Map.get(targets.people, assignee["person"]),
@@ -331,7 +426,9 @@ defmodule Alternera.ExportImport.WorkRecords do
 
     Alternera.Repo.transaction(fn ->
       with {:ok, task} <- Ash.create(Task, attrs, opts),
-           :ok <- time_entries(task, doc["time"], users, opts) do
+           :ok <- time_entries(task, doc["time"], users, opts),
+           :ok <- activity(task, doc["activity"], users, opts),
+           :ok <- comments(task, doc["comments"], users, tenant_id) do
         task
       else
         {:error, error} -> Alternera.Repo.rollback(error)
@@ -358,6 +455,103 @@ defmodule Alternera.ExportImport.WorkRecords do
         error -> {:halt, error}
       end
     end)
+  end
+
+  @entry_kinds Enum.map(TaskEntry.kinds(), &to_string/1)
+
+  # The comments on the tasks, in their conversations, oldest first.
+  defp comments(tenant_id) do
+    Message
+    |> Ash.Query.filter(not is_nil(task_id))
+    |> Ash.Query.sort(said_at: :asc)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, comments} ->
+        {:ok, comments}
+
+      {:error, error} ->
+        Logger.error(
+          "Export: could not read the task comments of #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "The comments on the tasks could not be read."}
+    end
+  end
+
+  # A task's comments go into the conversation it belongs to, in the
+  # file's order: a reply finds its comment through the id it was given
+  # here. A task with no request or system has no conversation for them.
+  defp comments(task, docs, users, tenant_id) do
+    case {Tasks.home(task), List.wrap(docs)} do
+      {_home, []} ->
+        :ok
+
+      {nil, _docs} ->
+        :ok
+
+      {{kind, id}, docs} ->
+        field = if kind == :intake, do: :intake_id, else: :system_id
+
+        docs
+        |> Enum.reduce_while({:ok, %{}}, fn doc, {:ok, ids} ->
+          attrs =
+            %{
+              field => id,
+              task_id: task.id,
+              kind: :note,
+              body: doc["text"],
+              author_name: doc["by"] || "Someone",
+              author_user_id: user(users, doc["user"]),
+              reply_to_id: Map.get(ids, doc["reply_to"]),
+              said_at: parse_time(doc["said_at"]),
+              inserted_at: parse_time(doc["added"])
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(Message, attrs,
+                 action: :import,
+                 actor: Alternera.SystemActor.new(),
+                 tenant: tenant_id
+               ) do
+            {:ok, created} -> {:cont, {:ok, Map.put(ids, doc["id"], created.id)}}
+            error -> {:halt, error}
+          end
+        end)
+        |> case do
+          {:ok, _ids} -> :ok
+          error -> error
+        end
+    end
+  end
+
+  # Entries are written in the file's order, a comment before its
+  # replies; a reply finds its comment through the id it was given here.
+  defp activity(task, entries, users, opts) do
+    entries
+    |> List.wrap()
+    |> Enum.filter(&(&1["kind"] in @entry_kinds))
+    |> Enum.reduce_while({:ok, %{}}, fn entry, {:ok, ids} ->
+      attrs =
+        %{
+          task_id: task.id,
+          kind: entry["kind"],
+          text: entry["text"],
+          author_name: entry["by"],
+          parent_id: Map.get(ids, entry["reply_to"]),
+          user_id: user(users, entry["user"]),
+          inserted_at: parse_time(entry["added"])
+        }
+        |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+      case Ash.create(TaskEntry, attrs, opts) do
+        {:ok, created} -> {:cont, {:ok, Map.put(ids, entry["id"], created.id)}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, _ids} -> :ok
+      error -> error
+    end
   end
 
   # ---- Plans -------------------------------------------------------------------

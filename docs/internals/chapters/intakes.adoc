@@ -49,9 +49,14 @@ environment, pipeline, API definition), each field a map with string keys
 every version's create (`Changes.NormalizeFields`): it refuses an empty
 form, a key outside `^[a-z][a-z0-9_]{0,63}$` or used twice, a choice field
 without options, `min` above `max`, and a `show_when` that does not name
-an earlier choice or yes/no field and values it offers. A section is a run
-of consecutive fields with the same `section`; one show-when rule per field
-is all the form language has.
+an earlier choice or yes/no field and values it offers. One show-when
+rule per field is all the form language has. A field's `section` is the
+tab of the request's page its answer is on, by name (`Form.sections/0`:
+The request, Systems and data, Technical details); `Form.tab/1` reads
+it, and places a field with any other section, or none, by its kind: a
+long answer on The request, any other on Technical details. The shipped
+types (`Intakes.Defaults`) use the three names; the type editor offers
+only them.
 
 `Intakes.Types.save/5` writes a new version only when the normalised fields
 differ from the current one, then moves `current_version`; a type's create
@@ -314,20 +319,33 @@ page's writes go through `Submissions.save/3` (`edit`), `submit/5`,
 the resource's policies. The request types (`RequestLive.Types`,
 `/requests/types/:id`) are a tenant admin's: the rows are kept in the
 LiveView until **Save as version**, which runs `Form.normalize/1` and
-`Types.save/5`, with the type version's `decision_keys`. The request
-page (`RequestLive.Show`) keeps the draft change, the change bar and
-the Changes tab in `RequestLive.Changes`, and the marks under each answer
-in `RequestLive.Components.change_marks/4`; the guest's request page
+`Types.save/5`, with the type version's `decision_keys`. The type's name
+and sentence are edited in place under `phx-update="ignore"`, so their
+element ids carry the type's id: a patch to another type replaces them
+instead of keeping the last type's words. On the request page each tab
+draws the answers `Form.tab/1` puts on it: the long ones as prose
+(`Show.prose_cards/1`), the others as rows (`Show.answer_rows/1`), and
+its mark (`Components.tab_mark/2`) counts the required answers missing
+on it, on Systems and data with the systems. The request
+page (`RequestLive.Show`) keeps the draft change in the first row of the
+Versions rail card (`RequestLive.Changes.draft_row/1`, its save form
+opened and closed on the client), the Changes tab in
+`RequestLive.Changes`, and the marks under each answer in
+`RequestLive.Components.change_marks/4`; its sections are a
+`<.side_nav>` whose entries carry a pencil while they hold a drafted
+answer (`RequestLive.Components.drafted_tabs/2`); the guest's request page
 shows what changed since their yes (`GuestLive.Scope.since_yes/2`) and
 records a yes to the saved version.
 
 === Exports
 
 `Intakes.Markdown.render/2` writes one intake as the brief an agent
-reads: the title and description, the facts, `## Answers` with the short
-answers as `key: value` lines, `## Unanswered` with every visible question
-that has no answer (an agent is told to ask, not guess), the long answers
-as sections, `## Systems` with their roles, `## Flows`, `## Data that
+reads: the title and description, the facts, one heading per tab with
+answers (`## The request`, `## Systems and data`, `## Technical
+details`) with its short answers as `key: value` lines and its long ones
+as `###` sections, `## Unanswered` with every visible question that has
+no answer and its tab (an agent is told to ask, not guess),
+`## Systems` with their roles, `## Flows`, `## Data that
 moves` as a table, the Result and the history.
 `IntakeMarkdownController` serves it at `/requests/:id/markdown`,
 `get_intake` returns it with `format: "brief"` (or `"markdown"`), and the

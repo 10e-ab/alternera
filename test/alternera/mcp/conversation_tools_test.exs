@@ -17,6 +17,7 @@ defmodule Alternera.Mcp.ConversationToolsTest do
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ConversationTools
   alias Alternera.TestHelpers
+  alias Alternera.Work.Tasks
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -67,6 +68,21 @@ defmodule Alternera.Mcp.ConversationToolsTest do
              run(:list_messages, %{on: "system", id: "erp"}, ctx)
 
     assert first.on_request == "Orders"
+
+    # A comment on a task names the task and the comment it answers.
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.actor, %{
+        title: "Get a key",
+        system_id: ctx.erp.id
+      })
+
+    {:ok, asked} = Tasks.comment(task, ctx.actor, "Ready?")
+    {:ok, _answer} = Tasks.comment(task, ctx.actor, "Yes.", asked.id)
+
+    assert {:ok, %{messages: messages}} = run(:list_messages, %{on: "system", id: "erp"}, ctx)
+    answer = Enum.find(messages, &(&1.body == "Yes."))
+    assert answer.task == %{id: task.id, title: "Get a key"}
+    assert answer.reply_to == asked.id
 
     assert {:error, error} = run(:list_messages, %{on: "system", id: "nope"}, ctx)
     assert Exception.message(error) =~ "System not found"
