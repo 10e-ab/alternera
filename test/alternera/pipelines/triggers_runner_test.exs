@@ -644,20 +644,27 @@ defmodule Alternera.Pipelines.TriggersRunnerTest do
       )
 
   # What the runner's runs did, written and held for its next write. The
-  # written count is read first: a write between the two reads then
-  # undercounts, never counts a run twice.
+  # runner writes its pending counts itself (`flush/1`, between messages),
+  # so it is suspended while both are read: a write between the two reads
+  # moved a run from pending to written unseen, and an exact count read 0.
   defp counted(trigger, pid, key) do
-    written =
-      case Ash.get(
-             TriggerState,
-             %{trigger_id: trigger.id, environment_id: Unit.live_uuid()},
-             authorize?: false
-           ) do
-        {:ok, state} -> Map.fetch!(state, key)
-        {:error, _not_written_yet} -> 0
-      end
+    :sys.suspend(pid)
 
-    written + Map.fetch!(:sys.get_state(pid).pending, key)
+    try do
+      written =
+        case Ash.get(
+               TriggerState,
+               %{trigger_id: trigger.id, environment_id: Unit.live_uuid()},
+               authorize?: false
+             ) do
+          {:ok, state} -> Map.fetch!(state, key)
+          {:error, _not_written_yet} -> 0
+        end
+
+      written + Map.fetch!(:sys.get_state(pid).pending, key)
+    after
+      :sys.resume(pid)
+    end
   end
 
   defp wait_until(check, attempts \\ 800) do
