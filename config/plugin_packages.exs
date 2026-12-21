@@ -21,9 +21,9 @@
     # (github.com/10e-ab/alternera-camel). In a checkout the Camel package's
     # host is built there (`alternera_plugin_camel/build_hosts.sh`), and the
     # host tests run it.
-    {:alternera_plugin_hosts, "~> 0.9.4", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
-    {:alternera_plugin_camel, "~> 0.9.4", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
-    {:alternera_plugin_command, "~> 0.9.4", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
+    {:alternera_plugin_hosts, "~> 0.9.5", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
+    {:alternera_plugin_camel, "~> 0.9.5", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
+    {:alternera_plugin_command, "~> 0.9.5", checkout: {"ALTERNERA_CAMEL_PATH", :subdir}},
     # The WebAssembly framework and the language steps on it
     # (github.com/10e-ab/alternera-wasm). Overridden: in a checkout they name
     # each other by path.

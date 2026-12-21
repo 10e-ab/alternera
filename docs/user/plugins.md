@@ -148,7 +148,15 @@ alternera_plugin_camel:
       tenant: acme
       env: {ERP_HOME: /opt/erp}
       secret_env: {ERP_PASSWORD: "${env:ERP_PASSWORD}"}
+      inherit_env: [ERP_LICENSE]
 ```
+
+A plugin host does not see the node's environment. It starts with a few
+basic variables only (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `JAVA_HOME`), plus what its
+`env` and `secret_env` set. The node's own secrets, and other hosts'
+secrets taken with `${env:…}`, never reach it. A host that needs another
+of the node's variables lists its name under `inherit_env`.
 
 The `ALTERNERA_WASM_*` environment variables still work and are applied
 over the file, so a variable set for one node wins over the shared file.
