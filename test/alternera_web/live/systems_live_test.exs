@@ -385,7 +385,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
   end
 
   describe "a system's page" do
-    test "About shows the page, its rail and the empty sections", ctx do
+    test "Overview shows the page, its side nav, its rail and the empty sections", ctx do
       erp = system!(ctx, "erp", ["api.erp.example"])
       create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
       create_outbound_connection(ctx.tenant, %{host: "files.erp.example"})
@@ -393,17 +393,44 @@ defmodule AlterneraWeb.SystemsLiveTest do
       view = open(ctx.conn, "/systems/erp")
 
       assert has_element?(view, "#system-title", "ERP")
-      assert has_element?(view, "#system-tabs .alternera-tab-active[phx-value-tab=about]")
+      assert has_element?(view, "#system-tabs-about[aria-current=page]", "Overview")
+      # Unwritten texts mark Overview in the side nav.
+      assert has_element?(view, "#system-tabs-about .alternera-tab-mark[data-mark=missing]")
       assert has_element?(view, "#system-what-it-is-empty")
       assert has_element?(view, "#system-week", "1")
       assert has_element?(view, "#system-reached-at", "api.erp.example")
       assert has_element?(view, "#system-reached-at", "Every environment")
       assert has_element?(view, "#system-seen", "files.erp.example")
+      refute has_element?(view, "#system-near")
+
+      # The drawing has an entry of its own, and its link goes to Connections.
+      view |> element("#system-tabs-connected") |> render_click()
       assert has_element?(view, "#system-near svg[data-picture]")
+      assert has_element?(view, "#system-tabs-connected[aria-current=page]")
+
+      # Off Overview the rail is marked to hide wherever it would stack
+      # under the section (the CSS test below covers both places).
+      assert has_element?(view, ".alternera-rail[data-narrow-hidden]")
 
       # The same page by id.
       view = open(ctx.conn, "/systems/#{erp.id}")
       assert has_element?(view, "#system-title", "ERP")
+    end
+
+    test "the rail hides off Overview wherever it would stack under the section" do
+      # Under the side nav the page grid stacks for two reasons: a narrow
+      # window (a media query) and a narrow main column, as with the
+      # assistant panel open (a container query). Each must hide the rail.
+      css = File.read!(Path.expand("../../../assets/css/app.css", __DIR__))
+      hide = ".alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }"
+
+      [_, container] = String.split(css, "@container alternera-request-main (max-width: 48rem) {")
+      [container_block | _] = String.split(container, "\n  }")
+      assert container_block =~ hide
+
+      [_, media] = String.split(css, "@media (max-width: 1023px) {\n    .alternera-page-grid")
+      [media_block | _] = String.split(media, "\n  }")
+      assert media_block =~ hide
     end
 
     test "saves the text edited in place, the picks and the yes rule", ctx do

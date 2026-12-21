@@ -145,8 +145,15 @@ says so and shows no figures rather than zeros.
 ## A system's page
 
 The name and the line under it are edited in place: click, type, and the
-page saves when you leave the field and shows **Saved**. Under the tabs, on
-every tab, a card shows its **Stage**, **Importance**, **Kind** (click it
+page saves when you leave the field and shows **Saved**. The page's
+sections are listed down the left, as on a request's page, in four groups:
+**About** (**Overview**, **How it is connected**, **Who to talk to**),
+**Use** (**Connections**, **Traffic**), **Work** (**Requests**, **Tasks**,
+**Alerts**) and **Talk** (**Conversation**, **Files**), each with its count
+where it has one; on a narrow window they are a list to pick from above the
+page. An open circle before **Overview** means one of its texts is not
+written yet, and before **Who to talk to** that nobody is named. Above the
+sections, on every one, a card shows its **Stage**, **Importance**, **Kind** (click it
 to change it), **Owner**, **Last call** and **Key exchange**: whether its
 hosts agreed a post-quantum key exchange over the last 7 days, and how
 many did not ("Classical, 2 hosts not post-quantum, 1 on TLS 1.2"). A host
@@ -155,10 +162,13 @@ or a client's connection to the proxy for it, agreed a classical one.
 Click it to open [**Quantum readiness**](app:/quantum-readiness) found to
 the system.
 
-**About** holds three short texts, **What it is**, **What we use it for**
-and **Good to know**, each edited in place the same way, and **How it is
-connected**: a picture of the clients and pipelines that called the system
-in the last 7 days. **Open in assistant** asks the assistant about the
+**Overview** holds three short texts, **What it is**, **What we use it
+for** and **Good to know**, each edited in place the same way. **How it is
+connected** is a picture of the clients and pipelines that called the
+system in the last 7 days; **See everything that touches it** under it
+opens **Connections**. **Who to talk to** lists the people with a part in
+the system and the tenant admins, and **Add a person** names another.
+**Open in assistant** asks the assistant about the
 system, for instance to draft these texts. **New request about the …**
 opens [a new request](work.md) with the system already named on it.
 
@@ -225,12 +235,12 @@ is given to; **See all tasks under Work** opens every task. See
 [Building a request and tasks](work.md). **Alerts** lists the system's
 alerts of the last 90 days; see [Alerts](alerts.md).
 
-The panel beside the tabs shows the last 7 days (calls, the share that
+The panel beside the sections shows the last 7 days (calls, the share that
 failed, the typical answer time, the number of flows), the hosts the
 system is **reached at**, with hosts seen in the traffic on the same
 domain that you can **Add**, and its details: stage, importance, who runs
 it, its key, and who changed it last. On a narrow window, where it would
-stand under the tab, it shows under **About** only.
+stand under the section, it shows under **Overview** only.
 
 **Nothing is built without a yes** marks a system whose owner must agree
 before anyone builds against it.

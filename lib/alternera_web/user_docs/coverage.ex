@@ -194,6 +194,22 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "systems_live/show.html.heex"
     ),
     tab.(
+      :system_connected,
+      "systems_live/show.html.heex",
+      "connected",
+      "/systems/:id?tab=connected",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
+      :system_people,
+      "systems_live/show.html.heex",
+      "people",
+      "/systems/:id?tab=people",
+      :system_page,
+      "systems_live/show.html.heex"
+    ),
+    tab.(
       :system_connections,
       "systems_live/show.html.heex",
       "connections",

@@ -30,6 +30,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
   import AlterneraWeb.Components.RecordPage
   import AlterneraWeb.SystemsLive.Components
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
 
   alias Alternera.Alerts.Book
   alias Alternera.Conversations.Threads
@@ -55,7 +56,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(about connections traffic requests tasks alerts conversation files)
+  @tabs ~w(about connected people connections traffic requests tasks alerts conversation files)
   # A sign-in certificate shows "Expires in N days" from this many days
   # before it expires (the mockup warns at 81 days).
   @expiry_warning_days 90
@@ -709,6 +710,23 @@ defmodule AlterneraWeb.SystemsLive.Show do
   end
 
   defp person_form, do: to_form(%{"person" => "", "part" => "is_told", "name" => ""}, as: :who)
+
+  @doc """
+  The Overview entry's dot in the side nav: `:missing` while one of the
+  three texts (What it is, What we use it for, Good to know) is unwritten.
+  """
+  def prose_mark(system) do
+    texts = [system.what_it_is, system.used_for, system.good_to_know]
+    if Enum.any?(texts, &(is_nil(&1) or String.trim(&1) == "")), do: :missing, else: :done
+  end
+
+  @doc """
+  The Who to talk to entry's dot: `:missing` while nobody has a part in the
+  system. The tenant admins listed beside them do not count: they are there
+  on every system.
+  """
+  def people_mark(%{roles: []}), do: :missing
+  def people_mark(_system), do: :done
 
   @doc """
   Who to talk to about `system`: its parts, decides first, then the tenant
