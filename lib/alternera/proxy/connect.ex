@@ -1910,7 +1910,8 @@ defmodule Alternera.Proxy.Connect do
 
           {:error, reason} ->
             Logger.warning(
-              "[streaming] HTTPS initial recv failed (tenant=#{tenant_id}): #{inspect(reason)}"
+              "[streaming] HTTPS initial recv failed (tenant=#{tenant_id}, " <>
+                "CONNECT #{connect_host}:#{connect_port}): #{inspect(reason)}"
             )
 
             :not_dispatched
