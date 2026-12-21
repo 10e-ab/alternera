@@ -241,6 +241,41 @@ defmodule AlterneraWeb.AlertsLiveTest do
            )
   end
 
+  test "a system's Alerts tab lists the pipelines whose step names it in Also about", ctx do
+    # "Also about" is stored as the step's comma-separated text.
+    about =
+      PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "orders",
+        before: [
+          %{
+            "id" => "stuck",
+            "plugin" => "raise_alert",
+            "settings" => %{"title" => "Orders are stuck", "also_about" => "billing, erp"}
+          }
+        ]
+      })
+
+    other =
+      PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "invoices",
+        before: [
+          %{
+            "id" => "late",
+            "plugin" => "raise_alert",
+            "settings" => %{"title" => "Invoices are late", "also_about" => "erp-old"}
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/systems/erp?tab=alerts")
+    view |> element("#system-alerts-here-sub-rules") |> render_click()
+
+    assert has_element?(view, "#system-alerts-here-step-#{about.id}-stuck")
+    refute has_element?(view, "#system-alerts-here-step-#{other.id}-late")
+  end
+
   test "a rule made on a system's Alerts tab is about the system", ctx do
     {:ok, view, _html} = live(ctx.conn, "/systems/erp?tab=alerts")
     view |> element("#system-alerts-here-sub-rules") |> render_click()

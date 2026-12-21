@@ -31,6 +31,7 @@ defmodule AlterneraWeb.AlertsHere do
   alias Alternera.Landscape.{Matcher, Systems}
   alias Alternera.Matching
   alias Alternera.Pipelines.{Pipeline, Step}
+  alias Alternera.Plugins.RaiseAlert
   alias AlterneraWeb.AlertRuleDraft, as: Draft
   alias AlterneraWeb.AlertRulesLive
   alias AlterneraWeb.Components.{AskAssistant, ConditionEditor, EnabledSwitch}
@@ -147,7 +148,8 @@ defmodule AlterneraWeb.AlertsHere do
         summary: settings["summary"],
         closes_when: settings["closes_when"],
         key: settings["key"],
-        also_about: settings["also_about"] || []
+        # Stored as the step's comma-separated text; read as the step reads it.
+        also_about: Enum.flat_map(RaiseAlert.named_systems([step]), & &1.also_about)
       }
     end
   end
