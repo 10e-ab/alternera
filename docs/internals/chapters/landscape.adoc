@@ -91,7 +91,7 @@ only ids, names and host fields, the tenant's reverse sites (their
 upstream host and port), pipelines (`host_pattern`), API definitions
 (`hosts`), auth profiles (`host_pattern`), upstream client certificates
 (`host_patterns`) and CA certificates (`pinned_host`). Beside them it
-selects what a system's Connections tab shows: a pipeline's
+selects what a system's Connections section shows: a pipeline's
 `description` (What it does), an auth profile's `enabled`, a client
 certificate's `active` (as `enabled`) and `valid_until`, and a CA
 certificate's `valid_until` (the sign-in table's State). It is called only

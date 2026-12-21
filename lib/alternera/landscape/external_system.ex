@@ -54,7 +54,7 @@ defmodule Alternera.Landscape.ExternalSystem do
   @doc "The criticalities, lowest first."
   def criticalities, do: @criticalities
 
-  @doc "The prose sections of a system's About tab, in the order the page shows them."
+  @doc "The prose sections of a system's Overview, in the order the page shows them."
   def prose_fields, do: @prose
 
   @doc "The attributes a create or an update takes."

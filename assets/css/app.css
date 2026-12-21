@@ -2819,6 +2819,7 @@ html:has([data-modal-panel]) {
   .alternera-request-main { container: alternera-request-main / inline-size; min-width: 0; }
   @container alternera-request-main (max-width: 48rem) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
+    .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
   }
   @media (max-width: 1023px) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }

@@ -122,8 +122,9 @@ defmodule AlterneraWeb.PeopleLiveTest do
     sam = person!(ctx, "Sam Cole")
     {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)
 
-    {:ok, view, _html} = live(ctx.conn, "/systems/#{ctx.erp.id}")
+    {:ok, view, _html} = live(ctx.conn, "/systems/#{ctx.erp.id}?tab=people")
     assert has_element?(view, "#system-owner", "Sam Cole")
+    assert has_element?(view, "#system-tabs-people[aria-current=page]")
     assert has_element?(view, "#system-people", "Sam Cole")
 
     view |> element("#system-add-person") |> render_click()
@@ -136,6 +137,23 @@ defmodule AlterneraWeb.PeopleLiveTest do
     assert has_element?(view, "#system-people", "Mia Ross")
     {:ok, mia} = People.get(ctx.tenant.id, ctx.admin, "Mia Ross")
     assert [%{part: :looks_after}] = mia.roles
+  end
+
+  test "Who to talk to is marked until someone has a part, whatever admins are listed", ctx do
+    ada = person!(ctx, "Ada Lind")
+    {:ok, _} = People.update(ada, ctx.admin, %{user_id: ctx.admin.id})
+
+    # The tenant admin is listed as building the integrations, but nobody
+    # is named for the system yet.
+    {:ok, view, _html} = live(ctx.conn, "/systems/#{ctx.erp.id}?tab=people")
+    assert has_element?(view, "#system-people", "Ada Lind")
+    assert has_element?(view, "#system-tabs-people .alternera-tab-mark[data-mark=missing]")
+
+    sam = person!(ctx, "Sam Cole")
+    {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)
+
+    {:ok, view, _html} = live(ctx.conn, "/systems/#{ctx.erp.id}?tab=people")
+    assert has_element?(view, "#system-tabs-people .alternera-tab-mark[data-mark=done]")
   end
 
   test "a member reads the pages and cannot change them", ctx do
