@@ -1078,7 +1078,6 @@ if config_env() == :prod do
   # as "you don't have permission". Kept below TrafficRepo's: a human is
   # waiting on these.
   config :alternera, Alternera.Repo,
-    # ssl: true,
     url: database_url,
     pool_size: env_int_or.("POOL_SIZE", 10),
     queue_target: 1_000,
@@ -1267,6 +1266,33 @@ if config_env() == :prod do
   #     config :swoosh, :api_client, Swoosh.ApiClient.Req
   #
   # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
+end
+
+# TLS to the database, in every environment but the tests, for the four
+# repos on the main database (the resource packages' repo follows it unless
+# RESOURCE_REPO_SSL or RESOURCE_DATABASE_URL gives it settings of its own):
+#
+#   DATABASE_SSL             "true" or "1": connect over TLS. The server's
+#                            certificate and host name are verified against
+#                            the system's CA store (Postgrex's `ssl: true`)
+#   DATABASE_SSL_CACERTFILE  a CA bundle to verify against instead, for a
+#                            database whose certificate a private CA signed
+if config_env() != :test and System.get_env("DATABASE_SSL") in ~w(true 1) do
+  database_ssl =
+    case System.get_env("DATABASE_SSL_CACERTFILE") do
+      nil -> true
+      "" -> true
+      cacertfile -> [cacertfile: cacertfile]
+    end
+
+  # config/3 deep-merges a keyword list: this adds :ssl and keeps the rest.
+  for repo <- [Alternera.Repo, Alternera.TrafficRepo, Alternera.ObanRepo, Alternera.SearchRepo] do
+    config :alternera, repo, ssl: database_ssl
+  end
+
+  if System.get_env("RESOURCE_DATABASE_URL") == nil do
+    config :alternera_resource_sdk, Alternera.Resource.Repo, ssl: database_ssl
+  end
 end
 
 # The resource packages' repo (spec 069, FR-008), in every environment but

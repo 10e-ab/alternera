@@ -78,13 +78,13 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 | Group | Variables
 
 | Database
-| `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `SEARCH_STATEMENT_TIMEOUT_MS` (search query timeout, default 30000); `ECTO_IPV6`.
+| `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `SEARCH_STATEMENT_TIMEOUT_MS` (search query timeout, default 30000); `ECTO_IPV6`. `DATABASE_SSL` (`true` or `1`, outside the test environment) adds `ssl:` to `Repo`, `TrafficRepo`, `ObanRepo` and `SearchRepo`, and to `Alternera.Resource.Repo` unless `RESOURCE_DATABASE_URL` is set: `true` (Postgrex verifies the server's certificate and host name against `:public_key.cacerts_get/0`), or `[cacertfile: …]` from `DATABASE_SSL_CACERTFILE` (merged over Postgrex's `verify: :verify_peer` and host name check).
 
 | Secrets
 | `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value or an example file's placeholder, a value that starts with `generate_with`, `change_me`, `changeme`, `your_secret` or `replace_me`, is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`. Key rotation: `CLOAK_TAG` (the tag new ciphertexts carry, default `AES.GCM.V2`), `RETIRED_CLOAK_KEY` (decrypt-only key for older ciphertexts; outside dev and test it defaults to `CLOAK_KEY`) and `RETIRED_CLOAK_TAG` (default `AES.GCM.V1`); the boot refuses the two tags being equal.
 
 | Resource repo
-| Applied outside the test environment to `Alternera.Resource.Repo`, which otherwise uses `DATABASE_URL` with a pool of its own: `RESOURCE_DATABASE_URL` (another database for the resource data), `RESOURCE_REPO_POOL_SIZE` (default 5), `RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000), `RESOURCE_REPO_TIMEOUT` (ms, Ecto's default 15000), `RESOURCE_REPO_SSL` (`true` or `1`: TLS to the database) and `RESOURCE_REPO_SSL_CACERTFILE` (a CA bundle; with it the server's certificate and host name are verified).
+| Applied outside the test environment to `Alternera.Resource.Repo`, which otherwise uses `DATABASE_URL` with a pool of its own: `RESOURCE_DATABASE_URL` (another database for the resource data), `RESOURCE_REPO_POOL_SIZE` (default 5), `RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000), `RESOURCE_REPO_TIMEOUT` (ms, Ecto's default 15000), `RESOURCE_REPO_SSL` (`true` or `1`: TLS to the database, `ssl: true`, so verified against the system's CAs) and `RESOURCE_REPO_SSL_CACERTFILE` (a CA bundle to verify against instead, with `server_name_indication` from `RESOURCE_DATABASE_URL`'s host); either wins over `DATABASE_SSL` for this repo.
 
 | Web
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `WEB_BIND_ADDRESS`, `WEB_TRUSTED_PROXIES`, `SIGN_IN_THROTTLE_ENABLED`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.

@@ -86,6 +86,8 @@ The optional ones an installation most often sets:
 | `SECURE_INGRESS_PLAINTEXT` | `allow` | `deny` refuses unencrypted connections to the forward proxy port |
 | `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE` | `10`, `20`, `3`, `10` | Database connections per pool. One instance opens their sum; size the database's `max_connections` for it |
 | `ECTO_IPV6` | off | `true` or `1` reaches the database over IPv6 |
+| `DATABASE_SSL` | off | `true` or `1` connects to the database over TLS, and checks the server's certificate and host name against the host's trusted CAs (see [Encrypting stored data](#encrypting-stored-data)) |
+| `DATABASE_SSL_CACERTFILE` | unset | With `DATABASE_SSL`, a CA bundle to check the server's certificate against instead, for a database whose certificate a private CA signed |
 | `HEALTH_CHECK_TOKEN` | unset | The bearer token `GET /health` asks for; unset, it rejects every request |
 | `SSRF_CONNECT_ALLOWLIST` | empty | Hosts the proxy may reach on loopback and private addresses, comma-separated; each entry is `host` or `host:port`, with `@forward`, `@reverse` or `@both` appended to say which door it applies to (a reverse site's upstream alone when none is named). A release blocks those addresses otherwise |
 | `ALTERNERA_PRO` | unset | `true` makes the installation licensable (see [Editions](#editions)) |
@@ -170,13 +172,20 @@ on the installation:
   against a stolen disk or snapshot; anyone who can connect to the
   database reads the recordings in plain text.
 
-The server connects to the main database **without TLS**; only the
-resource packages' database has a switch for it (`RESOURCE_REPO_SSL`).
-Run PostgreSQL on the same host as the server, or on a private network
-that only the server and the database use, and do not send
-`DATABASE_URL`'s connection across a network others share. This applies
-to [several instances](#running-more-than-one-instance) on separate hosts
-too.
+The server connects to the database **without TLS** unless
+`DATABASE_SSL` is `true`. With it, every connection to the database is
+encrypted, and the server checks the database's certificate and host name
+before it sends anything: against the host's trusted CAs, or against the
+bundle `DATABASE_SSL_CACERTFILE` names. The database must have TLS turned
+on (`ssl = on` in PostgreSQL), or the server cannot connect. Turn it on
+whenever the connection leaves the host, including for
+[several instances](#running-more-than-one-instance) on separate hosts.
+The connections are opened once and kept in pools, so TLS adds a
+handshake when a connection opens and next to nothing per query; a load
+test with recording found no difference in throughput. On a single host
+the production compose file reaches PostgreSQL over the loopback, where
+TLS is not needed. The resource packages' database follows the same
+setting unless it has one of its own (`RESOURCE_REPO_SSL`).
 
 Less is stored when less is recorded: **Data redaction** on a tenant's
 [**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) settings removes
