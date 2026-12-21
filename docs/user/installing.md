@@ -180,9 +180,13 @@ bundle `DATABASE_SSL_CACERTFILE` names. The database must have TLS turned
 on (`ssl = on` in PostgreSQL), or the server cannot connect. Turn it on
 whenever the connection leaves the host, including for
 [several instances](#running-more-than-one-instance) on separate hosts.
-The connections are opened once and kept in pools, so TLS adds a
-handshake when a connection opens and next to nothing per query; a load
-test with recording found no difference in throughput. On a single host
+TLS costs a handshake of a few milliseconds when a connection opens, and
+CPU on both sides for every query: in a benchmark of small queries on
+one host, a quarter fewer queries per connection and about 20 µs more
+server CPU each. The proxy's own traffic hardly feels it, because the
+connections stay open in pools and recordings are written in batches: a
+load test with recording found no difference in throughput. Pages that
+read a lot, such as searches and reports, feel it more. On a single host
 the production compose file reaches PostgreSQL over the loopback, where
 TLS is not needed. The resource packages' database follows the same
 setting unless it has one of its own (`RESOURCE_REPO_SSL`).
