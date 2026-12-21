@@ -459,6 +459,67 @@ defmodule AlterneraWeb.SystemsLiveTest do
       assert system.what_it_is == nil
     end
 
+    test "Rename changes the name and the key, warns of what still says them and moves the page",
+         ctx do
+      system!(ctx, "erp", [])
+
+      PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "orders-to-erp",
+        before: [
+          %{
+            "id" => "alert",
+            "plugin" => "raise_alert",
+            "settings" => %{"title" => "Orders are stuck", "also_about" => "erp, billing"}
+          }
+        ]
+      })
+
+      PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "quiet-one",
+        before: [
+          %{
+            "id" => "alert",
+            "plugin" => "raise_alert",
+            "settings" => %{"title" => "Quiet", "leave_out" => "ERP"}
+          }
+        ]
+      })
+
+      view = open(ctx.conn, "/systems/erp?tab=people")
+      view |> element("#system-open-rename") |> render_click()
+      assert has_element?(view, "#system-rename-form")
+      refute has_element?(view, "#system-rename-key-warning")
+      refute has_element?(view, "#system-rename-name-warning")
+
+      view
+      |> form("#system-rename-form", rename: %{name: "Enterprise", key: "ledger"})
+      |> render_change()
+
+      assert has_element?(view, "#system-rename-key-pipelines", "orders-to-erp")
+      refute has_element?(view, "#system-rename-key-pipelines", "quiet-one")
+      assert has_element?(view, "#system-rename-name-warning", "quiet-one")
+
+      # A key the resource refuses keeps the dialog open with the reason.
+      view
+      |> form("#system-rename-form", rename: %{name: "Enterprise", key: "Not A Key"})
+      |> render_submit()
+
+      assert has_element?(view, "#system-rename-error")
+      assert {:ok, %{name: "ERP"}} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+
+      view
+      |> form("#system-rename-form", rename: %{name: "Enterprise", key: "ledger"})
+      |> render_submit()
+
+      assert_patch(view, "/systems/ledger?tab=people")
+      refute has_element?(view, "#system-rename-form")
+      assert {:ok, nil} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+      assert {:ok, %{name: "Enterprise"}} = Systems.get(ctx.tenant.id, ctx.admin, "ledger")
+      assert page_title(view) =~ "Enterprise"
+    end
+
     test "Connections lists the flows that call it and what else names its hosts", ctx do
       system!(ctx, "erp", ["api.erp.example"])
 
@@ -773,6 +834,9 @@ defmodule AlterneraWeb.SystemsLiveTest do
     render_hook(view, "inline_save", %{"field" => "name", "value" => "Mine"})
     {:ok, erp} = Systems.get(ctx.tenant.id, viewer, "erp")
     assert erp.name == "ERP"
+
+    render_click(view, "rename", %{"rename" => %{"name" => "Mine", "key" => "mine"}})
+    assert {:ok, %{name: "ERP"}} = Systems.get(ctx.tenant.id, viewer, "erp")
   end
 
   # The failed read itself is not injected (`Traffic.read/3` has no seam);

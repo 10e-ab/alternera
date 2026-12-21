@@ -72,6 +72,19 @@ defmodule Alternera.Plugins.RaiseAlert do
     }
   end
 
+  @doc """
+  The systems each of `steps`' Raise an alert steps names as text, read as
+  the step reads them: `%{also_about: [key], leave_out: [key or name]}` per
+  step. `steps` is a pipeline's steps at any depth, flattened. A rename
+  does not change these names (`Plugins.RaiseAlert.NameUses`).
+  """
+  @spec named_systems([map()]) :: [%{also_about: [String.t()], leave_out: [String.t()]}]
+  def named_systems(steps) do
+    for %{"plugin" => "raise_alert", "settings" => %{} = settings} <- steps do
+      %{also_about: list(settings["also_about"]), leave_out: list(settings["leave_out"])}
+    end
+  end
+
   defp list(text) when is_binary(text),
     do:
       text

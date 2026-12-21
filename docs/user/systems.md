@@ -245,8 +245,18 @@ stand under the section, it shows under **Overview** only.
 **Nothing is built without a yes** marks a system whose owner must agree
 before anyone builds against it.
 
-**Actions** changes its hosts (add one, with an environment, or remove
-one), changes its clients and sites, and deletes the system. Its
+**Actions** renames the system, changes its hosts (add one, with an
+environment, or remove one), changes its clients and sites, and deletes the
+system.
+
+**Rename** changes the name and the key together. The key is the page's
+address too, so a new key moves the page to it. Everything that refers to
+the system by itself follows a rename; what names it as text does not, and
+the dialog lists it before you save: the pipelines whose **Raise an alert**
+steps name the old key in **Also about** or **Leave out**, or leave out the
+old name, and, for a new key, the links in alert and conversation emails
+already sent and exports taken before, which still name the old key.
+Change those steps too, or they stop finding the system. Its
 **clients and sites** are the [clients](connecting-clients.md) and sites
 that are this system calling Alternera: their calls count as its calls on
 the map and under **Direction**. One client or site belongs to one system;

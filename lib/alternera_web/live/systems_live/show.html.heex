@@ -48,6 +48,14 @@
           <:group>
             <button
               type="button"
+              id="system-open-rename"
+              class="alternera-menu-item"
+              phx-click="open_rename"
+            >
+              Rename
+            </button>
+            <button
+              type="button"
               id="system-open-picture"
               class="alternera-menu-item"
               phx-click={JS.push("open", target: "#system-picture-setting")}
@@ -611,14 +619,14 @@
               <ul class="alternera-hosts">
                 <li :if={@system.endpoints == []} class="alternera-page-note">No hosts yet.</li>
                 <li :for={endpoint <- @system.endpoints}>
-                  <code>{endpoint.host_pattern}</code><small>{environment_name(endpoint)}</small>
+                  <.host_code host={endpoint.host_pattern} /><small>{environment_name(endpoint)}</small>
                 </li>
               </ul>
               <% seen = probably_ours(@system, @systems, @overview) %>
               <div :if={seen != []} class="alternera-seen" id="system-seen">
                 Seen in traffic, probably this system
                 <div :for={host <- seen}>
-                  <code>{host}</code>
+                  <.host_code host={host} />
                   <button
                     :if={@can_admin}
                     type="button"
@@ -751,6 +759,95 @@
         form="system-person-form"
       >
         Add
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <.alternera_modal
+    :if={@system}
+    id="rename-modal"
+    show={@modal == :rename}
+    title={"Rename #{@system.name}"}
+    on_cancel="close_modal"
+  >
+    <:body>
+      <.form
+        for={@rename_form}
+        id="system-rename-form"
+        phx-change="change_rename"
+        phx-submit="rename"
+      >
+        <.callout :if={@rename_error} id="system-rename-error" kind={:error} class="mb-4">
+          {@rename_error}
+        </.callout>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <.input
+            field={@rename_form[:name]}
+            id="system-rename-name"
+            label="Name"
+            type="text"
+            maxlength="120"
+            required
+            phx-debounce="200"
+          />
+          <.input
+            field={@rename_form[:key]}
+            id="system-rename-key"
+            label="Key"
+            type="text"
+            maxlength="64"
+            class="mt-2 block w-full font-mono"
+            required
+            phx-debounce="200"
+          />
+        </div>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          The key is the system's short name in the tenant and its page's address: lower-case letters, digits, - and _.
+        </p>
+        <% key_changed? = String.trim(@rename_form[:key].value || "") != @system.key
+        name_changed? = String.trim(@rename_form[:name].value || "") != @system.name %>
+        <.callout
+          :if={key_changed?}
+          id="system-rename-key-warning"
+          kind={:warning}
+          class="mt-4"
+        >
+          <:title>What still says the old key</:title>
+          <ul class="list-disc pl-5 space-y-1">
+            <li :if={@rename_uses.key != []} id="system-rename-key-pipelines">
+              "Raise an alert" steps in {Enum.join(@rename_uses.key, ", ")} name
+              <code>{@system.key}</code>
+              in "Also about" or "Leave out". Change them too, or they stop finding the system.
+            </li>
+            <li>
+              Links in alert and conversation emails already sent, and bookmarks, go to the old address and stop working.
+            </li>
+            <li>
+              An export taken before names the old key: import it here and it no longer matches.
+            </li>
+          </ul>
+        </.callout>
+        <.callout
+          :if={name_changed? and @rename_uses.name != []}
+          id="system-rename-name-warning"
+          kind={:warning}
+          class="mt-4"
+        >
+          <:title>What still says the old name</:title>
+          "Raise an alert" steps in {Enum.join(@rename_uses.name, ", ")} leave out
+          <strong>{@system.name}</strong> by name. Change them too, or they stop leaving it out.
+        </.callout>
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button
+        id="save-system-rename"
+        type="submit"
+        variant="primary"
+        form="system-rename-form"
+      >
+        Rename
       </.alternera_button>
     </:actions>
   </.alternera_modal>

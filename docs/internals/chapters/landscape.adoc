@@ -45,6 +45,16 @@ reads the newest `ExternalSystem.Version` with its user, as the system
 (`authorize?: false`), for the page's "Checked" line; a failed read is
 logged and shows nothing.
 
+A rename is the primary `update` with a new `name` and `key`. Records that
+refer to a system do so by `id` and follow it; text that names it does
+not: a Raise an alert step's `also_about` and `leave_out` (keys, and names
+in `leave_out`), guest links in mail already sent (`/guest/systems/<key>`)
+and an earlier export. `Plugins.RaiseAlert.NameUses.pipelines/4` reads
+the tenant's pipelines (and the released revision, under release control)
+for those steps, so the system page's Rename dialog lists them before the
+save; it changes none of them. A new key moves the page with a
+`push_patch` to `/systems/<new key>`.
+
 A system stores no list of the objects that belong to it. Its
 configuration and traffic are derived from its endpoints each time they
 are read, so an endpoint added or removed changes both at once and nothing

@@ -42,6 +42,23 @@ defmodule AlterneraWeb.SystemsLive.Components do
     tls: "TLS"
   }
 
+  @doc """
+  A host name in `<code>`, with a break allowed after each dot, so a long
+  host in a narrow card wraps between its labels (`itab--partial.` /
+  `sandbox.lightning.` / `force.com`) before CSS breaks it inside one.
+  """
+  attr :host, :string, required: true
+
+  def host_code(assigns) do
+    assigns = assign(assigns, :parts, String.split(assigns.host, "."))
+
+    # phx-no-format: any whitespace the formatter put between the parts
+    # would show as a space inside the host.
+    ~H"""
+    <code phx-no-format><%= for {part, index} <- Enum.with_index(@parts) do %>{if index > 0, do: "."}<wbr :if={index > 0} />{part}<% end %></code>
+    """
+  end
+
   @doc "The traffic windows offered, `{days, label}`."
   def windows, do: @windows
 

@@ -32,6 +32,14 @@ defmodule AlterneraWeb.Components.RecordPage do
   def refused(socket, field, value, id \\ nil),
     do: LiveView.push_event(socket, "record-refused", %{field: field, value: value || "", id: id})
 
+  @doc """
+  Puts `value` into the in-place field `field` when it changed elsewhere (a
+  rename dialog): the element ignores re-renders, so the new text is pushed
+  as a refusal's old text is.
+  """
+  @spec put_text(LiveView.Socket.t(), String.t(), String.t() | nil) :: LiveView.Socket.t()
+  def put_text(socket, field, value), do: refused(socket, field, value)
+
   @doc "The crumbs above a record's title: links, then the record's name in bold."
   attr :items, :list, required: true, doc: "`{label, href}` pairs, the last one's href is ignored"
 

@@ -46,6 +46,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
   alias Alternera.Landscape.SystemRole
   alias Alternera.Landscape.Systems
   alias Alternera.Landscape.Traffic
+  alias Alternera.Plugins.RaiseAlert.NameUses
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Testing.Environment
   alias Alternera.Work.Tasks
@@ -62,7 +63,8 @@ defmodule AlterneraWeb.SystemsLive.Show do
   @expiry_warning_days 90
   @periods %{"24h" => {1, :hour}, "7d" => {7, :day}, "30d" => {30, :day}}
   @write_events ~w(inline_save pick toggle_yes add_host delete_system open_hosts add_endpoint
-                   delete_endpoint open_people add_person open_callers add_caller remove_caller)
+                   delete_endpoint open_people add_person open_callers add_caller remove_caller
+                   open_rename rename)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -101,7 +103,10 @@ defmodule AlterneraWeb.SystemsLive.Show do
      |> assign(:people, [])
      |> assign(:people_access, %{})
      |> assign(:person_form, person_form())
-     |> assign(:person_error, nil)}
+     |> assign(:person_error, nil)
+     |> assign(:rename_form, to_form(%{}, as: :rename))
+     |> assign(:rename_error, nil)
+     |> assign(:rename_uses, %{key: [], name: []})}
   end
 
   @impl true
@@ -302,6 +307,9 @@ defmodule AlterneraWeb.SystemsLive.Show do
   def handle_event("change_endpoint", %{"endpoint" => params}, socket),
     do: {:noreply, assign(socket, :endpoint_form, to_form(params, as: :endpoint))}
 
+  def handle_event("change_rename", %{"rename" => params}, socket),
+    do: {:noreply, assign(socket, :rename_form, to_form(params, as: :rename))}
+
   def handle_event(event, params, socket) when event in @write_events do
     if socket.assigns.can_admin do
       write_event(event, params, socket)
@@ -398,6 +406,62 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
   defp write_event("open_hosts", _params, socket) do
     {:noreply, assign(socket, modal: :hosts, endpoint_form: endpoint_form(), endpoint_error: nil)}
+  end
+
+  defp write_event("open_rename", _params, socket) do
+    %{system: system, tenant_id: tenant_id, current_user: actor} = socket.assigns
+
+    uses =
+      case NameUses.pipelines(tenant_id, actor, system.key, system.name) do
+        {:ok, uses} -> uses
+        # Logged there; the dialog still renames, without the list.
+        {:error, _error} -> %{key: [], name: []}
+      end
+
+    {:noreply,
+     assign(socket,
+       modal: :rename,
+       rename_form: to_form(%{"name" => system.name, "key" => system.key}, as: :rename),
+       rename_error: nil,
+       rename_uses: uses
+     )}
+  end
+
+  defp write_event("rename", %{"rename" => params}, socket) do
+    system = socket.assigns.system
+    attrs = %{name: String.trim(params["name"] || ""), key: String.trim(params["key"] || "")}
+
+    case Systems.update(system, socket.assigns.current_user, attrs) do
+      {:ok, updated} ->
+        socket =
+          socket
+          |> assign(
+            system: updated,
+            page_title: updated.name,
+            last_change: Systems.last_change(updated),
+            modal: nil,
+            rename_error: nil
+          )
+          |> put_text("name", updated.name)
+          |> saved()
+
+        # The page's address is the key: a new key moves it, keeping the tab.
+        socket =
+          if updated.key != system.key,
+            do: push_patch(socket, to: page_href(socket, []), replace: true),
+            else: socket
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Systems: failed to rename system #{system.id}: #{inspect(error)}")
+
+        {:noreply,
+         assign(socket,
+           rename_error: ErrorMessage.human(error),
+           rename_form: to_form(params, as: :rename)
+         )}
+    end
   end
 
   defp write_event("open_callers", _params, socket) do

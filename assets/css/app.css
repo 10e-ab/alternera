@@ -3295,12 +3295,13 @@ html:has([data-modal-panel]) {
   .alternera-spark { display: block; width: 100%; height: 34px; margin-top: 10px; }
   .alternera-spark path { fill: none; stroke: var(--alternera-page-accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
   .alternera-hosts { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 8px; }
-  .alternera-hosts code { font-size: 12.5px; color: var(--alternera-page-text); }
+  .alternera-hosts code { font-size: 12.5px; color: var(--alternera-page-text); overflow-wrap: anywhere; }
   .alternera-hosts small { display: block; color: var(--alternera-page-muted); font-size: 12px; }
   .alternera-seen { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--alternera-page-line-strong); font-size: 12.5px; color: var(--alternera-page-muted); }
-  .alternera-seen > div { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-  .alternera-seen code { color: var(--alternera-page-text); }
-  .alternera-seen .alternera-link-btn { margin-left: auto; }
+  /* Host and Add in two columns: a long host wraps inside the card
+     instead of pushing Add past its edge. */
+  .alternera-seen > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; margin-top: 6px; }
+  .alternera-seen code { color: var(--alternera-page-text); overflow-wrap: anywhere; }
   .alternera-rule { display: flex; gap: 12px; align-items: flex-start; }
   .alternera-rule b { display: block; font-size: 13.5px; }
   .alternera-rule span { font-size: 12.5px; color: var(--alternera-page-muted); }
