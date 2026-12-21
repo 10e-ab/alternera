@@ -380,6 +380,53 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert read_all(Client, ctx.target) == []
   end
 
+  test "an update sets a site back to the tenant's key exchange setting", ctx do
+    zip = export!(ctx.source)
+
+    {:ok, _} =
+      Importer.apply_import(zip, ctx.target.id, :create_only, secrets: %{"TOKEN" => "x"})
+
+    [site] = read_all(ReverseSite, ctx.target)
+
+    site
+    |> Ash.Changeset.for_update(
+      :update,
+      %{key_exchange_client: :require, key_exchange_client_report_only: false},
+      tenant: ctx.target.id
+    )
+    |> Ash.update!(authorize?: false)
+
+    # The source's site follows the tenant: its file says tenant.
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+
+    assert [%{key_exchange_client: nil, key_exchange_client_report_only: true}] =
+             read_all(ReverseSite, ctx.target)
+  end
+
+  test "an import refuses a key exchange setting a site cannot have", ctx do
+    for value <- ["classical_only", "post_quantum_please"] do
+      docs = %{
+        reverse_sites: [
+          %{
+            "name" => "kx-#{value}",
+            "hostnames" => ["kx-#{System.unique_integer([:positive])}.example.test"],
+            "upstream_host" => "upstream.example.test",
+            "key_exchange_client" => value
+          }
+        ]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+
+      assert results.reverse_sites.created == 0 and results.reverse_sites.failed == 1,
+             "#{value}: #{inspect(results.reverse_sites)}"
+    end
+
+    refute Enum.any?(read_all(ReverseSite, ctx.target), &(&1.name =~ "kx-"))
+  end
+
   test "a short document keeps what it leaves out, and is no change applied twice", ctx do
     hostname = "short-#{System.unique_integer([:positive])}.example.test"
 

@@ -75,15 +75,66 @@ defmodule Alternera.SSL.KeyExchangePolicy do
   """
   @spec mode_for(map() | nil, direction(), String.t() | nil) :: mode()
   def mode_for(settings, direction, host) when is_map(settings) do
-    case exception_for(Map.get(settings, :key_exchange_exceptions, []), direction, host) do
-      %{"setting" => "allow_classical"} -> :prefer
-      %{"setting" => "classical_only"} -> :classical_only
-      %{"setting" => "require"} -> :require
+    case exception_mode(settings, direction, host) do
       nil -> direction_mode(settings, direction)
+      mode -> mode
     end
   end
 
   def mode_for(_settings, _direction, _host), do: :prefer
+
+  @doc """
+  The effective client mode of a TLS handshake with a reverse site's
+  client, for `host` (the SNI): an exception for the host, else the site's
+  own setting (`site`, the site cache entry or the site, with
+  `key_exchange_client` and `key_exchange_client_report_only`), else the
+  tenant's client setting. A site whose `key_exchange_client` is nil
+  follows the tenant.
+  """
+  @spec site_mode(String.t() | nil, map(), String.t() | nil) :: mode()
+  def site_mode(nil, _site, _host), do: :prefer
+
+  def site_mode(tenant_id, site, host) when is_binary(tenant_id) do
+    tenant_id
+    |> Alternera.Settings.get_settings()
+    |> site_mode_for(site, host)
+  end
+
+  @doc "`site_mode/3` from a tenant's settings map (the settings cache's keys)."
+  @spec site_mode_for(map() | nil, map(), String.t() | nil) :: mode()
+  def site_mode_for(settings, site, host) do
+    case site_setting(site) do
+      nil ->
+        mode_for(settings, :client, host)
+
+      {setting, report_only} ->
+        exception = if is_map(settings), do: exception_mode(settings, :client, host)
+        exception || setting_mode(setting, report_only)
+    end
+  end
+
+  @doc """
+  A site's own client setting as `{setting, report_only}`, or nil when the
+  site follows the tenant.
+  """
+  @spec site_setting(map()) :: {:prefer | :require, boolean()} | nil
+  def site_setting(%{key_exchange_client: setting} = site) when setting in [:prefer, :require],
+    do: {setting, Map.get(site, :key_exchange_client_report_only, true) != false}
+
+  def site_setting(_site), do: nil
+
+  defp exception_mode(settings, direction, host) do
+    case exception_for(Map.get(settings, :key_exchange_exceptions, []), direction, host) do
+      nil -> nil
+      exception -> exception_setting_mode(exception)
+    end
+  end
+
+  @doc "The mode an exception sets for the hosts it matches."
+  @spec exception_setting_mode(map()) :: mode()
+  def exception_setting_mode(%{"setting" => "allow_classical"}), do: :prefer
+  def exception_setting_mode(%{"setting" => "classical_only"}), do: :classical_only
+  def exception_setting_mode(%{"setting" => "require"}), do: :require
 
   defp direction_mode(settings, :upstream),
     do:

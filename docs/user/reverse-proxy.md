@@ -65,8 +65,10 @@ here at once; a change made over the API or by another user shows after
 a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 **Hostnames**, **Upstream** (`scheme://host:port`, or **No upstream
 (pipelines answer)**), **Certificate**
-(**None**, the certificate's name, or **Unknown certificate**) and
-**Enabled**, oldest first, ten per page, with actions to **Disable** or
+(**None**, the certificate's name, or **Unknown certificate**),
+**Key exchange** (the site's own [client key
+exchange](#client-key-exchange) setting, **Tenant** when it follows the
+tenant, or **Plain HTTP**) and **Enabled**, oldest first, ten per page, with actions to **Disable** or
 **Enable**, **Edit**, **Refused clients** (the clients a
 [usage plan](usage-plans.md) refused most there in the last hour) and
 **Delete**, which asks for confirmation. Writes
@@ -841,6 +843,37 @@ these values. To tell the upstream who called, write one into a header
 with a Rewrite step; to admit only some partners, compare the
 fingerprint or the subject in a choice and answer 403 otherwise.
 Revocation is not checked.
+
+### Client key exchange
+
+**Client key exchange** under the site's TLS settings decides whether
+its clients must agree a [post-quantum key
+exchange](certificates.md#post-quantum-key-exchange):
+
+- **Tenant setting**, the default, follows the client side of the
+  tenant's [**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange)
+  page, named beside the choice, and changes with it.
+- **Prefer post-quantum** accepts the hybrid from clients that offer it,
+  and classical clients keep working, whatever the tenant requires.
+- **Require post-quantum** refuses a client whose hello offers no hybrid
+  group, or that cannot do TLS 1.3, before any certificate is sent. With
+  **Report only: mark, do not refuse**, ticked when Require is chosen,
+  every client gets through and a classical one is marked *would refuse*
+  in the [Monitor](monitor-tabs.md#key-exchange).
+
+A [host exception](certificates.md#exceptions-by-host) for the client
+direction wins over the site's choice, and the site's choice wins over
+the tenant's. **What applies** lists each of the site's hostnames with
+the setting a client of that name gets and where it comes from: this
+site, the tenant's setting, or the exception that wins. Under a
+wildcard hostname (`*.example.com`) it also lists the exceptions for names
+below it, which those names get instead of the site's. Below the list, the
+editor counts the site's TLS client connections of the last 7 days,
+the share that was post-quantum, and how many were marked *would refuse*
+and from how many clients; a handshake that Require refused is not
+recorded, so it is not counted. A site without a server certificate has
+no key exchange, and the choice is shown disabled. A change applies to
+the next handshake; connections already open keep theirs.
 
 ### Rotating a server certificate
 

@@ -64,7 +64,9 @@ first.
 - **Policy**: what the policy does to the row's hosts now: **Prefer**,
   **Require, report only**, **Require, enforced**, or what an exception
   sets (**Allow classical**, **Classical only**, **Require**), marked
-  **exception**; hover it for the exception's pattern. **Not covered**
+  **exception**; hover it for the exception's pattern. A client host a
+  reverse site serves shows the site's
+  [own setting](reverse-proxy.md#client-key-exchange) when it has one. **Not covered**
   means some of its connections are ones the policy does not reach:
   passthrough, where the client's TLS is with the upstream, and the
   secure ingress's own outer handshake. A row whose hosts are under

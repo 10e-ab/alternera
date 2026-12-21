@@ -120,6 +120,51 @@ defmodule Alternera.Mcp.ReverseProxyToolsTest do
     end
   end
 
+  describe "key_exchange_client" do
+    test "create and update set a site's own setting, tenant follows the tenant again",
+         %{tenant: tenant} do
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{key_exchange_client: :report}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert created.key_exchange_client == :report
+      site = Ash.get!(ReverseSite, created.id, tenant: tenant.id, authorize?: false)
+      assert {site.key_exchange_client, site.key_exchange_client_report_only} == {:require, true}
+
+      update = fn choice ->
+        {:ok, updated} =
+          run(
+            ReverseProxyTools,
+            :update_reverse_site,
+            %{reverse_site_id: created.id, key_exchange_client: choice},
+            tenant,
+            :tenant_admin
+          )
+
+        updated.key_exchange_client
+      end
+
+      assert update.(:require) == :require
+      assert update.(:prefer) == :prefer
+      assert update.(:tenant) == :tenant
+
+      # Omitted, it stays as it is.
+      assert {:ok, %{key_exchange_client: :tenant}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, name: "renamed"},
+                 tenant,
+                 :tenant_admin
+               )
+    end
+  end
+
   describe "upstream_pool_size" do
     test "create sets it, update changes it, a null goes back to the default", %{tenant: tenant} do
       assert {:ok, created} =

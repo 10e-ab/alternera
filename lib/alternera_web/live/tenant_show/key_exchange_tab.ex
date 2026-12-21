@@ -21,6 +21,9 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
   alias Alternera.Settings
   alias Alternera.SSL.KeyExchangePolicy
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.TenantShow.{ReverseSiteForm, SiteKeyExchange}
+  alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.ReverseSiteItem
 
   import AlterneraWeb.Components.SaveBar, only: [save_bar: 1]
 
@@ -65,12 +68,29 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
       if first? or tenant_changed? do
         socket
         |> assign(:draft, stored(tenant))
+        |> assign(:own_sites, own_sites(tenant.id, assigns.current_user))
         |> read_would_refuse()
       else
         socket
       end
 
     {:ok, socket}
+  end
+
+  # The sites with a client setting of their own, by name, for the list
+  # under the client side: `{site, mode}`. A plain-HTTP site has no
+  # handshake, so its setting does nothing and it is left out.
+  defp own_sites(tenant_id, actor) do
+    tenant_id
+    |> ReverseSiteForm.load_sites(actor)
+    |> Enum.filter(& &1.server_certificate_id)
+    |> Enum.flat_map(fn site ->
+      case SiteKeyExchange.own_mode(site) do
+        nil -> []
+        mode -> [{site, mode}]
+      end
+    end)
+    |> Enum.sort_by(fn {site, _mode} -> String.downcase(site.name || "") end)
   end
 
   defp stored(tenant), do: Map.new(@policy_fields, &{&1, Map.get(tenant, &1)})
@@ -102,6 +122,18 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
   def handle_async(:would_refuse, {:exit, reason}, socket) do
     Logger.error("Reading the hosts Require would refuse crashed: #{inspect(reason)}")
     {:noreply, assign(socket, :would_refuse, :failed)}
+  end
+
+  @impl true
+  def handle_event("open_site", %{"id" => id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    socket =
+      if Workbench.enabled?(),
+        do: Workbench.open_or_queue(socket, ReverseSiteItem.key(tenant_id, id), tenant: :key),
+        else: push_navigate(socket, to: "/tenants/#{tenant_id}?tenants_tab=reverse_sites")
+
+    {:noreply, socket}
   end
 
   @impl true

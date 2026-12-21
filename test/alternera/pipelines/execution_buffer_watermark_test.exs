@@ -51,12 +51,23 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
   end
 
   test "a producer below high water is not held" do
+    # Above low water, far below high water. The table is the node's own,
+    # and a pipeline run outside this test (a process another module left
+    # running) can add a row to it: with a high mark of 3, one such row
+    # held this producer until a drain the test never sends.
+    config = Application.get_env(:alternera, :pipeline_execution_buffer, [])
+
+    Application.put_env(
+      :alternera,
+      :pipeline_execution_buffer,
+      Keyword.put(config, :high_water_rows, 1_000)
+    )
+
     fill(2)
+    id = make_ref()
 
-    assert Task.await(Task.async(fn -> ExecutionBuffer.enqueue([%{id: make_ref()}]) end), 1_000) ==
-             :ok
-
-    assert :ets.info(@table, :size) == 3
+    assert Task.await(Task.async(fn -> ExecutionBuffer.enqueue([%{id: id}]) end), 1_000) == :ok
+    assert :ets.member(@table, id)
   end
 
   test "a producer above high water queues its records and waits for low water", %{pid: pid} do

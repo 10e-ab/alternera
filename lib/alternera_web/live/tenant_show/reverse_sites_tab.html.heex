@@ -58,7 +58,7 @@
     <.callout :if={@list_error} kind={:error} class="mb-4">{@list_error}</.callout>
 
     <.alternera_simple_table
-      min_width="min-w-[56rem]"
+      min_width="min-w-[80rem]"
       id="reverse-sites-list"
       rows={@sites}
       empty_message="No reverse sites yet. Create one to serve a public hostname through the proxy."
@@ -69,7 +69,7 @@
           {site.name}
         </div>
       </:col>
-      <:col :let={site} label="Hostnames" class="flex-1 min-w-0">
+      <:col :let={site} label="Hostnames" class="flex-1 min-w-[12rem]">
         <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
           {Enum.join(site.hostnames || [], ", ")}
         </code>
@@ -122,6 +122,23 @@
         <div class="text-gray-700 dark:text-gray-300 truncate">
           {certificate_label(site.server_certificate_id, @cert_names)}
         </div>
+      </:col>
+      <:col :let={site} label="Key exchange" class="w-40 flex-shrink-0">
+        <%= cond do %>
+          <% is_nil(site.server_certificate_id) -> %>
+            <span class="text-gray-500 dark:text-gray-300">Plain HTTP</span>
+          <% mode = SiteKeyExchange.own_mode(site) -> %>
+            <.alternera_badge color={SiteKeyExchange.mode_color(mode)}>
+              {SiteKeyExchange.mode_label(mode)}
+            </.alternera_badge>
+          <% true -> %>
+            <span
+              class="text-gray-500 dark:text-gray-300"
+              title="Follows the tenant's Key exchange page"
+            >
+              Tenant
+            </span>
+        <% end %>
       </:col>
       <:col :let={site} label="Enabled" class="w-24 flex-shrink-0">
         <.alternera_badge :if={site.enabled} color="green" variant="pill">
@@ -396,6 +413,12 @@
           class="font-mono"
           help="The CA certificates a client certificate must chain to. Needs a server certificate."
           required
+        />
+
+        <SiteKeyExchange.site_field
+          form={@site_form}
+          settings={Alternera.Settings.get_settings(@tenant_id)}
+          prefix="reverse-site-"
         />
 
         <.alternera_checkbox

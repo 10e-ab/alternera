@@ -23,6 +23,7 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   alias Alternera.Landscape.Overview
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
+  alias Alternera.Proxy.SiteCache
   alias Alternera.Settings
   alias Alternera.SSL.KeyExchange
   alias Alternera.SSL.KeyExchangePolicy
@@ -110,7 +111,7 @@ defmodule AlterneraWeb.QuantumReadinessLive do
       entries =
         rows
         |> Inventory.entries(Systems.matcher_of(systems), names)
-        |> Inventory.with_policy(settings)
+        |> Inventory.with_policy(settings, &tenant_site(tenant_id, &1))
 
       {:ok,
        %{
@@ -119,6 +120,15 @@ defmodule AlterneraWeb.QuantumReadinessLive do
          clients: clients,
          policy: policy_summary(settings, rows)
        }}
+    end
+  end
+
+  # The reverse site of this tenant that serves `host`, for its own key
+  # exchange setting; nil when none does.
+  defp tenant_site(tenant_id, host) do
+    case SiteCache.match(host) do
+      {:ok, %{tenant_id: ^tenant_id} = entry} -> entry
+      _ -> nil
     end
   end
 

@@ -158,10 +158,12 @@ defmodule Alternera.ExportImport.TenantResources do
   @site_fields ~w(enabled upstream_scheme upstream_host upstream_port host_header_policy
                   forward_headers send_traceparent send_request_start send_server_timing
                   max_concurrent_connections upstream_pool_size upstream_http2_connections
-                  client_certificate client_ca_pem sign_in sign_in_methods api_key_header
+                  client_certificate client_ca_pem key_exchange_client
+                  key_exchange_client_report_only sign_in sign_in_methods api_key_header
                   pass_token_upstream rate_limit_fields)a
 
-  @site_atoms ~w(upstream_scheme host_header_policy client_certificate sign_in)a
+  @site_atoms ~w(upstream_scheme host_header_policy client_certificate key_exchange_client
+                 sign_in)a
 
   @user_fields ~w(active auth_methods auth_match groups token_scopes all_reverse_sites
                   allowed_networks test_control_headers relay_client_address
@@ -276,6 +278,7 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Map.merge(%{
       "name" => site.name,
       "hostnames" => Enum.sort(site.hostnames || []),
+      "key_exchange_client" => to_string(site.key_exchange_client || :tenant),
       "server_certificate" => Map.get(refs.certificate_names, site.server_certificate_id),
       "default_usage_plan" => Map.get(refs.plan_names, site.default_usage_plan_id),
       "anonymous_usage_plan" => Map.get(refs.plan_names, site.anonymous_usage_plan_id),
@@ -1218,6 +1221,7 @@ defmodule Alternera.ExportImport.TenantResources do
       attrs =
         fields
         |> Map.merge(%{name: doc["name"], hostnames: Enum.map(hostnames, &to_string/1)})
+        |> follow_tenant()
         |> stated(doc,
           server_certificate: {:server_certificate_id, cert},
           default_usage_plan: {:default_usage_plan_id, plan},
@@ -1566,6 +1570,14 @@ defmodule Alternera.ExportImport.TenantResources do
   end
 
   defp drop_nil(map), do: Map.reject(map, fn {_k, v} -> is_nil(v) end)
+
+  # A site that follows the tenant's key exchange setting is written as
+  # `tenant`, not left out: a field left out keeps the target's value, so
+  # an import could not set a site back to the tenant's setting.
+  defp follow_tenant(%{key_exchange_client: :tenant} = attrs),
+    do: Map.put(attrs, :key_exchange_client, nil)
+
+  defp follow_tenant(attrs), do: attrs
 
   defp atoms(nil), do: nil
 

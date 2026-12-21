@@ -308,6 +308,36 @@ defmodule Alternera.Landscape.KeyExchangeInventoryTest do
       assert entry.would_refuse == 1
     end
 
+    test "a site's own setting covers its reverse-door connections, not the forward door's",
+         ctx do
+      for auth_method <- ["reverse_site", nil] do
+        create_inbound_connection(ctx.tenant, %{
+          target_host: "site.example",
+          sni_hostname: "site.example",
+          auth_method: auth_method,
+          tls_version: "TLS 1.3",
+          key_exchange: "x25519"
+        })
+      end
+
+      site = %{key_exchange_client: :require, key_exchange_client_report_only: false}
+
+      [entry] =
+        read!(ctx)
+        |> Inventory.entries(Systems.matcher_of([]), %{})
+        |> Inventory.with_policy(settings(%{}), fn
+          "site.example" -> site
+          _ -> nil
+        end)
+
+      assert [%{policy_hosts: ["site.example"], site_hosts: ["site.example"]}] = entry.hosts
+
+      assert Enum.sort_by(entry.policies, & &1.mode) == [
+               %{mode: :prefer, exception: nil},
+               %{mode: :require, exception: nil}
+             ]
+    end
+
     test "connections the policy does not cover say so", ctx do
       # Passthrough: the client's TLS is with the upstream.
       create_inbound_connection(ctx.tenant, %{
@@ -383,5 +413,65 @@ defmodule Alternera.Landscape.KeyExchangeInventoryTest do
     json = entries |> Inventory.export(:json) |> Jason.decode!()
     assert %{"system" => "=HYPERLINK(1)"} = Enum.find(json, &(&1["host"] == "api.erp.example"))
     assert Enum.any?(json, &(&1["host"] == "-1+1.example"))
+  end
+
+  describe "site_summary/4" do
+    defp reverse(ctx, sni, attrs) do
+      create_inbound_connection(
+        ctx.tenant,
+        Map.merge(
+          %{
+            sni_hostname: sni,
+            auth_method: "reverse_site",
+            tls_version: "TLS 1.3",
+            key_exchange: "x25519"
+          },
+          attrs
+        )
+      )
+    end
+
+    defp summary!(ctx, hostnames) do
+      {:ok, summary} =
+        Inventory.site_summary(ctx.tenant.id, hostnames, ctx.from, DateTime.utc_now())
+
+      summary
+    end
+
+    test "counts a site's client connections by its exact and wildcard hostnames", ctx do
+      d = "example"
+      hostnames = ["shop.#{d}", "*.api.#{d}"]
+
+      for {sni, group, marked, ip} <- [
+            {"shop.#{d}", @pq, nil, "198.51.100.1"},
+            {"eu.api.#{d}", "x25519", true, "198.51.100.2"},
+            {"US.API.#{d}", "x25519", true, "198.51.100.2"},
+            {"api.#{d}", "x25519", nil, "198.51.100.3"},
+            {"shopX#{d}", "x25519", nil, "198.51.100.4"}
+          ] do
+        reverse(ctx, sni, %{client_ip: ip, key_exchange: group, key_exchange_would_refuse: marked})
+      end
+
+      # A passthrough is the client's TLS with the upstream: not counted.
+      reverse(ctx, "shop.#{d}", %{connection_type: "passthrough"})
+
+      # The forward door's own TLS with a client going to the same name is
+      # under the tenant's setting, not the site's: not counted.
+      create_inbound_connection(ctx.tenant, %{
+        sni_hostname: "shop.#{d}",
+        tls_version: "TLS 1.3",
+        key_exchange: "x25519",
+        key_exchange_would_refuse: true
+      })
+
+      # `*.api` covers names below api, not api itself, and `.` is not a
+      # LIKE wildcard.
+      assert summary!(ctx, hostnames) == %{
+               connections: 3,
+               post_quantum: 1,
+               would_refuse: 2,
+               refused_clients: 1
+             }
+    end
   end
 end

@@ -165,6 +165,11 @@ defmodule Alternera.Mcp.ReverseProxyTools do
         description "PEM bundle of the CA certificates a client certificate must chain to"
       end
 
+      argument :key_exchange_client, :atom do
+        description "Client post-quantum key exchange: tenant, prefer, report (mark) or require"
+        constraints one_of: [:tenant, :prefer, :report, :require]
+      end
+
       argument :max_concurrent_connections, :integer do
         description "Most client connections this site holds open at once, per node (min 1). Null or omitted: no cap of its own; the tenant's quota still applies. Over it: 503, or GOAWAY on HTTP/2."
         constraints min: 1
@@ -258,6 +263,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> Map.reject(fn {k, v} -> k == :api_key_header and v == "" end)
+            |> Map.merge(key_exchange_attrs(input.arguments))
 
           case Ash.create(ReverseSite, attrs, opts) do
             {:ok, site} ->
@@ -347,6 +353,11 @@ defmodule Alternera.Mcp.ReverseProxyTools do
 
       argument :client_ca_pem, :string do
         description "PEM bundle of the CA certificates a client certificate must chain to"
+      end
+
+      argument :key_exchange_client, :atom do
+        description "Client post-quantum key exchange: tenant, prefer, report (mark) or require"
+        constraints one_of: [:tenant, :prefer, :report, :require]
       end
 
       argument :max_concurrent_connections, :integer do
@@ -453,6 +464,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
               input.arguments
             )
             |> clear_upstream_on_explicit_nil(input.arguments)
+            |> Map.merge(key_exchange_attrs(input.arguments))
 
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
             {:ok, nil} ->
@@ -861,6 +873,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       upstream_http2_connections: site.upstream_http2_connections,
       client_certificate: site.client_certificate,
       client_ca_pem: site.client_ca_pem,
+      key_exchange_client: key_exchange_choice(site),
       sign_in: site.sign_in,
       sign_in_methods: site.sign_in_methods,
       api_key_header: site.api_key_header,
@@ -888,6 +901,32 @@ defmodule Alternera.Mcp.ReverseProxyTools do
   # A null or empty key header is a write back to the default
   # (Authorization: Bearer); an omitted argument keeps the stored header.
   # A null sent for a plan clears it; one left out keeps the current plan.
+  # The one key exchange argument is the site's two attributes: `tenant`
+  # follows the tenant, `report` is require in report-only mode. Omitted
+  # leaves them as they are.
+  defp key_exchange_attrs(%{key_exchange_client: choice})
+       when is_atom(choice) and choice != nil do
+    case choice do
+      :tenant -> %{key_exchange_client: nil}
+      :prefer -> %{key_exchange_client: :prefer}
+      :report -> %{key_exchange_client: :require, key_exchange_client_report_only: true}
+      :require -> %{key_exchange_client: :require, key_exchange_client_report_only: false}
+    end
+  end
+
+  defp key_exchange_attrs(_arguments), do: %{}
+
+  defp key_exchange_choice(%{key_exchange_client: :prefer}), do: :prefer
+
+  defp key_exchange_choice(%{
+         key_exchange_client: :require,
+         key_exchange_client_report_only: false
+       }),
+       do: :require
+
+  defp key_exchange_choice(%{key_exchange_client: :require}), do: :report
+  defp key_exchange_choice(_site), do: :tenant
+
   defp keep_explicit_nil(attrs, keys, arguments) do
     Enum.reduce(keys, attrs, fn key, attrs ->
       if Map.has_key?(arguments, key) and is_nil(arguments[key]),

@@ -361,7 +361,11 @@ defmodule Alternera.ReverseProxy.Listener do
             offered_pq = KeyExchange.offers_post_quantum?(extensions[:elliptic_curves])
 
             mode =
-              KeyExchangePolicy.mode(entry.tenant_id, :client, SiteCache.Matcher.normalize(sni))
+              KeyExchangePolicy.site_mode(
+                entry.tenant_id,
+                entry,
+                SiteCache.Matcher.normalize(sni)
+              )
 
             if KeyExchangePolicy.refuse_client_hello?(mode, offered_pq) do
               refuse_classical_client(hello_socket, entry, sni)
@@ -376,7 +380,7 @@ defmodule Alternera.ReverseProxy.Listener do
                 hello_socket,
                 entry,
                 sni,
-                offered_pq,
+                {offered_pq, mode},
                 token,
                 started_us,
                 policy_opts
@@ -402,13 +406,14 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  # The tenant's key exchange policy is Require (enforced) for this site's
-  # host and the client's hello lists no post-quantum group: refused before
+  # The key exchange policy is Require (enforced) for this site's host (a
+  # host exception, the site's own setting or the tenant's) and the client's
+  # hello lists no post-quantum group: refused before
   # any certificate is served, like an unmatched SNI.
   defp refuse_classical_client(hello_socket, entry, sni) do
     Logger.warning(
       "[ReverseProxy.Listener] TLS client for #{inspect(SiteCache.Matcher.normalize(sni))} " <>
-        "offered no post-quantum key exchange and the tenant requires one — aborting"
+        "offered no post-quantum key exchange and the policy requires one — aborting"
     )
 
     emit_reverse(:handshake_refused, %{count: 1}, %{
@@ -420,13 +425,13 @@ defmodule Alternera.ReverseProxy.Listener do
     _ = :ssl.handshake_cancel(hello_socket)
   end
 
-  defp continue_handshake(hello_socket, entry, sni, offered_pq, token, started_us, policy_opts) do
+  defp continue_handshake(hello_socket, entry, sni, key_exchange, token, started_us, policy_opts) do
     with {:ok, cert_opts} <- site_cert_options(entry),
          {:ok, client_opts} <- client_certificate_options(entry) do
       do_continue_handshake(
         hello_socket,
         entry,
-        {sni, offered_pq},
+        {sni, key_exchange},
         token,
         started_us,
         cert_opts ++ client_opts ++ policy_opts
@@ -445,7 +450,14 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp do_continue_handshake(hello_socket, entry, {sni, offered_pq}, token, started_us, site_opts) do
+  defp do_continue_handshake(
+         hello_socket,
+         entry,
+         {sni, {offered_pq, key_exchange_mode}},
+         token,
+         started_us,
+         site_opts
+       ) do
     continue_opts =
       site_opts ++
         [
@@ -490,7 +502,10 @@ defmodule Alternera.ReverseProxy.Listener do
           # Version, cipher, key exchange and resumption, recorded on the
           # inbound connection row like the other doors' TLS legs.
           tls_info: TlsInfoExtractor.extract_tls_info(ssl_socket),
-          client_offered_post_quantum: offered_pq
+          client_offered_post_quantum: offered_pq,
+          # The mode the handshake ran under (exception, site or tenant),
+          # so the recorder marks "would refuse" by the same rule.
+          key_exchange_mode: key_exchange_mode
         }
 
         emit_reverse(

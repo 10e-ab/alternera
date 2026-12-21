@@ -487,7 +487,10 @@ decides what happens to those connections, for each side of the proxy:
   reverse traffic, pipeline calls, WebSockets).
 - **Client connections**, the TLS clients open to the proxy: a reverse
   site's, and the forward proxy's own TLS toward a client whose HTTPS it
-  reads (on the plain listener and inside the secure ingress). The secure
+  reads (on the plain listener and inside the secure ingress). A site
+  can [choose its own](reverse-proxy.md#client-key-exchange) instead;
+  **Sites with their own setting** under the client side lists those
+  sites, and a click opens one in its editor. The secure
   ingress's own outer TLS and a passthrough tunnel are not covered: the
   first is agreed before the proxy knows the tenant, and in the second the
   client's TLS is with the upstream, not with the proxy.
@@ -516,7 +519,8 @@ use TLS 1.3*, and a TLS 1.2 client is refused.
 
 An exception names a host pattern (`legacy.example.com`, or
 `*.example.com` for every host below example.com), a direction and a
-reason, and replaces the side's setting for the hosts it matches. An
+reason, and replaces the side's setting for the hosts it matches, and a
+site's own setting too. An
 exact host wins over a wildcard, and a longer wildcard over a shorter one.
 
 - **Allow classical**: Prefer for this host, exempt from Require.

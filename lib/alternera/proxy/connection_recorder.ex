@@ -709,7 +709,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   defp ensure_string_uuid(_known, db_tenant_id), do: Ecto.UUID.cast!(db_tenant_id)
 
-  # `true` when the tenant's key exchange policy for the host is Require in
+  # `true` when the key exchange policy for the host is Require in
   # report-only mode and the connection is not post-quantum, else `nil` (no
   # column written). An outbound row names its host; an inbound one its SNI,
   # else the host it was for. An inbound leg the policy cannot act on is
@@ -720,6 +720,16 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   defp inbound_would_refuse(%{connection_type: :passthrough}), do: nil
   defp inbound_would_refuse(%{tls_to_proxy: true}), do: nil
+
+  # The reverse door passes the mode its handshake ran under: a site's own
+  # setting is known only there (`KeyExchangePolicy.site_mode/3`).
+  defp inbound_would_refuse(%{key_exchange_mode: mode} = attrs) when is_atom(mode) do
+    if KeyExchangePolicy.would_refuse?(
+         mode,
+         KeyExchange.kind(attrs[:tls_version], attrs[:key_exchange])
+       ),
+       do: true
+  end
 
   defp inbound_would_refuse(attrs),
     do:
