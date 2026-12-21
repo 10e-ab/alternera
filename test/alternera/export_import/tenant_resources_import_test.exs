@@ -396,12 +396,35 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     )
     |> Ash.update!(authorize?: false)
 
-    # The source's site follows the tenant: its file says null.
+    # The source's site follows the tenant: its file says tenant.
     {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
     assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
 
     assert [%{key_exchange_client: nil, key_exchange_client_report_only: true}] =
              read_all(ReverseSite, ctx.target)
+  end
+
+  test "an import refuses a key exchange setting a site cannot have", ctx do
+    for value <- ["classical_only", "post_quantum_please"] do
+      docs = %{
+        reverse_sites: [
+          %{
+            "name" => "kx-#{value}",
+            "hostnames" => ["kx-#{System.unique_integer([:positive])}.example.test"],
+            "upstream_host" => "upstream.example.test",
+            "key_exchange_client" => value
+          }
+        ]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+
+      assert results.reverse_sites.created == 0 and results.reverse_sites.failed == 1,
+             "#{value}: #{inspect(results.reverse_sites)}"
+    end
+
+    refute Enum.any?(read_all(ReverseSite, ctx.target), &(&1.name =~ "kx-"))
   end
 
   test "a short document keeps what it leaves out, and is no change applied twice", ctx do
