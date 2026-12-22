@@ -384,7 +384,7 @@ The WebAssembly framework and the plugins on it
 `alternera_plugin_wasm_module`) live the same way in
 [10e-ab/alternera-wasm](https://github.com/10e-ab/alternera-wasm) (Apache
 2.0, with their internals chapters), listed in `config/plugin_packages.exs`:
-from Hex (`~> 0.9.4`), or from a checkout when `ALTERNERA_WASM_PATH` names
+from Hex (`~> 0.9.5`), or from a checkout when `ALTERNERA_WASM_PATH` names
 one. Docker, the dev container and CI take the host program from the
 framework's GitHub release with `mix alternera.wasm_host --fetch`, checked
 against the checksums the Hex package ships. Their tests that need the
