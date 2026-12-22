@@ -103,12 +103,18 @@ defmodule AlterneraWeb.Markdown do
   @doc """
   The prose rule for a link's target: `http(s)://host…` opens in a new tab,
   a path in the app (one `/`, not `//` or `/\\`) is navigated by LiveView,
-  anything else (`javascript:`, `data:`, `mailto:`, a relative path) is
-  refused.
+  anything else (`javascript:`, `data:`, `mailto:`, a relative path, an
+  address with white space or a control character in it) is refused.
   """
   @spec prose_link(String.t()) :: {:ok, [{String.t(), String.t()}]} | :error
   def prose_link(href) when is_binary(href) do
     cond do
+      # Browsers drop a tab or line break from an address, so `/<TAB>/host`
+      # would be `//host`, another site: an address with any white space or
+      # control character is refused, whatever the parser lets through.
+      Regex.match?(~r/[\s\x00-\x1f\x7f]/u, href) ->
+        :error
+
       Regex.match?(~r{\Ahttps?://[^\s/?#\\]}i, href) ->
         {:ok, [{"href", href}, {"target", "_blank"}, {"rel", "noopener noreferrer"}]}
 

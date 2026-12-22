@@ -132,6 +132,15 @@ defmodule AlterneraWeb.MarkdownTest do
     assert Markdown.plain_line("---") == "---"
   end
 
+  test "a target with white space or a control character is refused" do
+    # A browser drops the tab: /<TAB>/evil.com would be //evil.com.
+    assert Markdown.prose_link("/\t/evil.com") == :error
+    assert Markdown.prose_link("/\n/evil.com") == :error
+    assert Markdown.prose_link("https://a\tb.example") == :error
+    assert Markdown.prose_link("/systems/\u0000x") == :error
+    assert {:ok, _} = Markdown.prose_link("/systems/sap")
+  end
+
   test "the prose link rule on its own" do
     assert {:ok, _} = Markdown.prose_link("HTTPS://example.com")
     assert {:ok, _} = Markdown.prose_link("/work?tab=tasks")

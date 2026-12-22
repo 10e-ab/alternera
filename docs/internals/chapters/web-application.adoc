@@ -4055,8 +4055,9 @@ text, an image as its Markdown. `#` and `##` become `h4`, `###` and below
 is `http(s)://host…` (`target="_blank"`, `rel="noopener noreferrer"`) or
 a path in the app that starts with one `/` (not `//` or `/\`, which a
 browser reads as another host), navigated by LiveView
-(`data-phx-link="redirect"`); any other target is shown as the Markdown
-written (`prose_link/1`). The assistant's answers go through the same
+(`data-phx-link="redirect"`); any other target, and one with white space
+or a control character in it (a browser drops a tab, so `/<TAB>/host`
+would be `//host`), is shown as the Markdown written (`prose_link/1`). The assistant's answers go through the same
 `to_html/2` with their own link rule and headings as bold paragraphs.
 The look is `.alternera-md` in `assets/css/app.css`. The guest request
 page renders the decisions and the long answers the same way.
