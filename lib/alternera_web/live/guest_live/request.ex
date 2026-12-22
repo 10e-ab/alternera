@@ -25,8 +25,10 @@ defmodule AlterneraWeb.GuestLive.Request do
 
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.GuestLive.{Scope, System}
   alias AlterneraWeb.HomeLive
+  alias AlterneraWeb.Live.Components.ConversationPanel
 
   on_mount {AlterneraWeb.GuestAuth, :guest_required}
 
@@ -168,7 +170,8 @@ defmodule AlterneraWeb.GuestLive.Request do
     else
       case Scope.say(tenant_id, person, request, :note, String.trim(body)) do
         {:ok, _} ->
-          {:noreply, reload(socket)}
+          {:noreply,
+           socket |> reload() |> push_event("prose-reset", %{id: "guest-request-body", value: ""})}
 
         {:error, error} ->
           Logger.error("Guest request: posting on #{request.id} failed: #{inspect(error)}")
@@ -298,8 +301,12 @@ defmodule AlterneraWeb.GuestLive.Request do
                 </p>
               <% end %>
               <h3>What the team decided so far</h3>
-              <div :if={@request.decisions not in [nil, ""]} class="alternera-prose-text">
-                {@request.decisions}
+              <div
+                :if={@request.decisions not in [nil, ""]}
+                id="guest-request-decisions"
+                class="alternera-prose-text alternera-md"
+              >
+                {AlterneraWeb.Markdown.prose(@request.decisions)}
               </div>
               <p :if={@request.decisions in [nil, ""]} class="alternera-page-sub">
                 Nothing written yet.
@@ -322,7 +329,10 @@ defmodule AlterneraWeb.GuestLive.Request do
               </p>
               <%= for {label, text, long?} <- @answers do %>
                 <h3>{label}</h3>
-                <div class={["alternera-prose-text", not long? && "text-sm"]}>{text}</div>
+                <div :if={long?} class="alternera-prose-text alternera-md">
+                  {AlterneraWeb.Markdown.prose(text)}
+                </div>
+                <div :if={not long?} class="alternera-prose-text text-sm">{text}</div>
               <% end %>
               <h3 :if={@request.source_text not in [nil, ""]}>In the asker's words</h3>
               <div :if={@request.source_text not in [nil, ""]} class="alternera-prose-text">
@@ -368,16 +378,30 @@ defmodule AlterneraWeb.GuestLive.Request do
                 >
                   Reply to {replied_to(@messages, message.reply_to_id)}
                 </p>
-                <div class="alternera-prose-text text-sm">{message.body}</div>
+                <div
+                  :if={ConversationPanel.markdown?(message)}
+                  class="alternera-prose-text alternera-md text-sm"
+                  id={"guest-message-body-#{message.id}"}
+                >
+                  {AlterneraWeb.Markdown.prose(message.body)}
+                </div>
+                <div
+                  :if={not ConversationPanel.markdown?(message)}
+                  class="alternera-prose-text text-sm"
+                  id={"guest-message-body-#{message.id}"}
+                >
+                  {message.body}
+                </div>
               </div>
               <.form for={%{}} as={:message} id="guest-request-post" phx-submit="post" class="mt-4">
-                <textarea
+                <RecordPage.prose_field
+                  id="guest-request-body"
                   name="body"
-                  rows="3"
-                  class="alternera-input w-full"
-                  placeholder="Write to the asker and the builder"
-                  aria-label="Your message"
-                ></textarea>
+                  label="Your message"
+                  empty="Write to the asker and the builder"
+                  composer
+                  send="sends it"
+                />
                 <div class="flex justify-end mt-2">
                   <button
                     type="submit"

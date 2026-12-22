@@ -200,7 +200,8 @@ Click it to open [**Quantum readiness**](app:/quantum-readiness) found to
 the system.
 
 **Overview** holds three short texts, **What it is**, **What we use it
-for** and **Good to know**, each edited in place the same way. **How it is
+for** and **Good to know**, each written in Markdown and edited in place
+(see [Writing in Markdown](requests.md#writing-in-markdown)). **How it is
 connected** is a picture of the clients and pipelines that called the
 system in the last 7 days; **See everything that touches it** under it
 opens **Connections**. **Who to talk to** lists the people with a part in

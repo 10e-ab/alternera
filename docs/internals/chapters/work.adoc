@@ -145,7 +145,11 @@ login). After a change it sends its LiveView `{:tasks_changed, scope}`.
 A task's title opens its page inside the panel
 (`Live.Components.TaskDetails`, the `open` assign, read again with
 `Tasks.details/3` after every change). Its fields save as they change
-(`save_task` on a form's change, the text fields on blur); the steps and
+(`save_task` on a form's change, the title on blur, the notes when their
+Markdown editor is left: `RecordPage.prose_field/1` with `name`, whose
+textarea is the form's `task[notes]`, see <<web-markdown-prose>>); the
+notes and the assistant's `result` are shown rendered by
+`AlterneraWeb.Markdown.prose/1`; the steps and
 Waits on save the whole list each time. Only
 someone who may `:edit` the task gets the inputs; anyone comments. On a
 request the panel sends `{:task_open, open?}`, and the page drops its

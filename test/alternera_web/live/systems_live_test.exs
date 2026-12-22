@@ -810,6 +810,66 @@ defmodule AlterneraWeb.SystemsLiveTest do
       assert system.what_it_is == nil
     end
 
+    test "a long text is Markdown: shown rendered, its source kept for the editor, saved in place",
+         ctx do
+      system!(ctx, "erp", [])
+      view = open(ctx.conn, "/systems/erp")
+
+      # Empty: the dashed box that starts the writing, the editor beside it.
+      assert has_element?(view, "#system-what-it-is[phx-hook=ProseEdit] #system-what-it-is-empty")
+      assert has_element?(view, "#system-what-it-is-editor [data-md=bold]")
+      assert has_element?(view, "#system-what-it-is-editor textarea[data-prose-fallback]")
+
+      text = """
+      ## Ledger
+      The **books**, see [the wiki](https://wiki.example/erp) and [orders](/systems/orders).
+
+      - one
+      - two
+
+      <script>alert(1)</script>
+      """
+
+      render_hook(view, "inline_save", %{"field" => "what_it_is", "value" => text})
+
+      {:ok, system} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+      assert system.what_it_is == text
+
+      refute has_element?(view, "#system-what-it-is-empty")
+      assert has_element?(view, "#system-what-it-is[data-markdown*='**books**']")
+      assert has_element?(view, "#system-what-it-is-shown.alternera-md h4", "Ledger")
+      assert has_element?(view, "#system-what-it-is-shown strong", "books")
+      assert has_element?(view, "#system-what-it-is-shown li", "two")
+
+      assert has_element?(
+               view,
+               ~s(#system-what-it-is-shown a[href="https://wiki.example/erp"][target=_blank][rel="noopener noreferrer"])
+             )
+
+      assert has_element?(view, ~s(#system-what-it-is-shown a[href="/systems/orders"]))
+      refute has_element?(view, "#system-what-it-is-shown script")
+      assert has_element?(view, "#system-what-it-is-shown", "<script>")
+    end
+
+    test "a reader sees the long text rendered, with no editor", ctx do
+      erp = system!(ctx, "erp", [])
+      {:ok, _system} = Systems.update(erp, ctx.admin, %{what_it_is: "Runs the *books*."})
+
+      viewer = create_user()
+      create_membership(viewer, ctx.tenant, "log_viewer")
+
+      viewer =
+        Ash.update!(viewer, %{current_tenant_id: ctx.tenant.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      view = open(log_in_user(build_conn(), viewer), "/systems/erp")
+
+      assert has_element?(view, "#system-what-it-is.alternera-md em", "books")
+      refute has_element?(view, "#system-what-it-is[phx-hook]")
+    end
+
     test "Rename changes the name and the key, warns of what still says them and moves the page",
          ctx do
       system!(ctx, "erp", [])

@@ -2923,9 +2923,6 @@ html:has([data-modal-panel]) {
   .alternera-editable:hover { background: var(--alternera-page-soft); }
   .alternera-editable:focus { background: var(--alternera-page-card); box-shadow: 0 0 0 2px var(--alternera-page-accent); }
   .alternera-editable:empty::before { content: attr(data-placeholder); color: var(--alternera-page-muted); }
-  /* A long-text answer opens three lines tall, so it does not read as a one-line field. */
-  .alternera-prose-text.alternera-editable:focus,
-  .alternera-prose-text.alternera-editable:empty { min-height: calc(3lh + 8px); padding-top: 4px; padding-bottom: 4px; }
   .alternera-saved { font-size: 12.5px; color: var(--alternera-page-muted); align-self: center; opacity: 0; transition: opacity .2s; white-space: nowrap; }
   .alternera-saved[data-on] { opacity: 1; }
   .alternera-inline-pick { position: relative; display: inline-block; }
@@ -2964,6 +2961,80 @@ html:has([data-modal-panel]) {
   .alternera-prose-empty { border: 1px dashed var(--alternera-page-line-strong); border-radius: 8px; padding: 12px 14px; color: var(--alternera-page-muted); font-size: 14px; max-width: 68ch; cursor: pointer; display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; margin-bottom: 12px; }
   .alternera-prose-empty:hover { border-color: var(--alternera-page-accent); color: var(--alternera-page-text); }
   .alternera-prose-empty .alternera-link-btn { margin-left: auto; white-space: nowrap; }
+  /* A long text written in Markdown (AlterneraWeb.Markdown), shown
+     rendered: its headings sit under the card's h3 as h4 and small
+     uppercase h5. */
+  .alternera-md { white-space: normal; color: var(--alternera-page-text); }
+  .alternera-md > :first-child { margin-top: 0; }
+  .alternera-md > :last-child { margin-bottom: 0; }
+  .alternera-md p { margin: 0 0 10px; }
+  .alternera-md h4 { font-size: 15.5px; font-weight: 650; margin: 18px 0 6px; }
+  .alternera-md h5 { font-size: 14px; font-weight: 650; margin: 14px 0 4px; color: var(--alternera-page-muted); text-transform: uppercase; letter-spacing: .04em; }
+  .alternera-md ul, .alternera-md ol { margin: 0 0 10px; padding-left: 1.4em; }
+  .alternera-md ul { list-style: disc; }
+  .alternera-md ol { list-style: decimal; }
+  .alternera-md li { margin: 3px 0; padding-left: 2px; }
+  .alternera-md li > ul, .alternera-md li > ol { margin-bottom: 0; }
+  .alternera-md li::marker { color: var(--alternera-page-muted); }
+  .alternera-md strong { font-weight: 650; }
+  .alternera-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .86em; padding: 1px 5px; border-radius: 4px; background: var(--alternera-page-soft); }
+  .alternera-md pre { margin: 0 0 10px; padding: 10px 12px; border-radius: 6px; background: var(--alternera-page-soft); font-size: 13px; line-height: 1.5; overflow-x: auto; white-space: pre; }
+  .alternera-md pre code { padding: 0; background: none; font-size: inherit; }
+  .alternera-md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--alternera-page-line-strong); color: var(--alternera-page-muted); }
+  .alternera-md hr { margin: 14px 0; border: 0; border-top: 1px solid var(--alternera-page-line); }
+  .alternera-md a { color: var(--alternera-page-accent); text-decoration: underline; text-underline-offset: 2px; }
+  .alternera-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 4px 0 12px; font-size: 14px; line-height: 1.5; }
+  .alternera-md th, .alternera-md td { border: 1px solid var(--alternera-page-line); padding: 5px 10px; text-align: left; vertical-align: top; }
+  .alternera-md th { font-weight: 600; background: var(--alternera-page-soft); }
+  /* A task's notes and result: the same Markdown at the panel's size. */
+  .alternera-task-text { font-size: 14px; line-height: 1.6; max-width: 72ch; }
+  /* Shown, editable: a click on it (not on a link) starts the editing. */
+  .alternera-md-read { cursor: text; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 4px 8px; transition: background .12s; }
+  .alternera-md-read:hover { background: var(--alternera-page-soft); }
+  .alternera-md-read:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: 0; }
+  .alternera-md-read a { cursor: pointer; }
+  /* The ProseEdit hook's states: data-editing swaps the shown text (or the
+     empty box) for the editor, data-editor="markdown" the textarea for
+     CodeMirror and its toolbar. */
+  .alternera-prose-field { position: relative; }
+  .alternera-prose-field:not([data-editing]) > .alternera-md-editor,
+  .alternera-prose-field[data-editing] > [data-prose-shown],
+  .alternera-prose-field[data-editing] > [data-prose-start] { display: none; }
+  .alternera-prose-field:not([data-editor="markdown"]) .alternera-md-toolbar,
+  .alternera-prose-field:not([data-editor="markdown"]) .alternera-md-cm,
+  .alternera-prose-field:not([data-editor="markdown"]) .alternera-md-keys,
+  .alternera-prose-field[data-editor="markdown"] .alternera-md-fallback { display: none; }
+  /* A composer (prose_field/1 with composer): the editor always shows, the
+     width of its form, framed thinly until it has the focus; inside the
+     conversation's composer card it takes that card's frame. */
+  .alternera-prose-field[data-composer] > .alternera-md-editor { display: block; max-width: none; margin: 0; box-shadow: 0 0 0 1px var(--alternera-page-line-strong); }
+  .alternera-prose-field[data-composer] > .alternera-md-editor:focus-within { box-shadow: 0 0 0 2px var(--alternera-page-accent); }
+  .alternera-prose-field[data-composer] { --alternera-md-min-height: calc(3 * 1.65em); }
+  .alternera-prose-field[data-composer] .alternera-md-fallback { min-height: calc(3lh + 22px); }
+  .alternera-composer .alternera-prose-field[data-composer] > .alternera-md-editor,
+  .alternera-composer .alternera-prose-field[data-composer] > .alternera-md-editor:focus-within { box-shadow: none; background: transparent; margin: -4px -4px 0; }
+  .alternera-composer:focus-within { border-color: var(--alternera-page-accent); }
+  /* New request's box (and the guest's): room for a pasted mail. */
+  #request-text, #guest-ask-text { --alternera-md-min-height: calc(8 * 1.65em); }
+  /* The Markdown editor (CodeMirror, lua_editor/markdown_editor.js, draws
+     the text itself) and its toolbar, sitting in the card. */
+  .alternera-md-editor { position: relative; max-width: calc(68ch + 16px); border-radius: 8px; box-shadow: 0 0 0 2px var(--alternera-page-accent); background: var(--alternera-page-card); margin: 0 -8px 12px; }
+  .alternera-md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--alternera-page-line); position: sticky; top: 0; background: var(--alternera-page-card); border-radius: 8px 8px 0 0; z-index: 5; }
+  .alternera-md-sep { width: 1px; height: 18px; background: var(--alternera-page-line); margin: 0 5px; }
+  .alternera-md-toolbar button[data-md] { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 5px; color: var(--alternera-page-muted); font-size: 14px; }
+  .alternera-md-toolbar button[data-md]:hover { background: var(--alternera-page-soft); color: var(--alternera-page-text); }
+  .alternera-md-toolbar button[data-md]:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: -2px; }
+  .alternera-md-toolbar button[aria-pressed="true"] { background: var(--alternera-page-accent-soft); color: var(--alternera-page-accent); }
+  .alternera-md-italic { font-family: Georgia, serif; }
+  .alternera-md-quote { font-family: Georgia, serif; font-size: 20px; line-height: 1; margin-top: 6px; }
+  .alternera-md-hint { font-size: 12px; color: var(--alternera-page-muted); padding-right: 4px; }
+  .alternera-md-fallback { display: block; width: 100%; min-height: calc(5lh + 22px); padding: 10px 14px 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--alternera-page-text); font: inherit; font-size: 15px; line-height: 1.65; resize: vertical; outline: none; }
+  .alternera-md-foot { display: flex; gap: 14px; flex-wrap: wrap; padding: 6px 14px 8px; border-top: 1px solid var(--alternera-page-line); font-size: 12px; color: var(--alternera-page-muted); }
+  .alternera-md-foot kbd { font-family: inherit; font-size: 11px; padding: 0 4px; border: 1px solid var(--alternera-page-line-strong); border-radius: 3px; }
+  .alternera-md-foot .grow { flex: 1; }
+  .alternera-md-linkpop { position: absolute; z-index: 30; width: 330px; padding: 10px; }
+  .alternera-md-linkpop label { display: block; font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 3px; }
+  .alternera-md-linknote { font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 8px; }
   .alternera-source { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--alternera-page-muted); background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); border-radius: 999px; padding: 3px 10px; margin-bottom: 18px; }
   .alternera-drafted { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--alternera-page-new-text); background: var(--alternera-page-accent-soft); border: 1px solid var(--alternera-page-accent); border-radius: 999px; padding: 1px 9px; }
   /* A request that keeps changing: under an answer, what changed it (a
@@ -3060,6 +3131,7 @@ html:has([data-modal-panel]) {
   .alternera-message-time { margin-left: auto; font-size: 12px; color: var(--alternera-page-muted); }
   .alternera-message-sub { font-size: 13px; color: var(--alternera-page-muted); margin: 0 0 6px; }
   .alternera-message-body { font-size: 14.5px; line-height: 1.6; margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+  .alternera-message-body.alternera-md { white-space: normal; }
   .alternera-message-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--alternera-page-muted); border-top: 1px solid var(--alternera-page-line); margin-top: 10px; padding-top: 10px; }
   .alternera-message-foot.alternera-suggestion { border-top: 0; margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--alternera-page-accent-soft); color: var(--alternera-page-text); }
   .alternera-message-foot .grow { flex: 1 1 16rem; }

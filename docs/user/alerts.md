@@ -261,7 +261,8 @@ shows on, how often it was used, how often it helped, and who checked it.
 An entry has a title, a sentence, a system, and five sections: **How to
 recognise it**, **Why it happens**, **What to do** (one step a line),
 **What not to do** and **How you know it is over**. Everything is edited
-in place; a new entry is saved by the first thing written into it, as a
+in place, the sections in Markdown (see [Writing in
+Markdown](requests.md#writing-in-markdown)); a new entry is saved by the first thing written into it, as a
 draft.
 
 A draft says so above it, with **Publish** and **Discard the draft**.

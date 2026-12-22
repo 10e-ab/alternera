@@ -198,7 +198,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
 
         {:noreply, socket |> load(entry.id) |> put_flash(:info, message)}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: publish of entry #{entry.id} failed: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The entry could not be published.")}
     end
   end
@@ -217,7 +218,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
          |> load(entry.id)
          |> put_flash(:info, "The additions were discarded; the entry is as it was.")}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: discard of entry #{entry.id} failed: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The draft could not be discarded.")}
     end
   end
@@ -227,7 +229,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
       {:ok, _entry} ->
         {:noreply, socket |> load(entry.id) |> saved()}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: take of entry #{entry.id} failed: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The addition could not be taken.")}
     end
   end
@@ -237,7 +240,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
       {:ok, _entry} ->
         {:noreply, load(socket, entry.id)}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: leave of entry #{entry.id} failed: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The addition could not be left out.")}
     end
   end
@@ -269,7 +273,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
              )
          )}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: failed to create an entry: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The entry could not be saved.")}
     end
   end
@@ -279,7 +284,8 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
       {:ok, _entry} ->
         {:noreply, socket |> load(entry.id) |> saved()}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Solved before: failed to save entry #{entry.id}: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "The entry could not be saved.")}
     end
   end

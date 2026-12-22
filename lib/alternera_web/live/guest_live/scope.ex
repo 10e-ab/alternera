@@ -446,9 +446,19 @@ defmodule AlterneraWeb.GuestLive.Scope do
     end
   end
 
-  @doc "A title from the first sentence of `text`, at most 80 characters."
+  @doc """
+  A title from the first sentence of `text`, at most 80 characters, its
+  Markdown marks taken off (`AlterneraWeb.Markdown.plain_line/1`).
+  """
   def title_of(text) do
-    first = text |> String.split(~r/(?<=[.!?])\s|\n/, parts: 2) |> hd() |> String.trim()
+    first =
+      text
+      |> String.split("\n", parts: 2)
+      |> hd()
+      |> AlterneraWeb.Markdown.plain_line()
+      |> String.split(~r/(?<=[.!?])\s/, parts: 2)
+      |> hd()
+
     if String.length(first) > 80, do: String.slice(first, 0, 77) <> "...", else: first
   end
 

@@ -136,6 +136,40 @@ defmodule AlterneraWeb.GuestPagesTest do
     refute has_element?(view, "#guest-system-numbers")
   end
 
+  test "the long texts are shown rendered from Markdown, with nothing to edit", ctx do
+    {:ok, _} =
+      Systems.update(ctx.erp, ctx.admin, %{
+        good_to_know: "Closed on **Sundays**, see [the wiki](https://wiki.example)."
+      })
+
+    {:ok, _} = Submissions.plan(ctx.orders, ctx.admin, %{decisions: "- Nightly\n- `orders` only"})
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/systems/erp")
+    assert has_element?(view, "#guest-good-to-know.alternera-md strong", "Sundays")
+
+    assert has_element?(
+             view,
+             ~s(#guest-good-to-know a[href="https://wiki.example"][target=_blank])
+           )
+
+    refute has_element?(view, "[phx-hook=ProseEdit]")
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+    view |> element("#guest-request-tabs button[phx-value-tab=decide]") |> render_click()
+    assert has_element?(view, "#guest-request-decisions li code", "orders")
+  end
+
+  test "the guest writes to the conversation in Markdown; it is shown rendered", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
+    view |> element("#guest-request-tabs button[phx-value-tab=talk]") |> render_click()
+    assert has_element?(view, "#guest-request-body[data-composer] textarea[name=body]")
+
+    view |> form("#guest-request-post", %{body: "Only **at night**."}) |> render_submit()
+
+    assert_push_event(view, "prose-reset", %{id: "guest-request-body"})
+    assert has_element?(view, "#guest-request-talk .alternera-md strong", "at night")
+  end
+
   test "the guest says yes with a note; it is on the request and in its conversation", ctx do
     {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
     assert has_element?(view, "#guest-request-status", "Waiting for your yes")

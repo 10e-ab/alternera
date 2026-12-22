@@ -21,6 +21,7 @@ defmodule AlterneraWeb.RequestLiveTest do
   alias Alternera.Testing.PipelineTestResult
   alias Alternera.Testing.PipelineTestRun
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.GuestLive.Scope
   alias AlterneraWeb.RequestLive.Components
 
   setup %{conn: conn} do
@@ -74,14 +75,35 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-row-#{stock.id}")
   end
 
+  test "a request's title is its first line as it reads, without Markdown marks", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/new")
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view
+             |> form("#request-start-form", %{text: "## Orders into the **ERP**\n\nEvery night."})
+             |> render_submit()
+
+    [_, id] = Regex.run(~r{/requests/([^?]+)}, to)
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, id)
+    assert request.title == "Orders into the ERP"
+    assert request.source_text =~ "## Orders"
+
+    # The guest's ask makes its title the same way.
+    assert Scope.title_of("# Orders **now**. And more") == "Orders now."
+  end
+
   test "Draft the request keeps the text and opens the page asking the assistant", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/new")
     assert has_element?(view, "#request-type-#{ctx.type.key}[aria-checked=true]")
 
+    # The box is the Markdown editor; the example goes into it.
+    assert has_element?(view, "#request-text[data-composer] textarea[name=text]")
     view |> element("#request-example") |> render_click()
+    assert_push_event(view, "prose-reset", %{id: "request-text", value: example})
+    assert example =~ "manual order entry"
 
     assert {:error, {:live_redirect, %{to: to}}} =
-             view |> form("#request-start-form") |> render_submit()
+             view |> form("#request-start-form", %{text: example}) |> render_submit()
 
     assert to =~ "draft=1"
     [_, id] = Regex.run(~r{/requests/([^?]+)}, to)
@@ -129,6 +151,23 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert request.description == "Paid orders become sales orders."
     assert request.answers["business_purpose"] == "Stop typing orders."
     assert request.drafted_fields == []
+
+    # A long answer is Markdown: stored as written, shown rendered.
+    render_hook(view, "inline_save", %{
+      "field" => "answer:business_purpose",
+      "value" => "Stop **typing** orders:\n\n- web shop\n- phone"
+    })
+
+    assert reload(ctx, request).answers["business_purpose"] ==
+             "Stop **typing** orders:\n\n- web shop\n- phone"
+
+    assert has_element?(view, "#request-answer-business_purpose-shown strong", "typing")
+    assert has_element?(view, "#request-answer-business_purpose-shown li", "phone")
+
+    assert has_element?(
+             view,
+             "#request-answer-business_purpose[data-field='answer:business_purpose']"
+           )
 
     view |> element("#request-tabs button[phx-value-tab=systems]") |> render_click()
 

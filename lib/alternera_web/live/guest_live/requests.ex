@@ -17,6 +17,7 @@ defmodule AlterneraWeb.GuestLive.Requests do
 
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.GuestLive.{Scope, System}
   alias AlterneraWeb.HomeLive
 
@@ -113,15 +114,16 @@ defmodule AlterneraWeb.GuestLive.Requests do
         <.callout :if={@error} kind={:error} id="guest-ask-error" class="mb-3">{@error}</.callout>
 
         <form id="guest-ask-form" phx-change="change" phx-submit="send">
-          <textarea
+          <RecordPage.prose_field
             id="guest-ask-text"
             name="text"
-            rows="8"
-            class="alternera-input w-full"
-            placeholder="For example: we want orders from the web shop to end up in the ERP by themselves …"
-            aria-label="What you need"
-            phx-debounce="300"
-          >{@text}</textarea>
+            value={@text}
+            label="What you need"
+            empty="For example: we want orders from the web shop to end up in the ERP by themselves …"
+            composer
+            send="sends it"
+            debounce="300"
+          />
 
           <div :if={@systems != []} class="mt-4" id="guest-ask-systems">
             <p class="text-sm font-medium mb-2">Which of your systems is it about?</p>

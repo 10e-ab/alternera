@@ -1502,8 +1502,10 @@ mechanisms, neither of which makes a turn wait on a browser.
 *Links.* The agent writes markdown links whose target is an `app:` path,
 as the user guide does; the system prompt lists the forms it may use. The
 sidebar renders an `:assistant` row as markdown
-(`AlterneraWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
-uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
+(`AlterneraWeb.Assistant.Markdown`, through the renderer the work
+module's long texts share, `AlterneraWeb.Markdown.to_html/2`, see
+<<web-markdown-prose,Long texts in Markdown>>):
+`EarmarkParser`, as the user guide uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
 quotes, tables; headings become bold paragraphs) with every attribute
 dropped, then serialised by `UserDocs.Html`, which escapes all text and
 attribute values. Raw HTML in the answer, which the parser passes through
@@ -1512,7 +1514,7 @@ is fetched. A link `AppLinks.agent_link/2` accepts becomes an in-app link
 (`data-phx-link="redirect"`, as the guide's `app:` links); every other
 link, external URLs included, stays the markdown the agent wrote. A table
 the agent writes straight under a line of text gets the blank line the
-parser needs before it (`Markdown.table_breaks/1`; code fences are left as
+parser needs before it (`AlterneraWeb.Markdown.table_breaks/1`; code fences are left as
 written), or its rows would show as text with `|` in them. The streamed
 text of a turn in progress goes through the same rendering. A link is
 accepted when its path

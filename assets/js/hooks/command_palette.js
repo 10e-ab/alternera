@@ -238,8 +238,11 @@ export function commandPaletteData() {
       // after the real one closes — then eats arrow keys and runs Enter.
       if (!this.$root.isConnected) return;
 
-      // Cmd+K / Ctrl+K — toggle Focus/Jump to, even from input fields
+      // Cmd+K / Ctrl+K — toggle Focus/Jump to, even from input fields,
+      // except in an editor that says Cmd+K is its own (data-keeps-mod-k:
+      // the Markdown editor, where it adds a link).
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        if (!this.open && e.target instanceof Element && e.target.closest("[data-keeps-mod-k]")) return;
         e.preventDefault();
         if (this.open) {
           this.close();

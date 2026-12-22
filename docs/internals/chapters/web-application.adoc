@@ -3834,7 +3834,7 @@ The Lua source of a Script step
 (`Plugins.Script.Editor`) is edited in CodeMirror 6, which
 lives in a third esbuild entry, `assets/js/lua_editor.js` (the
 `:lua_editor` profile, one classic script at
-`priv/static/assets/js/lua_editor.js`, about 120 KB gzipped), so `app.js`
+`priv/static/assets/js/lua_editor.js`, about 180 KB gzipped), so `app.js`
 does not carry it. The `LuaEditor` hook in `app.js`
 (`assets/js/hooks/lua_editor.js`) sits on the source `<textarea>` and,
 on its first mount in a page, appends a `<script>` with the URL from
@@ -4034,6 +4034,103 @@ reference that leads nowhere, a `required` name not among the
 `properties`, and a draft 4 or 6 `$schema`. It is a guide, not the
 check: the save still runs `SchemaRegistry.Validate`. `setError/2`
 leaves the linter's marks alone while the server reports no line.
+
+[[web-markdown-prose]]
+==== Long texts in Markdown
+
+The long texts of the work module (a request's long answers and its
+decisions, a system's and a person's three texts, a Solved before entry's
+sections, a document page, a task's notes and result) are stored as the text that was written and
+drawn by `RecordPage.prose_section/1` from Markdown. The brief, the
+Markdown download (`Alternera.Intakes.Markdown`), versions and the
+Changes view read the stored text as before.
+
+*Reading.* `AlterneraWeb.Markdown.prose/1` renders the text on the
+server: `EarmarkParser` (`gfm: true, breaks: true`, so every newline is a
+line break as in the plain text shown before), cut down to an allowlist
+of tags with every attribute dropped and serialised by `UserDocs.Html`,
+which escapes all text and attribute values. Raw HTML is shown as its
+text, an image as its Markdown. `#` and `##` become `h4`, `###` and below
+`h5`, so they sit under the card's `h3`. A link is live when its target
+is `http(s)://host…` (`target="_blank"`, `rel="noopener noreferrer"`) or
+a path in the app that starts with one `/` (not `//` or `/\`, which a
+browser reads as another host), navigated by LiveView
+(`data-phx-link="redirect"`); any other target, and one with white space
+or a control character in it (a browser drops a tab, so `/<TAB>/host`
+would be `//host`), is shown as the Markdown written (`prose_link/1`). The assistant's answers go through the same
+`to_html/2` with their own link rule and headings as bold paragraphs.
+The look is `.alternera-md` in `assets/css/app.css`. The guest request
+page renders the decisions and the long answers the same way.
+
+*Editing.* An editable section is one element on the `ProseEdit` hook
+(`assets/js/hooks/prose_edit.js`) with the rendered text
+(`data-prose-shown`, or the dashed `data-prose-start` box when empty),
+the Markdown in `data-markdown`, and the editor (`data-prose-editor`,
+`phx-update="ignore"`): toolbar, CodeMirror's place, a plain textarea,
+the hints and the link popover. A click on the text (not on a link, not
+a drag that selected some), Enter on it, or a click on the box sets
+`data-editing`, and the CSS swaps the text for the editor. CodeMirror is
+`createMarkdown` in the editor bundle
+(`assets/js/lua_editor/markdown_editor.js`), loaded as the code editor's
+is (`loadEditor`, `data-editor-src`) when the section mounts. It uses
+`markdownLanguage` and `markdownKeymap` from `@codemirror/lang-markdown`
+rather than `markdown()`, which would embed the HTML mode (with CSS and
+JavaScript, about 85 KB gzipped) and turn a pasted address into a link;
+the bundle grew by about 17 KB. Until the bundle has loaded, or if it
+fails, the textarea is the editor, with no toolbar
+(`data-editor="markdown"` marks CodeMirror's presence). The formatting
+commands are plain functions of an `EditorState`
+(`lua_editor/markdown_commands.js`): bold, italic and code wrap or unwrap
+the selection or the word at the caret, heading, lists and quote put a
+line mark on or off, Tab and Shift-Tab move a list item under the item
+above or back, and the toolbar's pressed buttons follow the syntax nodes
+around the caret. When the focus leaves the editor (the toolbar keeps it
+with `preventDefault` on `mousedown`), the text, without blank lines
+before it or space after it, is pushed as `inline_save` with `field`,
+`value` and every `data-value-*`, as `InlineEdit` pushes a one-line
+field; the LiveView saves and renders the new text, and `updated/0` takes
+the new `data-markdown` while nothing is being written. Escape ends the
+editing with the text put back; `record-refused` puts the old text back.
+`data-editing` and `data-editor` are kept out of patches with
+`ignoreAttributes`. The command palette takes Cmd/Ctrl+K on the window in
+the capture phase, before any editor; it leaves the key alone when the
+event comes from inside an element marked `data-keeps-mod-k`, which the
+Markdown editor is, so there it opens the link popover.
+
+A long text that is a field of a form (a task's notes,
+`RecordPage.prose_field/1` with `name`) is drawn the same way, but its
+textarea carries the name and is what the form posts: the hook stops the
+textarea's own `input` and `change` events from reaching LiveView's
+window listeners while the editing goes on, and when it ends writes a
+changed text into the textarea and dispatches one `input` event, so the
+form's `phx-change` runs once. Out of the editing the textarea holds the
+server's text, so a change to another field of the form posts it as it
+is.
+
+A composer (`prose_field/1` with `composer`, `data-composer` on the
+element: the conversation's message box in `ConversationPanel`, a task's
+comment and reply boxes in `TaskDetails`, a new task's notes in
+`TasksPanel`, the guest's message box, and the box of **New request**,
+`RequestLive.New`, and the guest's own) has no rendered state: the editor
+always shows and nothing is saved on blur. The hook makes CodeMirror once
+the bundle has loaded and the element is laid out (`offsetParent`), or,
+for a reply box hidden until **Reply** shows it, on the textarea's first
+`focusin` or on a `prose:focus` event (`JS.dispatch`). Every change of
+the text is written into the textarea with a bubbling `input` event, so
+the form's `phx-change` (the conversation's, after its `phx-debounce`)
+and its submit read the textarea as before; the hook does not hold these
+back. Mod-Enter calls `requestSubmit()` on the form, Escape blurs the
+editor. Because the editor is inside `phx-update="ignore"`, a re-render
+does not empty it: the LiveView does so after a successful send with
+`push_event("prose-reset", %{id: id, value: ""})`. A changed
+`data-placeholder` (the conversation's follows the kind of message and
+who said it) is set in place through a CodeMirror `Compartment`. A
+message is rendered as Markdown unless it is a `:mail` one
+(`ConversationPanel.markdown?/1`), which came from outside as plain text;
+the text a request was started from (`:pasted`) is written in New
+request's Markdown box, and a mail pasted there reads as plain paragraphs
+with its line breaks kept (`breaks: true`). **Paste an example mail**
+puts its text into the editor with `prose-reset`.
 
 [[web-editor-columns]]
 ==== The pipeline editor's collapsible columns

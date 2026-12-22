@@ -17,6 +17,7 @@ defmodule AlterneraWeb.ConversationLiveTest do
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
+  alias Alternera.SystemActor
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -87,6 +88,54 @@ defmodule AlterneraWeb.ConversationLiveTest do
 
     {:ok, requests, _html} = live(ctx.conn, "/systems/#{ctx.erp.id}?tab=requests")
     assert has_element?(requests, "#system-request-list", "Orders to the ERP")
+  end
+
+  test "a note is written in Markdown and shown rendered; an inbound mail reads as it was written",
+       ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+
+    # The composer is the Markdown editor, always open; its textarea is the
+    # form's message[body].
+    assert has_element?(view, "#request-messages-body[data-composer][phx-hook=ProseEdit]")
+    assert has_element?(view, "#request-messages-body textarea[name='message[body]']")
+
+    view
+    |> form("#request-messages-form", %{
+      "message" => %{"body" => "Check **the volume**:\n\n- orders\n- returns"}
+    })
+    |> render_submit()
+
+    assert_push_event(view, "prose-reset", %{id: "request-messages-body", value: ""})
+    assert has_element?(view, ".alternera-message .alternera-md strong", "the volume")
+    assert has_element?(view, ".alternera-message .alternera-md li", "returns")
+
+    view |> element("#request-messages-kind-said") |> render_click()
+    view |> element("#request-messages-how-mail") |> render_click()
+
+    view
+    |> form("#request-messages-form", %{
+      "message" => %{"who" => "Sam Cole", "subject" => "Re: Orders", "body" => "Fine by **us**."}
+    })
+    |> render_submit()
+
+    # A mail a member wrote down was written in the composer: Markdown.
+    {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    written = Enum.find(messages, &(&1.kind == :mail))
+    assert written.recorded_by
+    assert has_element?(view, "#message-body-#{written.id} strong", "us")
+
+    # A mail that came in from outside (added by the system, as
+    # Conversations.Inbound does) is plain text, shown as it was.
+    {:ok, inbound} =
+      Threads.add_message(ctx.tenant.id, SystemActor.new(), {:intake, ctx.request.id}, %{
+        kind: :mail,
+        author_name: "Sam Cole",
+        body: "Thanks,\n**not bold**"
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    assert has_element?(view, "p#message-body-#{inbound.id}", "**not bold**")
+    refute has_element?(view, "#message-body-#{inbound.id} strong")
   end
 
   test "an applied suggestion sets the answer and the page says where it came from", ctx do

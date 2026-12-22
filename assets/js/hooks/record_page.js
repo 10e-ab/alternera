@@ -1,61 +1,49 @@
 // Record pages (systems, people, requests, alerts): text edited in place
 // and the generated picture's export.
 //
-// InlineEdit: on a contenteditable element (phx-update="ignore", so a
-// re-render never takes the text from under the cursor). On blur, when the
-// text changed, it pushes `data-event` (default "inline_save") with
-// {field: data-field, value: text, ...data-value-*}. Enter ends a one-line
-// field (data-multiline absent); Escape puts the text back. Pasted content
-// goes in as plain text. The server answers with push_event("record-saved")
-// and the page's `.alternera-saved` mark (data-saved-for or the nearest)
-// shows "Saved" for a moment; a refusal comes back as "record-refused" with
-// the field and the old value, which is put back.
+// InlineEdit: a one-line text (a title, the sentence under it, a rail
+// value) on a contenteditable element (phx-update="ignore", so a re-render
+// never takes the text from under the cursor). On blur, when the text
+// changed, it pushes `data-event` (default "inline_save") with {field:
+// data-field, value: text, ...data-value-*}. Enter ends it; Escape puts
+// the text back. Pasted content goes in as plain text on one line. The
+// server answers with push_event("record-saved") and the page's
+// `.alternera-saved` mark (data-saved-for or the nearest) shows "Saved"
+// for a moment; a refusal comes back as "record-refused" with the field
+// and the old value, which is put back. A long text, in Markdown, is
+// ProseEdit's (prose_edit.js).
 //
 // PictureExport: on the picture card. Buttons inside with data-export="svg"
 // or "png" download the card's first <svg>, its colours inlined from the
 // page's computed styles, as a file named data-name.
 
-const readText = (el) => {
-  // innerText keeps the paragraphs a person sees; collapse what browsers add.
-  return el.innerText.replace(/ /g, " ").replace(/\n{3,}/g, "\n\n").trim();
-};
+import { inlinePayload } from "./prose_edit_state";
+
+const readText = (el) => el.innerText.replace(/\u00a0/g, " ").replace(/\s*\n\s*/g, " ").trim();
 
 export const InlineEdit = {
   mounted() {
     // The text arrives with no whitespace around it (phx-no-format on the
-    // element); a one-line field that has some is trimmed, so that a blank
-    // field is :empty and shows its placeholder.
+    // element); one that has some is trimmed, so that a blank field is
+    // :empty and shows its placeholder.
     if (!this.el.children.length && this.el.textContent !== this.el.textContent.trim()) {
       this.el.textContent = this.el.textContent.trim();
     }
     this.original = readText(this.el);
-    this.multiline = this.el.hasAttribute("data-multiline");
-    this.el.setAttribute("contenteditable", this.multiline ? "true" : "plaintext-only");
+    this.el.setAttribute("contenteditable", "plaintext-only");
     this.el.setAttribute("spellcheck", "false");
-
-    // An empty section shows a dashed box (data-starts=<this id>) instead;
-    // a click on it swaps it for this element and starts the writing.
-    this.starter = () => document.querySelector(`[data-starts="${this.el.id}"]`);
-    const starter = this.starter();
-    if (starter) {
-      starter.addEventListener("click", () => {
-        starter.style.display = "none";
-        this.el.classList.remove("hidden");
-        this.el.focus();
-      });
-    }
 
     this.el.addEventListener("paste", (event) => {
       event.preventDefault();
       const text = (event.clipboardData || window.clipboardData).getData("text/plain");
-      document.execCommand("insertText", false, this.multiline ? text : text.replace(/\s*\n\s*/g, " "));
+      document.execCommand("insertText", false, text.replace(/\s*\n\s*/g, " "));
     });
 
     this.el.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         this.el.innerText = this.original;
         this.el.blur();
-      } else if (event.key === "Enter" && !this.multiline) {
+      } else if (event.key === "Enter") {
         event.preventDefault();
         this.el.blur();
       }
@@ -63,20 +51,9 @@ export const InlineEdit = {
 
     this.el.addEventListener("blur", () => {
       const value = readText(this.el);
-      const box = this.starter();
-      if (value === "" && box) {
-        this.el.classList.add("hidden");
-        box.style.display = "";
-      }
       if (value === this.original) return;
-      const payload = { field: this.el.dataset.field, value };
-      for (const [key, val] of Object.entries(this.el.dataset)) {
-        if (key.startsWith("value") && key.length > 5) {
-          payload[key.charAt(5).toLowerCase() + key.slice(6)] = val;
-        }
-      }
       this.original = value;
-      this.pushEvent(this.el.dataset.event || "inline_save", payload);
+      this.pushEvent(this.el.dataset.event || "inline_save", inlinePayload(this.el.dataset, value));
     });
 
     this.handleEvent("record-refused", ({ field, value, id }) => {

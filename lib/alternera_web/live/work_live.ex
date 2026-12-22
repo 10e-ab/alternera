@@ -13,7 +13,7 @@ defmodule AlterneraWeb.WorkLive do
 
   The filter (`WorkLive.Filter`: search, whose, state, type, system and
   wanted by; the Tasks tab drops type) is kept in the address and narrows
-  the requests in the database and the tasks in memory; **New request** in its actions opens the start screen.
+  the requests in the database and the tasks in memory; **New request** in its actions opens the start screen, and on Tasks **New task** opens the task form.
   """
 
   use AlterneraWeb, :live_view
@@ -421,9 +421,22 @@ defmodule AlterneraWeb.WorkLive do
           <:action>
             <%!-- In the slot, not the panel's `refresh_event`: that attribute
                  drops this slot from the collapsed header, and New request
-                 with it. --%>
+                 (New task on Tasks) with it. --%>
             <.refresh_button id="work-refresh" phx-click="refresh" />
+            <%!-- On Tasks, New task opens the panel's own form (its
+                 open_add, as Add a task under the list does). --%>
+            <button
+              :if={@list == "tasks"}
+              type="button"
+              id="new-task"
+              phx-click={JS.push("open_add", target: "#work-tasks")}
+              class="alternera-btn alternera-filter-btn alternera-btn-primary"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New task</span>
+            </button>
             <.link
+              :if={@list != "tasks"}
               id="new-request"
               navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
               class="alternera-btn alternera-filter-btn alternera-btn-primary"

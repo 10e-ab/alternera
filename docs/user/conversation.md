@@ -36,7 +36,11 @@ Each message shows who said it, what kind it is, and when:
 - **In Alternera**, dashed: written by the assistant.
 
 The box under the messages adds one: write the text, pick **Note**,
-**Question** (on a request) or **Someone said**, and **Add**. You can
+**Question** (on a request) or **Someone said**, and **Add** (or press
+**⌘↩**, Ctrl+Enter). The text is Markdown, written with the same bar of
+marks as the long texts (see [Writing in
+Markdown](requests.md#writing-in-markdown)), and shown as it reads, as is the text a request was started from. A mail
+came from outside and is shown as it was written. You can
 delete a message you added; a tenant admin can delete any.
 
 ### Writing down what someone said
@@ -121,7 +125,8 @@ shows.
   they are, up to 10 MB each and five at a time. The name opens a download.
 - **Write a page** adds a page and opens it: a decision, a note for whoever
   comes next, an example. Its name and its text are edited in place and
-  saved as you leave them. A page the assistant wrote is marked **Drafted by
+  saved as you leave them; the text is Markdown (see [Writing in
+  Markdown](requests.md#writing-in-markdown)). A page the assistant wrote is marked **Drafted by
   the assistant** until someone changes it.
 - **Add the brief**, on a request, adds the request's brief as a document.
   It is drawn from the request each time it is opened, so it follows the
