@@ -83,6 +83,9 @@ defmodule Alternera.Mcp.WorkToolsTest do
   end
 
   test "plan_request checks sections and sets the estimate", ctx do
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders"})
+    pipeline_id = to_string(pipeline.id)
+
     assert {:ok,
             %{
               review: %{"request" => %{"state" => "checked"}},
@@ -101,7 +104,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
                      "starts_when" => "An order is paid",
                      "from" => "shop-id",
                      "to" => ["erp-id"],
-                     "pipeline_id" => "p-1",
+                     "pipeline_id" => pipeline_id,
                      "colour" => "red"
                    }
                  ]
@@ -118,7 +121,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
                "starts_when" => "An order is paid",
                "from" => ["shop-id"],
                "to" => ["erp-id"],
-               "pipeline_id" => "p-1"
+               "pipeline_id" => ^pipeline_id
              } = flow
            ] = request.flows
 

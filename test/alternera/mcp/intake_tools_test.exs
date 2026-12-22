@@ -145,6 +145,31 @@ defmodule Alternera.Mcp.IntakeToolsTest do
              )
 
     assert inspect(error) =~ "between"
+
+    # A pipeline new to the flows must be the tenant's: one of another
+    # tenant, or none at all, would mark the flow built.
+    elsewhere = PipelineFactory.insert_pipeline(%{tenant_id: TestHelpers.create_tenant().id})
+
+    for stranger <- [to_string(elsewhere.id), Ecto.UUID.generate(), "not-an-id"] do
+      assert {:error, error} =
+               run(
+                 :update_intake,
+                 %{intake: id, flows: flows ++ [%{"name" => "Odd", "pipeline_id" => stranger}]},
+                 ctx.tenant,
+                 ctx.admin
+               )
+
+      assert inspect(error) =~ "not a pipeline of this tenant"
+    end
+
+    # One the request already held is kept as it is, without a new check.
+    assert {:ok, _} =
+             run(
+               :update_intake,
+               %{intake: id, flows: flows ++ [%{"name" => "More"}]},
+               ctx.tenant,
+               ctx.admin
+             )
   end
 
   test "an unknown reference is refused by name", ctx do

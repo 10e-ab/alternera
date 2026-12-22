@@ -15,9 +15,16 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
   against the request's systems: a system taken out of the request and
   put back finds its lines again, and the picture draws only the ones
   present (`Alternera.Intakes.FlowPath`).
+
+  A flow's `pipeline_id` makes it built, so one that the change brings in
+  must name a pipeline of the request's tenant; one the request held
+  already stays, even if its pipeline is gone since.
   """
 
   use Ash.Resource.Change
+
+  require Ash.Query
+  require Logger
 
   @roles ~w(sends receives looked_up between other)
   @keys %{
@@ -54,7 +61,9 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
 
         case Enum.find(rows, &(field == :systems and &1["role"] not in [nil | @roles])) do
           nil ->
-            Ash.Changeset.force_change_attribute(changeset, field, rows)
+            changeset
+            |> Ash.Changeset.force_change_attribute(field, rows)
+            |> check_pipelines(field, rows)
 
           bad ->
             Ash.Changeset.add_error(changeset,
@@ -67,6 +76,49 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
         changeset
       end
     end)
+  end
+
+  # The pipelines new to the flows must be the tenant's.
+  defp check_pipelines(changeset, :flows, rows) do
+    held =
+      for %{"pipeline_id" => id} <- List.wrap(changeset.data.flows), into: MapSet.new(), do: id
+
+    new = for %{"pipeline_id" => id} <- rows, id not in held, uniq: true, do: id
+
+    case new -- tenant_pipelines(changeset, new) do
+      [] ->
+        changeset
+
+      unknown ->
+        Ash.Changeset.add_error(changeset,
+          field: :flows,
+          message: "pipeline %{ids} is not a pipeline of this tenant",
+          vars: [ids: Enum.join(unknown, ", ")]
+        )
+    end
+  end
+
+  defp check_pipelines(changeset, _field, _rows), do: changeset
+
+  defp tenant_pipelines(_changeset, []), do: []
+
+  defp tenant_pipelines(changeset, ids) do
+    tenant = Ash.Changeset.get_attribute(changeset, :tenant_id) || changeset.tenant
+    uuids = for id <- ids, {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
+
+    Alternera.Pipelines.Pipeline
+    |> Ash.Query.filter(id in ^uuids)
+    |> Ash.Query.select([:id])
+    |> Ash.read(tenant: tenant, authorize?: false)
+    |> case do
+      {:ok, pipelines} ->
+        found = MapSet.new(pipelines, &to_string(&1.id))
+        Enum.filter(ids, &(&1 in found))
+
+      {:error, error} ->
+        Logger.error("Reading the pipelines a request's flows name failed: #{inspect(error)}")
+        []
+    end
   end
 
   defp row(row, keys, lists) when is_map(row) do
