@@ -317,8 +317,8 @@ turned off carries an **Off** badge and is no longer given to the model:
 
 - a tool leaves the tool list and its calls are refused, for every MCP
   client in the tenant, as an edited description reaches them all (the
-  two the assistant asks you and proposes form values with have no
-  switch);
+  three the assistant asks you and proposes form values and pictures
+  with have no switch);
 - a page area adds no tools on its pages; they stay a `find_tools` away;
 - a guide topic is not served, and leaves the guide core's list of
   topics (unless you edited the core, which is served as you wrote it);
@@ -905,6 +905,19 @@ the form**. The agent cannot prepare the masking or redaction settings,
 which include what it may read itself. Because you save the form, the
 tenant's settings history shows the change as yours; the card in the
 conversation is the record that the agent prepared it.
+
+The agent prepares a system's or a person's picture the same way:
+initials, an icon, a colour, or an image you attached to a message in
+the conversation, such as a product's logo. Its card has **Open the
+picture with these values**, which opens the
+[system's](systems.md#its-picture) or the person's page with the
+picture dialog filled in. An attached image is cropped to a square by
+your browser there, as a file you choose is, so a wide logo loses its
+sides; the agent never reads or changes the image itself. Nothing is
+saved until you press **Save** in the dialog. Only the assistant in the
+sidebar can do this: a client that reaches the proxy's tools from
+outside has no dialog to open, and is not offered the tool. The agent
+cannot find an image on the internet; attach the file.
 
 ## Changing pipelines
 

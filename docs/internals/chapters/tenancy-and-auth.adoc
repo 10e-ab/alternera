@@ -1680,8 +1680,8 @@ checks.
 | Free by default: the assistant sidebar and its turns
   (`Assistant.Availability.licensed?/0`, read live), minting a
   conversation's API key (`Assistant.ConversationKey.mint/2` refuses with
-  `:not_licensed`), and the `assistant_permission` and
-  `propose_form_values` MCP tools. Only a `:features` override turns it
+  `:not_licensed`), and the `assistant_permission`,
+  `propose_form_values` and `propose_picture` MCP tools. Only a `:features` override turns it
   off.
 
 | `resources`

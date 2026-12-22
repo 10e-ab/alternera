@@ -742,10 +742,12 @@ defmodule AlterneraWeb.Router do
         :export_all,
         :import_validate,
         :import_apply,
-        # The assistant's permission prompt (spec 057) and form proposal
-        # (spec 058); McpNormalizeInput offers them to conversation keys only.
+        # The assistant's permission prompt (spec 057), form proposal
+        # (spec 058) and picture proposal; McpNormalizeInput offers them to
+        # conversation keys only.
         :assistant_permission,
-        :propose_form_values
+        :propose_form_values,
+        :propose_picture
         # The tools plugins add (`Pipelines.PluginTools`) are not listed:
         # McpNormalizeInput adds those of the plugins installed now.
       ],

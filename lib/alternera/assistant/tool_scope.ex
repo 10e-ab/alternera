@@ -5,8 +5,8 @@ defmodule Alternera.Assistant.ToolScope do
 
   `AlterneraWeb.Plugs.McpNormalizeInput` calls `narrow/3` for every MCP
   request after its feature gates. Any other key only loses the assistant's
-  own tools (`own_tools/0`: `assistant_permission` and
-  `propose_form_values`). A conversation key (an `Accounts.ApiKey` with
+  own tools (`own_tools/0`: `assistant_permission`,
+  `propose_form_values` and `propose_picture`). A conversation key (an `Accounts.ApiKey` with
   `conversation_id`) gets an allowlist, because the agent's proxy tools run
   without a permission card:
 
@@ -198,15 +198,18 @@ defmodule Alternera.Assistant.ToolScope do
     :switch_tenant
   ]
 
-  # The assistant's own tools: the permission prompt, and the form proposal
-  # (spec 058), which writes nothing and fills a form only on the user's
-  # click. Never offered to any other key.
-  @own_tools [:assistant_permission, :propose_form_values]
+  # The assistant's own tools: the permission prompt, the form proposal
+  # (spec 058) and the picture proposal, which write nothing and fill a
+  # form or the picture dialog only on the user's click. Never offered to
+  # any other key: a client outside the browser cannot use them.
+  @own_tools [:assistant_permission, :propose_form_values, :propose_picture]
 
   # Configuration work at the user's role, offered at every level.
   @offered [
     # Prepares a settings form for the user to check and save (spec 058).
     :propose_form_values,
+    # Prepares a system's or a person's picture the same way.
+    :propose_picture,
     # Pipelines, drafts and their versions
     :list_pipelines,
     # Search and references across every pipeline: configuration, and

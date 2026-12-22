@@ -948,8 +948,8 @@ the set, and `disable/3` and `enable/3` write it, with the overrides'
 policies and `NotByAssistant`. The readers: `McpNormalizeInput` drops a
 tenant's turned-off tools from the router's `:tools` allowlist after the
 feature gates and `ToolScope`, so AshAi neither lists nor runs them for
-any key (`assistant_permission` and `propose_form_values` are never
-dropped, and `ContextSwitch.Item` refuses a key naming them, so the
+any key (`assistant_permission`, `propose_form_values` and
+`propose_picture` are never dropped, and `ContextSwitch.Item` refuses a key naming them, so the
 Tools table shows them no switch); `ConversationServer` passes no area to the API turn when the
 page's area is off; `PipelineGuide.guide/3` answers an error for a
 turned-off topic and, for a core the tenant did not edit, builds the
@@ -1395,10 +1395,10 @@ that change who may do what (memberships, roles, accounts, tenants), that
 act on the installation rather than the tenant (the user directory, the
 tenant list, the installation's trusted roots and certificate blocklist,
 the Observatory's runs), `trigger_data_cleanup`, and
-`switch_tenant`. The assistant's own two tools, `assistant_permission` and
-`propose_form_values` (`ToolScope.own_tools/0`), are taken from every other
-key; the second is in `offered/0` and pre-approved, since it writes
-nothing. Behind
+`switch_tenant`. The assistant's own three tools, `assistant_permission`,
+`propose_form_values` and `propose_picture` (`ToolScope.own_tools/0`), are
+taken from every other key; the two proposals are in `offered/0` and
+pre-approved, since they write nothing. Behind
 that, `Assistant.Validations.NotByAssistant` on the tenant's `update` and
 `update_masking` refuses any change to the masking group made with a
 conversation key, and with `fields: :all` on every write of
@@ -1601,6 +1601,40 @@ the class survives the server's patches (`assistant:mark_filled` in
 `app.js`), until the user types in them, a save goes through without an
 error, or the user discards. Nothing is written until the page's own
 Save.
+
+*Picture proposals.* `propose_picture` prepares a system's or a person's
+picture the same way, for the picture dialog
+(`AlterneraWeb.Components.PictureSetting`) instead of a form.
+`Mcp.PictureProposal.prepare/4` reads the record as the user (a system
+by key or id, a person by id or exact name), refuses one the user could
+not save (`Pictures.can_set?/2`), and checks the kind, letters, icon and
+colour against `Landscape.Avatar`'s lists. `image` is `"latest"` or a
+file name among the `:image` attachments of the key's own conversation,
+read as the user under the attachment's read policy; the model sees an
+image's pixels but not its name, so a name that matches none is refused
+with the names there are. Only the attachment's id is kept: the server
+neither reads nor decodes the image. The proposal is stored with
+`ConversationServer.propose/2` under the form `picture.system` or
+`picture.person`, and its row carries the record's page in
+`input_preview`; the card links there with `assistant_fill`
+(`/systems/<id>` or `/people/<id>`, and only those two prefixes) and
+reads "Open the picture with these values".
+
+On the connected render the page calls `AssistantPictureFill.take/5`,
+which takes the proposal (`take_proposal/4`, as above), refuses one whose
+form or `record_id` is not this page's record or that the user may not
+edit, and sends the dialog the values (`send_update` with `proposal:`).
+The dialog opens on them with a notice that the assistant prepared it.
+For an image it renders `data-proposed-src="/assistant/attachments/<id>"`
+on the drop zone; the `PictureSetting` hook fetches it with the user's
+session (`AssistantAttachmentController`, which serves only the
+conversation's own user), crops it to the middle square at most 256 px
+wide as it does a chosen file (a GIF or WebP becomes a PNG; the
+upload-size limit does not apply, the result goes through
+`PictureFile.check/2` like any upload), and sends it as the `image`
+event. The dialog's Save is the only write, as the user. Because the
+crop happens in the browser and the tool is the assistant's own, an MCP
+client outside the browser cannot set a picture this way.
 
 === The sidebar
 

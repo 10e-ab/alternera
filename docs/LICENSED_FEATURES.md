@@ -737,7 +737,7 @@ an upgraded install included. The sidebar is super-admin only and checks the
 - `lib/alternera/assistant/conversation_key.ex` — `mint/2` refuses with
   `:not_licensed`
 - `lib/alternera_web/plugs/mcp_normalize_input.ex` — `gates/0` hides
-  `assistant_permission` and `propose_form_values`
+  `assistant_permission`, `propose_form_values` and `propose_picture`
 - `lib/alternera_web/live/admin_live.ex` — `assistant_page?/0` (the
   Assistant page for a super admin without `multi_user`)
 - Regression tests: `test/alternera/assistant/availability_test.exs`,

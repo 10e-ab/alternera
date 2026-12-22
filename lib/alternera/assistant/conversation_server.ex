@@ -97,6 +97,9 @@ defmodule Alternera.Assistant.ConversationServer do
   `outcome: :opened` (broadcast as `{:message_updated, …}`). Proposals live in
   this process only (at most 20, oldest dropped) and go with it, as a
   tenant switch does; a link to one that is gone says so on the page.
+  A picture proposal (`propose_picture`, `Mcp.PictureProposal`) is
+  stored the same way, with the record's page as its row's
+  `input_preview`: its card links there instead.
 
   ## Permission cards
 
@@ -779,7 +782,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
     proposal =
       prepared
-      |> Map.take([:form, :section, :label, :values, :changes])
+      |> Map.take([:form, :section, :label, :values, :changes, :path])
       |> Map.merge(%{
         id: proposal_id,
         tenant_id: state.conversation.tenant_id,
@@ -792,6 +795,9 @@ defmodule Alternera.Assistant.ConversationServer do
         kind: :proposal,
         tool_name: prepared.form,
         input_summary: fill_param(state.conversation.id, proposal_id),
+        # A proposal that opens on a record's page (a picture) names it;
+        # a settings form's opens on the tenant's Configuration tab.
+        input_preview: prepared[:path],
         result_preview: truncate(prepared.label),
         text: Enum.map_join(prepared.changes, "\n", &"#{&1.field}: #{&1.old} → #{&1.new}")
       })

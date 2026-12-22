@@ -228,7 +228,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ResourceTools` | Resource packages' records: listing resources, querying (a filter, or the Resources page's simple or advanced search), reading, creating, updating and deleting records, their change history and `run_resource_calculation`.
 | `ResourceSearchTools` | The Resources page's search fields and saved searches: describing, listing, reading, creating, updating, deleting and running them.
 | `TrustStoreTools` | The trusted roots and blocked certificates, installation-wide and per tenant, and checking and applying a trusted-roots update.
-| `AssistantTools` | `assistant_permission` and `propose_form_values`, which only the assistant calls (<<assistant>>).
+| `AssistantTools` | `assistant_permission`, `propose_form_values` and `propose_picture`, which only the assistant calls (<<assistant>>).
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
 | `AdminTools` | Clients, memberships, users, variables and authorization profiles.
@@ -754,7 +754,7 @@ The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
 `Features.scenarios_enabled?/0` is false, and the thirteen Observatory
 tools while `Features.observatory_enabled?/0` is false,
-`assistant_permission` and `propose_form_values` while the licence lacks
+`assistant_permission`, `propose_form_values` and `propose_picture` while the licence lacks
 `:assistant`, the eight resource tools (`ResourceTools.tools/0`) unless
 `Resources.available?/0` holds and `Resources.Registry.all/0` lists a
 resource, and a plugin's
@@ -765,13 +765,13 @@ callable; the flags are read on every request. After the flags,
 `Assistant.ToolScope.narrow/3` narrows the list for the authenticated key:
 the assistant's conversation key loses the secret-returning tools and, at
 its tenant's `assistant_data_access` level `:config_only`, every traffic
-tool; every other key loses `assistant_permission` and
-`propose_form_values`, which are also gated on
+tool; every other key loses `assistant_permission`,
+`propose_form_values` and `propose_picture`, which are also gated on
 the `:assistant` gate (<<assistant>>). Last, the tools the request's
 tenant turned off on its Assistant context page leave the list for every
 key alike: `ContextOverrides.disabled_names(tenant_id, "tool:")`, read
-once per request, less `assistant_permission` and `propose_form_values`,
-which are never dropped (<<assistant-context-switches>>); a call to one
+once per request, less `assistant_permission`, `propose_form_values` and
+`propose_picture`, which are never dropped (<<assistant-context-switches>>); a call to one
 is logged as refused. A `tools/call` to a tool left in the list is then
 checked for its choice arguments (`Mcp.ChoiceArguments.refusal/2`): an
 `:atom` argument, or an array of them, with `one_of`, given a word it

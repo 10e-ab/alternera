@@ -8,9 +8,10 @@ defmodule Alternera.Assistant.ContextSwitch.Item do
       `large-bodies` (never `guide:core`: the core is the guide's index);
     * `conventions` — the line about the tenant's conventions in
       `get_pipeline_text`'s and the tests' notes;
-    * `tool:<name>` — an MCP tool, never `assistant_permission` or
-      `propose_form_values`: the assistant asks the user and proposes form
-      values with them, so `McpNormalizeInput` keeps them for every key;
+    * `tool:<name>` — an MCP tool, never `assistant_permission`,
+      `propose_form_values` or `propose_picture`: the assistant asks the
+      user and proposes form values and pictures with them, so
+      `McpNormalizeInput` keeps them for every key;
     * `recipe:<slug>` — a recipe: shipped (`<slug>`), a plugin's
       (`<plugin id>/<slug>`) or the tenant's own (`tenant/<slug>`);
     * `migrate:<slug>` — a shipped migration guide (`<slug>`) or a
@@ -23,7 +24,7 @@ defmodule Alternera.Assistant.ContextSwitch.Item do
   """
 
   # A literal, as the regex call-site test asks.
-  @pattern ~r/\A(area:[a-z_]{1,40}|guide:(?!core\z)[a-z0-9_\-]{1,80}|conventions|tool:(?!(assistant_permission|propose_form_values)\z)[a-z0-9_]{1,80}|recipe:[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?|migrate:(?!tenant\/)[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?)\z/
+  @pattern ~r/\A(area:[a-z_]{1,40}|guide:(?!core\z)[a-z0-9_\-]{1,80}|conventions|tool:(?!(assistant_permission|propose_form_values|propose_picture)\z)[a-z0-9_]{1,80}|recipe:[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?|migrate:(?!tenant\/)[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?)\z/
 
   @doc "The pattern an item's key matches."
   @spec pattern() :: Regex.t()
@@ -36,8 +37,8 @@ defmodule Alternera.Assistant.ContextSwitch.Item do
   @spec refusal() :: String.t()
   def refusal do
     "is not an item that can be turned off (area:<area>, guide:<topic> other than " <>
-      "guide:core, conventions, tool:<name> other than assistant_permission and " <>
-      "propose_form_values, or recipe:<slug>)"
+      "guide:core, conventions, tool:<name> other than assistant_permission, " <>
+      "propose_form_values and propose_picture, or recipe:<slug>)"
   end
 
   @doc "Whether `item` is a key a switch may have."

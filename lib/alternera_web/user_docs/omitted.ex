@@ -35,7 +35,9 @@ defmodule AlterneraWeb.UserDocs.Omitted do
     {{:mcp_tool, :assistant_permission},
      "assistant: internal protocol tool, called by the coding agent, not by people"},
     {{:mcp_tool, :propose_form_values},
-     "assistant: prepares a form for the user, called by the coding agent, not by people"}
+     "assistant: prepares a form for the user, called by the coding agent, not by people"},
+    {{:mcp_tool, :propose_picture},
+     "assistant: prepares a picture for the user, called by the coding agent, not by people"}
   ]
 
   @doc """

@@ -27,6 +27,12 @@ defmodule Alternera.Mcp.AssistantTools do
   at once: nothing is written and nothing waits for the browser. Like
   `assistant_permission` it is for conversation keys only and gated on
   `:assistant`.
+
+  `propose_picture` prepares a system's or a person's picture the same
+  way (`Alternera.Mcp.PictureProposal`): its card opens the record's
+  page with the picture dialog filled in, an attached image is cropped by
+  the user's browser there, and the user saves it. It is for conversation
+  keys only, so only the assistant in the browser can use it.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -38,6 +44,7 @@ defmodule Alternera.Mcp.AssistantTools do
   alias Alternera.Assistant.Permissions
   alias Alternera.Assistant.UiForms
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.PictureProposal
   alias Alternera.Settings
 
   require Logger
@@ -119,6 +126,38 @@ defmodule Alternera.Mcp.AssistantTools do
         end
       end
     end
+
+    action :propose_picture, :map do
+      description "Prepares a system's or person's picture; the user saves it in its dialog."
+
+      argument :owner, :string, allow_nil?: false, description: "system or person"
+
+      argument :record, :string,
+        allow_nil?: false,
+        description: "A system's key or id, a person's id or name"
+
+      argument :kind, :string, description: "initials, icon (systems) or image"
+      argument :letters, :string, description: "A system's initials, up to 3"
+      argument :icon, :string, description: "A system's icon (a wrong one lists them)"
+      argument :colour, :string, description: "Background colour (a wrong one lists them)"
+
+      argument :image, :string,
+        description: "\"latest\" or the name of an image the user attached; the browser crops it"
+
+      run fn input, context ->
+        case ApiKey.from_actor(context.actor) do
+          %{conversation_id: conversation_id, tenant_id: tenant_id}
+          when is_binary(conversation_id) ->
+            args = Map.new(input.arguments, fn {key, value} -> {Atom.to_string(key), value} end)
+            propose_picture(conversation_id, tenant_id, context.actor, args)
+
+          _other ->
+            message = "propose_picture is only for the assistant's own key"
+            ErrorLog.log("propose_picture", message)
+            {:error, message}
+        end
+      end
+    end
   end
 
   policies do
@@ -126,7 +165,7 @@ defmodule Alternera.Mcp.AssistantTools do
       authorize_if always()
     end
 
-    policy action([:assistant_permission, :propose_form_values]) do
+    policy action([:assistant_permission, :propose_form_values, :propose_picture]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
   end
@@ -170,6 +209,53 @@ defmodule Alternera.Mcp.AssistantTools do
       {:error, reason} ->
         Logger.error(
           "Assistant proposal for conversation #{conversation_id} failed: #{inspect(reason)}"
+        )
+
+        {:error, "The proposal could not be stored."}
+    end
+  end
+
+  # Checked as the user (`PictureProposal`), stored by the conversation's
+  # running server like a form proposal; nothing is saved and no image is
+  # read: the card opens the record's page, where the browser does both.
+  defp propose_picture(conversation_id, tenant_id, actor, args) do
+    with {:ok, prepared} <- PictureProposal.prepare(conversation_id, tenant_id, actor, args),
+         server when is_pid(server) <- Conversations.lookup(conversation_id),
+         {:ok, _proposal_id} <- ConversationServer.propose(server, prepared) do
+      {:ok,
+       %{
+         "proposed" => Enum.map(prepared.changes, & &1.field),
+         "note" =>
+           "The sidebar shows the change with a button that opens the picture of " <>
+             "#{String.replace_prefix(prepared.label, "Picture of ", "")} filled in. " <>
+             "Nothing is saved until the user saves it there" <>
+             if(prepared.values["attachment_id"],
+               do: "; the user's browser crops the image to a square first.",
+               else: "."
+             )
+       }}
+    else
+      {:error, :not_stored} ->
+        Logger.error(
+          "Assistant picture proposal for conversation #{conversation_id} failed: its row was not stored"
+        )
+
+        {:error, "The proposal could not be stored."}
+
+      {:error, reason} when is_binary(reason) ->
+        Logger.warning("Assistant picture proposal refused: #{reason}")
+        {:error, "Nothing was proposed: #{reason}."}
+
+      nil ->
+        Logger.error(
+          "Assistant picture proposal for conversation #{conversation_id}: its server is not running"
+        )
+
+        {:error, "The assistant's conversation is not running; nothing was proposed."}
+
+      {:error, reason} ->
+        Logger.error(
+          "Assistant picture proposal for conversation #{conversation_id} failed: #{inspect(reason)}"
         )
 
         {:error, "The proposal could not be stored."}

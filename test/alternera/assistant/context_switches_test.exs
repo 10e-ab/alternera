@@ -79,6 +79,7 @@ defmodule Alternera.Assistant.ContextSwitchesTest do
             "guide:core",
             "tool:assistant_permission",
             "tool:propose_form_values",
+            "tool:propose_picture",
             "system_prompt",
             "area:",
             "tool:Bad Name",
@@ -258,6 +259,7 @@ defmodule Alternera.Assistant.ContextSwitchesTest do
       # Nor has the tool the assistant proposes form values with
       # (assistant_permission is not in the table at all).
       assert Enum.find(report.tools, &(&1.id == "tool:propose_form_values")).item == nil
+      assert Enum.find(report.tools, &(&1.id == "tool:propose_picture")).item == nil
       refute Enum.find(report.tools, &(&1.id == "tool:assistant_permission"))
       # A longer name that starts with one of them is a tool like any other.
       assert ContextSwitch.Item.valid?("tool:assistant_permission_x")

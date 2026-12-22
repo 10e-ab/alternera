@@ -2765,6 +2765,13 @@ defmodule Alternera.Mcp do
       """
     end
 
+    tool :propose_picture, Alternera.Mcp.AssistantTools, :propose_picture do
+      description """
+      Prepare a system's or person's picture (initials, icon, colour, or an attached
+      image) for the user to save in its dialog. Nothing is saved.
+      """
+    end
+
     # The tools plugins add (`Plugin.Provisional.Tools`), one per action of
     # `Mcp.PluginTools`, described by the plugin.
     for plugin_tool <- Alternera.Pipelines.PluginTools.all() do

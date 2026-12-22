@@ -226,7 +226,13 @@ export const PictureExport = {
 // size; a PNG or JPEG is cropped to its middle square and scaled to at
 // most 256 px, an SVG is sent as it is (the server cleans it). The result
 // goes to the component as base64 ("image"); a refusal as "image_refused".
+// A picture the assistant prepared names an image the user attached to the
+// conversation in data-proposed-src: it is fetched (same origin, the
+// user's own session) and cropped the same way, so the server never
+// decodes it. Such an image may also be a GIF or WebP, which becomes a
+// PNG, and the file limit does not apply: the cropped result is checked.
 const PICTURE_SIDE = 256;
+const PROPOSED_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 export const PictureSetting = {
   mounted() {
@@ -243,6 +249,34 @@ export const PictureSetting = {
       const file = event.dataTransfer && event.dataTransfer.files[0];
       if (file) this.take(file);
     });
+    this.takeProposed();
+  },
+  updated() {
+    this.takeProposed();
+  },
+  takeProposed() {
+    const src = this.el.dataset.proposedSrc;
+    if (!src || src === this.proposedSrc) return;
+    this.proposedSrc = src;
+    // The dialog was closed, another kind picked or a file chosen meanwhile.
+    const stale = () => !this.el.isConnected || this.el.dataset.proposedSrc !== src;
+    fetch(src, { credentials: "same-origin" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`status ${response.status}`);
+        return response.blob();
+      })
+      .then((blob) => {
+        if (stale()) return;
+        if (!PROPOSED_TYPES.includes(blob.type)) {
+          return this.refuse("The attached file is not a PNG, JPG, GIF or WebP image.");
+        }
+        this.crop(blob, blob.type === "image/jpeg" ? "image/jpeg" : "image/png");
+      })
+      .catch((error) => {
+        console.error("PictureSetting: the attached image could not be fetched", error);
+        if (stale()) return;
+        this.refuse("The attached image could not be read. Attach it again, or choose a file.");
+      });
   },
   refuse(reason) {
     this.pushEventTo(this.el, "image_refused", { reason });
@@ -263,6 +297,11 @@ export const PictureSetting = {
       reader.readAsDataURL(file);
       return;
     }
+    this.crop(file, file.type === "image/png" ? "image/png" : "image/jpeg");
+  },
+  // Crops `blob` to its middle square, at most PICTURE_SIDE wide, as `type`.
+  crop(blob, type) {
+    const reader = new FileReader();
     reader.onload = () => {
       const image = new Image();
       image.onload = () => {
@@ -284,13 +323,12 @@ export const PictureSetting = {
           out,
           out,
         );
-        const type = file.type === "image/png" ? "image/png" : "image/jpeg";
         this.send(canvas.toDataURL(type, 0.9).split(",")[1]);
       };
       image.onerror = () => this.refuse("The file could not be read as an image.");
       image.src = reader.result;
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   },
   send(data) {
     this.pushEventTo(this.el, "image", { data });

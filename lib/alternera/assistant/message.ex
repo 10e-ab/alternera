@@ -176,7 +176,7 @@ defmodule Alternera.Assistant.Message do
       public? true
       constraints max_length: 2048
 
-      description "A tool call's input as the agent sent it, indented JSON cut to the card's preview length."
+      description "A tool call's input as the agent sent it, indented JSON cut to the card's preview length; for a picture proposal, the page its card opens."
     end
 
     attribute :result_preview, :string do

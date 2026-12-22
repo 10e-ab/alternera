@@ -137,24 +137,35 @@ defmodule Alternera.Assistant.ToolScopeTest do
   end
 
   test "an ordinary key keeps every tool but the assistant's own" do
-    expected = @names -- [:assistant_permission, :propose_form_values]
+    expected = @names -- [:assistant_permission, :propose_form_values, :propose_picture]
     assert :assistant_permission in @names
     assert :propose_form_values in @names
-    assert ToolScope.own_tools() == [:assistant_permission, :propose_form_values]
+    assert :propose_picture in @names
+
+    assert ToolScope.own_tools() == [
+             :assistant_permission,
+             :propose_form_values,
+             :propose_picture
+           ]
+
     assert ToolScope.narrow(@names, %{conversation_id: nil}, :config_only) == expected
     assert ToolScope.narrow(@names, nil, :config_only) == expected
   end
 
-  test "a conversation key keeps the permission prompt and the form proposal" do
+  test "a conversation key keeps the permission prompt and the proposals" do
     narrowed = ToolScope.narrow(@names, %{conversation_id: Ecto.UUID.generate()}, :config_only)
 
     assert :assistant_permission in narrowed
     assert :propose_form_values in narrowed
+    assert :propose_picture in narrowed
   end
 
-  test "the form proposal runs without a card: it writes nothing" do
-    assert :propose_form_values in ToolScope.pre_approved()
-    refute :propose_form_values in ToolScope.needs_card()
+  test "the proposals run without a card: they write nothing" do
+    for tool <- [:propose_form_values, :propose_picture] do
+      assert tool in ToolScope.pre_approved()
+      refute tool in ToolScope.needs_card()
+      refute ToolScope.write_tool?("mcp__alternera__#{tool}")
+    end
   end
 
   test "config_only drops traffic and the never list" do

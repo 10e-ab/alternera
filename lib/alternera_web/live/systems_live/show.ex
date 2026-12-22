@@ -50,6 +50,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Testing.Environment
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.AssistantPictureFill
   alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.Components.PictureSetting
@@ -119,7 +120,19 @@ defmodule AlterneraWeb.SystemsLive.Show do
     tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
     period = if Map.has_key?(@periods, params["period"]), do: params["period"], else: "7d"
 
-    socket = assign(socket, tab: tab, open_task: params["task"])
+    socket =
+      socket
+      |> assign(tab: tab, open_task: params["task"])
+      |> AssistantPictureFill.take(
+        params["assistant_fill"],
+        socket.assigns.system,
+        [
+          owner: :system,
+          editable?: socket.assigns.can_admin,
+          component_id: "system-picture-setting"
+        ],
+        ~p"/systems/#{id}"
+      )
 
     socket =
       if period != socket.assigns.period or socket.assigns.period_calls == :loading,

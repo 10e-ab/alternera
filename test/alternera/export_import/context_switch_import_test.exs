@@ -173,8 +173,8 @@ defmodule Alternera.ExportImport.ContextSwitchImportTest do
       assert warning ==
                "assistant_switches: #{named} is not an item that can be turned off " <>
                  "(area:<area>, guide:<topic> other than guide:core, conventions, " <>
-                 "tool:<name> other than assistant_permission and propose_form_values, " <>
-                 "or recipe:<slug>); the section will not be imported"
+                 "tool:<name> other than assistant_permission, propose_form_values and " <>
+                 "propose_picture, or recipe:<slug>); the section will not be imported"
 
       assert {:ok, %{settings: %{failed: 1, errors: [error]}}} =
                Importer.apply_import(yaml, target.id, :update_existing, actor: admin)

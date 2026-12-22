@@ -385,7 +385,11 @@ shape, or a tinted shape with an icon or letters).
 opened by `open`; its `PictureSetting` hook crops and scales a dropped PNG
 or JPEG to a square of at most 256 px on a canvas, reads an SVG as it is,
 and pushes `image` with base64 bytes, which the component checks with
-`PictureFile.check/2` before it previews them. A save sends
+`PictureFile.check/2` before it previews them. A `proposal:` update
+(the assistant's `propose_picture`, <<assistant>>) opens it on prepared
+values, and an attached image named in `data-proposed-src` is fetched and
+cropped by the same hook; Save is disabled until that crop arrives or is
+refused, or another kind is picked. A save sends
 `{:picture_saved, record}` to the page; the guest layout handles it with a
 `handle_info` hook attached by `GuestAuth`.
 

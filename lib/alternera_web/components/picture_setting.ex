@@ -58,19 +58,49 @@ defmodule AlterneraWeb.Components.PictureSetting do
   end
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, open: false, error: nil)}
+  def mount(socket),
+    do: {:ok, assign(socket, open: false, error: nil, proposed_src: nil, from_assistant: false)}
 
+  # A picture the assistant prepared (`AlterneraWeb.AssistantPictureFill`):
+  # the dialog opens with its values. An attached image is named by its
+  # address for the browser to fetch and crop (`proposed_src`); until that
+  # arrives as an "image" event, the draft keeps the stored image and Save
+  # is disabled, or it would save the old picture.
   @impl true
+  def update(%{proposal: values}, socket) do
+    draft =
+      socket.assigns.record
+      |> draft()
+      |> Map.merge(Map.take(values, ["kind", "letters", "icon", "colour"]))
+
+    src =
+      case values["attachment_id"] do
+        id when is_binary(id) -> ~p"/assistant/attachments/#{id}"
+        nil -> nil
+      end
+
+    {:ok,
+     assign(socket, open: true, error: nil, draft: draft, proposed_src: src, from_assistant: true)}
+  end
+
   def update(assigns, socket) do
     {:ok, socket |> assign(assigns) |> assign_new(:draft, fn -> draft(assigns.record) end)}
   end
 
   @impl true
   def handle_event("open", _params, socket) do
-    {:noreply, assign(socket, open: true, error: nil, draft: draft(socket.assigns.record))}
+    {:noreply,
+     assign(socket,
+       open: true,
+       error: nil,
+       draft: draft(socket.assigns.record),
+       proposed_src: nil,
+       from_assistant: false
+     )}
   end
 
-  def handle_event("close", _params, socket), do: {:noreply, assign(socket, open: false)}
+  def handle_event("close", _params, socket),
+    do: {:noreply, assign(socket, open: false, proposed_src: nil)}
 
   def handle_event("kind", %{"kind" => kind}, socket), do: {:noreply, put(socket, "kind", kind)}
   def handle_event("icon", %{"icon" => icon}, socket), do: {:noreply, put(socket, "icon", icon)}
@@ -83,7 +113,9 @@ defmodule AlterneraWeb.Components.PictureSetting do
 
   def handle_event("reset", _params, socket) do
     draft = %{socket.assigns.draft | "kind" => "initials", "letters" => "", "colour" => ""}
-    {:noreply, assign(socket, draft: Map.merge(draft, %{"image" => nil, "src" => nil}))}
+
+    {:noreply,
+     assign(socket, draft: Map.merge(draft, %{"image" => nil, "src" => nil}), proposed_src: nil)}
   end
 
   def handle_event("image", %{"data" => base64}, socket) do
@@ -100,21 +132,21 @@ defmodule AlterneraWeb.Components.PictureSetting do
           "src" => src
         })
 
-      {:noreply, assign(socket, draft: draft, error: nil)}
+      {:noreply, assign(socket, draft: draft, error: nil, proposed_src: nil)}
     else
       {:error, reason} when is_binary(reason) ->
         Logger.warning("Picture setting: an upload was refused: the image #{reason}")
-        {:noreply, assign(socket, error: "The image #{reason}.")}
+        {:noreply, assign(socket, error: "The image #{reason}.", proposed_src: nil)}
 
       :error ->
         Logger.warning("Picture setting: an upload did not arrive as base64")
-        {:noreply, assign(socket, error: "The image could not be read.")}
+        {:noreply, assign(socket, error: "The image could not be read.", proposed_src: nil)}
     end
   end
 
   def handle_event("image_refused", %{"reason" => reason}, socket) do
     Logger.warning("Picture setting: the browser refused a file: #{reason}")
-    {:noreply, assign(socket, error: reason)}
+    {:noreply, assign(socket, error: reason, proposed_src: nil)}
   end
 
   def handle_event("save", _params, socket) do
@@ -235,6 +267,14 @@ defmodule AlterneraWeb.Components.PictureSetting do
         on_cancel_target={@myself}
       >
         <:body>
+          <.callout :if={@from_assistant} id={"#{@id}-assistant"} kind={:info} class="mb-4">
+            <:title>The assistant prepared this picture</:title>
+            <p class="text-sm">
+              {if @proposed_src && @kind == "image",
+                do: "Your browser is cropping the image you attached to a square. ",
+                else: ""}Check it, then save; nothing is saved until you do.
+            </p>
+          </.callout>
           <p class="alternera-page-note mb-4">
             {if @system?,
               do:
@@ -375,6 +415,7 @@ defmodule AlterneraWeb.Components.PictureSetting do
                   phx-target={@myself}
                   data-owner={if @system?, do: "system", else: "person"}
                   data-limit={@limit * 1024}
+                  data-proposed-src={@proposed_src}
                 >
                   <.alternera_avatar :if={@current_image} picture={@current_image} size="md" />
                   <div>
@@ -424,6 +465,7 @@ defmodule AlterneraWeb.Components.PictureSetting do
           <.alternera_button
             id={"#{@id}-save"}
             variant="primary"
+            disabled={@proposed_src != nil and @kind == "image"}
             phx-click="save"
             phx-target={@myself}
           >

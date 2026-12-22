@@ -47,6 +47,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Tasks
   alias Alternera.Work.Waiting
+  alias AlterneraWeb.AssistantPictureFill
   alias AlterneraWeb.Components.MailChoices
   alias AlterneraWeb.Components.PictureSetting
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -119,7 +120,21 @@ defmodule AlterneraWeb.PeopleLive.Show do
         else: load_person(socket, id)
 
     tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
-    {:noreply, assign(socket, :tab, tab)}
+    %{person: person, current_user: user, can_admin: can_admin} = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(:tab, tab)
+     |> AssistantPictureFill.take(
+       params["assistant_fill"],
+       person,
+       [
+         owner: :person,
+         editable?: person && picture_editable?(person, user, can_admin),
+         component_id: "person-picture-setting"
+       ],
+       ~p"/people/#{id}"
+     )}
   end
 
   @impl true

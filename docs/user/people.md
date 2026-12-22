@@ -82,7 +82,10 @@ the browser and stored small (256 px). A colour means nothing. **Back to
 initials** removes the photo; deleting the person deletes it too. An
 admin sets anyone's picture, a person with a login their own, and a guest
 theirs under **My picture** in their menu. No picture is looked up
-elsewhere by the address.
+elsewhere by the address. The
+[assistant](assistant.md#links-and-prepared-settings) can prepare a
+person's picture, from a photo you attach, for you to save in the same
+dialog.
 
 **Systems and roles** lists the person's part in each system with what it
 means and since when. Click the part to change it, or **No part** to take

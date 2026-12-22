@@ -195,6 +195,10 @@ with. The dialog shows the picture at the sizes it is drawn at, and
 **Save** keeps it; **Cancel**, the ×, or Escape leave it as it was.
 Pictures stay inside this installation: nothing is looked up elsewhere.
 
+The [assistant](assistant.md#links-and-prepared-settings) can prepare a
+picture for you, including from an image you attach to your message,
+and you save it in this dialog.
+
 **Connections** lists:
 
 - **Flows that call it**: the pipelines that ran on calls to it in the

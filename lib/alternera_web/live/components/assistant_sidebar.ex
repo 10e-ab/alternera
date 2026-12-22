@@ -1820,20 +1820,23 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
         id={"assistant-proposal-opened-#{@row.id}"}
         class="mt-2 inline-flex items-center gap-1 text-gray-600 dark:text-gray-400"
       >
-        <.icon name="hero-check" class="w-3 h-3" /> Opened in the form
+        <.icon name="hero-check" class="w-3 h-3" />
+        {if @row.input_preview, do: "Opened in the picture dialog", else: "Opened in the form"}
       </p>
       <.link
         :if={@tenant_id && @row.input_summary && @row.outcome != :opened}
         id={"assistant-proposal-open-#{@row.id}"}
-        navigate={
-          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "settings", assistant_fill: @row.input_summary]}"
-        }
+        navigate={proposal_path(@tenant_id, @row)}
         class="mt-2 inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-400 hover:underline"
       >
-        Open the form with these values <.icon name="hero-arrow-right" class="w-3 h-3" />
+        {if @row.input_preview,
+          do: "Open the picture with these values",
+          else: "Open the form with these values"} <.icon name="hero-arrow-right" class="w-3 h-3" />
       </.link>
       <p :if={@row.outcome != :opened} class="mt-1 text-gray-500 dark:text-gray-400">
-        Nothing is saved until you save the form.
+        {if @row.input_preview,
+          do: "Nothing is saved until you save the picture.",
+          else: "Nothing is saved until you save the form."}
       </p>
     </div>
     """
@@ -1868,6 +1871,16 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     </.callout>
     """
   end
+
+  # A settings form opens on the tenant's Configuration tab; a picture on
+  # its record's page (the row's `input_preview`, a path the server built
+  # from the record's id), with the picture dialog filled in.
+  defp proposal_path(_tenant_id, %{input_preview: "/" <> _ = path, input_summary: fill})
+       when binary_part(path, 0, 9) == "/systems/" or binary_part(path, 0, 8) == "/people/",
+       do: path <> "?" <> URI.encode_query(assistant_fill: fill)
+
+  defp proposal_path(tenant_id, %{input_summary: fill}),
+    do: ~p"/tenants/#{tenant_id}?#{[tenants_tab: "settings", assistant_fill: fill]}"
 
   attr :queue, :map, required: true
   attr :running?, :boolean, required: true

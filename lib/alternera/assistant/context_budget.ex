@@ -190,8 +190,14 @@ defmodule Alternera.Assistant.ContextBudget do
     # update_reverse_site's key_exchange_client, a site's own client key
     # exchange setting in one argument with its description cut to the
     # minimum; about 340 bytes.
-    config_only: %{tools: 201_950, count: 279},
-    masked: %{tools: 240_350, count: 321},
+    # 202,850 and 241,250, 280 and 322 on 2026-12-21: propose_picture,
+    # the assistant's own tool that prepares a system's or a person's
+    # picture for the user to save in its dialog (`Mcp.PictureProposal`);
+    # the user's browser crops an attached image, so the assistant has no
+    # other way to set one. Seven short arguments, about 800 bytes
+    # (202,749 and 241,154 measured).
+    config_only: %{tools: 202_850, count: 280},
+    masked: %{tools: 241_250, count: 322},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
