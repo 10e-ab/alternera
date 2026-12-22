@@ -111,12 +111,18 @@ defmodule Alternera.Intakes.Owners do
           end
       end
 
-    for entry <- entries,
-        do: %{
-          id: entry["id"],
-          role: entry["role"] || "other",
-          name: Map.get(names, entry["id"], @removed_system)
-        }
+    flow_systems(intake, names)
+  end
+
+  @doc """
+  The request's systems as `flow_systems/1` gives them, named from `names`
+  (a system id to its name) where the caller has read them already.
+  """
+  @spec flow_systems(map(), %{optional(String.t()) => String.t()}) :: [map()]
+  def flow_systems(intake, names) do
+    for %{"id" => id} = entry <- intake.systems || [],
+        is_binary(id),
+        do: %{id: id, role: entry["role"] || "other", name: Map.get(names, id, @removed_system)}
   end
 
   defp systems(tenant_id, ids) do

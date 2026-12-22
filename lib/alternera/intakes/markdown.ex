@@ -213,13 +213,7 @@ defmodule Alternera.Intakes.Markdown do
 
   # Each flow with its path and whether it is built yet.
   defp flows(%{flows: [_ | _] = flows} = intake, names) do
-    systems =
-      for %{"id" => id} = system <- intake.systems,
-          do: %{
-            id: id,
-            role: system["role"] || "other",
-            name: Map.get(names, id, Owners.removed_system())
-          }
+    systems = Owners.flow_systems(intake, names)
 
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->
