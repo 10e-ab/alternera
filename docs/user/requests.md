@@ -71,8 +71,9 @@ phone, a list above the page). **The request** holds what was asked:
 - **Technical details**: the answers whose section is **Technical
   details**.
 
-On each of the three, a long answer is a paragraph edited in place and
-any other answer a row saved as you change it. An answer that is
+On each of the three, a long answer is a text edited in place, written in
+Markdown (see [Writing in Markdown](#writing-in-markdown)), and any other
+answer a row saved as you change it. An answer that is
 required and still empty says so, and the dot beside the tab's name turns
 orange.
 **Talk** holds the conversation:
@@ -105,6 +106,53 @@ given value; a question not shown is not required.
 **Submit** is offered while the request is a draft, and says how many
 required answers are missing; it can be pressed only when none are. A
 refused submit marks the answers to fix and changes nothing.
+
+## Writing in Markdown
+
+The long texts of the work module (a request's long answers and its
+decisions, the three texts on a [system's](systems.md#a-systems-page) and
+a [person's](people.md#a-persons-page) page, a **Solved before** entry,
+a page under **Files**, a task's **More about it**) are written in Markdown and shown as they read:
+paragraphs, headings, lists, code, quotes, tables and links. Click the
+text to write in it (a click on a link in it follows the link); an empty
+one shows a dashed box with **Write it**. The text is saved when you click
+away from it, and the page shows **Saved**; **Esc** puts back what was
+there.
+
+While you write, the marks stay in the text but dimmed, and headings,
+bold and code already look like themselves. The bar above the text puts
+the marks in for you:
+
+| To get | Type | Or press |
+|---|---|---|
+| **bold** | `**bold**` | ⌘B (Ctrl+B) |
+| *italic* | `*italic*` | ⌘I (Ctrl+I) |
+| a heading | `## Heading` on a line of its own | |
+| a bulleted list | `- ` at the start of each line | |
+| a numbered list | `1. ` at the start of each line | |
+| a quote | `> ` at the start of the line | |
+| a link | `[text](https://example.com)` | ⌘K (Ctrl+K) |
+| `code` | `` `code` `` | ⌘E (Ctrl+E) |
+| a code block | a line of three backticks before and after it | |
+| a table | rows of cells between `\|`, the second row `\|---\|---\|` | |
+
+**Enter** on a list line starts the next item, and **Tab** and
+**Shift+Tab** move an item in and out. The link button and ⌘K open a small
+box for the text and the address: a web address (`https://…`, opened in a
+new tab) or a page in Alternera (`/systems/…`). Other addresses are shown
+as the text that was written. Pictures are shown as their Markdown, and
+HTML in the text as the text it is. Pasted text goes in as plain text.
+
+What is stored is the text as written, so the brief, the Markdown
+download, the versions and the changes of a request show the same
+Markdown.
+
+The text you start a request from on [**New request**](app:/requests/new),
+notes, questions and what someone said in a
+[conversation](conversation.md), comments and replies on a task, and a
+new task's **More about it** are Markdown too. Their box is always open,
+with the same bar; **⌘↩** (Ctrl+Enter) adds what you wrote, and the box
+empties for the next one.
 
 ## The status of a request
 

@@ -36,6 +36,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
 
@@ -73,6 +74,13 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
     {:ok, socket}
   end
+
+  # The box a comment was written in (TaskDetails' activity): a reply's
+  # under its comment, else the task's comment box.
+  defp comment_box(_socket, reply_to) when is_binary(reply_to) and reply_to != "",
+    do: "reply-body-#{reply_to}"
+
+  defp comment_box(socket, _reply_to), do: "#{socket.assigns.id}-task-comment-body"
 
   defp tell_if_open(socket) do
     if socket.assigns.open, do: tell_open(socket, true)
@@ -144,8 +152,10 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   # ---- Events -------------------------------------------------------------
 
   @impl true
+  # Add a task under the list, or Work's New task: a task open in the panel
+  # closes, so the form is there to write in.
   def handle_event("open_add", _params, socket),
-    do: {:noreply, socket |> with_people() |> assign(:adding, true)}
+    do: {:noreply, socket |> close() |> with_people() |> assign(adding: true, error: nil)}
 
   def handle_event("open_task", %{"task" => id}, socket) do
     socket = socket |> with_people() |> assign(finishing: nil, error: nil) |> open(id)
@@ -208,7 +218,11 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     else
       case Tasks.comment(task, socket.assigns.current_user, text, comment["reply_to"]) do
         {:ok, _entry} ->
-          {:noreply, socket |> assign(:error, nil) |> load_open()}
+          {:noreply,
+           socket
+           |> assign(:error, nil)
+           |> load_open()
+           |> push_event("prose-reset", %{id: comment_box(socket, comment["reply_to"]), value: ""})}
 
         {:error, error} ->
           Logger.error("Tasks: failed to comment on #{task.id}: #{inspect(error)}")
@@ -811,9 +825,25 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
           phx-target={@myself}
         >
           <label class="block text-sm font-medium mb-1" for={"#{@id}-title"}>What to do</label>
-          <input id={"#{@id}-title"} name="task[title]" class="alternera-input w-full" required />
-          <label class="block text-sm font-medium mt-3 mb-1" for={"#{@id}-notes"}>More about it</label>
-          <textarea id={"#{@id}-notes"} name="task[notes]" rows="2" class="alternera-input w-full"></textarea>
+          <%!-- The form opens under the list (Add a task) or from Work's
+               New task at the top of the page: its first field takes the
+               focus, which brings it into view. --%>
+          <input
+            id={"#{@id}-title"}
+            name="task[title]"
+            class="alternera-input w-full"
+            required
+            phx-mounted={JS.focus()}
+          />
+          <p class="block text-sm font-medium mt-3 mb-1" aria-hidden="true">More about it</p>
+          <RecordPage.prose_field
+            id={"#{@id}-notes"}
+            name="task[notes]"
+            label="More about it"
+            empty="What to do, where, for whom"
+            composer
+            send="adds the task"
+          />
           <div class="flex flex-wrap gap-3 mt-3">
             <div>
               <label class="block text-sm font-medium mb-1" for={"#{@id}-who"}>Who does it</label>

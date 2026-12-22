@@ -28,6 +28,7 @@ defmodule AlterneraWeb.RequestLive.New do
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.Systems
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -123,8 +124,16 @@ defmodule AlterneraWeb.RequestLive.New do
   def handle_event("change", %{"text" => text}, socket),
     do: {:noreply, assign(socket, :text, text)}
 
-  def handle_event("example", _params, socket),
-    do: {:noreply, assign(socket, :text, String.trim(@example))}
+  # The editor keeps its own text (phx-update="ignore"): the example is
+  # put into it with "prose-reset".
+  def handle_event("example", _params, socket) do
+    text = String.trim(@example)
+
+    {:noreply,
+     socket
+     |> assign(:text, text)
+     |> push_event("prose-reset", %{id: "request-text", value: text})}
+  end
 
   def handle_event("draft", %{"text" => text}, socket) do
     text = String.trim(text)
@@ -191,7 +200,9 @@ defmodule AlterneraWeb.RequestLive.New do
 
   # The first line, cut at a word, as a working title the draft replaces.
   defp title_from(text) do
-    line = text |> String.split("\n", parts: 2) |> hd() |> String.trim()
+    # The first line as it reads: a heading's `#` or a bold's `**` is not
+    # part of the title.
+    line = text |> String.split("\n", parts: 2) |> hd() |> AlterneraWeb.Markdown.plain_line()
 
     if String.length(line) <= 80,
       do: line,
@@ -228,15 +239,18 @@ defmodule AlterneraWeb.RequestLive.New do
         <.callout :if={@error} kind={:error} id="request-start-error" class="mb-3">{@error}</.callout>
 
         <form id="request-start-form" phx-change="change" phx-submit="draft">
-          <textarea
+          <%!-- Markdown, as the request's first message is shown; the
+               editor's textarea is the form's text. --%>
+          <RecordPage.prose_field
             id="request-text"
             name="text"
-            rows="8"
-            class="alternera-input w-full"
-            placeholder="For example: we want orders from the web shop to end up in the ERP by themselves …"
-            aria-label="What you need"
-            phx-debounce="300"
-          >{@text}</textarea>
+            value={@text}
+            label="What you need"
+            empty="For example: we want orders from the web shop to end up in the ERP by themselves …"
+            composer
+            send="drafts the request"
+            debounce="300"
+          />
 
           <div class="flex flex-wrap items-center gap-3 mt-3">
             <div

@@ -6,7 +6,9 @@
 // step's routes written here (`"camel_yaml"`, on the same hook). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
-// mounts. It publishes `window.AlterneraLuaEditor.create` for the hook.
+// mounts. It publishes `window.AlterneraLuaEditor.create` for the hook,
+// and `createMarkdown` (lua_editor/markdown_editor.js) for the long texts
+// of the work module edited in place (hooks/prose_edit.js).
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
@@ -63,6 +65,7 @@ import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
 import { findExtension, find as findInView } from "./lua_editor/find";
 import { registeredMode } from "./lua_editor/registered_modes";
 import { completionInfoPosition } from "./lua_editor/completion_info";
+import { createMarkdown } from "./lua_editor/markdown_editor";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -1476,4 +1479,4 @@ function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];
 }
 
-window.AlterneraLuaEditor = { create };
+window.AlterneraLuaEditor = { create, createMarkdown };

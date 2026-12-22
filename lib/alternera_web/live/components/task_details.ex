@@ -18,6 +18,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
 
   alias Alternera.Intakes.Submissions
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
 
   attr :id, :string, required: true
@@ -217,17 +218,25 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
           phx-debounce="blur"
           required
         />
-        <label class="sr-only" for={"#{@id}-notes-input"}>More about it</label>
-        <textarea
-          id={"#{@id}-notes-input"}
+        <%!-- Markdown, shown rendered; the editor's textarea is the form's
+             task[notes], posted once when the writing ends. The id carries
+             the task's, so another task gets a fresh editor. --%>
+        <RecordPage.prose_field
+          id={"#{@id}-notes-#{@task.id}"}
           name="task[notes]"
-          rows="4"
-          class="alternera-input-sm w-full"
-          placeholder="More about it: what to do, where, for whom"
-          phx-debounce="blur"
-        >{@task.notes}</textarea>
+          value={@task.notes}
+          label="More about it"
+          empty="More about it: what to do, where, for whom"
+          shown_class="alternera-task-text"
+        />
       </form>
-      <p :if={not @can_edit and @task.notes} class="text-sm whitespace-pre-line">{@task.notes}</p>
+      <div
+        :if={not @can_edit and @task.notes}
+        id={"#{@id}-notes"}
+        class="alternera-task-text alternera-md"
+      >
+        {AlterneraWeb.Markdown.prose(@task.notes)}
+      </div>
       <p :if={not @can_edit and is_nil(@task.notes)} class="alternera-page-note">
         Nothing more is written about it.
       </p>
@@ -235,7 +244,9 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         <h4 class="text-xs font-semibold uppercase text-gray-500 dark:text-gray-300 mb-1">
           What came of it
         </h4>
-        <p class="text-sm whitespace-pre-line">{@task.result}</p>
+        <div class="alternera-task-text alternera-md" id={"#{@id}-result-text"}>
+          {AlterneraWeb.Markdown.prose(@task.result)}
+        </div>
       </div>
     </section>
     """
@@ -361,7 +372,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
               phx-click={
                 JS.show(to: "#reply-form-#{entry.id}")
                 |> JS.hide()
-                |> JS.focus(to: "#reply-form-#{entry.id} textarea")
+                |> JS.dispatch("prose:focus", to: "#reply-body-#{entry.id}")
               }
             >
               Reply
@@ -376,17 +387,14 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
               }
             >
               <input type="hidden" name="comment[reply_to]" value={entry.id} />
-              <label class="sr-only" for={"reply-text-#{entry.id}"}>
-                Reply to {entry.author_name || "the comment"}
-              </label>
-              <textarea
-                id={"reply-text-#{entry.id}"}
+              <RecordPage.prose_field
+                id={"reply-body-#{entry.id}"}
                 name="comment[text]"
-                rows="2"
-                class="alternera-input-sm w-full"
-                placeholder="Write a reply"
-                required
-              ></textarea>
+                label={"Reply to #{entry.author_name || "the comment"}"}
+                empty="Write a reply"
+                composer
+                send="replies"
+              />
               <div class="flex items-center gap-2 mt-1">
                 <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
                   Reply
@@ -406,15 +414,14 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         </li>
       </ol>
       <form id={"#{@id}-comment"} class="mt-3" phx-submit="comment" phx-target={@target}>
-        <label class="sr-only" for={"#{@id}-comment-text"}>A comment</label>
-        <textarea
-          id={"#{@id}-comment-text"}
+        <RecordPage.prose_field
+          id={"#{@id}-comment-body"}
           name="comment[text]"
-          rows="2"
-          class="alternera-input-sm w-full"
-          placeholder={comment_placeholder(@task)}
-          required
-        ></textarea>
+          label="A comment"
+          empty={comment_placeholder(@task)}
+          composer
+          send="comments"
+        />
         <button
           type="submit"
           id={"#{@id}-comment-send"}
@@ -437,7 +444,13 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
     <span class="text-gray-500 dark:text-gray-300 whitespace-nowrap">
       · {Calendar.strftime(local(@entry.at, @zone), "%-d %b %H:%M")}
     </span>
-    <p :if={@entry.kind == :comment} class="whitespace-pre-line mt-0.5">{@entry.text}</p>
+    <div
+      :if={@entry.kind == :comment}
+      class="alternera-task-text alternera-md mt-0.5"
+      id={"task-entry-text-#{@entry.id}"}
+    >
+      {AlterneraWeb.Markdown.prose(@entry.text)}
+    </div>
     """
   end
 

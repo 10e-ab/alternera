@@ -30,6 +30,7 @@ import FitPeriodLabel from "./hooks/fit_period_label";
 import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
 import { InlineEdit, SavedMark, PictureExport, PictureSetting } from "./hooks/record_page";
+import { ProseEdit } from "./hooks/prose_edit";
 import ResetPicker from "./hooks/reset_picker";
 import AccessPicker from "./hooks/access_picker";
 import FileDragHint from "./hooks/file_drag_hint";
@@ -2292,6 +2293,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Notification: NotificationHook,
     CopyContent: CopyContent,
     InlineEdit,
+    ProseEdit,
     SavedMark,
     PictureExport,
     PictureSetting,

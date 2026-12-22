@@ -6,11 +6,15 @@ defmodule AlterneraWeb.Components.RecordPage do
   right rail of cards), drawn with the `alternera-page-*` classes in
   `assets/css/app.css`.
 
-  Text edited in place is a contenteditable element on the `InlineEdit`
-  hook (`assets/js/hooks/record_page.js`): on blur it pushes `inline_save`
-  with `field` and `value` (plus any `data-value-*`), and the LiveView
-  answers with `saved/1`, which shows the page's `saved_mark/1`, or with
-  `refused/3`, which puts the old text back. There is no Save button.
+  A one-line text edited in place is a contenteditable element on the
+  `InlineEdit` hook (`assets/js/hooks/record_page.js`); a long one
+  (`prose_section/1`) is Markdown, shown rendered by
+  `AlterneraWeb.Markdown.prose/1` and edited in CodeMirror on the
+  `ProseEdit` hook (`assets/js/hooks/prose_edit.js`). Both push
+  `inline_save` with `field` and `value` (plus any `data-value-*`) when
+  the focus leaves them, and the LiveView answers with `saved/1`, which
+  shows the page's `saved_mark/1`, or with `refused/3`, which puts the old
+  text back. There is no Save button.
 
   An inline picker (`inline_pick/1`) is a value in a sentence or a property
   that opens a short menu on click; a pick sends `event` with `field` and
@@ -19,6 +23,14 @@ defmodule AlterneraWeb.Components.RecordPage do
 
   use Phoenix.Component
 
+  use Phoenix.VerifiedRoutes,
+    endpoint: AlterneraWeb.Endpoint,
+    router: AlterneraWeb.Router,
+    statics: AlterneraWeb.static_paths()
+
+  import AlterneraWeb.Components.Icon, only: [icon: 1]
+
+  alias AlterneraWeb.UserDocs.Help
   alias Phoenix.LiveView
   alias Phoenix.LiveView.JS
 
@@ -141,9 +153,12 @@ defmodule AlterneraWeb.Components.RecordPage do
   end
 
   @doc """
-  A prose section: a heading, an optional prompt, and the text edited in
-  place. An empty section shows a dashed box that starts the editing.
-  `source` is a line saying where the text came from (a mail, a request).
+  A prose section: a heading, an optional prompt, and the text, Markdown
+  shown rendered (`AlterneraWeb.Markdown.prose/1`). With `editable` a
+  click on it edits it in place (the `ProseEdit` hook, CodeMirror from the
+  editor bundle with a toolbar, a plain textarea until that has loaded);
+  an empty section shows a dashed box that starts the writing. `source` is
+  a line saying where the text came from (a mail, a request).
   """
   attr :id, :string, required: true
   attr :heading, :string, required: true
@@ -155,6 +170,10 @@ defmodule AlterneraWeb.Components.RecordPage do
   attr :source, :string, default: nil
   attr :drafted, :boolean, default: false
 
+  attr :rest, :global,
+    include: ~w(data-value-id data-value-kind data-event),
+    doc: "`data-value-*` sent with the save, `data-event` in place of `inline_save`"
+
   def prose_section(assigns) do
     assigns = assign(assigns, :blank?, blank?(assigns.value))
 
@@ -163,34 +182,235 @@ defmodule AlterneraWeb.Components.RecordPage do
     <p :if={@prompt} class="alternera-prose-prompt">{@prompt}</p>
     <%= cond do %>
       <% @editable -> %>
-        <button
-          :if={@blank?}
-          type="button"
-          id={"#{@id}-empty"}
-          class="alternera-prose-empty"
-          data-starts={@id}
-        >
-          {@empty}<span class="alternera-link-btn">Write it</span>
-        </button>
-        <div
+        <.prose_field
           id={@id}
-          class={["alternera-prose-text alternera-editable", @blank? && "hidden"]}
-          phx-hook="InlineEdit"
-          phx-update="ignore"
-          data-field={@field}
-          data-multiline
-          data-placeholder={@empty}
-          tabindex="0"
-          aria-label={"#{@heading}, edited in place"}
-          phx-no-format
-        >{@value}</div>
+          field={@field}
+          value={@value}
+          label={@heading}
+          empty={@empty}
+          {@rest}
+        />
       <% @blank? -> %>
         <p id={@id} class="alternera-page-sub">{@empty}</p>
       <% true -> %>
-        <div id={@id} class="alternera-prose-text">{@value}</div>
+        <div id={@id} class="alternera-prose-text alternera-md">
+          {AlterneraWeb.Markdown.prose(@value)}
+        </div>
     <% end %>
     <span :if={@drafted} class="alternera-drafted mb-3">Drafted by the assistant</span>
     <span :if={@source} class="alternera-source">{@source}</span>
+    """
+  end
+
+  @doc """
+  A long text in Markdown edited in place: shown rendered (`shown_class`
+  on it), a click on it opens the Markdown editor (the `ProseEdit` hook),
+  an empty one shows a dashed box with "Write it".
+
+  Without `name` the text is saved on its own when the focus leaves it,
+  as `inline_save` with `field` (`prose_section/1`). With `name` it is a
+  field of the form around it: the editor's textarea carries `name` and
+  the text, and the form's `phx-change` gets it once, when the editing
+  ends, not on every key.
+
+  With `composer` (and `name`) it is the box a note, a question, a comment
+  or a reply is written in: the editor is always open, `empty` is its
+  placeholder, every change reaches the textarea (and the form's
+  `phx-change`, after `debounce`), ⌘↩ sends the form (`send` names its
+  button in the hint), and the server empties it after a send with
+  `push_event(socket, "prose-reset", %{id: id, value: ""})`.
+  """
+  attr :id, :string, required: true
+  attr :field, :string, default: nil
+  attr :name, :string, default: nil, doc: "the form field's name; nil saves in place"
+  attr :value, :string, default: nil
+  attr :label, :string, required: true
+  attr :empty, :string, default: "Nothing written yet."
+  attr :shown_class, :string, default: "alternera-prose-text"
+  attr :composer, :boolean, default: false, doc: "always open, in a form"
+  attr :send, :string, default: nil, doc: "a composer's button, for the ⌘↩ hint"
+  attr :debounce, :string, default: nil, doc: "a composer's phx-debounce"
+
+  attr :rest, :global,
+    include: ~w(data-value-id data-value-kind data-event),
+    doc: "`data-value-*` sent with the save, `data-event` in place of `inline_save`"
+
+  def prose_field(assigns) do
+    assigns = assign(assigns, :blank?, blank?(assigns.value) and not assigns.composer)
+
+    ~H"""
+    <div
+      id={@id}
+      class="alternera-prose-field"
+      data-composer={@composer}
+      phx-hook="ProseEdit"
+      data-field={@field}
+      data-markdown={@value || ""}
+      data-placeholder={@empty}
+      data-editor-src={~p"/assets/js/lua_editor.js"}
+      aria-label={@label}
+      {@rest}
+    >
+      <button
+        :if={@blank?}
+        type="button"
+        id={"#{@id}-empty"}
+        class="alternera-prose-empty"
+        data-prose-start
+      >
+        {@empty}<span class="alternera-link-btn">Write it</span>
+      </button>
+      <div
+        :if={!@blank? and !@composer}
+        id={"#{@id}-shown"}
+        class={[@shown_class, "alternera-md alternera-md-read"]}
+        data-prose-shown
+        tabindex="0"
+        title="Click to edit"
+        aria-label={"#{@label}, click to edit"}
+      >
+        {AlterneraWeb.Markdown.prose(@value)}
+      </div>
+      <.markdown_editor
+        id={"#{@id}-editor"}
+        label={@label}
+        name={@name}
+        value={@value}
+        composer={@composer}
+        placeholder={if @composer, do: @empty}
+        send={@send}
+        debounce={@debounce}
+      />
+    </div>
+    """
+  end
+
+  # The editor around CodeMirror: its toolbar, the place it is drawn, the
+  # plain textarea that stands in until the bundle has loaded (and, with a
+  # `name`, is the form's field), the hints and the link popover.
+  # `phx-update="ignore"`: the hook owns it.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :name, :string, default: nil
+  attr :value, :string, default: nil
+  attr :composer, :boolean, default: false
+  attr :placeholder, :string, default: nil
+  attr :send, :string, default: nil
+  attr :debounce, :string, default: nil
+
+  defp markdown_editor(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="alternera-md-editor"
+      data-prose-editor
+      data-keeps-mod-k
+      phx-update="ignore"
+    >
+      <div class="alternera-md-toolbar" role="toolbar" aria-label={"Formatting of #{@label}"}>
+        <.md_button md="bold" title="Bold (⌘B)"><b>B</b></.md_button>
+        <.md_button md="italic" title="Italic (⌘I)"><i class="alternera-md-italic">I</i></.md_button>
+        <.md_button md="heading" title="Heading"><b>H</b></.md_button>
+        <span class="alternera-md-sep" aria-hidden="true"></span>
+        <.md_button md="bullet" title="Bulleted list">
+          <.icon name="hero-list-bullet" class="w-4 h-4" />
+        </.md_button>
+        <.md_button md="ordered" title="Numbered list">
+          <.icon name="hero-numbered-list" class="w-4 h-4" />
+        </.md_button>
+        <.md_button md="quote" title="Quote"><b class="alternera-md-quote">“</b></.md_button>
+        <span class="alternera-md-sep" aria-hidden="true"></span>
+        <.md_button md="link" title="Link (⌘K)"><.icon name="hero-link" class="w-4 h-4" /></.md_button>
+        <.md_button md="code" title="Code (⌘E)">
+          <.icon name="hero-code-bracket" class="w-4 h-4" />
+        </.md_button>
+        <.md_button md="table" title="Table">
+          <.icon name="hero-table-cells" class="w-4 h-4" />
+        </.md_button>
+        <span class="grow"></span>
+        <span class="alternera-md-hint">Markdown</span>
+        <a
+          href={Help.path(:markdown)}
+          target="_blank"
+          rel="noopener"
+          class="alternera-icon-btn"
+          title="How to write Markdown, in the user guide (opens a new tab)"
+          aria-label="How to write Markdown, in the user guide"
+        >
+          <.icon name="hero-question-mark-circle" class="w-4 h-4" />
+        </a>
+      </div>
+      <div class="alternera-md-cm" data-prose-cm></div>
+      <textarea
+        id={"#{@id}-text"}
+        class="alternera-md-fallback"
+        name={@name}
+        data-prose-fallback
+        placeholder={@placeholder}
+        phx-debounce={@debounce}
+        rows={if @composer, do: "3", else: "8"}
+        aria-label={@label}
+        spellcheck="false"
+        phx-no-format
+      >{@value}</textarea>
+      <div class="alternera-md-foot">
+        <span class="alternera-md-keys"><kbd>⌘B</kbd> bold</span>
+        <span class="alternera-md-keys"><kbd>⌘I</kbd> italic</span>
+        <span class="alternera-md-keys"><kbd>⌘K</kbd> link</span>
+        <span class="alternera-md-keys"><kbd>Tab</kbd> indents a list</span>
+        <span class="grow"></span>
+        <span :if={!@composer}>Saved when you click away · <kbd>Esc</kbd> puts it back</span>
+        <span :if={@composer && @send}><kbd>⌘↩</kbd> {@send}</span>
+      </div>
+      <div
+        class="alternera-card alternera-md-linkpop"
+        data-prose-linkpop
+        role="dialog"
+        aria-label="Link"
+        hidden
+      >
+        <label for={"#{@id}-link-text"}>Text</label>
+        <input id={"#{@id}-link-text"} class="alternera-input-sm w-full mb-2" data-link-text />
+        <label for={"#{@id}-link-url"}>Link to</label>
+        <input
+          id={"#{@id}-link-url"}
+          class="alternera-input-sm w-full mb-1"
+          data-link-url
+          placeholder="https://"
+        />
+        <p class="alternera-md-linknote">
+          A web address, or a page in Alternera such as <code>/systems/…</code>.
+        </p>
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            data-link-action="cancel"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            data-link-action="apply"
+          >
+            Add link
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :md, :string, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+
+  defp md_button(assigns) do
+    ~H"""
+    <button type="button" data-md={@md} title={@title} aria-label={@title} aria-pressed="false">
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 

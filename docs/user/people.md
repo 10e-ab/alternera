@@ -75,7 +75,8 @@ access, where they work, the systems they decide about, when they were last
 heard from, and an absence that is under way or ahead. **Write to …** opens
 the **Conversation** tab, where a message to them is written.
 
-**About** holds three short texts written in place: what the person
+**About** holds three short texts written in place, in Markdown (see
+[Writing in Markdown](requests.md#writing-in-markdown)): what the person
 decides, how to work with them, and anything good to know.
 
 A person's picture is round: their initials on a colour that follows from

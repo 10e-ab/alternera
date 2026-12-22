@@ -43,8 +43,10 @@ nothing), when it is due (marked late when it is past), and its state:
 **Done**. Its filter has the same fields except **Type**: **Whose** is
 **Mine** (the tasks given to you and the assistant's tasks you added) or
 **Everyone's**, **Search** also finds the task's request and system, and
-**Due** takes the place of **Wanted by**. The filter is kept when you
-switch tabs, except a **State** or **Type** the other tab does not have.
+**Due** takes the place of **Wanted by**. In its actions **New task**
+opens the form that adds a task, as **Add a task** under the list does.
+The filter is kept when you switch tabs, except a **State** or **Type**
+the other tab does not have.
 
 ## Review
 
@@ -69,7 +71,8 @@ it calls), and the estimate: agent time, your own time, and how long
 until it runs in production, each picked with a click. Under the
 estimate, what finished requests against the same systems took, from
 their tasks. **What was decided** keeps what you settled with the
-requester and the owners, edited in place.
+requester and the owners, edited in place in Markdown (see [Writing in
+Markdown](requests.md#writing-in-markdown)).
 
 ## Before you approve
 
@@ -110,12 +113,19 @@ A task's title opens its page; **All tasks** goes back to the list. On a
 request the page takes the width of the right-hand column while it is
 open. It holds:
 
-- **What to do**: the task's line and more about it.
+- **What to do**: the task's line and more about it, written in Markdown
+  and shown as it reads (see [Writing in
+  Markdown](requests.md#writing-in-markdown)): click the text to write in
+  it, and it is saved when you click away. Under it, once the task is
+  done, **What came of it**: what the assistant recorded, shown the same
+  way.
 - **Steps**: the things to do, in order. Tick a step when it is done;
   the task shows how many are ticked, in its page and in the list.
 - **Comments and activity**: comments, with a **Reply** under each, and
   what happened to the task (added, given to someone, a new due date,
-  started, done, reminded). A comment on a task of a request is part of
+  started, done, reminded). Comments and replies are written in Markdown
+  in a box with the same bar of marks, always open; **⌘↩** (Ctrl+Enter)
+  sends one. A comment on a task of a request is part of
   the request's **Conversation**, and one on a system's task part of the
   system's: it shows there with **On task**, which opens the task for
   whoever can open the request's Tasks section. Those

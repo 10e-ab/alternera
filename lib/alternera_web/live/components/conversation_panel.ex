@@ -29,6 +29,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.SystemSettings
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -180,7 +181,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
            filter: filter_for(socket.assigns.subject, message, socket.assigns.filter)
          )
          |> load()
-         |> then(&assign(&1, :values, fresh(&1)))}
+         |> then(&assign(&1, :values, fresh(&1)))
+         |> push_event("prose-reset", %{id: "#{socket.assigns.id}-body", value: ""})}
 
       {:error, error} ->
         Logger.error(
@@ -605,7 +607,23 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         >
           Reply to {replied_to(@messages, message.reply_to_id)}
         </p>
-        <p class="alternera-message-body">{message.body}</p>
+        <%!-- What was written here is Markdown (the text a request was
+             started from too); a mail that came in from outside reads as
+             it was written. --%>
+        <div
+          :if={markdown?(message)}
+          class="alternera-message-body alternera-md"
+          id={"message-body-#{message.id}"}
+        >
+          {AlterneraWeb.Markdown.prose(message.body)}
+        </div>
+        <p
+          :if={not markdown?(message)}
+          class="alternera-message-body"
+          id={"message-body-#{message.id}"}
+        >
+          {message.body}
+        </p>
         <p :if={message.recorded_by} class="alternera-message-by" id={"recorded-#{message.id}"}>
           Recorded by <b>{message.recorded_by}</b>
           on {when_said(message.inserted_at, @zone)}{copy_words(message)}
@@ -831,13 +849,18 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             />
           </div>
         </div>
-        <textarea
+        <%!-- Markdown, as the message is shown; the editor's textarea is the
+             form's message[body], emptied after an Add ("prose-reset"). --%>
+        <RecordPage.prose_field
+          id={"#{@id}-body"}
           name="message[body]"
-          rows="3"
-          aria-label="Message"
-          phx-debounce="300"
-          placeholder={placeholder(@kind, @label, @subject, @values, @people)}
-        >{@values["body"]}</textarea>
+          value={@values["body"]}
+          label="Message"
+          empty={placeholder(@kind, @label, @subject, @values, @people)}
+          composer
+          send="adds it"
+          debounce="300"
+        />
         <div class="alternera-composer-row">
           <div class="alternera-segmented" role="radiogroup" aria-label="What it is">
             <button
@@ -886,6 +909,16 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     </div>
     """
   end
+
+  # Whether a message is shown as Markdown: all but a mail that came in
+  # from outside (Conversations.Inbound), which is plain text. A mail a
+  # member wrote down (Someone said, By mail: `recorded_by` set) was
+  # written in the Markdown composer. The text a request was started from
+  # (:pasted) is written in the Markdown box of New request; a mail pasted
+  # there reads as plain paragraphs, its line breaks kept.
+  @doc false
+  def markdown?(%{kind: :mail} = message), do: is_binary(Map.get(message, :recorded_by))
+  def markdown?(%{kind: _kind}), do: true
 
   defp kinds({:intake, _}),
     do: [{"note", "Note"}, {"question", "Question"}, {"said", "Someone said"}]

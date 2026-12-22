@@ -205,18 +205,103 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "#open-#{task.id}")
   end
 
+  test "a task's notes and result are Markdown: shown rendered, the notes a form field",
+       ctx do
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Get a key", intake_id: ctx.request.id})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+    notes = "#request-tasks-task-notes-#{task.id}"
+
+    # Empty: the box that starts the writing, and the editor's textarea
+    # is the form's field.
+    assert has_element?(view, "#{notes}[phx-hook=ProseEdit] #{notes}-empty")
+    assert has_element?(view, "#{notes}-editor textarea[name='task[notes]']")
+
+    view
+    |> form("#request-tasks-task-text-form", %{
+      task: %{
+        title: "Get a key",
+        notes: "Ask **Sam**:\n\n- the test tenant\n- [the wiki](https://wiki.example)"
+      }
+    })
+    |> render_change()
+
+    assert {:ok, %{notes: "Ask **Sam**:" <> _}} = Tasks.get(ctx.tenant.id, ctx.admin, task.id)
+    assert has_element?(view, "#{notes}-shown strong", "Sam")
+    assert has_element?(view, "#{notes}-shown li", "the test tenant")
+    assert has_element?(view, ~s(#{notes}-shown a[href="https://wiki.example"][target=_blank]))
+    assert has_element?(view, "#{notes}[data-markdown*='**Sam**']")
+
+    {:ok, _} =
+      Tasks.set_state(
+        task,
+        ctx.admin,
+        :done,
+        "Made the key.\n\n| Env | Key |\n|---|---|\n| test | `k1` |"
+      )
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+    assert has_element?(view, "#request-tasks-task-result-text.alternera-md td code", "k1")
+  end
+
+  test "comments and replies are written in Markdown and shown rendered", ctx do
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Get a key", intake_id: ctx.request.id})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+    assert has_element?(view, "#request-tasks-task-comment-body[data-composer]")
+
+    view
+    |> form("#request-tasks-task-comment", %{comment: %{text: "Use the **test** tenant."}})
+    |> render_submit()
+
+    assert_push_event(view, "prose-reset", %{id: "request-tasks-task-comment-body"})
+    assert has_element?(view, "#request-tasks-task-activity .alternera-md strong", "test")
+
+    {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
+    comment = Enum.find(messages, &(&1.task_id == task.id))
+    assert has_element?(view, "#reply-body-#{comment.id}[data-composer]")
+
+    view
+    |> form("#reply-form-#{comment.id}", %{comment: %{text: "- done\n- *checked*"}})
+    |> render_submit()
+
+    reply_box = "reply-body-#{comment.id}"
+    assert_push_event(view, "prose-reset", %{id: ^reply_box})
+    assert has_element?(view, "#task-entry-#{comment.id} [data-kind=reply] li em", "checked")
+  end
+
   test "a task is added from the Work tab of a request", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
     view |> element("#request-tasks-add") |> render_click()
+    assert has_element?(view, "#request-tasks-notes[data-composer] textarea[name='task[notes]']")
 
     view
     |> form("#request-tasks-add-form", %{
-      "task" => %{"title" => "Draft the pipeline", "who" => "assistant"}
+      "task" => %{"title" => "Draft the pipeline", "who" => "assistant", "notes" => "**Soon**"}
     })
     |> render_submit()
 
-    assert {:ok, [%{title: "Draft the pipeline", for_assistant: true}]} =
+    assert {:ok, [%{title: "Draft the pipeline", for_assistant: true, notes: "**Soon**"}]} =
              Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: ctx.request.id})
+  end
+
+  test "Work's Tasks tab has New task, which opens the task form", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/work?list=tasks")
+    refute has_element?(view, "#new-request")
+    refute has_element?(view, "#work-tasks-add-form")
+
+    view |> element("#new-task") |> render_click()
+    assert has_element?(view, "#work-tasks-add-form")
+    # Its title takes the focus when it opens, which scrolls it into view
+    # below a long list.
+    assert view |> element("#work-tasks-title") |> render() =~
+             ~s(phx-mounted="[[&quot;focus&quot;)
+
+    {:ok, requests, _html} = live(ctx.conn, "/work")
+    assert has_element?(requests, "#new-request")
+    refute has_element?(requests, "#new-task")
   end
 
   test "Approve waits for the review, the estimate and the owner's yes", ctx do

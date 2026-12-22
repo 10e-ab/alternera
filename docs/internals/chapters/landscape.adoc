@@ -559,8 +559,9 @@ one of `description`, `what_it_is`, `used_for`, `good_to_know` and
 `run_by`; `get_system` adds `calls_7_days` from `Calls.read/5`.
 
 The pages are built from `AlterneraWeb.Components.RecordPage` (the
-titlebar and prose sections edited in place on the `InlineEdit` hook,
-which pushes `inline_save` on blur and shows `SavedMark` on the server's
+titlebar edited in place on the `InlineEdit` hook and the prose sections
+in Markdown on the `ProseEdit` hook (<<web-markdown-prose,Long
+texts in Markdown>>), which push `inline_save` on blur and shows `SavedMark` on the server's
 `record-saved` event) and `AlterneraWeb.Components.Picture` (the SVG
 landscape and near-picture drawn from the calls, with the `PictureExport`
 hook for SVG and PNG and a Mermaid text). Every write event is checked
