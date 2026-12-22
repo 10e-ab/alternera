@@ -106,6 +106,31 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(messages, &(&1.body =~ "Get a key"))
   end
 
+  test "a draft shows its tasks once it has any", ctx do
+    {:ok, draft} =
+      ctx.request
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:status, :draft)
+      |> Ash.update(authorize?: false)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{draft.id}?tab=work")
+    refute has_element?(view, "#request-work")
+
+    {:ok, _} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Map the fields", intake_id: draft.id})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{draft.id}?tab=work")
+    assert has_element?(view, "#request-work")
+    assert render(view) =~ "Map the fields"
+
+    # When the last task goes, so does Tasks.
+    {:ok, [task]} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: draft.id})
+    :ok = Tasks.delete(task, ctx.admin)
+    send(view.pid, {:tasks_changed, {:intake, draft.id}})
+    assert_patch(view)
+    refute has_element?(view, "#request-work")
+  end
+
   test "a task opens on its own page, where its details are kept and it is talked about",
        ctx do
     {:ok, other} =

@@ -334,6 +334,11 @@ defmodule AlterneraWeb.SystemsLiveTest do
     create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
     create_http_exchange(ctx.tenant, %{url: "https://api.shop.example/carts"})
 
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/invoices",
+      applied_pipeline_ids: [Ecto.UUID.generate()]
+    })
+
     view = open(ctx.conn, "/systems")
     view |> form("#systems-filters", filters: %{find: "erp"}) |> render_change()
     assert has_element?(view, "#system-row-#{erp.id}")
@@ -348,6 +353,15 @@ defmodule AlterneraWeb.SystemsLiveTest do
     |> render_change()
 
     assert has_element?(view, "#systems-map", "SHOP")
+
+    # Any pipeline keeps only the calls some pipeline handled: ERP's.
+    view
+    |> form("#systems-filters", filters: %{owner: "", pipeline: "Any pipeline"})
+    |> render_change()
+
+    assert has_element?(view, "#systems-map", "ERP")
+    refute has_element?(view, "#systems-map", "SHOP")
+    refute has_element?(view, "#systems-map", "No pipeline")
 
     view |> form("#systems-filters", filters: %{find: "nothing like it"}) |> render_change()
     assert has_element?(view, "#systems-map", "No system matches")
@@ -418,6 +432,104 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
     assert Enum.map(picture.left, & &1.id) == []
     assert Enum.map(picture.right, & &1.id) == ["system:called"]
+  end
+
+  test "the pipelines: +N more opens, an opened group hides nothing, a name part filters" do
+    system = %{
+      id: "erp",
+      key: "erp",
+      name: "ERP",
+      kind: :saas,
+      endpoints: [%{host_pattern: "api.erp.example"}],
+      callers: [],
+      roles: [],
+      description: nil
+    }
+
+    # Nine routes of one app and ten apps of one route each: 19 pipelines.
+    names =
+      Map.new(
+        for(i <- 1..9, do: {"ifs-#{i}", "ifs-sapi · GET /r#{i}"}) ++
+          for(i <- 10..19, do: {"app-#{i}", "app#{i} · GET /x"})
+      )
+
+    clients =
+      for {id, _name} <- names,
+          do: %{pipeline_id: id, client_name: "Shop", calls: 10, failed: 0}
+
+    overview =
+      {:ok,
+       %{
+         calls: %{systems: %{"erp" => %{clients: clients}}},
+         pipeline_names: names,
+         site_names: %{}
+       }}
+
+    entries = Filter.entries([system], overview)
+    map = &Filter.map([system], entries, overview, &1, MapSet.new(&2))
+    ids = fn picture -> Enum.map(picture.flows, & &1.id) end
+
+    # Folded: one ifs-sapi box and ten apps do not fit; "+N more" opens.
+    folded = map.(%{}, [])
+    assert length(folded.flows) == 8
+    assert %{id: "more", name: "+4 more", open: "flows:more"} = List.last(folded.flows)
+    assert length(map.(%{}, ["flows:more"]).flows) == 11
+
+    # An opened group hides nothing: 9 routes + 10 apps.
+    opened = map.(%{}, ["flows:ifs-sapi"])
+    assert length(opened.flows) == 19
+    refute "more" in ids.(opened)
+
+    # A part of a name keeps that app's routes alone, case ignored.
+    assert ids.(map.(%{"pipeline" => "IFS-sapi"}, [])) == ["group:flows:ifs-sapi"]
+    only_ifs = map.(%{"pipeline" => "ifs-sapi"}, ["flows:ifs-sapi"])
+    assert only_ifs |> ids.() |> Enum.sort() == Enum.map(1..9, &"ifs-#{&1}")
+    assert Filter.options([system], overview).pipelines |> hd() == "Any pipeline"
+  end
+
+  test "the Pipeline text: names before the choices, and a pipeline with no name" do
+    system = %{
+      id: "erp",
+      key: "erp",
+      name: "ERP",
+      kind: :saas,
+      endpoints: [%{host_pattern: "api.erp.example"}],
+      callers: [],
+      roles: [],
+      description: nil
+    }
+
+    overview = fn names ->
+      clients =
+        for id <- ["debit", "gone", nil],
+            do: %{pipeline_id: id, client_name: "Shop", calls: 10, failed: 0}
+
+      {:ok,
+       %{
+         calls: %{systems: %{"erp" => %{clients: clients}}},
+         pipeline_names: names,
+         site_names: %{}
+       }}
+    end
+
+    flows = fn names, filter ->
+      o = overview.(names)
+      entries = Filter.entries([system], o)
+
+      Filter.map([system], entries, o, %{"pipeline" => filter}, MapSet.new()).flows
+      |> Enum.map(& &1.id)
+      |> Enum.sort()
+    end
+
+    named = %{"debit" => "direct-debit · POST /x"}
+    # A part of a name is a name, even one of the choices' words.
+    assert flows.(named, "direct") == ["debit"]
+    assert flows.(named, "No pipeline") == ["direct"]
+    # The old URL value still means No pipeline while no name has it.
+    assert flows.(%{"debit" => "billing · POST /x"}, "direct") == ["direct"]
+    # A pipeline with no name is offered, and found, as "A pipeline".
+    assert "A pipeline" in Filter.options([system], overview.(named)).pipelines
+    assert flows.(named, "A pipeline") == ["gone"]
   end
 
   test "one client is one system: a second system is refused it", ctx do

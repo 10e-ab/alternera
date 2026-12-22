@@ -86,6 +86,14 @@
         placeholder="Search by name, host or owner"
         phx-debounce="150"
       />
+      <.alternera_filter_text_input
+        label="Pipeline"
+        name="filters[pipeline]"
+        value={@filters["pipeline"]}
+        placeholder="All, or a part of a name"
+        suggestions={options.pipelines}
+        phx-debounce="300"
+      />
       <.alternera_filter_select
         label="Kind"
         name="filters[kind]"
@@ -113,13 +121,6 @@
         value={@filters["direction"]}
         prompt="All"
         options={options.directions}
-      />
-      <.alternera_filter_select
-        label="Pipeline"
-        name="filters[pipeline]"
-        value={@filters["pipeline"]}
-        prompt="All"
-        options={options.pipelines}
       />
       <:action>
         <%!-- In the slot, not the panel's `refresh_event`: that attribute

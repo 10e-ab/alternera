@@ -136,10 +136,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         do: socket,
         else: socket |> load(id) |> assign_banner()
 
-    tab = if params["tab"] in @tabs, do: params["tab"], else: default_tab(socket)
-
-    tab =
-      if tab in @builder_tabs and not builder_here?(socket), do: "request", else: tab
+    tab = shown_tab(socket, params["tab"])
 
     # An open task keeps its width while the section stays the same: its
     # panel is still mounted, with the task open.
@@ -186,6 +183,39 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp builder_here?(_socket), do: false
 
+  # The tab asked for, if this user may see it; else The request.
+  defp shown_tab(socket, asked) do
+    tab = if asked in @tabs, do: asked, else: default_tab(socket)
+
+    if tab in @builder_tabs and not builder_here?(socket) and not tasks_here?(socket, tab),
+      do: "request",
+      else: tab
+  end
+
+  # Tasks is a builder's tab, but a request's tasks are seen by everyone
+  # once it has any, a draft's included.
+  defp tasks_here?(%{assigns: %{tasks: [_ | _]}}, "work"), do: true
+  defp tasks_here?(_socket, _tab), do: false
+
+  # Someone who is not the builder sees Tasks only while there are tasks:
+  # when the last one goes, they go back to The request.
+  defp leave_empty_tasks(%{assigns: %{tab: "work"}} = socket) do
+    if builder_here?(socket) or tasks_here?(socket, "work") do
+      socket
+    else
+      push_patch(socket,
+        to:
+          SystemsComponents.href(
+            socket.assigns.tenant_query,
+            "/requests/#{socket.assigns.request.id}",
+            %{"tab" => "request"}
+          )
+      )
+    end
+  end
+
+  defp leave_empty_tasks(socket), do: socket
+
   # "Drafted from your text" while the assistant's draft is unchecked;
   # Got it puts it away for this visit.
   defp assign_banner(%{assigns: %{request: %{} = request}} = socket) do
@@ -212,7 +242,9 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   @impl true
   def handle_info({:conversation_changed, _subject}, socket), do: {:noreply, reload(socket)}
-  def handle_info({:tasks_changed, _scope}, socket), do: {:noreply, reload(socket)}
+
+  def handle_info({:tasks_changed, _scope}, socket),
+    do: {:noreply, socket |> reload() |> leave_empty_tasks()}
 
   # A task's page in the Tasks section takes the right-hand column's width.
   def handle_info({:task_open, open?}, socket), do: {:noreply, assign(socket, :task_open, open?)}

@@ -79,7 +79,10 @@ One filter above the views narrows all three:
 - **Direction**: **Calls Alternera** (the system has clients or sites,
   see below) or **Is called through Alternera** (it has hosts, or calls
   reached it);
-- **Pipeline**: the pipeline the calls went through, or **No pipeline**.
+- **Pipeline**: a part of the name of the pipeline the calls went through
+  (an app's name, such as `ifs-sapi`, keeps all its routes), **Any
+  pipeline** for the calls some pipeline handled, or **No pipeline** for
+  those none did. It offers the names as you type.
 
 It says how many systems it shows of all of them; **Clear** empties it,
 **Refresh** reads the figures again, and it folds on its header (the
@@ -142,7 +145,9 @@ systems its calls reached). A side with more than 8 systems shows one
 box per kind with how many there are and their calls, and more than 8
 pipelines fold into one box per app (**ifs-sapi · 7 routes**); clicking a
 box opens it, and **Group them again** closes them. If the pipelines still
-do not fit, the quietest are named in a last **+N more** box. An orange dot marks a system, or
+do not fit, the quietest are named in a last **+N more** box, which opens
+like a group. Once a box of pipelines is open, every pipeline is drawn
+and the map grows to hold them. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the
 labels on the lines; **Detailed** also puts the round pictures of the
 people who decide about or look after a system on its box's lower edge,

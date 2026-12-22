@@ -20,6 +20,14 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
         placeholder="Search body... (use | for OR)"
       />
 
+      # Free text with values offered as the user types
+      <.alternera_filter_text_input
+        label="Pipeline"
+        name="filters[pipeline]"
+        value={@filters["pipeline"]}
+        suggestions={["Any pipeline" | @pipeline_names]}
+      />
+
       # Custom styling
       <.alternera_filter_text_input
         label="Query"
@@ -53,6 +61,13 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
     default: nil,
     doc: "DOM id for the input — derived from the name when omitted, so the label can point at it"
 
+  attr :suggestions, :list,
+    default: [],
+    doc: """
+    Values offered as the user types (a `<datalist>`): the field stays free
+    text, so a part of a value is a filter too
+    """
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def alternera_filter_text_input(assigns) do
@@ -81,12 +96,17 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
           min={@min}
           max={@max}
           step={@step}
+          list={@suggestions != [] && (@id || id_from_name(@name)) <> "-suggestions"}
+          autocomplete={@suggestions != [] && "off"}
           class={[
             "alternera-input w-full h-[38px] text-sm",
             @error && "alternera-input-error"
           ]}
           {@rest}
         />
+        <datalist :if={@suggestions != []} id={(@id || id_from_name(@name)) <> "-suggestions"}>
+          <option :for={value <- @suggestions} value={value} />
+        </datalist>
         <p
           :if={@error}
           class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap z-10"

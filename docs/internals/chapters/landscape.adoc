@@ -294,7 +294,9 @@ same past 8: the pipelines of one app (a name's part before its first
 ` · `) fold into one chip, `<app> · N routes`, opened by its key
 `flows:<app>` in the same `open_groups`; a group of one and **No pipeline**
 stay themselves, and if more than 8 chips remain, the quietest go into a
-last `+N more` chip with no lines, named in its hover. Above 12 systems the
+last `+N more` chip with no lines, named in its hover, which opens by the
+key `flows:more`. While any `flows:` key is open, no chip goes into
+`+N more`: every chip is drawn and the picture grows. Above 12 systems the
 list is a table.
 A flow chip shows the part of a pipeline name after its first ` · ` (the
 route of an `app · route` name), and its lines are drawn in the made-call

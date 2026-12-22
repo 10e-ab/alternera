@@ -10,7 +10,8 @@ Once a request is submitted, its builder (or a tenant admin) works on it
 from the same page. Its steps are the **Build** group of the page's
 sections: **Review**, **Scope**, **Tasks** and **Hand over**. The requester sees
 none of them; they see the status, the conversation and, at the end, the
-message they were handed.
+message they were handed. The one exception is **Tasks**: once a request
+has a task, everyone who opens it sees **Tasks**, a draft's included.
 
 ## The Work page
 

@@ -14,8 +14,11 @@ defmodule AlterneraWeb.SystemsLive.Filter do
 
   The filters are `find` (name, key, a host, the owner), `kind`, `owner`
   (a person's id, or `"none"`), `state`, `direction` (`"in"`: it calls
-  Alternera, `"out"`: Alternera calls it) and `pipeline` (an id, or
-  `"direct"` for calls no pipeline touched).
+  Alternera, `"out"`: Alternera calls it) and `pipeline`: text the
+  pipeline's name contains (case ignored, so an app's name keeps all its
+  routes), **Any pipeline** for calls some pipeline touched, **No
+  pipeline** for calls none touched (each only as the whole value; a
+  pipeline's id, and `"direct"` while no name contains it, are read too).
 
   The map keeps a call (a caller, a pipeline, a system called) when its
   pipeline passes and either end is a system the filter keeps; a caller
@@ -170,8 +173,52 @@ defmodule AlterneraWeb.SystemsLive.Filter do
   defp direction?(entry, "out"), do: entry.out?
 
   defp pipeline?(_entry, blank, _overview) when blank in [nil, ""], do: true
-  defp pipeline?(entry, "direct", _overview), do: MapSet.member?(entry.pipelines, nil)
-  defp pipeline?(entry, id, _overview), do: Enum.any?(entry.pipelines, &(to_string(&1) == id))
+
+  defp pipeline?(entry, wanted, overview) do
+    names = pipeline_names(overview)
+    Enum.any?(entry.pipelines, &pipeline_matches?(&1, wanted, names))
+  end
+
+  defp pipeline_names({:ok, %{pipeline_names: names}}), do: names
+  defp pipeline_names(_overview), do: %{}
+
+  # Whether a call through pipeline `id` (nil: none) passes the Pipeline
+  # filter's text.
+  # The two choices match only as the whole value, so a part of a name is
+  # always a name; "direct" (the old URL value) means No pipeline only while
+  # no pipeline's name contains it.
+  defp pipeline_matches?(_id, nil, _names), do: true
+
+  defp pipeline_matches?(id, wanted, names) do
+    case String.downcase(String.trim(wanted)) do
+      "" ->
+        true
+
+      "no pipeline" ->
+        is_nil(id)
+
+      "any pipeline" ->
+        not is_nil(id)
+
+      "direct" = text ->
+        if any_name?(names, text), do: named?(id, wanted, names, text), else: is_nil(id)
+
+      text ->
+        named?(id, wanted, names, text)
+    end
+  end
+
+  defp named?(nil, _wanted, _names, _text), do: false
+
+  defp named?(id, wanted, names, text),
+    do: to_string(id) == wanted or String.contains?(String.downcase(name(names, id)), text)
+
+  defp any_name?(names, text),
+    do: Enum.any?(names, fn {_id, name} -> String.contains?(String.downcase(name), text) end)
+
+  # The name a pipeline is offered under: "A pipeline" when it has none
+  # (deleted since), as `options/2` shows it.
+  defp name(names, id), do: Map.get(names, id, "A pipeline")
 
   # ── choices ─────────────────────────────────────────────────────────
 
@@ -193,8 +240,9 @@ defmodule AlterneraWeb.SystemsLive.Filter do
           |> Enum.map(& &1.pipeline_id)
           |> Enum.reject(&is_nil/1)
           |> Enum.uniq()
-          |> Enum.map(&{Map.get(names, &1, "A pipeline"), to_string(&1)})
-          |> Enum.sort_by(&String.downcase(elem(&1, 0)))
+          |> Enum.map(&name(names, &1))
+          |> Enum.uniq()
+          |> Enum.sort_by(&String.downcase/1)
 
         _other ->
           []
@@ -214,7 +262,7 @@ defmodule AlterneraWeb.SystemsLive.Filter do
         {"No calls in #{@days} days", "quiet"}
       ],
       directions: [{"Calls Alternera", "in"}, {"Is called through Alternera", "out"}],
-      pipelines: pipelines ++ [{"No pipeline", "direct"}]
+      pipelines: ["Any pipeline" | pipelines] ++ ["No pipeline"]
     }
   end
 
@@ -242,7 +290,7 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       |> rows()
       |> Enum.map(&Map.put(&1, :caller_system, Systems.of_caller(systems, caller_key(&1))))
       |> Enum.filter(fn row ->
-        pipeline_row?(row, filters["pipeline"]) and
+        pipeline_matches?(row.pipeline_id, filters["pipeline"], data.pipeline_names) and
           ((direction != "in" and MapSet.member?(kept, row.system_id)) or
              (direction != "out" and caller_kept?(row, kept, plain_ok?, filters["find"], data)))
       end)
@@ -336,10 +384,6 @@ defmodule AlterneraWeb.SystemsLive.Filter do
 
   def map(_systems, _entries, _overview, _filters, _open),
     do: %{left: [], right: [], flows: [], grouped?: false, systems: 0}
-
-  defp pipeline_row?(_row, blank) when blank in [nil, ""], do: true
-  defp pipeline_row?(row, "direct"), do: is_nil(row.pipeline_id)
-  defp pipeline_row?(row, id), do: to_string(row.pipeline_id) == id
 
   defp caller_kept?(%{caller_system: %{id: id}}, kept, _plain_ok?, _find, _data),
     do: MapSet.member?(kept, id)
@@ -484,7 +528,9 @@ defmodule AlterneraWeb.SystemsLive.Filter do
   # first " · ") fold into one chip that opens on a click, as a side's kinds
   # do (a group of one stays itself, "No pipeline" is never folded). If the
   # chips still do not fit, the quietest go into a last "+N more" chip with
-  # no lines, so nothing drops without a word.
+  # no lines, which opens like a group. Once a group of pipelines (or "+N
+  # more") is open, every chip is drawn and the map grows: what was asked
+  # for is never hidden again.
   defp group_flows(flows, _open) when length(flows) <= @group_above, do: flows
 
   defp group_flows(flows, open) do
@@ -499,7 +545,12 @@ defmodule AlterneraWeb.SystemsLive.Filter do
         else: [flow_group(app, key, members)]
     end)
     |> Enum.sort_by(&(-&1.calls))
-    |> cap_flows()
+    |> then(
+      &if(Enum.any?(open, fn key -> String.starts_with?(key, "flows:") end),
+        do: &1,
+        else: cap_flows(&1)
+      )
+    )
   end
 
   defp flow_app(%{id: "direct"}), do: "direct"
@@ -545,7 +596,8 @@ defmodule AlterneraWeb.SystemsLive.Filter do
           id: "more",
           name: name,
           short: name,
-          title: Enum.join([name | Enum.map(rest, & &1.name)], "\n"),
+          open: "flows:more",
+          title: Enum.join([name | Enum.map(rest, & &1.name)] ++ ["click to show them"], "\n"),
           from: [],
           to: [],
           calls: sum(rest, :calls)

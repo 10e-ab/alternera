@@ -379,7 +379,7 @@ defmodule AlterneraWeb.Components.Picture do
         <.maybe_link
           open={chip[:open]}
           open_event={@open_event}
-          select_event={chip[:id] != "more" && @select_event}
+          select_event={@select_event}
           id={chip.id}
           selected={@selected}
           name={chip.name}

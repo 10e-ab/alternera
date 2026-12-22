@@ -248,7 +248,7 @@
           />
           <:tab :if={builder} id="scope" label="Scope" group="Build" />
           <:tab
-            :if={builder}
+            :if={builder or @tasks != []}
             id="work"
             label="Tasks"
             group="Build"
