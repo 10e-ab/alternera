@@ -207,7 +207,7 @@ defmodule Alternera.Mcp.WorkTools do
       argument :checked, {:array, :string},
         description: "Sections that look right: request, systems, technical, files"
 
-      argument :flows, {:array, :map}, description: "Flows to add, as update_intake's"
+      argument :flows, {:array, :map}, description: "As update_intake's flows"
 
       argument :estimate, :map, description: "{agent, people} in minutes, until in words"
 
