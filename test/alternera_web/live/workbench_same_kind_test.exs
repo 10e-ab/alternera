@@ -204,10 +204,16 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
     draft
   end
 
+  # A session that a close is ending may stop between the lookup and the
+  # call: one that is gone has nothing left to settle.
   defp settle(view, tenant, keys) do
-    for key <- List.wrap(keys),
-        pid = Sessions.lookup(session_key(tenant, key)),
-        do: :sys.get_state(pid)
+    for key <- List.wrap(keys), pid = Sessions.lookup(session_key(tenant, key)) do
+      try do
+        :sys.get_state(pid)
+      catch
+        :exit, {:noproc, _} -> :gone
+      end
+    end
 
     _ = render(view)
     :ok
