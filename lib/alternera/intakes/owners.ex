@@ -77,10 +77,16 @@ defmodule Alternera.Intakes.Owners do
   defp current(intake, yes), do: if(holds?(intake, yes), do: yes)
   defp earlier(intake, yes), do: if(yes != nil and not holds?(intake, yes), do: yes)
 
+  @removed_system "Removed system"
+
+  @doc "The name a request shows for a system gone from the registry."
+  @spec removed_system() :: String.t()
+  def removed_system, do: @removed_system
+
   @doc """
   The request's systems as its flows name them, `%{id:, role:, name:}`
   (`Alternera.Intakes.FlowPath`): a system gone from the registry is
-  "Removed system". A failed read is logged and names them so.
+  named `removed_system/0`. A failed read is logged and names them so.
   """
   @spec flow_systems(map()) :: [map()]
   def flow_systems(intake) do
@@ -109,7 +115,7 @@ defmodule Alternera.Intakes.Owners do
         do: %{
           id: entry["id"],
           role: entry["role"] || "other",
-          name: Map.get(names, entry["id"], "Removed system")
+          name: Map.get(names, entry["id"], @removed_system)
         }
   end
 

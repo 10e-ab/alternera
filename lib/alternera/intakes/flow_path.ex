@@ -20,6 +20,12 @@ defmodule Alternera.Intakes.FlowPath do
   other is planned.
   """
 
+  @between "In between"
+
+  @doc "The label of the `between` role, as the request page and these sentences show it."
+  @spec between_label() :: String.t()
+  def between_label, do: @between
+
   @doc "Whether a flow is built: linked to the pipeline that runs it."
   def built?(flow), do: is_binary(flow["pipeline_id"]) and flow["pipeline_id"] != ""
 
@@ -62,7 +68,7 @@ defmodule Alternera.Intakes.FlowPath do
 
       off =
         if(gone > 0, do: ["#{verb} #{count(gone, "system")} no longer in this request"], else: []) ++
-          Enum.map(between, &"#{verb} #{&1}, which is In between: pick it as what it passes")
+          Enum.map(between, &"#{verb} #{&1}, which is #{@between}: pick it as what it passes")
 
       {found, off}
     end
@@ -72,7 +78,7 @@ defmodule Alternera.Intakes.FlowPath do
     case by_id[id] do
       %{role: "between"} = system -> {system, []}
       nil -> {nil, ["#{verb} a system no longer in this request"]}
-      system -> {nil, ["#{verb} #{system.name}, which is not In between"]}
+      system -> {nil, ["#{verb} #{system.name}, which is not #{@between}"]}
     end
   end
 

@@ -19,6 +19,7 @@ defmodule Alternera.Intakes.Markdown do
   alias Alternera.Intakes.FlowPath
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Versions
   alias Alternera.SystemActor
@@ -203,7 +204,7 @@ defmodule Alternera.Intakes.Markdown do
   defp systems(%{systems: [_ | _] = systems}, names) do
     "## Systems\n\n" <>
       Enum.map_join(systems, "", fn system ->
-        name = Map.get(names, system["id"], "(removed)")
+        name = Map.get(names, system["id"], Owners.removed_system())
         "- #{escape(name)}: #{Map.get(@role_words, system["role"], "takes part")}\n"
       end)
   end
@@ -214,7 +215,11 @@ defmodule Alternera.Intakes.Markdown do
   defp flows(%{flows: [_ | _] = flows} = intake, names) do
     systems =
       for %{"id" => id} = system <- intake.systems,
-          do: %{id: id, role: system["role"] || "other", name: Map.get(names, id, "(removed)")}
+          do: %{
+            id: id,
+            role: system["role"] || "other",
+            name: Map.get(names, id, Owners.removed_system())
+          }
 
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->

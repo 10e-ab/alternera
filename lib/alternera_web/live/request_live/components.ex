@@ -31,7 +31,7 @@ defmodule AlterneraWeb.RequestLive.Components do
     {"sends", "Sends", "the data comes from it"},
     {"receives", "Receives", "the data goes to it"},
     {"looked_up", "Looked up", "asked for something on the way"},
-    {"between", "In between", "the data passes through it on its way to Alternera"},
+    {"between", FlowPath.between_label(), "the data passes through it on its way to Alternera"},
     {"other", "Takes part", "in the request some other way"}
   ]
 
