@@ -45,7 +45,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     request_changes: {"requests", "when-a-request-changes"},
     markdown: {"requests", "writing-in-markdown"},
     conversation: {"conversation", nil},
-    files: {"conversation", "files"},
+    documents: {"conversation", "documents"},
     tasks: {"work", nil},
     building: {"work", "review"},
     request_scope: {"work", "scope"},

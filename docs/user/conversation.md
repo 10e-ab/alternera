@@ -1,5 +1,5 @@
 ---
-title: Conversation and files
+title: Conversation and documents
 section: Tenant administration
 order: 40
 summary: Keep what was said and handed over about a request, a system or a person on its own page, with where each piece came from.
@@ -7,7 +7,7 @@ verified: "0.9.0"
 ---
 
 A request, a system and a person each have a **Conversation** tab and a
-**Files** tab. They keep what was said about it and what was handed over,
+**Documents** tab. They keep what was said about it and what was handed over,
 so the next person to pick it up reads the history on the page instead of
 in someone's mailbox. Every message and file says who it came from and
 when.
@@ -101,7 +101,7 @@ When the installation receives mail, a request's and a system's
 **Conversation** tab show the address mail about it can be forwarded to,
 with a button that copies it. A mail sent or forwarded there lands in the
 conversation as a **Mail**, with its sender, subject and the time it was
-sent, and its attachments go to **Files**, each saying which mail it came
+sent, and its attachments go to **Documents**, each saying which mail it came
 with.
 
 - The sender is matched to a person in [People](people.md) by mail
@@ -115,11 +115,11 @@ Whoever runs the installation sets the domain the addresses are under and
 connects the mail server ([Receiving mail](installing.md#receiving-mail)).
 A mail whose recipients name no system or request here is refused.
 
-## Files
+## Documents
 
-**Files** lists the documents of the request, system or person: the name
-with its kind, **Where it came from**, when it was added, and where else it
-shows.
+**Documents** lists the files and pages of the request, system or person:
+the name with its kind, **Where it came from**, when it was added, and where
+else it shows.
 
 - **Add a file**, or drop files on the box under the list, uploads them as
   they are, up to 10 MB each and five at a time. The name opens a download.
@@ -137,10 +137,10 @@ its page.
 
 ## The assistant and the conversation
 
-The assistant reads and writes the same messages and files through its
-tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
-`suggest_answers`, `list_files`, `read_file` and `write_page`. What it writes
-is marked as the assistant's, and its suggestions wait for a person to
+The assistant reads and writes the same messages and documents through
+its tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
+`suggest_answers`, `list_documents`, `read_document` and `write_page`. What
+it writes is marked as the assistant's, and its suggestions wait for a person to
 apply them. Another MCP client writes down what someone said with
 `add_message` (`kind` call, meeting, chat or mail, `author` as a name, a
 person's id or their address, `said_at`, and `copy` to mail them a copy),

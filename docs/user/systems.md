@@ -186,9 +186,9 @@ page saves when you leave the field and shows **Saved**. The page's
 sections are listed down the left, as on a request's page, in four groups:
 **About** (**Overview**, **How it is connected**, **Who to talk to**),
 **Use** (**Connections**, **Traffic**), **Work** (**Requests**, **Tasks**,
-**Alerts**) and **Talk** (**Conversation**, **Files**), each with its count
-where it has one; on a narrow window they are a list to pick from above the
-page. An open circle before **Overview** means one of its texts is not
+**Alerts**) and **Context** (**Conversation**, **Documents**), each with
+its count where it has one; on a narrow window they are a list to pick from
+above the page. An open circle before **Overview** means one of its texts is not
 written yet, and before **Who to talk to** that nobody is named. Above the
 sections, on every one, a card shows its **Stage**, **Importance**, **Kind** (click it
 to change it), **Owner**, **Last call** and **Key exchange**: whether its
@@ -266,9 +266,9 @@ sent and received and protocols over the last 7 days.
 **Requests** lists the requests that name the system: who asked, when,
 their state, and **Came of it**, the pipelines and other objects linked to
 each request as its result.
-**Conversation** and **Files** hold what was said and handed over about the
+**Conversation** and **Documents** hold what was said and handed over about the
 system, and what is on those requests; see
-[Conversation and files](conversation.md). **Tasks** lists what someone has
+[Conversation and documents](conversation.md). **Tasks** lists what someone has
 to do about the system: the tasks set on the system itself (**This
 system**) and the tasks of the requests that name it, each with the request
 it **comes from**, with **Who** has each task and

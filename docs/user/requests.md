@@ -76,12 +76,14 @@ Markdown (see [Writing in Markdown](#writing-in-markdown)), and any other
 answer a row saved as you change it. An answer that is
 required and still empty says so, and the dot beside the tab's name turns
 orange.
-**Talk** holds the conversation:
+
+**Context** holds what was said and handed over, and what the assistant
+reads:
 
 - **Conversation**: the text the request was started from, notes,
   questions and mail about it, and the assistant's suggestions to apply;
-  see [Conversation and files](conversation.md).
-- **Files**: files, pages and the request's brief.
+  see [Conversation and documents](conversation.md).
+- **Documents**: files, pages and the request's brief.
 - **What the assistant reads**: the request as an agent gets it, see
   below.
 
@@ -112,8 +114,9 @@ refused submit marks the answers to fix and changes nothing.
 The long texts of the work module (a request's long answers and its
 decisions, the three texts on a [system's](systems.md#a-systems-page) and
 a [person's](people.md#a-persons-page) page, a **Solved before** entry,
-a page under **Files**, a task's **More about it**) are written in Markdown and shown as they read:
-paragraphs, headings, lists, code, quotes, tables and links. Click the
+a page under **Documents**, a task's **More about it**) are written in
+Markdown and shown as they read: paragraphs, headings, lists, code, quotes,
+tables and links. Click the
 text to write in it (a click on a link in it follows the link); an empty
 one shows a dashed box with **Write it**. The text is saved when you click
 away from it, and the page shows **Saved**; **Esc** puts back what was
@@ -251,7 +254,7 @@ every change**.
 
 **Changes from messages.** When a mail or note on the conversation says
 an answer changed, the assistant can suggest the change on that message
-(see [Conversation and files](conversation.md)). The card shows the
+(see [Conversation and documents](conversation.md)). The card shows the
 answer, the old value struck and the new one, and whether it needs the
 decider's yes again. **Make it version N+1** saves it with the message
 as its source (or **Save as coming** when the message gives a day);

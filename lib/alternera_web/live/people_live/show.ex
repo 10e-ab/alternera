@@ -56,7 +56,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(about roles requests tasks conversation files access)
+  @tabs ~w(about roles requests tasks conversation documents access)
   @write_events ~w(inline_save pick pick_part add_role add_client_part remove_client_part set_mail toggle_mail_reminder save_away link_user unlink_user
                    delete_person open_invite close_invite invite invite_again take_login_away
                    sign_out_everywhere see_mail close_mail sign_in_link passed_on_done)
@@ -119,7 +119,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
         do: socket,
         else: load_person(socket, id)
 
-    tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
+    tab = asked_tab(params["tab"])
     %{person: person, current_user: user, can_admin: can_admin} = socket.assigns
 
     {:noreply,
@@ -571,10 +571,16 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
   # ── data ────────────────────────────────────────────────────────────
 
+  # The tab an address asks for, else About. An address from before Files
+  # was named Documents (`?tab=files`) opens Documents.
+  defp asked_tab("files"), do: "documents"
+  defp asked_tab(tab) when tab in @tabs, do: tab
+  defp asked_tab(_tab), do: "about"
+
   defp reload(socket), do: load_person(socket, socket.assigns.person.id)
 
   # The requests the person asked for or is building, and those on a
-  # system they have a part in; and what the Conversation and Files tabs
+  # system they have a part in; and what the Conversation and Documents tabs
   # count (plan 072 phases 3 and 4).
   defp load_work(socket) do
     %{tenant_id: tenant_id, current_user: actor, person: person} = socket.assigns

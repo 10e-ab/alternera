@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.ConversationLiveTest do
   @moduledoc """
-  The Conversation and Files tabs (plan 072 phase 4) on a request, a
+  The Conversation and Documents tabs (plan 072 phase 4) on a request, a
   system and a person, and a document's page: adding a note and a pasted
   mail, applying the assistant's suggestion and seeing where the answer
   came from, a request's message on the system it names, uploading a file,
@@ -173,8 +173,8 @@ defmodule AlterneraWeb.ConversationLiveTest do
            )
   end
 
-  test "files: upload, write a page in place, add the brief, download", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=files")
+  test "documents: upload, write a page in place, add the brief, download", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=documents")
 
     upload =
       file_input(view, "#request-documents-upload", :files, [
@@ -208,6 +208,20 @@ defmodule AlterneraWeb.ConversationLiveTest do
     brief = Enum.find(docs, &(&1.kind == :generated))
     {:ok, brief_page, _html} = live(ctx.conn, "/documents/#{brief.id}")
     assert has_element?(brief_page, "#document-generated", "Orders to the ERP")
+  end
+
+  test "an address from before the rename, ?tab=files, opens Documents", ctx do
+    for {path, section} <- [
+          {"/requests/#{ctx.request.id}", "#request-documents-tab"},
+          {"/systems/#{ctx.erp.id}", "#system-documents-tab"},
+          {"/people/#{ctx.sam.id}", "#person-documents-tab"}
+        ] do
+      {:ok, view, _html} = live(ctx.conn, path <> "?tab=files")
+      assert has_element?(view, section), "#{path}?tab=files did not open Documents"
+
+      {:ok, view, _html} = live(ctx.conn, path <> "?tab=documents")
+      assert has_element?(view, section)
+    end
   end
 
   test "a download names the uploader's type only when it is a plain type/subtype", ctx do

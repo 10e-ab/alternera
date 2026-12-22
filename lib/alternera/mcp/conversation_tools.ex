@@ -1,6 +1,6 @@
 defmodule Alternera.Mcp.ConversationTools do
   @moduledoc """
-  MCP tools for the conversation and files of a request, a system and a
+  MCP tools for the conversation and documents of a request, a system and a
   person (plan 072 phase 4): read what was said and handed over, add a
   message or write down what someone else said (with a copy mailed to them
   on request), suggest the answers a message changes (a person applies
@@ -118,8 +118,8 @@ defmodule Alternera.Mcp.ConversationTools do
       end
     end
 
-    action :list_files, :map do
-      description "The files of a request, a system or a person: uploaded files, pages written here and generated documents, newest first."
+    action :list_documents, :map do
+      description "The documents of a request, a system or a person: uploaded files, pages written here and generated documents, newest first."
 
       argument :on, :string, allow_nil?: false, description: @on_doc
 
@@ -128,31 +128,31 @@ defmodule Alternera.Mcp.ConversationTools do
         description: "Its id, or a system's key or a person's name"
 
       run fn input, context ->
-        with_context(context, "list_files", fn tenant_id, actor ->
+        with_context(context, "list_documents", fn tenant_id, actor ->
           with {:ok, subject} <- subject(tenant_id, actor, input.arguments),
                {:ok, documents} <- Threads.documents(tenant_id, actor, subject) do
-            {:ok, %{files: Enum.map(documents, &format_document/1), count: length(documents)}}
+            {:ok, %{documents: Enum.map(documents, &format_document/1), count: length(documents)}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("read the files", error)
+            {:error, error} -> failed("read the documents", error)
           end
         end)
       end
     end
 
-    action :read_file, :map do
+    action :read_document, :map do
       description "A page's or generated document's text, or an uploaded text file's content (at most 200 KB); other files by name and size only."
 
-      argument :file, :string, allow_nil?: false, description: "The file's id"
+      argument :document, :string, allow_nil?: false, description: "The document's id"
 
       run fn input, context ->
-        with_context(context, "read_file", fn tenant_id, actor ->
-          with {:ok, document} <- fetch_document(tenant_id, actor, input.arguments.file),
+        with_context(context, "read_document", fn tenant_id, actor ->
+          with {:ok, document} <- fetch_document(tenant_id, actor, input.arguments.document),
                {:ok, text} <- file_text(tenant_id, actor, document) do
             {:ok, document |> format_document() |> Map.put(:text, text)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("read the file", error)
+            {:error, error} -> failed("read the document", error)
           end
         end)
       end
@@ -307,7 +307,7 @@ defmodule Alternera.Mcp.ConversationTools do
 
   defp fetch_document(tenant_id, actor, id) do
     case Threads.get_document(tenant_id, actor, id) do
-      {:ok, nil} -> {:error, "File not found: #{id}"}
+      {:ok, nil} -> {:error, "Document not found: #{id}"}
       other -> other
     end
   end

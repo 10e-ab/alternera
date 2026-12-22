@@ -992,7 +992,7 @@ is brought up to date as it is read, one version at a time:
   data that moves. A file of an older version
   carries none and needs no change.
 - Version 23 adds, with the requests, the
-  [conversation and files](conversation.md) of requests, systems and
+  [conversation and documents](conversation.md) of requests, systems and
   people under `conversation_messages/` and `conversation_files/`. Each
   lands on the request, system or person it names; one whose subject is
   in neither the tenant nor the file is left out with a warning. A file

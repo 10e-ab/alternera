@@ -701,7 +701,18 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                     >
                       <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
                     </span>
-                    <small :if={task.result} class="block alternera-page-note">{task.result}</small>
+                    <%!-- The result opens the task too, for a pointer; the title
+                    stays the one control a keyboard reaches. --%>
+                    <small
+                      :if={task.result}
+                      id={"result-#{task.id}"}
+                      class="block alternera-page-note alternera-task-result"
+                      phx-click="open_task"
+                      phx-value-task={task.id}
+                      phx-target={@myself}
+                    >
+                      {task.result}
+                    </small>
                   </td>
                   <td :if={@layout == :subject}>
                     <.task_who task={task} />

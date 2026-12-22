@@ -6,7 +6,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   A section's facts come from what Alternera already holds: the registry
   (is the system there, who owns it, does it need a yes), the answers and
-  where they came from, the files. Each fact is `{kind, text, sub}`, kind
+  where they came from, the documents. Each fact is `{kind, text, sub}`, kind
   `:ok`, `:warn` or `:note`, drawn as a tick, an exclamation mark or an
   "i" so that the colour is never the only sign.
   """
@@ -23,7 +23,8 @@ defmodule AlterneraWeb.RequestLive.Builder do
     {"request", "The request"},
     {"systems", "Systems and data"},
     {"technical", "Technical details"},
-    {"files", "Files and examples"}
+    # The key stays "files": saved reviews are stored under it.
+    {"files", "Documents and examples"}
   ]
 
   @agent_choices [
@@ -158,12 +159,12 @@ defmodule AlterneraWeb.RequestLive.Builder do
     case counts.documents do
       0 ->
         [
-          {:warn, "No files",
+          {:warn, "No documents",
            "· an example message or the API's description saves a question later"}
         ]
 
       n ->
-        [{:ok, "#{count(n, "file")} on the request", "· read them on Files"}]
+        [{:ok, "#{count(n, "document")} on the request", "· read them under Documents"}]
     end ++
       case counts.messages do
         0 -> []

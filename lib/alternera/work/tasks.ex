@@ -629,7 +629,7 @@ defmodule Alternera.Work.Tasks do
     from =
       cond do
         task.intake_id ->
-          "It comes from request #{task.intake_id}: read it first with get_intake (format brief), and its conversation and files."
+          "It comes from request #{task.intake_id}: read it first with get_intake (format brief), and its conversation and documents."
 
         task.alert_id ->
           "It comes from alert ALR-#{task.alert && task.alert.number}: read it first with get_alert, which says what it is about" <>

@@ -52,7 +52,7 @@ the other tab does not have.
 ## Review
 
 **Review** shows the request in four sections: the request itself,
-**Systems and data**, **Technical details**, and **Files and examples**.
+**Systems and data**, **Technical details**, and **Documents and examples**.
 Beside each, what Alternera already knows: whether each system is in the
 registry and who owns it, which paragraphs the assistant drafted and
 nobody has changed since, which questions are unanswered, which answers
@@ -100,9 +100,9 @@ in People without a login, to nobody yet, or to the assistant.
 
 A task for the assistant starts from the request. **Give to the
 assistant** opens a new assistant conversation with the task: the
-assistant reads the request, its conversation and files, marks the task
-**Working**, and when it is done records what it did; when it needs an
-answer it asks on the request and marks the task **Waiting**. The time
+assistant reads the request, its conversation and documents, marks the
+task **Working**, and when it is done records what it did; when it needs
+an answer it asks on the request and marks the task **Waiting**. The time
 it worked is counted from that conversation and shows on the task while
 it works.
 

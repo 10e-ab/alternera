@@ -2945,6 +2945,9 @@ html:has([data-modal-panel]) {
   /* A task's title in a task list: the button that opens its page. */
 .alternera-task-title { font-weight: 600; text-align: left; }
 .alternera-task-title:hover { text-decoration: underline; }
+/* A task's result under its title opens the task as the title does. */
+.alternera-task-result { cursor: pointer; }
+td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: underline; }
 /* A task's page: its cards, and its properties beside them once there is room. */
 .alternera-task-details { container: alternera-task / inline-size; }
 .alternera-task-grid { display: grid; gap: 1rem; align-items: start; }

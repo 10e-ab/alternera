@@ -230,6 +230,17 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "#open-#{task.id}")
   end
 
+  test "a click on a task's result under its title opens the task", ctx do
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Get a key", intake_id: ctx.request.id})
+
+    {:ok, _} = Tasks.set_state(task, ctx.admin, :done, "Made the key.")
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
+    view |> element("#result-#{task.id}", "Made the key.") |> render_click()
+    assert has_element?(view, "#request-tasks-task-title", "Get a key")
+  end
+
   test "a task's notes and result are Markdown: shown rendered, the notes a form field",
        ctx do
     {:ok, task} =

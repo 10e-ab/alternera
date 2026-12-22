@@ -1,7 +1,7 @@
 defmodule Alternera.ExportImport.ConversationRecords do
   @moduledoc """
-  The conversation and files of requests, systems and people (plan 072
-  phase 4) in an export, format version 23: each message under
+  The conversation and documents of requests, systems and people (plan
+  072 phase 4) in an export, format version 23: each message under
   `messages/<id>.yaml`, each document under `files/<id>.yaml`, written
   only when the export carries the requests (`intakes: true`), since a
   conversation is a record of what happened, as a request is.

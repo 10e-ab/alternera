@@ -1542,11 +1542,11 @@ defmodule Alternera.Mcp do
       """
     end
 
-    tool :list_files, Alternera.Mcp.ConversationTools, :list_files do
-      description "The files, pages and generated documents of a request, a system or a person."
+    tool :list_documents, Alternera.Mcp.ConversationTools, :list_documents do
+      description "The documents of a request, a system or a person: files, pages and generated documents."
     end
 
-    tool :read_file, Alternera.Mcp.ConversationTools, :read_file do
+    tool :read_document, Alternera.Mcp.ConversationTools, :read_document do
       description "A page's or generated document's text, or a text file's content."
     end
 

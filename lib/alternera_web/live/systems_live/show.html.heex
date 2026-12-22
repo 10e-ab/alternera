@@ -197,10 +197,10 @@
           <:tab
             id="conversation"
             label="Conversation"
-            group="Talk"
+            group="Context"
             count={@counts.messages}
           />
-          <:tab id="files" label="Files" group="Talk" count={@counts.documents} />
+          <:tab id="documents" label="Documents" group="Context" count={@counts.documents} />
         </.side_nav>
       </div>
       <%!-- The main column measures itself as on a request's page, so the
@@ -579,7 +579,7 @@
                 current_user={@current_user}
               />
             </section>
-            <section :if={@tab == "files"} id="system-files">
+            <section :if={@tab == "documents"} id="system-documents-tab">
               <.live_component
                 module={AlterneraWeb.Live.Components.FilesPanel}
                 id="system-documents"

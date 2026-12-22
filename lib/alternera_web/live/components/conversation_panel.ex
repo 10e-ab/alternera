@@ -518,7 +518,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           text={@mail_address}
           title="Copy address"
           size={:sm}
-        />. It lands here, and its attachments go to Files.
+        />. It lands here, and its attachments go to Documents.
       </p>
 
       <div :if={elem(@subject, 0) == :person} class="alternera-conversation-filter">

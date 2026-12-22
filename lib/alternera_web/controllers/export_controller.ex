@@ -296,7 +296,7 @@ defmodule AlterneraWeb.ExportController do
     |> send_resp(200, yaml)
   end
 
-  # A request's conversation and files go with the requests (format 22).
+  # A request's conversation and documents go with the requests (format 22).
   defp conversations(_tenant_id, false), do: {:ok, %{}}
 
   defp conversations(tenant_id, true) do

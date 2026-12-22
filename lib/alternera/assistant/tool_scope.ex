@@ -448,13 +448,13 @@ defmodule Alternera.Assistant.ToolScope do
     :assign_intake,
     :link_intake,
     :unlink_intake,
-    # Conversation and files of requests, systems and people (plan 072
+    # Conversation and documents of requests, systems and people (plan 072
     # phase 4): any member reads and adds; suggestions wait for a person.
     :list_messages,
     :add_message,
     :suggest_answers,
-    :list_files,
-    :read_file,
+    :list_documents,
+    :read_document,
     :write_page,
     # Tasks and the builder's plan (plan 072 phase 5): any member keeps the
     # task list; plan_request is the request's builder's or an admin's.

@@ -371,5 +371,5 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
 
   defp new_prompt(:page),
     do:
-      "Turn a runbook in a system's files into a Solved before entry: ask me which system and file, read it with read_file, then write the entry with draft_solved_before, saying in its history which file it came from."
+      "Turn a runbook in a system's documents into a Solved before entry: ask me which system and document, read it with read_document, then write the entry with draft_solved_before, saying in its history which document it came from."
 end

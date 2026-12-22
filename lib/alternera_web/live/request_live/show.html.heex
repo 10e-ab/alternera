@@ -255,9 +255,9 @@
             count={"#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"}
           />
           <:tab :if={builder} id="handover" label="Hand over" group="Build" />
-          <:tab id="conversation" label="Conversation" group="Talk" count={@counts.messages} />
-          <:tab id="files" label="Files" group="Talk" count={@counts.documents} />
-          <:tab id="brief" label="What the assistant reads" group="Talk" />
+          <:tab id="conversation" label="Conversation" group="Context" count={@counts.messages} />
+          <:tab id="documents" label="Documents" group="Context" count={@counts.documents} />
+          <:tab id="brief" label="What the assistant reads" group="Context" />
           <:tab
             :if={not Flow.direct?(@request.status)}
             id="changes"
@@ -528,7 +528,7 @@
             <%!-- WORK (the builder) --%>
             <section :if={@tab == "work"} id="request-work">
               <p class="alternera-section-sub">
-                One list for people and for the assistant. A task for the assistant starts from this request: the flows, the answers, the example and the files.
+                One list for people and for the assistant. A task for the assistant starts from this request: the flows, the answers, the example and the documents.
                 <.help_link topic={:request_work} />
               </p>
               <.live_component
@@ -1121,7 +1121,7 @@
             </section>
 
             <%!-- FILES --%>
-            <section :if={@tab == "files"} id="request-files">
+            <section :if={@tab == "documents"} id="request-documents-tab">
               <.live_component
                 module={AlterneraWeb.Live.Components.FilesPanel}
                 id="request-documents"

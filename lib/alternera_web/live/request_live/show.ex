@@ -65,7 +65,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(request systems technical conversation files changes result brief review scope work handover)
+  @tabs ~w(request systems technical conversation documents changes result brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
   @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow record_yes
                      ask_yes waive_yes approve start_building handover check_line)
@@ -183,7 +183,11 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp builder_here?(_socket), do: false
 
-  # The tab asked for, if this user may see it; else The request.
+  # The tab asked for, if this user may see it; else The request. An
+  # address from before Files was named Documents (`?tab=files`) opens
+  # Documents.
+  defp shown_tab(socket, "files"), do: shown_tab(socket, "documents")
+
   defp shown_tab(socket, asked) do
     tab = if asked in @tabs, do: asked, else: default_tab(socket)
 

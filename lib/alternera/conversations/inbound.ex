@@ -4,7 +4,7 @@ defmodule Alternera.Conversations.Inbound do
   raw message (RFC 5322, as a mail server hands it on), finds the systems
   and requests its recipients name (`Alternera.MailAddresses`), and for
   each one adds the mail to that subject's conversation as a message of
-  kind `:mail` and its attachments to its files, tied to the message.
+  kind `:mail` and its attachments to its documents, tied to the message.
 
   The author is the sender. When the sender is a member of the tenant and
   the text holds a forwarded mail (a `From:` line after a "Forwarded" or

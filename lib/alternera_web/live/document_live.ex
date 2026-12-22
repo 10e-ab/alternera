@@ -96,15 +96,15 @@ defmodule AlterneraWeb.DocumentLive do
   end
 
   defp crumb(%{intake: %{id: id, title: title}}),
-    do: {[{"Work", "/work"}, {title, "/requests/#{id}?tab=files"}], "Files"}
+    do: {[{"Work", "/work"}, {title, "/requests/#{id}?tab=documents"}], "Documents"}
 
   defp crumb(%{system: %{id: id, name: name}}),
-    do: {[{"Systems", "/systems"}, {name, "/systems/#{id}?tab=files"}], "Files"}
+    do: {[{"Systems", "/systems"}, {name, "/systems/#{id}?tab=documents"}], "Documents"}
 
   defp crumb(%{person: %{id: id, name: name}}),
-    do: {[{"People", "/people"}, {name, "/people/#{id}?tab=files"}], "Files"}
+    do: {[{"People", "/people"}, {name, "/people/#{id}?tab=documents"}], "Documents"}
 
-  defp crumb(_document), do: {[{"Work", "/work"}], "Files"}
+  defp crumb(_document), do: {[{"Work", "/work"}], "Documents"}
 
   @impl true
   def handle_event("inline_save", %{"field" => field, "value" => value}, socket)
@@ -170,7 +170,7 @@ defmodule AlterneraWeb.DocumentLive do
           title_field="name"
           lede_editable={false}
         >
-          <:help><.help_link topic={:files} /></:help>
+          <:help><.help_link topic={:documents} /></:help>
           <:actions>
             <a
               id="document-download"

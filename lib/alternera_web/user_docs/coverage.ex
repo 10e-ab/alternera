@@ -290,10 +290,10 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "systems_live/show.html.heex"
     ),
     tab.(
-      :system_files,
+      :system_documents,
       "systems_live/show.html.heex",
-      "files",
-      "/systems/:id?tab=files",
+      "documents",
+      "/systems/:id?tab=documents",
       :system_page,
       "systems_live/show.html.heex"
     ),
@@ -322,14 +322,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "people_live/show.html.heex"
     ),
     tab.(
-      :person_files,
+      :person_documents,
       "people_live/show.html.heex",
-      "files",
-      "/people/:id?tab=files",
+      "documents",
+      "/people/:id?tab=documents",
       :person_page,
       "people_live/show.html.heex"
     ),
-    page.(:document, AlterneraWeb.DocumentLive, "/documents/:id", :files, "document_live.ex"),
+    page.(:document, AlterneraWeb.DocumentLive, "/documents/:id", :documents, "document_live.ex"),
     page.(:alerts, AlterneraWeb.AlertsLive, "/alerts", :alerts, "alerts_live.ex"),
     page.(
       :alert_rules,
@@ -506,10 +506,10 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/show.html.heex"
     ),
     tab.(
-      :request_files,
+      :request_documents,
       "request_live/show.html.heex",
-      "files",
-      "/requests/:id?tab=files",
+      "documents",
+      "/requests/:id?tab=documents",
       :request_page,
       "request_live/show.html.heex"
     ),

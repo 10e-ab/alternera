@@ -1,5 +1,5 @@
 [[conversations]]
-== Conversations and files
+== Conversations and documents
 
 `Alternera.Conversations` is the Ash domain that keeps what was said and
 handed over about a request, a system or a person: messages and documents.
@@ -186,7 +186,7 @@ answer it explains.
 === The screens
 
 `AlterneraWeb.Live.Components.ConversationPanel` and `FilesPanel` are the
-Conversation and Files tabs of the request, system and person pages. After
+Conversation and Documents tabs of the request, system and person pages. After
 a change each sends its LiveView `{:conversation_changed, subject}`, which
 reloads the tab counts (and, on a request, the answers and their sources).
 A file is uploaded as soon as it is picked (`auto_upload`, five at a time).
@@ -198,8 +198,8 @@ under the document's policy, so a document of another tenant is a 404.
 === Tools and exports
 
 `Mcp.ConversationTools` offers `list_messages`, `add_message`,
-`suggest_answers`, `list_files`, `read_file` (a text file up to 200 KB) and
-`write_page`, every role, through `Threads`. Format version 23 carries
+`suggest_answers`, `list_documents`, `read_document` (a text file up to
+200 KB) and `write_page`, every role, through `Threads`. Format version 23 carries
 messages and documents with the requests, under `conversation_messages/`
 and `conversation_files/` (`ExportImport.ConversationRecords`), less the
 comments on tasks, which travel with their task: a subject

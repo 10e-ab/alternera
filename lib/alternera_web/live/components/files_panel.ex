@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Live.Components.FilesPanel do
   @moduledoc """
-  The Files tab of a request, a system and a person (plan 072 phase 4,
+  The Documents tab of a request, a system and a person (plan 072 phase 4,
   `intake-page.html`): every document the subject shows
   (`Conversations.Threads.documents/3`), newest first, with where it came
   from, when it was added and where else it shows; **Add a file** (or a

@@ -1,6 +1,6 @@
 defmodule Alternera.ExportImport.ConversationsImportTest do
   @moduledoc """
-  The conversation and files of requests, systems and people travel with
+  The conversation and documents of requests, systems and people travel with
   the requests (format version 23, plan 072 phase 4): each lands on the
   target's request (found by type, title and submission time), system (by
   key) or person (by name); a file keeps its bytes; an import run twice

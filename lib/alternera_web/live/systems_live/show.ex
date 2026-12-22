@@ -58,7 +58,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(about connected people connections traffic requests tasks alerts conversation files)
+  @tabs ~w(about connected people connections traffic requests tasks alerts conversation documents)
   # A sign-in certificate shows "Expires in N days" from this many days
   # before it expires (the mockup warns at 81 days).
   @expiry_warning_days 90
@@ -117,7 +117,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
         do: socket,
         else: socket |> load_system(id) |> read_overview() |> read_key_exchange()
 
-    tab = if params["tab"] in @tabs, do: params["tab"], else: "about"
+    tab = asked_tab(params["tab"])
     period = if Map.has_key?(@periods, params["period"]), do: params["period"], else: "7d"
 
     socket =
@@ -300,6 +300,12 @@ defmodule AlterneraWeb.SystemsLive.Show do
   # mail, and a copy of what someone said is mailed from this page) is not
   # for this page.
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  # The tab an address asks for, else About. An address from before Files
+  # was named Documents (`?tab=files`) opens Documents.
+  defp asked_tab("files"), do: "documents"
+  defp asked_tab(tab) when tab in @tabs, do: tab
+  defp asked_tab(_tab), do: "about"
 
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in @tabs,
@@ -718,8 +724,8 @@ defmodule AlterneraWeb.SystemsLive.Show do
     end
   end
 
-  # The requests that name the system, and what its Conversation and Files
-  # tabs count (plan 072 phases 3 and 4).
+  # The requests that name the system, and what its Conversation and
+  # Documents tabs count (plan 072 phases 3 and 4).
   defp load_work(socket) do
     %{tenant_id: tenant_id, current_user: actor, system: system} = socket.assigns
 

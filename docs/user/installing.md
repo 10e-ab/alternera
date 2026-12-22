@@ -355,7 +355,7 @@ key's states are described under
 ## Receiving mail
 
 A system's and a request's conversation can receive mail
-([Conversation and files](conversation.md#mail-forwarded-to-alternera)).
+([Conversation and documents](conversation.md#mail-forwarded-to-alternera)).
 Their addresses are `<system key>.<tenant slug>@<domain>` and
 `req-<eight hex digits>.<tenant slug>@<domain>`, under
 `ALTERNERA_MAIL_DOMAIN`. Point the domain's mail at a mail server that hands

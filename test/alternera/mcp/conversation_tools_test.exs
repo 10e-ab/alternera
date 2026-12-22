@@ -213,7 +213,7 @@ defmodule Alternera.Mcp.ConversationToolsTest do
     assert {:ok, %{name: "Runbook v2"}} =
              run(:write_page, %{page: page, name: "Runbook v2"}, ctx, assistant)
 
-    assert {:ok, %{text: "Restart it."}} = run(:read_file, %{file: page}, ctx)
+    assert {:ok, %{text: "Restart it."}} = run(:read_document, %{document: page}, ctx)
 
     {:ok, file} =
       Threads.upload(ctx.tenant.id, ctx.actor, {:system, ctx.erp.id}, %{
@@ -222,7 +222,7 @@ defmodule Alternera.Mcp.ConversationToolsTest do
         data: "{}"
       })
 
-    assert {:ok, %{text: "{}"}} = run(:read_file, %{file: file.id}, ctx)
-    assert {:ok, %{count: 2}} = run(:list_files, %{on: "system", id: "erp"}, ctx)
+    assert {:ok, %{text: "{}"}} = run(:read_document, %{document: file.id}, ctx)
+    assert {:ok, %{count: 2}} = run(:list_documents, %{on: "system", id: "erp"}, ctx)
   end
 end

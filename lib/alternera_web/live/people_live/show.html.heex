@@ -112,7 +112,7 @@
       <:tab id="requests" label="Requests" count={length(@requests)} />
       <:tab id="tasks" label="Tasks" count={@task_count} />
       <:tab id="conversation" label="Conversation" count={@counts.messages} />
-      <:tab id="files" label="Files" count={@counts.documents} />
+      <:tab id="documents" label="Documents" count={@counts.documents} />
       <:tab id="access" label={"What #{name} sees and is sent"} />
     </.alternera_tabs>
 
@@ -722,7 +722,7 @@
             can_admin={@can_admin}
           />
         </section>
-        <section :if={@tab == "files"} id="person-files">
+        <section :if={@tab == "documents"} id="person-documents-tab">
           <.live_component
             module={AlterneraWeb.Live.Components.FilesPanel}
             id="person-documents"

@@ -1,7 +1,7 @@
 defmodule Alternera.Conversations do
   @moduledoc """
-  The conversation and the files of a request, a system and a person (plan
-  072 phase 4): what was said about them and what was handed over, each
+  The conversation and the documents of a request, a system and a person
+  (plan 072 phase 4): what was said about them and what was handed over, each
   saying where it came from.
 
     * `Message`: a note, a question, a mail or chat someone pasted, or the

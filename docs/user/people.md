@@ -100,9 +100,9 @@ system.
 
 **Requests** lists the requests the person asked for or is building, and
 those on a system they have a part in. **Conversation** shows the messages
-on their page and what they said elsewhere, and **Files** their documents;
-see [Conversation and files](conversation.md). **Tasks** lists what is
-given to them, wherever it comes from; see
+on their page and what they said elsewhere, and **Documents** their files
+and pages; see [Conversation and documents](conversation.md). **Tasks**
+lists what is given to them, wherever it comes from; see
 [Building a request and tasks](work.md).
 
 **What … sees and is sent** shows what a login would show the person,
