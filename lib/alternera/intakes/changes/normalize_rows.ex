@@ -85,22 +85,28 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
 
     new = for %{"pipeline_id" => id} <- rows, id not in held, uniq: true, do: id
 
-    case new -- tenant_pipelines(changeset, new) do
-      [] ->
+    case tenant_pipelines(changeset, new) do
+      {:ok, found} when length(found) == length(new) ->
         changeset
 
-      unknown ->
+      {:ok, found} ->
         Ash.Changeset.add_error(changeset,
           field: :flows,
           message: "pipeline %{ids} is not a pipeline of this tenant",
-          vars: [ids: Enum.join(unknown, ", ")]
+          vars: [ids: Enum.join(new -- found, ", ")]
+        )
+
+      :error ->
+        Ash.Changeset.add_error(changeset,
+          field: :flows,
+          message: "the pipelines the flows name could not be read; try again"
         )
     end
   end
 
   defp check_pipelines(changeset, _field, _rows), do: changeset
 
-  defp tenant_pipelines(_changeset, []), do: []
+  defp tenant_pipelines(_changeset, []), do: {:ok, []}
 
   defp tenant_pipelines(changeset, ids) do
     tenant = Ash.Changeset.get_attribute(changeset, :tenant_id) || changeset.tenant
@@ -113,11 +119,11 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
     |> case do
       {:ok, pipelines} ->
         found = MapSet.new(pipelines, &to_string(&1.id))
-        Enum.filter(ids, &(&1 in found))
+        {:ok, Enum.filter(ids, &(&1 in found))}
 
       {:error, error} ->
         Logger.error("Reading the pipelines a request's flows name failed: #{inspect(error)}")
-        []
+        :error
     end
   end
 
