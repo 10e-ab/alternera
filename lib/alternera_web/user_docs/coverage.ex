@@ -425,6 +425,8 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "../alerts_here.ex"
     ),
     page.(:work, AlterneraWeb.WorkLive, "/work", :requests, "work_live.ex"),
+    tab.(:work_requests, "work_live.ex", "requests", "/work", :requests, "work_live.ex"),
+    tab.(:work_tasks, "work_live.ex", "tasks", "/work?list=tasks", :tasks, "work_live.ex"),
     page.(
       :request_new,
       AlterneraWeb.RequestLive.New,

@@ -68,7 +68,8 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-row-#{stock.id}")
     assert has_element?(view, "#request-types")
 
-    view |> element("#work-find") |> render_change(%{"find" => "stock"})
+    view |> element("#work-filters") |> render_change(%{"filters" => %{"q" => "stock"}})
+    assert_patch(view, "/work?q=stock")
     refute has_element?(view, "#request-row-#{orders.id}")
     assert has_element?(view, "#request-row-#{stock.id}")
   end

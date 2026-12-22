@@ -516,7 +516,7 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
   # Event handlers
 
   @impl true
-  def handle_event("filter_change", %{"_target" => _target} = params, socket) do
+  def handle_event("filter_change", params, socket) do
     filters = %{
       "result" => params["result"] || "all",
       "type" => params["type"] || "all",

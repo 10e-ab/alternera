@@ -23,26 +23,46 @@ to.
 ## The list
 
 [**Alerts**](app:/alerts) in the navigation bar (**G E**) lists the
-alerts of the last 30 days, newest first. The number beside its name is
-the open alerts nobody has.
+alerts raised in the time range, newest first. The number beside its name
+is the open alerts nobody has.
 
-The search narrows the list by a word, any thing an alert is about, a
-person or a pipeline;
-**All**, **Open** and **Over** by state; **7 days** and **30 days** by
-window. Everything on the page follows the list: the figures (open now,
-that nobody has, raised, how many ended by themselves, the typical time
-until over), the graphs and the table.
+Three tabs at the top switch between [**Alerts**](app:/alerts),
+[**Rules**](app:/alerts/rules) (see [below](#rules))
+and [**Solved before**](app:/alerts/kb); each tab shows how many there are:
+the open alerts, the rules, and the entries.
 
-The graphs are filters too. A day's bar in **Raised per day** narrows the
-list to that day; a thing in **What they are about** to the alerts about
-it; a line in **What raises them** to what raised them. Click it again to
-let go, or use the × on the filter's chip above the figures (**About:**,
-**Day:**, **Raised by:**). An alert about three things counts once under
-each of them. **Everything**, **Systems**, **Pipelines**, **APIs and
-clients** and **Hosts, not named** above the bars pick which kind of
-thing the bars show; the list stays as it is. The search and the filters
-are in the page's address, so a narrowed list can be kept as a bookmark
-or sent as a link.
+**Alerts in the selected time range**, a card that folds away with its
+chevron, holds the figures (open now, that nobody has, raised, how many
+ended by themselves, the typical time until over) and three graphs.
+
+The filter below it narrows the list:
+
+- **Search**: a word, any thing an alert is about, a person or a
+  pipeline.
+- **State**: **All**, **Open** or **Over**.
+- **Time range**: the alerts raised in the last 30 days unless you pick
+  another range, the same choice the monitor's time range offers. The ‹
+  and › beside it step to the window before or after (the week before,
+  the 7 days before), and **Custom** asks for a From and a To.
+- **About**: one thing the alerts are about.
+- **Who has it**: **Anyone**, **Me**, **Nobody**, or a person who has
+  one.
+
+It says how many alerts it shows of those in the time range; **Clear**
+puts every field back and **Refresh** reads the alerts again. Everything
+on the page follows the list: the figures, the graphs and the table.
+
+The graphs are filters too. A day's bar in **Raised per day** (one bar
+for each day of the time range) narrows the list to that day; a thing in
+**What they are about** sets **About** to it; a line in **What raises
+them** narrows it to what raised them. Click it again to let go, or use
+the × on the chip above the table (**Day:**, **Raised by:**). An alert
+about three things counts once under each of them. **Everything**,
+**Systems**, **Pipelines**, **APIs and clients** and **Hosts, not named**
+above the bars pick which kind of thing the bars show; the list stays as
+it is. The filter, the time range and the graphs' picks are in the
+page's address, so a narrowed list can be kept as a bookmark or sent as a
+link.
 
 Each row says what is happening, what it is about (a chip for each thing,
 which narrows the list to it), what raised it, when, how long it lasted,
@@ -109,11 +129,13 @@ The right-hand column holds what to do with it:
 - **Close it by hand** asks how it ended and closes it; **Open it again**
   reopens one that is over.
 
-## Configure alerts
+## Rules
 
-[**Configure alerts**](app:/alerts/rules) lists the rules Alternera
-watches all traffic with, your own rules, and the pipelines that raise
-their own alerts. Every member reads it; a tenant admin changes it.
+[**Rules**](app:/alerts/rules) lists the
+rules Alternera watches all traffic with, your own rules, and the
+pipelines that raise their own alerts. Every member reads it; a tenant
+admin changes it, and adds a rule with **New rule** beside **Your own
+rules**.
 
 ### Watched by Alternera
 
@@ -220,17 +242,17 @@ about, and how many it raised in 30 days.
 
 **Solved before** ([**open it**](app:/alerts/kb)) is what went wrong
 before, why, and what ended it, so that the next person finds it fast.
-**Alerts** and **Solved before** at the top of both pages switch between
-them.
+It is the third tab beside **Alerts** and **Rules**.
 
 The assistant writes most entries: when an alert is over, ask it to
 draft what was learned, and it writes a new entry or proposes additions
 to the entry that was shown. A person checks every draft before it shows
 on an alert. **Write an entry** writes one by hand.
 
-The page has a search over the entries' words, four figures (entries,
+The page has four figures (entries,
 drafts waiting for a check, and the typical time until an alert was over
-with an entry shown and without), the drafts waiting for a check with
+with an entry shown and without), a filter with a search over the entries' words, the
+drafts waiting for a check with
 **Check it**, and the entries: the problem, its system, which alerts it
 shows on, how often it was used, how often it helped, and who checked it.
 
@@ -288,7 +310,7 @@ counts as wrong, and **Add the rule**. The line under the form says what
 the alert will be about and who would be told. **Ask the assistant for a
 rule** asks the assistant to write one from a sentence.
 
-A rule made here is the same rule **Configure alerts** lists, not a
+A rule made here is the same rule **Rules** lists, not a
 copy. Rules are not part of a pipeline's revision: they count from the
 moment they are saved.
 
@@ -310,7 +332,7 @@ tabs of its own, each a list.
   limits that apply here. A rule with its own limits for the system is
   marked **Own limits here** and shows the usual limits beside its own;
   **Use the usual limits** drops them. **Set different limits for** the
-  system opens Configure alerts. The switch turns a watched rule off for
+  system opens **Rules**. The switch turns a watched rule off for
   this system alone.
 
 **New rule** writes a rule on the calls to the system, made by any

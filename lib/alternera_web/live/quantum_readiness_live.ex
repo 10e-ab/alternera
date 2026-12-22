@@ -30,6 +30,9 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+  on_mount AlterneraWeb.Components.ListTabs
+
+  import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @days 7
   @hosts_shown 3

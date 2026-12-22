@@ -6,7 +6,7 @@ summary: See which systems and hosts still agree a classical key exchange, from 
 verified: "0.9.0"
 ---
 
-**Quantum readiness** is the third view under
+**Quantum readiness** is the third tab under
 [**Systems**](app:/quantum-readiness), beside Systems and People. It is
 your crypto inventory: for every host your traffic reached over TLS in the
 last 7 days, whether the connections agreed a post-quantum key exchange or

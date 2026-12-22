@@ -432,7 +432,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
             navigate={~p"/alerts/rules"}
             class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
-            Configure alerts
+            Rules
           </.link>
         </:action>
         <p

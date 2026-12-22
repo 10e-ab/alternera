@@ -53,7 +53,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     entity_tasks: {"work", "tasks-on-a-system-and-a-person"},
     alerts: {"alerts", nil},
     alert_page: {"alerts", "one-alert"},
-    alert_rules: {"alerts", "configure-alerts"},
+    alert_rules: {"alerts", "rules"},
     system_alerts: {"alerts", "alerts-on-a-system"},
     pipeline_alerts: {"alerts", "alerts-on-a-pipeline"},
     solved_before: {"alerts", "solved-before"},

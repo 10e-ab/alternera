@@ -9,8 +9,8 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   or `{:person, id, user_id}` (given to the person or to their login). `layout` picks the columns: `:list` (Task, Comes
   from, Due, State) grouped as Yours, The assistant's and Other people's,
   `:request` (Task, Who, State, Time) in one table, or `:subject` (Task,
-  Who, Comes from, Due, State) in one table, a system's Tasks tab. With `mine` the
-  list keeps the actor's own tasks and the assistant's ones they added.
+  Who, Comes from, Due, State) in one table, a system's Tasks tab. With
+  `filters` (Work's, `WorkLive.Filter`) the list keeps the tasks they keep.
 
   **Done** asks the minutes the task took, which are recorded as the
   person's time. **Give to the assistant** opens a fresh assistant
@@ -37,6 +37,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   alias Alternera.Landscape.People
   alias Alternera.Work.Tasks
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
 
   @impl true
   def mount(socket) do
@@ -47,9 +48,8 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        adding: false,
        finishing: nil,
        error: nil,
-       mine: false,
+       filters: nil,
        layout: :list,
-       find: "",
        members: [],
        people: [],
        reminded: nil,
@@ -125,7 +125,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
     case Tasks.list(tenant_id, user, filters) do
       {:ok, tasks} ->
-        tasks = tasks |> keep_mine(socket.assigns.mine, user) |> found(socket.assigns.find)
+        tasks = narrow(tasks, socket.assigns.filters, user)
         assign(socket, tasks: tasks, agent: Tasks.agent_minutes(tenant_id, tasks))
 
       {:error, error} ->
@@ -134,26 +134,12 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     end
   end
 
-  defp keep_mine(tasks, false, _user), do: tasks
+  defp narrow(tasks, nil, _user), do: tasks
+  defp narrow(tasks, filters, user), do: WorkFilter.keep_tasks(tasks, filters, user)
 
-  defp keep_mine(tasks, true, user),
-    do:
-      Enum.filter(
-        tasks,
-        &(&1.assignee_user_id == user.id or (&1.for_assistant and &1.created_by_id == user.id))
-      )
-
-  defp found(tasks, ""), do: tasks
-
-  defp found(tasks, text) do
-    words = String.downcase(text)
-
-    Enum.filter(tasks, fn task ->
-      [task.title, task.intake && task.intake.title, task.system && task.system.name]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.any?(&String.contains?(String.downcase(&1), words))
-    end)
-  end
+  # Whether Work's filter narrows beyond its default (your own tasks).
+  defp filtered?(nil), do: false
+  defp filtered?(filters), do: WorkFilter.count(filters) > 0
 
   # ---- Events -------------------------------------------------------------
 
@@ -620,7 +606,18 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
       />
 
       <div :if={is_nil(@open)} id={"#{@id}-list"}>
-        <p :if={@tasks == [] and not @adding} class="alternera-page-note mb-3" id={"#{@id}-empty"}>
+        <p
+          :if={@tasks == [] and not @adding and filtered?(@filters)}
+          class="alternera-page-note mb-3"
+          id={"#{@id}-empty"}
+        >
+          No task matches the filter.
+        </p>
+        <p
+          :if={@tasks == [] and not @adding and not filtered?(@filters)}
+          class="alternera-page-note mb-3"
+          id={"#{@id}-empty"}
+        >
           No tasks yet. A task can be given to someone, or to the assistant, which works from {if match?(
                                                                                                     {:intake,
                                                                                                      _},
@@ -659,7 +656,10 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                     <button
                       type="button"
                       id={"open-#{task.id}"}
-                      class="alternera-task-title"
+                      class={[
+                        "alternera-task-title",
+                        @layout == :list && "font-medium text-blue-600 dark:text-blue-400"
+                      ]}
                       phx-click="open_task"
                       phx-value-task={task.id}
                       phx-target={@myself}

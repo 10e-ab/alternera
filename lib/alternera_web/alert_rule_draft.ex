@@ -2,7 +2,7 @@ defmodule AlterneraWeb.AlertRuleDraft do
   @moduledoc """
   An own alert rule (`Alerts.OwnRule`) as a form edits it: a map of string
   keys and string values, its conditions keyed by the condition editor's
-  keys (`ConditionEditor`). Configure alerts (`AlertRulesLive`) and the
+  keys (`ConditionEditor`). Rules (`AlertRulesLive`) and the
   Alerts view of a pipeline or a system (`AlertsHere`) edit the same record
   through it, so a rule made in one is the rule shown in the other.
 

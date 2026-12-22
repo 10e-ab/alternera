@@ -14,20 +14,37 @@ message they were handed.
 
 ## The Work page
 
-[**Work**](app:/work) lists the requests grouped by who each is waiting
-for: **Waiting for you**, **Waiting for someone else**, **Being built**,
-and **Done or declined**. Each row says its next step: review it, answer
-the question, start building, or how many of its tasks are done and
-whether the assistant is working on one. **Mine** keeps what you asked
-for, build, or may pick up as a tenant admin; **Everyone's** shows the
-whole tenant.
+[**Work**](app:/work) has two tabs, **Requests** and **Tasks**, each with
+the count of what is still open, and a filter panel above the list.
 
-**Tasks** on the same page is the one task list for people and for the
+**Requests** groups the requests by who each is waiting for: **Waiting
+for you**, **Waiting for someone else**, **Being built**, and **Built or
+declined**, each with how many it holds. Each row says who asked, the
+desired date, the status and its next step: review it, answer the
+question, start building, or how many of its tasks are done and whether
+the assistant is working on one.
+
+The filter's **Whose** keeps **Mine** (what you asked for, build, or may
+pick up as a tenant admin), **Everyone's** (the whole tenant) or
+**Waiting for me**. **Search** finds words in a request's title and
+answers; **State** keeps **Open** (not yet built or declined, or built
+and changed since) or one status; **Type** and **System** keep the
+requests of a request type or naming a system; **Wanted by** keeps the
+overdue ones, those wanted in the next 7 or 30 days, or those with no
+date. The line under the fields says how many of the requests are shown,
+**Clear** empties the filter, **Refresh** reads the list again, and **New
+request** starts one.
+
+**Tasks** is the one task list for people and for the
 assistant, grouped as **Yours**, **The assistant's** and **Other
 people's**. Each task says where it comes from (a request, a system, or
 nothing), when it is due (marked late when it is past), and its state:
 **Not started**, **Working**, **Waiting** for someone's answer, or
-**Done**.
+**Done**. Its filter has the same fields except **Type**: **Whose** is
+**Mine** (the tasks given to you and the assistant's tasks you added) or
+**Everyone's**, **Search** also finds the task's request and system, and
+**Due** takes the place of **Wanted by**. The filter is kept when you
+switch tabs, except a **State** or **Type** the other tab does not have.
 
 ## Review
 

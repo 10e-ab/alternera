@@ -1,20 +1,24 @@
 defmodule AlterneraWeb.SolvedBeforeLive do
   @moduledoc """
   "Solved before" (plan 072 phase 7, mockup `kb-page.html` screen 1):
-  the knowledge base for alerts at `/alerts/kb`. A search over the
-  entries' words, four figures, the drafts the assistant wrote waiting
-  for a check, and the entries with where they show, how often they were
-  used and how often they helped.
+  the knowledge base for alerts at `/alerts/kb`, the third tab beside
+  Alerts and Rules (`AlterneraWeb.AlertsLive`). A filter panel with a
+  search over the entries' words, four figures, the drafts the assistant
+  wrote waiting for a check, and the entries with where they show, how
+  often they were used and how often they helped.
   """
 
   use AlterneraWeb, :live_view
 
   require Logger
 
+  import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
+
   alias Alternera.Alerts.{Book, SolvedBefore}
-  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.AlertsLive
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+  on_mount AlterneraWeb.Components.ListTabs
 
   @impl true
   def mount(_params, _session, socket) do
@@ -33,6 +37,8 @@ defmodule AlterneraWeb.SolvedBeforeLive do
      |> assign(:entries, [])
      |> assign(:alerts, [])
      |> assign(:list_error, nil)
+     |> assign(:tab_counts, %{alerts: nil, rules: nil, entries: nil})
+     |> assign(:filters_collapsed, false)
      |> assign(:query, "")}
   end
 
@@ -48,7 +54,15 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
     with {:ok, entries} <- SolvedBefore.list(tenant_id, user),
          {:ok, alerts} <- Book.list(tenant_id, user, days: 90) do
-      assign(socket, entries: entries, alerts: alerts, list_error: nil)
+      assign(socket,
+        entries: entries,
+        alerts: alerts,
+        list_error: nil,
+        tab_counts:
+          AlertsLive.tab_counts(tenant_id, user, %{
+            entries: Enum.count(entries, &(&1.state == :published))
+          })
+      )
     else
       {:error, error} ->
         Logger.error(
@@ -65,50 +79,19 @@ defmodule AlterneraWeb.SolvedBeforeLive do
     {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/alerts/kb", query))}
   end
 
+  def handle_event("clear_filters", _params, socket),
+    do: {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/alerts/kb"))}
+
+  def handle_event("toggle_filters", _params, socket),
+    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+
+  def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
+
   defp href(tenant_query, path, extra \\ %{}) do
     case Map.merge(tenant_query, extra) do
       empty when empty == %{} -> path
       query -> path <> "?" <> URI.encode_query(query)
     end
-  end
-
-  @doc """
-  The switch between Alerts and Solved before at the top of both pages:
-  a segmented control of two links with their counts.
-  """
-  attr :active, :atom, required: true
-  attr :alerts, :integer, default: nil
-  attr :entries, :integer, default: nil
-  attr :tenant_query, :map, default: %{}
-
-  def book_switch(assigns) do
-    ~H"""
-    <div
-      class="alternera-segmented mt-2 mb-4"
-      role="group"
-      aria-label="Alerts or Solved before"
-      id="alerts-book-switch"
-    >
-      <.link
-        id="alerts-switch-alerts"
-        class="alternera-segment px-3"
-        style="text-decoration:none"
-        navigate={SystemsComponents.href(@tenant_query, "/alerts")}
-        aria-pressed={to_string(@active == :alerts)}
-      >
-        Alerts <span :if={@alerts} class="alternera-count ml-1">{@alerts}</span>
-      </.link>
-      <.link
-        id="alerts-switch-kb"
-        class="alternera-segment px-3"
-        style="text-decoration:none"
-        navigate={SystemsComponents.href(@tenant_query, "/alerts/kb")}
-        aria-pressed={to_string(@active == :kb)}
-      >
-        Solved before <span :if={@entries} class="alternera-count ml-1">{@entries}</span>
-      </.link>
-    </div>
-    """
   end
 
   @impl true
@@ -144,47 +127,39 @@ defmodule AlterneraWeb.SolvedBeforeLive do
       active_section={:alerts}
     >
       <div class="alternera-page" id="kb-page">
-        <div class="alternera-page-titlebar">
+        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="alternera-page-title">Solved before</h1>
-              <.help_link topic={:solved_before} />
-            </div>
-            <p class="alternera-page-lede">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+              Solved before <.help_link topic={:solved_before} />
+            </h1>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
               What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time.
             </p>
           </div>
-          <div class="alternera-page-actions">
+          <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
             <.link
               id="kb-write"
-              class="alternera-btn alternera-btn-secondary"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
               navigate={href(@tenant_query, "/alerts/kb/new")}
             >
-              Write an entry
+              <.icon name="hero-pencil-square" class="w-3.5 h-3.5 mr-1" /> Write an entry
             </.link>
           </div>
         </div>
 
-        <.book_switch
-          active={:kb}
-          alerts={Enum.count(@alerts, &(&1.state == :open))}
-          entries={Enum.count(@entries, &(&1.state == :published))}
-          tenant_query={@tenant_query}
-        />
-
-        <div class="alternera-page-toolbar">
-          <form id="kb-find" phx-change="find" phx-submit="find" class="grow">
-            <input
-              class="alternera-input w-full"
-              type="search"
-              name="q"
-              value={@query}
-              placeholder={"Describe the problem: \"the ERP refuses calls\", \"price list missing\", an error text …"}
-              aria-label="Search Solved before"
-              phx-debounce="250"
-            />
-          </form>
-        </div>
+        <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/kb")}>
+          <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
+          <:tab
+            path={href(@tenant_query, "/alerts/rules")}
+            label="Rules"
+            count={@tab_counts.rules}
+          />
+          <:tab
+            path={href(@tenant_query, "/alerts/kb")}
+            label="Solved before"
+            count={@tab_counts.entries}
+          />
+        </.list_tabs>
 
         <.callout :if={@list_error} kind={:error} id="kb-error">{@list_error}</.callout>
 
@@ -193,6 +168,34 @@ defmodule AlterneraWeb.SolvedBeforeLive do
             <b>{value}</b><span>{label}</span>
           </div>
         </div>
+
+        <.alternera_filter_panel
+          id="kb-filters"
+          collapsed={@filters_collapsed}
+          active_filter_count={if @query == "", do: 0, else: 1}
+          displayed_count={length(@published)}
+          total_count={Enum.count(@entries, &(&1.state == :published))}
+          item_type="entries"
+          filter_description="Find an entry by the problem it describes"
+          toggle_event="toggle_filters"
+          clear_event="clear_filters"
+          filter_event="find"
+          refresh_event="refresh"
+          grid_class="grid-cols-1"
+          class="mb-4"
+        >
+          <.alternera_filter_text_input
+            label="Search"
+            id="kb-filter-q"
+            name="q"
+            value={@query}
+            placeholder={"Describe the problem: \"the ERP refuses calls\", \"price list missing\", an error text …"}
+            phx-debounce="250"
+          />
+          <:action>
+            <.refresh_button id="kb-refresh" phx-click="refresh" />
+          </:action>
+        </.alternera_filter_panel>
 
         <section :if={@drafts != []} id="kb-drafts" class="mb-6">
           <h2 class="alternera-section-title">Drafted by the assistant, waiting for a check</h2>

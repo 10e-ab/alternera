@@ -9,9 +9,10 @@ verified: "0.9.0"
 **People** keeps the people and teams your integrations concern: who asks
 for them, who decides about each system, who looks after one, who has to be
 told, and the contacts at your suppliers. Most of them never log in to
-Alternera. It is the second view under [**Systems**](app:/systems): the
-**Systems** and **People** switch at the top of either list moves between
-them, or open [**People**](app:/people) directly.
+Alternera. It is the second tab under [**Systems**](app:/systems): the
+**Systems**, **People** and **Quantum readiness** tabs at the top of each
+of the three pages move between them, each with its count beside the
+name, or open [**People**](app:/people) directly.
 
 ## The four parts
 
@@ -55,11 +56,13 @@ The access is one of:
   sees the systems they have a part in;
 - **Admin**: a tenant admin.
 
-**Everyone**, **In the company** and **Outside** narrow the list, and so
-does the find box (name, what they do, where, mail). **N can log in** shows
-only those with a login.
+The filter above the list narrows it: **Search** finds a name, what they
+do, where they work or a mail address, and **Who** keeps **Everyone**,
+those **In the company**, those **Outside** it, or those who **Can log
+in** (with how many there are). **Clear** puts both back. The filter
+is in the page's address, so a link opens the same list.
 
-**Add a person** asks for the name, whether it is a person or a team, what
+**New person**, in the filter's row of buttons, asks for the name, whether it is a person or a team, what
 they do, where they work, a mail address and whether they are outside the
 company, and opens the new page. Names are unique in the tenant.
 

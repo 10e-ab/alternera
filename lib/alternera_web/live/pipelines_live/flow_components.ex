@@ -2137,7 +2137,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         id={"#{@id}-configure-alerts"}
         class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-auto"
       >
-        Configure alerts
+        Rules
       </.link>
       <%!-- Leaving the page with changes asks the browser first
            (`UnsavedGuard`); the draft itself stays. --%>

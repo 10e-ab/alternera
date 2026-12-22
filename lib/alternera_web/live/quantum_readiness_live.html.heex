@@ -10,27 +10,27 @@
   current_uri={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
   active_section={:systems}
 >
-  <div class="alternera-page" id="quantum-readiness-page">
+  <div id="quantum-readiness-page">
     <div phx-hook="Download" id="quantum-readiness-download" style="display: none;"></div>
-    <div class="alternera-page-titlebar">
+    <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
       <div>
-        <h1 class="alternera-page-title flex items-center gap-2">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
           Quantum readiness <.help_link topic={:quantum_readiness} />
         </h1>
-        <p class="alternera-page-lede">
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
           Which systems and hosts still agree a classical key exchange, the one a future quantum computer could break, read from the connections the proxy recorded.
         </p>
       </div>
-      <div class="alternera-page-actions">
+      <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
         <.actions_menu
           id="inventory-export"
           palette_scope="Quantum readiness"
           trigger_id="inventory-export-trigger"
-          trigger_class="alternera-btn alternera-btn-secondary"
+          trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           width="w-48"
         >
           <:trigger>
-            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Export inventory
+            <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export inventory
           </:trigger>
           <:group>
             <button
@@ -58,42 +58,29 @@
       </div>
     </div>
 
-    <div class="alternera-page-toolbar">
-      <div
-        class="alternera-segmented"
-        role="group"
-        aria-label="Systems, people or quantum readiness"
-      >
-        <.link
-          id="quantum-to-systems"
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={SystemsComponents.href(@tenant_query, "/systems")}
-          aria-pressed="false"
-        >
-          Systems <span class="alternera-count">{length(@systems)}</span>
-        </.link>
-        <.link
-          id="quantum-to-people"
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={SystemsComponents.href(@tenant_query, "/people")}
-          aria-pressed="false"
-        >
-          People <span class="alternera-count">{@people_count}</span>
-        </.link>
-        <.link
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
-          aria-pressed="true"
-        >
-          Quantum readiness
-        </.link>
-      </div>
-      <span class="grow"></span>
-      <span class="alternera-page-note" id="quantum-window-note">Traffic for the last 7 days</span>
-    </div>
+    <.list_tabs
+      id="systems-tabs"
+      active={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
+    >
+      <:tab
+        path={SystemsComponents.href(@tenant_query, "/systems")}
+        label="Systems"
+        count={length(@systems)}
+      />
+      <:tab
+        path={SystemsComponents.href(@tenant_query, "/people")}
+        label="People"
+        count={@people_count}
+      />
+      <:tab
+        path={SystemsComponents.href(@tenant_query, "/quantum-readiness")}
+        label="Quantum readiness"
+      />
+    </.list_tabs>
+
+    <p class="text-sm text-gray-600 dark:text-gray-300 mb-3" id="quantum-window-note">
+      Traffic for the last 7 days
+    </p>
 
     <.callout :if={@list_error} id="quantum-list-error" kind={:error} class="mb-4">
       {@list_error}

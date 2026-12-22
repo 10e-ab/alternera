@@ -10,108 +10,91 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
   active_section={:systems}
 >
-  <div class="alternera-page" id="people-page">
-    <div class="alternera-page-titlebar">
+  <div id="people-page">
+    <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
       <div>
-        <div class="flex items-center gap-2">
-          <h1 class="alternera-page-title">People</h1>
-          <.help_link topic={:people} />
-        </div>
-        <p class="alternera-page-lede">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+          People <.help_link topic={:people} />
+        </h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
           Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in.
         </p>
       </div>
-      <div class="alternera-page-actions">
+    </div>
+
+    <.list_tabs
+      id="systems-tabs"
+      active={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+    >
+      <:tab
+        path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")}
+        label="Systems"
+        count={@system_count}
+      />
+      <:tab
+        path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+        label="People"
+        count={length(@people)}
+      />
+      <:tab
+        path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/quantum-readiness")}
+        label="Quantum readiness"
+      />
+    </.list_tabs>
+
+    <% rows = rows(@people, @access, @who, @find) %>
+    <.alternera_filter_panel
+      id="people-filters"
+      collapsed={@filters_collapsed}
+      active_filter_count={Enum.count([@who != "all", String.trim(@find) != ""], & &1)}
+      displayed_count={length(rows)}
+      total_count={length(@people)}
+      item_type="people"
+      filter_description="Filter people by name and who they are"
+      toggle_event="toggle_filters"
+      clear_event="clear_filters"
+      filter_event="filters"
+      grid_class="grid-cols-1 sm:grid-cols-3 lg:grid-cols-6"
+      class="mb-4"
+    >
+      <.alternera_filter_text_input
+        label="Search"
+        name="filters[find]"
+        value={@find}
+        placeholder="Find a person or team"
+        phx-debounce="150"
+      />
+      <.alternera_filter_select
+        label="Who"
+        name="filters[who]"
+        value={@who}
+        default="all"
+        options={[
+          {"Everyone", "all"},
+          {"In the company", "in"},
+          {"Outside", "out"},
+          {"Can log in (#{can_log_in(@people, @access)})", "login"}
+        ]}
+      />
+      <:action>
         <button
           :if={@can_admin}
           id="new-person"
           type="button"
-          class="alternera-btn alternera-btn-primary"
+          class="alternera-btn alternera-filter-btn alternera-btn-primary"
           phx-click="new_person"
+          data-palette-section="Actions"
+          data-palette-action
         >
-          Add a person
+          <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+          <span class="hidden sm:inline">New person</span>
         </button>
-      </div>
-    </div>
-
-    <div class="alternera-page-toolbar">
-      <div
-        class="alternera-segmented"
-        role="group"
-        aria-label="Systems, people or quantum readiness"
-      >
-        <.link
-          id="people-to-systems"
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")}
-          aria-pressed="false"
-        >
-          Systems <span class="alternera-count">{@system_count}</span>
-        </.link>
-        <.link
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
-          aria-pressed="true"
-        >
-          People <span class="alternera-count">{length(@people)}</span>
-        </.link>
-        <.link
-          id="people-to-quantum"
-          class="alternera-segment px-3"
-          style="text-decoration:none"
-          navigate={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/quantum-readiness")}
-          aria-pressed="false"
-        >
-          Quantum readiness
-        </.link>
-      </div>
-      <div class="alternera-segmented" role="group" aria-label="Which people">
-        <button
-          :for={
-            {value, label} <- [{"all", "Everyone"}, {"in", "In the company"}, {"out", "Outside"}]
-          }
-          id={"people-who-#{value}"}
-          class="alternera-segment px-3"
-          type="button"
-          aria-pressed={to_string(@who == value)}
-          phx-click="who"
-          phx-value-who={value}
-        >
-          {label}
-        </button>
-      </div>
-      <form id="people-find" phx-change="find" phx-submit="find">
-        <input
-          class="alternera-input-sm"
-          style="width:200px"
-          type="search"
-          name="find"
-          value={@find}
-          placeholder="Find a person or team"
-          aria-label="Find a person or team"
-          phx-debounce="150"
-        />
-      </form>
-      <span class="grow"></span>
-      <button
-        type="button"
-        id="people-who-login"
-        class="alternera-link-btn"
-        style="color:var(--alternera-page-muted)"
-        aria-pressed={to_string(@who == "login")}
-        phx-click="who"
-        phx-value-who={if @who == "login", do: "all", else: "login"}
-      >
-        {can_log_in(@people, @access)} can log in
-      </button>
-    </div>
+      </:action>
+    </.alternera_filter_panel>
 
     <.callout :if={@list_error} kind={:error} id="people-list-error">{@list_error}</.callout>
 
-    <% rows = rows(@people, @access, @who, @find) %>
-    <div :if={is_nil(@list_error)} class="alternera-card" style="overflow:hidden">
+    <div :if={is_nil(@list_error)} class="alternera-card overflow-x-auto mb-6">
       <table class="alternera-table" id="people-list">
         <thead>
           <tr>
