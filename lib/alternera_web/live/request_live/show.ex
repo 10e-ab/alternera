@@ -67,10 +67,11 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   @tabs ~w(request systems technical conversation files changes result brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
-  @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow record_yes
+  @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow
+                     plan_pick_flow record_yes
                      ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
-                   remove_flow add_data remove_data submit undo_change discard_change
+                   remove_flow pick_flow add_data remove_data submit undo_change discard_change
                    save_change look_at_draft reschedule withdraw_coming)
   @admin_events ~w(move assign delete_request)
 
@@ -94,6 +95,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      )
      |> assign(:request, nil)
      |> assign(:registry, [])
+     |> assign(:pipelines, [])
      |> assign(:deciders, %{})
      |> assign(:options, %{})
      |> assign(:members, [])
@@ -420,7 +422,14 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
 
   defp write_event("add_flow", %{"flow" => flow}, socket),
-    do: save(socket, %{flows: socket.assigns.view.flows ++ [flow]}, "flows")
+    do: save(socket, %{flows: socket.assigns.view.flows ++ [flow_params(flow)]}, "flows")
+
+  defp write_event("pick_flow", %{"field" => field, "value" => value}, socket) do
+    case pick_flow(socket.assigns.view.flows, field, value) do
+      {:ok, flows} -> save(socket, %{flows: flows}, "flows")
+      :error -> {:noreply, socket}
+    end
+  end
 
   defp write_event("remove_flow", %{"index" => index}, socket),
     do:
@@ -601,11 +610,18 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   defp builder_event("plan_add_flow", %{"flow" => flow}, socket) do
-    flow = Map.take(flow, ["starts_when", "name", "does"])
+    flow = flow_params(flow)
 
     if String.trim(flow["name"] || "") == "",
       do: {:noreply, assign(socket, :error, "Give the flow a name.")},
       else: plan_or_save(socket, %{flows: socket.assigns.view.flows ++ [flow]}, "flows")
+  end
+
+  defp builder_event("plan_pick_flow", %{"field" => field, "value" => value}, socket) do
+    case pick_flow(socket.assigns.view.flows, field, value) do
+      {:ok, flows} -> plan_or_save(socket, %{flows: flows}, "flows")
+      :error -> {:noreply, socket}
+    end
   end
 
   defp builder_event("plan_remove_flow", %{"index" => index}, socket),
@@ -1187,7 +1203,63 @@ defmodule AlterneraWeb.RequestLive.Show do
           %{}
       end
 
-    assign(socket, registry: registry, deciders: deciders)
+    assign(socket, registry: registry, deciders: deciders, pipelines: pipelines(tenant_id, user))
+  end
+
+  # The tenant's pipelines the user can see, `{id, name}` by name: what a
+  # flow can be linked to once it is built.
+  defp pipelines(tenant_id, user) do
+    Alternera.Pipelines.Pipeline
+    |> Ash.Query.select([:id, :name])
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        Enum.map(pipelines, &{to_string(&1.id), &1.name})
+
+      {:error, error} ->
+        Logger.error("Requests: failed to list the pipelines of #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  # A flow from a form: its own keys, trimmed, blanks left out; `from` and
+  # `to` hold one system each from the form, as a list of one, or "none"
+  # (Alternera itself), an empty list.
+  defp flow_params(flow) do
+    for key <- ~w(starts_when name does from comes_through goes_through to pipeline_id),
+        value = String.trim(flow[key] || ""),
+        value != "",
+        into: %{},
+        do: {key, flow_value(key, value)}
+  end
+
+  defp flow_value(key, "none") when key in ~w(from to), do: []
+  defp flow_value(key, value) when key in ~w(from to), do: String.split(value, ",", trim: true)
+  defp flow_value(_key, value), do: value
+
+  # A pick on one flow's row: `field` is "<index>:<key>", a `from` or `to`
+  # value one id or several joined by commas, or "none"; an empty value
+  # takes the key out (every sender, every system, straight to Alternera,
+  # not built yet).
+  defp pick_flow(flows, field, value) do
+    with [index, key] when key in ~w(from comes_through goes_through to pipeline_id) <-
+           String.split(field, ":"),
+         {index, ""} <- Integer.parse(index),
+         %{} = flow <- Enum.at(flows, index) do
+      value = String.trim(value)
+
+      flow =
+        if value == "",
+          do: Map.delete(flow, key),
+          else: Map.put(flow, key, flow_value(key, value))
+
+      {:ok, List.replace_at(flows, index, flow)}
+    else
+      _other ->
+        Logger.warning("Requests: a pick on a flow named no flow: #{inspect(field)}")
+        :error
+    end
   end
 
   defp load_options(socket, request) do

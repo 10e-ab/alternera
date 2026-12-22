@@ -95,10 +95,34 @@ defmodule Alternera.Mcp.WorkToolsTest do
                  request: ctx.request.id,
                  checked: ["request"],
                  estimate: %{"agent" => 240},
-                 flows: [%{"name" => "Order to ERP", "starts_when" => "An order is paid"}]
+                 flows: [
+                   %{
+                     "name" => "Order to ERP",
+                     "starts_when" => "An order is paid",
+                     "from" => "shop-id",
+                     "to" => ["erp-id"],
+                     "pipeline_id" => "p-1",
+                     "colour" => "red"
+                   }
+                 ]
                },
                ctx
              )
+
+    # The ends and the pipeline are kept, one id as a list; other keys go.
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+
+    assert [
+             %{
+               "name" => "Order to ERP",
+               "starts_when" => "An order is paid",
+               "from" => ["shop-id"],
+               "to" => ["erp-id"],
+               "pipeline_id" => "p-1"
+             } = flow
+           ] = request.flows
+
+    refute Map.has_key?(flow, "colour")
 
     assert {:error, error} =
              run(:plan_request, %{request: ctx.request.id, checked: ["nonsense"]}, ctx)

@@ -1306,7 +1306,9 @@ session must stick to one node.
   the MCP `export_all`), users by email. The importer writes them last,
   as the system actor, after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
-  the target's system of that key, or are left out; a link it recreates passes
+  the target's system of that key, or are left out, and so do the
+  systems its flows name (`from`, `to`, `comes_through`, `goes_through`; a flow's `pipeline_id`
+  does not travel); a link it recreates passes
   `context: %{import: true}`, which `Changes.RecordLinkEvent` honours by
   recording no history entry, since the file brings the history it had.
   `Format.migrate/2` from 21 changes nothing. Format version 23 adds
@@ -1338,7 +1340,7 @@ session must stick to one node.
   request's versions to the intake documents (`ExportImport.IntakeRecords`):
   `request_version`, `decision_version` and `built_version`, `versions`
   (each saved version and coming change with its number, state, why,
-  `starts_on`, changes with systems by key, `decision_keys`, source, who
+  `starts_on`, changes with systems and flows' systems by key, `decision_keys`, source, who
   saved it by email and when), `draft_change` (its values, marks, who
   started it and when), each link's `built_version`, and on a type
   version its `decision_keys`. A file of an older version has none: its

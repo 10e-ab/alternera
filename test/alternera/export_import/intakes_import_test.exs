@@ -12,6 +12,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Landscape.Systems
   alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
 
@@ -187,6 +188,89 @@ defmodule Alternera.ExportImport.IntakesImportTest do
              imported.checks
 
     assert id == to_string(target_test.id)
+  end
+
+  test "a flow names its systems by key, and the target's systems of those keys", ctx do
+    systems = fn tenant, admin ->
+      for {key, name} <- [{"shop", "Web shop"}, {"queue", "Order queue"}, {"erp", "ERP"}],
+          into: %{} do
+        {:ok, system} =
+          Systems.create(tenant.id, admin, %{key: key, name: name})
+
+        {key, system.id}
+      end
+    end
+
+    source = systems.(ctx.source, ctx.source_admin)
+    target = systems.(ctx.target, ctx.target_admin)
+    gone = Ecto.UUID.generate()
+
+    {:ok, [listed]} = Submissions.list(ctx.source.id, ctx.source_admin, %{})
+    {:ok, intake} = Submissions.get(ctx.source.id, ctx.source_admin, listed.id)
+
+    {:ok, _} =
+      intake
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:systems, [
+        %{"id" => source["shop"], "role" => "sends"},
+        %{"id" => source["queue"], "role" => "between"},
+        %{"id" => source["erp"], "role" => "receives"}
+      ])
+      |> Ash.Changeset.force_change_attribute(:flows, [
+        %{
+          "name" => "Order batch",
+          "from" => [source["shop"], gone],
+          "comes_through" => source["queue"],
+          "to" => [source["erp"]],
+          "pipeline_id" => pipeline_id(ctx.source, "Orders")
+        },
+        %{
+          "name" => "Report",
+          "from" => [],
+          "goes_through" => source["queue"],
+          "to" => [source["shop"]]
+        },
+        %{"name" => "Lost", "from" => [gone], "to" => [source["erp"]]},
+        %{"name" => "Old flow"}
+      ])
+      |> Ash.update(authorize?: false)
+
+    {:ok, %{intakes: [doc]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+
+    # A system no longer in the registry keeps its id, so a flow that only
+    # named it does not turn into one that starts in Alternera (`[]`); the
+    # ids of known systems and the pipeline do not travel.
+    assert [
+             %{
+               "name" => "Order batch",
+               "from" => ["shop", ^gone],
+               "comes_through" => "queue",
+               "to" => ["erp"]
+             } = batch,
+             %{"name" => "Report", "from" => [], "goes_through" => "queue", "to" => ["shop"]},
+             %{"name" => "Lost", "from" => [^gone], "to" => ["erp"]},
+             %{"name" => "Old flow"} = old
+           ] = doc["flows"]
+
+    refute Map.has_key?(batch, "pipeline_id")
+    assert old == %{"name" => "Old flow"}
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only)
+
+    assert results.intakes.created == 1, inspect(results.intakes)
+    {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
+
+    assert [
+             %{"from" => [shop, ^gone], "comes_through" => queue, "to" => [erp]},
+             %{"from" => [], "goes_through" => queue_out, "to" => [shop_out]},
+             %{"name" => "Lost", "from" => [^gone], "to" => [erp_lost]},
+             %{"name" => "Old flow"}
+           ] = imported.flows
+
+    assert {shop, queue, erp} == {target["shop"], target["queue"], target["erp"]}
+    assert {queue_out, shop_out, erp_lost} == {target["queue"], target["shop"], target["erp"]}
   end
 
   defp pipeline_test!(tenant, pipeline_id, name) do

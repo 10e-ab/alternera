@@ -207,7 +207,7 @@ defmodule Alternera.Mcp.WorkTools do
       argument :checked, {:array, :string},
         description: "Sections that look right: request, systems, technical, files"
 
-      argument :flows, {:array, :map}, description: "Flows to add: {starts_when, name, does}"
+      argument :flows, {:array, :map}, description: "Flows to add, as update_intake's"
 
       argument :estimate, :map, description: "{agent, people} in minutes, until in words"
 
@@ -431,7 +431,11 @@ defmodule Alternera.Mcp.WorkTools do
 
     flows =
       for flow <- args[:flows] || [],
-          do: Map.take(stringify(flow), ["starts_when", "name", "does"])
+          do:
+            Map.take(
+              stringify(flow),
+              ~w(starts_when name does from comes_through goes_through to pipeline_id)
+            )
 
     %{}
     |> put(:review, if(checked == [], do: nil, else: review))

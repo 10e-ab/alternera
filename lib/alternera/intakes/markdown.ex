@@ -16,6 +16,7 @@ defmodule Alternera.Intakes.Markdown do
 
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.FlowPath
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Submissions
@@ -56,7 +57,7 @@ defmodule Alternera.Intakes.Markdown do
       answers(shown, intake.answers, removed),
       unanswered(shown, intake.answers),
       systems(intake, names),
-      flows(intake),
+      flows(intake, names),
       data_rows(intake),
       coming(versions.coming, fields),
       version_list(versions.saved),
@@ -195,6 +196,7 @@ defmodule Alternera.Intakes.Markdown do
     "sends" => "sends",
     "receives" => "receives",
     "looked_up" => "is looked up",
+    "between" => "is in between",
     "other" => "takes part"
   }
 
@@ -208,16 +210,23 @@ defmodule Alternera.Intakes.Markdown do
 
   defp systems(_intake, _names), do: nil
 
-  defp flows(%{flows: [_ | _] = flows}) do
+  # Each flow with its path and whether it is built yet.
+  defp flows(%{flows: [_ | _] = flows} = intake, names) do
+    systems =
+      for %{"id" => id} = system <- intake.systems,
+          do: %{id: id, role: system["role"] || "other", name: Map.get(names, id, "(removed)")}
+
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->
         starts = if flow["starts_when"], do: "When #{escape(flow["starts_when"])}: ", else: ""
         does = if flow["does"], do: " " <> escape(flow["does"]), else: ""
-        "- #{starts}**#{escape(flow["name"])}**.#{does}\n"
+        state = if FlowPath.built?(flow), do: "built", else: "planned"
+        path = escape(FlowPath.path_words(flow, systems))
+        "- #{starts}**#{escape(flow["name"])}** (#{path}; #{state}).#{does}\n"
       end)
   end
 
-  defp flows(_intake), do: nil
+  defp flows(_intake, _names), do: nil
 
   defp data_rows(%{data_rows: [_ | _] = rows}) do
     "## Data that moves\n\n| What | From | To | Sensitivity | Note |\n|---|---|---|---|---|\n" <>

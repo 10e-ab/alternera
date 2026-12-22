@@ -77,6 +77,42 @@ defmodule Alternera.Intakes.Owners do
   defp current(intake, yes), do: if(holds?(intake, yes), do: yes)
   defp earlier(intake, yes), do: if(yes != nil and not holds?(intake, yes), do: yes)
 
+  @doc """
+  The request's systems as its flows name them, `%{id:, role:, name:}`
+  (`Alternera.Intakes.FlowPath`): a system gone from the registry is
+  "Removed system". A failed read is logged and names them so.
+  """
+  @spec flow_systems(map()) :: [map()]
+  def flow_systems(intake) do
+    entries = for %{"id" => id} = entry <- intake.systems || [], is_binary(id), do: entry
+
+    names =
+      case entries do
+        [] ->
+          %{}
+
+        entries ->
+          case systems(intake.tenant_id, Enum.map(entries, & &1["id"])) do
+            {:ok, systems} ->
+              Map.new(systems, &{&1.id, &1.name})
+
+            {:error, error} ->
+              Logger.error(
+                "Reading the systems of request #{intake.id} failed: #{inspect(error)}"
+              )
+
+              %{}
+          end
+      end
+
+    for entry <- entries,
+        do: %{
+          id: entry["id"],
+          role: entry["role"] || "other",
+          name: Map.get(names, entry["id"], "Removed system")
+        }
+  end
+
   defp systems(tenant_id, ids) do
     ExternalSystem
     |> Ash.Query.filter(id in ^ids)

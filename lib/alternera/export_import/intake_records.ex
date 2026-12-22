@@ -194,7 +194,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
     })
   end
 
-  # A request's systems travel by key, its flows without their pipeline id.
+  # A request's systems travel by key, its flows without their pipeline id
+  # and with the systems they name by key too.
   defp intake_doc(intake, emails, keys, tests) do
     compact(%{
       "id" => intake.id,
@@ -207,7 +208,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
           key = Map.get(keys, id),
           do: %{"system" => key, "role" => system["role"]}
         ),
-      "flows" => Enum.map(intake.flows, &Map.delete(&1, "pipeline_id")),
+      "flows" => keyed_value("_flows", intake.flows, keys),
       "data_rows" => intake.data_rows,
       # The builder's plan (format 24): the owners' yeses by system key.
       "review" => empty_map(intake.review),
@@ -322,7 +323,38 @@ defmodule Alternera.ExportImport.IntakeRecords do
         do: %{"system" => key, "role" => system["role"]}
   end
 
+  defp keyed_value("_flows", flows, keys) when is_list(flows) do
+    for flow <- flows, is_map(flow) do
+      flow
+      |> Map.delete("pipeline_id")
+      |> map_flow_systems(keys)
+    end
+  end
+
   defp keyed_value(_key, value, _keys), do: value
+
+  # A flow's `from`, `to` (lists) and `comes_through`, `goes_through`
+  # (one each) system, through `keys` (an id to its key on export, a key to
+  # its id on import). A system not in `keys` is kept as it was rather than
+  # dropped: an empty `from`/`to` means Alternera itself and a missing
+  # `comes_through` means a direct flow, so dropping would change what the
+  # flow says. Kept, it names no system of the request, and the request
+  # page says so ("starts at 1 system no longer in this request").
+  defp map_flow_systems(flow, keys) do
+    flow =
+      Enum.reduce(~w(from to), flow, fn side, flow ->
+        if is_list(flow[side]),
+          do: Map.put(flow, side, Enum.map(flow[side], &Map.get(keys, &1, &1))),
+          else: flow
+      end)
+
+    Enum.reduce(~w(comes_through goes_through), flow, fn key, flow ->
+      case flow[key] do
+        nil -> flow
+        ref -> Map.put(flow, key, Map.get(keys, ref, ref))
+      end
+    end)
+  end
 
   defp event_doc(event, emails) do
     details =
@@ -740,7 +772,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
                  description: doc["description"],
                  source_text: doc["source_text"],
                  systems: request_systems(doc["systems"], tenant_id),
-                 flows: List.wrap(doc["flows"]),
+                 flows: local_value("_flows", List.wrap(doc["flows"]), system_ids(tenant_id)),
                  data_rows: List.wrap(doc["data_rows"]),
                  review: doc["review"] || %{},
                  estimate: doc["estimate"] || %{},
@@ -910,6 +942,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
         id = Map.get(ids, key),
         do: %{"id" => id, "role" => system["role"]}
   end
+
+  defp local_value("_flows", flows, ids) when is_list(flows),
+    do: for(flow <- flows, is_map(flow), do: map_flow_systems(flow, ids))
 
   defp local_value(_key, value, _ids), do: value
 

@@ -25,6 +25,8 @@ defmodule AlterneraWeb.GuestLive.Request do
 
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.FlowPath
+  alias Alternera.Intakes.Owners
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.GuestLive.{Scope, System}
   alias AlterneraWeb.HomeLive
@@ -67,6 +69,7 @@ defmodule AlterneraWeb.GuestLive.Request do
          open_asks: Enum.filter(mine, &is_nil(&1.yes)),
          since_yes: Scope.since_yes(request, mine),
          answers: Scope.answers(request),
+         flow_systems: Owners.flow_systems(request),
          messages: Scope.messages(tenant_id, {:intake, request.id})
        )}
     end
@@ -313,12 +316,17 @@ defmodule AlterneraWeb.GuestLive.Request do
               </p>
               <h3 :if={@request.flows != []}>What would be built</h3>
               <ul :if={@request.flows != []}>
-                <li :for={flow <- @request.flows}>
+                <li :for={{flow, index} <- Enum.with_index(@request.flows)} id={"guest-flow-#{index}"}>
                   <b>{flow["name"]}</b>{if flow["starts_when"], do: ", when #{flow["starts_when"]}"}{if flow[
                                                                                                           "does"
                                                                                                         ],
                                                                                                         do:
                                                                                                           ": #{flow["does"]}"}
+                  <span class="block alternera-page-note">
+                    {FlowPath.path_words(flow, @flow_systems)} · {if FlowPath.built?(flow),
+                      do: "built",
+                      else: "planned"}
+                  </span>
                 </li>
               </ul>
             </section>

@@ -278,6 +278,149 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#change-version-1", "Submitted")
   end
 
+  test "a flow names where it starts and goes, passes a system in between, and is built once linked",
+       ctx do
+    {:ok, queue} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "queue", name: "Order queue"})
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
+
+    {:ok, request} =
+      Submissions.save(request!(ctx), ctx.admin, %{
+        systems: [
+          %{"id" => ctx.shop.id, "role" => "sends"},
+          %{"id" => queue.id, "role" => "between"},
+          %{"id" => ctx.erp.id, "role" => "receives"}
+        ],
+        # Written before flows had ends: drawn from every sender to every
+        # system on the far side, as before.
+        flows: [%{"name" => "Old flow"}]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
+    assert has_element?(view, "#request-system-#{queue.id}", "In between")
+    assert has_element?(view, "#request-flow-0-path select[aria-label='Where Old flow starts']")
+    assert has_element?(view, "#request-picture svg[aria-label$='1 flow planned']")
+
+    view
+    |> form("#request-add-flow",
+      flow: %{
+        name: "Order batch",
+        from: ctx.shop.id,
+        comes_through: queue.id,
+        goes_through: "",
+        to: ctx.erp.id,
+        pipeline_id: ""
+      }
+    )
+    |> render_submit()
+
+    request = reload(ctx, request)
+
+    assert [_old, %{"name" => "Order batch", "from" => [shop], "to" => [erp]} = batch] =
+             request.flows
+
+    assert {shop, batch["comes_through"], erp} == {ctx.shop.id, queue.id, ctx.erp.id}
+    refute Map.has_key?(batch, "pipeline_id")
+    refute Map.has_key?(batch, "goes_through")
+    assert has_element?(view, "#request-flow-1", "New")
+    assert has_element?(view, "#request-picture title", "Order queue")
+    assert has_element?(view, "#request-picture svg[aria-label$='2 flows planned']")
+    refute has_element?(view, "#request-picture .alternera-picture-legend", "Built")
+
+    # The same queue on the way out, picked in the table: the flow now
+    # passes it on both sides of Alternera.
+    view |> form("#request-flow-1-goes", %{"value" => queue.id}) |> render_change()
+    assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("goes_through") == queue.id
+    assert has_element?(view, "#request-flow-1-path option[selected]", "Order queue")
+
+    view
+    |> form("#request-flow-1-pipeline", %{"value" => to_string(pipeline.id)})
+    |> render_change()
+
+    assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("pipeline_id") ==
+             to_string(pipeline.id)
+
+    assert has_element?(view, "#request-flow-1", "Built")
+    assert has_element?(view, "#request-picture svg[aria-label$='1 built, 1 planned']")
+    assert has_element?(view, "#request-picture .alternera-picture-legend", "Built")
+    assert has_element?(view, "#request-picture .alternera-picture-legend", "Planned")
+
+    # Every sender again: the key is taken out. Alternera itself: an
+    # empty list.
+    view |> form("#request-flow-1-from", %{"value" => ""}) |> render_change()
+    refute reload(ctx, request).flows |> Enum.at(1) |> Map.has_key?("from")
+    view |> form("#request-flow-1-from", %{"value" => "none"}) |> render_change()
+    assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("from") == []
+
+    # The system the flow goes to leaves the request: the flow keeps naming
+    # it, is not drawn to it, and says so.
+    view |> element("#remove-system-#{ctx.erp.id}") |> render_click()
+    assert has_element?(view, "#request-flow-1-off", "no longer in this request")
+
+    view |> element("#request-tabs button[phx-value-tab=brief]") |> render_click()
+    assert has_element?(view, "#request-brief-text-code", "Order batch")
+    assert has_element?(view, "#request-brief-text-code", "Order queue")
+  end
+
+  test "the builder's flow table adds and links flows the same way", ctx do
+    {:ok, request} =
+      Submissions.save(request!(ctx), ctx.admin, %{
+        systems: [
+          %{"id" => ctx.shop.id, "role" => "sends"},
+          %{"id" => ctx.erp.id, "role" => "receives"}
+        ]
+      })
+
+    # The builder's tabs open once the request is being built.
+    {:ok, request} =
+      request
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:status, :in_progress)
+      |> Ash.update(authorize?: false)
+
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
+
+    view
+    |> form("#scope-add-flow",
+      flow: %{name: "Order to ERP", from: ctx.shop.id, to: ctx.erp.id, pipeline_id: ""}
+    )
+    |> render_submit()
+
+    assert [%{"from" => [_], "to" => [_]}] = reload(ctx, request).flows
+    assert has_element?(view, "#scope-flow-0", "New")
+
+    view
+    |> form("#scope-flow-0-pipeline", %{"value" => to_string(pipeline.id)})
+    |> render_change()
+
+    assert has_element?(view, "#scope-flow-0", "Built")
+    assert has_element?(view, "#scope-picture svg[aria-label$='1 flow built']")
+  end
+
+  test "after the submit the builder's flow table shows and edits the draft change", ctx do
+    {:ok, request} =
+      submitted!(ctx)
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:status, :in_progress)
+      |> Ash.Changeset.force_change_attribute(:flows, [%{"name" => "Orders"}])
+      |> Ash.update(authorize?: false)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
+
+    # Removing the first flow goes into the draft change: the saved version
+    # keeps both, and the table shows the draft, so the next pick lands on
+    # the flow it shows.
+    view
+    |> form("#scope-add-flow", flow: %{name: "Invoices", from: "", to: "", pipeline_id: ""})
+    |> render_submit()
+
+    view |> element("#scope-flow-0 button[phx-click=plan_remove_flow]") |> render_click()
+
+    assert [%{"name" => "Orders"}] = reload(ctx, request).flows
+    assert has_element?(view, "#scope-flow-0", "Invoices")
+    refute has_element?(view, "#scope-flow-1")
+  end
+
   test "a change saved for a later day is coming until then, and can be withdrawn", ctx do
     request = submitted!(ctx)
     key = long_text_key(request)
