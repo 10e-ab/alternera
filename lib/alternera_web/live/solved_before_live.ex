@@ -16,9 +16,13 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
   alias Alternera.Alerts.{Book, SolvedBefore}
   alias AlterneraWeb.AlertsLive
+  alias AlterneraWeb.CollapsedParams
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
   on_mount AlterneraWeb.Components.ListTabs
+
+  # The filter panel, collapsed, is in the address.
+  @collapsed [filters_collapsed: "solved_before_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -43,8 +47,18 @@ defmodule AlterneraWeb.SolvedBeforeLive do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
-    {:noreply, socket |> assign(:query, params["q"] || "") |> load()}
+  # A panel collapsed or opened patches the address too: the entries are
+  # read again only when the search changed.
+  def handle_params(params, uri, socket) do
+    query = params["q"] || ""
+    reload? = socket.assigns[:loaded_for] != {query}
+
+    socket =
+      socket
+      |> assign(:query, query)
+      |> CollapsedParams.assign_from(params, uri, @collapsed)
+
+    {:noreply, if(reload?, do: socket |> assign(:loaded_for, {query}) |> load(), else: socket)}
   end
 
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: socket
@@ -76,16 +90,26 @@ defmodule AlterneraWeb.SolvedBeforeLive do
   @impl true
   def handle_event("find", %{"q" => text}, socket) do
     query = if String.trim(text) == "", do: %{}, else: %{"q" => text}
-    {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/alerts/kb", query))}
+    {:noreply, push_patch(socket, to: page_path(socket, query))}
   end
 
   def handle_event("clear_filters", _params, socket),
-    do: {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/alerts/kb"))}
+    do: {:noreply, push_patch(socket, to: page_path(socket, %{}))}
 
   def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+    do:
+      {:noreply,
+       CollapsedParams.toggle(socket, :filters_collapsed, "solved_before_filters_collapsed")}
 
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
+
+  defp page_path(socket, query),
+    do:
+      href(
+        socket.assigns.tenant_query,
+        "/alerts/kb",
+        Map.merge(query, CollapsedParams.query(socket.assigns, @collapsed))
+      )
 
   defp href(tenant_query, path, extra \\ %{}) do
     case Map.merge(tenant_query, extra) do

@@ -36,6 +36,7 @@ defmodule AlterneraWeb.AlertsLive do
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.Systems
   alias Alternera.LocalTime
+  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.Periods
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
@@ -47,6 +48,11 @@ defmodule AlterneraWeb.AlertsLive do
   # The time range a page opens on: "Last 30 days" of
   # `FilterHelpers.time_range_options/0`.
   @default_range 43_200
+  # The filter and stats panels, collapsed, are in the address.
+  @collapsed [
+    filters_collapsed: "alerts_filters_collapsed",
+    stats_collapsed: "alerts_stats_collapsed"
+  ]
   # The most day columns "Raised per day" draws; a longer custom window
   # shows its last days.
   @max_day_columns 62
@@ -105,7 +111,7 @@ defmodule AlterneraWeb.AlertsLive do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
+  def handle_params(params, uri, socket) do
     timezone = socket.assigns.timezone
 
     filter = %{
@@ -131,13 +137,25 @@ defmodule AlterneraWeb.AlertsLive do
         do: FilterHelpers.validate_date_range_fields(%{}, date_from, date_to),
         else: %{}
 
+    time_anchor = Periods.parse_anchor(time_range, params["at"], timezone)
+
+    # A panel collapsed or opened patches the address too: the list is read
+    # again only when what it shows changed.
+    loaded_for = {filter, time_range, time_anchor, date_from, date_to}
+
+    socket =
+      socket
+      |> assign(:filter, filter)
+      |> assign(:time_range, time_range)
+      |> assign(:time_anchor, time_anchor)
+      |> assign(date_from: date_from, date_to: date_to, filter_errors: filter_errors)
+      |> CollapsedParams.assign_from(params, uri, @collapsed)
+
     {:noreply,
-     socket
-     |> assign(:filter, filter)
-     |> assign(:time_range, time_range)
-     |> assign(:time_anchor, Periods.parse_anchor(time_range, params["at"], timezone))
-     |> assign(date_from: date_from, date_to: date_to, filter_errors: filter_errors)
-     |> load()}
+     if(socket.assigns[:loaded_for] == loaded_for,
+       do: socket,
+       else: socket |> assign(:loaded_for, loaded_for) |> load()
+     )}
   end
 
   @impl true
@@ -212,15 +230,15 @@ defmodule AlterneraWeb.AlertsLive do
   end
 
   def handle_event("clear_filters", _params, socket),
-    do: {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/alerts"))}
+    do: {:noreply, push_patch(socket, to: page_path(socket.assigns, %{}, %{}))}
 
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
 
   def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "alerts_filters_collapsed")}
 
   def handle_event("toggle_stats_panel", _params, socket),
-    do: {:noreply, update(socket, :stats_collapsed, &(!&1))}
+    do: {:noreply, CollapsedParams.toggle(socket, :stats_collapsed, "alerts_stats_collapsed")}
 
   @impl true
   def handle_info({:alert, _id}, socket), do: {:noreply, load(socket)}
@@ -721,7 +739,7 @@ defmodule AlterneraWeb.AlertsLive do
       to: assigns.date_to
     }
 
-    page_path(assigns.tenant_query, filter, time)
+    page_path(assigns, filter, time)
   end
 
   # The page's URL with a change to the time range. A new window lets go
@@ -740,10 +758,13 @@ defmodule AlterneraWeb.AlertsLive do
         changes
       )
 
-    page_path(assigns.tenant_query, Map.put(assigns.filter, "day", nil), time)
+    page_path(assigns, Map.put(assigns.filter, "day", nil), time)
   end
 
-  defp page_path(tenant_query, filter, time) do
+  # The collapsed panels stay as they are. An empty `time` is the default
+  # range: Clear's address.
+  defp page_path(assigns, filter, time) do
+    time = Map.merge(%{range: @default_range, anchor: nil, from: nil, to: nil}, time)
     custom? = time.range == :custom
 
     params =
@@ -757,7 +778,8 @@ defmodule AlterneraWeb.AlertsLive do
       |> Enum.reject(fn {k, v} -> v in [nil, ""] or (k in ["state", "kind"] and v == "all") end)
       |> Map.new(fn {k, v} -> {k, to_string(v)} end)
 
-    SystemsComponents.href(tenant_query, "/alerts", params)
+    params = Map.merge(params, CollapsedParams.query(assigns, @collapsed))
+    SystemsComponents.href(assigns.tenant_query, "/alerts", params)
   end
 
   # A graph's filter: a second click on the same value lets go.
@@ -999,6 +1021,22 @@ defmodule AlterneraWeb.AlertsLive do
             default="all"
             options={[{"All", "all"}, {"Open", "open"}, {"Over", "over"}]}
           />
+          <.alternera_filter_select
+            label="About"
+            id="alerts-filter-about"
+            name="filters[about]"
+            value={@filter["about"] || ""}
+            prompt="All"
+            options={@about_options}
+          />
+          <.alternera_filter_select
+            label="Who has it"
+            id="alerts-filter-holder"
+            name="filters[holder]"
+            value={@filter["holder"] || ""}
+            prompt="Anyone"
+            options={@holder_options}
+          />
           <.range_select
             id="alerts-filter-range"
             class="col-span-2"
@@ -1027,22 +1065,6 @@ defmodule AlterneraWeb.AlertsLive do
             name="date_to"
             value={@date_to}
             error={@filter_errors[:date_to]}
-          />
-          <.alternera_filter_select
-            label="About"
-            id="alerts-filter-about"
-            name="filters[about]"
-            value={@filter["about"] || ""}
-            prompt="All"
-            options={@about_options}
-          />
-          <.alternera_filter_select
-            label="Who has it"
-            id="alerts-filter-holder"
-            name="filters[holder]"
-            value={@filter["holder"] || ""}
-            prompt="Anyone"
-            options={@holder_options}
           />
           <:action>
             <.refresh_button id="alerts-refresh" phx-click="refresh" />
@@ -1226,7 +1248,9 @@ defmodule AlterneraWeb.AlertsLive do
           :time_range,
           :time_anchor,
           :date_from,
-          :date_to
+          :date_to,
+          :filters_collapsed,
+          :stats_collapsed
         ])
     }
 end

@@ -32,7 +32,7 @@ and [**Solved before**](app:/alerts/kb); each tab shows how many there are:
 the open alerts, the rules, and the entries.
 
 **Alerts in the selected time range**, a card that folds away with its
-chevron, holds the figures (open now, that nobody has, raised, how many
+chevron (the address keeps it folded, as it keeps the filter panel), holds the figures (open now, that nobody has, raised, how many
 ended by themselves, the typical time until over) and three graphs.
 
 The filter below it narrows the list:

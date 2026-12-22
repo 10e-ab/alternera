@@ -304,6 +304,20 @@
     @apply px-2 py-1 text-xs rounded;
   }
 
+  /* A select draws its own box and ignores line-height, so beside a text
+   * field of the same class it came out shorter (37px against 42px). Its
+   * height is the text field's: one line (`1lh`, the line-height it has
+   * even though it does not use it), the padding and the border. A list
+   * select (`multiple`) keeps its rows. A height utility on the element wins. */
+  select.alternera-input:not([multiple]) {
+    height: calc(1lh + 1rem + 2px);
+  }
+
+  select.alternera-input-sm:not([multiple]),
+  select.alternera-input-xs:not([multiple]) {
+    height: calc(1lh + 0.5rem + 2px);
+  }
+
   .alternera-input-error {
     @apply border-red-500 focus:ring-red-500 focus:border-red-500 dark:border-red-500;
   }
@@ -2738,6 +2752,8 @@ html:has([data-modal-panel]) {
   --alternera-page-accent-soft: #eff6ff;
   --alternera-page-hub: #f8fafc;
   --alternera-page-edge: #9ca3af;
+  /* A call a pipeline made, on the landscape: its lines and its key. */
+  --alternera-page-made: #0d9488;
   --alternera-page-new-text: #1d4ed8;
   --alternera-page-needed: #b45309;
   --alternera-page-was: #4b5563;
@@ -2771,6 +2787,7 @@ html:has([data-modal-panel]) {
   --alternera-page-accent-soft: #1e2a44;
   --alternera-page-hub: #18212f;
   --alternera-page-edge: #6b7280;
+  --alternera-page-made: #2dd4bf;
   --alternera-page-new-text: #93c5fd;
   --alternera-page-needed: #fbbf24;
   --alternera-page-was: #9ca3af;
@@ -3402,6 +3419,7 @@ html:has([data-modal-panel]) {
   .alternera-picture-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px 18px 14px; font-size: 12px; color: var(--alternera-page-muted); border-top: 1px solid var(--alternera-page-line); }
   .alternera-picture-legend i { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--alternera-page-edge); vertical-align: middle; margin-right: 7px; }
   .alternera-picture-legend i[data-planned] { border-top: 3px dashed var(--alternera-page-accent); }
+  .alternera-picture-legend i[data-made] { border-top-color: var(--alternera-page-made); }
   .alternera-picture-legend i.alternera-pic-warn-key { width: 9px; height: 9px; border: 0; border-radius: 9999px; background: #ea580c; }
   .alternera-picture-legend .grow { flex: 1; }
   .alternera-picture-mermaid { margin: 0; padding: 12px 18px; font-size: 12.5px; line-height: 1.55; border-top: 1px solid var(--alternera-page-line); background: var(--alternera-page-soft); color: var(--alternera-page-text); white-space: pre-wrap; }
@@ -3426,10 +3444,25 @@ html:has([data-modal-panel]) {
   .alternera-pic-label { font-size: 11.5px; fill: var(--alternera-page-muted); }
   .alternera-pic-label[data-planned] { fill: var(--alternera-page-new-text); font-weight: 600; }
   .alternera-pic-arrow { fill: var(--alternera-page-edge); }
+  .alternera-pic-edge[data-made]:not([data-planned]) { stroke: var(--alternera-page-made); stroke-width: 1.8; opacity: 1; }
+  .alternera-pic-arrow[data-made]:not([data-planned]) { fill: var(--alternera-page-made); }
   .alternera-pic-arrow[data-planned] { fill: var(--alternera-page-accent); }
   .alternera-pic-hint { font-size: 14px; fill: var(--alternera-page-muted); }
   .alternera-pic-warn { fill: #ea580c; }
   .alternera-pic-node[data-group] .box { stroke-dasharray: 5 4; }
+  .alternera-pic-chip[data-group] rect { stroke-dasharray: 5 4; }
+  /* A box selected on the map: what it connects to stays, the rest fades. */
+  [data-picture] .alternera-pic-edge[data-dim], [data-picture] .alternera-pic-arrow[data-dim] { opacity: 0.12; }
+  .alternera-pic-node[data-dim], .alternera-pic-chip[data-dim] { opacity: 0.3; }
+  .alternera-pic-node[data-selected] .box, .alternera-pic-chip[data-selected] rect {
+    stroke: var(--color-blue-500); stroke-width: 2;
+  }
+  .alternera-pic-node, .alternera-pic-chip, .alternera-pic-edge, .alternera-pic-arrow {
+    transition: opacity 150ms ease;
+  }
+  [data-picture] [role="button"]:focus-visible { outline: none; }
+  [data-picture] [role="button"]:focus-visible .box,
+  [data-picture] [role="button"]:focus-visible rect { stroke: var(--color-blue-500); stroke-width: 2; }
   g[role="button"]:focus-visible .alternera-pic-node .box { stroke: var(--alternera-page-accent); stroke-width: 2.5; }
   @keyframes alternera-pic-flow { to { stroke-dashoffset: -13; } }
   @media (prefers-reduced-motion: reduce) { .alternera-pic-edge[data-planned] { animation: none; } }

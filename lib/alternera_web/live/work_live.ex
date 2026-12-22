@@ -27,10 +27,14 @@ defmodule AlterneraWeb.WorkLive do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.WorkLive.Filter
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+
+  # The filter panel, collapsed, is in the address.
+  @collapsed [filters_collapsed: "work_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -68,7 +72,7 @@ defmodule AlterneraWeb.WorkLive do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
+  def handle_params(params, uri, socket) do
     list = if params["list"] == "tasks", do: "tasks", else: "requests"
 
     filters = Filter.from_params(params, list)
@@ -77,6 +81,7 @@ defmodule AlterneraWeb.WorkLive do
     socket =
       socket
       |> assign(list: list, filters: filters, open_task: params["task"])
+      |> CollapsedParams.assign_from(params, uri, @collapsed)
       |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
 
     {:noreply, if(changed?, do: load_requests(socket), else: socket)}
@@ -93,7 +98,7 @@ defmodule AlterneraWeb.WorkLive do
     do: {:noreply, patch(socket, Filter.empty(), socket.assigns.list)}
 
   def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "work_filters_collapsed")}
 
   def handle_event("refresh", _params, socket),
     do: {:noreply, socket |> load() |> load_requests()}
@@ -107,7 +112,12 @@ defmodule AlterneraWeb.WorkLive do
 
     # Only what the tab offers: a State of the other tab, or a Type on Tasks,
     # would narrow the list with nothing in the panel to show it.
-    query = filters |> Filter.from_params(list) |> Filter.to_query(list)
+    query =
+      filters
+      |> Filter.from_params(list)
+      |> Filter.to_query(list)
+      |> Map.merge(CollapsedParams.query(socket.assigns, @collapsed))
+
     push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/work", query))
   end
 

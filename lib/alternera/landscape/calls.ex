@@ -22,6 +22,18 @@ defmodule Alternera.Landscape.Calls do
   the site (`reverse_site_id`). A system that owns that client or site
   (`ExternalSystem`'s `callers`) is the one calling.
 
+  A call a pipeline's Request step made (`parent_exchange_id`, the request
+  whose pipeline made it) is told from the request that set it off: its
+  client is that request's client or site, not the stand-in client the
+  call goes out as, and its flow is that request's last applied pipeline,
+  the one that serves the route (the pipelines before it, a request context
+  or an error mapping, run on every request). Which pipeline made the call
+  is not recorded on the row (`ForwardCall`'s `made_by` reaches only the
+  call counts), so the last applied one stands for it. The call's own
+  first pipeline, the forward-side one that signed it, is kept as
+  `signer_id`, and `made_by_pipeline?` marks the row. One level is
+  followed: a call made by a call is told from its direct parent.
+
   ## Figures
 
     * **failed**: no status at all, or a status of 500 or more. A 4xx is the
@@ -61,6 +73,8 @@ defmodule Alternera.Landscape.Calls do
               client_name: String.t() | nil,
               client_ref: String.t() | nil,
               reverse_site_id: String.t() | nil,
+              made_by_pipeline?: boolean(),
+              signer_id: String.t() | nil,
               calls: non_neg_integer(),
               failed: non_neg_integer()
             }
@@ -149,18 +163,35 @@ defmodule Alternera.Landscape.Calls do
     """
   end
 
+  # A call with a parent is told from the parent's client and its last
+  # applied pipeline (see the moduledoc); the parent is read whatever the
+  # window, by the tenant and its id (the primary key).
   defp per_flow_sql do
     """
     select host, port, pipeline_id, client_name, reverse_site_id, count(*),
-           count(*) filter (where failed), client_ref
+           count(*) filter (where failed), client_ref, made, signer_id
     from (
-      select #{@host_sql} as host, #{@port_sql} as port, client_name, reverse_site_id, client_ref,
-             #{@failed_sql} as failed,
-             unnest(case when cardinality(applied_pipeline_ids) > 0
-                         then applied_pipeline_ids else array[null::uuid] end) as pipeline_id
-      from http_exchanges where #{window_where()}
-    ) calls
-    group by 1, 2, 3, 4, 5, 8
+      select calls.host, calls.port, calls.failed,
+             case when p.id is null then calls.client_name else p.client_name end as client_name,
+             case when p.id is null then calls.reverse_site_id else p.reverse_site_id end
+               as reverse_site_id,
+             case when p.id is null then calls.client_ref else p.client_ref end as client_ref,
+             p.id is not null as made,
+             case when p.id is not null then calls.applied_pipeline_ids[1] end as signer_id,
+             unnest(case
+                      when p.id is not null
+                        then array[p.applied_pipeline_ids[cardinality(p.applied_pipeline_ids)]]
+                      when cardinality(calls.applied_pipeline_ids) > 0
+                        then calls.applied_pipeline_ids
+                      else array[null::uuid] end) as pipeline_id
+      from (
+        select #{@host_sql} as host, #{@port_sql} as port, client_name, reverse_site_id,
+               client_ref, #{@failed_sql} as failed, applied_pipeline_ids, parent_exchange_id
+        from http_exchanges where #{window_where()}
+      ) calls
+      left join http_exchanges p on p.tenant_id = $1 and p.id = calls.parent_exchange_id
+    ) flows
+    group by 1, 2, 3, 4, 5, 8, 9, 10
     """
   end
 
@@ -311,15 +342,17 @@ defmodule Alternera.Landscape.Calls do
 
   defp clients_of(rows) do
     rows
-    |> Enum.group_by(fn [_host, _port, pipeline, client, site, _calls, _failed, ref] ->
-      {uuid(pipeline), client, uuid(site), ref}
+    |> Enum.group_by(fn [_host, _port, pipeline, client, site, _calls, _failed, ref, made, signer] ->
+      {uuid(pipeline), client, uuid(site), ref, made, uuid(signer)}
     end)
-    |> Enum.map(fn {{pipeline_id, client, site_id, ref}, rows} ->
+    |> Enum.map(fn {{pipeline_id, client, site_id, ref, made, signer_id}, rows} ->
       %{
         pipeline_id: pipeline_id,
         client_name: client,
         client_ref: ref,
         reverse_site_id: site_id,
+        made_by_pipeline?: made == true,
+        signer_id: signer_id,
         calls: rows |> Enum.map(&Enum.at(&1, 5)) |> Enum.sum(),
         failed: rows |> Enum.map(&Enum.at(&1, 6)) |> Enum.sum()
       }

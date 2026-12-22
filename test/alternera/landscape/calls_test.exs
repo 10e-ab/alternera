@@ -74,6 +74,53 @@ defmodule Alternera.Landscape.CallsTest do
     assert calls.host_flows["api.erp.example"] == [flow]
   end
 
+  test "a call a pipeline made is told from the request that set it off", ctx do
+    {:ok, erp} =
+      Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [
+        %{host_pattern: "api.erp.example"}
+      ])
+
+    context = Ecto.UUID.generate()
+    route = Ecto.UUID.generate()
+    signer = Ecto.UUID.generate()
+
+    # The client's request, to the pipelines' own host: a request context
+    # runs first, the route's pipeline last.
+    request =
+      create_http_exchange(ctx.tenant, %{
+        url: "https://api.front.example/parts",
+        applied_pipeline_ids: [context, route],
+        client_name: "shop",
+        client_ref: "client:#{Ecto.UUID.generate()}"
+      })
+
+    # The route's Request step calls the system, as the stand-in client and
+    # signed by a forward-side pipeline.
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/parts",
+      applied_pipeline_ids: [signer],
+      client_name: "front pipelines",
+      parent_exchange_id: request.id
+    })
+
+    assert {:ok, calls} = read(ctx)
+    summary = Calls.for_system(calls, erp.id)
+
+    assert [
+             %{
+               client_name: "shop",
+               client_ref: "client:" <> _,
+               pipeline_id: ^route,
+               signer_id: ^signer,
+               made_by_pipeline?: true,
+               calls: 1
+             }
+           ] = summary.clients
+
+    assert [%{pipeline_id: ^route, calls: 1}] = summary.flows
+    assert calls.host_flows["api.erp.example"] == [route]
+  end
+
   test "a system with no calls has an empty summary, per hour as well", ctx do
     assert {:ok, calls} = read(ctx, :hour)
     summary = Calls.for_system(calls, Ecto.UUID.generate())

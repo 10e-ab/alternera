@@ -460,6 +460,7 @@ defmodule AlterneraWeb.AlertsLiveTest do
       assert has_element?(view, "#alerts-per-day")
 
       view |> element(~s(#alerts-stats button[phx-click="toggle_stats_panel"])) |> render_click()
+      assert assert_patch(view) =~ "alerts_stats_collapsed=true"
       refute has_element?(view, "#alerts-figure-raised")
       refute has_element?(view, "#alerts-per-day")
       assert view |> element("#alerts-stats") |> render() =~ "Alerts in the selected time range"

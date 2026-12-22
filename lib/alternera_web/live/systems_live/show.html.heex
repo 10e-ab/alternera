@@ -888,21 +888,28 @@
         <.callout :if={@endpoint_error} id="endpoint-error" kind={:error} class="mb-3">
           {@endpoint_error}
         </.callout>
-        <div class="flex items-end gap-3">
+        <%!-- The host takes what the environment and Add leave: fixed widths
+             overflowed the dialog. Add takes the fields' height. --%>
+        <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto] items-end gap-3">
           <.input
             field={@endpoint_form[:host_pattern]}
             label="Host"
             placeholder="api.example.com or *.example.com:8443"
-            class="w-72"
           />
           <.input
             field={@endpoint_form[:environment_id]}
             type="select"
             label="Environment"
             options={environment_options(@environments)}
-            class="w-48"
           />
-          <.alternera_button id="add-endpoint" type="submit" variant="secondary">Add</.alternera_button>
+          <.alternera_button
+            id="add-endpoint"
+            type="submit"
+            variant="secondary"
+            class="h-[2.625rem]"
+          >
+            Add
+          </.alternera_button>
         </div>
       </.form>
     </:body>

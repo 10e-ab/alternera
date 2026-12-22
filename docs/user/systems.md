@@ -82,7 +82,8 @@ One filter above the views narrows all three:
 - **Pipeline**: the pipeline the calls went through, or **No pipeline**.
 
 It says how many systems it shows of all of them; **Clear** empties it,
-**Refresh** reads the figures again, and it folds on its header. For a
+**Refresh** reads the figures again, and it folds on its header (the
+address keeps it folded, as it keeps the hosts below folded). For a
 tenant admin, **New system** beside **Refresh** opens the form for a new
 one: name, key, kind, stage, importance, a description and its endpoints,
 one per line.
@@ -117,13 +118,28 @@ request, not a failure of the system.
 through the clients and sites it owns, or else the client or site
 itself), on the right the systems called, and between them the pipelines
 the calls went through (**No pipeline** for calls no pipeline touched).
-It draws what the filter leaves, every system the filter counts: a system
+Each column is ordered so that as few lines cross as can be: a client is
+drawn next to the pipelines it uses, so the busiest box is not always on
+top.
+A call a pipeline made, such as a Request step calling a system, is drawn
+from the request that set it off: from that request's client, through the
+pipeline that serves its route (the last one that ran on it), in a teal
+line. A box shows the route of a pipeline named `app · route`; hold the
+pointer over any box for its whole name, its calls, a system's hosts, and
+the pipeline that signed a pipeline's calls. Clicking a system, client or
+pipeline selects it rather than leaving the page: its lines and what they
+reach stay lit while the rest fades, and a panel beside the map gives its
+calls, failures, hosts and owners, with **Open** for its page (a system's,
+or a pipeline's flow). Click it again, press Escape or close the panel to
+let go. It draws what the filter leaves, every system the filter counts: a system
 no call reached stands with no line and **no calls in 7 d** on the side it
 would be on with calls, on the right when it is called through Alternera,
 on the left when it only calls it (when a pipeline is picked, only the
 systems its calls reached). A side with more than 8 systems shows one
-box per kind with how many there are and their calls; clicking a box opens
-it, and **Group them again** closes them. An orange dot marks a system, or
+box per kind with how many there are and their calls, and more than 8
+pipelines fold into one box per app (**ifs-sapi · 7 routes**); clicking a
+box opens it, and **Group them again** closes them. If the pipelines still
+do not fit, the quietest are named in a last **+N more** box. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the
 labels on the lines; **Detailed** also puts the round pictures of the
 people who decide about or look after a system on its box's lower edge,

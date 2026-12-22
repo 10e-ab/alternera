@@ -286,41 +286,112 @@
           <span class="alternera-page-note">
             {picture.systems} {if picture.systems == 1, do: "system", else: "systems"} on the map{if picture.grouped?,
               do:
-                " · a side with more than #{Filter.group_above()} is grouped by kind; click a group to open it"}
+                " · a column with more than #{Filter.group_above()} boxes is grouped; click a group to open it"}
           </span>
-          <span class="grow"></span>
-          <button
-            :if={MapSet.size(@open_groups) > 0}
-            type="button"
-            id="systems-group-again"
-            class="alternera-link-btn"
-            phx-click="group_again"
-          >
-            Group them again
-          </button>
         </div>
-        <Picture.picture_card
-          id="systems-map"
-          name="systems-map"
-          detailed={@detailed}
-          toggle_event="detail"
-          mermaid={landscape_mermaid(picture)}
-        >
-          <Picture.landscape
-            left={picture.left}
-            right={picture.right}
-            flows={picture.flows}
+        <% selection = map_selection(picture, @map_selected) %>
+        <div class="flex flex-col xl:flex-row gap-4 items-start">
+          <Picture.picture_card
+            id="systems-map"
+            name="systems-map"
             detailed={@detailed}
-            empty={if Filter.count(@filters) > 0, do: "No system matches", else: "No systems yet"}
-            label="The landscape: who calls through Alternera, the flows, and the systems they reach"
-          />
-          <:legend>
-            <span><i></i>Running through Alternera</span>
-            <span><i data-planned></i>Planned, from a request</span>
-            <span><i class="alternera-pic-warn-key"></i>Something to look at</span>
-            <span>Drawn from recorded traffic and open requests</span>
-          </:legend>
-        </Picture.picture_card>
+            toggle_event="detail"
+            mermaid={landscape_mermaid(picture)}
+          >
+            <:actions>
+              <.alternera_button
+                :if={MapSet.size(@open_groups) > 0}
+                id="systems-group-again"
+                variant="outline"
+                size="sm"
+                phx-click="group_again"
+              >
+                <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Group them again
+              </.alternera_button>
+            </:actions>
+            <Picture.landscape
+              left={picture.left}
+              right={picture.right}
+              flows={picture.flows}
+              detailed={@detailed}
+              select_event="select_on_map"
+              selected={selection && selection.id}
+              empty={
+                if Filter.count(@filters) > 0, do: "No system matches", else: "No systems yet"
+              }
+              label="The landscape: who calls through Alternera, the flows, and the systems they reach"
+            />
+            <:legend>
+              <span><i></i>Running through Alternera</span>
+              <span><i data-made></i>Made by a pipeline, drawn from the request behind it</span>
+              <span><i data-planned></i>Planned, from a request</span>
+              <span><i class="alternera-pic-warn-key"></i>Something to look at</span>
+              <span>Drawn from recorded traffic and open requests</span>
+            </:legend>
+          </Picture.picture_card>
+          <aside
+            :if={selection}
+            id="systems-map-selection"
+            class="alternera-card p-4 w-full xl:w-72 shrink-0"
+            aria-label={"Selected: #{selection.name}"}
+            phx-window-keydown="clear_map_selection"
+            phx-key="Escape"
+          >
+            <div class="flex items-start gap-2 mb-2">
+              <div class="min-w-0 flex-1">
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  {case selection.side do
+                    :left -> "Calls Alternera"
+                    :right -> "Called through Alternera"
+                    :flow -> "Pipeline"
+                  end}{if selection[:kind], do: " · #{selection.kind}"}
+                </p>
+                <h3 class="font-semibold text-gray-900 dark:text-gray-100 break-words">
+                  {selection.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                id="systems-map-selection-close"
+                class="alternera-icon-btn"
+                aria-label="Let go of the selection"
+                phx-click="clear_map_selection"
+              >
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+              </button>
+            </div>
+            <.alternera_detail_list layout="rows" size="xs">
+              <:item label="Calls, 7 d">
+                {AlterneraWeb.TenantShow.ClientUsage.delimit(selection.calls)}
+              </:item>
+              <:item :if={is_integer(selection[:failed])} label="Failed">
+                {AlterneraWeb.TenantShow.ClientUsage.delimit(selection.failed)}
+              </:item>
+            </.alternera_detail_list>
+            <ul class="mt-3 space-y-0.5 text-xs text-gray-600 dark:text-gray-300 break-words">
+              <li :for={line <- selection_lines(selection)}>{line}</li>
+            </ul>
+            <ul :if={selection[:owners] not in [nil, []]} class="mt-3 space-y-1 text-xs">
+              <li :for={owner <- selection.owners}>
+                <.link navigate={owner.href} class="alternera-link">{owner.name}</.link>
+                <span class="text-gray-500 dark:text-gray-400">· {owner.role}</span>
+              </li>
+            </ul>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <.link
+                :if={selection[:href]}
+                id="systems-map-selection-open"
+                navigate={selection.href}
+                class="alternera-btn alternera-btn-primary alternera-btn-sm"
+              >
+                Open {selection.name}
+              </.link>
+            </div>
+            <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              Click it again or press Escape to let go.
+            </p>
+          </aside>
+        </div>
     <% end %>
 
     <% unnamed = unnamed(@systems, @dismissed_hosts, @overview) %>

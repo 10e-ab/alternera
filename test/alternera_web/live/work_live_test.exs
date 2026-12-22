@@ -272,6 +272,7 @@ defmodule AlterneraWeb.WorkLiveTest do
     |> element("button[phx-click=toggle_filters][data-palette-exclude]")
     |> render_click()
 
+    assert assert_patch(view) =~ "work_filters_collapsed=true"
     refute has_element?(view, "#work-filters")
     assert has_element?(view, "#new-request")
     assert has_element?(view, "#work-refresh")

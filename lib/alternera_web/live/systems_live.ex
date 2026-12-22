@@ -44,6 +44,7 @@ defmodule AlterneraWeb.SystemsLive do
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Landscape.Traffic
+  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.SystemsLive.Filter
 
@@ -53,6 +54,11 @@ defmodule AlterneraWeb.SystemsLive do
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @days 7
+  # The filter panel and the unnamed hosts, collapsed, are in the address.
+  @collapsed [
+    filters_collapsed: "systems_filters_collapsed",
+    unnamed_collapsed: "systems_unnamed_collapsed"
+  ]
   @write_events ~w(new_system save_system add_host ignore_host restore_host)
 
   @impl true
@@ -86,6 +92,7 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:filters, Filter.empty())
      |> assign(:filters_collapsed, false)
      |> assign(:open_groups, MapSet.new())
+     |> assign(:map_selected, nil)
      |> assign(:ignored_open, false)
      |> assign(:all_unnamed, false)
      |> assign(:unnamed_collapsed, false)
@@ -98,7 +105,7 @@ defmodule AlterneraWeb.SystemsLive do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
+  def handle_params(params, uri, socket) do
     show_as = if params["as"] in ["cards", "map"], do: params["as"], else: "table"
     filters = Filter.from_params(params)
 
@@ -106,9 +113,12 @@ defmodule AlterneraWeb.SystemsLive do
     socket =
       if filters == socket.assigns.filters,
         do: socket,
-        else: assign(socket, filters: filters, open_groups: MapSet.new())
+        else: assign(socket, filters: filters, open_groups: MapSet.new(), map_selected: nil)
 
-    {:noreply, assign(socket, :show_as, show_as)}
+    {:noreply,
+     socket
+     |> assign(:show_as, show_as)
+     |> CollapsedParams.assign_from(params, uri, @collapsed)}
   end
 
   defp read_overview(%{assigns: %{tenant_id: nil}} = socket), do: socket
@@ -192,7 +202,8 @@ defmodule AlterneraWeb.SystemsLive do
     do: {:noreply, patch(socket, socket.assigns.show_as, Filter.empty())}
 
   def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+    do:
+      {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "systems_filters_collapsed")}
 
   def handle_event("refresh", _params, socket), do: {:noreply, read_overview(socket)}
 
@@ -202,6 +213,17 @@ defmodule AlterneraWeb.SystemsLive do
   def handle_event("group_again", _params, socket),
     do: {:noreply, assign(socket, :open_groups, MapSet.new())}
 
+  # A click on the map selects a box (a second click on it lets go); Escape
+  # and the panel's close button let go too. Opening the box's own page is
+  # the panel's link.
+  def handle_event("select_on_map", %{"id" => id}, socket),
+    do:
+      {:noreply,
+       update(socket, :map_selected, fn selected -> if selected == id, do: nil, else: id end)}
+
+  def handle_event("clear_map_selection", _params, socket),
+    do: {:noreply, assign(socket, :map_selected, nil)}
+
   def handle_event("detail", %{"detail" => detail}, socket),
     do: {:noreply, assign(socket, :detailed, detail == "detailed")}
 
@@ -209,7 +231,8 @@ defmodule AlterneraWeb.SystemsLive do
     do: {:noreply, update(socket, :all_unnamed, &(!&1))}
 
   def handle_event("toggle_unnamed", _params, socket),
-    do: {:noreply, update(socket, :unnamed_collapsed, &(!&1))}
+    do:
+      {:noreply, CollapsedParams.toggle(socket, :unnamed_collapsed, "systems_unnamed_collapsed")}
 
   def handle_event("toggle_ignored", _params, socket),
     do: {:noreply, update(socket, :ignored_open, &(!&1))}
@@ -383,6 +406,7 @@ defmodule AlterneraWeb.SystemsLive do
   defp patch(socket, as, filters) do
     query = Filter.to_query(filters)
     query = if as in ["cards", "map"], do: Map.put(query, "as", as), else: query
+    query = Map.merge(query, CollapsedParams.query(socket.assigns, @collapsed))
     push_patch(socket, to: href(socket.assigns.tenant_query, "/systems", query))
   end
 
@@ -479,6 +503,36 @@ defmodule AlterneraWeb.SystemsLive do
     do: overview.rows |> Enum.map(& &1.host) |> Enum.uniq() |> length()
 
   def host_count(_overview), do: nil
+
+  @doc """
+  The box selected on the map, found among the picture's nodes and chips
+  (`nil` when nothing is selected or the selection is no longer drawn), with
+  `:side` saying where it stands.
+  """
+  def map_selection(_picture, nil), do: nil
+
+  def map_selection(%{left: left, right: right, flows: flows}, id) do
+    Enum.find_value([{:left, left}, {:right, right}, {:flow, flows}], fn {side, items} ->
+      case Enum.find(items, &(&1.id == id)) do
+        nil -> nil
+        item -> Map.put(item, :side, side)
+      end
+    end)
+  end
+
+  @doc """
+  The lines of a box's hover after its name, for the selection panel: its
+  hosts, a pipeline's signers. The call counts are left out, since the panel
+  shows them as figures.
+  """
+  def selection_lines(%{title: title}) when is_binary(title) do
+    title
+    |> String.split("\n")
+    |> tl()
+    |> Enum.reject(&Regex.match?(~r/calls? \/ \d+ d$/, &1))
+  end
+
+  def selection_lines(_item), do: []
 
   @doc false
   def landscape_mermaid(%{left: left, right: right, flows: flows}),

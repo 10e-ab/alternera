@@ -60,7 +60,8 @@ The filter above the list narrows it: **Search** finds a name, what they
 do, where they work or a mail address, and **Who** keeps **Everyone**,
 those **In the company**, those **Outside** it, or those who **Can log
 in** (with how many there are). **Clear** puts both back. The filter
-is in the page's address, so a link opens the same list.
+is in the page's address, so a link opens the same list, with the panel
+folded if it was.
 
 **New person**, in the filter's row of buttons, asks for the name, whether it is a person or a team, what
 they do, where they work, a mail address and whether they are outside the

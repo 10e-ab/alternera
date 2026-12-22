@@ -225,9 +225,21 @@ bounded by the UUIDv7 `id` (`Partition.UUIDv7.from_datetime/1` and
 . per host and port: calls, failed, the median `response_time_us`, the
   last `requested_at`;
 . per host and step (`date_trunc` by `:hour` or `:day`): calls and failed;
-. per host, port, pipeline, `client_name`, `reverse_site_id` and
-  `client_ref`: calls and failed, with `applied_pipeline_ids` unnested and
+. per host, port, pipeline, `client_name`, `reverse_site_id`,
+  `client_ref`, whether a pipeline made the call and the pipeline that
+  signed it: calls and failed, with `applied_pipeline_ids` unnested and
   a call no pipeline ran on counted under `nil`.
+
+A call a pipeline's Request step made (`parent_exchange_id` set) is told
+from its parent, read by the tenant and its id whatever the window: its
+client, site and `client_ref` are the parent's (not the stand-in client the
+call goes out as), its pipeline is the parent's last applied one, and its
+own first pipeline is kept as `signer_id` (the forward-side pipeline that
+signed it), with `made_by_pipeline?` set. The last applied pipeline stands
+for the one that made the call because that is not on the row:
+`ForwardCall`'s `made_by` reaches the call counts only. A request context
+or an error mapping that runs before the route's pipeline is so left off
+the map. One level is followed.
 
 The rows are given to systems by the matcher, as connections are. A call
 failed when it has no status or a status of 500 or more. A system's
@@ -277,7 +289,39 @@ that no kept row reaches is drawn on the right with no edge, so the map
 holds every system the filter counts; with a pipeline picked only the
 systems its rows reach are drawn. A side with more than 8 nodes groups its systems
 into one node per kind and the plain clients and sites into one, except
-the groups opened (`open_groups`). Above 12 systems the list is a table.
+the groups opened (`open_groups`). The pipelines between the sides do the
+same past 8: the pipelines of one app (a name's part before its first
+` · `) fold into one chip, `<app> · N routes`, opened by its key
+`flows:<app>` in the same `open_groups`; a group of one and **No pipeline**
+stay themselves, and if more than 8 chips remain, the quietest go into a
+last `+N more` chip with no lines, named in its hover. Above 12 systems the
+list is a table.
+A flow chip shows the part of a pipeline name after its first ` · ` (the
+route of an `app · route` name), and its lines are drawn in the made-call
+colour (`--alternera-page-made`) when a pipeline made any of its calls.
+Every node and chip carries an SVG `<title>`, shown on hover: the whole
+name and figures, a system's hosts, a group's members, a chip's whole
+pipeline name and the pipelines that signed its calls.
+`Picture.landscape/1` then orders the three columns so that fewer lines
+cross (the barycenter method for layered drawings): starting from the
+busiest-first order the filter gives, each of 4 sweeps sorts the chips by
+the mean height of the nodes they join and then each side by the mean
+height of its chips, a height being a box's fraction of its column, and the
+order with the fewest crossings of the start and the sweeps is drawn (the
+start when none beats it; equal heights keep the earlier order). A box with
+no line, a quiet system or `+N more`, stays at the bottom. The Mermaid text
+keeps the filter's order.
+
+On the Systems page a click on a node or chip selects it
+(`select_event`, `SystemsLive`'s `map_selected`) instead of following
+its link; a group still opens. `Picture.landscape/1` lights the
+selection's paths and marks everything else `data-dim`: a chip lights all
+its lines; a node lights its chips and, through them, the nodes on the
+far side, but not those chips' other lines on its own side, since a chip's
+calls are not split by caller and system. The panel beside the map
+(`SystemsLive.map_selection/2`) shows the box's calls, failures, hover
+lines and owners and links to its page; a second click, Escape or the
+close button lets go, and a change of filter clears it.
 
 [[landscape-people]]
 === People and their parts

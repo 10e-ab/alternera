@@ -36,6 +36,8 @@ defmodule AlterneraWeb.Components.Picture do
   @doc """
   A card holding a picture. `toggle_event`, when given, makes the Simple /
   Detailed switch push that event with `detail` "simple" or "detailed".
+  `actions` are controls on the picture itself (Group them again), drawn in
+  the head to the left of that switch.
   """
   attr :id, :string, required: true
   attr :name, :string, required: true, doc: "the file name of an export, without extension"
@@ -46,6 +48,7 @@ defmodule AlterneraWeb.Components.Picture do
   attr :mermaid, :string, default: nil
   slot :inner_block, required: true
   slot :legend
+  slot :actions
 
   def picture_card(assigns) do
     ~H"""
@@ -55,35 +58,38 @@ defmodule AlterneraWeb.Components.Picture do
       phx-hook="PictureExport"
       data-name={@name}
     >
-      <div :if={@title || @toggle_event} class="alternera-picture-head">
+      <div :if={@title || @toggle_event || @actions != []} class="alternera-picture-head">
         <div :if={@title}>
           <h2>{@title}</h2>
           <p :if={@sub}>{@sub}</p>
         </div>
-        <div
-          :if={@toggle_event}
-          class="alternera-segmented"
-          role="group"
-          aria-label="How much the picture shows"
-        >
-          <button
-            type="button"
-            class="alternera-segment px-3"
-            aria-pressed={to_string(!@detailed)}
-            phx-click={@toggle_event}
-            phx-value-detail="simple"
+        <div class="ml-auto flex items-center gap-2">
+          {render_slot(@actions)}
+          <div
+            :if={@toggle_event}
+            class="alternera-segmented"
+            role="group"
+            aria-label="How much the picture shows"
           >
-            Simple
-          </button>
-          <button
-            type="button"
-            class="alternera-segment px-3"
-            aria-pressed={to_string(@detailed)}
-            phx-click={@toggle_event}
-            phx-value-detail="detailed"
-          >
-            Detailed
-          </button>
+            <button
+              type="button"
+              class="alternera-segment px-3"
+              aria-pressed={to_string(!@detailed)}
+              phx-click={@toggle_event}
+              phx-value-detail="simple"
+            >
+              Simple
+            </button>
+            <button
+              type="button"
+              class="alternera-segment px-3"
+              aria-pressed={to_string(@detailed)}
+              phx-click={@toggle_event}
+              phx-value-detail="detailed"
+            >
+              Detailed
+            </button>
+          </div>
         </div>
       </div>
       <div class="alternera-picture-body">{render_slot(@inner_block)}</div>
@@ -227,7 +233,11 @@ defmodule AlterneraWeb.Components.Picture do
   draws an orange dot for something to look at, and `:open`, a group's
   key, makes the node a button that sends `open_event` with it); `flows` are
   chips (`:id`, `:name`, `:planned`, `:from` and `:to`, lists of node ids,
-  and `:labels`, a map from a node id to an edge label).
+  and `:labels`, a map from a node id to an edge label). A chip shows
+  `:short` when given (else `:name`) and draws its lines as a pipeline's own
+  calls with `:made`; a chip with `:open` (a folded group of pipelines) is a
+  button that sends `open_event` with it, as a node is. Any node or chip with `:title` shows it on hover: the
+  whole text a box cuts short, one fact per line.
   """
   attr :left, :list, required: true
   attr :right, :list, required: true
@@ -240,7 +250,21 @@ defmodule AlterneraWeb.Components.Picture do
     default: "open_group",
     doc: "Sent with `group` by a node with `:open`."
 
+  attr :select_event, :string,
+    default: nil,
+    doc: """
+    When set, a click on a node or chip (other than a group) sends it with
+    `id` in place of following the node's `:href`: the page shows the
+    selection and its link. Unset, nodes link as before.
+    """
+
+  attr :selected, :string,
+    default: nil,
+    doc: "The id of the node or chip selected: what it connects to is lit, the rest dimmed."
+
   def landscape(assigns) do
+    {left, flows, right} = untangle(assigns.left, assigns.flows, assigns.right)
+    assigns = assign(assigns, left: left, flows: flows, right: right)
     rows = Enum.max([length(assigns.left), length(assigns.right), length(assigns.flows), 1])
     height = max(392, rows * 84 + 56)
     pitch = fn count -> (height - 60) / max(count, 1) end
@@ -276,7 +300,10 @@ defmodule AlterneraWeb.Components.Picture do
           for id <- flow[:from] || [], node <- List.wrap(at[id]) do
             %{
               d: "M220 #{node.cy} C310 #{node.cy}, 330 #{flow.cy}, 425 #{flow.cy}",
+              flow: flow.id,
+              node: node.id,
               planned: flow[:planned],
+              made: flow[:made],
               label: flow[:labels] && flow.labels[id],
               lx: 322,
               ly: div(node.cy + flow.cy, 2) - 6,
@@ -288,7 +315,10 @@ defmodule AlterneraWeb.Components.Picture do
           for id <- flow[:to] || [], node <- List.wrap(at[id]) do
             %{
               d: "M575 #{flow.cy} C670 #{flow.cy}, 690 #{node.cy}, 772 #{node.cy}",
+              flow: flow.id,
+              node: node.id,
               planned: flow[:planned],
+              made: flow[:made],
               label: flow[:labels] && flow.labels[id],
               lx: 678,
               ly: div(node.cy + flow.cy, 2) - 6,
@@ -299,12 +329,15 @@ defmodule AlterneraWeb.Components.Picture do
         ins ++ outs
       end)
 
+    lit = lit(assigns.selected, left, right, flows)
+
     assigns =
       assign(assigns,
         height: height,
         nodes: left ++ right,
         chips: flows,
         edges: edges,
+        lit: lit,
         empty?: assigns.left == [] and assigns.right == []
       )
 
@@ -316,8 +349,21 @@ defmodule AlterneraWeb.Components.Picture do
         {@empty}
       </text>
       <%= for edge <- @edges do %>
-        <path class="alternera-pic-edge" data-planned={edge.planned} d={edge.d} />
-        <path :if={edge.arrow} class="alternera-pic-arrow" data-planned={edge.planned} d={edge.arrow} />
+        <path
+          class="alternera-pic-edge"
+          data-planned={edge.planned}
+          data-made={edge.made}
+          data-dim={dim?(@lit, {edge.flow, edge.node})}
+          d={edge.d}
+        />
+        <path
+          :if={edge.arrow}
+          class="alternera-pic-arrow"
+          data-planned={edge.planned}
+          data-made={edge.made}
+          data-dim={dim?(@lit, {edge.flow, edge.node})}
+          d={edge.arrow}
+        />
         <text
           :if={@detailed && edge.label}
           class="alternera-pic-label"
@@ -330,21 +376,52 @@ defmodule AlterneraWeb.Components.Picture do
         </text>
       <% end %>
       <%= for chip <- @chips do %>
-        <g class="alternera-pic-chip" data-planned={chip[:planned]}>
-          <rect x="425" y={chip.y} width="150" height="32" rx="16" />
-          <text x="500" y={chip.y + 21} text-anchor="middle">
-            {clip(chip.name, if(chip[:planned], do: 13, else: 20))}{if chip[:planned],
-              do: " · planned"}
-          </text>
-        </g>
+        <.maybe_link
+          open={chip[:open]}
+          open_event={@open_event}
+          select_event={chip[:id] != "more" && @select_event}
+          id={chip.id}
+          selected={@selected}
+          name={chip.name}
+        >
+          <g
+            class="alternera-pic-chip"
+            data-planned={chip[:planned]}
+            data-made={chip[:made]}
+            data-group={chip[:open] && "true"}
+            data-dim={dim?(@lit, chip.id)}
+            data-selected={@selected == chip.id}
+          >
+            <title :if={chip[:title]}>{chip.title}</title>
+            <rect x="425" y={chip.y} width="150" height="32" rx="16" />
+            <text x="500" y={chip.y + 21} text-anchor="middle">
+              {clip(chip[:short] || chip.name, if(chip[:planned], do: 13, else: 20))}{if chip[
+                                                                                           :planned
+                                                                                         ],
+                                                                                         do:
+                                                                                           " · planned"}
+            </text>
+          </g>
+        </.maybe_link>
       <% end %>
       <%= for node <- @nodes do %>
-        <.maybe_link href={node[:href]} open={node[:open]} open_event={@open_event} name={node.name}>
+        <.maybe_link
+          href={node[:href]}
+          open={node[:open]}
+          open_event={@open_event}
+          select_event={@select_event}
+          id={node.id}
+          selected={@selected}
+          name={node.name}
+        >
           <g
             class="alternera-pic-node"
             data-planned={node[:planned]}
             data-group={node[:open] && "true"}
+            data-dim={dim?(@lit, node.id)}
+            data-selected={@selected == node.id}
           >
+            <title :if={node[:title]}>{node.title}</title>
             <rect class="box" x={node.x} y={node.y} width="190" height="60" rx="12" />
             <%= if node[:picture] do %>
               <.svg_avatar
@@ -466,6 +543,9 @@ defmodule AlterneraWeb.Components.Picture do
   attr :href, :string, default: nil
   attr :open, :string, default: nil
   attr :open_event, :string, default: nil
+  attr :select_event, :any, default: nil
+  attr :id, :string, default: nil
+  attr :selected, :string, default: nil
   attr :name, :string, default: nil
   slot :inner_block, required: true
 
@@ -486,6 +566,26 @@ defmodule AlterneraWeb.Components.Picture do
     """
   end
 
+  # With a select event, a click selects the node or chip; a second click on
+  # the selected one sends it again, and the page lets go of it.
+  defp maybe_link(%{select_event: event} = assigns) when is_binary(event) do
+    ~H"""
+    <g
+      role="button"
+      tabindex="0"
+      aria-label={"Select #{@name}"}
+      aria-pressed={to_string(@selected == @id)}
+      style="cursor:pointer"
+      phx-click={@select_event}
+      phx-value-id={@id}
+      phx-keydown={@select_event}
+      phx-key="Enter"
+    >
+      {render_slot(@inner_block)}
+    </g>
+    """
+  end
+
   defp maybe_link(%{href: nil} = assigns), do: ~H"{render_slot(@inner_block)}"
 
   defp maybe_link(assigns) do
@@ -493,6 +593,135 @@ defmodule AlterneraWeb.Components.Picture do
     <.link navigate={@href}>{render_slot(@inner_block)}</.link>
     """
   end
+
+  # The columns' order, with fewer lines crossing: the barycenter method for
+  # layered drawings. The order given (busiest first) is the start and breaks
+  # ties. Each sweep sorts the chips by the mean height of the nodes they
+  # join, then each side by the mean height of its chips; heights are a
+  # column's fraction (columns differ in length). The order with the fewest
+  # crossings of all the sweeps wins, the start if none beats it. A node or
+  # chip with no line (a quiet system, "+N more") keeps its place at the
+  # bottom.
+  @untangle_sweeps 4
+
+  defp untangle(left, flows, right) do
+    start = {left, flows, right}
+
+    start
+    |> Stream.iterate(&sweep/1)
+    |> Enum.take(@untangle_sweeps + 1)
+    |> Enum.min_by(&crossings/1)
+  end
+
+  defp sweep({left, flows, right}) do
+    at_left = heights(left)
+    at_right = heights(right)
+
+    flows =
+      reorder(flows, fn flow ->
+        Enum.flat_map(flow[:from] || [], &List.wrap(at_left[&1])) ++
+          Enum.flat_map(flow[:to] || [], &List.wrap(at_right[&1]))
+      end)
+
+    at_flow = heights(flows)
+    left = reorder(left, &chip_heights(flows, at_flow, :from, &1.id))
+    right = reorder(right, &chip_heights(flows, at_flow, :to, &1.id))
+    {left, flows, right}
+  end
+
+  defp chip_heights(flows, at_flow, side, id),
+    do: for(flow <- flows, id in (flow[side] || []), do: at_flow[flow.id])
+
+  # Sort by the mean of `neighbours`, the present order breaking ties; the
+  # items with no neighbour keep their order after the rest.
+  defp reorder(items, neighbours) do
+    {joined, alone} =
+      items
+      |> Enum.with_index()
+      |> Enum.map(fn {item, index} -> {item, index, neighbours.(item)} end)
+      |> Enum.split_with(fn {_item, _index, heights} -> heights != [] end)
+
+    (Enum.sort_by(joined, fn {_item, index, heights} ->
+       {Enum.sum(heights) / length(heights), index}
+     end) ++ alone)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp heights(items) do
+    count = max(length(items), 1)
+
+    items
+    |> Enum.with_index()
+    |> Map.new(fn {item, index} -> {item.id, (index + 0.5) / count} end)
+  end
+
+  defp crossings({left, flows, right}) do
+    at_left = heights(left)
+    at_right = heights(right)
+    at_flow = heights(flows)
+
+    ins = for f <- flows, id <- f[:from] || [], at_left[id], do: {at_left[id], at_flow[f.id]}
+    outs = for f <- flows, id <- f[:to] || [], at_right[id], do: {at_flow[f.id], at_right[id]}
+    crossed(ins) + crossed(outs)
+  end
+
+  defp crossed(edges) do
+    edges = List.to_tuple(edges)
+    n = tuple_size(edges)
+
+    for i <- 0..(n - 2)//1,
+        j <- (i + 1)..(n - 1)//1,
+        {a1, b1} = elem(edges, i),
+        {a2, b2} = elem(edges, j),
+        (a1 - a2) * (b1 - b2) < 0,
+        reduce: 0 do
+      count -> count + 1
+    end
+  end
+
+  # What a selection lights: `nil` with nothing selected (or a selection no
+  # longer drawn), else the set of node ids, chip ids and `{chip, node}`
+  # edges on its paths. A chip lights all its lines. A node lights the chips
+  # it has a line to; through them, a caller lights the systems they reach
+  # and a system the callers that reach them, but not the chips' other
+  # lines on its own side (a chip's calls are not split by caller and
+  # system, so those would claim more than is known).
+  defp lit(nil, _left, _right, _flows), do: nil
+
+  defp lit(id, left, right, flows) do
+    left_ids = MapSet.new(left, & &1.id)
+    right_ids = MapSet.new(right, & &1.id)
+
+    cond do
+      chip = Enum.find(flows, &(&1.id == id)) ->
+        ends = ends(chip, :from) ++ ends(chip, :to)
+        MapSet.new([id | ends] ++ Enum.map(ends, &{id, &1}))
+
+      MapSet.member?(left_ids, id) ->
+        lit_node(id, flows, :from, :to)
+
+      MapSet.member?(right_ids, id) ->
+        lit_node(id, flows, :to, :from)
+
+      true ->
+        nil
+    end
+  end
+
+  # A node on the `near` side of its chips: the chips, its lines to them,
+  # and their lines and nodes on the `far` side.
+  defp lit_node(id, flows, near, far) do
+    chips = Enum.filter(flows, &(id in ends(&1, near)))
+    far = Enum.flat_map(chips, fn chip -> for to <- ends(chip, far), do: {chip.id, to} end)
+    near = Enum.map(chips, &{&1.id, id})
+
+    MapSet.new([id] ++ Enum.map(chips, & &1.id) ++ near ++ far ++ Enum.map(far, &elem(&1, 1)))
+  end
+
+  defp ends(chip, side), do: chip[side] || []
+
+  defp dim?(nil, _key), do: nil
+  defp dim?(lit, key), do: not MapSet.member?(lit, key)
 
   @doc """
   The owners of a system with its roles loaded (`roles: [person: …]`), for

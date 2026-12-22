@@ -154,9 +154,26 @@ defmodule AlterneraWeb.SystemsLiveTest do
     |> element("button[phx-click=toggle_filters][data-palette-exclude]")
     |> render_click()
 
+    assert assert_patch(view) =~ "systems_filters_collapsed=true"
     refute has_element?(view, "#systems-filters")
     assert has_element?(view, "#new-system")
     assert has_element?(view, "#systems-refresh")
+  end
+
+  test "the folded filter and unnamed hosts are read from the address", ctx do
+    system!(ctx, "erp", [])
+
+    view =
+      open(ctx.conn, "/systems?systems_filters_collapsed=true&systems_unnamed_collapsed=true")
+
+    refute has_element?(view, "#systems-filters")
+    refute has_element?(view, "#unnamed-body")
+
+    # Opening the filter keeps the unnamed hosts folded.
+    view |> element("button[phx-click=toggle_filters][data-palette-exclude]") |> render_click()
+    path = assert_patch(view)
+    refute path =~ "systems_filters_collapsed"
+    assert path =~ "systems_unnamed_collapsed=true"
   end
 
   test "the tab strip switches to People and Quantum readiness", ctx do
@@ -216,6 +233,34 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert has_element?(view, "#systems-as-map[aria-pressed=true]")
     assert has_element?(view, "#systems-map svg[data-picture]")
     assert has_element?(view, "#systems-map", "ERP")
+  end
+
+  test "a click on the map selects a system, dims the rest and offers its page", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    system!(ctx, "crm", ["api.crm.example"])
+    create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/orders"})
+    create_http_exchange(ctx.tenant, %{url: "https://api.crm.example/people"})
+
+    view = open(ctx.conn, "/systems?as=map")
+    box = "#systems-map [phx-value-id='system:#{erp.id}']"
+    refute has_element?(view, "#systems-map [data-dim]")
+
+    view |> element(box) |> render_click()
+    assert has_element?(view, "#systems-map-selection", "ERP")
+    assert has_element?(view, "#systems-map-selection", "api.erp.example")
+    assert has_element?(view, "#systems-map-selection-open[href='/systems/erp']")
+    assert has_element?(view, "#{box}[aria-pressed=true]")
+    assert has_element?(view, "#systems-map .alternera-pic-node[data-dim]", "CRM")
+    refute has_element?(view, "#systems-map .alternera-pic-node[data-dim]", "ERP")
+
+    # A second click lets go, as Escape does.
+    view |> element(box) |> render_click()
+    refute has_element?(view, "#systems-map-selection")
+    refute has_element?(view, "#systems-map [data-dim]")
+
+    view |> element(box) |> render_click()
+    render_keydown(view, "clear_map_selection", %{"key" => "Escape"})
+    refute has_element?(view, "#systems-map-selection")
   end
 
   test "every system the filter counts is on the map; an open alert is something to look at",
@@ -321,8 +366,8 @@ defmodule AlterneraWeb.SystemsLiveTest do
     })
 
     view = open(ctx.conn, "/systems?as=map")
-    assert has_element?(view, ~s(#systems-map a[href="/systems/shop"]))
-    assert has_element?(view, ~s(#systems-map a[href="/systems/erp"]))
+    assert has_element?(view, ~s(#systems-map [aria-label="Select SHOP"]))
+    assert has_element?(view, ~s(#systems-map [aria-label="Select ERP"]))
 
     view |> form("#systems-filters", filters: %{direction: "in"}) |> render_change()
 
@@ -420,11 +465,11 @@ defmodule AlterneraWeb.SystemsLiveTest do
     refute has_element?(view, "#systems-group-again")
 
     view |> element(~s(#systems-map [phx-click="open_group"])) |> render_click()
-    assert has_element?(view, ~s(#systems-map a[href="/systems/sys1"]))
+    assert has_element?(view, ~s(#systems-map [aria-label="Select SYS1"]))
     assert has_element?(view, "#systems-group-again")
 
     view |> element("#systems-group-again") |> render_click()
-    refute has_element?(view, ~s(#systems-map a[href="/systems/sys1"]))
+    refute has_element?(view, ~s(#systems-map [aria-label="Select SYS1"]))
   end
 
   test "guesses a host on the domain of a system as part of it and adds it there", ctx do

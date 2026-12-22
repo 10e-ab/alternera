@@ -285,12 +285,31 @@ defmodule AlterneraWeb.SystemsLive.Filter do
       rows
       |> Enum.group_by(& &1.pipeline_id)
       |> Enum.map(fn {pipeline_id, rows} ->
+        name =
+          if pipeline_id,
+            do: Map.get(data.pipeline_names, pipeline_id, "A pipeline"),
+            else: "No pipeline"
+
+        calls = sum(rows, :calls)
+
+        signers =
+          rows
+          |> Enum.map(& &1[:signer_id])
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+          |> Enum.map(&Map.get(data.pipeline_names, &1, "A pipeline"))
+
         %{
           id: pipeline_id || "direct",
-          name:
-            if(pipeline_id,
-              do: Map.get(data.pipeline_names, pipeline_id, "A pipeline"),
-              else: "No pipeline"
+          name: name,
+          short: route_label(name),
+          made: Enum.any?(rows, & &1[:made_by_pipeline?]),
+          title:
+            Enum.join(
+              [name] ++
+                Enum.map(signers, &"Its calls are signed by #{&1}") ++
+                ["#{calls_text(calls)} / #{@days} d"],
+              "\n"
             ),
           from: rows |> Enum.map(&Map.fetch!(left_ids, left_id(&1))) |> Enum.uniq(),
           to:
@@ -298,17 +317,19 @@ defmodule AlterneraWeb.SystemsLive.Filter do
             |> Enum.map(&Map.get(right_ids, "system:" <> &1.system_id))
             |> Enum.reject(&is_nil/1)
             |> Enum.uniq(),
-          calls: sum(rows, :calls)
+          href: pipeline_id && "/pipelines/#{pipeline_id}/flow",
+          calls: calls,
+          failed: sum(rows, :failed)
         }
       end)
       |> Enum.sort_by(&(-&1.calls))
-      |> Enum.take(8)
+      |> group_flows(open)
 
     %{
       left: left,
       right: right,
       flows: flows,
-      grouped?: Enum.any?(left ++ right, & &1[:open]),
+      grouped?: Enum.any?(left ++ right ++ flows, & &1[:open]),
       systems: (Enum.filter(left, &String.starts_with?(&1.id, "from:")) ++ right) |> length()
     }
   end
@@ -343,36 +364,43 @@ defmodule AlterneraWeb.SystemsLive.Filter do
     entry = Map.fetch!(by_id, id)
     calls = sum(rows, :calls)
 
+    sub =
+      "#{kind_label(entry.system.kind)} · " <>
+        if(calls == 0,
+          do: "no calls in #{@days} d",
+          else: "#{calls_text(calls)} / #{@days} d"
+        )
+
     %{
       id: node_id,
       name: entry.system.name,
       badge: badge(entry.system.name),
       picture: Avatar.of(entry.system),
       owners: Picture.owners_of(entry.system),
-      sub:
-        "#{kind_label(entry.system.kind)} · " <>
-          if(calls == 0,
-            do: "no calls in #{@days} d",
-            else: "#{compact(calls)} calls / #{@days} d"
-          ),
+      sub: sub,
+      title: node_title(entry.system.name, sub, entry.system),
       href: "/systems/#{entry.system.key}",
       kind: kind_label(entry.system.kind),
       warn: entry.state == "warn",
-      calls: calls
+      calls: calls,
+      failed: sum(rows, :failed)
     }
   end
 
   defp left_node(node_id, rows, _by_id, data) do
     name = caller_name(hd(rows), data)
     calls = sum(rows, :calls)
+    sub = "client · #{calls_text(calls)} / #{@days} d"
 
     %{
       id: node_id,
       name: name,
       badge: badge(name),
-      sub: "client · #{compact(calls)} calls / #{@days} d",
+      sub: sub,
+      title: name <> "\n" <> sub,
       kind: nil,
-      calls: calls
+      calls: calls,
+      failed: sum(rows, :failed)
     }
   end
 
@@ -385,22 +413,26 @@ defmodule AlterneraWeb.SystemsLive.Filter do
         hosts = length(entry.system.endpoints)
         calls = sum(rows, :calls)
 
+        sub =
+          "#{hosts} #{if hosts == 1, do: "host", else: "hosts"} · " <>
+            if(calls == 0,
+              do: "no calls in #{@days} d",
+              else: "#{calls_text(calls)} / #{@days} d"
+            )
+
         %{
           id: "system:" <> id,
           name: entry.system.name,
           badge: badge(entry.system.name),
           picture: Avatar.of(entry.system),
           owners: Picture.owners_of(entry.system),
-          sub:
-            "#{hosts} #{if hosts == 1, do: "host", else: "hosts"} · " <>
-              if(calls == 0,
-                do: "no calls in #{@days} d",
-                else: "#{compact(calls)} calls / #{@days} d"
-              ),
+          sub: sub,
+          title: node_title(entry.system.name, sub, entry.system),
           href: "/systems/#{entry.system.key}",
           kind: kind_label(entry.system.kind),
           warn: entry.state == "warn",
-          calls: calls
+          calls: calls,
+          failed: sum(rows, :failed)
         }
     end
   end
@@ -429,7 +461,13 @@ defmodule AlterneraWeb.SystemsLive.Filter do
             id: "group:" <> key,
             name: "#{kind} · #{length(members)}",
             badge: to_string(length(members)),
-            sub: "#{compact(calls)} calls · click to open",
+            sub: "#{calls_text(calls)} · click to open",
+            title:
+              Enum.join(
+                ["#{kind} · #{length(members)}" | Enum.map(members, & &1.name)] ++
+                  ["#{calls_text(calls)} · click to open"],
+                "\n"
+              ),
             open: key,
             warn: Enum.any?(members, & &1[:warn]),
             calls: calls
@@ -439,6 +477,98 @@ defmodule AlterneraWeb.SystemsLive.Filter do
         end
       end)
     end
+  end
+
+  # The pipelines between the sides, busiest first. Up to `@group_above`
+  # stand alone; past that the pipelines of one app (a name's part before its
+  # first " · ") fold into one chip that opens on a click, as a side's kinds
+  # do (a group of one stays itself, "No pipeline" is never folded). If the
+  # chips still do not fit, the quietest go into a last "+N more" chip with
+  # no lines, so nothing drops without a word.
+  defp group_flows(flows, _open) when length(flows) <= @group_above, do: flows
+
+  defp group_flows(flows, open) do
+    flows
+    |> Enum.group_by(&flow_app/1)
+    |> Enum.sort_by(fn {_app, members} -> -sum(members, :calls) end)
+    |> Enum.flat_map(fn {app, members} ->
+      key = "flows:" <> app
+
+      if length(members) == 1 or MapSet.member?(open, key),
+        do: members,
+        else: [flow_group(app, key, members)]
+    end)
+    |> Enum.sort_by(&(-&1.calls))
+    |> cap_flows()
+  end
+
+  defp flow_app(%{id: "direct"}), do: "direct"
+
+  defp flow_app(%{name: name}) do
+    case String.split(name, " · ", parts: 2) do
+      [app, route] when route != "" -> app
+      _one -> name
+    end
+  end
+
+  defp flow_group(app, key, members) do
+    calls = sum(members, :calls)
+    name = "#{app} · #{length(members)} routes"
+
+    %{
+      id: "group:" <> key,
+      name: name,
+      short: name,
+      open: key,
+      made: Enum.any?(members, & &1[:made]),
+      title:
+        Enum.join(
+          [name | Enum.map(members, &"#{&1[:short] || &1.name} · #{calls_text(&1.calls)}")] ++
+            ["#{calls_text(calls)} / #{@days} d · click to open"],
+          "\n"
+        ),
+      from: members |> Enum.flat_map(& &1.from) |> Enum.uniq(),
+      to: members |> Enum.flat_map(& &1.to) |> Enum.uniq(),
+      calls: calls
+    }
+  end
+
+  defp cap_flows(flows) when length(flows) <= @group_above, do: flows
+
+  defp cap_flows(flows) do
+    {shown, rest} = Enum.split(flows, @group_above - 1)
+    name = "+#{length(rest)} more"
+
+    shown ++
+      [
+        %{
+          id: "more",
+          name: name,
+          short: name,
+          title: Enum.join([name | Enum.map(rest, & &1.name)], "\n"),
+          from: [],
+          to: [],
+          calls: sum(rest, :calls)
+        }
+      ]
+  end
+
+  defp calls_text(1), do: "1 call"
+  defp calls_text(calls), do: "#{compact(calls)} calls"
+
+  # A pipeline named "app · route" shows its route on the chip; the hover
+  # has the whole name.
+  defp route_label(name) do
+    case String.split(name, " · ", parts: 2) do
+      [_app, route] when route != "" -> route
+      _one -> name
+    end
+  end
+
+  # A system's hover: its whole name, the figures and every host it claims.
+  defp node_title(name, sub, system) do
+    hosts = Enum.map(system.endpoints || [], & &1.host_pattern)
+    Enum.join([name, sub | hosts], "\n")
   end
 
   # ── the calls ───────────────────────────────────────────────────────
