@@ -36,7 +36,9 @@ defmodule Alternera.RateLimiting.RateLimitCheckerContractTest do
       tenant: tenant,
       server: server
     } do
-      # Exceed the per-second limit (10 requests)
+      # Exceed the per-second limit (10 requests) within one second.
+      top_of_a_fresh_second()
+
       for _ <- 1..10 do
         assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
       end
@@ -108,7 +110,9 @@ defmodule Alternera.RateLimiting.RateLimitCheckerContractTest do
     end
 
     test "tracks separately from HTTP limits", %{tenant: tenant, server: server} do
-      # WebSocket limit is 20/sec, should allow all
+      # WebSocket limit is 20/sec, should allow all within one second.
+      top_of_a_fresh_second()
+
       for _ <- 1..20 do
         assert {:ok, :record} = RateLimitChecker.check_websocket_limit(tenant.id)
       end
@@ -150,12 +154,7 @@ defmodule Alternera.RateLimiting.RateLimitCheckerContractTest do
     end
 
     test "returns counter values for all configured windows", %{tenant: tenant, server: server} do
-      # Start the burst at the top of a fresh second. The per-second counter must
-      # not roll over between the five requests and the read, and guarding only
-      # the last 100ms of a second was not enough headroom under a loaded suite
-      # — the counter came back 4.
-      ms_into_second = rem(System.system_time(:millisecond), 1000)
-      Process.sleep(1000 - ms_into_second + 5)
+      top_of_a_fresh_second()
 
       # Make 5 requests (all within the same second)
       for _ <- 1..5 do
@@ -187,5 +186,14 @@ defmodule Alternera.RateLimiting.RateLimitCheckerContractTest do
 
       assert stats == %{}
     end
+  end
+
+  # The per-second window is a wall-clock second, so a burst that must stay
+  # in one window starts at the top of a fresh second. Guarding only the last
+  # 100ms of a second was not enough under a loaded suite: the window rolled
+  # over mid-burst (the counter came back 4, the 11th request went through).
+  defp top_of_a_fresh_second do
+    ms_into_second = rem(System.system_time(:millisecond), 1000)
+    Process.sleep(1000 - ms_into_second + 5)
   end
 end
