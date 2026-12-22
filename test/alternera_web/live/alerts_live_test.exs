@@ -58,7 +58,7 @@ defmodule AlterneraWeb.AlertsLiveTest do
     {:ok, view, _html} = live(ctx.conn, "/alerts")
     assert has_element?(view, "#alert-#{ctx.open.id}")
     assert has_element?(view, "#alert-#{ctx.over.id}")
-    assert view |> element("#alerts-figures") |> render() =~ "1 of 1"
+    assert view |> element("#alerts-figure-by-themselves") |> render() =~ "1 of 1"
 
     assert view |> element("#header-alerts-count") |> render() =~
              ~r/1<span class="sr-only"> open, nobody has it/
@@ -76,8 +76,8 @@ defmodule AlterneraWeb.AlertsLiveTest do
     view |> element("#alerts-by-about a", "ERP") |> render_click()
     assert_patch(view, "/alerts?about=system%3A#{ctx.erp.id}")
     refute has_element?(view, "#alert-#{ctx.over.id}")
-    assert view |> element("#alerts-count") |> render() =~ "1 of 2"
-    assert view |> element("#alerts-filter-about") |> render() =~ "ERP"
+    assert view |> element("#alerts-filters") |> render() =~ ~r/Showing 1<span[^>]*> of 2/
+    assert has_element?(view, "#alerts-filter-about option[selected]", "ERP")
 
     # Searching finds an alert by any thing it is about.
     {:ok, view, _html} = live(ctx.conn, "/alerts?q=erp")
@@ -308,6 +308,164 @@ defmodule AlterneraWeb.AlertsLiveTest do
     refute view |> element("#system-alerts-here-fixed-slow") |> render() =~ "Own limits here"
   end
 
+  describe "the list page" do
+    test "Alerts, Rules and Solved before share a tab strip, each its own tab active", ctx do
+      for path <- ["/alerts", "/alerts/rules", "/alerts/kb"] do
+        {:ok, view, _html} = live(ctx.conn, path)
+
+        assert has_element?(
+                 view,
+                 ~s(#alerts-tabs button.alternera-tab-active[phx-value-tab="#{path}"])
+               )
+
+        assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts"])) |> render() =~
+                 ~r/alternera-count[^>]*>1</
+      end
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts/rules"])) |> render_click()
+      assert_redirect(view, "/alerts/rules")
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts/rules")
+      view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts/kb"])) |> render_click()
+      assert_redirect(view, "/alerts/kb")
+    end
+
+    test "each filter field narrows the list through the URL", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      clear = ~s(#alerts-filters button[phx-click="clear_filters"])
+      assert has_element?(view, clear <> "[disabled]")
+
+      view |> form("#alerts-filters", %{"filters" => %{"state" => "open"}}) |> render_change()
+      refute has_element?(view, clear <> "[disabled]")
+      assert_patch(view, "/alerts?state=open")
+      assert has_element?(view, "#alert-#{ctx.open.id}")
+      refute has_element?(view, "#alert-#{ctx.over.id}")
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      view |> form("#alerts-filters", %{"filters" => %{"q" => "slowly"}}) |> render_change()
+      assert_patch(view, "/alerts?q=slowly")
+      assert has_element?(view, "#alert-#{ctx.over.id}")
+      refute has_element?(view, "#alert-#{ctx.open.id}")
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      about = "system:#{ctx.shop.id}"
+      view |> form("#alerts-filters", %{"filters" => %{"about" => about}}) |> render_change()
+      assert_patch(view, "/alerts?" <> URI.encode_query(%{"about" => about}))
+      assert has_element?(view, "#alert-#{ctx.over.id}")
+      refute has_element?(view, "#alert-#{ctx.open.id}")
+
+      {:ok, _} = Book.take(ctx.open, ctx.admin, ctx.admin)
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      view |> form("#alerts-filters", %{"filters" => %{"holder" => "me"}}) |> render_change()
+      assert_patch(view, "/alerts?holder=me")
+      assert has_element?(view, "#alert-#{ctx.open.id}")
+      refute has_element?(view, "#alert-#{ctx.over.id}")
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts?holder=nobody")
+      assert has_element?(view, "#alert-#{ctx.over.id}")
+      refute has_element?(view, "#alert-#{ctx.open.id}")
+
+      view |> element(~s(#alerts-filters button[phx-click="clear_filters"])) |> render_click()
+      assert_patch(view, "/alerts")
+      assert has_element?(view, "#alert-#{ctx.open.id}")
+    end
+
+    test "About and Who has it name what a link set, with no such alert in the window", ctx do
+      forty_days_ago = DateTime.add(DateTime.utc_now(), -40 * 86_400, :second)
+
+      Alternera.Repo.query!("UPDATE alerts SET opened_at = $1 WHERE id = $2", [
+        forty_days_ago,
+        Ecto.UUID.dump!(ctx.over.id)
+      ])
+
+      # Only the alert before the window is about the shop.
+      {:ok, view, _html} = live(ctx.conn, "/alerts?about=system:#{ctx.shop.id}")
+      assert has_element?(view, "#alerts-filter-about option[selected]", ctx.shop.name)
+      assert has_element?(view, "#alerts-empty", "No alert matches")
+
+      # A system no alert was ever about.
+      {:ok, crm} =
+        Systems.create(ctx.tenant.id, ctx.admin, %{key: "crm", name: "CRM"})
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts?about=system:#{crm.id}")
+      assert has_element?(view, "#alerts-filter-about option[selected]", "CRM")
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts?about=host:cdn.example")
+
+      assert has_element?(
+               view,
+               "#alerts-filter-about option[selected]",
+               "cdn.example (host, not named)"
+             )
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts?holder=#{Ecto.UUID.generate()}")
+
+      assert has_element?(
+               view,
+               "#alerts-filter-holder option[selected]",
+               "Someone no longer here"
+             )
+    end
+
+    test "Enter in the search filters as typing does", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      view |> form("#alerts-filters", %{"filters" => %{"q" => "slowly"}}) |> render_submit()
+      assert_patch(view, "/alerts?q=slowly")
+      refute has_element?(view, "#alert-#{ctx.open.id}")
+    end
+
+    test "the time range sets the window, and ‹ steps it back", ctx do
+      ten_days_ago = DateTime.add(DateTime.utc_now(), -10 * 86_400, :second)
+
+      Alternera.Repo.query!("UPDATE alerts SET opened_at = $1 WHERE id = $2", [
+        ten_days_ago,
+        Ecto.UUID.dump!(ctx.over.id)
+      ])
+
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      assert has_element?(view, "#alert-#{ctx.over.id}")
+
+      view
+      |> form("#alerts-filters", %{"time_range" => "10080"})
+      |> render_change(%{"_target" => ["time_range"]})
+
+      assert_patch(view, "/alerts?range=10080")
+      refute has_element?(view, "#alert-#{ctx.over.id}")
+      assert has_element?(view, "#alert-#{ctx.open.id}")
+      assert view |> element("#alerts-figure-raised") |> render() =~ "in the last 7 days"
+
+      view |> element(~s(#alerts-filters button[phx-value-dir="-1"])) |> render_click()
+      path = assert_patch(view)
+      assert path =~ "range=10080"
+      assert path =~ "at="
+      assert has_element?(view, "#alert-#{ctx.over.id}")
+      refute has_element?(view, "#alert-#{ctx.open.id}")
+
+      # Custom opens From and To.
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+
+      view
+      |> form("#alerts-filters", %{"time_range" => "custom"})
+      |> render_change(%{"_target" => ["time_range"]})
+
+      assert assert_patch(view) =~ "range=custom"
+      assert has_element?(view, "#alerts-filter-from")
+      assert has_element?(view, "#alerts-filter-to")
+    end
+
+    test "the card with the figures and graphs folds", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/alerts")
+      assert has_element?(view, "#alerts-figure-raised")
+      assert has_element?(view, "#alerts-per-day")
+
+      view |> element(~s(#alerts-stats button[phx-click="toggle_stats_panel"])) |> render_click()
+      refute has_element?(view, "#alerts-figure-raised")
+      refute has_element?(view, "#alerts-per-day")
+      assert view |> element("#alerts-stats") |> render() =~ "Alerts in the selected time range"
+    end
+  end
+
   describe "Solved before" do
     alias Alternera.Alerts.SolvedBefore
 
@@ -332,12 +490,14 @@ defmodule AlterneraWeb.AlertsLiveTest do
       assert view |> element("#kb-table") |> render() =~ "The ERP refuses every call"
       assert view |> element("#kb-figures") |> render() =~ "drafted, waiting for a check"
 
-      view |> form("#kb-find", %{"q" => "price list"}) |> render_change()
+      view |> form("#kb-filters", %{"q" => "price list"}) |> render_change()
       assert_patch(view, "/alerts/kb?q=price+list")
       assert view |> element("#kb-table") |> render() =~ "Nothing solved before matches"
 
       {:ok, view, _html} = live(ctx.conn, "/alerts")
-      assert view |> element("#alerts-switch-kb") |> render() =~ "1"
+
+      assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts/kb"])) |> render() =~
+               ~r/alternera-count[^>]*>1</
     end
 
     test "an entry: take an addition, leave one, publish a draft, discard another", ctx do

@@ -13,7 +13,8 @@ defmodule Alternera.Intakes.Submissions do
   `list/3` filters in the database: status, type, requester and assignee by
   column; the referenced system by `system_ids @> ARRAY[id]` (GIN index);
   the search by `search_text LIKE '%term%'` on the lower-cased title and
-  answers (trigram index). Both derived columns are written with the
+  answers (trigram index); whose (Work's Mine and Waiting for me) and the
+  desired date (the `desired_date` answer, an ISO date) by expression. Both derived columns are written with the
   answers (`Changes.DeriveAnswers`), so a list of thousands of intakes
   reads no answers documents to filter. The list is newest first and capped
   (`@list_limit`).
@@ -33,20 +34,27 @@ defmodule Alternera.Intakes.Submissions do
 
   @doc """
   The tenant's intakes, newest first, filtered by `filters` (all optional):
-  `:status`, `:intake_type_id`, `:requester_id`, `:assignee_id`
-  (`"none"` for unassigned), `:system_id`, `:search`, `:limit`.
+  `:status` (or `"open"`: not yet built or declined, or built and changed
+  since), `:intake_type_id`, `:requester_id`, `:assignee_id` (`"none"` for
+  unassigned), `:system_id`, `:search`, `:whose`, `:wanted`, `:limit`.
+
+  `:whose` is `{:mine, user_id, can_admin}` (asked for or built by the
+  user, and, for a tenant admin, the submitted ones nobody builds) or
+  `{:waiting, user_id, can_admin, stale_ids}` (what waits for the user:
+  their drafts, what they build that is submitted, approved or built and
+  changed since, and the requests in `stale_ids`, whose draft change of
+  theirs waited too long). `:wanted` is `{"overdue" | "week" | "month" |
+  "none", today}`: before today and still open, in today and the 6 or 29
+  days after, or no date.
+
+  `count/3` counts what `list/3` would read with the same filters, uncapped.
   """
   @spec list(String.t(), term(), map()) :: {:ok, [Intake.t()]} | {:error, term()}
   def list(tenant_id, actor, filters \\ %{}) do
     limit = min(filters[:limit] || @list_limit, @list_limit)
 
-    Intake
-    |> filter_by(:status, filters[:status])
-    |> filter_by(:intake_type_id, filters[:intake_type_id])
-    |> filter_by(:requester_id, filters[:requester_id])
-    |> filter_by(:assignee_id, filters[:assignee_id])
-    |> filter_by(:system_id, filters[:system_id])
-    |> filter_by(:search, filters[:search])
+    filters
+    |> query()
     |> Ash.Query.sort(inserted_at: :desc)
     |> Ash.Query.limit(limit)
     |> Ash.Query.deselect([:search_text])
@@ -54,8 +62,33 @@ defmodule Alternera.Intakes.Submissions do
     |> Ash.read(actor: actor, tenant: tenant_id)
   end
 
+  @doc "How many intakes `list/3` would read with `filters`, without its cap."
+  @spec count(String.t(), term(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def count(tenant_id, actor, filters \\ %{}),
+    do: filters |> query() |> Ash.count(actor: actor, tenant: tenant_id)
+
+  defp query(filters) do
+    Intake
+    |> filter_by(:status, filters[:status])
+    |> filter_by(:intake_type_id, filters[:intake_type_id])
+    |> filter_by(:requester_id, filters[:requester_id])
+    |> filter_by(:assignee_id, filters[:assignee_id])
+    |> filter_by(:system_id, filters[:system_id])
+    |> filter_by(:search, filters[:search])
+    |> filter_by(:whose, filters[:whose])
+    |> filter_by(:wanted, filters[:wanted])
+  end
+
   defp filter_by(query, _key, nil), do: query
   defp filter_by(query, _key, ""), do: query
+
+  defp filter_by(query, :status, "open"),
+    do:
+      Ash.Query.filter(
+        query,
+        status in [:draft, :submitted, :approved, :in_progress] or
+          (status == :built and (is_nil(built_version) or version > built_version))
+      )
 
   defp filter_by(query, :status, status) do
     case Flow.parse(status) do
@@ -81,12 +114,86 @@ defmodule Alternera.Intakes.Submissions do
     end
   end
 
+  defp filter_by(query, :whose, {:mine, user_id, true}),
+    do:
+      Ash.Query.filter(
+        query,
+        requester_id == ^user_id or assignee_id == ^user_id or
+          (is_nil(assignee_id) and status == :submitted)
+      )
+
+  defp filter_by(query, :whose, {:mine, user_id, false}),
+    do: Ash.Query.filter(query, requester_id == ^user_id or assignee_id == ^user_id)
+
+  # The builder is the assignee, or a tenant admin while nobody is.
+  defp filter_by(query, :whose, {:waiting, user_id, true, stale_ids}),
+    do:
+      Ash.Query.filter(
+        query,
+        id in ^stale_ids or (status == :draft and requester_id == ^user_id) or
+          ((assignee_id == ^user_id or is_nil(assignee_id)) and
+             (status in [:submitted, :approved] or
+                (status == :built and (is_nil(built_version) or version > built_version))))
+      )
+
+  defp filter_by(query, :whose, {:waiting, user_id, false, stale_ids}),
+    do:
+      Ash.Query.filter(
+        query,
+        id in ^stale_ids or (status == :draft and requester_id == ^user_id) or
+          (assignee_id == ^user_id and
+             (status in [:submitted, :approved] or
+                (status == :built and (is_nil(built_version) or version > built_version))))
+      )
+
+  # The desired date is an ISO date answer; anything else counts as none.
+  defp filter_by(query, :wanted, {"none", _today}),
+    do:
+      Ash.Query.filter(
+        query,
+        fragment(
+          "NOT coalesce((?->>'desired_date') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}', false)",
+          answers
+        )
+      )
+
+  defp filter_by(query, :wanted, {"overdue", %Date{} = today}) do
+    query
+    |> filter_by(:status, "open")
+    |> desired_between(nil, Date.to_iso8601(today))
+  end
+
+  defp filter_by(query, :wanted, {"week", %Date{} = today}),
+    do: desired_between(query, Date.to_iso8601(today), Date.to_iso8601(Date.add(today, 7)))
+
+  defp filter_by(query, :wanted, {"month", %Date{} = today}),
+    do: desired_between(query, Date.to_iso8601(today), Date.to_iso8601(Date.add(today, 30)))
+
+  defp filter_by(query, :wanted, _any_time), do: query
+
   defp filter_id(query, :intake_type_id, id), do: Ash.Query.filter(query, intake_type_id == ^id)
   defp filter_id(query, :requester_id, id), do: Ash.Query.filter(query, requester_id == ^id)
   defp filter_id(query, :assignee_id, id), do: Ash.Query.filter(query, assignee_id == ^id)
 
   defp filter_id(query, :system_id, id),
     do: Ash.Query.filter(query, fragment("? @> ARRAY[?]::uuid[]", system_ids, type(^id, :uuid)))
+
+  # A desired date from `from` (inclusive) to `until` (exclusive); ISO
+  # dates and timestamps compare as text.
+  defp desired_between(query, from, until) do
+    query =
+      Ash.Query.filter(
+        query,
+        fragment(
+          "coalesce((?->>'desired_date') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}', false)",
+          answers
+        ) and fragment("(?->>'desired_date') < ?", answers, ^until)
+      )
+
+    if from,
+      do: Ash.Query.filter(query, fragment("(?->>'desired_date') >= ?", answers, ^from)),
+      else: query
+  end
 
   defp like_pattern(term) do
     escaped =

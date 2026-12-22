@@ -26,6 +26,9 @@ defmodule AlterneraWeb.PeopleLive do
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+  on_mount AlterneraWeb.Components.ListTabs
+
+  import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @write_events ~w(new_person save_person add_seen ignore_seen)
 
@@ -56,6 +59,7 @@ defmodule AlterneraWeb.PeopleLive do
      |> assign(:list_error, nil)
      |> assign(:who, "all")
      |> assign(:find, "")
+     |> assign(:filters_collapsed, false)
      |> assign(:modal, nil)
      |> assign(:person_form, person_form())
      |> assign(:form_error, nil)
@@ -65,21 +69,19 @@ defmodule AlterneraWeb.PeopleLive do
   @impl true
   def handle_params(params, _uri, socket) do
     who = if params["who"] in ~w(in out login), do: params["who"], else: "all"
-    {:noreply, assign(socket, :who, who)}
+    find = if is_binary(params["find"]), do: params["find"], else: ""
+    {:noreply, assign(socket, who: who, find: find)}
   end
 
   @impl true
-  def handle_event("find", %{"find" => text}, socket),
-    do: {:noreply, assign(socket, :find, text)}
+  # The search and Who are in the address.
+  def handle_event("filters", %{"filters" => filters}, socket),
+    do: {:noreply, patch(socket, filters["find"] || "", filters["who"] || "all")}
 
-  def handle_event("who", %{"who" => who}, socket) do
-    params = if who == "all", do: %{}, else: %{"who" => who}
+  def handle_event("clear_filters", _params, socket), do: {:noreply, patch(socket, "", "all")}
 
-    {:noreply,
-     push_patch(socket,
-       to: SystemsComponents.href(socket.assigns.tenant_query, "/people", params)
-     )}
-  end
+  def handle_event("toggle_filters", _params, socket),
+    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
 
   def handle_event("close_modal", _params, socket),
     do: {:noreply, assign(socket, modal: nil, form_error: nil)}
@@ -214,9 +216,27 @@ defmodule AlterneraWeb.PeopleLive do
 
   defp seen_in_mail(tenant_id, actor) do
     case Inbound.seen(tenant_id, actor) do
-      {:ok, seen} -> seen
-      {:error, _error} -> []
+      {:ok, seen} ->
+        seen
+
+      {:error, error} ->
+        Logger.error(
+          "People: failed to read who was seen in mail in #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
+  end
+
+  defp patch(socket, find, who) do
+    params =
+      for {key, value} <- [{"find", find}, {"who", who}],
+          value not in ["", "all"],
+          do: {key, value}
+
+    push_patch(socket,
+      to: SystemsComponents.href(socket.assigns.tenant_query, "/people", Map.new(params))
+    )
   end
 
   @doc false

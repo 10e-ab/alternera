@@ -7,7 +7,7 @@ defmodule AlterneraWeb.AlertsHere do
 
     * **Open now**: its open alerts, with "I have it" and a link to each;
     * **What raises alerts here**: the own rules about it (`Alerts.OwnRule`,
-      the same records Configure alerts lists, not copies), each "Raise an
+      the same records Rules lists, not copies), each "Raise an
       alert" step that raises alerts about it, and, on a system, the
       watched rules (`Alerts.Rules`) with the numbers that apply to it;
     * **Before**: its alerts of the last 30 days that are over.
@@ -1111,7 +1111,7 @@ defmodule AlterneraWeb.AlertsHere do
         <.rule_form {assigns} />
       </div>
       <p class="alternera-here-foot-line">
-        <.link navigate={~p"/alerts/rules"} id={"#{@id}-configure"} class="alternera-here-link">See all rules under Configure alerts</.link>
+        <.link navigate={~p"/alerts/rules"} id={"#{@id}-configure"} class="alternera-here-link">See all rules under Rules</.link>
       </p>
     </div>
     """
@@ -1472,7 +1472,7 @@ defmodule AlterneraWeb.AlertsHere do
       </p>
       <div class="alternera-here-foot">
         <span class="grow"></span>
-        <.link navigate={~p"/alerts/rules"} id={"#{@id}-fixed-configure"} class="alternera-here-link">Configure alerts</.link>
+        <.link navigate={~p"/alerts/rules"} id={"#{@id}-fixed-configure"} class="alternera-here-link">Rules</.link>
       </div>
     </div>
     """

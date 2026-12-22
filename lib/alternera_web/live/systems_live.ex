@@ -1,19 +1,23 @@
 defmodule AlterneraWeb.SystemsLive do
   @moduledoc """
   The Systems page, `/systems` (the context module, `system-page.html`):
-  the systems the tenant's integrations connect, as cards or as a map, and
-  the hosts traffic reached that no system claims yet.
+  the systems the tenant's integrations connect, as a table, as cards or
+  as a map, and the hosts traffic reached that no system claims yet. A tab
+  strip (`AlterneraWeb.Components.ListTabs`) switches to People and
+  Quantum readiness.
 
-    * **Cards**: each system's kind, one sentence, its calls per day over
+    * **Table** (the default): one row per system with its kind, owner,
+      state, calls per day over the last seven days, calls and hosts.
+    * **Cards** (`?as=cards`): each system's kind, one sentence, its calls per day over
       the last seven days, how it is doing and its calls. Each open alert
       about it is a thing to look at, and so is a failure rate of at least
       5% of at least 20 calls.
-    * **Map**: the generated picture of the landscape
+    * **Map** (`?as=map`): the generated picture of the landscape
       (`AlterneraWeb.Components.Picture.landscape/1`): who calls through
       Alternera on the left, the flows (pipelines) in the middle, the systems
       they call on the right, all from the recorded calls. Its filters
       (find, kind, owner, pipeline) keep only the calls that match.
-    * **Seen in traffic, not named yet**: the hosts no system claims and
+    * **Seen in traffic, not named yet**, a card that folds away: the hosts no system claims and
       nobody ignored, with a guess (`Landscape.Guess`) and the action that
       goes with it: add it to the system it probably belongs to, name it as
       a new system, or ignore it.
@@ -44,9 +48,11 @@ defmodule AlterneraWeb.SystemsLive do
   alias AlterneraWeb.SystemsLive.Filter
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+  on_mount AlterneraWeb.Components.ListTabs
+
+  import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @days 7
-  @cards_up_to 12
   @write_events ~w(new_system save_system add_host ignore_host restore_host)
 
   @impl true
@@ -75,13 +81,14 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:handles_alert_messages, true)
      |> assign(:list_error, nil)
      |> assign(:overview, :loading)
-     |> assign(:show_as, "cards")
+     |> assign(:show_as, "table")
      |> assign(:detailed, true)
      |> assign(:filters, Filter.empty())
      |> assign(:filters_collapsed, false)
      |> assign(:open_groups, MapSet.new())
      |> assign(:ignored_open, false)
      |> assign(:all_unnamed, false)
+     |> assign(:unnamed_collapsed, false)
      |> assign(:modal, nil)
      |> assign(:system_form, new_system_form())
      |> assign(:key_edited, false)
@@ -92,7 +99,15 @@ defmodule AlterneraWeb.SystemsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    show_as = if params["as"] == "map", do: "map", else: "cards"
+    show_as = if params["as"] in ["cards", "map"], do: params["as"], else: "table"
+    filters = Filter.from_params(params)
+
+    # Another filter regroups the map, so the groups opened in it close.
+    socket =
+      if filters == socket.assigns.filters,
+        do: socket,
+        else: assign(socket, filters: filters, open_groups: MapSet.new())
+
     {:noreply, assign(socket, :show_as, show_as)}
   end
 
@@ -167,17 +182,14 @@ defmodule AlterneraWeb.SystemsLive do
 
   @impl true
 
-  def handle_event("show_as", %{"as" => as}, socket) do
-    query = if as == "map", do: %{"as" => "map"}, else: %{}
-    {:noreply, push_patch(socket, to: href(socket.assigns.tenant_query, "/systems", query))}
-  end
+  def handle_event("show_as", %{"as" => as}, socket),
+    do: {:noreply, patch(socket, as, socket.assigns.filters)}
 
   def handle_event("filters", %{"filters" => filters}, socket),
-    do:
-      {:noreply, assign(socket, filters: Filter.from_params(filters), open_groups: MapSet.new())}
+    do: {:noreply, patch(socket, socket.assigns.show_as, Filter.from_params(filters))}
 
   def handle_event("clear_filters", _params, socket),
-    do: {:noreply, assign(socket, filters: Filter.empty(), open_groups: MapSet.new())}
+    do: {:noreply, patch(socket, socket.assigns.show_as, Filter.empty())}
 
   def handle_event("toggle_filters", _params, socket),
     do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
@@ -195,6 +207,9 @@ defmodule AlterneraWeb.SystemsLive do
 
   def handle_event("toggle_all_unnamed", _params, socket),
     do: {:noreply, update(socket, :all_unnamed, &(!&1))}
+
+  def handle_event("toggle_unnamed", _params, socket),
+    do: {:noreply, update(socket, :unnamed_collapsed, &(!&1))}
 
   def handle_event("toggle_ignored", _params, socket),
     do: {:noreply, update(socket, :ignored_open, &(!&1))}
@@ -364,10 +379,14 @@ defmodule AlterneraWeb.SystemsLive do
     if String.trim(name || "") == "", do: "", else: Systems.suggest_key(name)
   end
 
-  # ── what the template shows ─────────────────────────────────────────
+  # The view and the filters are in the address.
+  defp patch(socket, as, filters) do
+    query = Filter.to_query(filters)
+    query = if as in ["cards", "map"], do: Map.put(query, "as", as), else: query
+    push_patch(socket, to: href(socket.assigns.tenant_query, "/systems", query))
+  end
 
-  @doc "Above this many systems the list is a table rather than cards."
-  def cards_up_to, do: @cards_up_to
+  # ── what the template shows ─────────────────────────────────────────
 
   @doc false
   def cards(entries, overview, open_alerts \\ %{}) do
@@ -378,11 +397,21 @@ defmodule AlterneraWeb.SystemsLive do
     end)
   end
 
-  @doc "A share of failed calls as a person reads it: 2.4%, or - with no calls."
-  def failed_share(%{calls: 0}), do: "-"
+  @doc """
+  The table's rows: each entry (`Filter.entries/3`) with its calls per day
+  over the window, for the sparkline (none without figures).
+  """
+  def table_rows(entries, overview) do
+    Enum.map(entries, fn entry ->
+      series =
+        case summary(overview, entry.system.id) do
+          nil -> []
+          summary -> Enum.map(summary.series, &elem(&1, 1))
+        end
 
-  def failed_share(%{calls: calls, failed: failed}),
-    do: "#{Float.round(failed * 100 / calls, 1)}%"
+      Map.put(entry, :series, series)
+    end)
+  end
 
   defp summary({:ok, %{calls: calls}}, id), do: Calls.for_system(calls, id)
   defp summary(_overview, _id), do: nil

@@ -54,7 +54,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     view
   end
 
-  test "shows a card per system with its calls, and the hosts not named yet", ctx do
+  test "shows a row per system with its calls, and the hosts not named yet", ctx do
     erp = system!(ctx, "erp", ["api.erp.example"])
 
     for status <- [200, 200, 503] do
@@ -68,17 +68,144 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
     view = open(ctx.conn, "/systems")
 
-    assert has_element?(view, "#system-card-#{erp.id}", "ERP")
-    assert has_element?(view, "#system-card-#{erp.id}", "3 calls")
-    assert has_element?(view, "#systems-as-cards[aria-pressed=true]")
+    # The table is the default view.
+    assert has_element?(view, "#systems-as-table[aria-pressed=true]")
+    assert has_element?(view, "#systems-as-cards[aria-pressed=false]")
+    refute has_element?(view, "#system-cards")
+
+    for column <- ["System", "Kind", "Owner", "State", "Last 7 days", "Calls", "Hosts"] do
+      assert has_element?(view, "#system-table th", column)
+    end
+
+    row = "#system-row-#{erp.id}"
+    assert has_element?(view, row, "ERP")
+    assert has_element?(view, ~s(#{row} a[href="/systems/erp"]))
+    assert has_element?(view, "#{row} [data-field=owner]", "Nobody yet")
+    assert has_element?(view, "#{row} [data-field=calls]", "3")
+    assert has_element?(view, "#{row} [data-field=hosts]", "1")
+    assert has_element?(view, "#{row} svg.alternera-spark")
     assert has_element?(view, "#unnamed-cdn\\.example")
     refute has_element?(view, "#unnamed-api\\.erp\\.example")
     refute has_element?(view, "#systems-traffic-error")
 
-    # The filter narrows the cards.
+    # The filter narrows the table.
     view |> form("#systems-filters", filters: %{find: "nothing like it"}) |> render_change()
-    refute has_element?(view, "#system-card-#{erp.id}")
-    assert has_element?(view, "#systems-empty")
+    refute has_element?(view, "#system-row-#{erp.id}")
+    assert has_element?(view, "#systems-empty", "No system matches")
+  end
+
+  test "the cards show a system's calls and health, and the view is kept in the URL", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+
+    for status <- [200, 200, 503] do
+      create_http_exchange(ctx.tenant, %{
+        url: "https://api.erp.example/orders",
+        status_code: status
+      })
+    end
+
+    view = open(ctx.conn, "/systems")
+
+    view |> element("#systems-as-cards") |> render_click()
+    assert_patch(view, "/systems?as=cards")
+    assert has_element?(view, "#systems-as-cards[aria-pressed=true]")
+    assert has_element?(view, "#system-card-#{erp.id}", "ERP")
+    assert has_element?(view, "#system-card-#{erp.id}", "3 calls")
+    refute has_element?(view, "#system-table")
+
+    view |> element("#systems-as-map") |> render_click()
+    assert_patch(view, "/systems?as=map")
+    assert has_element?(view, "#systems-map")
+
+    view |> element("#systems-as-table") |> render_click()
+    assert_patch(view, "/systems")
+    assert has_element?(view, "#system-row-#{erp.id}")
+  end
+
+  test "the filter is kept in the URL, beside the view", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    shop = system!(ctx, "shop", ["api.shop.example"])
+    view = open(ctx.conn, "/systems")
+
+    view |> form("#systems-filters", filters: %{find: "erp"}) |> render_submit()
+    assert_patch(view, "/systems?find=erp")
+    view |> element("#systems-as-cards") |> render_click()
+    assert_patch(view, "/systems?as=cards&find=erp")
+
+    view = open(ctx.conn, "/systems?as=cards&find=erp")
+    assert has_element?(view, "#system-card-#{erp.id}")
+    refute has_element?(view, "#system-card-#{shop.id}")
+    assert has_element?(view, "#systems-filters input[value=erp]")
+
+    view
+    |> element("#systems-filters button[phx-click=clear_filters]")
+    |> render_click()
+
+    assert_patch(view, "/systems?as=cards")
+    assert has_element?(view, "#system-card-#{shop.id}")
+  end
+
+  test "New system stays when the filter is folded; the table scrolls sideways", ctx do
+    system!(ctx, "erp", [])
+    view = open(ctx.conn, "/systems")
+    assert has_element?(view, ".overflow-x-auto > #system-table")
+
+    view
+    |> element("button[phx-click=toggle_filters][data-palette-exclude]")
+    |> render_click()
+
+    refute has_element?(view, "#systems-filters")
+    assert has_element?(view, "#new-system")
+    assert has_element?(view, "#systems-refresh")
+  end
+
+  test "the tab strip switches to People and Quantum readiness", ctx do
+    system!(ctx, "erp", [])
+    view = open(ctx.conn, "/systems")
+
+    assert has_element?(view, "#systems-tabs .alternera-tab-active[phx-value-tab='/systems']")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/systems']", "1")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/people']", "People")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")
+
+    assert {:error, {:live_redirect, %{to: "/people"}}} =
+             view |> element("#systems-tabs [phx-value-tab='/people']") |> render_click()
+
+    view = open(ctx.conn, "/systems")
+
+    assert {:error, {:live_redirect, %{to: "/quantum-readiness"}}} =
+             view
+             |> element("#systems-tabs [phx-value-tab='/quantum-readiness']")
+             |> render_click()
+  end
+
+  test "the title bar offers Export and Import, and New system sits in the filter", ctx do
+    view = open(ctx.conn, "/systems")
+    tenant_id = ctx.tenant.id
+
+    assert has_element?(view, ~s(#systems-export-link[href="/export?tenant_id=#{tenant_id}"]))
+    assert has_element?(view, ~s(#systems-import-link[href="/import?tenant_id=#{tenant_id}"]))
+    assert has_element?(view, "#systems-filters #new-system", "New system")
+
+    view |> element("#new-system") |> render_click()
+    assert has_element?(view, "#system-form")
+  end
+
+  test "the hosts not named yet fold away and open again", ctx do
+    create_outbound_connection(ctx.tenant, %{host: "cdn.example"})
+    view = open(ctx.conn, "/systems")
+
+    assert has_element?(view, "#unnamed-toggle[aria-expanded=true]")
+    assert has_element?(view, "#unnamed-card", "Seen in traffic, not named yet")
+    assert has_element?(view, "#unnamed-cdn\\.example")
+
+    view |> element("#unnamed-toggle") |> render_click()
+    assert has_element?(view, "#unnamed-toggle[aria-expanded=false]")
+    assert has_element?(view, "#unnamed-toggle", "1")
+    refute has_element?(view, "#unnamed-cdn\\.example")
+
+    view |> element("#unnamed-toggle") |> render_click()
+    assert has_element?(view, "#unnamed-cdn\\.example")
   end
 
   test "draws the map of who calls what", ctx do
@@ -104,7 +231,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
         "raised_by_kind" => :pipeline
       })
 
-    view = open(ctx.conn, "/systems")
+    view = open(ctx.conn, "/systems?as=cards")
     assert has_element?(view, "#system-card-#{quiet.id}", "1 thing to look at")
     refute has_element?(view, "#system-card-#{quiet.id}", "No calls in")
 
@@ -116,7 +243,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
   test "an alert raised while the page is open shows on the system's card", ctx do
     crm = system!(ctx, "crm", ["api.crm.example"])
-    view = open(ctx.conn, "/systems")
+    view = open(ctx.conn, "/systems?as=cards")
     refute has_element?(view, "#system-card-#{crm.id}", "1 thing to look at")
 
     {:ok, _alert, :new} =
@@ -134,7 +261,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
   test "a burst of alerts is read once and every one of them shows", ctx do
     crm = system!(ctx, "crm", ["api.crm.example"])
-    view = open(ctx.conn, "/systems")
+    view = open(ctx.conn, "/systems?as=cards")
 
     for title <- ["Customers are not saved", "Orders are slow", "Logins fail"] do
       {:ok, _alert, :new} =
@@ -164,8 +291,8 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
     view = open(ctx.conn, "/systems")
     view |> form("#systems-filters", filters: %{find: "erp"}) |> render_change()
-    assert has_element?(view, "#system-card-#{erp.id}")
-    refute has_element?(view, "#system-card-#{shop.id}")
+    assert has_element?(view, "#system-row-#{erp.id}")
+    refute has_element?(view, "#system-row-#{shop.id}")
 
     view |> element("#systems-as-map") |> render_click()
     assert has_element?(view, "#systems-map", "ERP")
@@ -273,7 +400,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert shop.callers == ["client:#{client.id}"]
   end
 
-  test "many systems: a table, and a crowded map side grouped by kind that opens", ctx do
+  test "many systems: still a table, and a crowded map side grouped by kind that opens", ctx do
     for i <- 1..13 do
       system!(ctx, "sys#{i}", ["api#{i}.example"])
       create_http_exchange(ctx.tenant, %{url: "https://api#{i}.example/x"})
@@ -282,6 +409,11 @@ defmodule AlterneraWeb.SystemsLiveTest do
     view = open(ctx.conn, "/systems")
     assert has_element?(view, "#system-table")
     refute has_element?(view, "#system-cards")
+
+    # Cards stay cards for any count.
+    view |> element("#systems-as-cards") |> render_click()
+    assert has_element?(view, "#system-cards")
+    refute has_element?(view, "#system-table")
 
     view |> element("#systems-as-map") |> render_click()
     assert has_element?(view, ~s(#systems-map [phx-value-group="right:Other"]))
@@ -817,8 +949,10 @@ defmodule AlterneraWeb.SystemsLiveTest do
     conn = log_in_user(build_conn(), viewer)
 
     view = open(conn, "/systems")
-    assert has_element?(view, "#system-card-#{erp.id}")
+    assert has_element?(view, "#system-row-#{erp.id}")
     assert has_element?(view, "#unnamed-cdn\\.example")
+    assert has_element?(view, "#systems-export-link")
+    refute has_element?(view, "#systems-import-link")
     refute has_element?(view, "#new-system")
     refute has_element?(view, "#unnamed-cdn\\.example button")
 

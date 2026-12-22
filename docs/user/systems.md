@@ -59,14 +59,17 @@ endpoints.
 
 ## The Systems page
 
-The page shows the tenant's systems as a **List** or as a **Map**, and
-under them the hosts the traffic reached that no system has named yet. The
-figures cover the last 7 days. Beside it, [**People**](people.md) lists
-who has a say about the systems, and
-[**Quantum readiness**](quantum-readiness.md) which of them still agree a
-classical key exchange.
+The page shows the tenant's systems as a **Table**, as **Cards** or as a
+**Map**, and under them the hosts the traffic reached that no system has
+named yet. The figures cover the last 7 days. The tabs at the top switch
+to [**People**](people.md), who has a say about the systems, and to
+[**Quantum readiness**](quantum-readiness.md), which of them still agree a
+classical key exchange; the **Systems** and **People** tabs say how many
+there are. **Export** and **Import** beside the title open the
+[export and import](import-export.md) pages for the tenant, where systems
+and people travel with the rest; **Import** is offered to a tenant admin.
 
-One filter above the list and the map narrows both:
+One filter above the views narrows all three:
 
 - **Search**: name, key, description, a host or the owner;
 - **Kind** and **Owner** (or **Nobody yet**);
@@ -79,9 +82,21 @@ One filter above the list and the map narrows both:
 - **Pipeline**: the pipeline the calls went through, or **No pipeline**.
 
 It says how many systems it shows of all of them; **Clear** empties it,
-**Refresh** reads the figures again, and it folds on its header.
+**Refresh** reads the figures again, and it folds on its header. For a
+tenant admin, **New system** beside **Refresh** opens the form for a new
+one: name, key, kind, stage, importance, a description and its endpoints,
+one per line.
 
-**List** shows a card per system when there are 12 or fewer: its kind and
+**View** under the filter picks how the systems are shown. The address
+keeps the view and the filter, so a link or a reload opens the same list. The line beside it says
+how many hosts the traffic reached.
+
+**Table**, the view the page opens in, has a row per system: its picture
+and name (a link to its page), its kind, its owner (or **Nobody yet**),
+its state, a small chart of its calls per day, its calls in 7 days and how
+many hosts it has.
+
+**Cards** shows a card per system, however many there are: its kind and
 whether it is critical, its one-line description, a small chart of its
 calls per day and how many calls it had. The line at the bottom says how
 it is doing:
@@ -91,9 +106,6 @@ it is doing:
   system is one, and so is a failure rate of 5 % or more of 20 or more
   calls. A system with an open alert says so even when it had no calls;
 - **No calls in 7 days**.
-
-With more than 12 systems the list is a table instead: the system, its
-kind, owner, calls in 7 days, the share that failed, and its state.
 
 A **call** is a request the proxy recorded on its way to one of the
 system's hosts (see [Recording and the monitor](recording.md)); traffic the
@@ -120,8 +132,10 @@ opening their page. The drawing can be saved as SVG or PNG, with the
 uploaded pictures in the file, or copied as Mermaid text, which has no
 pictures.
 
-**Seen in traffic, not named yet** lists the hosts that carried traffic
-and that no system claims, busiest first, with what each one looks like:
+**Seen in traffic, not named yet**, a card under the views, lists the
+hosts that carried traffic and that no system claims, busiest first, with
+what each one looks like. Its header says how many there are and folds the
+card away; clicking it again opens it. What a host looks like:
 
 - **Part of** a system: it shares its domain with that system's hosts;
   **Add to** it makes it one of that system's endpoints;
@@ -135,9 +149,6 @@ and that no system claims, busiest first, with what each one looks like:
 their own. The link under the list shows the ignored hosts, and **Show it
 again** puts one back. The list shows the busiest 8 hosts; the link below
 it shows them all.
-
-**Add a system** opens the form for a new one: name, key, kind, stage,
-importance, a description and its endpoints, one per line.
 
 The traffic is read when the page opens. If it cannot be read, the page
 says so and shows no figures rather than zeros.

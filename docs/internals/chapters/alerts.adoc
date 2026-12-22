@@ -294,11 +294,19 @@ and a pipeline test skip it.
 
 === Pages
 
-`AlterneraWeb.AlertsLive` serves `/alerts`. The list reads the window's alerts once
-(`Book.list/3` with `days`) and narrows them in memory: the words (over
-the title, the summary, what raised it, the holder and the names of every
-thing it is about), the state, a day, a thing (`about`, a `kind:ref`) and
-what raised them, all from URL params; `kind` picks which kind of thing
+`AlterneraWeb.AlertsLive` serves `/alerts`. Its time range is the
+monitor's `Filters.RangeSelect` (default `43200` minutes, the last 30
+days), turned into a window by `DatetimeHelpers.window/7` in the user's
+timezone, with the anchor ‹ › step to (`Periods.step_target/6`) or a
+custom From and To. The list reads the window's alerts once (`Book.list/3`
+with `from` and `to` on `opened_at`) and narrows them in memory: the words
+(over the title, the summary, what raised it, the holder and the names of
+every thing it is about), the state, who has it (`holder`: `me`, `nobody`
+or a user id), a day (in the user's timezone), a thing (`about`, a
+`kind:ref`) and what raised them, all from URL params (`q`, `state`,
+`range`, `at`, `from`, `to`, `holder`, `day`, `about`, `raiser`, `kind`);
+"Raised per day" draws a column for each day of the window, at most 62,
+the last ones. `kind` picks which kind of thing
 the "What they are about" bars show and narrows nothing. An alert counts
 once under each thing it is about. The figures, the per-day bars, the
 thing bars and the raiser bars are each computed from the list narrowed
@@ -349,7 +357,7 @@ literal host belongs to. A rule watches a call when its place and
 `made_by` fit and its path and method conditions match a request built
 from the call; the other condition types cannot be told from a step and
 do not count against it. Its rule form is `AlterneraWeb.AlertRuleDraft`,
-the same draft Configure alerts uses, started with the thing given (a
+the same draft Rules uses, started with the thing given (a
 pipeline: `<scope>:<ref>` of the pipeline, `made_by` its id; a system:
 `system:<id>`), and a Request step picked on the flow fills in its system, a
 path condition (`template` when the path holds `{`, else `equals`) and a
@@ -430,8 +438,12 @@ learned**, which opens the assistant with a prompt naming the alert and,
 when one was shown, the entry; the assistant drafts through the MCP tool.
 
 `AlterneraWeb.SolvedBeforeLive` serves `/alerts/kb` (the list, filtered in
-memory by `SolvedBefore.matches?/2`) and holds `book_switch/1`, the
-Alerts and Solved before switch both list pages show.
+memory by `SolvedBefore.matches?/2`). `/alerts`, `/alerts/rules` and
+`/alerts/kb` are three LiveViews under one tab strip,
+`Components.ListTabs`, whose counts (the open alerts from
+`Book.open_count/2`, the watched and own rules, the published entries)
+`AlertsLive.tab_counts/3` reads, each page passing the one it has read
+already.
 `SolvedBeforeLive.Entry` serves `/alerts/kb/:id` and `/alerts/kb/new`;
 its title, sentence and sections are the page kit's in-place editing
 (`inline_save`), and on the new page the first save creates the entry,

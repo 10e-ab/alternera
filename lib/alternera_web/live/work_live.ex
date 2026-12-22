@@ -1,17 +1,19 @@
 defmodule AlterneraWeb.WorkLive do
   @moduledoc """
   Work, `/work` (plan 072): the requests (`Alternera.Intakes.Intake`) of
-  the tenant, newest first, filtered by Open, Mine and Everything and found
-  by their words. Each row says its status, who asked, who builds it and
-  what is still missing. New request opens the start screen; a tenant
-  admin also reaches the request types.
+  the tenant and the tasks of their work, on two tabs, **Requests** and
+  **Tasks** (`?list=tasks`), laid out as Pipelines and Tests are: a title
+  with **Request types** (tenant admins), the tab strip with counts, a
+  filter panel, and the list.
 
-  Requests and Tasks (phase 5, `builder-page.html`): **Requests** groups
-  the requests by who they wait for (you, someone else, being built, done;
-  a draft change you started and left untouched for two weeks waits for
-  you) with the next step of each; **Tasks** is the one task list for people
-  and the assistant (`Live.Components.TasksPanel`). **Mine** keeps what you
-  asked for, build or were given; **Everyone's** shows the whole tenant.
+  **Requests** groups the requests by who they wait for (you, someone
+  else, being built, done; a draft change you started and left untouched
+  for two weeks waits for you) with the next step of each; **Tasks** is the
+  one task list for people and the assistant (`Live.Components.TasksPanel`).
+
+  The filter (`WorkLive.Filter`: search, whose, state, type, system and
+  wanted by; the Tasks tab drops type) is kept in the address and narrows
+  the requests in the database and the tasks in memory; **New request** in its actions opens the start screen.
   """
 
   use AlterneraWeb, :live_view
@@ -21,13 +23,14 @@ defmodule AlterneraWeb.WorkLive do
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
   alias Alternera.Intakes.Versions
+  alias Alternera.Landscape.ExternalSystem
   alias Alternera.Work.Tasks
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.WorkLive.Filter
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
-
-  @open ~w(draft submitted approved in_progress)a
 
   @impl true
   def mount(_params, _session, socket) do
@@ -48,101 +51,150 @@ defmodule AlterneraWeb.WorkLive do
        SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
      )
      |> assign(:list, "requests")
-     |> assign(:mine, true)
-     |> assign(:find, "")
+     |> assign(:filters, Filter.empty())
+     |> assign(:filters_collapsed, false)
+     |> assign(:loaded, false)
      |> assign(:requests, [])
+     |> assign(:request_total, 0)
+     |> assign(:request_open, 0)
+     |> assign(:tasks, [])
+     |> assign(:types, [])
+     |> assign(:systems, [])
      |> assign(:stale_drafts, MapSet.new())
      |> assign(:tasks_by_request, %{})
-     |> assign(:task_count, 0)
      |> assign(:agent, %{})
-     |> assign(:open_statuses, @open)
+     |> assign(:load_error, nil)
      |> assign(:list_error, nil)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
     list = if params["list"] == "tasks", do: "tasks", else: "requests"
-    mine = params["whose"] != "everyone"
-    {:noreply, socket |> assign(list: list, mine: mine, open_task: params["task"]) |> load()}
+
+    filters = Filter.from_params(params, list)
+    changed? = filters != socket.assigns.filters or not socket.assigns.loaded
+
+    socket =
+      socket
+      |> assign(list: list, filters: filters, open_task: params["task"])
+      |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
+
+    {:noreply, if(changed?, do: load_requests(socket), else: socket)}
   end
 
   @impl true
-  def handle_event("find", %{"find" => text}, socket),
-    do: {:noreply, socket |> assign(:find, text) |> load()}
+  def handle_event("list_tab", %{"tab" => tab}, socket),
+    do: {:noreply, patch(socket, socket.assigns.filters, tab)}
+
+  def handle_event("filters", %{"filters" => filters}, socket),
+    do: {:noreply, patch(socket, filters, socket.assigns.list)}
+
+  def handle_event("clear_filters", _params, socket),
+    do: {:noreply, patch(socket, Filter.empty(), socket.assigns.list)}
+
+  def handle_event("toggle_filters", _params, socket),
+    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
+
+  def handle_event("refresh", _params, socket),
+    do: {:noreply, socket |> load() |> load_requests()}
 
   @impl true
-  def handle_info({:tasks_changed, _scope}, socket), do: {:noreply, load(socket)}
+  def handle_info({:tasks_changed, _scope}, socket),
+    do: {:noreply, socket |> load() |> load_requests()}
 
+  defp patch(socket, filters, list) do
+    list = if list == "tasks", do: "tasks", else: "requests"
+
+    # Only what the tab offers: a State of the other tab, or a Type on Tasks,
+    # would narrow the list with nothing in the panel to show it.
+    query = filters |> Filter.from_params(list) |> Filter.to_query(list)
+    push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/work", query))
+  end
+
+  # What the filter does not change: the tasks (not capped, narrowed in
+  # memory), the stale drafts, and the choices of the Type and System fields.
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: socket
 
   defp load(socket) do
-    %{tenant_id: tenant_id, current_user: user, find: find} = socket.assigns
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
 
-    with {:ok, requests} <- Submissions.list(tenant_id, user, %{search: find}),
-         {:ok, tasks} <- Tasks.list(tenant_id, user, %{}) do
-      requests =
-        if socket.assigns.mine,
-          do:
-            Enum.filter(
-              requests,
-              &(&1.requester_id == user.id or &1.assignee_id == user.id or
-                  (socket.assigns.can_admin and is_nil(&1.assignee_id) and &1.status == :submitted))
-            ),
-          else: requests
-
+    with {:ok, tasks} <- Tasks.list(tenant_id, user, %{}),
+         {:ok, types} <- Types.list(tenant_id, user, include_archived: true),
+         {:ok, systems} <- system_names(tenant_id, user) do
       open_tasks = Enum.reject(tasks, &(&1.state == :done))
 
       socket
-      |> assign(requests: requests, list_error: nil)
+      |> assign(tasks: tasks, types: types, systems: systems, loaded: true, load_error: nil)
       |> assign(:stale_drafts, Versions.stale_drafts(tenant_id, user, user.id))
       |> assign(:tasks_by_request, Enum.group_by(tasks, & &1.intake_id))
       |> assign(:agent, Tasks.agent_minutes(tenant_id, open_tasks))
-      |> assign(:task_count, count_tasks(open_tasks, socket.assigns.mine, user))
     else
       {:error, error} ->
-        Logger.error("Work: failed to list the work of #{tenant_id}: #{inspect(error)}")
-        assign(socket, requests: [], list_error: "The work could not be read.")
+        Logger.error(
+          "Work: failed to read the tasks, types or systems of #{tenant_id}: #{inspect(error)}"
+        )
+
+        assign(socket,
+          tasks: [],
+          tasks_by_request: %{},
+          agent: %{},
+          loaded: true,
+          load_error:
+            "The tasks, request types or systems could not be read, so the counts, next steps and choices here may be wrong."
+        )
     end
   end
 
-  defp count_tasks(tasks, false, _user), do: length(tasks)
+  # The requests the filter keeps, read with it (so the list's cap applies
+  # after it), and the counts under the Whose choice alone.
+  defp load_requests(%{assigns: %{tenant_id: nil}} = socket), do: socket
 
-  defp count_tasks(tasks, true, user),
-    do:
-      Enum.count(
-        tasks,
-        &(&1.assignee_user_id == user.id or (&1.for_assistant and &1.created_by_id == user.id))
+  defp load_requests(socket) do
+    %{tenant_id: tenant_id, current_user: user, filters: filters} = socket.assigns
+    ctx = context(socket.assigns)
+    whose = Filter.request_filters(filters, ctx, true)
+
+    with {:ok, requests} <-
+           Submissions.list(tenant_id, user, Filter.request_filters(filters, ctx)),
+         {:ok, total} <- Submissions.count(tenant_id, user, whose),
+         {:ok, open} <- Submissions.count(tenant_id, user, Map.put(whose, :status, "open")) do
+      assign(socket,
+        requests: requests,
+        request_total: total,
+        request_open: open,
+        list_error: nil
       )
+    else
+      {:error, error} ->
+        Logger.error("Work: failed to list the requests of #{tenant_id}: #{inspect(error)}")
 
-  # ---- Who a request waits for -------------------------------------------------
-
-  # :you, :others, :building or :closed, for the user looking. A draft
-  # change of theirs left untouched for two weeks waits for them.
-  defp waiting(request, user, can_admin, stale) do
-    builder? = request.assignee_id == user.id or (can_admin and is_nil(request.assignee_id))
-    requester? = request.requester_id == user.id
-
-    cond do
-      MapSet.member?(stale, request.id) -> :you
-      request.status == :built and not_built?(request) -> if(builder?, do: :you, else: :building)
-      true -> waiting_for(request.status, builder?, requester?)
+        assign(socket,
+          requests: [],
+          request_total: 0,
+          request_open: 0,
+          list_error: "The work could not be read."
+        )
     end
   end
 
-  # Built, and a version saved since that is not built yet.
-  defp not_built?(request),
-    do: request.status == :built and request.version > (request.built_version || 0)
+  # The tenant's systems, id and name, for the System filter.
+  defp system_names(tenant_id, user) do
+    ExternalSystem
+    |> Ash.Query.select([:id, :name])
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: user, tenant: tenant_id)
+  end
 
-  defp waiting_for(:draft, _builder?, requester?),
-    do: if(requester?, do: :you, else: :others)
+  defp context(assigns),
+    do: %{
+      user: assigns.current_user,
+      can_admin: assigns.can_admin,
+      stale: assigns.stale_drafts,
+      today: Date.utc_today()
+    }
 
-  defp waiting_for(:submitted, builder?, _requester?), do: if(builder?, do: :you, else: :others)
-  defp waiting_for(:approved, builder?, _requester?), do: if(builder?, do: :you, else: :building)
-  defp waiting_for(:in_progress, _builder?, _requester?), do: :building
-  defp waiting_for(_status, _builder?, _requester?), do: :closed
-
-  defp groups(requests, user, can_admin, stale) do
-    grouped = Enum.group_by(requests, &waiting(&1, user, can_admin, stale))
+  defp groups(requests, ctx) do
+    grouped = Enum.group_by(requests, &Filter.waiting(&1, ctx))
 
     [
       {"Waiting for you", Map.get(grouped, :you, [])},
@@ -179,7 +231,7 @@ defmodule AlterneraWeb.WorkLive do
         building(tasks, agent)
 
       :built ->
-        if not_built?(request),
+        if Filter.not_built?(request),
           do: "Bring it up to version #{request.version}",
           else: "Built as of version #{request.built_version || request.version}"
 
@@ -219,18 +271,6 @@ defmodule AlterneraWeb.WorkLive do
     end
   end
 
-  defp params(list, mine) do
-    %{}
-    |> then(fn p -> if list == "tasks", do: Map.put(p, "list", "tasks"), else: p end)
-    |> then(fn p -> if mine, do: p, else: Map.put(p, "whose", "everyone") end)
-  end
-
-  defp summary(requests, user, can_admin, stale) do
-    open = Enum.count(requests, &(&1.status in @open or not_built?(&1)))
-    yours = Enum.count(requests, &(waiting(&1, user, can_admin, stale) == :you))
-    "#{open} open · #{yours} waiting for you"
-  end
-
   @impl true
   def render(assigns) do
     ~H"""
@@ -246,97 +286,155 @@ defmodule AlterneraWeb.WorkLive do
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
       active_section={:work}
     >
-      <div class="alternera-page" id="work-page">
-        <div class="alternera-page-titlebar">
+      <div id="work-page">
+        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="alternera-page-title">Work</h1>
-              <.help_link topic={:requests} />
-            </div>
-            <p class="alternera-page-lede">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+              Work <.help_link topic={:requests} />
+            </h1>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
               What people have asked for, and who each request is waiting for.
             </p>
           </div>
-          <div class="alternera-page-actions">
+          <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
             <.link
               :if={@can_admin}
               id="request-types"
-              class="alternera-btn alternera-btn-secondary"
               navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             >
-              Request types
+              <.icon name="hero-document-text" class="w-3.5 h-3.5 mr-1" /> Request types
             </.link>
+          </div>
+        </div>
+
+        <% ctx = context(assigns) %>
+        <% mine_tasks = Filter.whose_tasks(@tasks, @filters, @current_user) %>
+
+        <div
+          data-palette-section="Navigation"
+          class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+        >
+          <.alternera_tabs
+            id="work-tabs"
+            active={@list}
+            on_change="list_tab"
+            class="border-none mb-0"
+          >
+            <:tab
+              id="requests"
+              label="Requests"
+              count={@request_open}
+            />
+            <:tab id="tasks" label="Tasks" count={Enum.count(mine_tasks, &(&1.state != :done))} />
+          </.alternera_tabs>
+        </div>
+
+        <%!-- Pulled up into the tab bar's margin, as on Pipelines. --%>
+        <div :if={@list == "tasks"} class="flex justify-end -mt-5 mb-1">
+          <.help_link topic={:tasks} />
+        </div>
+
+        <% kept =
+          if @list == "tasks",
+            do: Filter.keep_tasks(@tasks, @filters, @current_user, ctx.today),
+            else: @requests %>
+        <% options =
+          if @list == "tasks",
+            do: Filter.task_options(@systems),
+            else: Filter.request_options(@types, @systems) %>
+        <.alternera_filter_panel
+          id="work-filters"
+          collapsed={@filters_collapsed}
+          active_filter_count={Filter.count(@filters)}
+          displayed_count={length(kept)}
+          total_count={if @list == "tasks", do: length(@tasks), else: @request_total}
+          item_type={@list}
+          filter_description={
+            if @list == "tasks",
+              do: "Filter tasks by whose, state and system",
+              else: "Filter requests by whose, state, type and system"
+          }
+          toggle_event="toggle_filters"
+          clear_event="clear_filters"
+          filter_event="filters"
+          grid_class="grid-cols-1 sm:grid-cols-3 lg:grid-cols-6"
+          class="mb-4"
+        >
+          <.alternera_filter_text_input
+            label="Search"
+            name="filters[q]"
+            value={@filters["q"]}
+            placeholder={
+              if @list == "tasks",
+                do: "Search by task, request or system",
+                else: "Search by title or what is asked"
+            }
+            phx-debounce="200"
+          />
+          <.alternera_filter_select
+            label="Whose"
+            name="filters[whose]"
+            value={@filters["whose"]}
+            default="mine"
+            options={options.whose}
+          />
+          <.alternera_filter_select
+            label="State"
+            name="filters[state]"
+            value={@filters["state"]}
+            prompt="All"
+            options={options.states}
+          />
+          <.alternera_filter_select
+            :if={@list == "requests"}
+            label="Type"
+            name="filters[type]"
+            value={@filters["type"]}
+            prompt="All"
+            options={options.types}
+          />
+          <.alternera_filter_select
+            label="System"
+            name="filters[system]"
+            value={@filters["system"]}
+            prompt="All"
+            options={options.systems}
+          />
+          <.alternera_filter_select
+            label={if @list == "tasks", do: "Due", else: "Wanted by"}
+            name="filters[wanted]"
+            value={@filters["wanted"]}
+            prompt="Any time"
+            options={options.wanted}
+          />
+          <:action>
+            <%!-- In the slot, not the panel's `refresh_event`: that attribute
+                 drops this slot from the collapsed header, and New request
+                 with it. --%>
+            <.refresh_button id="work-refresh" phx-click="refresh" />
             <.link
               id="new-request"
-              class="alternera-btn alternera-btn-primary"
               navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+              class="alternera-btn alternera-filter-btn alternera-btn-primary"
             >
-              New request
+              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New request</span>
             </.link>
-          </div>
-        </div>
+          </:action>
+        </.alternera_filter_panel>
 
-        <div class="alternera-page-toolbar">
-          <div class="alternera-segmented" role="group" aria-label="Show">
-            <.link
-              :for={{value, label} <- [{"requests", "Requests"}, {"tasks", "Tasks"}]}
-              id={"work-list-#{value}"}
-              class="alternera-segment px-3"
-              style="text-decoration:none"
-              patch={SystemsComponents.href(@tenant_query, "/work", params(value, @mine))}
-              aria-pressed={to_string(@list == value)}
-            >
-              {label}
-              <span class="alternera-count">
-                {if value == "requests",
-                  do:
-                    Enum.count(
-                      @requests,
-                      &(&1.status in @open_statuses or
-                          (&1.status == :built and &1.version > (&1.built_version || 0)))
-                    ),
-                  else: @task_count}
-              </span>
-            </.link>
-          </div>
-          <div class="alternera-segmented" role="group" aria-label="Whose">
-            <.link
-              :for={{mine, label} <- [{true, "Mine"}, {false, "Everyone's"}]}
-              id={"work-whose-#{if mine, do: "mine", else: "everyone"}"}
-              class="alternera-segment px-3"
-              style="text-decoration:none"
-              patch={SystemsComponents.href(@tenant_query, "/work", params(@list, mine))}
-              aria-pressed={to_string(@mine == mine)}
-            >
-              {label}
-            </.link>
-          </div>
-          <form id="work-find" phx-change="find" phx-submit="find">
-            <input
-              class="alternera-input-sm"
-              style="width:260px;max-width:100%"
-              type="search"
-              name="find"
-              value={@find}
-              placeholder={
-                if @list == "tasks", do: "Find a task, request or system", else: "Find a request"
-              }
-              aria-label="Find"
-              phx-debounce="200"
-            />
-          </form>
-          <span class="grow"></span>
-          <span :if={@list == "requests"} class="alternera-page-note" id="work-summary">
-            {summary(@requests, @current_user, @can_admin, @stale_drafts)}
-          </span>
-        </div>
+        <.callout :if={@load_error} kind={:error} id="work-load-error" class="mb-4">
+          {@load_error}
+        </.callout>
 
-        <.callout :if={@list_error} kind={:error} id="work-list-error">{@list_error}</.callout>
+        <.callout :if={@list_error} kind={:error} id="work-list-error" class="mb-4">
+          {@list_error}
+        </.callout>
 
         <div
           :if={is_nil(@list_error) and @list == "requests"}
-          class="alternera-card"
-          style="overflow-x:auto"
+          class="alternera-card overflow-x-auto mb-6"
         >
           <table class="alternera-table" id="work-requests">
             <thead>
@@ -349,26 +447,26 @@ defmodule AlterneraWeb.WorkLive do
               </tr>
             </thead>
             <tbody>
-              <tr :if={@requests == []}>
+              <tr :if={kept == []}>
                 <td colspan="5" class="alternera-page-note" id="work-empty">
                   <%= cond do %>
-                    <% @find != "" -> %>
-                      No request matches.
-                    <% @mine -> %>
-                      Nothing of yours. Everyone's shows the whole tenant; New request starts one from a paragraph or a pasted mail.
-                    <% true -> %>
+                    <% @request_total == 0 and @filters["whose"] == "everyone" -> %>
                       No requests yet. New request starts one from a paragraph or a pasted mail.
+                    <% Filter.count(@filters) > 0 -> %>
+                      No request matches the filter.
+                    <% true -> %>
+                      Nothing of yours. Whose: Everyone's shows the whole tenant; New request starts one from a paragraph or a pasted mail.
                   <% end %>
                 </td>
               </tr>
-              <%= for {label, requests} <- groups(@requests, @current_user, @can_admin, @stale_drafts) do %>
+              <%= for {label, requests} <- groups(kept, ctx) do %>
                 <tr class="alternera-row-group">
-                  <td colspan="5">{label}</td>
+                  <td colspan="5">{label} · {length(requests)}</td>
                 </tr>
                 <tr :for={request <- requests} id={"request-row-#{request.id}"}>
                   <td>
                     <.link
-                      class="alternera-row-link"
+                      class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
                       navigate={SystemsComponents.href(@tenant_query, "/requests/#{request.id}")}
                     >
                       {request.title}
@@ -408,8 +506,7 @@ defmodule AlterneraWeb.WorkLive do
           scope={:all}
           open_task={@open_task}
           layout={:list}
-          mine={@mine}
-          find={@find}
+          filters={@filters}
           tenant_id={@tenant_id}
           tenant_query={@tenant_query}
           current_user={@current_user}

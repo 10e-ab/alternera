@@ -49,9 +49,16 @@ defmodule AlterneraWeb.SystemsLive.Filter do
   @doc "The filters with nothing set."
   def empty, do: @empty
 
-  @doc "The filters of a change event's `filters`, unknown keys dropped."
-  def from_params(params) when is_map(params),
-    do: Map.merge(@empty, Map.take(params, Map.keys(@empty)))
+  @doc "The filters of the address or of a change event's `filters`; unknown keys and values that are no text dropped."
+  def from_params(params) when is_map(params) do
+    given =
+      for {key, value} <- params, is_map_key(@empty, key), is_binary(value), do: {key, value}
+
+    Map.merge(@empty, Map.new(given))
+  end
+
+  @doc "The address's query for the filters: those that hold a value."
+  def to_query(filters), do: Map.reject(filters, fn {_key, value} -> value in [nil, ""] end)
 
   @doc "How many filters hold a value."
   def count(filters), do: Enum.count(filters, fn {_key, value} -> value not in [nil, ""] end)

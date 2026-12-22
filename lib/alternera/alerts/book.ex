@@ -33,7 +33,8 @@ defmodule Alternera.Alerts.Book do
   The tenant's alerts, newest first, with their holder. Options: `state`
   (`:open`/`:over`), `about` (a thing's ref, `kind:ref`: the alerts about
   it among other things), `system_id` (as `about: "system:<id>"`), `days`
-  (opened in the last n days), `key`.
+  (opened in the last n days), `from` and `to` (`DateTime`s: opened in
+  that window, either end left open when nil), `key`.
   """
   def list(tenant_id, actor, opts \\ []) do
     about = opts[:about] || (opts[:system_id] && "system:" <> opts[:system_id])
@@ -43,6 +44,8 @@ defmodule Alternera.Alerts.Book do
     |> filter_about(about)
     |> filter_by(:key, opts[:key])
     |> filter_days(opts[:days])
+    |> filter_from(opts[:from])
+    |> filter_to(opts[:to])
     |> Ash.Query.sort(opened_at: :desc)
     |> Ash.Query.load([:holder])
     |> Ash.read(actor: actor, tenant: tenant_id)
@@ -63,6 +66,12 @@ defmodule Alternera.Alerts.Book do
     since = DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
     Ash.Query.filter(query, opened_at >= ^since)
   end
+
+  defp filter_from(query, nil), do: query
+  defp filter_from(query, %DateTime{} = from), do: Ash.Query.filter(query, opened_at >= ^from)
+
+  defp filter_to(query, nil), do: query
+  defp filter_to(query, %DateTime{} = to), do: Ash.Query.filter(query, opened_at <= ^to)
 
   @doc "One alert by id or by `ALR-<n>`/number, with its holder and events."
   def get(tenant_id, actor, ref) do
@@ -133,6 +142,21 @@ defmodule Alternera.Alerts.Book do
 
       {:error, _} = error ->
         error
+    end
+  end
+
+  @doc "How many alerts are open, as `actor` may read them: the Alerts tab's count."
+  def open_count(tenant_id, actor) do
+    Alert
+    |> Ash.Query.filter(state == :open)
+    |> Ash.count(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, count} ->
+        {:ok, count}
+
+      {:error, error} ->
+        Logger.error("Counting the open alerts of #{tenant_id} failed: #{inspect(error)}")
+        {:error, error}
     end
   end
 

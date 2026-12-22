@@ -44,14 +44,43 @@ defmodule AlterneraWeb.PeopleLiveTest do
     assert has_element?(view, "#person-row-#{sam.id}", "ERP: decides")
     assert has_element?(view, "#person-row-#{desk.id}", "Weather Co")
 
-    view |> element("#people-who-out") |> render_click()
+    clear = ~s(#people-filters button[phx-click="clear_filters"])
+    assert has_element?(view, clear <> "[disabled]")
+
+    view |> form("#people-filters", %{"filters" => %{"who" => "out"}}) |> render_change()
+    assert_patch(view, "/people?who=out")
     refute has_element?(view, "#person-row-#{sam.id}")
     assert has_element?(view, "#person-row-#{desk.id}")
+    refute has_element?(view, clear <> "[disabled]")
 
-    view |> element("#people-who-all") |> render_click()
-    view |> element("#people-find") |> render_change(%{"find" => "sam"})
+    view |> element(clear) |> render_click()
+    assert_patch(view, "/people")
+
+    view
+    |> form("#people-filters", %{"filters" => %{"find" => "sam", "who" => "all"}})
+    |> render_change()
+
+    assert_patch(view, "/people?find=sam")
     assert has_element?(view, "#person-row-#{sam.id}")
     refute has_element?(view, "#person-row-#{desk.id}")
+
+    # The search is in the address, and Enter keeps it.
+    {:ok, view, _html} = live(ctx.conn, "/people?find=sam")
+    refute has_element?(view, "#person-row-#{desk.id}")
+    view |> form("#people-filters", %{"filters" => %{"find" => "desk"}}) |> render_submit()
+    assert_patch(view, "/people?find=desk")
+  end
+
+  test "the tab strip shows People active, with the counts, and switches to Systems", ctx do
+    person!(ctx, "Sam Cole")
+    {:ok, view, _html} = live(ctx.conn, "/people")
+
+    assert has_element?(view, "#systems-tabs .alternera-tab-active[phx-value-tab='/people']", "1")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/systems']", "1")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")
+
+    assert {:error, {:live_redirect, %{to: "/systems"}}} =
+             view |> element("#systems-tabs [phx-value-tab='/systems']") |> render_click()
   end
 
   test "adds a person and opens their page", ctx do

@@ -588,8 +588,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         id="release-alerts-after"
       >
         <:title>These alert rules match no call in {@alert_after.where} now</:title>
-        {Enum.join(@alert_after.names, ", ")}. Configure alerts says so beside each; a rule is changed there, never by a release.
-        <.link navigate={~p"/alerts/rules"} class="alternera-link ml-1">Configure alerts</.link>
+        {Enum.join(@alert_after.names, ", ")}. Rules says so beside each; a rule is changed there, never by a release.
+        <.link navigate={~p"/alerts/rules"} class="alternera-link ml-1">Rules</.link>
       </.callout>
 
       <.alternera_section :if={@releases != []} title="Releases">
@@ -1292,7 +1292,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     do: {:noreply, assign(socket, :alert_left, MapSet.put(socket.assigns.alert_left, id))}
 
   # Also watch changes the rule at once, as a tenant admin changes it on
-  # Configure alerts, so that it matches before and after the release.
+  # Rules, so that it matches before and after the release.
   def handle_event("alert_also_watch", %{"rule" => id}, socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
 

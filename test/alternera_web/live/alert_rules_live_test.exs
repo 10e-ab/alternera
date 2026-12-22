@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.AlertRulesLiveTest do
   @moduledoc """
-  Configure alerts (`/alerts/rules`): the watched rules with their
+  Rules (`/alerts/rules`): the watched rules with their
   sentences; a rule opened, its numbers changed with a preview from the
   counted history, saved and put back; a system or an unnamed host that
   differs; own rules on a system or a host, written, previewed against the
@@ -99,7 +99,7 @@ defmodule AlterneraWeb.AlertRulesLiveTest do
   test "a host nobody named can differ, as a system can", ctx do
     seen_host(ctx, "cdn.fonts.example")
     {:ok, view, _html} = live(ctx.conn, "/alerts/rules")
-    assert render(view) =~ "Configure alerts"
+    assert has_element?(view, "#alert-rules-page h1", "Rules")
     view |> element("#rule-failing") |> render_click()
 
     view |> form("#differ-add-failing", %{"place" => "host:cdn.fonts.example"}) |> render_change()

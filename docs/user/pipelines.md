@@ -5306,7 +5306,7 @@ holds already moves to its saved revision. On a ready release:
   release; **Leave it for now** and **Open the rule** leave it as it is.
   Nothing here stops the release: the button reads **Activate anyway**
   while a rule is not looked after. Afterwards a callout names the rules
-  that match no call in Live now, and Configure alerts says so beside
+  that match no call in Live now, and **Rules** says so beside
   each. A release never changes a rule. **Make live in…** and **Promote
   to …** check the rules that watch that environment the same way.
 - **Export…** downloads it at the pinned revisions, as **One YAML file**

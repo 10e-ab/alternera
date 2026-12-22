@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.ReleaseAlertRulesTest do
   @moduledoc """
   Alert rules and a release, on the screens: a rule watches one environment
-  (Configure alerts' Watches column and "Watches traffic in", Copy to… a
+  (Rules' Watches column and "Watches traffic in", Copy to… a
   rule of its own in another one); a ready release that moves a step a rule
   watches says "Touches 1 alert rule", Activate… opens the rules under the
   list, Also watch changes the rule at once, the button reads "Activate
@@ -101,7 +101,7 @@ defmodule AlterneraWeb.ReleaseAlertRulesTest do
     ready
   end
 
-  describe "Configure alerts" do
+  describe "Rules" do
     test "a rule says what it watches, saves another environment and copies to one", ctx do
       {:ok, saved} = Environment.ensure_saved(ctx.tenant.id)
       {:ok, view, _html} = live(ctx.conn, "/alerts/rules")

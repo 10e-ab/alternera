@@ -93,7 +93,9 @@ defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
 
   attr :filter_event, :string,
     default: "update_filters",
-    doc: "Event name for filter changes (phx-change)"
+    doc:
+      "Event name for filter changes, and for Enter in a field (phx-change and phx-submit; " <>
+        "a submit has no `_target`)"
 
   attr :target, :any,
     default: nil,
@@ -245,10 +247,12 @@ defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
       <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
            its attributes, fused into one dynamic that is re-sent whenever
            anything inside the form changes (every filter change, every
-           keystroke in a text filter). --%>
+           keystroke in a text filter). `phx-submit` too: without it Enter in
+           a text field submits the form natively and reloads the page. --%>
       <form
         :if={!@collapsed}
         phx-change={@filter_event}
+        phx-submit={@filter_event}
         phx-target={@target}
         id={@id}
       >

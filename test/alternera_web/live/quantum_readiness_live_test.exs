@@ -233,12 +233,22 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
     assert has_element?(view, "#quantum-tile-clients", "No client's offer is known yet")
   end
 
-  test "Systems and People link to it", ctx do
+  test "Systems and People have a tab for it, and its own tab strip is active here", ctx do
     {:ok, view, _html} = live(ctx.conn, "/systems")
-    assert has_element?(view, "#systems-to-quantum[href='/quantum-readiness']")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")
 
     {:ok, view, _html} = live(ctx.conn, "/people")
-    assert has_element?(view, "#people-to-quantum[href='/quantum-readiness']")
+    assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")
+
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#systems-tabs .alternera-tab-active[phx-value-tab='/quantum-readiness']"
+           )
+
+    assert {:error, {:live_redirect, %{to: "/systems"}}} =
+             view |> element("#systems-tabs [phx-value-tab='/systems']") |> render_click()
   end
 
   test "a system's page says its key exchange and links here, found to it", ctx do

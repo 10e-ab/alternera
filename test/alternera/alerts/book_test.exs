@@ -127,4 +127,18 @@ defmodule Alternera.Alerts.BookTest do
     stranger = create_user(%{current_tenant_id: other.id})
     assert {:ok, []} = Book.list(ctx.tenant.id, stranger)
   end
+
+  test "a window lists the alerts opened in it; the open ones are counted", ctx do
+    {:ok, alert, :new} = raise_one(ctx)
+    now = DateTime.utc_now()
+    hour_ago = DateTime.add(now, -3600, :second)
+
+    assert {:ok, [_]} = Book.list(ctx.tenant.id, ctx.admin, from: hour_ago, to: now)
+    assert {:ok, [_]} = Book.list(ctx.tenant.id, ctx.admin, from: hour_ago)
+    assert {:ok, []} = Book.list(ctx.tenant.id, ctx.admin, to: hour_ago)
+    assert {:ok, 1} = Book.open_count(ctx.tenant.id, ctx.admin)
+
+    {:ok, _} = Book.end_alert(alert, ctx.admin, "Closed by hand")
+    assert {:ok, 0} = Book.open_count(ctx.tenant.id, ctx.admin)
+  end
 end

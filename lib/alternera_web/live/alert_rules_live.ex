@@ -1,6 +1,7 @@
 defmodule AlterneraWeb.AlertRulesLive do
   @moduledoc """
-  Configure alerts, `/alerts/rules` (`alert-rules-page.html`).
+  Rules, `/alerts/rules` (`alert-rules-page.html`): the Rules
+  tab beside Alerts and Solved before (`AlterneraWeb.AlertsLive`).
 
     * Watched by Alternera: the fixed rules, on from the start, the same
       for all traffic unless a system or a host nobody has named differs.
@@ -28,7 +29,7 @@ defmodule AlterneraWeb.AlertRulesLive do
 
   require Logger
 
-  import AlterneraWeb.Components.RecordPage, only: [page_crumbs: 1]
+  import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
   import AlterneraWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
 
   alias Alternera.Alerts.{About, Book, Preview, ReleaseCheck, Rules, Settings}
@@ -44,6 +45,7 @@ defmodule AlterneraWeb.AlertRulesLive do
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+  on_mount AlterneraWeb.Components.ListTabs
 
   @parts [
     {"decides", "Who decides about what it is about"},
@@ -61,7 +63,7 @@ defmodule AlterneraWeb.AlertRulesLive do
 
     {:ok,
      socket
-     |> assign(:page_title, "Configure alerts")
+     |> assign(:page_title, "Rules")
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
@@ -72,6 +74,7 @@ defmodule AlterneraWeb.AlertRulesLive do
      |> assign(rules: [], own: [], systems: [], people: [], clients: [], alerts: [], raisers: [])
      |> assign(hosts: [], apis: [], pipelines: [], environments: [], matching_nothing: %{})
      |> assign(list_error: nil, open: nil, draft: nil, draft_error: nil, preview: nil)
+     |> assign(:tab_counts, %{alerts: nil, rules: nil, entries: nil})
      |> load()}
   end
 
@@ -112,7 +115,11 @@ defmodule AlterneraWeb.AlertRulesLive do
         apis: published_apis(tenant_id, user),
         environments: EnvironmentTag.stages(tenant_id, user),
         matching_nothing: ReleaseCheck.matching_nothing(tenant_id, own),
-        list_error: nil
+        list_error: nil,
+        tab_counts:
+          AlterneraWeb.AlertsLive.tab_counts(tenant_id, user, %{
+            rules: length(rules) + length(own)
+          })
       )
     else
       {:error, error} ->
@@ -792,28 +799,43 @@ defmodule AlterneraWeb.AlertRulesLive do
       active_section={:alerts}
     >
       <div class="alternera-page" id="alert-rules-page">
-        <.page_crumbs items={[{"Alerts", href(@tenant_query, "/alerts")}, {"Configure alerts", nil}]} />
-        <div class="alternera-page-titlebar">
+        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="alternera-page-title">Configure alerts</h1>
-              <.help_link topic={:alert_rules} />
-            </div>
-            <p class="alternera-page-lede">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+              Rules <.help_link topic={:alert_rules} />
+            </h1>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
               Alternera watches all traffic the same way, whether or not a host has been named as a system, and a system can differ. Add rules of your own with the conditions pipelines use. A pipeline raises its own alerts where it knows something Alternera cannot.
             </p>
           </div>
-          <div :if={@can_admin} class="alternera-page-actions">
+          <div
+            :if={@can_admin}
+            class="flex flex-wrap items-center gap-2"
+            data-palette-section="Actions"
+          >
             <AskAssistant.button
               id="alert-rules-ask"
               text="Write an alert rule for me: "
               label="Ask the assistant for a rule"
               variant="secondary"
-              size="medium"
+              size="sm"
             />
-            <.alternera_button id="alert-rules-new" phx-click="new_rule">New rule</.alternera_button>
           </div>
         </div>
+
+        <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/rules")}>
+          <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
+          <:tab
+            path={href(@tenant_query, "/alerts/rules")}
+            label="Rules"
+            count={@tab_counts.rules}
+          />
+          <:tab
+            path={href(@tenant_query, "/alerts/kb")}
+            label="Solved before"
+            count={@tab_counts.entries}
+          />
+        </.list_tabs>
 
         <.callout :if={@list_error} kind={:error} id="alert-rules-error">{@list_error}</.callout>
 
@@ -901,7 +923,12 @@ defmodule AlterneraWeb.AlertRulesLive do
           </table>
         </div>
 
-        <h3 class="alternera-section-title">Your own rules</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="alternera-section-title">Your own rules</h3>
+          <.alternera_button :if={@can_admin} id="alert-rules-new" size="sm" phx-click="new_rule">
+            New rule
+          </.alternera_button>
+        </div>
         <p class="alternera-page-note mb-3">
           Pick calls with the same conditions pipelines, mocks and spies use, and say when they should raise an alert. A rule works at once in the environment it watches; it needs no release. Each rule is counted against the recorded calls of the last 30 days as you write it.
         </p>
