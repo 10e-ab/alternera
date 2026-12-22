@@ -20,6 +20,8 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           authorize?: false
         )
 
+      top_of_a_fresh_second()
+
       # Fill up counter
       for _ <- 1..10 do
         RateLimitManager.increment_counter(tenant.id, :http, :second)
@@ -60,6 +62,8 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           },
           authorize?: false
         )
+
+      top_of_a_fresh_second()
 
       # Fill up counter to exceed limit
       for _ <- 1..5 do
@@ -107,6 +111,8 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           authorize?: false
         )
 
+      top_of_a_fresh_second()
+
       # Exhaust HTTP limit
       for _ <- 1..10 do
         RateLimitManager.increment_counter(tenant.id, :http, :second)
@@ -141,5 +147,14 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
       assert RateLimitManager.get_counter(tenant.id, :http, :second) == 0
       assert RateLimitManager.get_counter(tenant.id, :websocket, :second) == 0
     end
+  end
+
+  # The per-second window is a wall-clock second: a test that fills it and
+  # then reads its count or its mode starts at the top of a fresh second, or
+  # the window can roll over (and the once-a-second check resume recording)
+  # before the read.
+  defp top_of_a_fresh_second do
+    ms_into_second = rem(System.system_time(:millisecond), 1000)
+    Process.sleep(1000 - ms_into_second + 5)
   end
 end
