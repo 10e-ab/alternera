@@ -86,7 +86,10 @@ It says how many systems it shows of all of them; **Clear** empties it,
 address keeps it folded, as it keeps the hosts below folded). For a
 tenant admin, **New system** beside **Refresh** opens the form for a new
 one: name, key, kind, stage, importance, a description and its endpoints,
-one per line.
+one per line. When the name or key you type is one a system already has,
+the form says so and offers to add the endpoints to that system instead of
+making a second one; the endpoints it already has are left out. Change the
+name and key to add a new system after all.
 
 **View** under the filter picks how the systems are shown. The address
 keeps the view and the filter, so a link or a reload opens the same list. The line beside it says
@@ -153,8 +156,10 @@ hosts that carried traffic and that no system claims, busiest first, with
 what each one looks like. Its header says how many there are and folds the
 card away; clicking it again opens it. What a host looks like:
 
-- **Part of** a system: it shares its domain with that system's hosts;
-  **Add to** it makes it one of that system's endpoints;
+- **Part of** a system: it shares its domain with that system's hosts,
+  or its domain carries the system's key or name (`itab-cfg.ifs.cloud`
+  for a system called IFS, even one with no endpoints yet); **Add to** it
+  makes it one of that system's endpoints;
 - **A new system**: pipelines call it; **Name it** opens the new-system
   form with the host as its endpoint;
 - **Probably not a business system**: the name looks like telemetry,
@@ -269,7 +274,7 @@ alerts of the last 90 days; see [Alerts](alerts.md).
 The panel beside the sections shows the last 7 days (calls, the share that
 failed, the typical answer time, the number of flows), the hosts the
 system is **reached at**, with hosts seen in the traffic on the same
-domain that you can **Add**, and its details: stage, importance, who runs
+domain, or on a domain that carries its key or name, that you can **Add**, and its details: stage, importance, who runs
 it, its key, and who changed it last. On a narrow window, where it would
 stand under the section, it shows under **Overview** only.
 

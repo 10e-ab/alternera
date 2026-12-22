@@ -450,6 +450,8 @@
                 <%= case row.guess do %>
                   <% {:part_of, system} -> %>
                     Part of <b>{system.name}</b>: same domain as its other hosts
+                  <% {:named_like, system} -> %>
+                    Part of <b>{system.name}</b>: its domain carries the name
                   <% {:new_system, _} -> %>
                     A new system: called by the pipeline
                     <b>{Enum.join(row.pipeline_names, ", ")}</b>
@@ -461,8 +463,8 @@
               </td>
               <td class="text-right whitespace-nowrap">
                 <%= if @can_admin do %>
-                  <%= case row.guess do %>
-                    <% {:part_of, system} -> %>
+                  <%= case Guess.system(row.guess) do %>
+                    <% %{} = system -> %>
                       <button
                         class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                         type="button"
@@ -555,7 +557,22 @@
         phx-submit="save_system"
         class="space-y-0"
       >
-        <.callout :if={@form_error} id="system-form-error" kind={:error} class="mb-4">
+        <.callout
+          :if={@existing_system}
+          id="system-form-existing"
+          kind={:info}
+          class="mb-4"
+        >
+          <:title>{@existing_system.name} is already a system</:title>
+          Its key is <code>{@existing_system.key}</code>. Add the endpoints below to it
+          instead of making a second system, or change the name and key to add a new one.
+        </.callout>
+        <.callout
+          :if={@form_error && !@existing_system}
+          id="system-form-error"
+          kind={:error}
+          class="mb-4"
+        >
           {@form_error}
         </.callout>
         <.system_fields form={@system_form} id="system-form" endpoints />
@@ -563,7 +580,21 @@
     </:body>
     <:actions>
       <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
-      <.alternera_button id="save-system" type="submit" variant="primary" form="system-form">
+      <.alternera_button
+        :if={@existing_system}
+        id="add-to-existing-system"
+        variant="primary"
+        phx-click="add_to_existing"
+      >
+        {existing_action(@existing_system, @system_form)}
+      </.alternera_button>
+      <.alternera_button
+        :if={!@existing_system}
+        id="save-system"
+        type="submit"
+        variant="primary"
+        form="system-form"
+      >
         Add
       </.alternera_button>
     </:actions>

@@ -59,7 +59,7 @@ defmodule AlterneraWeb.SystemsLive do
     filters_collapsed: "systems_filters_collapsed",
     unnamed_collapsed: "systems_unnamed_collapsed"
   ]
-  @write_events ~w(new_system save_system add_host ignore_host restore_host)
+  @write_events ~w(new_system save_system add_to_existing add_host ignore_host restore_host)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -99,6 +99,7 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:modal, nil)
      |> assign(:system_form, new_system_form())
      |> assign(:key_edited, false)
+     |> assign(:existing_system, nil)
      |> assign(:form_error, nil)
      |> load_registry()
      |> read_overview()}
@@ -248,7 +249,12 @@ defmodule AlterneraWeb.SystemsLive do
         do: params,
         else: Map.put(params, "key", suggested_key(params["name"]))
 
-    {:noreply, assign(socket, system_form: to_form(params, as: :system), key_edited: key_edited)}
+    {:noreply,
+     assign(socket,
+       system_form: to_form(params, as: :system),
+       key_edited: key_edited,
+       existing_system: existing_system(socket.assigns.systems, params)
+     )}
   end
 
   def handle_event(event, params, socket) when event in @write_events do
@@ -271,6 +277,7 @@ defmodule AlterneraWeb.SystemsLive do
        modal: :new_system,
        system_form: new_system_form(hosts),
        key_edited: false,
+       existing_system: nil,
        form_error: nil
      )}
   end
@@ -296,8 +303,42 @@ defmodule AlterneraWeb.SystemsLive do
         {:noreply,
          assign(socket,
            form_error: ErrorMessage.human(error),
-           system_form: to_form(params, as: :system)
+           system_form: to_form(params, as: :system),
+           existing_system: existing_system(socket.assigns.systems, params)
          )}
+    end
+  end
+
+  # The dialog found a system with the name or key typed: the endpoints go to
+  # it instead of a second system, leaving out the ones it already has.
+  defp write_event("add_to_existing", _params, socket) do
+    %{existing_system: system, system_form: form, current_user: actor} = socket.assigns
+    path = href(socket.assigns.tenant_query, "/systems/#{system && system.key}")
+
+    case system && new_hosts(system, form.params["endpoints"]) do
+      nil ->
+        Logger.error("Systems: add_to_existing with no existing system in the dialog")
+        {:noreply, assign(socket, form_error: "That system is not there any more.")}
+
+      [] ->
+        {:noreply, socket |> assign(modal: nil, form_error: nil) |> push_navigate(to: path)}
+
+      hosts ->
+        case Systems.add_hosts(system, actor, hosts) do
+          {:ok, _endpoints} ->
+            {:noreply,
+             socket
+             |> assign(modal: nil, form_error: nil)
+             |> put_flash(:info, "#{added_text(hosts)} added to #{system.name}.")
+             |> push_navigate(to: path)}
+
+          {:error, error} ->
+            Logger.error(
+              "Systems: failed to add #{inspect(hosts)} to #{system.id}: #{inspect(error)}"
+            )
+
+            {:noreply, assign(socket, form_error: ErrorMessage.human(error))}
+        end
     end
   end
 
@@ -395,6 +436,38 @@ defmodule AlterneraWeb.SystemsLive do
       {:error, error} ->
         Logger.error("Systems: failed to read the open alerts of #{tenant_id}: #{inspect(error)}")
         %{}
+    end
+  end
+
+  # The system whose key is the key typed, or whose name is the name typed
+  # (case aside): adding it again would only fail on the key or make a twin.
+  defp existing_system(systems, params) do
+    key = String.trim(params["key"] || "")
+    name = params["name"] |> Kernel.||("") |> String.trim() |> String.downcase()
+
+    Enum.find(systems, &(key != "" and &1.key == key)) ||
+      Enum.find(systems, &(name != "" and String.downcase(&1.name) == name))
+  end
+
+  # The form's endpoints the system does not have yet.
+  defp new_hosts(system, text) do
+    have = MapSet.new(system.endpoints, & &1.host_pattern)
+
+    text
+    |> endpoint_lines()
+    |> Enum.map(& &1.host_pattern)
+    |> Enum.reject(&MapSet.member?(have, &1))
+  end
+
+  defp added_text([host]), do: host
+  defp added_text(hosts), do: "#{length(hosts)} endpoints"
+
+  @doc "What the dialog offers for a system that already exists."
+  def existing_action(system, form) do
+    case new_hosts(system, form.params["endpoints"]) do
+      [] -> "Open #{system.name}"
+      [_] -> "Add the endpoint to #{system.name}"
+      hosts -> "Add the #{length(hosts)} endpoints to #{system.name}"
     end
   end
 

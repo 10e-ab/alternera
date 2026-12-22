@@ -488,6 +488,22 @@ defmodule AlterneraWeb.SystemsLiveTest do
     refute has_element?(view, row)
   end
 
+  test "a system with no endpoints is found by the name in a host's domain", ctx do
+    ifs = system!(ctx, "ifs", [])
+    create_outbound_connection(ctx.tenant, %{host: "itab-cfg.ifs.cloud"})
+
+    view = open(ctx.conn, "/systems")
+    row = "#unnamed-itab-cfg\\.ifs\\.cloud"
+    assert has_element?(view, row, "its domain carries the name")
+
+    view |> element("#{row} button", "Add to IFS") |> render_click()
+    render_async(view)
+
+    {:ok, ifs} = Systems.get(ctx.tenant.id, ctx.admin, ifs.id)
+    assert Enum.map(ifs.endpoints, & &1.host_pattern) == ["itab-cfg.ifs.cloud"]
+    refute has_element?(view, row)
+  end
+
   test "creates a system from the modal, its key suggested from the name", ctx do
     view = open(ctx.conn, "/systems")
     assert has_element?(view, "#systems-empty")
@@ -537,6 +553,52 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
     assert has_element?(view, "#system-form-error", "already belongs to the system ERP (erp)")
     assert {:ok, nil} = Systems.get(ctx.tenant.id, ctx.admin, "billing")
+  end
+
+  test "a key that is taken offers to add the endpoints to that system", ctx do
+    system!(ctx, "erp", ["api.erp.example"])
+    view = open(ctx.conn, "/systems")
+
+    view |> element("#new-system") |> render_click()
+
+    view
+    |> form("#system-form",
+      system: %{name: "ERP", key: "erp", endpoints: "api.erp.example\nfiles.erp.example\n"}
+    )
+    |> render_change(%{"_target" => ["system", "endpoints"]})
+
+    assert has_element?(view, "#system-form-existing", "ERP is already a system")
+    refute has_element?(view, "#save-system")
+
+    view
+    |> element("#add-to-existing-system", "Add the endpoint to ERP")
+    |> render_click()
+
+    assert_redirect(view, "/systems/erp")
+    {:ok, erp} = Systems.get(ctx.tenant.id, ctx.admin, "erp")
+
+    assert erp.endpoints |> Enum.map(& &1.host_pattern) |> Enum.sort() ==
+             ["api.erp.example", "files.erp.example"]
+  end
+
+  test "a name that is taken, in other letters, finds the system too", ctx do
+    system!(ctx, "erp", [])
+    view = open(ctx.conn, "/systems")
+
+    view |> element("#new-system") |> render_click()
+
+    view
+    |> form("#system-form", system: %{name: "erp"})
+    |> render_change(%{"_target" => ["system", "name"]})
+
+    assert has_element?(view, "#add-to-existing-system", "Open ERP")
+
+    view
+    |> form("#system-form", system: %{name: "Billing", key: "billing"})
+    |> render_change(%{"_target" => ["system", "key"]})
+
+    refute has_element?(view, "#system-form-existing")
+    assert has_element?(view, "#save-system")
   end
 
   test "names a host from the traffic: the modal opens with it", ctx do

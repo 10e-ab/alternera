@@ -8,6 +8,11 @@ defmodule Alternera.Landscape.Guess do
       system (`reports.erp.example.com` beside `api.erp.example.com`). The
       domain is the last two labels, or three when the last two look like
       a country's second level (`example.co.uk`).
+    * `{:named_like, system}`: the first label of the host's domain is the
+      system's key or name (`itab-cfg.ifs.cloud` for IFS), so a system
+      with no endpoints yet is found too. Letters are compared without
+      case, and only letters and digits of the name count (`My ERP` is
+      `myerp`).
     * `{:new_system, pipeline_ids}`: pipelines run on calls to it, so it is
       something an integration talks to.
     * `:noise`: the name looks like telemetry, updates, a content network
@@ -22,7 +27,11 @@ defmodule Alternera.Landscape.Guess do
   @noise ~r/(^|[.-])(telemetry|metrics|analytics|stats|update|updates|safebrowsing|gstatic|gvt1|fastly|cloudfront|akamai|akamaized|cdn|tracking|sentry|doubleclick|ocsp|crl|push|beacon|clients\d*|edgedl|ohttp)([.-]|$)/
 
   @type guess ::
-          {:part_of, map()} | {:new_system, [String.t()]} | :noise | :unknown
+          {:part_of, map()}
+          | {:named_like, map()}
+          | {:new_system, [String.t()]}
+          | :noise
+          | :unknown
 
   @doc """
   The guess for `host`. `systems` carry their endpoints (`host_pattern`);
@@ -32,17 +41,37 @@ defmodule Alternera.Landscape.Guess do
   def for_host(host, systems, pipeline_ids \\ []) do
     domain = domain(host)
 
-    case Enum.find(systems, &(domain && domain in system_domains(&1))) do
-      nil ->
-        cond do
-          pipeline_ids != [] -> {:new_system, pipeline_ids}
-          Regex.match?(@noise, String.downcase(host)) -> :noise
-          true -> :unknown
-        end
+    brand = domain && domain |> String.split(".") |> hd()
 
-      system ->
+    cond do
+      system = Enum.find(systems, &(domain && domain in system_domains(&1))) ->
         {:part_of, system}
+
+      system = Enum.find(systems, &(brand && brand in system_names(&1))) ->
+        {:named_like, system}
+
+      pipeline_ids != [] ->
+        {:new_system, pipeline_ids}
+
+      Regex.match?(@noise, String.downcase(host)) ->
+        :noise
+
+      true ->
+        :unknown
     end
+  end
+
+  @doc "The system a guess names, or `nil`."
+  @spec system(guess()) :: map() | nil
+  def system({kind, system}) when kind in [:part_of, :named_like], do: system
+  def system(_guess), do: nil
+
+  # A name of one letter would match too much.
+  defp system_names(system) do
+    [Map.get(system, :key), Map.get(system, :name)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&(&1 |> String.downcase() |> String.replace(~r/[^a-z0-9]/, "")))
+    |> Enum.filter(&(byte_size(&1) >= 2))
   end
 
   @doc "The domains of a system's endpoints."

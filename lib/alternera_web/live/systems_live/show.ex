@@ -917,9 +917,9 @@ defmodule AlterneraWeb.SystemsLive.Show do
     |> Enum.map(& &1.host)
     |> Enum.uniq()
     |> Enum.filter(fn host ->
-      case Guess.for_host(host, systems) do
-        {:part_of, %{id: id}} -> id == system.id
-        _ -> false
+      case Guess.system(Guess.for_host(host, systems)) do
+        %{id: id} -> id == system.id
+        nil -> false
       end
     end)
   end
