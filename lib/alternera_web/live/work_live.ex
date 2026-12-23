@@ -7,8 +7,7 @@ defmodule AlterneraWeb.WorkLive do
   filter panel, and the list.
 
   **Requests** groups the requests by who they wait for (you, someone
-  else, being built, done; a draft change you started and left untouched
-  for two weeks waits for you) with the next step of each; **Tasks** is the
+  else, being built, done) with the next step of each; **Tasks** is the
   one task list for people and the assistant (`Live.Components.TasksPanel`).
 
   The filter (`WorkLive.Filter`: search, whose, state, type, system and
@@ -24,7 +23,6 @@ defmodule AlterneraWeb.WorkLive do
 
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
-  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Work.Tasks
   alias AlterneraWeb.CollapsedParams
@@ -64,7 +62,6 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:tasks, [])
      |> assign(:types, [])
      |> assign(:systems, [])
-     |> assign(:stale_drafts, MapSet.new())
      |> assign(:tasks_by_request, %{})
      |> assign(:agent, %{})
      |> assign(:load_error, nil)
@@ -80,7 +77,7 @@ defmodule AlterneraWeb.WorkLive do
 
     socket =
       socket
-      |> assign(list: list, filters: filters, open_task: params["task"])
+      |> assign(list: list, filters: filters, open_task: params["task"], page_uri: uri)
       |> CollapsedParams.assign_from(params, uri, @collapsed)
       |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
 
@@ -122,7 +119,7 @@ defmodule AlterneraWeb.WorkLive do
   end
 
   # What the filter does not change: the tasks (not capped, narrowed in
-  # memory), the stale drafts, and the choices of the Type and System fields.
+  # memory) and the choices of the Type and System fields.
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: socket
 
   defp load(socket) do
@@ -135,7 +132,6 @@ defmodule AlterneraWeb.WorkLive do
 
       socket
       |> assign(tasks: tasks, types: types, systems: systems, loaded: true, load_error: nil)
-      |> assign(:stale_drafts, Versions.stale_drafts(tenant_id, user, user.id))
       |> assign(:tasks_by_request, Enum.group_by(tasks, & &1.intake_id))
       |> assign(:agent, Tasks.agent_minutes(tenant_id, open_tasks))
     else
@@ -199,7 +195,6 @@ defmodule AlterneraWeb.WorkLive do
     do: %{
       user: assigns.current_user,
       can_admin: assigns.can_admin,
-      stale: assigns.stale_drafts,
       today: Date.utc_today()
     }
 
@@ -213,13 +208,6 @@ defmodule AlterneraWeb.WorkLive do
       {"Built or declined", Map.get(grouped, :closed, [])}
     ]
     |> Enum.reject(fn {_label, list} -> list == [] end)
-  end
-
-  defp next_step(request, user, tasks, agent, stale) do
-    if MapSet.member?(stale, request.id),
-      do:
-        "Your draft change waited #{Versions.stale_draft_days()} days: save it or throw it away",
-      else: next_step(request, user, tasks, agent)
   end
 
   defp next_step(request, user, tasks, agent) do
@@ -242,8 +230,8 @@ defmodule AlterneraWeb.WorkLive do
 
       :built ->
         if Filter.not_built?(request),
-          do: "Bring it up to version #{request.version}",
-          else: "Built as of version #{request.built_version || request.version}"
+          do: "Bring it up to date",
+          else: "Nothing: it is up to date"
 
       :declined ->
         "Declined"
@@ -504,7 +492,7 @@ defmodule AlterneraWeb.WorkLive do
                   </td>
                   <td>{wanted_by(request)}</td>
                   <td>
-                    <% {colour, words} = status_pill(request.status, request.built_version) %>
+                    <% {colour, words} = status_pill(request.status, request.build_number) %>
                     <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
                   </td>
                   <td>
@@ -512,8 +500,7 @@ defmodule AlterneraWeb.WorkLive do
                       request,
                       @current_user,
                       Map.get(@tasks_by_request, request.id, []),
-                      @agent,
-                      @stale_drafts
+                      @agent
                     )}
                   </td>
                 </tr>
@@ -528,6 +515,7 @@ defmodule AlterneraWeb.WorkLive do
           id="work-tasks"
           scope={:all}
           open_task={@open_task}
+          uri={@page_uri}
           layout={:list}
           filters={@filters}
           tenant_id={@tenant_id}

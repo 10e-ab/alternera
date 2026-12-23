@@ -1,14 +1,19 @@
 defmodule AlterneraWeb.RequestLive.Changes do
   @moduledoc """
   The parts of a request's page that follow it changing
-  (`Alternera.Intakes.Versions`): the notices above the answers (someone
-  else's draft change, a version waiting for a yes, what changed since it
-  was built), the line under an answer, the **Changes** tab, the
-  **Versions** rail card with your draft change as its first row (saved or
-  thrown away there), **Not built yet**, and what a built thing still lacks.
+  (`Alternera.Intakes.Versions`): the notices above the answers (a yes a
+  change made stale, what changed since it was built), the line under an
+  answer, the **Changes** tab (one timeline of the edits, grouped per
+  person, and what happened to the request on the way: submitted, a yes
+  given or gone stale, moved, built), the **Changes** rail card, **Not
+  built yet**, and what a built thing still lacks.
 
-  Every event they send (`undo_change`, `discard_change`, `save_change`,
-  `look_at_draft`, `changes_filter`, `compare`,
+  Every change is saved as it is made, so nothing here saves or throws
+  away. People see dates and names; a version number only where the
+  request was built (`Intake.build_number`). The revision numbers stay
+  internal.
+
+  Every event they send (`changes_filter`, `open_reschedule`,
   `reschedule`, `withdraw_coming`) is handled by `RequestLive.Show`.
   """
 
@@ -17,7 +22,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.RequestLive.Components
 
-  alias Alternera.Intakes.Owners
+  alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Versions
   alias AlterneraWeb.Components.RecordPage
   alias Phoenix.LiveView.JS
@@ -26,7 +31,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
 
   @doc """
   The deciders around a key the type marks "changes the decision": `yes`
-  whose yes stands, `waits` whose yes is to an earlier version, `asked`
+  whose yes stands, `waits` whose yes a later change made stale, `asked`
   everyone a change to it asks again. All empty for any other key.
   """
   def deciders_of(request, asks, key) do
@@ -41,34 +46,9 @@ defmodule AlterneraWeb.RequestLive.Changes do
     end
   end
 
-  @doc "The deciders the saved version waits for: their yes is to an earlier one."
+  @doc "The deciders the request waits for again: a later change made their yes stale."
   def waits_for(asks),
     do: for(ask <- asks, is_nil(ask.yes) and ask.earlier, uniq: true, do: ask.decider)
-
-  @doc "Who said yes to which version: version => names."
-  def yeses_by_version(asks) do
-    for ask <- asks, yes = ask.yes || ask.earlier, reduce: %{} do
-      acc -> Map.update(acc, yes_version(yes), [ask.decider], &(&1 ++ [ask.decider]))
-    end
-  end
-
-  defp yes_version(yes), do: Owners.yes_version(yes) || 1
-
-  @doc "The saved versions the Changes tab shows, by its filter."
-  def shown_versions(versions, request, _asks, "built"),
-    do: Enum.filter(versions.saved, &((&1.number || 0) > (request.built_version || 0)))
-
-  def shown_versions(versions, _request, asks, "yes") do
-    since =
-      asks
-      |> Enum.flat_map(&List.wrap(&1.yes || &1.earlier))
-      |> Enum.map(&yes_version/1)
-      |> Enum.min(fn -> 0 end)
-
-    Enum.filter(versions.saved, &((&1.number || 0) > since))
-  end
-
-  def shown_versions(versions, _request, _asks, _filter), do: versions.saved
 
   defp first_decider(asks) do
     Enum.find_value(asks, fn ask -> (ask.yes || ask.earlier) && ask.decider end)
@@ -82,11 +62,33 @@ defmodule AlterneraWeb.RequestLive.Changes do
   defp built_names(links),
     do: links |> Enum.map(& &1.name) |> Enum.uniq() |> Enum.join(", ")
 
+  # The changes after the first submit, newest first, that still change
+  # something (a change put back folds to nothing).
+  defp edits(versions),
+    do: Enum.filter(versions.saved, &((&1.number || 0) > 1 and &1.changes != %{}))
+
+  # The changes not built yet: after the revision it was built as of.
+  defp since_built(versions, request) do
+    if request.built_version,
+      do: Enum.filter(edits(versions), &(&1.number > request.built_version)),
+      else: []
+  end
+
+  defp at(version), do: version.applied_at || version.inserted_at
+
+  @doc "When a yes was given, or nil."
+  def yes_at(%{"at" => at}) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, time, _} -> time
+      _ -> nil
+    end
+  end
+
+  def yes_at(_yes), do: nil
+
   # ---- Above the answers --------------------------------------------------
 
   attr :request, :map, required: true
-  attr :draft, :map, default: nil
-  attr :drafting, :boolean, default: false
   attr :versions, :map, required: true
   attr :waits, :list, default: []
   attr :links, :list, default: []
@@ -94,61 +96,19 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :names, :map, default: %{}
 
   @doc """
-  What stands above the answers: the draft change (yours, or a quiet line
-  for someone else's), the version waiting for a decider's yes, and what
-  changed since the request was built.
+  What stands above the answers: the deciders a change asks again, and
+  what changed since the request was built.
   """
   def change_notices(assigns) do
     request = assigns.request
 
-    since_built =
-      Enum.filter(assigns.versions.saved, &((&1.number || 0) > (request.built_version || 0)))
-
     assigns =
       assign(assigns,
-        authors: draft_authors(assigns.draft),
-        since_built: if(request.built_version, do: since_built, else: []),
+        since_built: since_built(assigns.versions, request),
         decision: Enum.find(assigns.versions.saved, &(&1.number == request.decision_version))
       )
 
     ~H"""
-    <%!-- Your draft change is saved or thrown away in the Versions card;
-         on a narrow screen, where that card sits below the page, this line
-         says it is there. --%>
-    <a
-      :if={@drafting}
-      href="#request-versions"
-      id="request-draft"
-      class="alternera-request-quiet lg:hidden"
-    >
-      <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
-      <span>
-        <b>Your draft change</b>
-        to version {@request.version}: {count(map_size(@draft.values), "answer", "answers")}.
-      </span>
-      <span class="alternera-link-btn ml-auto whitespace-nowrap">Save or throw away</span>
-    </a>
-
-    <div :if={@draft && not @drafting} class="alternera-request-quiet" id="request-draft-quiet">
-      <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
-      <span>
-        <b>{Enum.join(@authors, " and ")}</b>
-        {if length(@authors) == 1, do: "has", else: "have"} a draft change to {count(
-          map_size(@draft.values),
-          "answer",
-          "answers"
-        )}, not saved yet. You see version {@request.version}.
-      </span>
-      <button
-        type="button"
-        id="request-look-at-draft"
-        class="alternera-link-btn ml-auto whitespace-nowrap"
-        phx-click="look_at_draft"
-      >
-        Look at the draft
-      </button>
-    </div>
-
     <.callout
       :if={@waits != [] and @request.status not in [:draft, :declined]}
       kind={:warning}
@@ -156,37 +116,36 @@ defmodule AlterneraWeb.RequestLive.Changes do
       class="mb-4"
     >
       <:title>
-        Version {@request.decision_version} waits for {Enum.join(@waits, " and ")}'s yes
+        Waits for {Enum.join(@waits, " and ")}'s yes again
       </:title>
       <p>
         <span :if={@decision && @decision.decision_keys != []}>
-          It changes {Enum.join(labels(@decision.decision_keys, @fields), " and ")}, which {Enum.join(
-            @waits,
-            " and "
-          )} decided about{if @request.decision_changed_at,
-            do: ", and they were asked on #{day(@request.decision_changed_at)}"}.
+          {Enum.join(labels(@decision.decision_keys, @fields), " and ")} changed{if @request.decision_changed_at,
+            do: " on #{day(@request.decision_changed_at)}"}, after {Enum.join(@waits, " and ")} said yes, so they were asked again.
         </span>
-        Work can go on{if @links != [], do: ": #{built_names(@links)} keeps running what was built"}, and a release built against version {@request.decision_version} cannot be activated before the yes.
+        Work can go on{if @links != [], do: ": #{built_names(@links)} keeps running what was built"}, and a release with the change cannot be activated before the yes.
       </p>
     </.callout>
 
     <.callout
-      :if={@request.built_version && (@since_built != [] or @versions.coming != [])}
+      :if={@request.build_number > 0 && (@since_built != [] or @versions.coming != [])}
       kind={:info}
       id="request-since-built"
       class="mb-4"
     >
       <:title>
-        {since_built_title(@since_built, @versions.coming)}
+        {since_built_title(@request, @since_built, @versions.coming)}
       </:title>
       <div class="flex flex-wrap items-center gap-3">
         <p class="grow">
-          <span :if={@links != []}>{built_names(@links)} was built against version {@request.built_version}.</span>
-          <span :for={version <- Enum.reverse(@since_built)}>
-            Version {version.number}: {Enum.join(labels(Map.keys(version.changes), @fields), ", ")}.
+          <span :if={@since_built != []}>
+            {Enum.join(
+              labels(@since_built |> Enum.flat_map(&Map.keys(&1.changes)) |> Enum.uniq(), @fields),
+              ", "
+            )}.
           </span>
           <span :for={coming <- @versions.coming}>
-            From {day(coming.starts_on)}: {coming.why}.
+            From {day(coming.starts_on)}: {Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}.
           </span>
         </p>
         <button
@@ -203,41 +162,24 @@ defmodule AlterneraWeb.RequestLive.Changes do
     """
   end
 
-  defp since_built_title(since, coming) do
+  defp since_built_title(request, since, coming) do
     first =
       if since == [],
         do: nil,
-        else: count(length(since), "change", "changes") <> " since it was built"
+        else: "Changed since version #{request.build_number} was built"
 
     second =
       case coming do
         [] -> nil
-        [one] -> "1 coming on #{day(one.starts_on)}"
-        many -> "#{length(many)} coming, the first on #{day(hd(many).starts_on)}"
+        [one] -> "1 change coming on #{day(one.starts_on)}"
+        many -> "#{length(many)} changes coming, the first on #{day(hd(many).starts_on)}"
       end
 
     case {first, second} do
       {nil, second} -> second
       {first, nil} -> first
-      {first, second} -> first <> ", and " <> second
+      {first, second} -> first <> ", and " <> String.downcase(second)
     end
-  end
-
-  defp draft_authors(nil), do: []
-
-  defp draft_authors(draft) do
-    draft.marks
-    |> Map.values()
-    |> Enum.sort_by(&(&1["at"] || ""))
-    |> Enum.map(& &1["by"])
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-  end
-
-  defp icon_pencil(assigns) do
-    ~H"""
-    <AlterneraWeb.CoreComponents.icon name="hero-pencil-square-mini" class="alternera-draft-mark" />
-    """
   end
 
   # ---- Under an answer ----------------------------------------------------
@@ -250,7 +192,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :asks, :list, default: []
   attr :editable, :boolean, default: false
 
-  @doc "The marks under an answer (`Components.change_mark/1`) and its Undo while it is in your draft."
+  @doc "The marks under an answer (`Components.change_mark/1`)."
   def mark_line(assigns) do
     assigns =
       assign(assigns,
@@ -268,171 +210,78 @@ defmodule AlterneraWeb.RequestLive.Changes do
         names={@names}
         yes_from={@yes_from}
       />
-      <button
-        :if={@editable and @mark.draft}
-        type="button"
-        id={"undo-#{@key}"}
-        class="alternera-link-btn text-xs"
-        phx-click="undo_change"
-        phx-value-key={@key}
-      >
-        Undo
-      </button>
     </span>
-    """
-  end
-
-  # ---- The draft change, in the Versions card ------------------------------
-
-  attr :request, :map, required: true
-  attr :draft, :map, required: true
-  attr :fields, :list, default: []
-  attr :asks, :list, default: []
-  attr :links, :list, default: []
-
-  @doc """
-  The draft change as the first row of the Versions card, above Now: the
-  next version, what is in it, Save… and Throw away. Save… opens, in the
-  card, the why, an optional start date and whose yes the change needs
-  again (or that the builder is told). The form opens and closes on the
-  client, so it stays open while the page updates.
-  """
-  def draft_row(assigns) do
-    keys = Map.keys(assigns.draft.values)
-    decides = Versions.decision_keys(assigns.request, keys)
-    deciders = for ask <- assigns.asks, uniq: true, do: ask.decider
-
-    assigns =
-      assign(assigns,
-        keys: keys,
-        decides: decides,
-        deciders: deciders,
-        builder: person_name(assigns.request.assignee, nil),
-        default_day: Date.utc_today() |> Date.add(14) |> Date.to_iso8601()
-      )
-
-    ~H"""
-    <li id="request-versions-draft">
-      <span>Draft</span>
-      <div>
-        <b class="inline-flex items-center gap-1">
-          <span class="alternera-change-mark" style="margin:0"><.icon_pencil /></span>
-          Version {@request.version + 1}
-        </b>
-        <small>
-          <span id="change-bar-count">{count(length(@keys), "answer", "answers")}</span>: {Enum.join(
-            labels(@keys, @fields),
-            ", "
-          )}. Only editors see it.
-        </small>
-        <div id="change-bar-actions" class="flex flex-wrap gap-2 mt-2">
-          <button
-            type="button"
-            id="change-bar-open"
-            class="alternera-btn alternera-btn-primary alternera-btn-xs"
-            phx-click={
-              JS.hide(to: "#change-bar-actions")
-              |> JS.show(to: "#change-bar")
-              |> JS.focus(to: "#change-bar-why")
-            }
-          >
-            Save…
-          </button>
-          <button
-            type="button"
-            id="change-bar-discard"
-            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-            phx-click="discard_change"
-            data-confirm="Throw the draft change away? Everything in it, from everyone, is gone."
-          >
-            Throw away
-          </button>
-        </div>
-        <form id="change-bar" class="hidden mt-2 space-y-2" phx-submit="save_change">
-          <textarea
-            name="change[why]"
-            id="change-bar-why"
-            class="alternera-input-sm w-full"
-            rows="2"
-            placeholder="Why did it change? For example: asked for on the call on Tuesday"
-            aria-label="Why it changed"
-            required
-            maxlength="1000"
-          ></textarea>
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            <label class="inline-flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                class="alternera-check"
-                name="change[starts]"
-                value="true"
-                id="change-bar-starts"
-                phx-click={JS.toggle_attribute({"disabled", "disabled"}, to: "#change-bar-day")}
-              /> Starts on
-            </label>
-            <input
-              type="date"
-              name="change[starts_on]"
-              id="change-bar-day"
-              class="alternera-input-xs"
-              value={@default_day}
-              min={Date.utc_today() |> Date.to_iso8601()}
-              aria-label="Starts on"
-              disabled
-            />
-          </div>
-          <p
-            :if={@decides != [] and @deciders != []}
-            class="text-xs"
-            id="change-bar-yes"
-          >
-            <b>Needs {Enum.join(@deciders, " and ")}'s yes again.</b>
-            You changed {Enum.join(labels(@decides, @fields), " and ")}, which {Enum.join(
-              @deciders,
-              " and "
-            )} said yes to. They are asked when you save.{if @links != [],
-              do:
-                " #{built_names(@links)} keeps running what was built; a release with this change waits for the yes."}
-          </p>
-          <p
-            :if={@decides == [] or @deciders == []}
-            class="text-xs alternera-page-note"
-            id="change-bar-tell"
-          >
-            {if @builder && @links != [],
-              do: "#{@builder} is told it is not built yet. ",
-              else: ""}No new yes is needed. Until it is saved everyone else sees version {@request.version}.
-          </p>
-          <div class="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              id="change-bar-save"
-              class="alternera-btn alternera-btn-primary alternera-btn-xs"
-            >
-              Save as version {@request.version + 1}
-            </button>
-            <button
-              type="button"
-              id="change-bar-cancel"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-              phx-click={JS.hide(to: "#change-bar") |> JS.show(to: "#change-bar-actions")}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </div>
-    </li>
     """
   end
 
   # ---- The Changes tab ----------------------------------------------------
 
+  @doc """
+  The request's timeline, newest first: each change (one person's edits
+  folded together, with what each key was before and after), and the
+  milestones between them: the moves of its status (Built with the
+  version it stamped), and each decider's yes, marked when a later change
+  made it stale. `filter` is `"all"`, `"built"` (since the latest build)
+  or `"yes"` (since the first decider's yes).
+  """
+  def timeline(request, versions, asks, events, filter) do
+    built_events =
+      events
+      |> Enum.filter(&(&1.kind == :status and &1.to_status == :built))
+      |> Enum.sort_by(& &1.inserted_at, DateTime)
+
+    yeses = yes_entries(asks)
+
+    changes =
+      for version <- edits(versions), do: %{kind: :change, at: at(version), version: version}
+
+    since = since(filter, built_events, yeses)
+
+    (changes ++ moves(request, events, built_events) ++ yeses)
+    |> Enum.filter(&(since == nil or DateTime.compare(&1.at, since) == :gt))
+    |> Enum.sort_by(& &1.at, {:desc, DateTime})
+  end
+
+  # Each status move, a move to built numbered with the build it stamped
+  # (counted back from the request's `build_number`).
+  defp moves(request, events, built_events) do
+    total = length(built_events)
+
+    builds =
+      built_events
+      |> Enum.with_index(1)
+      |> Map.new(fn {event, i} -> {event.id, (request.build_number || 0) - (total - i)} end)
+
+    for event <- events, event.kind == :status do
+      %{kind: :move, at: event.inserted_at, event: event, build: Map.get(builds, event.id)}
+    end
+  end
+
+  # Each decider's yes, the current one or the earlier one a change made
+  # stale.
+  defp yes_entries(asks) do
+    for ask <- asks,
+        yes = ask.yes || ask.earlier,
+        time = yes_at(yes),
+        time != nil do
+      %{kind: :yes, at: time, ask: ask, yes: yes, stale: ask.yes == nil}
+    end
+  end
+
+  defp since("built", built_events, _yeses),
+    do: built_events |> List.last() |> then(&(&1 && &1.inserted_at))
+
+  defp since("yes", _built_events, yeses),
+    do: yeses |> Enum.map(& &1.at) |> Enum.min(DateTime, fn -> nil end)
+
+  defp since(_filter, _built_events, _yeses), do: nil
+
   attr :request, :map, required: true
   attr :versions, :map, required: true
   attr :asks, :list, default: []
+  attr :events, :list, default: []
   attr :filter, :string, default: "all"
-  attr :compare, :any, default: nil
+  attr :view, :string, default: "side", doc: "how a change is drawn: \"side\" or \"inline\""
   attr :rescheduling, :string, default: nil
   attr :editable, :boolean, default: false
   attr :fields, :list, default: []
@@ -440,19 +289,22 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :links, :list, default: []
 
   @doc """
-  Every version of the request, newest first, with the coming changes
-  above them: why, who, when, what changed (before → after), where it came
-  from and whether it asked for a yes. Filtered to what changed since it
-  was built or since a decider's yes; two versions compared.
+  The Changes tab: the coming changes, then the timeline (`timeline/5`),
+  filtered to what happened since it was built or since a decider's yes.
   """
   def changes_tab(assigns) do
     assigns =
       assign(assigns,
-        shown: shown_versions(assigns.versions, assigns.request, assigns.asks, assigns.filter),
-        yeses: yeses_by_version(assigns.asks),
+        entries:
+          timeline(
+            assigns.request,
+            assigns.versions,
+            assigns.asks,
+            assigns.events,
+            assigns.filter
+          ),
         decider: first_decider(assigns.asks),
-        deciders: for(ask <- assigns.asks, uniq: true, do: ask.decider),
-        numbers: assigns.versions.saved |> Enum.map(& &1.number) |> Enum.reject(&is_nil/1)
+        deciders: for(ask <- assigns.asks, uniq: true, do: ask.decider)
       )
 
     ~H"""
@@ -460,13 +312,35 @@ defmodule AlterneraWeb.RequestLive.Changes do
          starts with a card like the ones beside it. --%>
     <div class="alternera-card mb-3.5" id="changes-head">
       <RecordPage.card_head
-        title="Versions"
-        sub="Every saved version of the request, newest first, and the changes coming on a later day."
+        title="Changes"
+        sub="Every change since it was submitted, newest first, and what happened to the request on the way. One person's edits close together show as one."
         help={:request_changes}
       >
         <:actions>
           <div class="alternera-change-filter">
             <div
+              class="alternera-segmented"
+              role="radiogroup"
+              aria-label="How a change is shown"
+              id="changes-view"
+              phx-hook="ChangesView"
+              data-view={@view}
+            >
+              <button
+                :for={{value, words} <- [{"side", "Side by side"}, {"inline", "Inline"}]}
+                type="button"
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@view == value)}
+                phx-click="changes_view"
+                phx-value-view={value}
+                id={"changes-view-#{value}"}
+              >
+                {words}
+              </button>
+            </div>
+            <div
+              :if={@request.build_number > 0 or @decider}
               class="alternera-segmented"
               role="radiogroup"
               aria-label="Which changes"
@@ -483,7 +357,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
                 All
               </button>
               <button
-                :if={@request.built_version}
+                :if={@request.build_number > 0}
                 type="button"
                 class="alternera-segment px-3"
                 role="radio"
@@ -491,7 +365,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
                 phx-click="changes_filter"
                 phx-value-filter="built"
               >
-                Since it was built
+                Since version {@request.build_number} was built
               </button>
               <button
                 :if={@decider}
@@ -505,56 +379,12 @@ defmodule AlterneraWeb.RequestLive.Changes do
                 Since {@decider}'s yes
               </button>
             </div>
-            <form
-              :if={length(@numbers) > 1}
-              id="changes-compare"
-              phx-submit="compare"
-              class="inline-flex flex-wrap items-center gap-2"
-            >
-              <span>Compare version</span>
-              <select name="compare[from]" class="alternera-input-xs w-16" aria-label="From version">
-                <option
-                  :for={n <- Enum.reverse(@numbers)}
-                  value={n}
-                  selected={n == Enum.min(@numbers)}
-                >
-                  {n}
-                </option>
-              </select>
-              <span>with</span>
-              <select name="compare[to]" class="alternera-input-xs w-16" aria-label="To version">
-                <option :for={n <- @numbers} value={n}>{n}</option>
-              </select>
-              <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
-                Compare
-              </button>
-            </form>
           </div>
         </:actions>
       </RecordPage.card_head>
     </div>
 
     <div class="grid gap-3.5" id="changes-list">
-      <article
-        :if={@compare}
-        class="alternera-card alternera-change-card"
-        data-now
-        id="changes-compared"
-      >
-        <% {from, to} = @compare %>
-        <% rows = Versions.between(@versions.saved, from, to) %>
-        <header>
-          <span class="alternera-change-n">Version {from} → {to}</span>
-          <span class="alternera-change-why">
-            {if rows == %{}, do: "Nothing differs between them.", else: "What differs between them"}
-          </span>
-          <button type="button" class="alternera-link-btn" phx-click="close_compare">Close</button>
-        </header>
-        <div :if={rows != %{}} class="alternera-change-body">
-          <.change_rows changes={rows} fields={@fields} names={@names} />
-        </div>
-      </article>
-
       <article
         :for={coming <- @versions.coming}
         class="alternera-card alternera-change-card"
@@ -564,8 +394,9 @@ defmodule AlterneraWeb.RequestLive.Changes do
         <header>
           <span class="alternera-change-n">Coming</span>
           <span class="alternera-pill alternera-pill-blue">Starts {day(coming.starts_on)}</span>
-          <span class="alternera-change-why">{coming.why}</span>
-          <time>Saved {day(coming.inserted_at)}{if coming.author_name, do: " by #{coming.author_name}"}</time>
+          <span :if={coming.why} class="alternera-change-why">{coming.why}</span>
+          <time>Planned {day(coming.inserted_at)}{if coming.author_name,
+            do: " by #{coming.author_name}"}</time>
           <button
             :if={@editable and @rescheduling != coming.id}
             type="button"
@@ -598,69 +429,198 @@ defmodule AlterneraWeb.RequestLive.Changes do
             class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
             phx-click="withdraw_coming"
             phx-value-id={coming.id}
-            data-confirm="Withdraw this coming change? It never becomes a version."
+            data-confirm="Withdraw this coming change? It is never made."
           >
             Withdraw it
           </button>
           <button type="button" class="alternera-link-btn" phx-click="close_reschedule">Cancel</button>
-          <span class="alternera-change-src w-full">A day that is not after today makes it the next version now.</span>
+          <span class="alternera-change-src w-full">A day that is not after today makes the change now.</span>
         </form>
         <div class="alternera-change-body">
-          <.change_rows changes={coming.changes} fields={@fields} names={@names} />
+          <.change_rows
+            changes={coming.changes}
+            fields={@fields}
+            names={@names}
+            view={@view}
+            id={"change-coming-#{coming.id}"}
+          />
           <div class="alternera-change-src">
-            {source_sentence(coming.source)}{ahead_sentence(@request, coming)} On {day(
+            {source_sentence(coming.source)}{ahead_sentence(@request, coming)} It is made on {day(
               coming.starts_on
-            )} it becomes the next version.
+            )}.
           </div>
         </div>
       </article>
 
-      <article
-        :for={version <- @shown}
-        class="alternera-card alternera-change-card"
-        data-now={version.number == @request.version}
-        id={"change-version-#{version.number}"}
-      >
-        <header>
-          <span class="alternera-change-n">Version {version.number}</span>
-          <span :if={version.number == @request.version} class="alternera-pill alternera-pill-blue">Now</span>
-          <span
-            :if={version.number == @request.version and not_built?(@request, version.number)}
-            class="alternera-pill alternera-pill-amber"
-          >
-            Not built yet
-          </span>
-          <span
-            :if={version.number == @request.built_version}
-            class="alternera-pill alternera-pill-sky"
-          >Built</span>
-          <span
-            :if={Map.has_key?(@yeses, version.number)}
-            class="alternera-pill alternera-pill-sky"
-          >
-            {Enum.join(Map.get(@yeses, version.number), " and ")} said yes
-          </span>
-          <span class="alternera-change-why">{version.why}</span>
-          <time>{when_who(version)}</time>
-        </header>
-        <div :if={version.number > 1 and version.changes != %{}} class="alternera-change-body">
-          <.change_rows changes={version.changes} fields={@fields} names={@names} />
-          <div class="alternera-change-src">
-            {source_sentence(version.source)}{yes_sentence(version, @deciders)}
-          </div>
-        </div>
-      </article>
+      <%= for entry <- @entries do %>
+        <%= case entry.kind do %>
+          <% :change -> %>
+            <% version = entry.version %>
+            <article
+              class="alternera-card alternera-change-card"
+              data-now={version.number == @request.version}
+              id={"change-version-#{version.number}"}
+            >
+              <header>
+                <span class="alternera-change-n">{version.author_name || "Someone"}</span>
+                <span
+                  :if={not_built?(@request, version.number)}
+                  class="alternera-pill alternera-pill-amber"
+                >
+                  Not built yet
+                </span>
+                <span
+                  :if={version.decision_keys != [] and @deciders != []}
+                  class="alternera-pill alternera-pill-orange"
+                >
+                  Asked for a yes again
+                </span>
+                <span :if={version.why} class="alternera-change-why">{version.why}</span>
+                <time>{when_text(version)}</time>
+              </header>
+              <div class="alternera-change-body">
+                <.change_rows
+                  changes={version.changes}
+                  fields={@fields}
+                  names={@names}
+                  view={@view}
+                  id={"change-version-#{version.number}"}
+                />
+                <div class="alternera-change-src">
+                  {source_sentence(version.source)}{yes_sentence(version, @deciders)}
+                </div>
+              </div>
+            </article>
+          <% :move -> %>
+            <div
+              class="alternera-change-milestone"
+              id={"change-move-#{entry.event.id}"}
+              data-built={entry.event.to_status == :built}
+            >
+              <span class="alternera-change-dot"></span>
+              <b>{move_words(entry)}</b>
+              <span>{day_time(entry.at)} · {person_name(entry.event.actor, "Alternera")}</span>
+              <span :if={entry.event.note} class="alternera-page-note">{entry.event.note}</span>
+            </div>
+          <% :yes -> %>
+            <div
+              class="alternera-change-milestone"
+              id={"change-yes-#{entry.ask.system_id}"}
+              data-stale={entry.stale}
+            >
+              <span class="alternera-change-dot"></span>
+              <b>{entry.ask.decider} said yes for {entry.ask.system}</b>
+              <span>{day_time(entry.at)}{if entry.yes["by"] && entry.yes["by"] != entry.ask.decider,
+                do: " · recorded by #{entry.yes["by"]}"}</span>
+              <span :if={entry.stale} class="alternera-pill alternera-pill-orange">No longer counts: a later change asks again</span>
+            </div>
+        <% end %>
+      <% end %>
 
-      <p :if={@shown == [] and @versions.coming == []} class="alternera-page-note">
+      <p :if={@entries == [] and @versions.coming == []} class="alternera-page-note">
         Nothing changed in that time.
       </p>
     </div>
     """
   end
 
+  defp move_words(%{event: %{to_status: :built}, build: n}) when is_integer(n) and n > 0,
+    do: "Built · version #{n}"
+
+  defp move_words(%{event: %{to_status: :submitted, from_status: from}})
+       when from in [nil, :draft],
+       do: "Submitted"
+
+  defp move_words(%{event: event}), do: "Moved to #{String.downcase(Flow.label(event.to_status))}"
+
+  defp day_time(time), do: Calendar.strftime(time, "%-d %b, %H:%M")
+
+  # One person's edits may span a while: from the first to the last.
+  defp when_text(version) do
+    first = version.inserted_at
+    last = at(version)
+
+    if DateTime.diff(last, first) < 60,
+      do: day_time(last),
+      else: "#{day_time(first)}–#{Calendar.strftime(last, "%H:%M")}"
+  end
+
   attr :changes, :map, required: true
   attr :fields, :list, default: []
   attr :names, :map, default: %{}
+
+  attr :view, :string,
+    default: "side",
+    doc: "\"side\" (before and after side by side) or \"inline\""
+
+  attr :id, :string,
+    default: "change",
+    doc: "the card's id, which the side-by-side folds' ids start with"
+
+  defp change_rows(%{view: "side"} = assigns) do
+    ~H"""
+    <div
+      :for={{key, change} <- Enum.sort_by(@changes, &elem(&1, 0))}
+      class="alternera-change-side"
+      id={"#{@id}-#{key}"}
+    >
+      <div class="alternera-change-side-key">{Versions.label(key, @fields)}</div>
+      <div class="alternera-change-side-grid">
+        <div class="alternera-change-side-head">Before</div>
+        <div class="alternera-change-side-head" data-after>After</div>
+        <%= for {row, index} <- Enum.with_index(side_rows(key, change, @fields, @names)) do %>
+          <%= case row do %>
+            <% {:fold, lines} -> %>
+              <%!-- The button stays: it opens the lines and closes them again. --%>
+              <button
+                type="button"
+                class="alternera-change-side-fold"
+                id={"#{@id}-#{key}-fold-#{index}"}
+                aria-expanded="false"
+                aria-controls={"#{@id}-#{key}-folded-#{index}"}
+                phx-click={
+                  JS.toggle_class("hidden",
+                    to:
+                      "##{@id}-#{key}-folded-#{index}, ##{@id}-#{key}-fold-#{index} [data-fold-words]"
+                  )
+                  |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+                }
+              >
+                <span data-fold-words>
+                  {count(length(lines), "unchanged line", "unchanged lines")} · show
+                </span>
+                <span data-fold-words class="hidden">
+                  Hide {count(length(lines), "unchanged line", "unchanged lines")}
+                </span>
+              </button>
+              <div class="contents hidden" id={"#{@id}-#{key}-folded-#{index}"}>
+                <%= for line <- lines do %>
+                  <div class="alternera-change-side-cell" data-same><.side_text text={line} /></div>
+                  <div class="alternera-change-side-cell" data-same data-after>
+                    <.side_text text={line} />
+                  </div>
+                <% end %>
+              </div>
+            <% {:same, line} -> %>
+              <div class="alternera-change-side-cell" data-same><.side_text text={line} /></div>
+              <div class="alternera-change-side-cell" data-same data-after>
+                <.side_text text={line} />
+              </div>
+            <% {:changed, old, new} -> %>
+              <div class="alternera-change-side-cell" data-old={if old, do: "true"}>
+                <.side_text :if={old} text={old} />
+                <span :if={!old} class="alternera-page-note">(new)</span>
+              </div>
+              <div class="alternera-change-side-cell" data-new={if new, do: "true"} data-after>
+                <.side_text :if={new} text={new} />
+                <span :if={!new} class="alternera-page-note">(removed)</span>
+              </div>
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+    """
+  end
 
   defp change_rows(assigns) do
     ~H"""
@@ -683,6 +643,70 @@ defmodule AlterneraWeb.RequestLive.Changes do
     """
   end
 
+  attr :text, :string, required: true
+
+  # One line of a side-by-side change, its Markdown drawn.
+  defp side_text(assigns) do
+    ~H"""
+    <div class="alternera-md">{AlterneraWeb.Markdown.to_html(@text, [])}</div>
+    """
+  end
+
+  @doc """
+  A change as the side-by-side view draws it: the lines before and after
+  (a long text by its lines, a list item by item), paired as
+  `{:same, line}`, `{:changed, old, new}` (either side nil when a line
+  was added or removed) and, in a text, `{:fold, lines}` for a run of
+  unchanged lines.
+  """
+  def side_rows(key, %{"from" => from, "to" => to}, fields, names) do
+    old = side_lines(key, from, fields, names)
+    new = side_lines(key, to, fields, names)
+    rows = pair(List.myers_difference(old, new), [])
+
+    if is_binary(from) or is_binary(to), do: fold(rows), else: rows
+  end
+
+  defp side_lines(_key, value, _fields, _names) when value in [nil, "", []], do: []
+
+  defp side_lines(_key, text, _fields, _names) when is_binary(text) do
+    text
+    |> String.split(~r/\r?\n/)
+    |> Enum.map(&String.trim_trailing/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp side_lines(key, list, fields, names) when is_list(list),
+    do: Enum.map(list, &value_words(key, [&1], fields, names))
+
+  defp side_lines(key, value, fields, names), do: [value_words(key, value, fields, names)]
+
+  # Removed lines next to the added ones that took their place, one for
+  # one; the rest stand against nothing.
+  defp pair([], acc), do: Enum.reverse(acc)
+
+  defp pair([{:eq, lines} | rest], acc),
+    do: pair(rest, Enum.reverse(Enum.map(lines, &{:same, &1})) ++ acc)
+
+  defp pair([{:del, old}, {:ins, new} | rest], acc), do: pair(rest, zip(old, new, acc))
+  defp pair([{:del, old} | rest], acc), do: pair(rest, zip(old, [], acc))
+  defp pair([{:ins, new} | rest], acc), do: pair(rest, zip([], new, acc))
+
+  defp zip([], [], acc), do: acc
+  defp zip([o | old], [n | new], acc), do: zip(old, new, [{:changed, o, n} | acc])
+  defp zip([o | old], [], acc), do: zip(old, [], [{:changed, o, nil} | acc])
+  defp zip([], [n | new], acc), do: zip([], new, [{:changed, nil, n} | acc])
+
+  # In a text, unchanged lines fold away: shown only beside a change.
+  defp fold(rows) do
+    rows
+    |> Enum.chunk_by(&match?({:same, _}, &1))
+    |> Enum.flat_map(fn
+      [{:same, _} | _] = same -> [{:fold, Enum.map(same, &elem(&1, 1))}]
+      changed -> changed
+    end)
+  end
+
   # A list of rows (systems, flows, data that moves) changes row by row.
   defp rows?(%{"from" => from, "to" => to}),
     do: rows_or_empty?(from) and rows_or_empty?(to) and (is_list(from) or is_list(to))
@@ -697,22 +721,19 @@ defmodule AlterneraWeb.RequestLive.Changes do
     {Enum.reject(to, &(&1 in from)), Enum.reject(from, &(&1 in to))}
   end
 
-  defp when_who(version) do
-    at = Calendar.strftime(version.inserted_at, "%-d %b, %H:%M")
-    if version.author_name, do: "#{at} · #{version.author_name}", else: at
-  end
-
   defp source_sentence(%{"kind" => "message", "label" => label}) when is_binary(label),
     do: "From #{label}."
 
   defp source_sentence(%{"kind" => "import"}), do: "Imported."
+  defp source_sentence(%{"kind" => "assistant"}), do: "By the assistant."
   defp source_sentence(_source), do: ""
 
   defp yes_sentence(%{decision_keys: [_ | _]}, [_ | _] = deciders),
-    do: " Asked #{Enum.join(deciders, " and ")} for a fresh yes."
+    do:
+      " It changes what #{Enum.join(deciders, " and ")} decided about, so they were asked again."
 
   defp yes_sentence(_version, [_ | _] = deciders),
-    do: " Did not need a yes: it changes nothing #{Enum.join(deciders, " and ")} decided about."
+    do: " No new yes: it changes nothing #{Enum.join(deciders, " and ")} decided about."
 
   defp yes_sentence(_version, []), do: ""
 
@@ -732,18 +753,30 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :request, :map, required: true
   attr :versions, :map, required: true
   attr :asks, :list, default: []
+  attr :events, :list, default: []
   attr :links, :list, default: []
   attr :tasks, :list, default: []
-  attr :draft, :map, default: nil, doc: "your draft change, when you are editing one"
   attr :fields, :list, default: []
 
-  @doc "The Versions rail card, and Not built yet with its task while something built lags."
-  def versions_card(assigns) do
+  @doc """
+  The Changes rail card (the last change, the latest build, the latest
+  yes, what is coming), and Not built yet with its task while something
+  built lags.
+  """
+  def changes_card(assigns) do
     request = assigns.request
-    now = Enum.find(assigns.versions.saved, &(&1.number == request.version))
+    last = List.first(edits(assigns.versions))
 
-    since =
-      Enum.filter(assigns.versions.saved, &((&1.number || 0) > (request.built_version || 0)))
+    built_at =
+      assigns.events
+      |> Enum.filter(&(&1.kind == :status and &1.to_status == :built))
+      |> Enum.map(& &1.inserted_at)
+      |> Enum.max(DateTime, fn -> nil end)
+
+    yes =
+      assigns.asks
+      |> Enum.filter(& &1.yes)
+      |> Enum.max_by(&(yes_at(&1.yes) || ~U[2000-01-01 00:00:00Z]), DateTime, fn -> nil end)
 
     task =
       Enum.find(assigns.tasks, fn task ->
@@ -752,54 +785,50 @@ defmodule AlterneraWeb.RequestLive.Changes do
 
     assigns =
       assign(assigns,
-        now: now,
-        since: if(request.built_version, do: since, else: []),
+        last: last,
+        built_at: built_at,
+        since: since_built(assigns.versions, request),
         task: task,
-        yeses: assigns.asks |> yeses_by_version() |> Enum.max_by(&elem(&1, 0), fn -> nil end),
+        yes: yes,
         waits: waits_for(assigns.asks)
       )
 
     ~H"""
     <div class="alternera-card" id="request-versions">
-      <h4>Versions</h4>
+      <h4>Changes</h4>
       <ul class="alternera-versions">
-        <.draft_row
-          :if={@draft}
-          request={@request}
-          draft={@draft}
-          fields={@fields}
-          asks={@asks}
-          links={@links}
-        />
         <li id="request-versions-now">
-          <span>Now</span>
+          <span>Last</span>
           <div>
-            <b>Version {@request.version}</b>
-            <small :if={@now}>
-              {day(@now.inserted_at)}{if @now.author_name, do: ", #{@now.author_name}"}{if @waits !=
-                                                                                             [],
-                                                                                           do:
-                                                                                             " · waits for a yes"}
+            <%= if @last do %>
+              <b>{day(at(@last))}</b>
+              <small>{@last.author_name || "Someone"}{if @waits != [], do: " · waits for a yes"}</small>
+            <% else %>
+              <b>No changes since it was submitted</b>
+            <% end %>
+          </div>
+        </li>
+        <li :if={@request.build_number > 0} id="request-versions-built">
+          <span>Built</span>
+          <div>
+            Version {@request.build_number}
+            <small>
+              {built_line(@built_at, @links, @since)}
             </small>
           </div>
         </li>
-        <li :if={@request.built_version} id="request-versions-built">
-          <span>Built</span>
-          <div>
-            Version {@request.built_version}
-            <small :if={@links != []}>{built_names(@links)}</small>
-          </div>
-        </li>
-        <li :if={@yeses} id="request-versions-yes">
+        <li :if={@yes} id="request-versions-yes">
           <span>Yes</span>
           <div>
-            Version {elem(@yeses, 0)}
-            <small>{Enum.join(elem(@yeses, 1), " and ")} said yes</small>
+            {@yes.decider}
+            <small>{day(yes_at(@yes.yes))}</small>
           </div>
         </li>
         <li :for={coming <- @versions.coming}>
           <span>Coming</span>
-          <div>{day(coming.starts_on)}<small>{coming.why}</small></div>
+          <div>
+            {day(coming.starts_on)}<small>{Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}</small>
+          </div>
         </li>
       </ul>
       <p class="mt-3 text-sm">
@@ -809,21 +838,21 @@ defmodule AlterneraWeb.RequestLive.Changes do
       </p>
     </div>
     <div
-      :if={@request.built_version && (@since != [] or @versions.coming != [])}
+      :if={@request.build_number > 0 && (@since != [] or @versions.coming != [])}
       class="alternera-card"
       id="request-not-built"
     >
       <h4>Not built yet</h4>
       <p class="text-sm mb-2">
         {if @since == [],
-          do: "Nothing since version #{@request.built_version}",
+          do: "Nothing since version #{@request.build_number} was built",
           else:
-            "#{count(length(@since), "change", "changes")} since version #{@request.built_version}"}{if @versions.coming !=
-                                                                                                          [],
-                                                                                                        do:
-                                                                                                          ", and #{length(@versions.coming)} coming",
-                                                                                                        else:
-                                                                                                          ""}.
+            "#{count(length(@since), "change", "changes")} since version #{@request.build_number} was built"}{if @versions.coming !=
+                                                                                                                   [],
+                                                                                                                 do:
+                                                                                                                   ", and #{length(@versions.coming)} coming",
+                                                                                                                 else:
+                                                                                                                   ""}.
       </p>
       <dl :if={@task} class="alternera-rail-props">
         <dt>Task</dt>
@@ -839,28 +868,59 @@ defmodule AlterneraWeb.RequestLive.Changes do
     """
   end
 
+  defp built_line(built_at, links, since) do
+    [
+      built_at && day(built_at),
+      links != [] && count(length(links), "thing built", "things built"),
+      since != [] && "changed since"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
+
+  @doc """
+  How far the request had got when something was built against it: the
+  version its build stamped, or the day of the change it was built as of
+  (a link names a revision, `IntakeLink.built_version`).
+  """
+  def against_words(_request, _versions, nil), do: "Not said"
+
+  def against_words(request, versions, against) do
+    cond do
+      against == request.built_version and request.build_number > 0 ->
+        "Version #{request.build_number}"
+
+      version = Enum.find(versions.saved, &(&1.number == against)) ->
+        "As it was on #{day(at(version))}"
+
+      true ->
+        "An earlier state"
+    end
+  end
+
   attr :request, :map, required: true
   attr :against, :any, default: nil
   attr :versions, :map, required: true
   attr :fields, :list, default: []
   attr :names, :map, default: %{}
 
-  @doc "What a built thing does not cover yet: the versions after its own, then the coming changes."
+  @doc "What a built thing does not cover yet: the changes after the revision it was built against, then the coming changes."
   def still_to_do(assigns) do
     against = assigns.against || 0
 
     assigns =
       assign(assigns,
         lagging:
-          assigns.versions.saved
-          |> Enum.filter(&((&1.number || 0) > against))
+          assigns.versions
+          |> edits()
+          |> Enum.filter(&(&1.number > against))
           |> Enum.sort_by(& &1.number)
       )
 
     ~H"""
     <span :if={@lagging == [] and @versions.coming == []} class="alternera-page-note">Nothing</span>
     <span :for={version <- @lagging} class="block alternera-needed">
-      Version {version.number}: {Enum.join(labels(Map.keys(version.changes), @fields), ", ")}
+      {day(at(version))}: {Enum.join(labels(Map.keys(version.changes), @fields), ", ")}
     </span>
     <span :for={coming <- @versions.coming} class="block alternera-page-note">
       Coming {day(coming.starts_on)}: {Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}

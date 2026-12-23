@@ -122,7 +122,9 @@ it works.
 recorded as people's time. **Remind** sends whoever the task is given to
 a reminder in their conversation.
 
-A task's title opens its page; **All tasks** goes back to the list. On a
+A task's title opens its page; **All tasks** goes back to the list. The
+open task is in the page's address, so the browser's Back and Forward go
+between it and the list, and a copied link opens the task. On a
 request the page takes the width of the right-hand column while it is
 open. It holds:
 
@@ -189,14 +191,15 @@ and paste its text, then
 conversation and the request is built, as of the version it is on. The
 page stays as the record of what was asked and what was built.
 
-The table of what to hand over says, in **Against**, the version each
-check was made against, marked when it is older than the request. When a
-built request [changes](requests.md#when-a-request-changes), it says
-**Not built yet** beside the new version, and the builder gets one task,
-**Bring … up to version N**, in **Waiting for you** on Work. **What was
-built** on **Result and history** lists each linked object with the
-version it is built against; **It is up to version N** marks one caught
-up, and the task is done once every one is. A coming change gives the
+The table of what to hand over says, in **Against**, how far the request
+had got when each check was made (the version, or the day of the change),
+marked when the request changed since. When a built request
+[changes](requests.md#when-a-request-changes), the change says **Not
+built yet**, and the builder gets one task, **Bring … up to date**, in
+**Waiting for you** on Work. **What was built** on **Result and
+history** lists each linked object with how far the request had got
+when it was built; **It is up to date** marks one caught up, and the
+task is done once every one is. A coming change gives the
 builder a task two weeks before its day.
 
 ## Tasks on a system and a person

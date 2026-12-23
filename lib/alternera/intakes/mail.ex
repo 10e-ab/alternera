@@ -5,7 +5,7 @@ defmodule Alternera.Intakes.Mail do
 
     * submitted: each person asked for a yes who has not said it is told
       that it waits for them (`:waiting`);
-    * a saved version that changes what they decided about: each decider
+    * a change to what they decided about: each decider
       whose yes no longer counts is told that it waits for their yes again
       (`yes_asked_again/1`, `:waiting`);
     * built: the people who decide about, look after or are told about a
@@ -65,7 +65,7 @@ defmodule Alternera.Intakes.Mail do
   defp tell(%Intake{status: :built} = intake) do
     item = %{
       subject: "Built: #{intake.title}",
-      text: "The request is built, as of version #{intake.built_version || intake.version}.",
+      text: "The request is built: version #{intake.build_number}.",
       path: "/guest/requests/#{intake.id}"
     }
 
@@ -77,16 +77,15 @@ defmodule Alternera.Intakes.Mail do
   defp tell(_intake), do: :ok
 
   @doc """
-  Tells each decider whose yes no longer counts, after a saved version
-  changed what they decided about, that the request waits for their yes
-  again. Runs like `status_changed/2`: in a task, never failing the save.
+  Tells each decider whose yes no longer counts, after a change to what
+  they decided about, that the request waits for their yes again. Runs like `status_changed/2`: in a task, never failing the save.
   """
   def yes_asked_again(%Intake{} = intake) do
     work = fn ->
       item = %{
         subject: "Waiting for your yes again: #{intake.title}",
         text:
-          "Version #{intake.version} changes what you said yes to. The changes are on the request.",
+          "The request changed what you said yes to. What changed since your yes is on the request.",
         path: "/guest/requests/#{intake.id}",
         reply_to: MailAddresses.for_request(intake.tenant_id, intake)
       }

@@ -11,12 +11,11 @@ defmodule AlterneraWeb.GuestLive.Request do
   **Ask a question first** and **No** add the note to the conversation
   (a no needs a reason). Every write goes through `GuestLive.Scope`.
 
-  When a saved version changes what they said yes to, their yes no longer
-  counts and the page opens on a change since their yes
-  (`Scope.since_yes/2`): what changes their decision first, everything
-  else that changed since for reading only, and **Yes to version N** or
-  **Not this** (a sentence to the request's conversation; the version
-  stays saved). A guest sees saved versions only, never a draft change.
+  When a change touches what they said yes to, their yes no longer counts
+  and the page opens on a change since their yes (`Scope.since_yes/2`):
+  what changes their decision first, everything else that changed since
+  for reading only, and **Yes, as it is now** or **Not this** (a sentence
+  to the request's conversation; the change stays).
   """
 
   use AlterneraWeb, :live_view
@@ -242,7 +241,8 @@ defmodule AlterneraWeb.GuestLive.Request do
               <div class="px-[18px] py-3.5 border-b border-gray-200 dark:border-gray-700">
                 <b class="text-base">{@request.title}: a change since you said yes</b>
                 <span class="block text-sm alternera-page-sub">
-                  You said yes to version {@since_yes.from}. Version {@since_yes.to} changes what you decided about. Everything else that changed since then is listed below it, for reading only.
+                  You said yes{if @since_yes.since,
+                    do: " on #{Calendar.strftime(@since_yes.since, "%-d %b")}"}. Since then the request changed what you decided about. Everything else that changed since your yes is listed below it, for reading only.
                 </span>
               </div>
               <div class="px-[18px] py-3.5 grid gap-3 text-sm">
@@ -284,8 +284,8 @@ defmodule AlterneraWeb.GuestLive.Request do
                   id={"guest-yes-version-#{ask.system_id}"}
                 >
                   {if length(@open_asks) == 1,
-                    do: "Yes to version #{@request.version}",
-                    else: "Yes to version #{@request.version} for #{ask.system}"}
+                    do: "Yes, as it is now",
+                    else: "Yes for #{ask.system}, as it is now"}
                 </button>
               </form>
               <p :if={@error} class="text-sm text-red-700 dark:text-red-300 px-[18px] pb-3">
@@ -516,7 +516,8 @@ defmodule AlterneraWeb.GuestLive.Request do
           → <ins class="no-underline font-semibold">{Alternera.Intakes.Markdown.plain(@row.to)}</ins>
         <% end %>
         <div :if={@row.by} class="alternera-change-src">
-          Version {@row.by.number}{if @row.by.author_name, do: ", #{@row.by.author_name}"}{if @row.by.why,
+          Changed {Calendar.strftime(@row.by.applied_at || @row.by.inserted_at, "%-d %b")}{if @row.by.author_name,
+            do: ", #{@row.by.author_name}"}{if @row.by.why,
             do: ": “#{@row.by.why}”"}
         </div>
       </div>

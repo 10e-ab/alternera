@@ -40,9 +40,6 @@ defmodule AlterneraWeb.Components.SideNav do
     attr :group, :string, required: true
     attr :count, :any, doc: "a count shown beside the label; nil shows none"
 
-    attr :drafted, :boolean,
-      doc: "a pencil after the label: the entry holds an answer of your unsaved draft change"
-
     attr :mark, :atom,
       doc:
         "a dot before the label, as in `<.alternera_tabs>`: `:done` or `:missing`; nil shows none"
@@ -99,12 +96,6 @@ defmodule AlterneraWeb.Components.SideNav do
                 <span class="truncate">
                   {tab.label}<span :if={tab[:mark] == :missing} class="sr-only">, something missing</span>
                 </span>
-                <span
-                  :if={tab[:drafted]}
-                  class="hero-pencil-square w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-blue-400"
-                  title="Holds your draft change"
-                  aria-label="holds your draft change"
-                ></span>
               </span>
               <span
                 :if={tab[:count]}

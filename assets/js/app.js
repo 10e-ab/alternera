@@ -54,6 +54,7 @@ import TimeAddress from "./hooks/time_address";
 import EditorColumns from "./hooks/editor_columns";
 import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
+import ChangesView from "./hooks/changes_view";
 import PipelineFolds from "./hooks/pipeline_folds";
 import FlowCanvas from "./hooks/flow_canvas";
 import FlowBoxClamp from "./hooks/flow_box_clamp";
@@ -2323,6 +2324,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     EditorColumns: EditorColumns,
     EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,
+    ChangesView: ChangesView,
     PipelineFolds: PipelineFolds,
     FlowCanvas: FlowCanvas,
     FlowBoxClamp: FlowBoxClamp,

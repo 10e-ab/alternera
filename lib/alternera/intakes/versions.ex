@@ -1,53 +1,51 @@
 defmodule Alternera.Intakes.Versions do
   @moduledoc """
-  A request that keeps changing: its draft change, its versions and its
-  coming changes, shared by the request page, the MCP tools, accepted
-  suggestions, the import and `Workers.ComingChangesWorker`.
+  A request that keeps changing: its history and its coming changes,
+  shared by the request page, the MCP tools, accepted suggestions, the
+  import and `Workers.ComingChangesWorker`.
 
-  ## The draft change
+  ## Writing
 
   Before the first submit the whole request is a draft and is written
-  directly (`Submissions.save/4`). After it, `put/4` gathers changes in the
-  request's one draft change (`IntakeDraftChange`): kept between sittings
-  until `save/3` makes it a version or `discard/2` throws it away. Whoever
-  may change the request (its requester, its builder, a tenant admin)
-  joins it by changing an answer, and is named on that answer. A value put
-  back to the saved one leaves the draft (`undo/3` does that for one key);
-  a draft with nothing left in it is gone.
+  directly (`Submissions.save/4`), without a history. After it, `write/4`
+  writes a change to the request at once, whoever makes it: its requester,
+  its builder, a tenant admin or the assistant working for one of them.
+  Nothing waits to be saved or approved, and no reason is asked for.
 
-  Everything that reads the request (the deciders, the assistant,
-  releases, guests) reads `Intake.answers`, the saved version. Only the
-  editors see the draft, through `view/2`.
+  Every write after the first submit is kept as a revision
+  (`IntakeVersion`, through the request's `:apply_version` action and
+  `Changes.RecordVersion`): what each key was before and after, who
+  changed it and when. One person's changes within `group_minutes/0`
+  minutes fold into one revision, unless something happened to the
+  request in between (its status moved, a yes was given). The revision
+  numbers are internal: they order the history and tie a yes, a link and
+  a build to the request as it was. People see dates, and a version
+  number only where the request was built (`Intake.build_number`, stamped
+  by `Changes.StampBuilt`).
 
-  ## Versions and coming changes
+  ## Coming changes
 
-  `save/3` (the draft) and `save_changes/4` (an accepted suggestion, an
-  MCP call) make the next version at once, through the request's
-  `:apply_version` action, which records it (`Changes.RecordVersion`). With
-  a `starts_on` day after today they make a coming change instead: no
-  number, nothing changes yet, and `apply_due/1` makes it the next version
-  on its day. A coming change made from a draft takes the draft's values;
-  on its day it changes only what it named, over the request as it is then.
+  A write with a `starts_on` day after today makes a coming change
+  instead: nothing changes yet, and `apply_due/1` writes it on its day,
+  only what it named, over the request as it is then.
 
-  After a version is saved:
+  ## After a write
 
     * when it changes what the type marks "changes the decision"
       (`IntakeTypeVersion.decision_keys`, the systems and the data that
-      moves by default), the deciders are asked for a fresh yes
-      (`Intakes.Mail.yes_asked_again/1`); their earlier yes no longer
-      counts (`Intakes.Owners`), and a release built against it waits for
-      it (`Intakes.ReleaseGate`);
+      moves by default), the deciders whose yes it makes stale are asked
+      again (`Intakes.Mail.yes_asked_again/1`); their earlier yes no
+      longer counts (`Intakes.Owners`), and a release built against it
+      waits for it (`Intakes.ReleaseGate`);
     * when something was built from the request, its builder gets a task
-      to bring it up to the new version (one open task per request, moved
-      to the newest version).
+      to bring it up to date (one open task per request, moved to the
+      newest revision).
 
   A coming change gives the builder a task `@ahead_days` days before its
   day (at once when that is already past).
 
   Every call runs as `actor`: a write is refused unless the actor may
-  change the request (`Intake`'s `:apply_version` policy), and an assistant
-  conversation's key never writes or reads a draft: the assistant suggests
-  changes on messages instead.
+  change the request (`Intake`'s `:apply_version` policy).
   """
 
   require Ash.Query
@@ -56,7 +54,6 @@ defmodule Alternera.Intakes.Versions do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.Intake
-  alias Alternera.Intakes.IntakeDraftChange
   alias Alternera.Intakes.IntakeTypeVersion
   alias Alternera.Intakes.IntakeVersion
   alias Alternera.Intakes.Mail
@@ -80,8 +77,8 @@ defmodule Alternera.Intakes.Versions do
 
   @ahead_days 14
 
-  # Days a draft change waits untouched before it waits on its starter.
-  @stale_draft_days 14
+  # One person's changes within this many minutes fold into one revision.
+  @group_minutes 30
 
   @doc "The keys of a request's parts that are not answers, each to its attribute."
   def parts, do: @parts
@@ -89,34 +86,8 @@ defmodule Alternera.Intakes.Versions do
   @doc "How many days before its day a coming change gives the builder a task."
   def ahead_days, do: @ahead_days
 
-  @doc "Days a draft change waits untouched before it waits on whoever started it."
-  def stale_draft_days, do: @stale_draft_days
-
-  @doc """
-  The ids of the requests whose draft change `user_id` started and nobody
-  touched for `stale_draft_days/0` days, read as `actor`: they wait on
-  their starter (Work's "Waiting for you", People's "Waiting on them").
-  """
-  @spec stale_drafts(String.t(), term(), String.t()) :: MapSet.t()
-  def stale_drafts(tenant_id, actor, user_id) do
-    before = DateTime.add(DateTime.utc_now(), -@stale_draft_days, :day)
-
-    IntakeDraftChange
-    |> Ash.Query.filter(started_by_id == ^user_id and updated_at < ^before)
-    |> Ash.Query.select([:intake_id])
-    |> Ash.read(actor: actor, tenant: tenant_id)
-    |> case do
-      {:ok, drafts} ->
-        MapSet.new(drafts, & &1.intake_id)
-
-      {:error, error} ->
-        Logger.error(
-          "Requests: failed to read the draft changes of #{user_id}: #{inspect(error)}"
-        )
-
-        MapSet.new()
-    end
-  end
+  @doc "Minutes within which one person's changes fold into one revision."
+  def group_minutes, do: @group_minutes
 
   @doc "A key's name on screen: a part's, or the field's label."
   @spec label(String.t(), [map()]) :: String.t()
@@ -136,220 +107,47 @@ defmodule Alternera.Intakes.Versions do
     end
   end
 
-  # ---- The draft change ---------------------------------------------------
-
-  @doc "The request's draft change, or nil; `{:ok, nil}` for a reader who may not change it."
-  @spec draft(Intake.t(), term()) :: {:ok, IntakeDraftChange.t() | nil} | {:error, term()}
-  def draft(%Intake{} = intake, actor) do
-    if assistant?(actor) do
-      {:ok, nil}
-    else
-      IntakeDraftChange
-      |> Ash.Query.filter(intake_id == ^intake.id)
-      |> Ash.read_one(actor: actor, tenant: intake.tenant_id)
-    end
-  end
-
-  @doc """
-  The request as an editor sees it with its draft change over the saved
-  version: every drafted key set to its draft value.
-  """
-  @spec view(Intake.t(), IntakeDraftChange.t() | nil) :: Intake.t()
-  def view(intake, nil), do: intake
-
-  def view(intake, %IntakeDraftChange{values: values}) do
-    Enum.reduce(values, intake, fn {key, value}, acc ->
-      case Map.fetch(@parts, key) do
-        {:ok, attribute} -> Map.put(acc, attribute, value)
-        :error -> %{acc | answers: Map.put(acc.answers || %{}, key, value)}
-      end
-    end)
-  end
-
-  @doc """
-  Puts `values` (key => new value) into the request's draft change as
-  `actor`, starting it when there is none. A value equal to the saved one
-  leaves the draft; a draft left empty is gone. `{:ok, draft | nil}`.
-  """
-  @spec put(Intake.t(), term(), map()) :: {:ok, IntakeDraftChange.t() | nil} | {:error, term()}
-  def put(%Intake{} = intake, actor, values) when is_map(values) do
-    with :ok <- may_change(intake, actor),
-         :ok <- versioned(intake),
-         {:ok, draft} <- draft(intake, actor) do
-      now = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-      mark = %{"by" => name(actor), "by_id" => user_id(actor), "at" => now}
-      {old_values, old_marks} = if draft, do: {draft.values, draft.marks}, else: {%{}, %{}}
-
-      {new_values, new_marks} =
-        Enum.reduce(values, {old_values, old_marks}, fn {key, value}, {vals, marks} ->
-          key = to_string(key)
-
-          if same?(value(intake, key), value),
-            do: {Map.delete(vals, key), Map.delete(marks, key)},
-            else: {Map.put(vals, key, value), Map.put(marks, key, mark)}
-        end)
-
-      write_draft(intake, draft, new_values, new_marks, actor)
-    end
-  end
-
-  @doc "Takes `key` back out of the draft change (Undo on one answer)."
-  @spec undo(Intake.t(), term(), String.t()) ::
-          {:ok, IntakeDraftChange.t() | nil} | {:error, term()}
-  def undo(%Intake{} = intake, actor, key) do
-    with :ok <- may_change(intake, actor),
-         {:ok, draft} <- draft(intake, actor) do
-      case draft do
-        nil ->
-          {:ok, nil}
-
-        draft ->
-          write_draft(
-            intake,
-            draft,
-            Map.delete(draft.values, key),
-            Map.delete(draft.marks, key),
-            actor
-          )
-      end
-    end
-  end
-
-  @doc "Throws the draft change away."
-  @spec discard(Intake.t(), term()) :: :ok | {:error, term()}
-  def discard(%Intake{} = intake, actor) do
-    with :ok <- may_change(intake, actor),
-         {:ok, draft} <- draft(intake, actor) do
-      drop_draft(intake, draft)
-    end
-  end
-
-  defp write_draft(_intake, nil, values, _marks, _actor) when map_size(values) == 0,
-    do: {:ok, nil}
-
-  defp write_draft(intake, draft, values, _marks, _actor) when map_size(values) == 0 do
-    with :ok <- drop_draft(intake, draft), do: {:ok, nil}
-  end
-
-  defp write_draft(intake, nil, values, marks, actor) do
-    IntakeDraftChange
-    |> Ash.create(
-      %{intake_id: intake.id, values: values, marks: marks, started_by_id: user_id(actor)},
-      actor: SystemActor.new(),
-      tenant: intake.tenant_id
-    )
-    |> case do
-      {:ok, draft} ->
-        {:ok, draft}
-
-      {:error, error} ->
-        # Another editor may have started the draft a moment before (one
-        # draft per request): join theirs instead of failing.
-        case draft(intake, actor) do
-          {:ok, %IntakeDraftChange{} = draft} ->
-            Logger.info(
-              "Requests: joined the draft change of #{intake.id} started meanwhile: #{inspect(error)}"
-            )
-
-            write_draft(
-              intake,
-              draft,
-              Map.merge(draft.values, values),
-              Map.merge(draft.marks, marks),
-              actor
-            )
-
-          _ ->
-            Logger.error(
-              "Requests: failed to start the draft change of #{intake.id}: #{inspect(error)}"
-            )
-
-            {:error, error}
-        end
-    end
-  end
-
-  defp write_draft(intake, draft, values, marks, _actor) do
-    Ash.update(draft, %{values: values, marks: marks},
-      actor: SystemActor.new(),
-      tenant: intake.tenant_id
-    )
-  end
-
-  defp drop_draft(_intake, nil), do: :ok
-
-  defp drop_draft(intake, draft) do
-    case Ash.destroy(draft, actor: SystemActor.new(), tenant: intake.tenant_id) do
-      :ok ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "Requests: failed to drop the draft change of #{intake.id}: #{inspect(error)}"
-        )
-
-        {:error, error}
-    end
-  end
-
   # ---- Saving --------------------------------------------------------------
 
   @doc """
-  Saves the request's draft change. `opts`: `:why` (required), `:starts_on`
-  (a `Date`; a day after today makes it a coming change), `:source`.
-  `{:ok, %{intake:, version:}}` for a version, `{:ok, %{intake:, coming:}}`
-  for a coming change.
+  Writes `values` (key => new value: an answer's key or one of
+  `parts/0`) to the request at once as `actor`. `opts`: `:why` (optional),
+  `:starts_on` (a `Date`; a day after today makes it a coming change),
+  `:source` (`%{"kind" => "message", "message_id" => id}` for an accepted
+  suggestion; the assistant's writes are `"assistant"`, the rest
+  `"person"`). `{:ok, %{intake:, version:}}`, the version nil when
+  nothing differed; `{:ok, %{intake:, coming:}}` for a coming change.
   """
-  @spec save(Intake.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
-  def save(%Intake{} = intake, actor, opts) do
-    with {:ok, draft} <- draft(intake, actor),
-         {:ok, draft} <- present(draft),
-         {:ok, result} <- save_values(intake, actor, draft.values, draft.marks, opts) do
-      # The change is saved: a draft that would not go (drop_draft logs
-      # it) must not make the caller save it again.
-      _ = drop_draft(intake, draft)
-      {:ok, result}
-    end
-  end
-
-  @doc """
-  Saves `values` (key => new value) as a version at once, without the
-  draft change: an accepted suggestion (`source: %{"kind" => "message",
-  "message_id" => id}`), an MCP call. Same `opts` as `save/3`.
-  """
-  @spec save_changes(Intake.t(), term(), map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def save_changes(%Intake{} = intake, actor, values, opts) do
-    mark = %{"by" => name(actor), "by_id" => user_id(actor)}
-    marks = Map.new(values, fn {key, _} -> {to_string(key), mark} end)
+  @spec write(Intake.t(), term(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def write(%Intake{} = intake, actor, values, opts \\ []) when is_map(values) do
     values = Map.new(values, fn {key, value} -> {to_string(key), value} end)
-    save_values(intake, actor, values, marks, opts)
-  end
-
-  defp present(nil), do: {:error, "there is no draft change to save"}
-  defp present(draft), do: {:ok, draft}
-
-  defp save_values(intake, actor, values, marks, opts) do
+    mark = %{"by" => name(actor), "by_id" => user_id(actor)}
+    marks = Map.new(values, fn {key, _} -> {key, mark} end)
     why = opts |> Keyword.get(:why) |> trim()
     starts_on = Keyword.get(opts, :starts_on)
     today = Keyword.get(opts, :today, Date.utc_today())
+    source = opts[:source] || default_source(actor)
 
-    cond do
-      why in [nil, ""] ->
-        {:error, "say why it changed"}
+    with :ok <- may_change(intake, actor),
+         :ok <- versioned(intake) do
+      cond do
+        changed(intake, values) == %{} ->
+          {:ok, %{intake: intake, version: nil}}
 
-      changed(intake, values) == %{} ->
-        {:error, "nothing in it differs from the saved version"}
+        match?(%Date{}, starts_on) and Date.after?(starts_on, today) ->
+          coming(intake, actor, values, marks, blank(why), starts_on, source, today)
 
-      match?(%Date{}, starts_on) and Date.after?(starts_on, today) ->
-        coming(intake, actor, values, marks, why, starts_on, opts[:source], today)
-
-      true ->
-        apply_values(intake, actor, values, marks,
-          why: why,
-          source: opts[:source] || %{"kind" => "person"}
-        )
+        true ->
+          apply_values(intake, actor, values, marks, why: blank(why), source: source)
+      end
     end
   end
+
+  defp default_source(actor),
+    do: if(assistant?(actor), do: %{"kind" => "assistant"}, else: %{"kind" => "person"})
+
+  defp blank(""), do: nil
+  defp blank(why), do: why
 
   defp changed(intake, values),
     do:
@@ -372,8 +170,7 @@ defmodule Alternera.Intakes.Versions do
         coming_id: opts[:coming_id]
       })
 
-    with :ok <- not_assistant(actor),
-         {:ok, saved} <-
+    with {:ok, saved} <-
            Ash.update(intake, params,
              action: :apply_version,
              actor: actor,
@@ -419,9 +216,7 @@ defmodule Alternera.Intakes.Versions do
         {key, %{"from" => value(intake, key), "to" => to, "by" => get_in(marks, [key, "by"])}}
       end
 
-    with :ok <- may_change(intake, actor),
-         :ok <- versioned(intake),
-         {:ok, coming} <-
+    with {:ok, coming} <-
            Ash.create(
              IntakeVersion,
              %{
@@ -560,15 +355,19 @@ defmodule Alternera.Intakes.Versions do
 
   # ---- After a save --------------------------------------------------------
 
-  defp after_save(_before, saved, version) do
-    if version.decision_keys != [] and saved.status not in [:draft, :declined],
-      do: Mail.yes_asked_again(saved)
+  # The deciders are asked again only when this write made their yes
+  # stale: a change folded into a revision that already did asks nobody
+  # twice.
+  defp after_save(before, saved, version) do
+    if (saved.decision_version || 0) > (before.decision_version || 0) and
+         saved.status not in [:draft, :declined],
+       do: Mail.yes_asked_again(saved)
 
     if built_something?(saved), do: task_to_bring_up(saved, version)
     :ok
   end
 
-  @doc "Whether something was built from the request, so a new version is not built yet."
+  @doc "Whether something was built from the request, so a later change is not built yet."
   @spec built_something?(Intake.t()) :: boolean()
   def built_something?(%Intake{} = intake) do
     intake.status in [:in_progress, :built] or intake.built_version != nil or
@@ -581,9 +380,10 @@ defmodule Alternera.Intakes.Versions do
     |> Ash.exists?(actor: SystemActor.new(), tenant: intake.tenant_id)
   end
 
-  # One open task per request brings what was built up to the newest version.
+  # One open task per request brings what was built up to date, moved to
+  # the newest revision.
   defp task_to_bring_up(intake, version) do
-    title = "Bring #{built_name(intake)} up to version #{version.number}"
+    title = "Bring #{built_name(intake)} up to date"
 
     Alternera.Work.Task
     |> Ash.Query.filter(
@@ -603,7 +403,7 @@ defmodule Alternera.Intakes.Versions do
           Alternera.Work.Task,
           %{
             title: title,
-            notes: "Version #{version.number} of the request was saved: #{version.why}",
+            notes: changed_note(intake, version),
             intake_id: intake.id,
             assignee_user_id: intake.assignee_id,
             request_version: version.number
@@ -626,6 +426,18 @@ defmodule Alternera.Intakes.Versions do
     end
   end
 
+  defp changed_note(intake, version) do
+    built =
+      if (intake.build_number || 0) > 0,
+        do: "version #{intake.build_number} was built",
+        else: "it was built"
+
+    case version.why do
+      nil -> "The request changed after #{built}."
+      why -> "The request changed after #{built}: #{why}"
+    end
+  end
+
   defp maybe_task_ahead(intake, %IntakeVersion{task_made: false} = coming, today) do
     if Date.compare(Date.add(coming.starts_on, -@ahead_days), today) != :gt do
       day = Calendar.strftime(coming.starts_on, "%-d %b")
@@ -635,7 +447,9 @@ defmodule Alternera.Intakes.Versions do
                Alternera.Work.Task,
                %{
                  title: "Get #{built_name(intake)} ready for the change on #{day}",
-                 notes: "A coming change of the request starts on #{day}: #{coming.why}",
+                 notes:
+                   "A coming change of the request starts on #{day}" <>
+                     if(coming.why, do: ": #{coming.why}", else: "."),
                  intake_id: intake.id,
                  assignee_user_id: intake.assignee_id,
                  due_on: coming.starts_on,
@@ -853,7 +667,7 @@ defmodule Alternera.Intakes.Versions do
 
   # ---- Who may ------------------------------------------------------------
 
-  @doc "Whether `actor` may change the request (join or save its draft change)."
+  @doc "Whether `actor` may change the request."
   @spec may_change?(Intake.t(), term()) :: boolean()
   def may_change?(intake, actor), do: may_change(intake, actor) == :ok
 
@@ -862,21 +676,12 @@ defmodule Alternera.Intakes.Versions do
       match?(%{system: true}, actor) ->
         :ok
 
-      assistant?(actor) ->
-        {:error, "the assistant suggests changes on messages; a person saves them"}
-
       Ash.can?({intake, :apply_version}, actor, tenant: intake.tenant_id) ->
         :ok
 
       true ->
         {:error, "only its requester, its builder or a tenant admin can change this request"}
     end
-  end
-
-  defp not_assistant(actor) do
-    if assistant?(actor),
-      do: {:error, "the assistant suggests changes on messages; a person saves them"},
-      else: :ok
   end
 
   defp versioned(%Intake{version: version}) when version >= 1, do: :ok

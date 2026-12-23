@@ -201,16 +201,6 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   def handle_event("apply", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.apply_suggestion/3, "applied")
 
-  def handle_event("change_first", %{"message" => id, "suggestion" => suggestion}, socket),
-    do:
-      settle(
-        socket,
-        id,
-        suggestion,
-        &Threads.apply_suggestion(&1, &2, &3, first: true),
-        "put in the draft change"
-      )
-
   def handle_event("dismiss", %{"message" => id, "suggestion" => suggestion}, socket),
     do: settle(socket, id, suggestion, &Threads.dismiss_suggestion/3, "dismissed")
 
@@ -480,17 +470,17 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp present?(value), do: not Versions.same?(value, nil)
 
-  # What Apply does: on a draft it sets the answer; after the first submit
-  # it saves the next version, or a coming one on the suggestion's day.
+  # What Apply does: it writes the answer at once, or on the suggestion's
+  # day when that is ahead (a coming change).
   defp apply_label(%{version: 0}, _suggestion), do: "Apply"
 
-  defp apply_label(request, suggestion) do
+  defp apply_label(_request, suggestion) do
     with day when is_binary(day) <- suggestion["starts_on"],
          {:ok, date} <- Date.from_iso8601(day),
          true <- Date.after?(date, Date.utc_today()) do
-      "Save as coming, #{Calendar.strftime(date, "%-d %b")}"
+      "Apply on #{Calendar.strftime(date, "%-d %b")}"
     else
-      _ -> "Make it version #{request.version + 1}"
+      _ -> "Apply"
     end
   end
 
@@ -687,18 +677,6 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               {apply_label(@request, suggestion)}
             </button>
             <button
-              :if={@request.version > 0}
-              type="button"
-              id={"change-first-#{suggestion["id"]}"}
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-              phx-click="change_first"
-              phx-target={@myself}
-              phx-value-message={message.id}
-              phx-value-suggestion={suggestion["id"]}
-            >
-              Change it first
-            </button>
-            <button
               type="button"
               id={"dismiss-#{suggestion["id"]}"}
               class="alternera-link-btn"
@@ -738,7 +716,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             :if={elem(@subject, 0) == :intake and message.kind not in [:assistant]}
             id={"ask-about-#{message.id}"}
             label="What does this change?"
-            text={"Read message #{message.id} on the request (intake #{elem(@subject, 1)}) and suggest the answers it changes with suggest_answers. Do not change the request yourself."}
+            text={"Read message #{message.id} on the request (intake #{elem(@subject, 1)}), change the answers it changes with update_intake, and say what you changed."}
           />
           <button
             :if={can_delete?(message, @current_user, @can_admin)}

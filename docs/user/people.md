@@ -38,12 +38,11 @@ outside contact, what kind of contact they are), what they have a say about
 waiting on them, when they were last heard from, and their access.
 
 **Waiting on them** counts the tasks given to them, or to their login, that
-are not done, the requests that wait for their yes (a yes to an earlier
-version does not count once a change to what they decide about is
-saved), the requests they asked for that wait for their answer, and the
-[draft changes](requests.md#when-a-request-changes) their login started
-and left untouched for two weeks: "1 task, 1 yes", "2 tasks, late" (a
-task's due day has passed), "1 draft change", or **Nothing**. **Last heard from** is the
+are not done, the requests that wait for their yes (a yes no longer
+counts once [a later change](requests.md#when-a-request-changes) touches
+what they decide about), and the requests they asked for that wait for
+their answer: "1 task, 1 yes", "2 tasks, late" (a task's due day has
+passed), or **Nothing**. **Last heard from** is the
 newest message they said, anywhere, and how: "Today, in Alternera", "10
 Dec, by mail", "on a call", "in a meeting", "in a chat"; **-** when they
 have said nothing yet. The assistant's own messages do not count.
@@ -121,8 +120,7 @@ to anyone but you is part of licensing as well.
 The panel on the right shows how to reach the person (mail, phone and
 when), edited in place; **Waiting on …**, when something is: each task (it
 opens the **Tasks** tab), each yes a request waits for, each answer a
-request needs and each draft change left untouched, which open the
-request; and the details: where they work, what they do, who
+request needs, which open the request; and the details: where they work, what they do, who
 stands in while they are away, the absence itself, when they were added and
 who changed the record last.
 

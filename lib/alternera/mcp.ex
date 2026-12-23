@@ -1488,23 +1488,15 @@ defmodule Alternera.Mcp do
     end
 
     tool :update_intake, Alternera.Mcp.IntakeTools, :update_intake do
-      description "Fill in a draft, or change a submitted request through its draft change: merge answers and see which required fields are missing. Never submits."
+      description "Fill in or change a request, written at once (a coming change with starts_on): merge answers and see which required fields are missing. Never submits."
     end
 
     tool :submit_intake, Alternera.Mcp.IntakeTools, :submit_intake do
-      description "Submit a draft intake: it becomes version 1."
+      description "Submit a draft intake."
     end
 
-    tool :list_request_versions, Alternera.Mcp.IntakeTools, :list_request_versions do
-      description "A request's versions, coming changes and draft change."
-    end
-
-    tool :save_request_change, Alternera.Mcp.IntakeTools, :save_request_change do
-      description "Save a request's draft change as a version, or as a coming change with starts_on."
-    end
-
-    tool :discard_request_change, Alternera.Mcp.IntakeTools, :discard_request_change do
-      description "Throw away a request's draft change."
+    tool :list_request_changes, Alternera.Mcp.IntakeTools, :list_request_changes do
+      description "A request's changes since its first submit, and its coming changes."
     end
 
     tool :change_intake_status, Alternera.Mcp.IntakeTools, :change_intake_status do

@@ -95,7 +95,7 @@ defmodule Alternera.Mcp.ConversationTools do
     end
 
     action :suggest_answers, :map do
-      description "Suggest the answers a message on a request changes. Each shows under the message for a person to apply or dismiss; nothing changes until they do; on a submitted request applying one saves a version."
+      description "Suggest the answers a message on a request changes. Each shows under the message for a person to apply or dismiss; nothing changes until they do."
 
       argument :message, :string, allow_nil?: false, description: "The message's id"
 

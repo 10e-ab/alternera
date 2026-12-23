@@ -52,9 +52,9 @@ defmodule Alternera.Intakes.Flow do
   def allowed?(from, to), do: to in next(from)
 
   @doc """
-  Whether the answers are written directly (a draft before its first
-  submit); otherwise a change goes through the draft change and is saved
-  as a version.
+  Whether the answers are written without a history (a draft before its
+  first submit); after it every change is written through
+  `Intakes.Versions.write/4` and kept.
   """
   @spec direct?(atom()) :: boolean()
   def direct?(status), do: status == :draft
@@ -63,15 +63,17 @@ defmodule Alternera.Intakes.Flow do
   @spec submittable?(atom()) :: boolean()
   def submittable?(status), do: status == :draft
 
-  @doc "A status's name on screen; `built_version` adds the version it was built as of."
+  @doc "A status's name on screen; `build_number` (from 1) adds the version its build stamped."
   @spec label(atom() | String.t(), pos_integer() | nil) :: String.t()
-  def label(status, built_version \\ nil)
+  def label(status, build_number \\ nil)
 
-  def label(status, built_version) when is_binary(status),
-    do: label(parse(status) || status, built_version)
+  def label(status, build_number) when is_binary(status),
+    do: label(parse(status) || status, build_number)
 
-  def label(:built, version) when is_integer(version), do: "Built · version #{version}"
-  def label(status, _built_version), do: Map.get(@labels, status, to_string(status))
+  def label(:built, number) when is_integer(number) and number > 0,
+    do: "Built · version #{number}"
+
+  def label(status, _build_number), do: Map.get(@labels, status, to_string(status))
 
   @doc "A status named in text, or nil."
   @spec parse(term()) :: atom() | nil

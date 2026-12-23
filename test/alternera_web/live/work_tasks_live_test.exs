@@ -146,14 +146,27 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
     assert has_element?(view, "#request-rail")
 
+    # Opening a task is a step in the browser's history: it is in the address.
     view |> element("#open-#{task.id}") |> render_click()
+    assert_patch(view, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
     assert has_element?(view, "#request-tasks-task-title", "Get a key")
     # The task takes the right-hand column's width.
     refute has_element?(view, "#request-rail")
-    # Going to the section it is already on keeps the task open and wide.
+
+    # Back to the list (the address without the task) closes it, and
+    # Forward opens it again.
     render_patch(view, "/requests/#{ctx.request.id}?tab=work")
+    refute has_element?(view, "#request-tasks-task-title")
+    assert has_element?(view, "#request-rail")
+    render_patch(view, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
     assert has_element?(view, "#request-tasks-task-title", "Get a key")
-    refute has_element?(view, "#request-rail")
+
+    # All tasks takes the task out of the address.
+    view |> element("#request-tasks-task-back") |> render_click()
+    assert_patch(view, "/requests/#{ctx.request.id}?tab=work")
+    refute has_element?(view, "#request-tasks-task-title")
+    view |> element("#open-#{task.id}") |> render_click()
+    assert_patch(view, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
 
     view
     |> form("#request-tasks-task-add-step", %{step: %{text: "A test key works"}})

@@ -97,19 +97,15 @@ defmodule AlterneraWeb.WorkLive.Filter do
 
   @doc """
   Who a request waits for, for the user looking: `:you`, `:others`,
-  `:building` or `:closed`. `ctx` carries `user`, `can_admin` and `stale`
-  (the ids of requests with a draft change of the user's left for two
-  weeks, which waits for them).
+  `:building` or `:closed`. `ctx` carries `user` and `can_admin`.
   """
-  def waiting(request, %{user: user, can_admin: can_admin, stale: stale}) do
+  def waiting(request, %{user: user, can_admin: can_admin}) do
     builder? = request.assignee_id == user.id or (can_admin and is_nil(request.assignee_id))
     requester? = request.requester_id == user.id
 
-    cond do
-      MapSet.member?(stale, request.id) -> :you
-      request.status == :built and not_built?(request) -> if(builder?, do: :you, else: :building)
-      true -> waiting_for(request.status, builder?, requester?)
-    end
+    if request.status == :built and not_built?(request),
+      do: if(builder?, do: :you, else: :building),
+      else: waiting_for(request.status, builder?, requester?)
   end
 
   defp waiting_for(:draft, _builder?, requester?), do: if(requester?, do: :you, else: :others)
@@ -118,7 +114,7 @@ defmodule AlterneraWeb.WorkLive.Filter do
   defp waiting_for(:in_progress, _builder?, _requester?), do: :building
   defp waiting_for(_status, _builder?, _requester?), do: :closed
 
-  @doc "Built, and a version saved since that is not built yet."
+  @doc "Built, and changed since, so the change is not built yet."
   def not_built?(request),
     do: request.status == :built and request.version > (request.built_version || 0)
 
@@ -127,14 +123,14 @@ defmodule AlterneraWeb.WorkLive.Filter do
 
   @doc """
   The `Submissions.list/3` filters of the page's filters. `ctx` carries
-  `user`, `can_admin`, `stale` and `today`; with `whose_only`, only the
+  `user`, `can_admin` and `today`; with `whose_only`, only the
   Whose choice (the tab's count and the "of M").
   """
   def request_filters(filters, ctx, whose_only \\ false) do
     whose =
       case filters["whose"] do
         "everyone" -> nil
-        "waiting" -> {:waiting, ctx.user.id, ctx.can_admin, MapSet.to_list(ctx.stale)}
+        "waiting" -> {:waiting, ctx.user.id, ctx.can_admin}
         _mine -> {:mine, ctx.user.id, ctx.can_admin}
       end
 

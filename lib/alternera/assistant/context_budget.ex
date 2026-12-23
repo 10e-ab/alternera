@@ -180,8 +180,10 @@ defmodule Alternera.Assistant.ContextBudget do
     # change), a suggestion's starts_on, and update_intake writing the
     # draft change after the first submit, with descriptions cut to the
     # minimum; about 1,000 bytes (200,940 and 239,345 measured).
-    # save_request_change and discard_request_change are a person's call
-    # and not offered (`ToolScope`).
+    # (On 2026-12-23 the draft change went: update_intake writes at once
+    # with starts_on and why, list_request_versions became
+    # list_request_changes, and save_request_change and
+    # discard_request_change are gone.)
     # 201,600 and 240,000 on 2026-12-20: add_task and update_task take a
     # task's priority, estimate, steps and what it waits on, and
     # update_task a comment, with the descriptions cut to the minimum;

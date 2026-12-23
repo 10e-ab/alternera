@@ -107,13 +107,13 @@ defmodule AlterneraWeb.PeopleLive.Show do
      |> assign(:passed_on, nil)
      |> assign(:members, [])
      |> assign(:last_change, nil)
-     |> assign(:tab, "about")
+     |> assign(tab: "about", open_task: nil, page_uri: nil)
      |> assign(:role_form, role_form())
      |> assign(:role_error, nil)}
   end
 
   @impl true
-  def handle_params(%{"id" => id} = params, _uri, socket) do
+  def handle_params(%{"id" => id} = params, uri, socket) do
     socket =
       if socket.assigns.person && socket.assigns.person.id == id,
         do: socket,
@@ -124,7 +124,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
 
     {:noreply,
      socket
-     |> assign(:tab, tab)
+     |> assign(tab: tab, open_task: params["task"], page_uri: uri)
      |> AssistantPictureFill.take(
        params["assistant_fill"],
        person,

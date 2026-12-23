@@ -351,9 +351,9 @@ defmodule Alternera.Intakes.IntakesTest do
 
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :approved)
 
-      # After the first submit the answers change as a version, never directly.
+      # After the first submit the answers change through its history, never directly.
       assert {:error, error} = Submissions.save(intake, ctx.admin, %{title: "Late"})
-      assert Exception.message(error) =~ "draft change"
+      assert Exception.message(error) =~ "kept in its history"
 
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)
       {:ok, intake} = Submissions.assign(intake, ctx.admin, ctx.admin.id)

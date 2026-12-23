@@ -24,6 +24,13 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   activity, and its properties, each saved as it changes. On a request the
   panel tells its LiveView `{:task_open, open?}`, which gives the page's
   width to the task.
+
+  The open task lives in the address as `?task=<id>`: the host passes its
+  current address as `uri` and the task its LiveView read from it as
+  `open_task`. Opening or closing a task patches the address, so each is a
+  step in the browser's history, and the panel follows `open_task` as it
+  changes: Back closes a task, or opens the one before it. Without a
+  `uri` it opens and closes in place.
   """
 
   use AlterneraWeb, :live_component
@@ -56,6 +63,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        reminded: nil,
        open: nil,
        open_task: nil,
+       uri: nil,
        # A record page's Tasks tab: the list in one card under a Tasks
        # label with this help topic.
        boxed: false,
@@ -69,12 +77,15 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     asked_before = socket.assigns.open_task
     socket = socket |> assign(assigns) |> load()
 
-    # A task named in the address (`?task=`, from a comment's "On task" in a
-    # conversation) opens once, when it is first asked for.
+    # The task named in the address (`?task=`: a click on a task, Back and
+    # Forward, a comment's "On task" in a conversation) opens when it
+    # changes, and closes when it is taken away.
     socket =
-      if is_binary(asked) and asked != asked_before,
-        do: socket |> with_people() |> open(asked) |> tell_if_open(),
-        else: load_open(socket)
+      cond do
+        asked == asked_before -> load_open(socket)
+        is_binary(asked) -> socket |> with_people() |> open(asked) |> tell_if_open()
+        true -> close(socket)
+      end
 
     {:ok, socket}
   end
@@ -116,6 +127,34 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     if socket.assigns.open, do: tell_open(socket, false)
     assign(socket, :open, nil)
   end
+
+  # A close the person asked for: the address loses its `task`, which
+  # closes the task (`update/2`); in place when the host gave no address.
+  defp close_in_address(%{assigns: %{uri: nil}} = socket), do: close(socket)
+
+  defp close_in_address(%{assigns: %{uri: uri}} = socket) do
+    if Map.has_key?(query(uri), "task"),
+      do: socket |> close() |> push_patch(to: with_task(uri, nil)),
+      else: close(socket)
+  end
+
+  @doc "The address `uri` (path and query) with its `task` set to `id`, or taken away for nil."
+  def with_task(uri, id) do
+    params =
+      case id do
+        nil -> Map.delete(query(uri), "task")
+        id -> Map.put(query(uri), "task", id)
+      end
+
+    path = URI.parse(uri).path || "/"
+
+    case URI.encode_query(params) do
+      "" -> path
+      encoded -> path <> "?" <> encoded
+    end
+  end
+
+  defp query(uri), do: URI.decode_query(URI.parse(uri).query || "")
 
   defp tell_open(%{assigns: %{scope: {:intake, _id}}}, open?),
     do: send(self(), {:task_open, open?})
@@ -159,16 +198,26 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   # Add a task under the list, or Work's New task: a task open in the panel
   # closes, so the form is there to write in.
   def handle_event("open_add", _params, socket),
-    do: {:noreply, socket |> close() |> with_people() |> assign(adding: true, error: nil)}
+    do:
+      {:noreply,
+       socket |> close_in_address() |> with_people() |> assign(adding: true, error: nil)}
 
   def handle_event("open_task", %{"task" => id}, socket) do
-    socket = socket |> with_people() |> assign(finishing: nil, error: nil) |> open(id)
-    if socket.assigns.open, do: tell_open(socket, true)
-    {:noreply, socket}
+    socket = assign(socket, finishing: nil, error: nil)
+
+    case socket.assigns.uri do
+      nil ->
+        socket = socket |> with_people() |> open(id)
+        if socket.assigns.open, do: tell_open(socket, true)
+        {:noreply, socket}
+
+      uri ->
+        {:noreply, push_patch(socket, to: with_task(uri, id))}
+    end
   end
 
   def handle_event("close_task", _params, socket),
-    do: {:noreply, socket |> close() |> assign(finishing: nil, error: nil)}
+    do: {:noreply, socket |> close_in_address() |> assign(finishing: nil, error: nil)}
 
   def handle_event("save_task", %{"task" => params}, socket) do
     {:noreply, socket} = edit_open(socket, edits(params), "Not saved")
@@ -354,7 +403,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
     with %{} = task <- find(socket, id),
          :ok <- Tasks.delete(task, socket.assigns.current_user) do
       changed(socket)
-      socket = if open_id(socket) == id, do: close(socket), else: socket
+      socket = if open_id(socket) == id, do: close_in_address(socket), else: socket
       {:noreply, refresh(socket)}
     else
       nil ->

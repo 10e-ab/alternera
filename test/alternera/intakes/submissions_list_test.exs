@@ -82,7 +82,7 @@ defmodule Alternera.Intakes.SubmissionsListTest do
     assert length(ids(ctx, %{wanted: {"none", Date.utc_today()}})) == 2
 
     # Submitted and unassigned: the tenant admin's to pick up and build.
-    waiting = %{whose: {:waiting, ctx.admin.id, true, []}, status: "submitted"}
+    waiting = %{whose: {:waiting, ctx.admin.id, true}, status: "submitted"}
     assert ctx.oldest.id in ids(ctx, waiting)
     assert ids(ctx, %{whose: {:mine, ctx.admin.id, false}, status: "submitted"}) == []
     assert ids(ctx, %{whose: {:mine, ctx.admin.id, true}, status: "submitted"}) == [ctx.oldest.id]

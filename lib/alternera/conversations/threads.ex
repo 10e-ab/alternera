@@ -795,45 +795,40 @@ defmodule Alternera.Conversations.Threads do
 
   @doc """
   Applies one open suggestion and marks it applied. On a draft request the
-  answer simply becomes its value; on a submitted one the change is saved as
-  the request's next version (a coming one when the suggestion names a day
-  ahead), with the message as its source and the suggestion's reason as its
-  why. With `first: true` the value goes into the request's draft change
-  instead, to be changed and saved there. Refused, with nothing changed,
-  when the actor may not change the request or the suggestion is not open.
+  answer simply becomes its value; on a submitted one the change is written
+  at once and kept in the request's history (a coming change when the
+  suggestion names a day ahead), with the message as its source and the
+  suggestion's reason as its why. Refused, with nothing changed, when the
+  actor may not change the request or the suggestion is not open.
   """
-  @spec apply_suggestion(Message.t(), term(), String.t(), keyword()) ::
+  @spec apply_suggestion(Message.t(), term(), String.t()) ::
           {:ok, Message.t()} | {:error, term()}
-  def apply_suggestion(%Message{} = message, actor, suggestion_id, opts \\ []) do
+  def apply_suggestion(%Message{} = message, actor, suggestion_id) do
     with {:ok, suggestion} <- open_suggestion(message, suggestion_id),
          {:ok, intake} <- request(message, actor),
-         {:ok, _result} <- apply_to(intake, message, actor, suggestion, opts) do
+         {:ok, _result} <- apply_to(intake, message, actor, suggestion) do
       settle(message, actor, suggestion_id, :applied)
     end
   end
 
-  defp apply_to(%{version: 0} = intake, message, actor, suggestion, _opts) do
+  defp apply_to(%{version: 0} = intake, message, actor, suggestion) do
     Submissions.save(intake, actor, %{
       answers: Map.put(intake.answers, suggestion["answer"], suggestion["value"]),
       answer_sources: Map.put(intake.answer_sources || %{}, suggestion["answer"], message.id)
     })
   end
 
-  defp apply_to(intake, message, actor, suggestion, opts) do
-    if Keyword.get(opts, :first, false) do
-      Versions.put(intake, actor, %{suggestion["answer"] => suggestion["value"]})
-    else
-      with {:ok, starts_on} <- starts_on(message, suggestion) do
-        Versions.save_changes(intake, actor, %{suggestion["answer"] => suggestion["value"]},
-          why: suggestion["reason"] || "Said in a message",
-          starts_on: starts_on,
-          source: %{
-            "kind" => "message",
-            "message_id" => message.id,
-            "label" => message_label(message)
-          }
-        )
-      end
+  defp apply_to(intake, message, actor, suggestion) do
+    with {:ok, starts_on} <- starts_on(message, suggestion) do
+      Versions.write(intake, actor, %{suggestion["answer"] => suggestion["value"]},
+        why: suggestion["reason"] || "Said in a message",
+        starts_on: starts_on,
+        source: %{
+          "kind" => "message",
+          "message_id" => message.id,
+          "label" => message_label(message)
+        }
+      )
     end
   end
 

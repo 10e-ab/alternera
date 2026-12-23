@@ -18,24 +18,25 @@ defmodule AlterneraWeb.RequestLive.Show do
   the tab (`Intakes.Form.tab/1`).
     * **Conversation**: what was said about it, with the assistant's
       suggested changes.
-    * **Changes**: every version, newest first, the coming changes above
-      them; filtered to what changed since it was built or since a
-      decider's yes, or two versions compared.
+    * **Changes**: one timeline, newest first: each person's changes
+      folded together, what happened to it on the way (submitted, a yes
+      given or gone stale, moved, built with the version it stamped), the
+      coming changes above; filtered to what happened since it was built
+      or since a decider's yes.
     * **Result and history**: what was built from it (the intake's links),
-      each with the version it was built against, and its history.
+      each with how far the request had got when it was built, and its
+      history.
     * **What the assistant reads**: the brief, the same Markdown an agent
       gets from `get_intake` and the Markdown export.
     * **Rail**: what is still missing, the details, the people.
 
   The answers are never locked. The requester, the builder and a tenant
-  admin change them in any status (the resource's policies decide again):
-  while the request is a draft directly, after its first submit through
-  its draft change (`Intakes.Versions`), which the change bar at the
-  bottom saves as the next version, a coming one with a start date, or
-  throws away. An editor who has not joined an open draft change sees the
-  saved version and a line saying the draft is open; changing an answer
-  joins it. A tenant admin moves its status and picks its builder. Every
-  write is logged when it fails.
+  admin change them in any status (the resource's policies decide again),
+  and each change is saved as it is made: while the request is a draft
+  without a history, after its first submit through
+  `Intakes.Versions.write/4`, which keeps it on the Changes tab. A tenant
+  admin moves its status and picks its builder. Every write is logged
+  when it fails.
   """
 
   use AlterneraWeb, :live_view
@@ -74,8 +75,7 @@ defmodule AlterneraWeb.RequestLive.Show do
                      record_yes
                      ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
-                   remove_flow add_data remove_data submit undo_change discard_change
-                   save_change look_at_draft reschedule withdraw_coming)
+                   remove_flow add_data remove_data submit reschedule withdraw_coming)
   @admin_events ~w(move assign delete_request)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
@@ -122,18 +122,15 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:sources, %{})
      |> assign(:tab, @default_tab)
      |> assign(:task_open, false)
-     |> assign(:open_task, nil)
+     |> assign(open_task: nil, page_uri: nil)
      |> assign(:asked, false)
      |> assign(:error, nil)
      |> assign(:submit_errors, %{})
      |> assign(:view, nil)
-     |> assign(:draft, nil)
-     |> assign(:drafting, false)
-     |> assign(:looking, false)
      |> assign(:versions, %{saved: [], coming: []})
      |> assign(:marks, %{})
      |> assign(:changes_filter, "all")
-     |> assign(:compare, nil)
+     |> assign(:changes_view, "side")
      |> assign(:rescheduling, nil)
      |> assign(:adding, nil)
      |> assign(:edit_at, nil)
@@ -142,7 +139,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   @impl true
-  def handle_params(%{"id" => id} = params, _uri, socket) do
+  def handle_params(%{"id" => id} = params, uri, socket) do
     same_request? = match?(%{id: ^id}, socket.assigns.request)
 
     socket =
@@ -158,7 +155,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
     socket =
       socket
-      |> assign(tab: tab, task_open: task_open, open_task: params["task"])
+      |> assign(tab: tab, task_open: task_open, open_task: params["task"], page_uri: uri)
       |> assign_built()
 
     # Arrived from Draft the request: ask the assistant, once.
@@ -287,20 +284,13 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   def handle_event("changes_filter", %{"filter" => filter}, socket)
       when filter in ~w(all built yes) do
-    {:noreply, assign(socket, changes_filter: filter, compare: nil)}
+    {:noreply, assign(socket, :changes_filter, filter)}
   end
 
-  def handle_event("compare", %{"compare" => %{"from" => from, "to" => to}}, socket) do
-    with {from, ""} <- Integer.parse(from),
-         {to, ""} <- Integer.parse(to) do
-      {:noreply, assign(socket, :compare, {min(from, to), max(from, to)})}
-    else
-      _ -> {:noreply, assign(socket, :compare, nil)}
-    end
-  end
-
-  def handle_event("close_compare", _params, socket),
-    do: {:noreply, assign(socket, :compare, nil)}
+  # Inline or side by side; the browser keeps the choice (the ChangesView
+  # hook sends it again when the tab is drawn).
+  def handle_event("changes_view", %{"view" => view}, socket) when view in ~w(inline side),
+    do: {:noreply, assign(socket, :changes_view, view)}
 
   def handle_event("open_reschedule", %{"id" => id}, socket),
     do: {:noreply, assign(socket, :rescheduling, id)}
@@ -522,79 +512,6 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
 
   defp write_event("submit", _params, socket), do: submit(socket, nil)
-
-  # Looking at a draft change someone else opened: the page shows it, and
-  # the next change joins it.
-  defp write_event("look_at_draft", _params, socket),
-    do: {:noreply, socket |> assign(:looking, true) |> reload()}
-
-  defp write_event("undo_change", %{"key" => key}, socket) do
-    %{request: request, current_user: user} = socket.assigns
-
-    case Versions.undo(request, user, key) do
-      {:ok, _draft} ->
-        {:noreply, socket |> assign(:error, nil) |> reload()}
-
-      {:error, error} ->
-        Logger.error(
-          "Requests: failed to undo #{key} in the draft of #{request.id}: #{inspect(error)}"
-        )
-
-        {:noreply, put_flash(socket, :error, "Not undone: " <> ErrorMessage.human(error))}
-    end
-  end
-
-  defp write_event("discard_change", _params, socket) do
-    %{request: request, current_user: user} = socket.assigns
-
-    case Versions.discard(request, user) do
-      :ok ->
-        {:noreply,
-         socket
-         |> assign(error: nil, looking: false)
-         |> reload()
-         |> put_flash(:info, "The draft change was thrown away.")}
-
-      {:error, error} ->
-        Logger.error(
-          "Requests: failed to throw away the draft of #{request.id}: #{inspect(error)}"
-        )
-
-        {:noreply, put_flash(socket, :error, "Not thrown away: " <> ErrorMessage.human(error))}
-    end
-  end
-
-  defp write_event("save_change", %{"change" => params}, socket) do
-    %{request: request, current_user: user} = socket.assigns
-
-    starts_on =
-      with "true" <- params["starts"],
-           {:ok, day} <- Date.from_iso8601(params["starts_on"] || "") do
-        day
-      else
-        _ -> nil
-      end
-
-    case Versions.save(request, user, why: params["why"], starts_on: starts_on) do
-      {:ok, %{version: version}} ->
-        {:noreply,
-         socket
-         |> assign(error: nil, looking: false)
-         |> reload()
-         |> put_flash(:info, "Saved as version #{version.number}.")}
-
-      {:ok, %{coming: coming}} ->
-        {:noreply,
-         socket
-         |> assign(error: nil, looking: false)
-         |> reload()
-         |> put_flash(:info, "Saved as a change coming on #{day(coming.starts_on)}.")}
-
-      {:error, error} ->
-        Logger.error("Requests: failed to save the draft of #{request.id}: #{inspect(error)}")
-        {:noreply, assign(socket, :error, "Not saved: " <> ErrorMessage.human(error))}
-    end
-  end
 
   defp write_event("reschedule", %{"coming" => %{"id" => id, "starts_on" => day}}, socket) do
     %{request: request, current_user: user} = socket.assigns
@@ -996,21 +913,18 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   # Before the first submit the request is written directly; after it, the
-  # change goes into the draft change, and the bar opens.
+  # change is written at once too, and kept in its history.
   defp save(%{assigns: %{request: %{version: version}}} = socket, attrs, what)
        when version > 0 do
-    %{request: request, view: view, current_user: user} = socket.assigns
+    %{request: request, current_user: user} = socket.assigns
 
-    case Versions.put(request, user, draft_values(view, attrs)) do
-      {:ok, _draft} ->
-        {:noreply, socket |> assign(error: nil, looking: true) |> reload()}
+    case Versions.write(request, user, written_values(request, attrs)) do
+      {:ok, _written} ->
+        {:noreply, socket |> assign(:error, nil) |> reload() |> saved()}
 
       {:error, error} ->
-        Logger.error(
-          "Requests: failed to put #{what} of #{request.id} in its draft change: #{inspect(error)}"
-        )
-
-        {:noreply, put_flash(socket, :error, "Not changed: " <> ErrorMessage.human(error))}
+        Logger.error("Requests: failed to save #{what} of #{request.id}: #{inspect(error)}")
+        {:noreply, put_flash(socket, :error, "Not saved: " <> ErrorMessage.human(error))}
     end
   end
 
@@ -1047,15 +961,15 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  # The draft change's keys for what a write sets: each answer that differs
-  # from what the editor sees, and each part by its key.
-  defp draft_values(view, attrs) do
+  # The keys a write sets: each answer that differs from the request's,
+  # and each part by its key.
+  defp written_values(request, attrs) do
     parts = Map.new(Versions.parts(), fn {key, attribute} -> {attribute, key} end)
 
     Enum.reduce(attrs, %{}, fn
       {:answers, answers}, acc ->
         for {key, value} <- answers,
-            not Versions.same?(Map.get(view.answers || %{}, key), value),
+            not Versions.same?(Map.get(request.answers || %{}, key), value),
             into: acc,
             do: {key, value}
 
@@ -1132,12 +1046,9 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  # The versions and coming changes, the draft change for someone who may
-  # change the request, and what the page shows: the draft over the saved
-  # version for whoever has joined it (or asked to look), the saved version
-  # with a line about the draft for everyone else.
+  # The history and coming changes, and the marks they put on the answers.
   defp load_versions(socket, request) do
-    %{current_user: user, can_admin: can_admin} = socket.assigns
+    %{current_user: user} = socket.assigns
 
     versions =
       case Versions.list(request, user) do
@@ -1152,37 +1063,12 @@ defmodule AlterneraWeb.RequestLive.Show do
           %{saved: [], coming: []}
       end
 
-    draft =
-      if request.version > 0 and can_edit?(request, user, can_admin) do
-        case Versions.draft(request, user) do
-          {:ok, draft} ->
-            draft
-
-          {:error, error} ->
-            Logger.error(
-              "Requests: failed to read the draft change of #{request.id}: #{inspect(error)}"
-            )
-
-            nil
-        end
-      end
-
-    drafting = draft != nil and (socket.assigns.looking or joined?(draft, user))
-    view = if drafting, do: Versions.view(request, draft), else: request
-
     assign(socket,
       versions: versions,
-      draft: draft,
-      drafting: drafting,
-      view: view,
-      marks: change_marks(request, draft, drafting, versions)
+      view: request,
+      marks: change_marks(versions)
     )
   end
-
-  defp joined?(draft, user),
-    do:
-      draft.started_by_id == user.id or
-        Enum.any?(draft.marks, fn {_key, mark} -> mark["by_id"] == user.id end)
 
   # What was built, for Hand over: read only while that tab is open, since
   # where each pipeline runs reads every environment's set.
@@ -1579,7 +1465,6 @@ defmodule AlterneraWeb.RequestLive.Show do
           class="alternera-answer-row"
           id={"request-field-#{field["key"]}"}
           data-missing={field in @missing}
-          data-changed={match?(%{draft: %{}}, @marks[field["key"]])}
         >
           <div class="alternera-answer-label">
             {field["label"]}

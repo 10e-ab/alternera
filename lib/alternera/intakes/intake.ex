@@ -19,19 +19,20 @@ defmodule Alternera.Intakes.Intake do
   anyone's, moves an intake along the flow (`:transition`), assigns a
   builder (`:assign`) and deletes. A requester may delete their own draft.
 
-  ## Versions
+  ## History and versions
 
   The answers are never locked. Before the first submit the request is a
-  draft written directly (`:edit`). The first submit makes version 1;
-  after it a change goes into the request's draft change and becomes the
-  next version when it is saved (`:apply_version`, through
-  `Intakes.Versions`, which the requester, the builder and a tenant admin
-  may do in any status). `answers`, `title` and the rest are always the
-  saved version, which is all the deciders, the assistant, releases and
-  guests read. `version` is the current version's number, `decision_version`
-  the newest version that changed something the deciders decided about
-  (a yes counts only from it on, `Intakes.Owners`), and `built_version`
-  the version it was built as of.
+  draft written directly (`:edit`). After it, every change is written at
+  once and kept in the request's history (`:apply_version`, through
+  `Intakes.Versions.write/4`), whoever makes it: the requester, the
+  builder, a tenant admin or the assistant for one of them, in any
+  status. `version` is the newest revision's number (1 is the first
+  submit), `decision_version` the newest revision that changed something
+  the deciders decided about (a yes counts only from it on,
+  `Intakes.Owners`), and `built_version` the revision it was built as of.
+  These numbers are internal. The one people see is `build_number`: the
+  version a build stamps, 1 at the first build and one more at each
+  build after it.
 
   An API key is held to its own role: a key below tenant admin acts as its
   holder only for their own intakes, even when the holder is a tenant admin
@@ -134,7 +135,8 @@ defmodule Alternera.Intakes.Intake do
         :version,
         :decision_version,
         :decision_changed_at,
-        :built_version
+        :built_version,
+        :build_number
       ]
 
       validate Validations.ChecksShape
@@ -142,7 +144,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :edit do
-      description "Change the title and answers of a draft, before its first submit. After it, a change is saved as a version (`:apply_version`)."
+      description "Change the title and answers of a draft, before its first submit. After it, a change is written through `:apply_version` and kept in the history."
       accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
       require_atomic? false
 
@@ -184,7 +186,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :apply_version do
-      description "Save a change of the request as its next version: the draft change, an accepted suggestion or a coming change on its day (`Intakes.Versions`). The requester, the builder or a tenant admin, in any status after the first submit."
+      description "Write a change of a submitted request and keep it in its history: an edit, an accepted suggestion or a coming change on its day (`Intakes.Versions.write/4`). The requester, the builder, a tenant admin or the assistant for one of them, in any status after the first submit."
       accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
       require_atomic? false
 
@@ -193,7 +195,6 @@ defmodule Alternera.Intakes.Intake do
       argument :marks, :map, allow_nil?: true
       argument :coming_id, :uuid, allow_nil?: true
 
-      validate Validations.NotByAssistant
       validate Validations.Versioned
       change Changes.NormalizeRows
       change Changes.DeriveAnswers
@@ -500,7 +501,7 @@ defmodule Alternera.Intakes.Intake do
       default 0
       public? true
 
-      description "The saved version's number: 0 before the first submit, 1 after it, one more with each saved change."
+      description "The newest revision's number (internal): 0 before the first submit, 1 after it, one more with each change kept in the history."
     end
 
     attribute :decision_version, :integer do
@@ -508,20 +509,28 @@ defmodule Alternera.Intakes.Intake do
       default 0
       public? true
 
-      description "The newest version that changed what the deciders decided about; a yes counts from it on."
+      description "The newest revision that changed what the deciders decided about; a yes counts from it on."
     end
 
     attribute :decision_changed_at, :utc_datetime_usec do
       allow_nil? true
       public? true
 
-      description "When the deciders were last asked for a yes (the version that changed their decision was saved)."
+      description "When the deciders were last asked for a yes (a change made their yes stale)."
     end
 
     attribute :built_version, :integer do
       allow_nil? true
       public? true
-      description "The version it was built as of, set when it is marked built."
+      description "The revision it was built as of, set when it is marked built."
+    end
+
+    attribute :build_number, :integer do
+      allow_nil? false
+      default 0
+      public? true
+
+      description "The version its latest build stamped: 0 before it is built, 1 at the first build, one more at each build after it."
     end
 
     attribute :submitted_at, :utc_datetime_usec do
@@ -574,10 +583,6 @@ defmodule Alternera.Intakes.Intake do
     end
 
     has_many :versions, Alternera.Intakes.IntakeVersion do
-      public? true
-    end
-
-    has_one :draft_change, Alternera.Intakes.IntakeDraftChange do
       public? true
     end
   end

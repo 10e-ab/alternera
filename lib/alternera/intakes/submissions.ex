@@ -40,10 +40,9 @@ defmodule Alternera.Intakes.Submissions do
 
   `:whose` is `{:mine, user_id, can_admin}` (asked for or built by the
   user, and, for a tenant admin, the submitted ones nobody builds) or
-  `{:waiting, user_id, can_admin, stale_ids}` (what waits for the user:
-  their drafts, what they build that is submitted, approved or built and
-  changed since, and the requests in `stale_ids`, whose draft change of
-  theirs waited too long). `:wanted` is `{"overdue" | "week" | "month" |
+  `{:waiting, user_id, can_admin}` (what waits for the user: their
+  drafts, and what they build that is submitted, approved or built and
+  changed since). `:wanted` is `{"overdue" | "week" | "month" |
   "none", today}`: before today and still open, in today and the 6 or 29
   days after, or no date.
 
@@ -126,21 +125,21 @@ defmodule Alternera.Intakes.Submissions do
     do: Ash.Query.filter(query, requester_id == ^user_id or assignee_id == ^user_id)
 
   # The builder is the assignee, or a tenant admin while nobody is.
-  defp filter_by(query, :whose, {:waiting, user_id, true, stale_ids}),
+  defp filter_by(query, :whose, {:waiting, user_id, true}),
     do:
       Ash.Query.filter(
         query,
-        id in ^stale_ids or (status == :draft and requester_id == ^user_id) or
+        (status == :draft and requester_id == ^user_id) or
           ((assignee_id == ^user_id or is_nil(assignee_id)) and
              (status in [:submitted, :approved] or
                 (status == :built and (is_nil(built_version) or version > built_version))))
       )
 
-  defp filter_by(query, :whose, {:waiting, user_id, false, stale_ids}),
+  defp filter_by(query, :whose, {:waiting, user_id, false}),
     do:
       Ash.Query.filter(
         query,
-        id in ^stale_ids or (status == :draft and requester_id == ^user_id) or
+        (status == :draft and requester_id == ^user_id) or
           (assignee_id == ^user_id and
              (status in [:submitted, :approved] or
                 (status == :built and (is_nil(built_version) or version > built_version))))

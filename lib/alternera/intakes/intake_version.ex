@@ -1,20 +1,23 @@
 defmodule Alternera.Intakes.IntakeVersion do
   @moduledoc """
-  One saved change of a request (a version), or one change waiting for
-  its day (a coming change).
+  One entry of a request's history (a revision), or one change waiting
+  for its day (a coming change).
 
-    * A **version** (`state: :saved`) has its `number`, counted from 1 per
-      request: version 1 is the first submit, each saved draft change or
-      accepted suggestion the next one. `applied_at` is when it became the
-      request's answers.
+    * A **revision** (`state: :saved`) has its `number`, counted from 1
+      per request: 1 is the first submit, and each later change the next
+      one, except that one person's changes within
+      `Intakes.Versions.group_minutes/0` minutes fold into one
+      (`Changes.RecordVersion`). `applied_at` is when it was last written.
+      The numbers are internal; a person sees dates, and a version number
+      only where the request was built (`Intake.build_number`).
     * A **coming change** (`state: :coming`) has a `starts_on` day and no
-      number until that day; `Workers.ComingChangesWorker` makes it the
-      next version on the day (`Intakes.Versions.apply_due/1`).
+      number until that day; `Workers.ComingChangesWorker` writes it on
+      the day (`Intakes.Versions.apply_due/1`).
 
   `changes` is what it changed: a key to `%{"from", "to", "by"}`, the key
   an answer's or one of `Intakes.Versions.parts/0` (`_title`,
-  `_description`, `_systems`, `_flows`, `_data_rows`); `by` names who put
-  that answer into the draft change. `decision_keys` are the changed keys
+  `_description`, `_systems`, `_flows`, `_data_rows`); `by` names who
+  changed it. `decision_keys` are the changed keys
   the request type marks "changes the decision": a version with any asks
   the deciders for a fresh yes. `why` and `source` (`%{"kind" =>
   "message" | "assistant" | "submit" | "person" | "import",

@@ -5,7 +5,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
 
   @me %{id: "me"}
   @today ~D[2026-12-21]
-  @ctx %{user: @me, can_admin: false, stale: MapSet.new(), today: @today}
+  @ctx %{user: @me, can_admin: false, today: @today}
 
   defp request(attrs) do
     Map.merge(
@@ -72,7 +72,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
   end
 
   test "request_filters become the database filters of the list" do
-    ctx = %{@ctx | stale: MapSet.new(["s1"]), can_admin: true}
+    ctx = %{@ctx | can_admin: true}
 
     assert Filter.request_filters(Filter.empty(), ctx) == %{
              whose: {:mine, "me", true},
@@ -93,7 +93,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
     }
 
     assert Filter.request_filters(Filter.from_params(params), ctx) == %{
-             whose: {:waiting, "me", true, ["s1"]},
+             whose: {:waiting, "me", true},
              search: "erp",
              status: "open",
              intake_type_id: "t",
@@ -102,7 +102,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
            }
 
     assert Filter.request_filters(Filter.from_params(params), ctx, true) == %{
-             whose: {:waiting, "me", true, ["s1"]}
+             whose: {:waiting, "me", true}
            }
 
     everyone = Filter.from_params(%{"whose" => "everyone"})
@@ -114,8 +114,6 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
     assert Filter.waiting(request(%{requester_id: "them"}), @ctx) == :others
     assert Filter.waiting(request(%{status: :in_progress}), @ctx) == :building
     assert Filter.waiting(request(%{status: :built, built_version: 1}), @ctx) == :closed
-    stale = request(%{status: :built, built_version: 1})
-    assert Filter.waiting(stale, %{@ctx | stale: MapSet.new([stale.id])}) == :you
   end
 
   test "request options list every status, the types and the systems" do

@@ -157,9 +157,9 @@ defmodule Alternera.ExportImport.Format do
       system by key and the alert it came from by id
       (`ExportImport.AlertRecords`, plan 072 phases 6 and 7). A version
       24 document has none: nothing to convert.
-    * 26 — a request carries its versions and coming changes, its version
-      numbers and its draft change, each link the version it is built
-      against, and a request type version what changes the decision
+    * 26 — a request carries its history and coming changes, its
+      revision numbers and the version its latest build stamped, each link
+      the revision it is built against, and a request type version what changes the decision
       (`ExportImport.IntakeRecords`); a task carries its priority,
       estimate, steps, the tasks it waits on (by id)
       and its comments (taken out of the conversation's messages) and

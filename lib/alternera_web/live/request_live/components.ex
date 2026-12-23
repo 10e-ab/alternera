@@ -31,10 +31,10 @@ defmodule AlterneraWeb.RequestLive.Components do
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
-  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Avatar
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.Components.RecordPage
+  alias AlterneraWeb.PipelinesLive.FlowComponents
   alias Phoenix.LiveView.JS
 
   @role_labels [
@@ -102,43 +102,17 @@ defmodule AlterneraWeb.RequestLive.Components do
   def tab_words("technical"), do: "Technical details"
 
   @doc """
-  The sections holding an answer of `draft` (your draft change, or nil):
-  their menu entries carry the draft's pencil. The title and the one-line
-  description sit above every section and mark none.
-  """
-  def drafted_tabs(_intake, draft) when not is_map(draft), do: []
-
-  def drafted_tabs(intake, draft) do
-    by_key = Map.new(fields(intake), &{&1["key"], tab_of(&1)})
-
-    draft.values
-    |> Map.keys()
-    |> Enum.map(fn
-      key when key in ["_systems", "_flows", "_data_rows"] -> "systems"
-      key when key in ["_title", "_description"] -> nil
-      key -> Map.get(by_key, key, "technical")
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-  end
-
-  @doc """
-  A tab's mark: `:done` (a dot in sky) when nothing required on it is
-  missing, `:missing` (orange) when something is, nil for a tab without
-  questions.
+  A tab's mark: `:missing` (a hollow orange ring) when something required
+  on it is missing, else nil. A complete tab has no mark, so the menu stays
+  quiet once a request is filled in and only a gap stands out.
   """
   def tab_mark(intake, "systems") do
     if intake.systems == [] or Enum.any?(missing(intake), &(tab_of(&1) == "systems")),
-      do: :missing,
-      else: :done
+      do: :missing
   end
 
   def tab_mark(intake, tab) when tab in ["request", "technical"] do
-    cond do
-      tab_fields(intake, tab) == [] -> nil
-      Enum.any?(missing(intake), &(tab_of(&1) == tab)) -> :missing
-      true -> :done
-    end
+    if Enum.any?(missing(intake), &(tab_of(&1) == tab)), do: :missing
   end
 
   def tab_mark(_intake, _tab), do: nil
@@ -147,8 +121,8 @@ defmodule AlterneraWeb.RequestLive.Components do
   def status_pill(status), do: {Flow.color(status), Flow.label(status)}
 
   @doc "A request's status pill, built ones naming the version: `Built · version 4`."
-  def status_pill(status, built_version),
-    do: {Flow.color(status), Flow.label(status, built_version)}
+  def status_pill(status, build_number),
+    do: {Flow.color(status), Flow.label(status, build_number)}
 
   @doc "A user's name, or the words for nobody."
   def person_name(nil, nobody), do: nobody
@@ -191,7 +165,8 @@ defmodule AlterneraWeb.RequestLive.Components do
   @doc """
   Whether `user` may change the request's answers: its requester, its
   builder or a tenant admin, in any status (the answers are never locked;
-  after the first submit a change goes into the draft change).
+  after the first submit each change is written at once and kept in its
+  history).
   """
   def can_edit?(intake, user, can_admin),
     do: can_admin or requester?(intake, user) or builder_of?(intake, user)
@@ -204,30 +179,21 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   @doc """
   What changed each key of a request, for its marks: key =>
-  `%{draft:, in_draft:, was:, coming:, saved:}`. `draft` is the draft
-  change's mark on the key (`%{"by", "at"}`) when the reader sees the
-  draft, `in_draft` that a draft they do not see touches it, `was` the
-  saved value a drafted key had, `coming` the first coming change naming
-  the key, `saved` the newest version after the first that changed it.
+  `%{coming:, saved:}`: `coming` the first coming change naming the key,
+  `saved` the newest change after the first submit that changed it.
   """
-  def change_marks(request, draft, drafting, versions) do
+  def change_marks(versions) do
     saved_versions = Enum.filter(versions.saved, &((&1.number || 0) > 1))
 
     keys =
       Enum.uniq(
-        Map.keys((draft && draft.values) || %{}) ++
-          Enum.flat_map(versions.coming, &Map.keys(&1.changes)) ++
+        Enum.flat_map(versions.coming, &Map.keys(&1.changes)) ++
           Enum.flat_map(saved_versions, &Map.keys(&1.changes))
       )
 
     Map.new(keys, fn key ->
-      in_draft = draft != nil and Map.has_key?(draft.values, key)
-
       {key,
        %{
-         draft: if(drafting and in_draft, do: Map.get(draft.marks, key, %{})),
-         in_draft: in_draft and not drafting,
-         was: if(drafting and in_draft, do: Versions.value(request, key)),
          coming: Enum.find(versions.coming, &Map.has_key?(&1.changes, key)),
          saved: Enum.find(saved_versions, &Map.has_key?(&1.changes, key))
        }}
@@ -283,46 +249,33 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :yes_from, :list, default: [], doc: "the deciders a change to this key asks again"
 
   @doc """
-  The marks under one answer: the saved value struck out and a pencil while
-  it sits in the reader's draft change, "In the draft: changed" while it
-  sits in someone else's, a hollow dot for a coming change and a filled one
-  for the version that last changed it.
+  The marks under one answer: a hollow dot for a coming change, and a
+  filled one for the change that last changed it since the first submit,
+  with "not built yet" when that came after the build.
   """
   def change_mark(assigns) do
     assigns = assign(assigns, :mark, Map.get(assigns.marks, assigns.key))
 
     ~H"""
     <%= if @mark do %>
-      <span :if={@mark.draft} class="alternera-was">{value_words(@key, @mark.was, @fields, @names)}</span>
-      <span :if={@mark.draft} class="alternera-change-mark" data-mark="draft">
-        <.icon name="hero-pencil-square-mini" class="alternera-draft-mark" />In the draft · <b>{@mark.draft["by"] || "someone"}</b>{if @mark.draft[
-                                                                                                                                         "at"
-                                                                                                                                       ],
-                                                                                                                                       do:
-                                                                                                                                         ", " <>
-                                                                                                                                           day(
-                                                                                                                                             @mark.draft[
-                                                                                                                                               "at"
-                                                                                                                                             ]
-                                                                                                                                           )}{if @yes_from !=
-                                                                                                                                                   [],
-                                                                                                                                                 do:
-                                                                                                                                                   " · will need #{Enum.join(@yes_from, " and ")}'s yes"}
-      </span>
-      <span :if={@mark.in_draft} class="alternera-change-mark" data-mark="in-draft">In the draft: changed</span>
       <span :if={@mark.coming} class="alternera-change-mark" data-mark="coming">
         <span class="alternera-change-dot" data-coming></span>Coming {day(@mark.coming.starts_on)}: <b>{value_words(@key, get_in(@mark.coming.changes, [@key, "to"]), @fields, @names)}</b>{if @mark.coming.author_name,
           do: " · #{@mark.coming.author_name}"}{source_words(@mark.coming.source)}
       </span>
-      <span :if={@mark.saved && is_nil(@mark.draft)} class="alternera-change-mark" data-mark="saved">
-        <span class="alternera-change-dot"></span>Version {@mark.saved.number} · {day(
-          @mark.saved.inserted_at
+      <span :if={@mark.saved} class="alternera-change-mark" data-mark="saved">
+        <span class="alternera-change-dot"></span>Changed {day(
+          @mark.saved.applied_at || @mark.saved.inserted_at
         )} · <b>{@mark.saved.author_name || "someone"}</b>{source_words(@mark.saved.source)}{if not_built?(
                                                                                                   @request,
                                                                                                   @mark.saved.number
                                                                                                 ),
                                                                                                 do:
-                                                                                                  " · not built yet"}
+                                                                                                  " · not built yet"}{if @yes_from !=
+                                                                                                                           [] and
+                                                                                                                           @mark.saved.decision_keys !=
+                                                                                                                             [],
+                                                                                                                         do:
+                                                                                                                           " · asks #{Enum.join(@yes_from, " and ")} again"}
       </span>
     <% end %>
     """
@@ -333,7 +286,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   defp source_words(_source), do: ""
 
-  @doc "Whether version `number` came after what was built from the request."
+  @doc "Whether revision `number` came after what was built from the request."
   def not_built?(%{built_version: built}, number) when is_integer(built), do: number > built
   def not_built?(_request, _number), do: false
 
@@ -650,6 +603,11 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :systems, :list, required: true
   attr :pipelines, :list, default: []
   attr :href, :any, required: true, doc: "a system id to the system's page"
+
+  attr :link, :any,
+    default: nil,
+    doc: "a path to its link (the tenant added), for the pipeline; nil draws no link"
+
   attr :clear_event, :string, required: true
 
   def picture_selection(assigns) do
@@ -723,7 +681,14 @@ defmodule AlterneraWeb.RequestLive.Components do
             {@selection.flow["starts_when"]}
           </:item>
           <:item label="Path">{path_words(@selection.flow, @systems)}</:item>
-          <:item label="Pipeline">{pipeline_words(@selection.flow, @names)}</:item>
+          <:item label="Pipeline">
+            <.pipeline_link
+              id={"#{@id}-pipeline"}
+              flow={@selection.flow}
+              names={@names}
+              href={@link}
+            />
+          </:item>
         </.alternera_detail_list>
         <p
           :if={@selection.flow["does"]}
@@ -858,7 +823,14 @@ defmodule AlterneraWeb.RequestLive.Components do
               </span>
               <.flow_off id={"#{@row_id}-#{index}-off"} off={ends.off} />
             </td>
-            <td>{pipeline_words(flow, @pipeline_names)}</td>
+            <td>
+              <.pipeline_link
+                id={"#{@row_id}-#{index}-pipeline"}
+                flow={flow}
+                names={@pipeline_names}
+                href={@href}
+              />
+            </td>
             <td :if={@editable} class="text-right whitespace-nowrap">
               <button
                 type="button"
@@ -944,21 +916,12 @@ defmodule AlterneraWeb.RequestLive.Components do
           />
         </:item>
         <:item label="Pipeline">
-          <%= cond do %>
-            <% not built?(@flow) -> %>
-              Not built yet
-            <% (name = @pipeline_names[@flow["pipeline_id"]]) && @href -> %>
-              <.link
-                navigate={@href.("/pipelines/#{@flow["pipeline_id"]}/flow")}
-                class="alternera-row-link"
-              >
-                {name}
-              </.link>
-            <% name = @pipeline_names[@flow["pipeline_id"]] -> %>
-              {name}
-            <% true -> %>
-              A pipeline you cannot see
-          <% end %>
+          <.pipeline_link
+            id={"#{@id}-pipeline"}
+            flow={@flow}
+            names={@pipeline_names}
+            href={@href}
+          />
         </:item>
       </.alternera_detail_list>
     </div>
@@ -1010,12 +973,35 @@ defmodule AlterneraWeb.RequestLive.Components do
     """
   end
 
-  defp pipeline_words(flow, names) do
-    cond do
-      not built?(flow) -> "Not built yet"
-      name = names[flow["pipeline_id"]] -> name
-      true -> "A pipeline you cannot see"
-    end
+  attr :id, :string, required: true
+  attr :flow, :map, required: true
+  attr :names, :map, required: true, doc: "pipeline ids to names: the pipelines the user can see"
+  attr :href, :any, default: nil, doc: "a path to its link (the tenant added); nil draws no link"
+
+  # The pipeline that runs a built flow, by name, linked to it: a
+  # Workbench tab with the Workbench on (`data-workbench-open`,
+  # `Workbench.PipelineFlowItem`), its flow page without.
+  defp pipeline_link(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% not built?(@flow) -> %>
+        Not built yet
+      <% (name = @names[@flow["pipeline_id"]]) && @href -> %>
+        <.link
+          id={@id}
+          navigate={@href.(FlowComponents.flow_path(@flow["pipeline_id"]))}
+          data-workbench-open={FlowComponents.workbench_key(@flow["pipeline_id"])}
+          class="alternera-open-link"
+          title="Open the pipeline"
+        >
+          {name}
+        </.link>
+      <% name = @names[@flow["pipeline_id"]] -> %>
+        {name}
+      <% true -> %>
+        A pipeline you cannot see
+    <% end %>
+    """
   end
 
   # A flow's end as one select value: "" left out (every system), "none"

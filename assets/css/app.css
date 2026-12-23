@@ -2934,6 +2934,13 @@ html:has([data-modal-panel]) {
   @media (max-width: 640px) { .alternera-pic-set { grid-template-columns: 1fr; } }
   .alternera-row-link { color: inherit; text-decoration: none; font-weight: 600; }
   .alternera-row-link:hover { color: var(--alternera-page-accent); }
+  /* A link that opens something else (a pipeline in the Workbench): its
+     own colour, sky, apart from the page's blue, and always underlined,
+     so it reads as a link before the pointer is on it. */
+  .alternera-open-link { color: #0369a1; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; font-weight: 500; overflow-wrap: anywhere; }
+  .alternera-open-link:hover { color: #075985; text-decoration-thickness: 2px; }
+  [data-theme="dark"] .alternera-open-link { color: #38bdf8; }
+  [data-theme="dark"] .alternera-open-link:hover { color: #7dd3fc; }
   .alternera-link-btn { background: none; border: 0; padding: 0; color: var(--alternera-page-accent); font-size: 13px; cursor: pointer; text-decoration: none; }
   .alternera-link-btn:hover { text-decoration: underline; }
   .alternera-kind { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); font-size: 9.5px; font-weight: 700; color: var(--alternera-page-muted); margin-right: 10px; vertical-align: middle; }
@@ -3070,19 +3077,17 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-source { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--alternera-page-muted); background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); border-radius: 999px; padding: 3px 10px; margin-bottom: 18px; }
   .alternera-drafted { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--alternera-page-new-text); background: var(--alternera-page-accent-soft); border: 1px solid var(--alternera-page-accent); border-radius: 999px; padding: 1px 9px; }
   /* A request that keeps changing: under an answer, what changed it (a
-     filled dot: a saved version), what will (a hollow dot: a coming
-     change), or that it sits in the draft change (a pencil, its own mark so
-     it never reads as coming). The value it had stays above, struck out. */
-  .alternera-was { display: block; font-size: 12.5px; color: var(--alternera-page-was); text-decoration: line-through; margin-top: 2px; font-weight: 400; }
+     filled dot) and what will (a hollow dot: a coming change). */
   .alternera-change-mark { display: block; font-size: 12px; color: var(--alternera-page-muted); margin-top: 4px; }
   .alternera-change-mark b { color: var(--alternera-page-text); font-weight: 500; }
   .alternera-change-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--alternera-page-accent); margin-right: 6px; vertical-align: 1px; }
   .alternera-change-dot[data-coming] { background: transparent; border: 1.5px solid var(--alternera-page-accent); }
-  .alternera-draft-mark { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -2px; color: var(--alternera-page-accent); }
   .alternera-decides { font-size: 11px; font-weight: 400; color: var(--alternera-page-muted); border: 1px solid var(--alternera-page-line); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
   .alternera-decides[data-waits] { color: var(--alternera-page-needed); }
   [data-changed] { background: var(--alternera-page-accent-soft); }
-  /* The Changes tab: one card per version, a coming one dashed, the one now edged. */
+  /* The Changes tab: one card per person's changes, a coming one dashed,
+     the newest edged; between them a slim line per milestone (a move, a
+     yes, a build). */
   .alternera-change-card { padding: 0; overflow: hidden; }
   .alternera-change-card[data-coming] { border-style: dashed; }
   .alternera-change-card[data-now] { border-color: var(--alternera-page-accent); }
@@ -3092,19 +3097,46 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-change-card time { font-size: 12.5px; color: var(--alternera-page-muted); }
   /* Always its own line, so a card reads the same whatever its pills and width. */
   .alternera-change-card:not([data-coming]) > header > time { flex-basis: 100%; }
-  .alternera-change-body { border-top: 1px solid var(--alternera-page-line); padding: 10px 16px 12px 96px; display: grid; gap: 6px; font-size: 13.5px; }
+  .alternera-change-body { border-top: 1px solid var(--alternera-page-line); padding: 10px 16px 12px; display: grid; gap: 6px; font-size: 13.5px; container-type: inline-size; }
   .alternera-change-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 10px; }
   .alternera-change-row > span:first-child { color: var(--alternera-page-muted); }
   .alternera-change-row del { color: var(--alternera-page-was); }
   .alternera-change-row ins { text-decoration: none; font-weight: 600; }
   .alternera-change-src { font-size: 12.5px; color: var(--alternera-page-muted); }
+  /* A change side by side: per answer a Before and an After column, line
+     for line; a changed line tinted on both sides, unchanged ones muted
+     (in a text folded away behind "N unchanged lines · show"). On a narrow
+     screen the columns stack. */
+  .alternera-change-side { display: grid; gap: 4px; }
+  .alternera-change-side-key { color: var(--alternera-page-muted); font-size: 12.5px; }
+  .alternera-change-side-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border: 1px solid var(--alternera-page-line); border-radius: 8px; overflow: hidden; font-size: 13.5px; }
+  .alternera-change-side-head { font-size: 11.5px; color: var(--alternera-page-muted); background: var(--alternera-page-soft); padding: 4px 10px; }
+  .alternera-change-side-cell { padding: 5px 10px; border-top: 1px solid var(--alternera-page-line); min-width: 0; overflow-wrap: anywhere; }
+  .alternera-change-side-grid [data-after] { border-left: 1px solid var(--alternera-page-line); }
+  .alternera-change-side-cell[data-same] { color: var(--alternera-page-muted); }
+  .alternera-change-side-cell[data-same] .alternera-md { color: inherit; }
+  .alternera-change-side-cell[data-old="true"] { background: color-mix(in srgb, var(--color-orange-500) 12%, transparent); }
+  .alternera-change-side-cell[data-new="true"] { background: color-mix(in srgb, var(--color-sky-500) 12%, transparent); }
+  .alternera-change-side-fold { grid-column: 1 / -1; border-top: 1px solid var(--alternera-page-line); padding: 3px; font-size: 11.5px; color: var(--alternera-page-accent); background: none; cursor: pointer; }
+  .alternera-change-side-fold:hover { text-decoration: underline; }
+  .alternera-change-side .alternera-md ul, .alternera-change-side .alternera-md ol { margin: 0; padding-left: 1.1em; }
+  /* Too narrow for two columns (a small screen, or a page beside the
+     assistant): each Before line above its After line. */
+  @container (max-width: 480px) {
+    .alternera-change-side-grid { grid-template-columns: minmax(0, 1fr); }
+    .alternera-change-side-grid [data-after] { border-left: 0; }
+    .alternera-change-side-head { display: none; }
+  }
+  .alternera-change-milestone { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 2px 16px; font-size: 13px; color: var(--alternera-page-muted); }
+  .alternera-change-milestone b { color: var(--alternera-page-text); font-weight: 600; }
+  .alternera-change-milestone .alternera-change-dot { margin-right: 0; }
+  .alternera-change-milestone[data-built] .alternera-change-dot { width: 9px; height: 9px; box-shadow: 0 0 0 3px var(--alternera-page-accent-soft); }
+  .alternera-change-milestone[data-stale] .alternera-change-dot { background: transparent; border: 1.5px solid var(--alternera-page-muted); }
   .alternera-change-filter { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 13px; color: var(--alternera-page-muted); flex-wrap: wrap; }
   .alternera-versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; }
   .alternera-versions li { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: baseline; }
   .alternera-versions li > span:first-child { color: var(--alternera-page-muted); }
   .alternera-versions small { display: block; color: var(--alternera-page-muted); font-size: 12px; }
-  .alternera-request-quiet { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--alternera-page-muted); margin-bottom: 14px; }
-  .alternera-request-quiet b { color: var(--alternera-page-text); font-weight: 500; }
 
   /* A tab the overflow hook moved into More: `hidden` loses to the
      `inline-flex` of a page-size tab otherwise. */

@@ -138,11 +138,10 @@ defmodule Alternera.Assistant.ToolScope do
     :run_pipeline_trigger_now,
     # The whole file of a release, recorded values with it.
     :export_pipeline_release,
-    # Saving or throwing away a request's draft change is a person's
-    # call: the assistant reads the saved version and suggests a change on
-    # a message (`suggest_answers`), which a person applies.
-    :save_request_change,
-    :discard_request_change,
+    # Suggestions on a message wait for a person; the assistant changes a
+    # request itself (update_intake), and every change is kept in its
+    # history. External MCP clients still suggest.
+    :suggest_answers,
     :fetch_auth_profile_token,
     :export_all,
     :export_settings,
@@ -443,16 +442,15 @@ defmodule Alternera.Assistant.ToolScope do
     :start_intake,
     :update_intake,
     :submit_intake,
-    :list_request_versions,
+    :list_request_changes,
     :change_intake_status,
     :assign_intake,
     :link_intake,
     :unlink_intake,
     # Conversation and documents of requests, systems and people (plan 072
-    # phase 4): any member reads and adds; suggestions wait for a person.
+    # phase 4): any member reads and adds.
     :list_messages,
     :add_message,
-    :suggest_answers,
     :list_documents,
     :read_document,
     :write_page,

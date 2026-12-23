@@ -1,14 +1,13 @@
 defmodule Alternera.Intakes.VersionsTest do
   @moduledoc """
   A request that keeps changing (`Intakes.Versions`) against the database:
-  the first submit is version 1; after it a change gathers in the one draft
-  change, which only the request's editors see, and saving it makes the
-  next version with who, why and before/after; a change to what decides
-  asks the deciders again and holds back a release built against it; a
-  coming change waits for its day; the builder gets a task when a saved
-  version is not built; a suggestion on a message saves a version with
-  the message as its source; a draft change left alone for two weeks
-  waits on its starter.
+  the first submit is revision 1; after it every change is written at
+  once with who and before/after, one person's changes close together
+  folded into one revision until something happens to the request; a
+  change to what decides asks the deciders again and holds back a release
+  built against it; a coming change waits for its day; a build stamps a
+  version number and a change after it gives the builder a task; a
+  suggestion on a message is written with the message as its source.
   """
 
   use Alternera.DataCase, async: true
@@ -17,12 +16,11 @@ defmodule Alternera.Intakes.VersionsTest do
   import Swoosh.TestAssertions
 
   alias Alternera.Conversations.Threads
-  alias Alternera.Intakes.{Intake, IntakeDraftChange, Owners, ReleaseGate, Submissions}
+  alias Alternera.Intakes.{Intake, Owners, ReleaseGate, Submissions}
   alias Alternera.Intakes.{Types, Versions}
   alias Alternera.Landscape.{People, Systems}
   alias Alternera.Licensing
   alias Alternera.PipelineFactory
-  alias Alternera.Repo
   alias Alternera.SystemSettings
   alias Alternera.Work.{Tasks, Waiting}
 
@@ -133,7 +131,7 @@ defmodule Alternera.Intakes.VersionsTest do
       assert {:error, error} =
                Submissions.save(ctx.intake, ctx.anna, %{answers: %{"often" => "Hourly"}})
 
-      assert inspect(error) =~ "draft change"
+      assert inspect(error) =~ "kept in its history"
     end
 
     test "a guest's request, created submitted, is version 1 too", ctx do
@@ -157,88 +155,84 @@ defmodule Alternera.Intakes.VersionsTest do
     end
   end
 
-  describe "the draft change" do
-    test "gathers changes from every editor, named on each, and only editors read it", ctx do
-      assert {:ok, _draft} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Every 2 minutes"})
-      assert {:ok, draft} = Versions.put(ctx.intake, ctx.anna, %{"address" => "GET /v2/stock"})
-
-      assert draft.values == %{"often" => "Every 2 minutes", "address" => "GET /v2/stock"}
-      assert draft.marks["often"]["by"] == "Tom Baker"
-      assert draft.marks["address"]["by"] == "Anna Reed"
-
-      # The saved version is what everyone else reads.
-      intake = reload(ctx)
-      assert intake.answers["often"] == "Every 5 minutes"
-      assert Versions.view(intake, draft).answers["often"] == "Every 2 minutes"
-
-      # Lee is a member who neither asked nor builds: no draft for them.
-      assert {:ok, nil} = Versions.draft(intake, ctx.lee)
-      assert {:error, _} = Versions.put(intake, ctx.lee, %{"often" => "Hourly"})
-    end
-
-    test "a value put back leaves it; Undo takes one out; an emptied draft is gone", ctx do
-      {:ok, _} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Hourly", "address" => "x"})
-      {:ok, draft} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Every 5 minutes"})
-      assert Map.keys(draft.values) == ["address"]
-
-      assert {:ok, nil} = Versions.undo(ctx.intake, ctx.admin, "address")
-      assert {:ok, nil} = Versions.draft(ctx.intake, ctx.admin)
-    end
-
-    test "thrown away, nothing changes", ctx do
-      {:ok, _} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Hourly"})
-      assert :ok = Versions.discard(ctx.intake, ctx.admin)
-      assert {:ok, nil} = Versions.draft(ctx.intake, ctx.admin)
-      assert reload(ctx).version == 1
-    end
-  end
-
-  describe "saving a version" do
-    test "makes the next version with why, who and before and after, and the draft is gone",
-         ctx do
-      {:ok, _} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Every 2 minutes"})
-
-      assert {:error, "say why it changed"} = Versions.save(ctx.intake, ctx.admin, why: " ")
-
+  describe "writing a change" do
+    test "is written at once with who and before and after; the decision stays", ctx do
       assert {:ok, %{version: version, intake: intake}} =
-               Versions.save(ctx.intake, ctx.admin, why: "Anna asked on the call")
+               Versions.write(ctx.intake, ctx.admin, %{"often" => "Every 2 minutes"})
 
       assert intake.version == 2
       assert intake.answers["often"] == "Every 2 minutes"
 
       assert %{
                number: 2,
-               why: "Anna asked on the call",
+               why: nil,
                author_name: "Tom Baker",
                decision_keys: [],
+               source: %{"kind" => "person"},
                changes: %{
                  "often" => %{"from" => "Every 5 minutes", "to" => "Every 2 minutes"}
                }
              } = version
 
-      assert {:ok, nil} = Versions.draft(intake, ctx.admin)
-      # A change to something that does not decide keeps the decision.
       assert intake.decision_version == 1
     end
 
-    test "nothing to save is refused", ctx do
-      assert {:error, "there is no draft change to save"} =
-               Versions.save(ctx.intake, ctx.admin, why: "x")
+    test "nothing that differs writes nothing; a member who neither asked nor builds is refused",
+         ctx do
+      assert {:ok, %{version: nil}} =
+               Versions.write(ctx.intake, ctx.admin, %{"often" => "Every 5 minutes"})
 
-      assert {:error, "nothing in it differs from the saved version"} =
-               Versions.save_changes(ctx.intake, ctx.admin, %{"often" => "Every 5 minutes"},
-                 why: "x"
-               )
+      assert reload(ctx).version == 1
+      assert {:error, _} = Versions.write(ctx.intake, ctx.lee, %{"often" => "Hourly"})
     end
 
-    test "two versions compare as the values before the first and after the second", ctx do
-      {:ok, %{intake: intake}} =
-        Versions.save_changes(ctx.intake, ctx.admin, %{"often" => "Hourly"}, why: "a")
+    test "one person's changes close together are one revision; a value put back leaves it",
+         ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+
+      {:ok, %{intake: intake, version: version}} =
+        Versions.write(intake, ctx.admin, %{"often" => "Daily", "address" => "/v2"})
+
+      assert intake.version == 2
+      assert %{"from" => "Every 5 minutes", "to" => "Daily"} = version.changes["often"]
+
+      {:ok, %{intake: intake, version: version}} =
+        Versions.write(intake, ctx.admin, %{"often" => "Every 5 minutes"})
+
+      assert intake.version == 2
+      assert Map.keys(version.changes) == ["address"]
+    end
+
+    test "another person, a move of its status or a yes start a new revision", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"often" => "Daily"})
+      assert intake.version == 3
+
+      intake = yes!(ctx, intake, 3)
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v2"})
+      assert intake.version == 4
+
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :approved)
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v3"})
+      assert intake.version == 5
+    end
+
+    test "after a quiet half hour the next change is a revision of its own", ctx do
+      {:ok, %{intake: intake, version: version}} =
+        Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+
+      old = DateTime.add(DateTime.utc_now(), -(Versions.group_minutes() + 1), :minute)
+      {:ok, _} = Ash.update(version, %{applied_at: old}, authorize?: false)
+
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.admin, %{"often" => "Daily"})
+      assert intake.version == 3
+    end
+
+    test "two revisions compare as the values before the first and after the second", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
 
       {:ok, %{intake: intake}} =
-        Versions.save_changes(intake, ctx.admin, %{"often" => "Daily", "address" => "/v2"},
-          why: "b"
-        )
+        Versions.write(intake, ctx.anna, %{"often" => "Daily", "address" => "/v2"})
 
       {:ok, %{saved: saved}} = Versions.list(intake, ctx.admin)
 
@@ -257,7 +251,7 @@ defmodule Alternera.Intakes.VersionsTest do
       rows = intake.data_rows ++ [%{"what" => "Purchase price", "sensitivity" => "Confidential"}]
 
       {:ok, %{intake: intake, version: version}} =
-        Versions.save_changes(intake, ctx.admin, %{"_data_rows" => rows},
+        Versions.write(intake, ctx.admin, %{"_data_rows" => rows},
           why: "The shop hides articles sold at a loss"
         )
 
@@ -287,14 +281,17 @@ defmodule Alternera.Intakes.VersionsTest do
       intake = reload(ctx.tenant, ctx.admin, intake.id)
 
       {:ok, %{intake: intake}} =
-        Versions.save_changes(intake, ctx.admin, %{"_data_rows" => [%{"what" => "a"}]}, why: "a")
+        Versions.write(intake, ctx.admin, %{"_data_rows" => [%{"what" => "a"}]}, why: "a")
 
       assert intake.decision_version == 1
 
+      # The same person moments later: folded into the same revision, which
+      # now asks again.
       {:ok, %{intake: intake}} =
-        Versions.save_changes(intake, ctx.admin, %{"address" => "/v2"}, why: "b")
+        Versions.write(intake, ctx.admin, %{"address" => "/v2"}, why: "b")
 
-      assert intake.decision_version == 3
+      assert intake.version == 2
+      assert intake.decision_version == 2
     end
 
     test "a release built against a version waiting for a yes is held back", ctx do
@@ -305,7 +302,7 @@ defmodule Alternera.Intakes.VersionsTest do
       assert :ok = ReleaseGate.check(ctx.tenant.id, [pipeline.id])
 
       {:ok, %{intake: intake}} =
-        Versions.save_changes(intake, ctx.admin, %{"_data_rows" => []}, why: "No data")
+        Versions.write(intake, ctx.admin, %{"_data_rows" => []}, why: "No data")
 
       # Still built against version 1, which had its yes: it may go out.
       assert :ok = ReleaseGate.check(ctx.tenant.id, [pipeline.id])
@@ -331,25 +328,37 @@ defmodule Alternera.Intakes.VersionsTest do
       %{intake: reload(ctx.tenant, ctx.admin, intake.id), link: link}
     end
 
-    test "is built as of its version, and a saved version gives the builder one task", ctx do
+    test "a build stamps version 1, and a change after it gives the builder one task", ctx do
       assert ctx.intake.status == :built
       assert ctx.intake.built_version == 1
+      assert ctx.intake.build_number == 1
 
       {:ok, %{intake: intake}} =
-        Versions.save_changes(ctx.intake, ctx.admin, %{"often" => "Hourly"}, why: "a")
+        Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
 
       {:ok, %{intake: intake}} =
-        Versions.save_changes(intake, ctx.admin, %{"often" => "Daily"}, why: "b")
+        Versions.write(intake, ctx.anna, %{"often" => "Daily"})
 
+      assert intake.version == 3
       {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: intake.id})
       assert [task] = Enum.filter(tasks, &is_integer(&1.request_version))
       assert task.request_version == 3
-      assert task.title == "Bring Stock sync up to version 3"
+      assert task.title == "Bring Stock sync up to date"
+      assert task.notes =~ "after version 1 was built"
       assert task.state != :done
 
       {:ok, _} = Submissions.built_against(ctx.link, intake, ctx.admin, 3)
       {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: intake.id})
       assert Enum.find(tasks, &(&1.id == task.id)).state == :done
+    end
+
+    test "built again, it is version 2", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :built, "Again")
+      intake = reload(ctx.tenant, ctx.admin, intake.id)
+      assert intake.build_number == 2
+      assert intake.built_version == intake.version
     end
 
     test "a coming change waits for its day, gives the builder a task ahead, then is a version",
@@ -358,7 +367,7 @@ defmodule Alternera.Intakes.VersionsTest do
       day = Date.add(today, 30)
 
       assert {:ok, %{coming: coming}} =
-               Versions.save_changes(ctx.intake, ctx.admin, %{"address" => "GET /v2/stock"},
+               Versions.write(ctx.intake, ctx.admin, %{"address" => "GET /v2/stock"},
                  why: "The ERP moves stock to a new address",
                  starts_on: day
                )
@@ -386,7 +395,7 @@ defmodule Alternera.Intakes.VersionsTest do
       saved = Versions.value(ctx.intake, "often")
 
       assert {:ok, %{coming: coming}} =
-               Versions.save_changes(
+               Versions.write(
                  ctx.intake,
                  ctx.admin,
                  %{"often" => saved, "address" => "GET /v4/stock"},
@@ -399,13 +408,13 @@ defmodule Alternera.Intakes.VersionsTest do
 
     test "a coming change moved to today is a version now; one withdrawn never is", ctx do
       {:ok, %{coming: coming}} =
-        Versions.save_changes(ctx.intake, ctx.admin, %{"often" => "Hourly"},
+        Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"},
           why: "a",
           starts_on: Date.add(Date.utc_today(), 5)
         )
 
       {:ok, %{coming: other}} =
-        Versions.save_changes(ctx.intake, ctx.admin, %{"address" => "/v3"},
+        Versions.write(ctx.intake, ctx.admin, %{"address" => "/v3"},
           why: "b",
           starts_on: Date.add(Date.utc_today(), 9)
         )
@@ -448,44 +457,19 @@ defmodule Alternera.Intakes.VersionsTest do
       assert %{"kind" => "message", "message_id" => _} = version.source
     end
 
-    test "with a day ahead it is a coming change; Change it first puts it in the draft", ctx do
+    test "with a day ahead it is a coming change", ctx do
       day = Date.add(Date.utc_today(), 40)
 
       {:ok, message} =
         Threads.suggest(ctx.message, ctx.admin, [
-          %{answer: "address", value: "GET /v2/stock", starts_on: Date.to_iso8601(day)},
-          %{answer: "often", value: "Hourly"}
+          %{answer: "address", value: "GET /v2/stock", starts_on: Date.to_iso8601(day)}
         ])
 
-      [first, second] = message.suggestions
+      [first] = message.suggestions
       assert first["starts_on"] == Date.to_iso8601(day)
-      {:ok, message} = Threads.apply_suggestion(message, ctx.admin, first["id"])
+      {:ok, _message} = Threads.apply_suggestion(message, ctx.admin, first["id"])
       assert {:ok, %{coming: [%{starts_on: ^day}]}} = Versions.list(reload(ctx), ctx.admin)
-
-      {:ok, _message} = Threads.apply_suggestion(message, ctx.admin, second["id"], first: true)
-      assert {:ok, %{values: %{"often" => "Hourly"}}} = Versions.draft(reload(ctx), ctx.admin)
       assert reload(ctx).version == 1
     end
-  end
-
-  test "a draft change left alone for two weeks waits on whoever started it", ctx do
-    {:ok, draft} = Versions.put(ctx.intake, ctx.admin, %{"often" => "Hourly"})
-    assert Versions.stale_drafts(ctx.tenant.id, ctx.admin, ctx.admin.id) == MapSet.new()
-
-    old = DateTime.add(DateTime.utc_now(), -15, :day)
-
-    {1, _} =
-      Repo.update_all(
-        from(d in "intake_draft_changes",
-          where: d.id == type(^draft.id, :binary_id),
-          update: [set: [updated_at: ^old]]
-        ),
-        []
-      )
-
-    assert Versions.stale_drafts(ctx.tenant.id, ctx.admin, ctx.admin.id) ==
-             MapSet.new([ctx.intake.id])
-
-    assert {:ok, %IntakeDraftChange{}} = Versions.draft(ctx.intake, ctx.admin)
   end
 end

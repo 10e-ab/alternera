@@ -13,9 +13,6 @@ defmodule Alternera.Work.Waiting do
       (`:yes`, as `Intakes.Owners.asks/1` reads it);
     * a request they asked for has a Question in its conversation they
       have not answered: no message of theirs since (`:answer`);
-    * a draft change their login started on a request has not been
-      touched for two weeks (`:draft`), so it is saved or
-      thrown away rather than forgotten (`Intakes.Versions.stale_draft_days/0`).
 
   They were last heard from at the newest message they said: written by
   them in People (`author_person_id`), or typed here by their login
@@ -31,9 +28,7 @@ defmodule Alternera.Work.Waiting do
 
   alias Alternera.Conversations.Message
   alias Alternera.Intakes.Intake
-  alias Alternera.Intakes.IntakeDraftChange
   alias Alternera.Intakes.Owners
-  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Work.Task
 
@@ -44,7 +39,7 @@ defmodule Alternera.Work.Waiting do
   @open [:submitted, :approved, :in_progress, :built, :draft]
 
   @type item :: %{
-          kind: :task | :yes | :answer | :draft,
+          kind: :task | :yes | :answer,
           title: String.t(),
           path: String.t() | nil,
           late: boolean()
@@ -111,35 +106,7 @@ defmodule Alternera.Work.Waiting do
   defp requests(tenant_id, actor, ids, by_user),
     do:
       yeses(tenant_id, actor, ids) ++
-        answers(tenant_id, actor, by_user) ++ drafts(tenant_id, actor, by_user)
-
-  # A draft change nobody touched for two weeks waits on whoever started it.
-  defp drafts(_tenant_id, _actor, by_user) when by_user == %{}, do: []
-
-  defp drafts(tenant_id, actor, by_user) do
-    before = DateTime.add(DateTime.utc_now(), -Versions.stale_draft_days(), :day)
-    user_ids = Map.keys(by_user)
-
-    IntakeDraftChange
-    |> Ash.Query.filter(started_by_id in ^user_ids and updated_at < ^before)
-    |> Ash.Query.load(intake: [:title])
-    |> Ash.read(actor: actor, tenant: tenant_id)
-    |> case do
-      {:ok, drafts} ->
-        for %{intake: %Intake{} = intake} = draft <- drafts,
-            person_id = Map.get(by_user, draft.started_by_id),
-            person_id != nil do
-          {person_id, request_item(:draft, intake)}
-        end
-
-      {:error, error} ->
-        Logger.error(
-          "People: failed to read the draft changes of #{tenant_id}: #{inspect(error)}"
-        )
-
-        []
-    end
-  end
+        answers(tenant_id, actor, by_user)
 
   # A request waits on the decider of each system it names whose yes does
   # not count for it (as `Intakes.Owners` reads it). The deciders are read
@@ -267,13 +234,11 @@ defmodule Alternera.Work.Waiting do
     tasks = Enum.count(items, &(&1.kind == :task))
     yeses = Enum.count(items, &(&1.kind == :yes))
     answers = Enum.count(items, &(&1.kind == :answer))
-    drafts = Enum.count(items, &(&1.kind == :draft))
 
     [
       tasks > 0 && count(tasks, "task", "tasks"),
       yeses > 0 && count(yeses, "yes", "yeses"),
       answers > 0 && count(answers, "question", "questions"),
-      drafts > 0 && count(drafts, "draft change", "draft changes"),
       Enum.any?(items, & &1.late) && "late"
     ]
     |> Enum.filter(& &1)
@@ -288,9 +253,6 @@ defmodule Alternera.Work.Waiting do
   def line(%{kind: :task, title: title}), do: title
   def line(%{kind: :yes, title: title}), do: "A yes to \"#{title}\""
   def line(%{kind: :answer, title: title}), do: "An answer on \"#{title}\""
-
-  def line(%{kind: :draft, title: title}),
-    do: "A draft change to \"#{title}\", untouched for #{Versions.stale_draft_days()} days"
 
   @doc """
   The newest message each of `people` said: `%{person_id => %{at, kind}}`,

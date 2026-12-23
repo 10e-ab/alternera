@@ -325,44 +325,50 @@ defmodule AlterneraWeb.RequestLiveTest do
     end
 
     assert Components.missing(reload(ctx, request)) == []
+    # Nothing missing: no tab has a mark.
+    refute has_element?(view, "#request-tabs .alternera-tab-mark")
 
     refute has_element?(view, "#submit-request[disabled]")
     view |> element("#submit-request") |> render_click()
     assert %{status: :submitted} = reload(ctx, request)
   end
 
-  test "after the submit a change goes into the draft change and is saved as version 2", ctx do
+  test "after the submit a change is written at once and kept on the Changes tab", ctx do
     request = submitted!(ctx)
     key = long_text_key(request)
-    before = request.answers[key]
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
     refute has_element?(view, "#change-bar")
     render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Every 2 minutes"})
 
-    # The saved version is unchanged; the editor sees the draft as the first
-    # row of Versions, a pencil on its section, and the narrow-screen line.
-    assert reload(ctx, request).answers[key] == before
-    assert has_element?(view, "#request-versions-draft", "Version 2")
-    assert has_element?(view, "#change-bar-count", "1 answer")
-    assert has_element?(view, "#request-draft", "to version 1")
-    assert has_element?(view, "#request-tabs-request [title='Holds your draft change']")
-    refute has_element?(view, "#request-tabs-technical [title='Holds your draft change']")
-    assert has_element?(view, "#undo-#{key}")
-
-    view
-    |> element("#change-bar")
-    |> render_submit(%{"change" => %{"why" => "Anna asked on the call"}})
-
     request = reload(ctx, request)
     assert request.version == 2
     assert request.answers[key] == "Every 2 minutes"
-    refute has_element?(view, "#request-versions-draft")
-    assert view |> element("#request-version") |> render() =~ "version 2"
+    assert has_element?(view, "#mark-#{key}", "Changed")
+    # Never built: no version number anywhere.
+    refute has_element?(view, "#request-version")
+    refute has_element?(view, "#request-versions-now", "No changes since it was submitted")
+
+    # A second edit by the same person moments later folds into the same entry.
+    render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Every 5 minutes"})
+    request = reload(ctx, request)
+    assert request.version == 2
+    assert request.answers[key] == "Every 5 minutes"
 
     view |> element("#request-tabs button[phx-value-tab=changes]") |> render_click()
-    assert has_element?(view, "#change-version-2", "Anna asked on the call")
-    assert has_element?(view, "#change-version-1", "Submitted")
+    assert has_element?(view, "#change-version-2", "Every 5 minutes")
+    refute has_element?(view, "#change-version-3")
+    # Never built and no yes: All is no choice, so there is no filter.
+    refute has_element?(view, "#changes-filter")
+
+    # Side by side by default: Before and After, the old line next to the new one.
+    assert has_element?(view, "#changes-view-side[aria-checked=true]")
+    assert has_element?(view, "#change-version-2-#{key} .alternera-change-side-head", "Before")
+    assert has_element?(view, "#change-version-2-#{key} [data-new=true]", "Every 5 minutes")
+    view |> element("#changes-view-inline") |> render_click()
+    refute has_element?(view, "#change-version-2 .alternera-change-side")
+    view |> element("#changes-view-side") |> render_click()
+    assert has_element?(view, "#change-version-2 .alternera-change-side")
   end
 
   test "a flow names where it starts and goes, passes a system in between, and is built once linked",
@@ -436,6 +442,13 @@ defmodule AlterneraWeb.RequestLiveTest do
              to_string(pipeline.id)
 
     assert has_element?(view, "#request-flow-1", "Built")
+    # The pipeline is a link: a Workbench tab, or its flow page without.
+    assert has_element?(
+             view,
+             "#request-flow-1-pipeline[data-workbench-open='pipeline-flow:#{pipeline.id}'][href*='/pipelines/#{pipeline.id}/flow']",
+             "orders-to-erp"
+           )
+
     assert has_element?(view, "#request-picture svg[aria-label$='1 built, 1 planned']")
     assert has_element?(view, "#request-picture .alternera-picture-legend", "Built")
     assert has_element?(view, "#request-picture .alternera-picture-legend", "Planned")
@@ -513,7 +526,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#scope-picture svg[aria-label$='1 flow built']")
   end
 
-  test "after the submit the builder's flow table shows and edits the draft change", ctx do
+  test "after the submit the builder's flow table writes each change at once", ctx do
     {:ok, request} =
       submitted!(ctx)
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
@@ -523,9 +536,8 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
 
-    # Removing the first flow goes into the draft change: the saved version
-    # keeps both, and the table shows the draft, so the next pick lands on
-    # the flow it shows.
+    # Each change is written as it is made, and the table shows the
+    # request as it stands.
     view |> element("#scope-add-flow-button") |> render_click()
 
     view
@@ -534,29 +546,23 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     view |> element("#scope-flow-0 button[phx-click=plan_remove_flow]") |> render_click()
 
-    assert [%{"name" => "Orders"}] = reload(ctx, request).flows
+    assert [%{"name" => "Invoices"}] = reload(ctx, request).flows
     assert has_element?(view, "#scope-flow-0", "Invoices")
     refute has_element?(view, "#scope-flow-1")
   end
 
-  test "a change saved for a later day is coming until then, and can be withdrawn", ctx do
+  test "a change planned for a later day is coming until then, and can be withdrawn", ctx do
     request = submitted!(ctx)
     key = long_text_key(request)
     day = Date.add(Date.utc_today(), 30)
 
+    {:ok, %{coming: _}} =
+      Versions.write(request, ctx.admin, %{key => "Hourly"},
+        why: "The ERP moves",
+        starts_on: day
+      )
+
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
-    render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Hourly"})
-
-    view
-    |> element("#change-bar")
-    |> render_submit(%{
-      "change" => %{
-        "why" => "The ERP moves",
-        "starts" => "true",
-        "starts_on" => Date.to_iso8601(day)
-      }
-    })
-
     assert reload(ctx, request).version == 1
     view |> element("#request-tabs button[phx-value-tab=changes]") |> render_click()
     {:ok, %{coming: [coming]}} = Versions.list(reload(ctx, request), ctx.admin)

@@ -1,17 +1,18 @@
 defmodule Alternera.Intakes.ReleaseGate do
   @moduledoc """
-  A release built against a version of a request that waits for a decider's
+  A release built against a request whose change waits for a decider's
   yes cannot be made live. Work goes on while a version waits (the
   pipeline is saved, tested and released), but activating a release whose
   pipelines are linked to such a request is refused until the yes is given
   (`Pipelines.Releases.activate/3`, `Pipelines.EnvironmentReleases.activate/4`).
 
-  A pipeline is built against the version its link names
-  (`IntakeLink.built_version`), else the version the request was marked
-  built as of. It waits when that version is at or after the request's
-  `decision_version` and the request is not approvable as it stands
+  A pipeline is built against the revision its link names
+  (`IntakeLink.built_version`), else the revision the request was marked
+  built as of. It waits when that revision is at or after the request's
+  `decision_version` (it includes the change that asked the deciders
+  again) and the request is not approvable as it stands
   (`Intakes.Owners.approvable/1`). A link from before the first submit
-  names no version and holds nothing up.
+  names no revision and holds nothing up.
 
   Read as the system actor: the rule holds whoever activates.
   """
@@ -92,7 +93,7 @@ defmodule Alternera.Intakes.ReleaseGate do
   def text(waits) do
     "it is built against " <>
       Enum.map_join(waits, "; ", fn wait ->
-        "version #{wait.version} of \"#{wait.title}\", which waits: #{wait.reason}"
+        "a change of \"#{wait.title}\" that waits: #{wait.reason}"
       end)
   end
 

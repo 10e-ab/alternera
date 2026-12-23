@@ -116,15 +116,17 @@ defmodule AlterneraWeb.GuestLive.Scope do
   end
 
   @doc """
-  What changed since the person's earlier yes, when the saved version asks
-  them again: `%{from:, to:, decides: [row], other: [row]}`, each row
+  What changed since the person's earlier yes, when a later change asks
+  them again: `%{since:, decides: [row], other: [row]}` (`since` when they
+  said yes, nil when the yes carries no time), each row
   `%{key, label, from, to, by}` (`decides` the parts the type marks
-  "changes the decision"), or nil while their yes stands. A guest reads
-  the saved versions only, never a draft change.
+  "changes the decision", `by` the change that last changed it), or nil
+  while their yes stands.
   """
   def since_yes(request, asks) do
     with [_ | _] = earlier <- for(ask <- asks, is_nil(ask.yes) and ask.earlier, do: ask.earlier),
-         from = earlier |> Enum.map(&(Owners.yes_version(&1) || 1)) |> Enum.min(),
+         first = Enum.min_by(earlier, &(Owners.yes_version(&1) || 1)),
+         from = Owners.yes_version(first) || 1,
          {:ok, %{saved: saved}} <- Versions.list(request, SystemActor.new()),
          {:ok, version} <- Submissions.version(request) do
       marked = Versions.marked_keys(request)
@@ -147,7 +149,7 @@ defmodule AlterneraWeb.GuestLive.Scope do
         end
 
       {decides, other} = Enum.split_with(rows, &(&1.key in marked))
-      %{from: from, to: request.version, decides: decides, other: other}
+      %{since: yes_time(first), decides: decides, other: other}
     else
       [] ->
         nil
@@ -320,11 +322,20 @@ defmodule AlterneraWeb.GuestLive.Scope do
 
   defp answer_text(_value), do: nil
 
+  defp yes_time(%{"at" => at}) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, time, _} -> time
+      _ -> nil
+    end
+  end
+
+  defp yes_time(_yes), do: nil
+
   @doc """
   The person's yes on `request` for `system_id`, which they must decide
   about and which must still wait for it, with an optional note; a message
-  on the request says so. The yes is given to the request's saved version
-  ("Yes to version N").
+  on the request says so. The yes is given to the request as it stands
+  now (`"at"`, and its newest revision as `"version"`).
   """
   def say_yes(tenant_id, person, request, system_id, note) do
     with %{} <-
@@ -353,14 +364,14 @@ defmodule AlterneraWeb.GuestLive.Scope do
     name = Enum.find_value(asks(request), "the system", &(&1.system_id == system_id && &1.system))
 
     case blank(note) do
-      nil -> "Yes to version #{request.version}, go ahead for #{name}."
-      note -> "Yes to version #{request.version}, go ahead for #{name}. #{note}"
+      nil -> "Yes, go ahead for #{name}."
+      note -> "Yes, go ahead for #{name}. #{note}"
     end
   end
 
   @doc """
   The person's "Not this", as a message on the request with the reason.
-  The version stays saved and what was built stays as it is.
+  The change stays, and what was built stays as it is.
   """
   def say_no(tenant_id, person, request, reason) do
     if blank(reason) == nil do
@@ -371,7 +382,7 @@ defmodule AlterneraWeb.GuestLive.Scope do
         person,
         request,
         :note,
-        "Not version #{request.version}: " <> String.trim(reason)
+        "Not this: " <> String.trim(reason)
       )
     end
   end

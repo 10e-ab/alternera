@@ -35,7 +35,6 @@
       all_fields: all_fields,
       names: names
     } %>
-    <% drafted_tabs = drafted_tabs(@request, @drafting && @draft) %>
     <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
     <% builder = Builder.builder?(@request, @current_user, @can_admin) %>
@@ -146,10 +145,14 @@
     </.page_titlebar>
 
     <div class="alternera-page-meta" id="request-meta">
-      <% {colour, words} = status_pill(@request.status, @request.built_version) %>
+      <% {colour, words} = status_pill(@request.status, @request.build_number) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
-      <span :if={@request.version > 0} id="request-version">Now on
-      <strong>version {@request.version}</strong></span>
+      <span
+        :if={@request.build_number > 0 and @request.version > (@request.built_version || 0)}
+        id="request-version"
+      >
+        Changed since version {@request.build_number} was built
+      </span>
       <span
         :if={waits != [] and @request.status not in [:draft, :declined]}
         class="alternera-pill alternera-pill-amber"
@@ -200,21 +203,18 @@
             label="What is asked"
             group="The request"
             mark={tab_mark(@request, "request")}
-            drafted={"request" in drafted_tabs}
           />
           <:tab
             id="systems"
             label="Systems and data"
             group="The request"
             mark={tab_mark(@request, "systems")}
-            drafted={"systems" in drafted_tabs}
           />
           <:tab
             id="technical"
             label="Technical details"
             group="The request"
             mark={tab_mark(@request, "technical")}
-            drafted={"technical" in drafted_tabs}
           />
           <:tab
             :if={builder}
@@ -253,8 +253,6 @@
             <.change_notices
               :if={@tab in ~w(request systems technical)}
               request={@request}
-              draft={@draft}
-              drafting={@drafting}
               versions={@versions}
               waits={waits}
               links={@links}
@@ -468,6 +466,7 @@
                 id="request-tasks"
                 scope={{:intake, @request.id}}
                 open_task={@open_task}
+                uri={@page_uri}
                 layout={:request}
                 boxed
                 intro_help={:request_work}
@@ -520,7 +519,7 @@
                               <span
                                 :if={is_integer(check["version"])}
                                 class={check["version"] < @request.version && "alternera-needed"}
-                              >Version {check["version"]}</span>
+                              >{against_words(@request, @versions, check["version"])}</span>
                             </td>
                             <td class="text-right">
                               <button
@@ -1061,8 +1060,9 @@
                 request={@request}
                 versions={@versions}
                 asks={@asks}
+                events={@request.events}
                 filter={@changes_filter}
-                compare={@compare}
+                view={@changes_view}
                 rescheduling={@rescheduling}
                 editable={editable}
                 fields={all_fields}
@@ -1076,7 +1076,7 @@
               <div class="alternera-card" style="overflow-x:auto" id="request-links">
                 <.card_head
                   title="What was built"
-                  sub="Each thing names the version of the request it was built against."
+                  sub="Each thing, and how far the request had got when it was built against it."
                 />
                 <p :if={@links == []} class="alternera-page-note p-4">
                   Nothing yet. The pipelines and APIs built from this request will be listed here.
@@ -1104,7 +1104,7 @@
                         <span :if={not exists?}>{name} (removed)</span>
                         · {String.downcase(Alternera.Intakes.Links.kind_label(link.kind))}
                       </td>
-                      <td>{if against, do: "Version #{against}", else: "Not said"}</td>
+                      <td>{against_words(@request, @versions, against)}</td>
                       <td>
                         <.still_to_do
                           request={@request}
@@ -1123,7 +1123,7 @@
                           phx-click="built_against"
                           phx-value-link={link.id}
                         >
-                          It is up to version {@request.version}
+                          It is up to date
                         </button>
                       </td>
                     </tr>
@@ -1172,6 +1172,7 @@
               systems={systems}
               pipelines={@pipelines}
               href={&href.("/systems/#{&1}")}
+              link={href}
               clear_event="clear_picture_selection"
             />
             <% checklist = Builder.checklist(@request, @asks) %>
@@ -1307,17 +1308,16 @@
                 ]}{if yes["note"], do: " · " <> yes["note"]}
               </p>
             </div>
-            <.versions_card
+            <.changes_card
               :if={
-                @request.version > 0 and
-                  (@drafting or not (builder and @tab in ~w(review scope work handover)))
+                @request.version > 0 and not (builder and @tab in ~w(review scope work handover))
               }
               request={@request}
               versions={@versions}
               asks={@asks}
+              events={@request.events}
               links={@links}
               tasks={@tasks}
-              draft={@drafting && @draft}
               fields={all_fields}
             />
 

@@ -90,7 +90,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
      |> assign(:last_change, nil)
      |> assign(:environments, [])
      |> assign(:tab, "about")
-     |> assign(:open_task, nil)
+     |> assign(open_task: nil, page_uri: nil)
      |> assign(:period, "7d")
      |> assign(:overview, :loading)
      |> assign(:key_exchange, :loading)
@@ -111,7 +111,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
   end
 
   @impl true
-  def handle_params(%{"id" => id} = params, _uri, socket) do
+  def handle_params(%{"id" => id} = params, uri, socket) do
     socket =
       if socket.assigns.system && id in [socket.assigns.system.id, socket.assigns.system.key],
         do: socket,
@@ -122,7 +122,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
 
     socket =
       socket
-      |> assign(tab: tab, open_task: params["task"])
+      |> assign(tab: tab, open_task: params["task"], page_uri: uri)
       |> AssistantPictureFill.take(
         params["assistant_fill"],
         socket.assigns.system,

@@ -18,13 +18,11 @@ defmodule Alternera.Mcp.IntakeTools do
   `update_intake` merges the given answers into the draft's and returns
   the required fields still unanswered (`missing_required`); it never
   submits. After the first submit the answers are never locked:
-  `update_intake` puts the change into the request's draft change
-  (`Intakes.Versions`), `save_request_change` saves it as the next version
-  (with why, and a start day for a coming change) and
-  `discard_request_change` throws it away. An assistant conversation's key
-  reads the saved version only and suggests changes on a message
-  (`suggest_answers`) instead. `list_request_versions` lists the versions
-  and the coming changes.
+  `update_intake` writes the change at once and keeps it in the request's
+  history (`Intakes.Versions.write/4`), whoever calls it, the assistant
+  included; with `starts_on` after today it is a coming change, written on
+  its day. `list_request_changes` lists the history and the coming
+  changes.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -276,8 +274,7 @@ defmodule Alternera.Mcp.IntakeTools do
     action :update_intake, :map do
       description """
       Change the title or answers of a request; the answers merge into the existing ones
-      (null clears one). After the first submit the change goes into the request's draft
-      change. Never submits.
+      (null clears one). Written at once; never submits.
       """
 
       argument :intake, :string, allow_nil?: false, description: "Intake id"
@@ -296,6 +293,9 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :data_rows, {:array, :map},
         description: "Replaces: [{what, from, to, sensitivity, note}]"
 
+      argument :starts_on, :date, description: "A later day: written then"
+      argument :why, :string
+
       run fn input, context ->
         with_context(context, "update_intake", fn tenant_id, actor ->
           args = input.arguments
@@ -309,7 +309,7 @@ defmodule Alternera.Mcp.IntakeTools do
                  |> Map.take([:description, :systems, :flows, :data_rows])
                  |> Map.reject(fn {_key, value} -> is_nil(value) end)
                  |> Map.merge(%{answers: answers, title: args[:title] || intake.title}),
-               {:ok, result} <- write(intake, actor, attrs) do
+               {:ok, result} <- write(intake, actor, attrs, args) do
             {:ok, result_of(result, intake, fields, unknown)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -319,93 +319,33 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
-    action :list_request_versions, :map do
-      description "A request's versions (newest first: why, who, what changed), coming changes and, for its editors, the unsaved draft change."
+    action :list_request_changes, :map do
+      description "A request's changes since its first submit (newest first: who, when, what), its builds and its coming changes."
 
       argument :intake, :string, allow_nil?: false, description: "Intake id"
 
       run fn input, context ->
-        with_context(context, "list_request_versions", fn tenant_id, actor ->
+        with_context(context, "list_request_changes", fn tenant_id, actor ->
           with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.intake),
-               {:ok, %{saved: saved, coming: coming}} <- Versions.list(intake, actor),
-               {:ok, draft} <- Versions.draft(intake, actor) do
+               {:ok, %{saved: saved, coming: coming}} <- Versions.list(intake, actor) do
             {:ok,
              %{
                id: intake.id,
-               version: intake.version,
-               built_version: intake.built_version,
-               yes_needed_from_version: intake.decision_version,
-               versions: Enum.map(saved, &format_version/1),
-               coming: Enum.map(coming, &format_version/1),
-               draft_change:
-                 draft &&
-                   %{
-                     values: draft.values,
-                     changed_by: draft.marks,
-                     started_at: draft.inserted_at
-                   }
+               built_version: if(intake.build_number > 0, do: intake.build_number),
+               changed_since_built: changed_since_built?(intake),
+               changes: Enum.map(saved, &format_version(&1, intake)),
+               coming: Enum.map(coming, &format_version(&1, intake))
              }}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("list the versions", error)
-          end
-        end)
-      end
-    end
-
-    action :save_request_change, :map do
-      description "Save a request's draft change as its next version, saying why; with starts_on (YYYY-MM-DD) after today it is a coming change instead, made current on that day."
-
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
-      argument :why, :string, allow_nil?: false
-      argument :starts_on, :date, description: "The day a coming change starts"
-
-      run fn input, context ->
-        with_context(context, "save_request_change", fn tenant_id, actor ->
-          args = input.arguments
-
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
-               {:ok, result} <-
-                 Versions.save(intake, actor,
-                   why: args.why,
-                   starts_on: args[:starts_on],
-                   source: %{"kind" => "person", "label" => "over MCP"}
-                 ) do
-            case result do
-              %{version: version} ->
-                {:ok, %{id: intake.id, version: version.number, needs_yes: version.decision_keys}}
-
-              %{coming: coming} ->
-                {:ok, %{id: intake.id, coming: format_version(coming)}}
-            end
-          else
-            {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("save the change", error)
-          end
-        end)
-      end
-    end
-
-    action :discard_request_change, :map do
-      description "Throw away a request's unsaved draft change."
-
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
-
-      run fn input, context ->
-        with_context(context, "discard_request_change", fn tenant_id, actor ->
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.intake),
-               :ok <- Versions.discard(intake, actor) do
-            {:ok, %{id: intake.id, discarded: true}}
-          else
-            {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("discard the change", error)
+            {:error, error} -> failed("list the changes", error)
           end
         end)
       end
     end
 
     action :submit_intake, :map do
-      description "Submit a draft: it becomes version 1."
+      description "Submit a draft."
 
       argument :intake, :string, allow_nil?: false, description: "Intake id"
       argument :note, :string, description: "A note with the submit"
@@ -831,49 +771,47 @@ defmodule Alternera.Mcp.IntakeTools do
     existing |> Map.drop(cleared) |> Map.merge(given)
   end
 
-  # A draft is written directly; after the first submit the change goes
-  # into the draft change, which only a person (not the assistant) holds.
-  defp write(intake, actor, attrs) do
-    cond do
-      Flow.direct?(intake.status) ->
-        Submissions.save(intake, actor, attrs)
+  # A draft is written directly; after the first submit the change is
+  # written at once and kept in the history, a coming one on its day.
+  defp write(intake, actor, attrs, args) do
+    if Flow.direct?(intake.status) do
+      Submissions.save(intake, actor, attrs)
+    else
+      values =
+        attrs
+        |> Map.take([:title, :description, :systems, :flows, :data_rows])
+        |> Map.new(fn {key, value} -> {"_" <> Atom.to_string(key), value} end)
+        |> Map.merge(attrs.answers)
 
-      assistant?(actor) ->
-        {:error,
-         "The request was submitted: its answers change in a version a person saves. " <>
-           "Suggest the change on a message with suggest_answers instead."}
-
-      true ->
-        values =
-          attrs
-          |> Map.take([:title, :description, :systems, :flows, :data_rows])
-          |> Map.new(fn {key, value} -> {"_" <> Atom.to_string(key), value} end)
-          |> Map.merge(attrs.answers)
-
-        with {:ok, draft} <- Versions.put(intake, actor, values) do
-          {:ok, {:draft, draft}}
-        end
+      with {:ok, result} <-
+             Versions.write(intake, actor, values, starts_on: args[:starts_on], why: args[:why]) do
+        {:ok, {:written, result}}
+      end
     end
   end
 
-  defp result_of({:draft, draft}, intake, fields, unknown) do
+  defp result_of({:written, %{coming: coming}}, intake, fields, unknown) do
     intake
-    |> Versions.view(draft)
     |> saved(fields, unknown)
-    |> Map.merge(%{
-      draft_change: draft != nil,
-      changed: if(draft, do: Map.keys(draft.values), else: []),
-      next: "save_request_change with why, or discard_request_change"
-    })
+    |> Map.put(:coming, format_version(coming, intake))
   end
+
+  defp result_of({:written, %{intake: written}}, _before, fields, unknown),
+    do: saved(written, fields, unknown)
 
   defp result_of(intake, _before, fields, unknown), do: saved(intake, fields, unknown)
 
-  defp format_version(version) do
+  defp changed_since_built?(intake),
+    do: intake.build_number > 0 and (intake.version || 0) > (intake.built_version || 0)
+
+  defp format_version(version, intake) do
     %{
       id: version.id,
-      number: version.number,
       state: version.state,
+      built_as:
+        if(version.number == intake.built_version and intake.build_number > 0,
+          do: intake.build_number
+        ),
       why: version.why,
       starts_on: version.starts_on,
       by: version.author_name,
@@ -965,15 +903,17 @@ defmodule Alternera.Mcp.IntakeTools do
       title: intake.title,
       type: %{key: intake.intake_type.key, name: intake.intake_type.name},
       type_version: intake.intake_type_version.number,
-      version: intake.version,
-      built_version: intake.built_version,
+      built_version: if(intake.build_number > 0, do: intake.build_number),
+      changed_since_built: changed_since_built?(intake),
       status: intake.status,
       next_statuses: Flow.next(intake.status),
-      direct_edit: Flow.direct?(intake.status),
       coming_changes:
         case Versions.list(intake, Alternera.SystemActor.new()) do
           {:ok, %{coming: coming}} ->
-            Enum.map(coming, &Map.take(format_version(&1), [:id, :starts_on, :why, :changes]))
+            Enum.map(
+              coming,
+              &Map.take(format_version(&1, intake), [:id, :starts_on, :why, :changes])
+            )
 
           {:error, error} ->
             Logger.error("Failed to list the coming changes of #{intake.id}: #{inspect(error)}")

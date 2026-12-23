@@ -84,9 +84,12 @@ whoever you are and whatever its state. **The request** holds what was asked:
 
   Each flow's row reads its path (where it starts, what it comes in
   through, Alternera, what it goes out through and where it ends) and the
-  pipeline that runs it. A click on its name opens its details under the
-  row: each part of the path with the systems it names, linked to their
-  pages, and the pipeline, linked to it. In the flow's form the path's parts are picked
+  pipeline that runs it. The pipeline's name is an underlined link: it
+  opens the pipeline in the Workbench, or its page
+  when the Workbench is off; the same link is in a flow's details and in
+  the box the picture shows when you click a flow. A click on the flow's
+  name opens its details under the row: each part of the path with the
+  systems it names, linked to their pages, and the pipeline. In the flow's form the path's parts are picked
   from the request's systems, and the pipeline is found by typing part of
   its name. Left at **Every sender** and **Every
   system it reaches**, the flow joins all of them in the picture; picked,
@@ -129,8 +132,8 @@ whoever you are and whatever its state. **The request** holds what was asked:
 On each of the three, a long answer is a text edited in place, written in
 Markdown (see [Writing in Markdown](#writing-in-markdown)), and any other
 answer a row saved as you change it. An answer that is
-required and still empty says so, and the dot beside the tab's name turns
-orange.
+required and still empty says so, and an orange ring shows beside the
+tab's name.
 
 **Context** holds what was said and handed over, and what the assistant
 reads:
@@ -144,13 +147,14 @@ reads:
 
 **History** holds what happened to it:
 
-- **Changes**: every saved version and every coming change, once the
-  request is submitted; see [When a request changes](#when-a-request-changes).
-- **Result and history**: what was built from it, against which version,
-  and everything that happened to it.
+- **Changes**: every change since it was submitted, what happened to it
+  on the way, and the coming changes; see
+  [When a request changes](#when-a-request-changes).
+- **Result and history**: what was built from it, how far the request
+  had got when each thing was built, and everything that happened to it.
 
-A tab with a required answer still empty has a hollow orange dot; one
-with nothing missing a sky dot. The **Still missing** panel on the right
+A tab with a required answer still empty has a hollow orange ring; a
+tab with nothing missing has no mark. The **Still missing** panel on the right
 counts the required answers and lists the empty ones, each with a link to
 its tab. The **People** panel names the requester, the builder and the
 person who [decides](people.md) about each system.
@@ -205,7 +209,7 @@ page's light or dark theme, as in this guide; another kind of Mermaid
 diagram, or one that cannot be drawn, shows as its code. Pasted text goes in as plain text.
 
 What is stored is the text as written, so the brief, the Markdown
-download, the versions and the changes of a request show the same
+download and the changes of a request show the same
 Markdown.
 
 The text you start a request from on [**New request**](app:/requests/new),
@@ -225,7 +229,7 @@ Every request goes through the same statuses:
 | Submitted | Asked for, waiting for a builder to look at it. |
 | Approved | Accepted for building. |
 | In progress | Being built. |
-| Built | Built, as of a version: "Built · version 3". When a later version is saved, the request says **Not built yet** beside it and the builder has a task to bring what was built up to it. |
+| Built | Built, and each build gives it a version: "Built · version 1", then version 2 when it is built again. When it changes after a build, the request says **Changed since version 1 was built**, the change says **Not built yet**, and the builder has a task to bring what was built up to date. |
 | Declined | Not built. A tenant admin can reopen it. |
 
 A tenant admin moves a request from its actions menu (**Mark as …**). A
@@ -253,86 +257,82 @@ its holder's own requests, even when the holder is a tenant admin.
 
 ## When a request changes
 
-A request is a living page: the ask changes as people learn more. From
-its first submit on, it has **versions**. Submitting makes version 1;
-each change saved after it makes the next, with who saved it, when, why,
-where it came from (a person on the page, a message, the assistant) and
-each answer before and after. The line under the title says **Now on
-version N**.
+A request is a living page: the ask changes as people learn more, much
+like a wiki page. Every change is saved as it is made, whoever makes it:
+its requester, its builder, a tenant admin, or the assistant working for
+one of them. Nothing waits to be saved or approved, and no reason is
+asked for.
 
-**The draft change.** After the first submit, an edit does not change
-the request at once: it goes into the request's one **draft change**,
-which every editor of the request (its requester, its builder, a tenant
-admin) joins. Only they see it; the deciders, the builder's reader view,
-the assistant, releases and guests read the saved version. A changed
-answer shows its old value struck through under a pencil mark, with who
-changed it and when, and **Undo** puts one answer back. A pencil beside
-a section in the page's menu says it holds a changed answer. The draft
-is the first row of the **Versions** card on the right, **Draft**, above
-**Now**: the version it would become and what is in it, with
+From its first submit on, every change is kept on the **Changes** tab:
+who changed what and when, each answer before and after, and where the
+change came from (the page, a message, the assistant). One person's
+changes within half an hour show as one entry, unless something happened
+to the request in between. Under a changed answer a dot says when it
+last changed and who changed it.
 
-- **Save…**: asks **Why did it change?** (required), and **Save as
-  version N+1** saves the version. Tick **Starts on** and pick a day to
-  save it as a **coming change** instead (below). It also says whose yes
-  the change needs again, if any.
-- **Throw away**: drops the whole draft change.
-
-On a narrow screen, where that card sits below the page, a line at the
-top says there is a draft change and leads to it.
-
-Another editor who opens the page while a draft change is open sees a
-quiet line saying who is changing it, and **Look at the draft** to join
-in. A draft change left untouched for two weeks waits on whoever started
-it, in **Work** (as "Waiting for you") and on their [People](people.md)
-row, until it is saved or thrown away.
+**Versions come from building.** A request gets a version number only
+when it is built: the first build is version 1, the next build
+version 2. Until then it has its history and no number. After a build,
+a change says **Not built yet**, the line under the title says **Changed
+since version 1 was built**, and the builder gets a task to bring what
+was built up to date; building it again makes version 2.
 
 **A change that needs a new yes.** The request type marks which questions
 **change the decision** (by default the systems and the data that moves).
-A saved version that changes one of them needs the decider's yes again:
-the request says **Waits for <name>'s yes**, the bar says so before
-saving, the decider is mailed, and their earlier yes is kept but no
-longer counts. A change to anything else keeps the yes. A
-[release](pipelines.md) of a pipeline built against a version still
-waiting for its yes is refused until the yes comes.
+A change to one of them, made after a decider said yes, makes that yes
+stale: the request says **Waits for <name>'s yes again**, the decider is
+mailed and sees what changed since their yes, and their earlier yes is
+kept but no longer counts. A change to anything else keeps the yes. A
+[release](pipelines.md) of a pipeline built against such a change is
+refused until the yes comes.
 
-**Coming changes.** A change with a day ahead is saved as coming: it is
-shown under the answer with a hollow dot and on the **Changes** tab with
-a dashed border, it gets a builder task two weeks before its day, and on
-the day it becomes the next version by itself. **Change the date** moves
-it, and **Withdraw it** drops it.
+**Coming changes.** A change can be planned for a later day: from a
+message that names a day, or by the assistant or an MCP client
+(`update_intake` with `starts_on`). It shows under the answer with a
+hollow dot and on the **Changes** tab with a dashed border, it gets a
+builder task two weeks before its day, and on the day it is made by
+itself. **Change the date** moves it, and **Withdraw it** drops it.
 
-**The Changes tab** lists the versions newest first, each a card with its
-number, why, who and when, each changed answer before and after (a list
-row added or struck), its source, and pills saying which version is
-**Now**, which is **Built**, which is **Not built yet** and who said yes
-to it. **All**, **Since it was built** and **Since <decider>'s yes** pick
-the cards; **Compare** shows what changed between any two versions. The
-**Versions** card on the right says the same in a few lines, with **See
-every change**.
+**The Changes tab** is one timeline, newest first. Each change is a card
+with who made it and when, each changed answer before and after (a list
+row added or struck), where it came from, and pills saying **Not built
+yet** and **Asked for a yes again**. Between the cards, a line marks what
+happened to the request: submitted, each move of its status,
+**Built · version N**, and each decider's yes, marked **No longer
+counts** when a later change asked again. **All**, **Since version N was
+built** and **Since <decider>'s yes** pick what it shows.
+**Side by side**, the default, shows **Before** and **After** in two
+columns, a long text line by line, each changed line next to the one it
+replaced and the unchanged lines folded behind **N unchanged lines ·
+show**; **Inline** shows each change as the old value struck through and
+the new one after it. The browser remembers which you picked. The **Changes**
+card on the right says the same in a few lines (the last change, the
+latest build, the latest yes, what is coming), with **See every change**.
 
-**Changes from messages.** When a mail or note on the conversation says
-an answer changed, the assistant can suggest the change on that message
-(see [Conversation and documents](conversation.md)). The card shows the
+**Changes from messages.** An MCP client can suggest the answers a mail
+or note on the conversation changes (see
+[Conversation and documents](conversation.md)). The card shows the
 answer, the old value struck and the new one, and whether it needs the
-decider's yes again. **Make it version N+1** saves it with the message
-as its source (or **Save as coming** when the message gives a day);
-**Change it first** puts it into the draft change to adjust before
-saving; **Dismiss** drops it.
+decider's yes again. **Apply** makes the change with the message as its
+source (**Apply on <day>** when the message gives a day ahead);
+**Dismiss** drops it. The assistant in Alternera makes such changes
+itself: **What does this change?** under a message asks it to.
 
 ## Result and history
 
 **What came of it** lists what was built from the request: pipelines, API
 definitions, sites, clients and other requests, each linking to its own
-screen, which lists the requests behind it. Each says the version it was
-built against; the builder marks it **up to version N** when it catches
-up, which closes the task to bring it up. Deleting a linked object does
+screen, which lists the requests behind it. Each says how far the request
+had got when it was built (the version, or the day of the change it was
+built as of) and what it does not cover yet; the builder marks it **up to
+date** when it catches up, which closes the task to bring it up. Deleting a linked object does
 not touch the request: it keeps the name the object had and says it was
 removed. In the same way, an answer that named a system or pipeline since
 deleted keeps its name.
 
 **History** lists everything that happened: when it was started, each move
-with its note, each version saved, assignments, and links added or
-removed, each with who did it and when.
+with its note, assignments, and links added or removed, each with who
+did it and when.
 
 ## The assistant and requests
 
@@ -341,8 +341,9 @@ request as its context. A conversation started on a request's page, or first use
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
-"By the assistant". The assistant drafts requests but cannot submit one,
-change its status or assign it.
+"By the assistant". The assistant drafts and changes requests, and each
+change it makes is on the **Changes** tab, marked as its; it cannot
+submit one, change its status or assign it.
 
 ## What the assistant reads
 
@@ -356,9 +357,9 @@ answers as `key: value` lines and its long answers as sections, then
 `## Unanswered`, the questions with no answer yet and the tab each is on,
 which an agent is told to ask about rather than guess, then the
 systems with their parts, the flows (each with its path and whether it
-is built or planned), the data that moves, the result and
-the history. It is built from the saved version, never from a draft
-change: save a version and the brief changes.
+is built or planned), the data that moves, the coming changes, the
+changes since the first submit, the result and the history. It is the
+request as it stands: change an answer and the brief changes.
 
 A tenant export can include the tenant's requests as well (see
 [import and export](import-export.md)).

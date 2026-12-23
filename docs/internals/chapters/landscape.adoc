@@ -648,9 +648,8 @@ has passed); the submitted requests that name a system one of them
 decides about and that has no yes from it, read only when one of them
 decides about a system (the deciders read once, as `Intakes.Owners.asks/1`
 reads them); the requests their logins asked for that have a Question
-in their conversation newer than the requester's own newest message; and
-the draft changes their logins started and nobody touched for
-`Intakes.Versions.stale_draft_days/0` (14) days (`:draft`). Each read selects only the columns the items need. `last_heard/3`
+in their conversation newer than the requester's own newest message.
+Each read selects only the columns the items need. `last_heard/3`
 takes the newest message whose `author_person_id` is the person or whose
 `author_user_id` is their login, the assistant's own left out, and its
 kind says how ("by mail", "on a call", "in Alternera"). The People list

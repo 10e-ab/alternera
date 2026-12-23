@@ -76,19 +76,21 @@ down and when, and whether they were mailed a copy. A copy that cannot be
 mailed leaves the message added and says why just above the box you
 wrote it in.
 
-### Suggestions from the assistant
+### What a message changes
 
 On a request, **What does this change?** under a message asks the
-assistant to read it and say which answers it changes. Each suggestion
-shows under the message as a **Suggested change**: the answer, its old
-value struck and the new one, why, and whether it needs the decider's
-yes again. On a draft, **Apply** sets the answer. Once the request is
-submitted, **Make it version N+1** saves the change as the next
-[version](requests.md#when-a-request-changes) with the message as its
-source (**Save as coming, <day>** when the message says the change
-starts on a later day), and **Change it first** puts it into the draft
-change to adjust before saving. **Dismiss** leaves the request as it is.
-Nothing changes until a person applies it.
+assistant to read it and change the answers it changes; it says what it
+changed, and each change is on the request's
+[Changes](requests.md#when-a-request-changes) tab, marked as the
+assistant's.
+
+Another MCP client can suggest the changes instead (`suggest_answers`).
+Each suggestion shows under the message as a **Suggested change**: the
+answer, its old value struck and the new one, why, and whether it needs
+the decider's yes again. **Apply** makes the change with the message as
+its source (**Apply on <day>** when the message says the change starts
+on a later day: a coming change). **Dismiss** leaves the request as it
+is. Nothing changes until a person applies it.
 
 An answer taken from a message says so on the request: **From Sam Cole's
 mail, 10 Dec**, under the answer, and the message says which answers it
@@ -139,9 +141,8 @@ its page.
 
 The assistant reads and writes the same messages and documents through
 its tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
-`suggest_answers`, `list_documents`, `read_document` and `write_page`. What
-it writes is marked as the assistant's, and its suggestions wait for a person to
-apply them. Another MCP client writes down what someone said with
+`list_documents`, `read_document` and `write_page`, and changes a request
+with `update_intake`. What it writes is marked as the assistant's. Another MCP client writes down what someone said with
 `add_message` (`kind` call, meeting, chat or mail, `author` as a name, a
 person's id or their address, `said_at`, and `copy` to mail them a copy),
 and reads a person's two lists with `list_messages`' `which` (`said` or

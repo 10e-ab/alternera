@@ -31,15 +31,14 @@ defmodule Alternera.Intakes.Markdown do
   details), each tab's short answers as key and value and its long ones
   as Markdown, the `unanswered` list (the agent must ask, not guess), the
   systems with their role, the flows and the
-  data that moves, the coming changes, the versions, then the result and
-  the history. `removed` and `links` default to none removed and the
+  data that moves, the coming changes, the changes kept since the first
+  submit, then the result and the history. `removed` and `links` default to none removed and the
   stored links; `system_names` maps a system id to its name (read when not
   given); `versions` is `Intakes.Versions.list/2`'s answer (read when not
   given).
 
-  It is the saved version: a draft change is never in it, so the assistant
-  and whoever reads the brief read what was saved, and what is coming is
-  listed with its day.
+  It is the request as it stands: every change is written at once, and
+  what is coming is listed with its day.
   """
   @spec render(map(), keyword()) :: String.t()
   def render(intake, opts \\ []) do
@@ -61,7 +60,7 @@ defmodule Alternera.Intakes.Markdown do
       flows(intake, names),
       data_rows(intake),
       coming(versions.coming, fields),
-      version_list(versions.saved),
+      changes_list(versions.saved, fields, intake),
       result(links),
       history(intake.events || [], fields, members)
     ]
@@ -86,25 +85,43 @@ defmodule Alternera.Intakes.Markdown do
   defp coming([], _fields), do: nil
 
   defp coming(coming, fields) do
-    "## Coming changes\n\nNot in the answers above yet: each becomes the next version on its day.\n\n" <>
+    "## Coming changes\n\nNot in the answers above yet: each is written on its day.\n\n" <>
       Enum.map_join(coming, "", fn change ->
         what =
           Enum.map_join(change.changes, "; ", fn {key, %{"to" => to}} ->
             "#{escape(Versions.label(key, fields))} becomes #{escape(plain(to))}"
           end)
 
-        "- From #{Date.to_iso8601(change.starts_on)}: #{what} (#{escape(change.why)})\n"
+        why = if change.why, do: " (#{escape(change.why)})", else: ""
+        "- From #{Date.to_iso8601(change.starts_on)}: #{what}#{why}\n"
       end)
   end
 
-  defp version_list([]), do: nil
+  # The history, newest first: when, who and what changed, the build
+  # each version stamped marked on the change it was built as of.
+  defp changes_list([], _fields, _intake), do: nil
 
-  defp version_list(saved) do
-    "## Versions\n\n" <>
-      Enum.map_join(saved, "", fn version ->
-        "- Version #{version.number}, #{date(version.applied_at || version.inserted_at)}, " <>
-          "#{escape(version.author_name || "someone")}: #{escape(version.why)}\n"
-      end)
+  defp changes_list(saved, fields, intake) do
+    "## Changes\n\n" <> Enum.map_join(saved, "", &change_line(&1, fields, intake))
+  end
+
+  defp change_line(version, fields, intake) do
+    why = if version.why && version.number > 1, do: " (#{escape(version.why)})", else: ""
+
+    built =
+      if version.number == intake.built_version and (intake.build_number || 0) > 0,
+        do: " Built as version #{intake.build_number}.",
+        else: ""
+
+    "- #{date(version.applied_at || version.inserted_at)}, " <>
+      "#{escape(version.author_name || "someone")}: #{change_what(version, fields)}#{why}.#{built}\n"
+  end
+
+  defp change_what(version, fields) do
+    case Map.keys(version.changes || %{}) do
+      [] -> if version.number == 1, do: "submitted", else: "no change left"
+      keys -> Enum.map_join(keys, ", ", &escape(Versions.label(&1, fields)))
+    end
   end
 
   @doc "A value of a version's change as plain text."
@@ -257,12 +274,18 @@ defmodule Alternera.Intakes.Markdown do
   defp facts(intake) do
     rows = [
       {"Type", "#{intake.intake_type.name} (version #{intake.intake_type_version.number})"},
-      {"Status", Flow.label(intake.status, intake.built_version)},
+      {"Status", Flow.label(intake.status, intake.build_number)},
       {"Version",
-       if((intake.version || 0) >= 1,
-         do: "#{intake.version} (the saved version; a draft change is not in this brief)",
-         else: "Not submitted yet"
-       )},
+       cond do
+         (intake.build_number || 0) == 0 ->
+           "Not built yet"
+
+         (intake.version || 0) > (intake.built_version || 0) ->
+           "#{intake.build_number}, changed since it was built"
+
+         true ->
+           "#{intake.build_number}"
+       end},
       {"Requester", Submissions.user_name(intake.requester)},
       {"Assigned to",
        if(intake.assignee, do: Submissions.user_name(intake.assignee), else: "Nobody")},

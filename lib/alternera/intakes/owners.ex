@@ -8,10 +8,12 @@ defmodule Alternera.Intakes.Owners do
   without (`Intake.yes_waived`). A system with "Nothing is built without a
   yes" (`ExternalSystem.requires_yes`) needs its yes whatever the reason.
 
-  A yes is given to a version (`"version"` in the yes). It counts while no
-  version after it changed what the deciders decide about: from the
-  request's `decision_version` on. An earlier yes is kept as `earlier`
-  ("You said yes to version 3"), and the decider is asked again.
+  A yes is given to the request as it stood (`"at"`, and the revision it
+  was given to as `"version"`). It counts while nothing the deciders decide
+  about changed after it: from the request's `decision_version` on. A yes
+  a later change made stale is kept as `earlier` ("Your yes of 3 Dec"),
+  and the decider is asked again. The revision numbers are internal; a
+  person sees the dates.
 
   Read as the system actor: the rule holds whoever asks.
   """
@@ -61,7 +63,7 @@ defmodule Alternera.Intakes.Owners do
     end
   end
 
-  @doc "Whether `yes` counts for the request's saved version."
+  @doc "Whether `yes` still counts: nothing it covers changed after it."
   @spec holds?(map(), map() | nil) :: boolean()
   def holds?(_intake, nil), do: false
 
@@ -70,7 +72,7 @@ defmodule Alternera.Intakes.Owners do
     (yes_version(yes) || 1) >= max(intake.decision_version || 0, 1)
   end
 
-  @doc "The version a yes was given to, or nil."
+  @doc "The revision a yes was given to, or nil."
   def yes_version(%{"version" => version}) when is_integer(version), do: version
   def yes_version(_yes), do: nil
 

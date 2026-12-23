@@ -183,7 +183,7 @@ defmodule AlterneraWeb.GuestPagesTest do
     assert %{"by" => "Sam Cole", "note" => "Not on Sundays."} = request.yeses[ctx.erp.id]
 
     view |> element("#guest-request-tabs button[phx-value-tab=talk]") |> render_click()
-    assert render(view) =~ "Yes to version 1, go ahead for ERP. Not on Sundays."
+    assert render(view) =~ "Yes, go ahead for ERP. Not on Sundays."
   end
 
   test "the flows say where they go and whether they are built", ctx do
@@ -224,14 +224,15 @@ defmodule AlterneraWeb.GuestPagesTest do
     rows = [%{"what" => "Purchase price", "sensitivity" => "Confidential"}]
 
     {:ok, %{intake: orders}} =
-      Versions.save_changes(orders, ctx.admin, %{"_data_rows" => rows},
+      Versions.write(orders, ctx.admin, %{"_data_rows" => rows},
         why: "The shop hides articles sold at a loss"
       )
 
     assert orders.version == 2
 
     {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{orders.id}")
-    assert has_element?(view, "#guest-since-yes")
+    assert has_element?(view, "#guest-since-yes", "You said yes on")
+    assert has_element?(view, "#guest-yes-version-#{ctx.erp.id}", "Yes, as it is now")
     assert has_element?(view, "#guest-since-yes-decides", "Purchase price")
     refute has_element?(view, "#guest-answer")
 
@@ -268,7 +269,7 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     view |> form("#guest-answer-form", %{note: "Not before the upgrade."}) |> render_change()
     view |> element("#guest-no") |> render_click()
-    assert has_element?(view, "#guest-request-talk", "Not version 1: Not before the upgrade.")
+    assert has_element?(view, "#guest-request-talk", "Not this: Not before the upgrade.")
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.orders.id)
     assert request.yeses == %{}
