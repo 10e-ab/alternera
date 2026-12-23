@@ -140,8 +140,9 @@ defmodule Alternera.Intakes.Built do
 
   @doc """
   `checks` with `line`'s check replaced by `attrs` (`test_ids`, `note`,
-  `verdict`, `holds` and `version`, the request version it is checked
-  against; string or atom keys): `{:ok, checks}`, the line's
+  `verdict`, `holds`, `version`, the request version it is checked
+  against, and `by`, `"assistant"` when the assistant set it; string or
+  atom keys): `{:ok, checks}`, the line's
   check dropped when it names no test, no note and no verdict, or
   `{:error, message}` for an empty line, a test id that is not a UUID, or
   a test that is not among `allowed` (`choice_ids/2`: the tests of the
@@ -165,21 +166,26 @@ defmodule Alternera.Intakes.Built do
          "#{bad} is not a test of a pipeline linked to this request: link the pipeline first."}
 
       true ->
-        check = %{
-          "line" => line,
-          "test_ids" => ids,
-          "note" => blank(get(attrs, :note)),
-          "verdict" => blank(get(attrs, :verdict)),
-          "holds" => get(attrs, :holds) not in [false, "false"],
-          "version" => version(get(attrs, :version))
-        }
-
+        check = new_check(line, ids, attrs)
         rest = Enum.reject(checks || [], &(&1["line"] == line))
 
         if ids == [] and is_nil(check["note"]) and is_nil(check["verdict"]),
           do: {:ok, rest},
           else: {:ok, rest ++ [check]}
     end
+  end
+
+  defp new_check(line, ids, attrs) do
+    check = %{
+      "line" => line,
+      "test_ids" => ids,
+      "note" => blank(get(attrs, :note)),
+      "verdict" => blank(get(attrs, :verdict)),
+      "holds" => get(attrs, :holds) not in [false, "false"],
+      "version" => version(get(attrs, :version))
+    }
+
+    if get(attrs, :by) == "assistant", do: Map.put(check, "by", "assistant"), else: check
   end
 
   defp get(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
@@ -199,11 +205,12 @@ defmodule Alternera.Intakes.Built do
   @doc """
   What a line's check comes to: `:passes`, `:fails` (a test of it failed,
   or its written verdict says it falls short), `:not_run` (its tests have
-  not all run and none failed) or `:not_checked` (no test and no verdict),
-  with the written verdict, when there is one and no test failed.
+  not all run and none failed), `:noted` (no test and no verdict, only a
+  note that says what checks it) or `:not_checked` (nothing), with the
+  written verdict, when there is one and no test failed.
   """
   @spec result(map(), %{String.t() => test()}) ::
-          {:passes | :fails | :not_run | :not_checked, String.t() | nil}
+          {:passes | :fails | :not_run | :noted | :not_checked, String.t() | nil}
   def result(check, by_id) do
     outcomes = Enum.map(check["test_ids"] || [], &Map.get(by_id, &1, %{})[:outcome])
     verdict = check["verdict"]
@@ -212,7 +219,7 @@ defmodule Alternera.Intakes.Built do
       Enum.any?(outcomes, &(&1 in @failing)) -> {:fails, nil}
       verdict != nil and check["holds"] == false -> {:fails, verdict}
       verdict != nil -> {:passes, verdict}
-      outcomes == [] -> {:not_checked, nil}
+      outcomes == [] -> {if(check["note"] != nil, do: :noted, else: :not_checked), nil}
       Enum.all?(outcomes, &(&1 == :passed)) -> {:passes, nil}
       true -> {:not_run, nil}
     end

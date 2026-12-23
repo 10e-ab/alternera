@@ -23,6 +23,8 @@ defmodule AlterneraWeb.RequestLive.Show do
       given or gone stale, moved, built with the version it stamped), the
       coming changes above; filtered to what happened since it was built
       or since a decider's yes.
+    * **Pipeline changes**: the pipeline revisions saved for its tasks,
+      grouped by the build they went into (`Work.PipelineChanges`).
     * **Result and history**: what was built from it (the intake's links),
       each with how far the request had got when it was built, and its
       history.
@@ -59,6 +61,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
+  alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.RequestLive.Builder
@@ -66,7 +69,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(request systems technical conversation documents changes result brief review scope work handover)
+  @tabs ~w(request systems technical conversation documents changes result pipelines brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
   # A request opens on Systems and data, for everyone and in every state:
   # the picture of what it connects is the quickest way into it.
@@ -75,7 +78,7 @@ defmodule AlterneraWeb.RequestLive.Show do
                      record_yes
                      ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
-                   remove_flow add_data remove_data submit reschedule withdraw_coming)
+                   remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version)
   @admin_events ~w(move assign delete_request)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
@@ -109,8 +112,10 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:options, %{})
      |> assign(:members, [])
      |> assign(:links, [])
+     |> assign(:pipeline_work, [])
      |> assign(:built, %{rows: [], tests: %{count: 0}, choices: [], by_id: %{}})
      |> assign(:checking, nil)
+     |> assign(:check_tests, [])
      |> assign(:counts, %{messages: 0, documents: 0})
      |> assign(:asks, [])
      |> assign(:tasks, [])
@@ -118,7 +123,6 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:estimate_from, [])
      |> assign(:asking, nil)
      |> assign(:waiving, false)
-     |> assign(:handover_text, nil)
      |> assign(:sources, %{})
      |> assign(:tab, @default_tab)
      |> assign(:task_open, false)
@@ -304,19 +308,59 @@ defmodule AlterneraWeb.RequestLive.Show do
       else: {:noreply, refused(socket, "field", "decisions")}
   end
 
-  def handle_event("handover_draft", %{"message" => text}, socket),
-    do: {:noreply, assign(socket, :handover_text, text)}
+  # The message is kept on the request as it is written, where the
+  # assistant's draft (plan_request's handover) lands too.
+  def handle_event("handover_draft", %{"message" => text}, socket) do
+    %{request: request, current_user: user} = socket.assigns
+    text = if String.trim(text) == "", do: nil, else: text
+
+    if text == request.handover_draft do
+      {:noreply, socket}
+    else
+      case Submissions.plan(request, user, %{handover_draft: text}) do
+        {:ok, request} ->
+          {:noreply,
+           assign(socket, :request, %{
+             socket.assigns.request
+             | handover_draft: request.handover_draft
+           })}
+
+        {:error, error} ->
+          Logger.error(
+            "Requests: failed to keep the hand-over draft of #{request.id}: #{inspect(error)}"
+          )
+
+          {:noreply,
+           assign(socket, :error, "The message was not kept: " <> ErrorMessage.human(error))}
+      end
+    end
+  end
 
   def handle_event("open_ask", %{"section" => key}, socket),
     do: {:noreply, assign(socket, :asking, key)}
 
   def handle_event("close_ask", _params, socket), do: {:noreply, assign(socket, :asking, nil)}
 
-  def handle_event("open_check", %{"index" => index}, socket),
-    do: {:noreply, assign(socket, :checking, String.to_integer(index))}
+  # The check modal of line `index`: its tests are kept as they are
+  # picked (`check_change`), so the chips follow each pick.
+  def handle_event("open_check", %{"index" => index, "line" => line}, socket) do
+    check = Built.check_for(socket.assigns.request.checks, line)
+
+    {:noreply,
+     assign(socket,
+       checking: String.to_integer(index),
+       check_tests: check["test_ids"] || [],
+       error: nil
+     )}
+  end
+
+  def handle_event("check_change", %{"check" => params}, socket) do
+    ids = params |> Map.get("test_ids", []) |> List.wrap() |> Enum.reject(&(&1 == ""))
+    {:noreply, assign(socket, :check_tests, Enum.uniq(ids))}
+  end
 
   def handle_event("close_check", _params, socket),
-    do: {:noreply, assign(socket, :checking, nil)}
+    do: {:noreply, assign(socket, checking: nil, check_tests: [], error: nil)}
 
   def handle_event("open_waive", _params, socket), do: {:noreply, assign(socket, :waiving, true)}
 
@@ -552,6 +596,68 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  defp write_event("undo_version", %{"number" => number}, socket) do
+    %{request: request, current_user: user} = socket.assigns
+
+    undone(socket, number, Versions.undo(request, user, String.to_integer(number)))
+  end
+
+  defp write_event("undo_step", %{"number" => number, "step" => step}, socket) do
+    %{request: request, current_user: user} = socket.assigns
+
+    undone(
+      socket,
+      number,
+      Versions.undo_step(request, user, String.to_integer(number), String.to_integer(step))
+    )
+  end
+
+  defp write_event("restore_version", %{"number" => number}, socket) do
+    %{request: request, current_user: user} = socket.assigns
+
+    case Versions.restore(request, user, String.to_integer(number)) do
+      {:ok, _result} ->
+        {:noreply, socket |> assign(error: nil) |> reload() |> saved()}
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to restore version #{number} of #{request.id}: #{inspect(error)}"
+        )
+
+        {:noreply, assign(socket, :error, "Not restored: " <> ErrorMessage.human(error))}
+    end
+  end
+
+  defp undone(socket, number, result) do
+    request = socket.assigns.request
+
+    case result do
+      {:ok, _result} ->
+        {:noreply, socket |> assign(error: nil) |> reload() |> saved()}
+
+      {:error, {:changed_since, keys}} ->
+        Logger.warning(
+          "Requests: version #{number} of #{request.id} not undone: #{inspect(keys)} changed since"
+        )
+
+        labels = Enum.map_join(keys, ", ", &Versions.label(&1, fields(request)))
+
+        {:noreply,
+         assign(
+           socket,
+           :error,
+           "Not undone: #{labels} changed again after it. Undo the later change first."
+         )}
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to undo version #{number} of #{request.id}: #{inspect(error)}"
+        )
+
+        {:noreply, assign(socket, :error, "Not undone: " <> ErrorMessage.human(error))}
+    end
+  end
+
   # ---- The builder's work --------------------------------------------------
 
   defp builder_event("review_mark", %{"section" => key}, socket) when is_binary(key) do
@@ -783,8 +889,19 @@ defmodule AlterneraWeb.RequestLive.Show do
     with text when text != "" <- String.trim(text),
          {:ok, _} <-
            Threads.add_message(tenant_id, user, {:intake, request.id}, %{kind: :note, body: text}),
-         {:ok, _} <- Submissions.transition(request, user, :built, text) do
-      {:noreply, socket |> assign(:handover_text, nil) |> reload() |> saved()}
+         {:ok, built} <- Submissions.transition(request, user, :built, text) do
+      # Sent: the draft is the message now.
+      case Submissions.plan(built, user, %{handover_draft: nil}) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Requests: failed to empty the hand-over draft of #{request.id}: #{inspect(error)}"
+          )
+      end
+
+      {:noreply, socket |> reload() |> saved()}
     else
       "" ->
         {:noreply,
@@ -1121,9 +1238,29 @@ defmodule AlterneraWeb.RequestLive.Show do
     assign(socket,
       asks: asks,
       tasks: tasks,
+      pipeline_work:
+        PipelineChanges.for_request(tenant_id, Enum.map(tasks, & &1.id), user, builds(request)),
       time: Tasks.totals(tenant_id, tasks),
       estimate_from: estimate_from
     )
+  end
+
+  # The request's moves to Built, oldest first, each with the version it
+  # stamped (counted back from `build_number`, as the Changes tab counts).
+  defp builds(request) do
+    built =
+      request.events
+      |> Enum.filter(&(&1.kind == :status and &1.to_status == :built))
+      |> Enum.sort_by(& &1.inserted_at, DateTime)
+
+    total = length(built)
+
+    built
+    |> Enum.with_index(1)
+    |> Enum.map(fn {event, i} ->
+      {event.inserted_at, (request.build_number || 0) - (total - i)}
+    end)
+    |> Enum.filter(fn {_at, n} -> n > 0 end)
   end
 
   # The tab counts, and the messages answers were taken from.

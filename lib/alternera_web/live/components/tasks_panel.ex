@@ -42,6 +42,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
+  alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -61,6 +62,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        members: [],
        people: [],
        reminded: nil,
+       pipeline_choices: nil,
        open: nil,
        open_task: nil,
        uri: nil,
@@ -100,6 +102,31 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   defp tell_if_open(socket) do
     if socket.assigns.open, do: tell_open(socket, true)
     socket
+  end
+
+  defp parse_to(value, from) do
+    case Integer.parse(value || "") do
+      {to, ""} -> to
+      _blank -> from
+    end
+  end
+
+  # The tenant's pipelines by name, to link a revision of.
+  defp pipeline_choices(socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    Alternera.Pipelines.Pipeline
+    |> Ash.Query.select([:id, :name])
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        Enum.map(pipelines, &{&1.name, &1.id})
+
+      {:error, error} ->
+        Logger.error("Tasks: failed to read the pipelines of #{tenant_id}: #{inspect(error)}")
+        []
+    end
   end
 
   # The open task's page, read again after every change.
@@ -217,7 +244,52 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   end
 
   def handle_event("close_task", _params, socket),
-    do: {:noreply, socket |> close_in_address() |> assign(finishing: nil, error: nil)}
+    do:
+      {:noreply,
+       socket |> close_in_address() |> assign(finishing: nil, error: nil, pipeline_choices: nil)}
+
+  # A pipeline revision linked to the open task by hand
+  # (`Work.PipelineChanges`): the form opened with the tenant's pipelines,
+  # then each revision from `from` to `to` linked.
+  def handle_event("choose_pipeline_change", _params, socket),
+    do: {:noreply, assign(socket, :pipeline_choices, pipeline_choices(socket))}
+
+  def handle_event("cancel_pipeline_change", _params, socket),
+    do: {:noreply, assign(socket, :pipeline_choices, nil)}
+
+  def handle_event("add_pipeline_change", %{"pipeline_id" => pipeline_id} = params, socket)
+      when pipeline_id != "" do
+    with %{task: task} <- socket.assigns.open,
+         {from, ""} when from > 0 <- Integer.parse(params["from"] || ""),
+         to = parse_to(params["to"], from),
+         true <- to >= from and to - from < 200 do
+      results =
+        for revision <- from..to do
+          PipelineChanges.link(
+            task.tenant_id,
+            %{task_id: task.id, pipeline_id: pipeline_id, revision: revision},
+            socket.assigns.current_user
+          )
+        end
+
+      socket = assign(socket, pipeline_choices: nil)
+
+      if Enum.all?(results, &match?({:ok, _}, &1)),
+        do: {:noreply, socket |> assign(error: nil) |> load_open()},
+        else:
+          {:noreply,
+           socket |> load_open() |> assign(error: "Not every revision could be linked.")}
+    else
+      _invalid ->
+        Logger.warning("Tasks: ignored a pipeline change with revisions #{inspect(params)}")
+
+        {:noreply,
+         assign(socket, error: "Give the revisions as numbers, the first not after the last.")}
+    end
+  end
+
+  def handle_event("add_pipeline_change", _params, socket),
+    do: {:noreply, assign(socket, error: "Pick a pipeline.")}
 
   def handle_event("save_task", %{"task" => params}, socket) do
     {:noreply, socket} = edit_open(socket, edits(params), "Not saved")
@@ -670,6 +742,8 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
         reminded={@reminded}
         state_pill={state_pill(@open.task, @agent)}
         time={time(@open.task, @agent)}
+        can_link={@can_admin}
+        pipeline_choices={@pipeline_choices}
       />
 
       <div :if={is_nil(@open)} id={"#{@id}-list"}>
@@ -744,6 +818,15 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                       >
                         {Enum.count(task.steps, & &1["done"])}/{length(task.steps)}
                       </span>
+                      <.alternera_badge
+                        :if={task.request_version}
+                        color="gray"
+                        id={"version-#{task.id}"}
+                        class="ml-1"
+                        title="The version of the request this task brings what was built up to"
+                      >
+                        For version {task.request_version}
+                      </.alternera_badge>
                       <span
                         :if={task.priority == :high}
                         class="alternera-pill alternera-pill-orange ml-1"

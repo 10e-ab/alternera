@@ -198,8 +198,14 @@ defmodule Alternera.Assistant.ContextBudget do
     # the user's browser crops an attached image, so the assistant has no
     # other way to set one. Seven short arguments, about 800 bytes
     # (202,749 and 241,154 measured).
-    config_only: %{tools: 202_850, count: 280},
-    masked: %{tools: 241_250, count: 322},
+    # 204,550 and 242,950, 282 and 324 on 2026-12-23:
+    # list_pipeline_changes, link_pipeline_change and
+    # unlink_pipeline_change, the pipeline revisions made for a task
+    # (`Work.PipelineChange`), and plan_request's hand-over message and
+    # the assistant's mark on its checks; about 1,600 bytes (204,446 and
+    # 242,851 measured).
+    config_only: %{tools: 204_550, count: 282},
+    masked: %{tools: 242_950, count: 324},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

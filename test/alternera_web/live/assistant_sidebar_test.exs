@@ -36,6 +36,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   alias Alternera.Search.QueryHelper
   alias Alternera.Search.SavedSearch
   alias Alternera.SystemSettings
+  alias AlterneraWeb.Components.AssistantSidebar
 
   @sidebar "#assistant-sidebar"
   @toggle "#assistant-toggle"
@@ -180,6 +181,19 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
   end
 
+  test "an answer is cut into its code blocks, each copied on its own" do
+    text = "Paste this:\n\n```\nIt runs.\n\n**Good to know**\n```\n\nThen hand over.\n"
+
+    assert [
+             {:prose, "Paste this:\n\n"},
+             {:code, "```\nIt runs.\n\n**Good to know**\n```", "It runs.\n\n**Good to know**"},
+             {:prose, "\n\nThen hand over.\n"}
+           ] = AssistantSidebar.answer_parts(text)
+
+    assert [{:prose, "No code."}] =
+             AssistantSidebar.answer_parts("No code.")
+  end
+
   describe "who sees it" do
     test "a super admin sees the toggle and the panel element", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/search")
@@ -257,6 +271,12 @@ defmodule AlterneraWeb.AssistantSidebarTest do
              |> render() =~ ~r{>hello</div>$}
 
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
+
+      assert has_element?(
+               view,
+               "#assistant-transcript [data-kind='assistant'] button[title='Copy the answer']"
+             )
+
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       eventually(view, "#assistant-context", "Context")
       refute has_element?(view, "#assistant-working")
@@ -703,7 +723,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       stop_servers_on_exit()
 
       # The sent message clears the notice, so the warning is what shows it.
-      raise_module_level(AlterneraWeb.Components.AssistantSidebar, :warning)
+      raise_module_level(AssistantSidebar, :warning)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->

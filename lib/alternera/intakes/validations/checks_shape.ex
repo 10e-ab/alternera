@@ -4,7 +4,8 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
   with exactly the keys `"line"` (text, not blank), `"test_ids"` (a list
   of UUIDs), `"note"` and `"verdict"` (text or nil) and `"holds"` (a
   boolean), and `"version"`, the request version it was checked against
-  (a whole number, or nil), one check per line. `Intakes.Built.put_check/4` writes this
+  (a whole number, or nil), and optionally `"by"`, `"assistant"` when the
+  assistant set it, one check per line. `Intakes.Built.put_check/4` writes this
   shape; the validation keeps an MCP or import payload that went around it
   from being stored as it came.
   """
@@ -50,9 +51,18 @@ defmodule Alternera.Intakes.Validations.ChecksShape do
   defp problem(check) when not is_map(check), do: "a check is not a map"
 
   defp problem(check) do
-    if Enum.sort(Map.keys(check)) in [@keys, @keys -- ["version"]],
-      do: value_problem(check) || version_problem(check),
-      else: "a check has the keys #{Enum.join(@keys, ", ")}"
+    keys = Enum.sort(Map.keys(check) -- ["by"])
+
+    cond do
+      keys not in [@keys, @keys -- ["version"]] ->
+        "a check has the keys #{Enum.join(@keys, ", ")} (and by)"
+
+      Map.has_key?(check, "by") and check["by"] != "assistant" ->
+        "a check's by is \"assistant\""
+
+      true ->
+        value_problem(check) || version_problem(check)
+    end
   end
 
   defp value_problem(check) do

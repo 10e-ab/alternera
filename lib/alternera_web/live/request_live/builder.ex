@@ -16,6 +16,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Built
+  alias Alternera.Intakes.Versions
   alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Show
 
@@ -292,19 +293,77 @@ defmodule AlterneraWeb.RequestLive.Builder do
     Draft the hand-over message for request #{request.id} (#{request.title}) to #{person_name(request.requester, "the requester")}. \
     Read it with get_intake, its tasks with list_tasks and their results. Say plainly what now runs, how it answers what was asked \
     under "What should happen", and anything they should know (limits, maintenance windows, who to ask). \
-    Do not post it: give me the text to paste into Hand over.
+    Write it in Markdown and put it into Hand over's message field with plan_request's handover argument; \
+    do not post it or hand the request over. Then tell me in a line what you left out or could not find.
+    """
+    |> String.trim()
+  end
+
+  @doc """
+  The message that asks the assistant to fill the Hand over checks of
+  `lines` (those shown: on a rebuild, the new ones) through
+  `plan_request`'s `checks`, quoting each line as the page matches it.
+  """
+  def checks_prompt(request, lines) do
+    quoted = Enum.map_join(lines, "\n", &("- " <> &1))
+
+    """
+    Fill the Hand over checks of request #{request.id} (#{request.title}). \
+    For each line below, find the tests of the pipelines linked to the request (get_intake for the links, \
+    list_pipeline_tests for their tests) that prove it, and set them with plan_request's checks: \
+    {line, tests, note, verdict, holds}, the line exactly as quoted. The page shows Passes when every test \
+    passes, and does not read the note: when the tests prove only part of a line, set holds false and a \
+    verdict of a few words on what is not proven ("Partly: IFS's reason not shown"), and explain in the \
+    note. Where no test proves a line, leave tests out and say in the note what does, or that nothing \
+    does yet. Leave a line that already has a check as it is. \
+    Then tell me which lines you set, which only in part, and which have no test.
+
+    #{quoted}
     """
     |> String.trim()
   end
 
   @doc "The request's 'What should happen' answer, or its first prose answer."
   def what_should_happen(request) do
+    case asked_field(request) do
+      {_key, label, text} -> {label, text}
+      nil -> nil
+    end
+  end
+
+  # The answer 'What should happen' stands for: `{key, label, text}`.
+  defp asked_field(request) do
     fields = prose_fields(request)
     field = Enum.find(fields, &(&1["key"] =~ "happen")) || List.first(fields)
 
     case field && Map.get(request.answers, field["key"]) do
-      text when is_binary(text) and text != "" -> {field["label"], text}
+      text when is_binary(text) and text != "" -> {field["key"], field["label"], text}
       _ -> nil
+    end
+  end
+
+  @doc """
+  On a rebuild (the request built before and not handed over again yet),
+  the lines of 'What should happen' that are new since the last build,
+  as a `MapSet`: a line whose text was there at `built_version` is
+  unchanged. nil when every line counts: a first build, or a request
+  handed over, whose page is the record of all of it. `saved` is the
+  request's saved versions (`Versions.list/2`).
+  """
+  def lines_since_build(request, saved) do
+    with true <- request.build_number > 0 and request.status != :built,
+         built when is_integer(built) <- request.built_version,
+         {key, _label, text} <- asked_field(request) do
+      before =
+        case Versions.between(saved, built, request.version) do
+          %{^key => %{"from" => from}} when is_binary(from) -> markdown_lines(from)
+          %{^key => _added} -> []
+          _unchanged -> markdown_lines(text)
+        end
+
+      text |> markdown_lines() |> MapSet.new() |> MapSet.difference(MapSet.new(before))
+    else
+      _every_line -> nil
     end
   end
 
@@ -383,24 +442,29 @@ defmodule AlterneraWeb.RequestLive.Builder do
   name and the written note, or nil when nothing checks it.
   """
   def checked_by(check, by_id) do
+    tests = tests_words(check["test_ids"] || [], by_id)
+    by = if check["by"] == "assistant", do: " (set by the assistant)", else: ""
+
+    case Enum.reject([tests, check["note"]], &is_nil/1) do
+      [] -> nil
+      parts -> Enum.join(parts, "; ") <> by
+    end
+  end
+
+  # The tests of a check by name: "Test …", "Tests …, …", or nil.
+  defp tests_words(ids, by_id) do
     names =
-      Enum.map(check["test_ids"] || [], fn id ->
+      Enum.map(ids, fn id ->
         case Map.get(by_id, id) do
           nil -> "a removed test"
           test -> "\"#{test.name}\""
         end
       end)
 
-    tests =
-      case names do
-        [] -> nil
-        [one] -> "Test " <> one
-        many -> "Tests " <> Enum.join(many, ", ")
-      end
-
-    case Enum.reject([tests, check["note"]], &is_nil/1) do
+    case names do
       [] -> nil
-      parts -> Enum.join(parts, "; ")
+      [one] -> "Test " <> one
+      many -> "Tests " <> Enum.join(many, ", ")
     end
   end
 
@@ -416,9 +480,15 @@ defmodule AlterneraWeb.RequestLive.Builder do
       {:fails, nil} -> {"orange", "Fails"}
       {:fails, verdict} -> {"orange", verdict}
       {:not_run, nil} -> {"gray", "Not run yet"}
+      {:noted, nil} -> {"gray", "See the note"}
       {:not_checked, nil} -> {"gray", "Not checked"}
     end
   end
+
+  @doc "A test's latest result in words, for the check modal's picker."
+  def test_outcome(:passed), do: "passes"
+  def test_outcome(nil), do: "not run yet"
+  def test_outcome(_failing), do: "fails"
 
   @doc "How the linked pipelines' tests last came out, in words (`Intakes.Built`)."
   def tests_outcome(%{count: 0}), do: "-"

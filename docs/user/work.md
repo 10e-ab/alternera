@@ -148,6 +148,8 @@ open. It holds:
   whoever can open the request's Tasks section. Those
   in the conversation and the person the task is given to are told as
   they chose for conversations.
+- **Pipeline changes**: the pipeline revisions saved for the task (see
+  [Pipeline changes](#pipeline-changes)).
 - Beside them: who does it, the due date, **Priority**, **Estimate**
   (minutes or hours, such as `90` or `1 h 30 min`), the time spent, the
   version it is for, the tasks it **Waits on**, and the tasks waiting on
@@ -160,6 +162,39 @@ type; everyone else reads them and comments.
 Once the request is approved, the **Time** card in the right-hand column
 shows the agent time used against the estimate, and people's time.
 
+## Pipeline changes
+
+A pipeline save is linked to the task it was made for, so a task and its
+request show which pipeline revisions came of them, and the pipeline's
+[History](pipelines.md#history-in-the-flow) shows which task each
+revision was for.
+
+- **Which task a save goes to.** An assistant's save goes to the task it
+  started in that conversation. A person's goes to their one **Working**
+  task; with several, to the one whose request has a flow that runs the
+  pipeline. A save with no such task, or with two that both run it, is
+  not linked. A save that changed nothing takes no revision and links
+  nothing.
+- **On the task.** **Pipeline changes** lists each pipeline with the
+  revisions made for it, as the revision before the first and the last
+  (`3 → 5`), or **Created** when the task's first save made the
+  pipeline, and when the last of them was saved. A task that brings
+  what was built up to a version of the request says **For version 3**
+  beside its title. The name opens the pipeline as it is now; **Compare** opens
+  its History with those two revisions compared, the task's whole
+  change (**Open** when the task created the pipeline: its History).
+- **On the request.** The **Pipeline changes** tab, under History, lists
+  the revisions of all the request's tasks, grouped by the
+  version they went into: **Version 2** holds those saved before version
+  2 was built, and **Since the last build** (or **Not built yet**) those
+  saved after.
+- **Fixing a link.** A tenant admin links a missed revision from the
+  task (**Add a pipeline change**: the pipeline and its first and last
+  revision; **Cancel** closes the form) or from the pipeline's History (**Link to a task**), and
+  takes a wrong one away there with **×**. A link made by hand says
+  **Linked by hand** on the task and who made it in History. Revisions
+  saved before links were kept are not linked by guesswork.
+
 ## Hand over
 
 **Hand over** shows what was built against what was asked, in two
@@ -168,16 +203,29 @@ tables.
 **Checked against "What should happen"** has one row per line the
 requester wrote under **What should happen** (a list's bullets and
 numbers are left off; a request type without that question is checked
-against its first long-text answer). **Set** on a row picks the tests
-that check the line, from the tests of the pipelines linked to the
-request (the assistant, too, may name only those), and takes a note on what else checks it ("40 orders in the test
-environment") and, when tests do not settle it, a result in words that
-passes or falls short. **Checked by** names the tests and the note.
+against its first long-text answer). **Add check** on a row (**Edit
+check** once it has one) opens **How is this line checked?**:
+**Tests that prove it** finds the tests of the pipelines linked to the
+request as you type their name or pipeline, each picked one a chip (the
+assistant, too, may name only those); **What else shows it works** takes
+a note ("40 orders in the test environment"); and **Result in words**,
+with **It holds** or **It falls short**, says what the tests cannot. **Checked by** names the tests and the note.
 **Result** says **Passes** in sky blue when every test passed, **Fails**
 in orange when one failed, **Not run yet** while one has not run, and
-**Not checked** when nothing checks the line; a written result shows in
+**See the note** when only a note says what checks it, and
+**Not checked** when nothing does; a written result shows in
 its words, sky or orange, unless a test failed. A check belongs to the
 line's text: change the line and it has none until it is set again.
+
+Checks are optional: **Hand over and mark as built** does not wait for
+them. **Fill the checks with the assistant** asks the assistant to match
+each line shown with the tests that prove it, and to say in a note what
+does when no test does. A line its tests prove only in part gets a
+written result saying what is missing, in orange, rather than **Passes**.
+Its checks read **(set by the assistant)** until you set the line
+yourself. When a built request is built again, the table shows only the
+lines that are new or changed since the last build; the others fold
+under **Show the 19 lines unchanged since version 1**.
 
 **What was built** lists what is linked to the request (the same objects
 as **Result and history**): each pipeline with the release it runs in
@@ -185,8 +233,11 @@ and the environments that run it, an API definition, a site or a client.
 A last row counts the linked pipelines' tests and how they last came
 out (passed, failed, not run yet); they run when a pipeline is saved.
 
-Write the message to the requester, or **Draft it with the assistant**
-and paste its text, then
+Write the message to the requester in the same editor as the request's
+answers (headings, lists, bold and links), or **Draft it with the
+assistant**: it writes the message into the field, for you to read and
+change. What the field holds is kept on the request until it is sent, so
+it is still there after a reload. Then
 **Hand over and mark as built**: the message goes into the request's
 conversation and the request is built, as of the version it is on. The
 page stays as the record of what was asked and what was built.
@@ -196,10 +247,12 @@ had got when each check was made (the version, or the day of the change),
 marked when the request changed since. When a built request
 [changes](requests.md#when-a-request-changes), the change says **Not
 built yet**, and the builder gets one task, **Bring … up to date**, in
-**Waiting for you** on Work. **What was built** on **Result and
+**Waiting for you** on Work. A request with no builder gives the task to
+whoever handed it over. **What was built** on **Result and
 history** lists each linked object with how far the request had got
 when it was built; **It is up to date** marks one caught up, and the
-task is done once every one is. A coming change gives the
+task is done once every one is. Finishing the task yourself marks every
+object up to date at once. A coming change gives the
 builder a task two weeks before its day.
 
 ## Tasks on a system and a person
@@ -213,7 +266,8 @@ them, wherever it comes from.
 ## The assistant and the API
 
 The MCP tools `list_tasks`, `add_task`, `update_task`, `start_task`,
-`finish_task` and `plan_request` do the same from the assistant or a
+`finish_task`, `list_pipeline_changes`, `link_pipeline_change`,
+`unlink_pipeline_change` and `plan_request` do the same from the assistant or a
 client: see [MCP](mcp.md). `plan_request` also sets what checks each
 line of What should happen, so an assistant given the task of writing
 tests from it records which test checks which line.

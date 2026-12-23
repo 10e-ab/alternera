@@ -41,6 +41,7 @@ defmodule Alternera.Intakes.IntakeVersion do
     :why,
     :starts_on,
     :changes,
+    :steps,
     :decision_keys,
     :source,
     :author_name,
@@ -86,6 +87,7 @@ defmodule Alternera.Intakes.IntakeVersion do
         :why,
         :starts_on,
         :changes,
+        :steps,
         :decision_keys,
         :applied_at,
         :task_made
@@ -162,6 +164,14 @@ defmodule Alternera.Intakes.IntakeVersion do
       default %{}
       public? true
       description ~s[Key to %{"from", "to", "by"}.]
+    end
+
+    attribute :steps, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s[The saves folded into this revision, oldest first: each %{"at", "changes"}, its changes as `changes`. Empty on a revision from before steps were kept: it is one step.]
     end
 
     attribute :decision_keys, {:array, :string} do

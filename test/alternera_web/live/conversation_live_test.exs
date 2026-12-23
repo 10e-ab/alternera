@@ -173,6 +173,27 @@ defmodule AlterneraWeb.ConversationLiveTest do
            )
   end
 
+  test "a suggested long text is drawn before and after, line by line", ctx do
+    {:ok, mail} =
+      Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+        kind: :mail,
+        author_name: "Sam Cole",
+        body: "Two steps now."
+      })
+
+    {:ok, mail} =
+      Threads.suggest(mail, assistant(ctx.admin), [
+        %{"answer" => "error_handling", "value" => "Keep the order.\n\nTry **again** later."}
+      ])
+
+    [suggestion] = mail.suggestions
+    id = suggestion["id"]
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=conversation")
+    assert has_element?(view, "#suggestion-#{id} .alternera-change-side-head", "After")
+    assert has_element?(view, "#suggestion-#{id} [data-new] strong", "again")
+  end
+
   test "documents: upload, write a page in place, add the brief, download", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=documents")
 

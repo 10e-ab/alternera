@@ -203,6 +203,65 @@ defmodule Alternera.Intakes.VersionsTest do
       assert Map.keys(version.changes) == ["address"]
     end
 
+    test "undo reverses one change and keeps the later ones; a later edit of its answer refuses it",
+         ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v2"})
+      assert intake.version == 3
+
+      # Version 2 (how often) is undone; version 3 (the address) stays.
+      {:ok, %{intake: intake, version: undo}} = Versions.undo(intake, ctx.admin, 2)
+      assert intake.answers["often"] == "Every 5 minutes"
+      assert intake.answers["address"] == "/v2"
+      assert undo.source == %{"kind" => "undo", "version" => 2}
+
+      # The address changed again after version 3 was saved: no undo of 3.
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v3"})
+      assert {:error, {:changed_since, ["address"]}} = Versions.undo(intake, ctx.admin, 3)
+      assert reload(ctx).answers["address"] == "/v3"
+    end
+
+    test "a folded change keeps its steps, and one step is undone alone", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+
+      {:ok, %{intake: intake, version: version}} =
+        Versions.write(intake, ctx.admin, %{"address" => "/v2"})
+
+      assert intake.version == 2
+
+      assert [%{"changes" => %{"often" => _}}, %{"changes" => %{"address" => _}}] =
+               Versions.steps(version)
+
+      {:ok, %{intake: intake}} = Versions.undo_step(intake, ctx.anna, 2, 0)
+      assert intake.answers["often"] == "Every 5 minutes"
+      assert intake.answers["address"] == "/v2"
+    end
+
+    test "two undos close together are two versions, each with its own source", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v2"})
+
+      {:ok, %{intake: intake, version: first}} = Versions.undo(intake, ctx.admin, 2)
+      {:ok, %{intake: intake, version: second}} = Versions.undo(intake, ctx.admin, 3)
+
+      assert first.number == 4 and second.number == 5
+      assert second.source == %{"kind" => "undo", "version" => 3}
+      assert intake.version == 5
+    end
+
+    test "restore puts every later change back as one new version", ctx do
+      {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"address" => "/v2"})
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.admin, %{"often" => "Daily"})
+      assert intake.version == 4
+
+      {:ok, %{intake: intake, version: back}} = Versions.restore(intake, ctx.anna, 2)
+      assert intake.answers["often"] == "Hourly"
+      assert intake.answers["address"] in [nil, ""]
+      assert back.source == %{"kind" => "restore", "version" => 2}
+      assert intake.version == 5
+    end
+
     test "another person, a move of its status or a yes start a new revision", ctx do
       {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
       {:ok, %{intake: intake}} = Versions.write(intake, ctx.anna, %{"often" => "Daily"})
@@ -352,6 +411,24 @@ defmodule Alternera.Intakes.VersionsTest do
       assert Enum.find(tasks, &(&1.id == task.id)).state == :done
     end
 
+    test "with no builder the task goes to whoever marked it built; done, it brings the links up",
+         ctx do
+      {:ok, intake} = Submissions.assign(ctx.intake, ctx.admin, nil)
+      assert is_nil(intake.assignee_id)
+
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.admin, %{"often" => "Hourly"})
+
+      {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: intake.id})
+      assert [task] = Enum.filter(tasks, &is_integer(&1.request_version))
+      assert task.assignee_user_id == ctx.admin.id
+
+      # Finished by hand, not by marking each object: the objects follow.
+      {:ok, _task} = Tasks.set_state(task, ctx.admin, :done)
+      intake = reload(ctx.tenant, ctx.admin, intake.id)
+      assert [%{built_version: version}] = intake.links
+      assert version == task.request_version
+    end
+
     test "built again, it is version 2", ctx do
       {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)
@@ -470,6 +547,34 @@ defmodule Alternera.Intakes.VersionsTest do
       {:ok, _message} = Threads.apply_suggestion(message, ctx.admin, first["id"])
       assert {:ok, %{coming: [%{starts_on: ^day}]}} = Versions.list(reload(ctx), ctx.admin)
       assert reload(ctx).version == 1
+    end
+
+    test "made out of date by a later change of its answer, it is refused", ctx do
+      {:ok, message} =
+        Threads.suggest(ctx.message, ctx.admin, [
+          %{answer: "address", value: "GET /v2/stock"},
+          %{answer: "often", value: "Hourly"}
+        ])
+
+      [stale, fresh] = message.suggestions
+      assert stale["version"] == 1
+
+      # The address is changed after the suggestion: applying it would undo that.
+      {:ok, _} = Versions.write(reload(ctx), ctx.admin, %{"address" => "GET /v3/stock"})
+      intake = reload(ctx)
+      {:ok, %{saved: saved}} = Versions.list(intake, ctx.admin)
+
+      assert Threads.stale?(saved, intake, message, stale)
+      refute Threads.stale?(saved, intake, message, fresh)
+
+      assert {:error, reason} = Threads.apply_suggestion(message, ctx.admin, stale["id"])
+      assert reason =~ "changed after this was suggested"
+      assert reload(ctx).answers["address"] == "GET /v3/stock"
+
+      # One from before suggestions kept their version counts from the
+      # message's time.
+      legacy = Map.delete(stale, "version")
+      assert Threads.stale?(saved, intake, message, legacy)
     end
   end
 end

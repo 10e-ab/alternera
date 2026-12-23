@@ -9,7 +9,8 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
     * `kind: :change` (`:apply_version`): a change written to the request,
       with each changed key's value before and after (`Intakes.Versions.diff/3`),
       who changed it (`marks`), and an optional `why` and `source`. It
-      folds into the newest revision when that is the same person's (or
+      folds into the newest revision (each save kept as one of its
+      `steps`, so it can be undone alone) when that is the same person's (or
       the assistant's, or Alternera's) from the last
       `Versions.group_minutes/0` minutes and nothing happened to the
       request since (`open_revision/2`: no move of its status, no yes
@@ -79,10 +80,15 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
           do: nil,
           else: open_revision(changeset, context.actor)
 
-      {number, changes} =
+      step = %{"at" => DateTime.to_iso8601(DateTime.utc_now()), "changes" => diff}
+
+      {number, changes, steps} =
         case open do
-          nil -> {(data.version || 0) + 1, diff}
-          revision -> {revision.number, fold(revision.changes, diff)}
+          nil ->
+            {(data.version || 0) + 1, diff, [step]}
+
+          revision ->
+            {revision.number, fold(revision.changes, diff), Versions.steps(revision) ++ [step]}
         end
 
       changeset =
@@ -99,6 +105,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
 
       Ash.Changeset.put_context(changeset, :version_record, %{
         changes: changes,
+        steps: steps,
         decision_keys: Versions.decision_keys(data, Map.keys(changes)),
         amend: open,
         number: number
@@ -121,7 +128,10 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
     with number when is_integer(number) and number >= 2 <- data.version,
          {:ok, %IntakeVersion{} = latest} <- Versions.version(data, number),
          true <- same_author?(latest, actor),
-         true <- latest.source["kind"] == source["kind"] and source["kind"] != "import",
+         true <- latest.source["kind"] == source["kind"],
+         # An import, an undo and a restore are each a change of their own:
+         # a second undo folded into the first would keep only its source.
+         false <- source["kind"] in ["import", "undo", "restore"],
          true <- DateTime.compare(latest.applied_at || latest.inserted_at, since) == :gt,
          true <- quiet_since?(data, latest.applied_at || latest.inserted_at) do
       latest
@@ -213,6 +223,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
       author_name: author_name(context.actor),
       saved_by_id: user_id(context.actor),
       changes: Map.get(computed, :changes, base[:changes] || %{}),
+      steps: Map.get(computed, :steps, []),
       decision_keys: Map.get(computed, :decision_keys, []),
       number: computed[:number] || base[:number]
     }
@@ -222,7 +233,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
   # Folded into the open revision, a new revision, or a coming change made
   # current.
   defp write(intake, attrs, %IntakeVersion{} = open, _coming_id) do
-    Ash.update(open, Map.take(attrs, [:changes, :decision_keys, :applied_at]),
+    Ash.update(open, Map.take(attrs, [:changes, :steps, :decision_keys, :applied_at]),
       actor: Alternera.SystemActor.new(),
       tenant: intake.tenant_id
     )
@@ -255,6 +266,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
           state: :saved,
           applied_at: attrs.applied_at,
           changes: attrs.changes,
+          steps: attrs.steps,
           decision_keys: attrs.decision_keys
         },
         actor: Alternera.SystemActor.new(),

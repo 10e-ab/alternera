@@ -317,6 +317,13 @@ defmodule AlterneraWeb.Components.RecordPage do
         title="Click to edit"
         aria-label={"#{@label}, click to edit"}
       >
+        <%!-- A pen at the top right says the text can be edited; a click
+             anywhere on it starts the editing. --%>
+        <span class="alternera-md-read-tools">
+          <span class="alternera-md-read-pen" aria-hidden="true">
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </span>
+        </span>
         {AlterneraWeb.Markdown.prose(@value)}
       </div>
       <.markdown_editor
@@ -408,7 +415,62 @@ defmodule AlterneraWeb.Components.RecordPage do
         <span class="alternera-md-keys"><kbd>Tab</kbd> indents a list</span>
         <span class="grow"></span>
         <span :if={!@composer}>Saved when you click away · <kbd>Esc</kbd> puts it back</span>
+        <span :if={!@composer} class="ml-auto flex gap-1.5">
+          <button
+            type="button"
+            id={"#{@id}-cancel"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            data-prose-cancel
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-done"}
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            data-prose-done
+          >
+            Done
+          </button>
+        </span>
         <span :if={@composer && @send}><kbd>⌘↩</kbd> {@send}</span>
+      </div>
+      <%!-- Shown by the hook in place of the foot when Esc or Cancel would
+           throw a changed text away. --%>
+      <div
+        :if={!@composer}
+        class="alternera-md-foot alternera-md-unsaved"
+        data-prose-unsaved
+        role="group"
+        aria-label="Unsaved changes"
+      >
+        <span>You have changes that are not saved.</span>
+        <span class="ml-auto flex gap-1.5">
+          <button
+            type="button"
+            id={"#{@id}-keep"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            data-prose-keep
+          >
+            Keep editing
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-discard"}
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+            data-prose-discard
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-save"}
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            data-prose-done
+          >
+            Save
+          </button>
+        </span>
       </div>
       <div
         class="alternera-card alternera-md-linkpop"

@@ -1189,8 +1189,13 @@ under `_build/<env>/phoenix-colocated/<app>/`; `mix alternera.plugin_assets`
 `PluginRegistry.package_apps/0` and the editor package whose colocated directory
 exists, merged as `pluginHooks` for `app.js`, and
 `assets/css/plugin_sources.css`, an `@source` for each package's `lib` and
-colocated output, imported by `app.css`, so a class named in a package is
-generated. Both files are git-ignored, because a build with
+colocated output and one for the proxy's own colocated output, imported by
+`app.css`, so a class named in a package is generated. The colocated paths
+name this build's directory (`Mix.Project.build_path/0`, so
+`_build/dev/phoenix-colocated/<app>/*/`): a `_build/*` glob made Tailwind
+4.2 walk the whole project, about 367,000 files and 15 s a build, and the
+dev watcher, woken again by `mix test`'s writes under `_build/test`, stopped
+writing the stylesheet. Both files are git-ignored, because a build with
 `config/plugins.exs` writes other content;
 `test/mix/tasks/plugin_assets_test.exs` checks what they hold for the Map
 package. The key is also read with

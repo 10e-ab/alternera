@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
   alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
+  alias AlterneraWeb.RequestLive.Builder
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -127,6 +128,10 @@ defmodule Alternera.Mcp.WorkToolsTest do
 
     refute Map.has_key?(flow, "colour")
 
+    # The hand-over draft goes into Hand over's message field, unsent.
+    assert {:ok, %{handover: "It **runs**."}} =
+             run(:plan_request, %{request: ctx.request.id, handover: "It **runs**."}, ctx)
+
     assert {:error, error} =
              run(:plan_request, %{request: ctx.request.id, checked: ["nonsense"]}, ctx)
 
@@ -229,6 +234,34 @@ defmodule Alternera.Mcp.WorkToolsTest do
              )
              |> Ash.run_action()
 
+    # The assistant's check says so; Hand over shows it.
+    assert {:ok, %{checks: [%{"by" => "assistant", "note" => "Tried by hand"}]}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 checks: [
+                   %{
+                     "line" => "The order is in the ERP within a minute",
+                     "note" => "Tried by hand"
+                   }
+                 ]
+               },
+               ctx,
+               as_assistant(ctx.actor)
+             )
+
+    assert Builder.checked_by(
+             %{"note" => "Tried by hand", "by" => "assistant"},
+             %{}
+           ) == "Tried by hand (set by the assistant)"
+
+    # A note alone is a check: the Result points at it, not "Not checked".
+    assert Builder.check_pill(%{"note" => "Tried by hand"}, %{}) ==
+             {"gray", "See the note"}
+
+    assert Builder.check_pill(%{}, %{}) == {"gray", "Not checked"}
+
     # A check with nothing in it clears the line's.
     assert {:ok, %{checks: []}} =
              run(
@@ -248,5 +281,44 @@ defmodule Alternera.Mcp.WorkToolsTest do
              )
 
     assert Exception.message(error) =~ "is not a test id"
+  end
+
+  test "pipeline revisions are linked to a task, listed both ways and unlinked", ctx do
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-in"})
+
+    {:ok, %{id: task_id}} =
+      run(:add_task, %{title: "Take orders in", request: ctx.request.id}, ctx)
+
+    assert {:ok, %{pipelines: [%{pipeline: "orders-in", revisions: [1]}]}} =
+             run(:link_pipeline_change, %{task: task_id, pipeline: "orders-in", from: 1}, ctx)
+
+    assert {:ok, %{pipelines: [%{revisions: [1], compare: %{from: 0, to: 1}}]}} =
+             run(:list_pipeline_changes, %{task: task_id}, ctx)
+
+    assert {:ok, %{revisions: [%{revision: 1, tasks: [%{task: ^task_id, how: :by_hand}]}]}} =
+             run(:list_pipeline_changes, %{pipeline: pipeline.id}, ctx)
+
+    assert {:ok, %{unlinked: 1, pipelines: []}} =
+             run(:unlink_pipeline_change, %{task: task_id, pipeline: pipeline.id, from: 1}, ctx)
+
+    assert {:error, _} =
+             run(
+               :link_pipeline_change,
+               %{task: task_id, pipeline: "orders-in", from: 2, to: 1},
+               ctx
+             )
+
+    # No revision the pipeline has not had yet.
+    assert {:error, error} =
+             run(
+               :link_pipeline_change,
+               %{task: task_id, pipeline: "orders-in", from: 1, to: 40},
+               ctx
+             )
+
+    assert Exception.message(error) =~ "at revision 1"
+    assert {:ok, %{pipelines: []}} = run(:list_pipeline_changes, %{task: task_id}, ctx)
+
+    assert {:error, _} = run(:list_pipeline_changes, %{}, ctx)
   end
 end

@@ -150,6 +150,8 @@ reads:
 - **Changes**: every change since it was submitted, what happened to it
   on the way, and the coming changes; see
   [When a request changes](#when-a-request-changes).
+- **Pipeline changes**: the pipeline revisions saved for its tasks; see
+  [Pipeline changes](#pipeline-changes).
 - **Result and history**: what was built from it, how far the request
   had got when each thing was built, and everything that happened to it.
 
@@ -176,13 +178,22 @@ a [person's](people.md#a-persons-page) page, a **Solved before** entry,
 a page under **Documents**, a task's **More about it**) are written in
 Markdown and shown as they read: paragraphs, headings, lists, code, quotes,
 tables and links. Click the
-text to write in it (a click on a link in it follows the link); an empty
-one shows a dashed box with **Write it**. The text is saved when you click
-away from it, and the page shows **Saved**; **Esc** puts back what was
-there.
+text, or the pen in its corner, to write in it (a click on a link in it
+follows the link); an empty one shows a dashed box with **Write it**. The
+text is saved when you click away from it or on **Done**, and the page
+shows **Saved**. **Esc** or **Cancel** closes it at once when nothing
+changed; after a change it asks first: **Save**, **Discard** or **Keep
+editing**. A long text scrolls inside the box, so the bar above it stays
+in reach.
 
-While you write, the marks stay in the text but dimmed, and headings,
-bold and code already look like themselves. The bar above the text puts
+The text stops at 100 characters a line, which is easier to follow on a
+wide screen. **Text width** in your menu (your initials, top right)
+switches every text to the full width of the page and back. The choice is yours alone and is kept in this
+browser.
+
+While you write, the marks stay in the text but dimmed, headings are
+larger and in the accent colour, and bold and code already look like
+themselves. The bar above the text puts
 the marks in for you:
 
 | To get | Type | Or press |
@@ -229,7 +240,7 @@ Every request goes through the same statuses:
 | Submitted | Asked for, waiting for a builder to look at it. |
 | Approved | Accepted for building. |
 | In progress | Being built. |
-| Built | Built, and each build gives it a version: "Built · version 1", then version 2 when it is built again. When it changes after a build, the request says **Changed since version 1 was built**, the change says **Not built yet**, and the builder has a task to bring what was built up to date. |
+| Built | Built, and each build gives it a version: "Built · version 1", then version 2 when it is built again. When it changes after a build, the request says **Changed since version 1 was built**, the change says **Not built yet**, and the builder (or, with none, whoever handed it over) has a task to bring what was built up to date; finishing it marks everything built as up to date. |
 | Declined | Not built. A tenant admin can reopen it. |
 
 A tenant admin moves a request from its actions menu (**Mark as …**). A
@@ -277,6 +288,16 @@ a change says **Not built yet**, the line under the title says **Changed
 since version 1 was built**, and the builder gets a task to bring what
 was built up to date; building it again makes version 2.
 
+**Next step.** The first card on the right of a request's page says
+where it stands and what to do next, with a button for whoever builds
+it. An approved request says **Start building**. While it is built, the
+card lists what changed since the last build (**What changed** opens the
+Changes tab), the changes coming, the task that brings what was built up
+to date, and **Start version 2**. Once version 2 is started it counts
+the things built that still need the changes (**Show what is left**),
+and when none do it offers **Hand over version 2**. A submitted request
+has **Before you approve** there instead.
+
 **A change that needs a new yes.** The request type marks which questions
 **change the decision** (by default the systems and the data that moves).
 A change to one of them, made after a decider said yes, makes that yes
@@ -301,6 +322,15 @@ happened to the request: submitted, each move of its status,
 **Built · version N**, and each decider's yes, marked **No longer
 counts** when a later change asked again. **All**, **Since version N was
 built** and **Since <decider>'s yes** pick what it shows.
+**Undo this change** under a card puts each answer it changed back to
+what it was before it, as a new change, and keeps the changes after it;
+it is refused when a later change touched the same answer (undo that one
+first). **Restore this version** puts the whole request back to how it
+was right after that card, undoing every later change at once, also as
+one new change. Both ask first, and the history keeps every card. One
+person's changes made within 30 minutes of each other are one card; its
+**N steps in this change** lists each save in it with an **Undo** of its
+own, and the card's button is then **Undo all**.
 **Side by side**, the default, shows **Before** and **After** in two
 columns, a long text line by line, each changed line next to the one it
 replaced and the unchanged lines folded behind **N unchanged lines ·
@@ -315,7 +345,9 @@ or note on the conversation changes (see
 answer, the old value struck and the new one, and whether it needs the
 decider's yes again. **Apply** makes the change with the message as its
 source (**Apply on <day>** when the message gives a day ahead);
-**Dismiss** drops it. The assistant in Alternera makes such changes
+**Dismiss** drops it. A suggestion whose answer was changed after it was
+made says **Out of date**, and its **Apply** is off: applying it would
+undo that later change. **Dismiss** it. A long text is shown as the **Changes** tab shows it: **Before** and **After** side by side, the unchanged lines folded. The assistant in Alternera makes such changes
 itself: **What does this change?** under a message asks it to.
 
 ## Result and history
@@ -333,6 +365,16 @@ deleted keeps its name.
 **History** lists everything that happened: when it was started, each move
 with its note, assignments, and links added or removed, each with who
 did it and when.
+
+## Pipeline changes
+
+The **Pipeline changes** tab lists the pipeline revisions saved for the
+request's tasks, grouped by the version they went into: each pipeline
+with its revisions (`3 → 5`), when the last of them was saved, the task
+it was made for, and **Compare**,
+which opens the pipeline's History with the two revisions compared. See
+[Pipeline changes](work.md#pipeline-changes) for how a save is linked
+and how a missed one is linked by hand.
 
 ## The assistant and requests
 

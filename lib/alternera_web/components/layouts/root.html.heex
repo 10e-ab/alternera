@@ -51,6 +51,19 @@
 
         window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
+
+        // How wide written answers run (the avatar menu's Text width): a
+        // reader's own choice, kept in this browser like the theme.
+        const setTextWidth = (width) => {
+          const value = width === "full" ? "full" : "readable";
+          if (value === "full") localStorage.setItem("alternera:text-width", value);
+          else localStorage.removeItem("alternera:text-width");
+          document.documentElement.setAttribute("data-text-width", value);
+        };
+
+        setTextWidth(localStorage.getItem("alternera:text-width"));
+        window.addEventListener("storage", (e) => e.key === "alternera:text-width" && setTextWidth(e.newValue));
+        window.addEventListener("alternera:set-text-width", (e) => setTextWidth(e.target.dataset.textWidth));
       })();
     </script>
     <script nonce={assigns[:csp_nonce]}>

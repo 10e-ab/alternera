@@ -254,6 +254,43 @@ defmodule Alternera.Pipelines.Revisions do
   defp whole?(%{changes: %{} = changes}), do: Enum.all?(@whole, &Map.has_key?(changes, &1))
   defp whole?(_no_changes), do: false
 
+  @doc """
+  When each revision of `pipeline_ids` was saved: `{pipeline_id,
+  revision} => DateTime`, from the oldest version naming it (a destroy is
+  no save). A revision without a version is left out.
+  """
+  @spec saved_at(String.t(), [String.t()]) :: %{{String.t(), pos_integer()} => DateTime.t()}
+  def saved_at(_tenant_id, []), do: %{}
+
+  def saved_at(tenant_id, pipeline_ids) do
+    query =
+      Pipeline.Version
+      |> Ash.Query.filter(version_source_id in ^pipeline_ids and version_action_type != :destroy)
+      |> Ash.Query.select([:version_source_id, :version_inserted_at, :changes])
+      |> Ash.Query.sort(version_inserted_at: :asc, id: :asc)
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, versions} ->
+        Enum.reduce(versions, %{}, fn version, acc ->
+          case version.changes do
+            %{"revision" => revision} when is_integer(revision) ->
+              Map.put_new(
+                acc,
+                {to_string(version.version_source_id), revision},
+                version.version_inserted_at
+              )
+
+            _no_revision ->
+              acc
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to read when pipeline revisions were saved: #{inspect(error)}")
+        %{}
+    end
+  end
+
   # The oldest whole version that names the revision, else its oldest: a
   # destroy repeats the last one, and it is no save. The id breaks a tie
   # within one instant, as `DeletedNames` reads them.

@@ -37,9 +37,12 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation
 // Colours from the record page's custom properties, so light and dark
 // follow the page with no theme switch here.
 const highlight = HighlightStyle.define([
-  { tag: tags.processingInstruction, color: "var(--alternera-page-muted)", opacity: "0.75" },
-  { tag: tags.heading1, fontSize: "17.5px", fontWeight: "650" },
-  { tag: [tags.heading2, tags.heading3, tags.heading4, tags.heading5, tags.heading6], fontSize: "16.5px", fontWeight: "650" },
+  { tag: tags.processingInstruction, color: "var(--alternera-page-muted)", opacity: "0.55" },
+  // Headings in the accent and larger than the text, so the sections of a
+  // long answer stand apart while it is edited.
+  { tag: tags.heading1, fontSize: "19px", fontWeight: "650", color: "var(--alternera-page-accent)" },
+  { tag: tags.heading2, fontSize: "17.5px", fontWeight: "650", color: "var(--alternera-page-accent)" },
+  { tag: [tags.heading3, tags.heading4, tags.heading5, tags.heading6], fontSize: "16px", fontWeight: "650", color: "var(--alternera-page-accent)" },
   { tag: tags.strong, fontWeight: "650" },
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
@@ -70,11 +73,18 @@ const theme = EditorView.theme({
   ".cm-md-code": { padding: "1px 3px", borderRadius: "4px", backgroundColor: "var(--alternera-page-soft)" },
   ".cm-md-list, .cm-md-list *": { color: "var(--alternera-page-accent) !important", fontWeight: "600", opacity: "1 !important" },
   ".cm-md-mono": { fontFamily: MONO, fontSize: "13px" },
+  // Space above a heading (none on the first line), and a list item's
+  // wrapped lines hung under its text rather than under the dash.
+  ".cm-md-heading": { paddingTop: "10px" },
+  ".cm-md-heading:first-child": { paddingTop: "0" },
+  ".cm-md-item": { paddingLeft: "calc(14px + 1.1em) !important", textIndent: "-1.1em" },
 });
 
 const listMark = Decoration.mark({ class: "cm-md-list" });
 const inlineCode = Decoration.mark({ class: "cm-md-code" });
 const monoLine = Decoration.line({ class: "cm-md-mono" });
+const headingLine = Decoration.line({ class: "cm-md-heading" });
+const itemLine = Decoration.line({ class: "cm-md-item" });
 
 // The list markers in the accent, inline code on a soft ground, and the
 // lines of a table or a code block in a monospace font, so their columns
@@ -82,11 +92,20 @@ const monoLine = Decoration.line({ class: "cm-md-mono" });
 function blockDecorations(view) {
   const marks = [];
   const lines = new Set();
+  const lineMarks = new Map();
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
       from,
       to,
       enter(node) {
+        if (/^ATXHeading\d$/.test(node.name)) {
+          lineMarks.set(view.state.doc.lineAt(node.from).from, headingLine);
+        } else if (node.name === "ListItem") {
+          const line = view.state.doc.lineAt(node.from);
+          // Only a line the item starts at its dash: a nested item keeps
+          // its own indent.
+          if (line.from === node.from) lineMarks.set(line.from, itemLine);
+        }
         if (node.name === "ListMark") marks.push(listMark.range(node.from, node.to));
         else if (node.name === "InlineCode") marks.push(inlineCode.range(node.from, node.to));
         else if (node.name === "Table" || node.name === "FencedCode" || node.name === "CodeBlock") {
@@ -99,6 +118,7 @@ function blockDecorations(view) {
     });
   }
   for (const from of lines) marks.push(monoLine.range(from));
+  for (const [from, deco] of lineMarks) if (!lines.has(from)) marks.push(deco.range(from));
   return Decoration.set(marks, true);
 }
 

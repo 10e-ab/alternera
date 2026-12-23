@@ -1687,14 +1687,44 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   # tags, everything escaped, and its `app:` links live where
   # `AppLinks.agent_link/2` accepts them for the conversation's tenant
   # (spec 058, R3); any other link stays as the text the agent wrote.
+  #
+  # Each fenced code block gets a copy button of its own (its code, without
+  # the fences), and the answer one under it (its Markdown as written).
   defp transcript_row(%{row: %{kind: :assistant}} = assigns) do
+    assigns = assign(assigns, :parts, answer_parts(assigns.row.text))
+
     ~H"""
-    <div
-      id={"assistant-msg-#{@row.id}"}
-      data-kind="assistant"
-      class="assistant-markdown text-gray-900 dark:text-gray-100"
-    >
-      {Markdown.to_html(@row.text, @tenant_id)}
+    <div id={"assistant-msg-#{@row.id}"} data-kind="assistant" class="group/answer">
+      <div class="assistant-markdown text-gray-900 dark:text-gray-100">
+        <%= for {part, i} <- Enum.with_index(@parts) do %>
+          <%= case part do %>
+            <% {:code, fenced, code} -> %>
+              <%!-- The button above the block, not on it: a long first
+                   line would run under it. --%>
+              <div id={"assistant-msg-#{@row.id}-code-#{i}"}>
+                <div class="flex justify-end">
+                  <.copy_button
+                    id={"assistant-msg-#{@row.id}-copy-#{i}"}
+                    text={code}
+                    title="Copy this block"
+                    size={:sm}
+                  />
+                </div>
+                {Markdown.to_html(fenced, @tenant_id)}
+              </div>
+            <% {:prose, text} -> %>
+              {Markdown.to_html(text, @tenant_id)}
+          <% end %>
+        <% end %>
+      </div>
+      <div :if={@row.text not in [nil, ""]} class="mt-1 flex">
+        <.copy_button
+          id={"assistant-msg-#{@row.id}-copy"}
+          text={@row.text}
+          title="Copy the answer"
+          size={:sm}
+        />
+      </div>
     </div>
     """
   end
@@ -1870,6 +1900,27 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       {@row.text}
     </.callout>
     """
+  end
+
+  # An answer cut into its fenced code blocks (`{:code, fenced, code}`:
+  # the block as written, and its code alone) and the prose between them
+  # (`{:prose, text}`). Only a fence at the start of a line counts; one
+  # inside a list item stays in the prose, with no button of its own.
+  @fence ~r/^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[ \t]*$/ms
+
+  @doc false
+  def answer_parts(nil), do: []
+
+  def answer_parts(text) do
+    @fence
+    |> Regex.split(text, include_captures: true, trim: true)
+    |> Enum.map(fn part ->
+      case Regex.run(@fence, part) do
+        [^part, _fence, code] -> {:code, part, String.trim_trailing(code, "\n")}
+        _prose -> {:prose, part}
+      end
+    end)
+    |> Enum.reject(&match?({:prose, text} when text == "", &1))
   end
 
   # A settings form opens on the tenant's Configuration tab; a picture on

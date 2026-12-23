@@ -461,6 +461,11 @@ defmodule Alternera.Assistant.ToolScope do
     :update_task,
     :start_task,
     :finish_task,
+    # The pipeline revisions made for a task: any member reads; linking
+    # and unlinking are a tenant admin's (`Work.PipelineChange`).
+    :list_pipeline_changes,
+    :link_pipeline_change,
+    :unlink_pipeline_change,
     :plan_request,
     # Alerts (plan 072 phase 6): any member reads, raises and works on
     # them; alert_rules, own_alert_rules and save_own_alert_rule change

@@ -19,6 +19,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   alias Alternera.Intakes.Submissions
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.RecordPage
+  alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
 
   attr :id, :string, required: true
@@ -35,42 +36,64 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   attr :reminded, :string, default: nil
   attr :state_pill, :any, required: true, doc: "{colour, words}"
   attr :time, :string, required: true
+  attr :can_link, :boolean, default: false, doc: "may link pipeline revisions to the task"
+
+  attr :pipeline_choices, :list,
+    default: nil,
+    doc: "the pipelines to link a revision of, once the form is opened"
 
   def task_details(assigns) do
     assigns = assign(assigns, :task, assigns.details.task)
 
     ~H"""
     <div id={@id} class="alternera-task-details" data-task={@task.id}>
-      <button
-        type="button"
-        id={"#{@id}-back"}
-        class="alternera-link-btn text-sm mb-3"
-        phx-click="close_task"
-        phx-target={@target}
-      >
-        <.icon name="hero-arrow-left" class="w-3.5 h-3.5" /> All tasks
-      </button>
+      <%!-- The heading is a card like the rest, so the task's first box
+           lines up with the page's side navigation. --%>
+      <header class="alternera-card p-4 mb-4" id={"#{@id}-head"}>
+        <button
+          type="button"
+          id={"#{@id}-back"}
+          class="alternera-link-btn text-sm mb-2"
+          phx-click="close_task"
+          phx-target={@target}
+        >
+          <.icon name="hero-arrow-left" class="w-3.5 h-3.5" /> All tasks
+        </button>
 
-      <div class="flex flex-wrap items-start gap-3 mb-4">
-        <div class="min-w-0 grow basis-72">
-          <h2 class="text-xl font-semibold text-gray-900 dark:text-white" id={"#{@id}-title"}>
-            {@task.title}
-          </h2>
-          <p class="text-sm text-gray-500 dark:text-gray-300 mt-1">
-            {added_line(@task)}
-          </p>
+        <div class="flex flex-wrap items-start gap-3">
+          <div class="min-w-0 grow basis-72">
+            <h2 class="text-xl font-semibold text-gray-900 dark:text-white" id={"#{@id}-title"}>
+              {@task.title}
+              <.alternera_badge
+                :if={@task.request_version}
+                color="gray"
+                id={"#{@id}-version"}
+                class="ml-1 align-middle"
+                title="The version of the request this task brings what was built up to"
+              >
+                For version {@task.request_version}
+              </.alternera_badge>
+            </h2>
+            <p class="text-sm text-gray-500 dark:text-gray-300 mt-1">
+              {added_line(@task)}
+            </p>
+          </div>
+          <%!-- The state and the actions on one centred line, so the pill
+             sits level with the buttons beside it. --%>
+          <div class="flex flex-wrap items-center gap-3" id={"#{@id}-head-actions"}>
+            <% {colour, words} = @state_pill %>
+            <.alternera_badge color={colour} id={"#{@id}-state"}>{words}</.alternera_badge>
+            <.header_actions
+              id={@id}
+              task={@task}
+              target={@target}
+              current_user={@current_user}
+              finishing={@finishing}
+              reminded={@reminded}
+            />
+          </div>
         </div>
-        <% {colour, words} = @state_pill %>
-        <.alternera_badge color={colour} id={"#{@id}-state"}>{words}</.alternera_badge>
-        <.header_actions
-          id={@id}
-          task={@task}
-          target={@target}
-          current_user={@current_user}
-          finishing={@finishing}
-          reminded={@reminded}
-        />
-      </div>
+      </header>
 
       <div class="alternera-task-grid">
         <div class="space-y-4 min-w-0">
@@ -82,6 +105,14 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
             zone={TimezoneHelpers.user_timezone(@current_user)}
           />
           <.steps id={@id} task={@task} target={@target} can_edit={@can_edit} />
+          <.pipeline_changes
+            id={@id}
+            ranges={@details.pipelines}
+            target={@target}
+            can_link={@can_link}
+            choices={@pipeline_choices}
+            zone={TimezoneHelpers.user_timezone(@current_user)}
+          />
           <.activity
             id={@id}
             task={@task}
@@ -271,6 +302,154 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
     </section>
     """
   end
+
+  attr :id, :string, required: true
+  attr :ranges, :list, required: true, doc: "`Work.PipelineChanges.for_task/2`"
+  attr :target, :any, required: true
+  attr :can_link, :boolean, required: true
+  attr :choices, :list, default: nil
+  attr :zone, :string, required: true, doc: "the reader's time zone"
+
+  # The pipeline revisions saved for the task, one row per pipeline: the
+  # range, and Compare, which opens the pipeline's History comparing the
+  # revision before the task's first with its last (`compare=a,b`, the
+  # Workbench tab or the flow page). A tenant admin links one more.
+  defp pipeline_changes(assigns) do
+    ~H"""
+    <section
+      :if={@ranges != [] or @can_link}
+      class="alternera-card p-4"
+      id={"#{@id}-pipelines"}
+    >
+      <h3 class="text-sm font-semibold mb-2">Pipeline changes</h3>
+      <p :if={@ranges == []} class="alternera-page-note" id={"#{@id}-pipelines-empty"}>
+        No pipeline was saved for this task. A save is linked by itself while the task is working.
+      </p>
+      <table :if={@ranges != []} class="alternera-table alternera-table-compact text-sm">
+        <thead>
+          <tr>
+            <th>Pipeline</th>
+            <th>Revisions</th>
+            <th>Saved</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={range <- @ranges} id={"#{@id}-pipeline-#{range.pipeline_id}"}>
+            <td class="min-w-0">
+              <.link
+                :if={range.pipeline}
+                navigate={FlowComponents.flow_path(range.pipeline_id)}
+                data-workbench-open={FlowComponents.workbench_key(range.pipeline_id)}
+                class="alternera-open-link"
+                title="Open the pipeline as it is now"
+              >
+                {range.pipeline.name}
+              </.link>
+              <span :if={is_nil(range.pipeline)}>A pipeline you cannot see</span>
+              <span
+                :if={Enum.any?(range.links, &(&1.how == :by_hand))}
+                class="block text-xs text-gray-500 dark:text-gray-400"
+              >
+                Linked by hand
+              </span>
+            </td>
+            <td class="tabular-nums whitespace-nowrap">{range_words(range)}</td>
+            <td
+              class="tabular-nums whitespace-nowrap"
+              title="When the newest of these revisions was saved"
+            >
+              {Calendar.strftime(local(range.saved_at, @zone), "%-d %b %H:%M")}
+            </td>
+            <td class="text-right">
+              <.link
+                :if={range.pipeline}
+                id={"#{@id}-pipeline-#{range.pipeline_id}-compare"}
+                navigate={FlowComponents.flow_path(range.pipeline_id, nil, tab: :history)}
+                data-workbench-open={compare_key(range)}
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                title={compare_title(range)}
+              >
+                {if range.from > 0, do: "Compare", else: "Open"}
+              </.link>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <%= cond do %>
+        <% not @can_link -> %>
+        <% is_nil(@choices) -> %>
+          <button
+            type="button"
+            class="alternera-link-btn mt-2"
+            id={"#{@id}-pipelines-add"}
+            phx-click="choose_pipeline_change"
+            phx-target={@target}
+          >
+            Add a pipeline change
+          </button>
+        <% true -> %>
+          <form
+            id={"#{@id}-pipelines-form"}
+            phx-submit="add_pipeline_change"
+            phx-target={@target}
+            class="mt-3 space-y-2"
+          >
+            <label class="block text-xs text-gray-500 dark:text-gray-400">
+              Pipeline
+              <select name="pipeline_id" class="alternera-input-sm mt-1 block w-full" required>
+                <option value="">Pick a pipeline…</option>
+                <option :for={{name, id} <- @choices} value={id}>{name}</option>
+              </select>
+            </label>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="text-xs text-gray-500 dark:text-gray-400">
+                From revision
+                <input
+                  type="number"
+                  name="from"
+                  min="1"
+                  class="alternera-input-sm mt-1 block w-24"
+                  required
+                />
+              </label>
+              <label class="text-xs text-gray-500 dark:text-gray-400">
+                To revision
+                <input type="number" name="to" min="1" class="alternera-input-sm mt-1 block w-24" />
+              </label>
+              <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-sm">
+                Link
+              </button>
+              <button
+                type="button"
+                id={"#{@id}-pipelines-cancel"}
+                class="alternera-btn alternera-btn-outline alternera-btn-sm"
+                phx-click="cancel_pipeline_change"
+                phx-target={@target}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+      <% end %>
+    </section>
+    """
+  end
+
+  defp range_words(%{from: 0, to: to}), do: "Created · 1 → #{to}"
+  defp range_words(%{from: from, to: to}), do: "#{from} → #{to}"
+
+  defp compare_title(%{from: 0, to: to}),
+    do: "Open the pipeline's History: the task created it, up to revision #{to}"
+
+  defp compare_title(%{from: from, to: to}),
+    do: "Open the pipeline's History comparing revision #{from} with #{to}"
+
+  defp compare_key(%{from: 0} = range),
+    do: FlowComponents.workbench_key(range.pipeline_id, nil, tab: :history)
+
+  defp compare_key(range),
+    do: "pipeline-flow:#{range.pipeline_id}?compare=#{range.from},#{range.to}"
 
   attr :id, :string, required: true
   attr :task, :map, required: true

@@ -172,6 +172,10 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   defp executions?(id), do: id_query(id)["pipeline_tab"] == "executions"
 
+  # `pipeline_tab=history`: a link from a task or a request to the
+  # revisions saved for it.
+  defp history?(id), do: id_query(id)["pipeline_tab"] == "history"
+
   defp id_query(id) do
     case String.split(id, "?", parts: 2) do
       [_uuid, query] -> URI.decode_query(query)
@@ -225,29 +229,37 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
         state = state |> put_compare_asked(id) |> put_step_asked(id)
 
-        cond do
-          edit?(id) ->
-            {:ok, FlowEditing.open_to_edit(state, user)}
-
-          executions?(id) ->
-            {:ok, FlowState.show_details_tab(state, "executions", user)}
-
-          exchange || revision ->
-            {:ok, FlowEditing.settle(state, user)}
-
-          true ->
-            {:ok,
-             state
-             |> page_tab(query, user)
-             |> FlowExecutionMode.put_params(query, user)
-             |> FlowEditing.settle(user)}
-        end
+        {:ok, opened(state, id, exchange || revision, query, user)}
 
       {:error, :not_found} ->
         {:error, "not readable in tenant #{tenant_id}"}
 
       {:error, error} ->
         {:error, error}
+    end
+  end
+
+  # The flow as the id asks it opened: to edit, on Executions or History,
+  # at an exchange or revision, or as the page's query says.
+  defp opened(state, id, pinned, query, user) do
+    cond do
+      edit?(id) ->
+        FlowEditing.open_to_edit(state, user)
+
+      executions?(id) ->
+        FlowState.show_details_tab(state, "executions", user)
+
+      history?(id) ->
+        state |> FlowEditing.settle(user) |> FlowState.show_details_tab("history", user)
+
+      pinned ->
+        FlowEditing.settle(state, user)
+
+      true ->
+        state
+        |> page_tab(query, user)
+        |> FlowExecutionMode.put_params(query, user)
+        |> FlowEditing.settle(user)
     end
   end
 
@@ -363,6 +375,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
     cond do
       executions?(id) -> Map.put(state, :tab_asked, "executions")
+      history?(id) -> Map.put(state, :tab_asked, "history")
       edit?(id) -> Map.put(state, :edit_asked?, true)
       true -> state
     end
@@ -785,6 +798,10 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   @impl Phoenix.LiveComponent
   # A step's configuration saved from the details (`FlowStepEditor`): the
   # flow is read again, keeping what was picked.
+  # What a request for an open tab may ask of it (`reopen/2`), done by
+  # `take_asks/2` once the tab is drawn.
+  @asks [:tab_asked, :edit_asked?, :compare_asked, :step_asked]
+
   def update(%{flow_step_saved: true}, socket) do
     {:ok, put_state(socket, FlowState.refresh(socket.assigns.state, socket.assigns.current_user))}
   end
@@ -805,10 +822,15 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
       |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
       |> assign(:presence_in_frame?, Map.get(assigns, :in_frame?, false))
 
+    # What a request for the tab asked of it (`reopen/2`) is set aside
+    # first: a tab shown again (a Workbench restored after a minimise)
+    # reads itself again below, and that read keeps none of it.
+    {asks, state} = Map.split(tab.state, @asks)
+
     # A flow switched to another exchange (`reopen/2`) reads its Preview
     # again. A tab shown (again) reads itself again: the pipeline may have
     # been saved, or its draft changed, in the editor's tab meanwhile.
-    fresh = FlowState.ensure_preview(tab.state, assigns.current_user)
+    fresh = FlowState.ensure_preview(state, assigns.current_user)
     # A test run started before the tab was last switched away from
     # never reported back: it runs again.
     fresh =
@@ -846,7 +868,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
         fresh
       end
 
-    fresh = take_asks(fresh, assigns.current_user)
+    fresh = take_asks(Map.merge(fresh, asks), assigns.current_user)
 
     socket = if fresh == tab.state, do: socket, else: put_state(socket, fresh)
     {:ok, run_background(socket)}

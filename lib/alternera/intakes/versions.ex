@@ -256,6 +256,104 @@ defmodule Alternera.Intakes.Versions do
 
   def reschedule(_version, _intake, _actor, _day), do: {:error, "only a coming change has a day"}
 
+  @doc """
+  Undoes saved version `number`: each answer it changed goes back to its
+  value before it, as the request's next version (its history keeps the
+  version undone and the undo). Only that version is reversed: the
+  changes after it stay. Refused, with nothing changed, as
+  `{:error, {:changed_since, keys}}` when a later change touched an
+  answer it changed (undoing it would overwrite that later change).
+  """
+  @spec undo(Intake.t(), term(), integer()) :: {:ok, map()} | {:error, term()}
+  def undo(%Intake{} = intake, actor, number) when is_integer(number) do
+    with {:ok, %IntakeVersion{state: :saved, changes: changes} = version} <-
+           version(intake, number),
+         :ok <- unchanged_since(intake, changes) do
+      values = Map.new(changes, fn {key, change} -> {key, change["from"]} end)
+
+      write(intake, actor, values,
+        why:
+          "Undid #{version.author_name || "someone"}'s change of #{Calendar.strftime(version.inserted_at, "%-d %b")}",
+        source: %{"kind" => "undo", "version" => number}
+      )
+    else
+      {:ok, nil} -> {:error, "version #{number} is not there"}
+      {:ok, %IntakeVersion{}} -> {:error, "only a saved change can be undone"}
+      error -> error
+    end
+  end
+
+  @doc """
+  Puts the request back as it was right after saved version `number`:
+  every answer a later version changed goes back to its value then, as
+  the request's next version (the later versions stay in its history).
+  Coming changes are left as they are. Nothing to do when no later
+  version changed anything.
+  """
+  @spec restore(Intake.t(), term(), integer()) :: {:ok, map()} | {:error, term()}
+  def restore(%Intake{} = intake, actor, number) when is_integer(number) do
+    with {:ok, %IntakeVersion{state: :saved}} <- version(intake, number),
+         {:ok, %{saved: saved}} <- list(intake, actor) do
+      values =
+        saved
+        |> between(number, intake.version)
+        |> Map.new(fn {key, change} -> {key, change["from"]} end)
+
+      write(intake, actor, values,
+        why: "Back to version #{number}",
+        source: %{"kind" => "restore", "version" => number}
+      )
+    else
+      {:ok, nil} -> {:error, "version #{number} is not there"}
+      {:ok, %IntakeVersion{}} -> {:error, "only a saved version can be restored"}
+      error -> error
+    end
+  end
+
+  @doc """
+  A saved version's steps, oldest first: each save folded into it, as
+  `%{"at", "changes"}`. A version from before steps were kept is one step,
+  its whole `changes`.
+  """
+  @spec steps(IntakeVersion.t()) :: [map()]
+  def steps(%IntakeVersion{steps: [_ | _] = steps}), do: steps
+
+  def steps(%IntakeVersion{} = version),
+    do: [%{"at" => version.applied_at || version.inserted_at, "changes" => version.changes}]
+
+  @doc """
+  Undoes one step (`index`, from 0) of saved version `number`: as
+  `undo/3`, for the answers that step changed, back to their value before
+  it. Refused as `{:error, {:changed_since, keys}}` when a later save
+  changed one of them, in the same version or after it.
+  """
+  @spec undo_step(Intake.t(), term(), integer(), integer()) :: {:ok, map()} | {:error, term()}
+  def undo_step(%Intake{} = intake, actor, number, index)
+      when is_integer(number) and is_integer(index) do
+    with {:ok, %IntakeVersion{state: :saved} = version} <- version(intake, number),
+         %{"changes" => changes} <- Enum.at(steps(version), index),
+         :ok <- unchanged_since(intake, changes) do
+      values = Map.new(changes, fn {key, change} -> {key, change["from"]} end)
+
+      write(intake, actor, values,
+        why: "Undid one step of #{version.author_name || "someone"}'s change",
+        source: %{"kind" => "undo", "version" => number, "step" => index}
+      )
+    else
+      {:ok, nil} -> {:error, "version #{number} is not there"}
+      {:ok, %IntakeVersion{}} -> {:error, "only a saved change can be undone"}
+      nil -> {:error, "that step is not there"}
+      error -> error
+    end
+  end
+
+  defp unchanged_since(intake, changes) do
+    case for({key, change} <- changes, not same?(value(intake, key), change["to"]), do: key) do
+      [] -> :ok
+      keys -> {:error, {:changed_since, Enum.sort(keys)}}
+    end
+  end
+
   @doc "Withdraws a coming change before its day."
   @spec withdraw(IntakeVersion.t(), Intake.t(), term()) :: :ok | {:error, term()}
   def withdraw(%IntakeVersion{state: :coming} = coming, intake, actor) do
@@ -392,7 +490,14 @@ defmodule Alternera.Intakes.Versions do
     |> Ash.read(actor: SystemActor.new(), tenant: intake.tenant_id)
     |> case do
       {:ok, [task | _]} ->
-        Ash.update(task, %{title: title, request_version: version.number},
+        attrs = %{title: title, request_version: version.number}
+
+        attrs =
+          if task.assignee_user_id || task.assignee_person_id,
+            do: attrs,
+            else: Map.put(attrs, :assignee_user_id, builder_of(intake))
+
+        Ash.update(task, attrs,
           action: :edit,
           actor: SystemActor.new(),
           tenant: intake.tenant_id
@@ -405,7 +510,7 @@ defmodule Alternera.Intakes.Versions do
             title: title,
             notes: changed_note(intake, version),
             intake_id: intake.id,
-            assignee_user_id: intake.assignee_id,
+            assignee_user_id: builder_of(intake),
             request_version: version.number
           },
           action: :add,
@@ -451,7 +556,7 @@ defmodule Alternera.Intakes.Versions do
                    "A coming change of the request starts on #{day}" <>
                      if(coming.why, do: ": #{coming.why}", else: "."),
                  intake_id: intake.id,
-                 assignee_user_id: intake.assignee_id,
+                 assignee_user_id: builder_of(intake),
                  due_on: coming.starts_on,
                  request_change_id: coming.id
                },
@@ -520,6 +625,76 @@ defmodule Alternera.Intakes.Versions do
         )
 
         :ok
+    end
+  end
+
+  @doc """
+  Marks every object linked to the request that is built against an
+  older version than `version` (or against none of its own, so the
+  request's) as built against `version`: its task to bring what was built
+  up to that version is done (`Work.Changes.BringRequestUp`).
+  """
+  @spec built_up_to(Ecto.UUID.t(), Ecto.UUID.t(), pos_integer()) :: :ok
+  def built_up_to(tenant_id, intake_id, version) do
+    actor = SystemActor.new()
+
+    Alternera.Intakes.IntakeLink
+    |> Ash.Query.filter(
+      intake_id == ^intake_id and (is_nil(built_version) or built_version < ^version)
+    )
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, links} ->
+        Enum.each(links, fn link ->
+          case Ash.update(link, %{built_version: version},
+                 action: :built_against,
+                 actor: actor,
+                 tenant: tenant_id
+               ) do
+            {:ok, _link} ->
+              :ok
+
+            {:error, error} ->
+              Logger.error(
+                "Requests: failed to mark link #{link.id} of #{intake_id} as built against #{version}: #{inspect(error)}"
+              )
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: failed to read the links of #{intake_id} to bring them up to #{version}: #{inspect(error)}"
+        )
+    end
+
+    :ok
+  end
+
+  # Who brings what was built up to date: the request's builder, else
+  # whoever last marked it as built (the hand-over), so the task reaches
+  # someone's Waiting for you. A request built by a client or the system,
+  # with no builder, leaves it unassigned.
+  defp builder_of(%Intake{assignee_id: id}) when not is_nil(id), do: id
+
+  defp builder_of(intake) do
+    Alternera.Intakes.IntakeEvent
+    |> Ash.Query.filter(
+      intake_id == ^intake.id and kind == :status and to_status == :built and
+        not is_nil(actor_id)
+    )
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read(actor: SystemActor.new(), tenant: intake.tenant_id)
+    |> case do
+      {:ok, [event]} ->
+        event.actor_id
+
+      {:ok, []} ->
+        nil
+
+      {:error, error} ->
+        Logger.error("Requests: failed to read who built #{intake.id}: #{inspect(error)}")
+        nil
     end
   end
 

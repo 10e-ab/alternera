@@ -782,6 +782,15 @@ defmodule Alternera.Conversations.Threads do
     with {:ok, intake} <- request(message, actor),
          :ok <- known_answers(intake, suggestions),
          :ok <- known_days(message, suggestions) do
+      # Each keeps the version it was made against, so a later change of
+      # its answer marks it out of date (`stale?/4`).
+      suggestions =
+        Enum.map(suggestions, fn suggestion ->
+          suggestion
+          |> Map.new(fn {key, value} -> {to_string(key), value} end)
+          |> Map.put("version", intake.version)
+        end)
+
       Ash.update(message, %{add: suggestions},
         action: :suggest,
         actor: actor,
@@ -806,9 +815,47 @@ defmodule Alternera.Conversations.Threads do
   def apply_suggestion(%Message{} = message, actor, suggestion_id) do
     with {:ok, suggestion} <- open_suggestion(message, suggestion_id),
          {:ok, intake} <- request(message, actor),
+         {:ok, %{saved: saved}} <- Versions.list(intake, actor),
+         :ok <- not_stale(saved, intake, message, suggestion),
          {:ok, _result} <- apply_to(intake, message, actor, suggestion) do
       settle(message, actor, suggestion_id, :applied)
     end
+  end
+
+  @doc """
+  Whether `suggestion` on `message` is out of date: its answer was changed
+  by a version of the request saved after the one it was made against
+  (its `"version"`; one from before that was kept counts from the
+  version the request was at when the message was written). Applying it
+  would undo that change, so `apply_suggestion/3` refuses it. A draft
+  request (version 0) has no versions and nothing goes stale.
+  """
+  @spec stale?([struct()], Alternera.Intakes.Intake.t(), Message.t(), map()) :: boolean()
+  def stale?(_saved, %{version: 0}, _message, _suggestion), do: false
+
+  def stale?(saved, intake, message, suggestion) do
+    base = suggestion["version"] || version_at(saved, message.inserted_at)
+    Map.has_key?(Versions.between(saved, base, intake.version), suggestion["answer"])
+  end
+
+  # The request's version when `at` happened: the newest saved before it.
+  defp version_at(saved, at) do
+    saved
+    |> Enum.filter(
+      &(&1.number != nil and DateTime.compare(to_utc(&1.inserted_at), to_utc(at)) != :gt)
+    )
+    |> Enum.map(& &1.number)
+    |> Enum.max(fn -> 0 end)
+  end
+
+  defp to_utc(%DateTime{} = at), do: at
+  defp to_utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
+
+  defp not_stale(saved, intake, message, suggestion) do
+    if stale?(saved, intake, message, suggestion),
+      do:
+        {:error, "the answer was changed after this was suggested: applying it would undo that"},
+      else: :ok
   end
 
   defp apply_to(%{version: 0} = intake, message, actor, suggestion) do

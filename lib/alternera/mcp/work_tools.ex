@@ -9,6 +9,10 @@ defmodule Alternera.Mcp.WorkTools do
       it. `start_task` keeps the calling assistant conversation on the task
       (so its time is counted) and marks it working; `finish_task` records
       what it did, done or waiting for an answer.
+    * `list_pipeline_changes`, `link_pipeline_change`,
+      `unlink_pipeline_change`: the pipeline revisions made for a task
+      (`Work.PipelineChanges`). A save links itself to the task it was
+      made for; these fix one that was missed or wrong (a tenant admin).
     * `plan_request`: the builder's review of each section, the flows, the
       estimate, what was decided and what checks each line of What should
       happen (a tenant admin or the request's builder).
@@ -20,12 +24,14 @@ defmodule Alternera.Mcp.WorkTools do
 
   require Logger
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Built
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
 
   @members [:tenant_admin, :test_admin, :log_viewer]
@@ -199,6 +205,127 @@ defmodule Alternera.Mcp.WorkTools do
       end
     end
 
+    action :list_pipeline_changes, :map do
+      description "The pipeline revisions made for a task, or the tasks each revision of a pipeline was made for. Give task or pipeline."
+
+      argument :task, :string, description: "The task's id"
+      argument :pipeline, :string, description: "The pipeline's id or name"
+
+      run fn input, context ->
+        with_context(context, "list_pipeline_changes", fn tenant_id, actor ->
+          args = input.arguments
+
+          cond do
+            args[:task] ->
+              with {:ok, task} <- fetch(tenant_id, actor, args.task) do
+                {:ok,
+                 %{
+                   task: task.id,
+                   pipelines: Enum.map(PipelineChanges.for_task(task, actor), &range/1)
+                 }}
+              end
+
+            args[:pipeline] ->
+              with {:ok, pipeline} <- fetch_pipeline(tenant_id, actor, args.pipeline) do
+                revisions =
+                  tenant_id
+                  |> PipelineChanges.for_pipeline(to_string(pipeline.id), actor)
+                  |> Enum.sort_by(&elem(&1, 0), :desc)
+                  |> Enum.map(fn {revision, links} ->
+                    %{revision: revision, tasks: Enum.map(links, &link_format/1)}
+                  end)
+
+                {:ok, %{pipeline: pipeline.name, revisions: revisions}}
+              end
+
+            true ->
+              {:error, "Give task or pipeline."}
+          end
+        end)
+      end
+    end
+
+    action :link_pipeline_change, :map do
+      description "Link pipeline revisions to the task they were made for, when a save was not linked or was linked to the wrong one. Tenant admin."
+
+      argument :task, :string, allow_nil?: false, description: "The task's id"
+      argument :pipeline, :string, allow_nil?: false, description: "The pipeline's id or name"
+
+      argument :from, :integer,
+        allow_nil?: false,
+        description: "The first revision made for the task"
+
+      argument :to, :integer, description: "The last one; the first when left out"
+
+      run fn input, context ->
+        with_context(context, "link_pipeline_change", fn tenant_id, actor ->
+          args = input.arguments
+          to = args[:to] || args.from
+
+          with {:ok, task} <- fetch(tenant_id, actor, args.task),
+               {:ok, pipeline} <- fetch_pipeline(tenant_id, actor, args.pipeline),
+               :ok <- revisions(args.from, to),
+               :ok <- saved_revisions(pipeline, to),
+               :ok <- link_all(tenant_id, actor, task, pipeline, args.from..to) do
+            {:ok,
+             %{
+               task: task.id,
+               pipelines: Enum.map(PipelineChanges.for_task(task, actor), &range/1)
+             }}
+          else
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:error, error} -> failed("link the pipeline change", error)
+          end
+        end)
+      end
+    end
+
+    action :unlink_pipeline_change, :map do
+      description "Take pipeline revisions away from a task they were not made for. Tenant admin."
+
+      argument :task, :string, allow_nil?: false, description: "The task's id"
+      argument :pipeline, :string, allow_nil?: false, description: "The pipeline's id or name"
+      argument :from, :integer, allow_nil?: false, description: "The first revision"
+      argument :to, :integer, description: "The last one; the first when left out"
+
+      run fn input, context ->
+        with_context(context, "unlink_pipeline_change", fn tenant_id, actor ->
+          args = input.arguments
+          to = args[:to] || args.from
+
+          with {:ok, task} <- fetch(tenant_id, actor, args.task),
+               {:ok, pipeline} <- fetch_pipeline(tenant_id, actor, args.pipeline),
+               :ok <- revisions(args.from, to) do
+            links =
+              for range <- PipelineChanges.for_task(task, actor),
+                  range.pipeline_id == pipeline.id,
+                  link <- range.links,
+                  link.revision in args.from..to,
+                  do: link
+
+            case Enum.find(
+                   Enum.map(links, &PipelineChanges.unlink(tenant_id, &1.id, actor)),
+                   &(&1 != :ok)
+                 ) do
+              nil ->
+                {:ok,
+                 %{
+                   task: task.id,
+                   unlinked: length(links),
+                   pipelines: Enum.map(PipelineChanges.for_task(task, actor), &range/1)
+                 }}
+
+              {:error, error} ->
+                failed("unlink the pipeline change", error)
+            end
+          else
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:error, error} -> failed("unlink the pipeline change", error)
+          end
+        end)
+      end
+    end
+
     action :plan_request, :map do
       description "The builder's plan of a request: check sections, add flows, set the estimate, decisions and checks. Tenant admin or builder."
 
@@ -213,8 +340,19 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :decisions, :string, description: "What was decided, in prose"
 
+      argument :handover, :string,
+        description:
+          "The hand-over message to the requester, in Markdown: put into Hand over's message field " <>
+            "for the builder to read and send. It replaces what the field held. Never sent by this tool."
+
       argument :checks, {:array, :map},
-        description: "{line, tests, note, verdict, holds} per What should happen line"
+        description:
+          "Hand over's checks, one per What should happen line: {line (exactly as the page shows it), " <>
+            "tests (test ids of the request's linked pipelines), note (what else checks it), " <>
+            "verdict (a result in words), holds (false when the verdict falls short; default true)}. " <>
+            "The page shows Passes when every test passes and never reads the note: a line the tests " <>
+            "prove only in part takes holds false and a verdict saying what is missing. " <>
+            "A check with nothing in it clears the line's."
 
       run fn input, context ->
         with_context(context, "plan_request", fn tenant_id, actor ->
@@ -230,7 +368,8 @@ defmodule Alternera.Mcp.WorkTools do
                flows: request.flows,
                estimate: request.estimate,
                decisions: request.decisions,
-               checks: request.checks
+               checks: request.checks,
+               handover: request.handover_draft
              }}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -250,6 +389,14 @@ defmodule Alternera.Mcp.WorkTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: @members}
     end
   end
+
+  # A call from the assistant's own key (one bound to a conversation).
+  defp assistant?(actor),
+    do:
+      match?(
+        %{conversation_id: id} when is_binary(id),
+        ApiKey.from_actor(actor)
+      )
 
   defp with_context(context, name, fun) do
     tenant_id = context.tenant || raise "Tenant context required"
@@ -350,6 +497,65 @@ defmodule Alternera.Mcp.WorkTools do
     end
   end
 
+  defp fetch_pipeline(tenant_id, actor, id_or_name) do
+    filter =
+      case Ecto.UUID.cast(id_or_name) do
+        {:ok, id} -> [id: id]
+        :error -> [name: id_or_name]
+      end
+
+    case Ash.read(Ash.Query.filter_input(Alternera.Pipelines.Pipeline, filter),
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, [pipeline]} -> {:ok, pipeline}
+      {:ok, []} -> {:error, "No pipeline #{id_or_name}."}
+      {:ok, _several} -> {:error, "Several pipelines are called #{id_or_name}: give its id."}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp revisions(from, to) when from >= 1 and to >= from and to - from < 200, do: :ok
+
+  defp revisions(_from, _to),
+    do: {:error, "Give the revisions as numbers from 1, the first not after the last."}
+
+  # A link names a revision the pipeline has had: none past its current one.
+  defp saved_revisions(pipeline, to) when to <= pipeline.revision, do: :ok
+
+  defp saved_revisions(pipeline, _to),
+    do:
+      {:error, "#{pipeline.name} is at revision #{pipeline.revision}: link no revision after it."}
+
+  defp link_all(tenant_id, actor, task, pipeline, revisions) do
+    Enum.reduce_while(revisions, :ok, fn revision, :ok ->
+      attrs = %{task_id: task.id, pipeline_id: to_string(pipeline.id), revision: revision}
+
+      case PipelineChanges.link(tenant_id, attrs, actor) do
+        {:ok, _link} -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp range(range) do
+    %{
+      pipeline: range.pipeline && range.pipeline.name,
+      pipeline_id: range.pipeline_id,
+      revisions: range.revisions,
+      compare: %{from: range.from, to: range.to}
+    }
+  end
+
+  defp link_format(link) do
+    %{
+      task: link.task_id,
+      title: link.task && link.task.title,
+      request: link.task && link.task.intake && link.task.intake.title,
+      how: link.how
+    }
+  end
+
   defp fetch(tenant_id, actor, id) do
     case Tasks.get(tenant_id, actor, id) do
       {:ok, nil} -> {:error, "Task not found: #{id}"}
@@ -408,7 +614,7 @@ defmodule Alternera.Mcp.WorkTools do
     checked = args[:checked] || []
 
     with [] <- checked -- @sections,
-         {:ok, checks} <- checks(request, args[:checks]) do
+         {:ok, checks} <- checks(request, actor, args[:checks]) do
       {:ok, request |> plan_changes(actor, checked, args) |> put(:checks, checks)}
     else
       {:error, message} ->
@@ -445,13 +651,14 @@ defmodule Alternera.Mcp.WorkTools do
       args[:estimate] && Map.merge(request.estimate || %{}, stringify(args[:estimate]))
     )
     |> put(:decisions, args[:decisions])
+    |> put(:handover_draft, args[:handover])
   end
 
   defp stringify(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
 
-  defp checks(_request, nil), do: {:ok, nil}
+  defp checks(_request, _actor, nil), do: {:ok, nil}
 
-  defp checks(request, given) do
+  defp checks(request, actor, given) do
     given = Enum.map(given, &stringify/1)
 
     allowed =
@@ -467,7 +674,9 @@ defmodule Alternera.Mcp.WorkTools do
                test_ids: check["tests"],
                note: check["note"],
                verdict: check["verdict"],
-               holds: check["holds"]
+               holds: check["holds"],
+               version: request.version,
+               by: if(assistant?(actor), do: "assistant")
              },
              allowed
            ) do

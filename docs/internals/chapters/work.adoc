@@ -202,14 +202,82 @@ checks with their tests by pipeline and test name
 (`ExportImport.IntakeRecords`), and the import names the target's test
 of those names.
 
+[[work-pipeline-changes]]
+=== Pipeline revisions made for a task
+
+`Work.PipelineChange` (table `work_pipeline_changes`) links one revision
+of one pipeline to a task: `task_id`, `pipeline_id`, `revision`, `how`
+(`:saved` or `:by_hand`), `linked_by` (nil for a save) and
+`inserted_at`, unique on task, pipeline and revision (the identity
+`:one_link`; `:link` upserts on it, so linking twice keeps one row).
+Deleting the task or the pipeline deletes its links; deleting the user
+who linked one keeps it with no `linked_by`. Members read; only a tenant
+admin runs `:link` and `:unlink`; `:record_save` is the system actor's.
+
+A save links itself. `Pipelines` may not reference `Work` (Boundary), so
+`Pipeline` carries `Pipelines.Changes.LinkToTask` on create and update,
+which in an `after_transaction` calls the module the application
+environment names under `:pipeline_saved` (`config/config.exs`:
+`Work.PipelineChanges`) with the saved pipeline and the actor, only when
+the save took a new revision (a create, or an update that
+`Changes.BumpRevision` moved on, so a save that changed nothing links
+nothing). `PipelineChanges.record_save/2` picks the task with
+`task_for_save/3`, read as the system actor among the tenant's
+`:working` tasks: an actor whose API key carries a `conversation_id`
+(the assistant) takes the working task kept on that conversation
+(`Tasks.start_by_assistant`); a person takes their one working task
+assigned to them, and with several the one whose request's `flows` name
+this pipeline (`"pipeline_id"`). No such task, or several, links nothing:
+nothing is guessed, and revisions saved before the table existed are
+not linked. A failure is logged and the save stands.
+
+`for_pipeline/3` gives `revision => [link]` with each task and its
+intake (the flow's History, `FlowHistory`, read once as History opens
+and again after a link changes); `for_task/2` gives one range per
+pipeline, `from` the revision before the task's first (0 when the first
+created it), `to` its last and `saved_at` when `to` was saved (the
+same save time as below); `for_request/4` groups a request's tasks'
+links by the build they went into, comparing each revision's save time
+(`Pipelines.Revisions.saved_at/2`, the oldest version naming it; the
+link's own time when there is none) with the request's moves to Built,
+numbered as the Changes tab numbers them; links saved after the latest
+build are the `nil` group. `choices/3` lists the tasks a History link
+offers: those of requests whose flows run the pipeline, working first,
+else every task not done.
+
+Where it shows: the History sidebar's `VersionList` takes a `:note`
+slot, the **For** line; `FlowHistoryPanel`'s **Made for** section lists
+a revision's tasks (a comparison's, all the tasks of the saves after
+`from` up to the drawn one) with **Link to a task** and **×** for those
+who may restore (`flow_history_choose_task`, `flow_history_link`,
+`flow_history_unlink`, `flow_history_cancel_task` in `FlowEvents`). The task page's **Pipeline
+changes** (`TaskDetails.pipeline_changes/1`, from `Tasks.details/3`'s
+`pipelines`) links each pipeline to its flow as it is now and **Compare** to the
+Workbench key `pipeline-flow:<id>?compare=<from>,<to>` (the release
+comparison's), which opens History with both ticked; a tenant admin adds
+a range by hand (`choose_pipeline_change`, `add_pipeline_change`,
+`cancel_pipeline_change` in
+`TasksPanel`, at most 200 revisions). The request's **Pipeline changes**
+tab (`?tab=pipelines`, under History after Changes) shows
+`RequestLive.Components.pipeline_work/1`; both tables give `saved_at` in
+the reader's time zone. A task with a `request_version` shows **For
+version N** beside its title in the task list and on its page. The Workbench
+flow tab opens on History for `pipeline_tab=history` in its key
+(`PipelineFlowItem`), as it does for Executions.
+
 === MCP and export
 
 `Mcp.WorkTools` offers `list_tasks`, `add_task`, `update_task`,
-`start_task`, `finish_task` and `plan_request`, in the assistant's scope
+`start_task`, `finish_task`, `list_pipeline_changes`,
+`link_pipeline_change`, `unlink_pipeline_change` and `plan_request`, in the assistant's scope
 (`ToolScope`) and the router's tool list. `add_task` and `update_task`
 take the priority, estimate, steps and waits-on (a list
 given replaces the one before), `update_task` a `comment`, and its answer
-carries the task's activity and what it blocks. Format version 24
+carries the task's activity and what it blocks. `list_pipeline_changes`
+takes a task (its ranges) or a pipeline by id or name (each revision's
+tasks); `link_pipeline_change` and `unlink_pipeline_change` take a task,
+a pipeline and a revision range. Pipeline links are not exported.
+Format version 24
 (`ExportImport.WorkRecords`) writes `work_tasks/<id>.yaml` with the
 intakes, a task's origin by request id and title or system key, who does
 it by email, person name or `assistant`, and its time entries; the

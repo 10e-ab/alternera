@@ -231,16 +231,31 @@ transaction, so no change goes unrecorded:
 **Grouping.** A change folds into the newest revision instead of making
 a new one (`RecordVersion.open_revision/2`) when the revision is number
 2 or later, has the same author (`saved_by_id`, else `author_name`) and
-the same source kind (never an import), was last written within
+the same source kind (never an import, an undo or a restore), was last written within
 `Versions.group_minutes/0` (30) minutes, and nothing happened to the
 request since: no `:status` `IntakeEvent` after it and no yes whose
 `"at"` is after it. `fold/2` keeps each key's oldest "from" and newest
 "to" and drops a key that is back to where it was; the revision's
-`applied_at` moves to now. A coming change being made never folds. When
+`applied_at` moves to now. Each save is also appended to the revision's
+`steps` (`%{"at", "changes"}`, its own diff), so a folded save can be
+undone alone; `Versions.steps/1` reads a revision from before `steps`
+was kept as one step. A coming change being made never folds. When
 a change touches a key the type version marks in `decision_keys`
 (`Versions.decision_keys/2`) and `decision_version` is below the
 revision's number, `decision_version` and `decision_changed_at` move to
 it, so a fold into a revision that already asked again asks nobody twice.
+
+**Undo and restore.** `Versions.undo/3` writes, through `write/4`, each
+key of one saved version's `changes` back to its `"from"`, with the
+source `%{"kind" => "undo", "version" => n}`; it refuses with
+`{:error, {:changed_since, keys}}` when the request's value of any of
+those keys is no longer that version's `"to"`, so it never overwrites a
+later change. `Versions.restore/3` takes `between/3` from that version
+to the current one and writes every key back to its `"from"`, with the
+source kind `"restore"`. `Versions.undo_step/4` does as `undo/3` for one
+of `steps/1`, with the step's index in its source. All are new versions; the history keeps the
+ones they reverse. Their source kinds differ from a person's and never
+fold, so each is a revision of its own. Coming changes are left alone.
 
 `IntakeVersion` (`intake_versions`, unique `(intake_id, number)`) has a
 `state` of `:saved` or `:coming`. A coming change has no number and a
@@ -267,10 +282,18 @@ draft or declined request), and when something is linked to the request
 linked pipeline, else the request's title> up to date", its notes saying
 the request changed after version `build_number` was built
 (`Work.Task.request_version`; an open one is moved to the newest
-revision rather than added).
+revision rather than added). The task goes to the request's builder
+(`assignee_id`), else to whoever last moved the request to `:built`
+(the newest `:status` `IntakeEvent` to `:built` with an actor), else to
+nobody (`builder_of/1`); an open task with nobody on it gets that person
+when it is moved. A coming change's task is assigned the same way.
 `Submissions.built_against/4` sets a link's `built_version` and calls
 `close_built_tasks/1`, which marks such a task done once every link is at
-its revision or later.
+its revision or later. The other way round, such a task moved to `:done`
+by its `:set_state` action (`Work.Changes.BringRequestUp`) calls
+`built_up_to/3`, which sets every link still behind the task's revision
+(or with no `built_version` of its own) to it, as the system actor: a
+task finished by hand leaves nothing still to do on What was built.
 
 **Coming changes.** `apply_due/1`, run hourly at minute 5 by
 `Workers.ComingChangesWorker` (unique for 3,000 seconds), reads the coming
@@ -373,7 +396,33 @@ side, `Changes.side_rows/4` splits a text at its line breaks (a list
 item by item), pairs the lines with `List.myers_difference/2` (removed
 lines next to the added ones that follow them, one for one) and folds the
 unchanged runs of a text; the browser keeps the choice in
-`localStorage["alternera-changes-view"]` (the `ChangesView` hook). The marks
+`localStorage["alternera-changes-view"]` (the `ChangesView` hook).
+`Changes.next_step/1` is the rail's **Next step** card, after the
+picture's selection: a sentence and a button by status (`approved`:
+`start_building`; `in_progress`: the tab of the links still behind the
+request's version, else of the open tasks on any build, else
+`handover`; `built` with a newer version or a link behind:
+`start_building` as the next version; a coming change alone: no
+button; `submitted`: no card, **Before you approve** is the next step).
+After a build it holds what changed since (the keys of the revisions
+after `built_version`), the coming changes and the open task with a
+`request_version` or `request_change_id`; the button shows only to the
+builder (`Builder.builder?/3`). On a rebuild (`build_number > 0`, not
+`built`), Hand over shows only the lines of 'What should happen' that
+`Builder.lines_since_build/2` returns: the answer's lines less those of
+its text at `built_version` (`Versions.between/3`'s `"from"`); the
+others are hidden rows a `JS.toggle_class` shows. **Fill the checks
+with the assistant** sends `Builder.checks_prompt/2` (the lines shown,
+quoted as `Built.check_for/2` matches them); the assistant writes them
+with `plan_request`'s `checks`, which stamp the request's version and,
+from a key bound to a conversation, `"by" => "assistant"`
+(`Validations.ChecksShape` allows that one key besides the six). The
+hand-over message is the request's `handover_draft` (Markdown, through
+`:plan`): the page's `prose_field` keeps it when an edit ends
+(`handover_draft` event), `plan_request`'s `handover` writes the
+assistant's draft there (`Builder.handover_prompt/1` asks for it), and
+the page shows it after the turn's `:conversation_changed` reload; a
+hand-over sends it and empties it. The marks
 under each answer come from `RequestLive.Components.change_marks/1`. The
 guest's request page shows what changed since their yes
 (`GuestLive.Scope.since_yes/2`) and records a yes to the request as it

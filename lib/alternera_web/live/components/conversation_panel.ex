@@ -116,9 +116,27 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     assign(socket,
       messages: messages,
       people: people,
+      saved_versions: saved_versions(socket.assigns[:request], user),
       mail_address: mail_address(tenant_id, subject, socket.assigns)
     )
   end
+
+  # The request's saved versions, to tell an out-of-date suggestion.
+  defp saved_versions(%{version: version} = request, user) when version > 0 do
+    case Versions.list(request, user) do
+      {:ok, %{saved: saved}} ->
+        saved
+
+      {:error, error} ->
+        Logger.error(
+          "Conversation: failed to read the versions of #{request.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp saved_versions(_request, _user), do: []
 
   # The said-by fields as a new message starts: on a person, them; when,
   # now.
@@ -470,6 +488,15 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp present?(value), do: not Versions.same?(value, nil)
 
+  # A value too long to read struck through on one line: one with a line
+  # break, or over a short sentence.
+  defp long_text?(before, value), do: long?(before) or long?(value)
+
+  defp long?(text) when is_binary(text),
+    do: String.contains?(text, "\n") or String.length(text) > 120
+
+  defp long?(_value), do: false
+
   # What Apply does: it writes the answer at once, or on the suggestion's
   # day when that is ahead (a coming change).
   defp apply_label(%{version: 0}, _suggestion), do: "Apply"
@@ -483,6 +510,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
       _ -> "Apply"
     end
   end
+
+  defp stale?(saved, request, message, suggestion),
+    do: Threads.stale?(saved, request, message, suggestion)
 
   defp yes_note(request, key) do
     if Versions.decision_keys(request, [key]) == [],
@@ -641,10 +671,23 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           }
           class="alternera-message-foot alternera-suggestion"
           id={"suggestion-#{suggestion["id"]}"}
+          data-stale={stale?(@saved_versions, @request, message, suggestion)}
         >
           <span class="grow">
             <b class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Suggested change</b>
-            <span class="block">
+            <% before =
+              if @request.version > 0, do: Versions.value(@request, suggestion["answer"]) %>
+            <%!-- A long text is drawn as the Changes tab draws it: before
+                 and after side by side, the unchanged lines folded. --%>
+            <div :if={long_text?(before, suggestion["value"])} class="mt-1">
+              <AlterneraWeb.RequestLive.Changes.change_rows
+                changes={%{suggestion["answer"] => %{"from" => before, "to" => suggestion["value"]}}}
+                fields={AlterneraWeb.RequestLive.Components.fields(@request)}
+                view="side"
+                id={"suggestion-#{suggestion["id"]}-rows"}
+              />
+            </div>
+            <span :if={!long_text?(before, suggestion["value"])} class="block">
               {label_of(@request, suggestion["answer"])}:
               <del
                 :if={
@@ -660,6 +703,13 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               <ins class="no-underline font-semibold">{value_text(suggestion["value"])}</ins>
             </span>
             <small :if={suggestion["reason"]} class="block alternera-page-note">{suggestion["reason"]}</small>
+            <small
+              :if={stale?(@saved_versions, @request, message, suggestion)}
+              id={"suggestion-#{suggestion["id"]}-stale"}
+              class="block mt-1 font-semibold text-orange-700 dark:text-orange-400"
+            >
+              Out of date: this answer was changed after it was suggested, so applying it would undo that change.
+            </small>
           </span>
           <span
             :if={can_apply?(@request, @current_user, @can_admin)}
@@ -669,6 +719,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               type="button"
               id={"apply-#{suggestion["id"]}"}
               class="alternera-btn alternera-btn-primary alternera-btn-xs"
+              disabled={stale?(@saved_versions, @request, message, suggestion)}
               phx-click="apply"
               phx-target={@myself}
               phx-value-message={message.id}

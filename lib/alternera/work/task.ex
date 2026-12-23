@@ -104,6 +104,7 @@ defmodule Alternera.Work.Task do
       accept [:state, :result]
       require_atomic? false
       change Alternera.Work.Changes.StampState
+      change Alternera.Work.Changes.BringRequestUp
     end
 
     update :attach_conversation do

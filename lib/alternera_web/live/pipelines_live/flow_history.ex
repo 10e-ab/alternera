@@ -36,6 +36,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   alias Alternera.ExportImport.Exporter
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Revisions
+  alias Alternera.Work.PipelineChanges
   alias AlterneraWeb.DiffHelper
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowGraph
@@ -72,7 +73,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
           compare: [pos_integer()],
           diff: map() | nil,
           text?: boolean(),
-          text: [map()] | nil
+          text: [map()] | nil,
+          tasks: %{pos_integer() => [Alternera.Work.PipelineChange.t()]},
+          task_choices: [Alternera.Work.Task.t()] | nil
         }
 
   @doc "The rows of a page."
@@ -138,7 +141,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
       compare: [],
       diff: nil,
       text?: false,
-      text: nil
+      text: nil,
+      tasks: PipelineChanges.for_pipeline(state.tenant_id, to_string(state.pipeline.id), user),
+      task_choices: nil
     }
 
     with_drawn(%{
@@ -321,6 +326,54 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   end
 
   @doc """
+  Links the drawn `revision` to `task_id`, as `user`, and reads the links
+  again; a failure is logged and said in the edit notice.
+  """
+  @spec link_task(FlowState.t(), pos_integer(), String.t(), term()) :: FlowState.t()
+  def link_task(%{history: %{}} = state, revision, task_id, user) do
+    attrs = %{task_id: task_id, pipeline_id: to_string(state.pipeline.id), revision: revision}
+
+    case PipelineChanges.link(state.tenant_id, attrs, user) do
+      {:ok, _link} -> reload_tasks(state, user)
+      {:error, _logged} -> %{state | edit_notice: {:error, "The task could not be linked."}}
+    end
+  end
+
+  def link_task(state, _revision, _task_id, _user), do: state
+
+  @doc "Takes link `id` away, as `user`, and reads the links again."
+  @spec unlink_task(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def unlink_task(%{history: %{}} = state, id, user) do
+    case PipelineChanges.unlink(state.tenant_id, id, user) do
+      :ok -> reload_tasks(state, user)
+      {:error, _logged} -> %{state | edit_notice: {:error, "The link could not be taken away."}}
+    end
+  end
+
+  def unlink_task(state, _id, _user), do: state
+
+  @doc "Opens the picker of tasks to link the drawn revision to (read once)."
+  @spec choose_task(FlowState.t(), term()) :: FlowState.t()
+  def choose_task(%{history: %{task_choices: nil} = history} = state, user) do
+    choices = PipelineChanges.choices(state.tenant_id, to_string(state.pipeline.id), user)
+    %{state | history: %{history | task_choices: choices}}
+  end
+
+  def choose_task(state, _user), do: state
+
+  @doc "Closes the picker of tasks without linking one."
+  @spec cancel_task(FlowState.t()) :: FlowState.t()
+  def cancel_task(%{history: %{} = history} = state),
+    do: %{state | history: %{history | task_choices: nil}}
+
+  def cancel_task(state), do: state
+
+  defp reload_tasks(%{history: history} = state, user) do
+    tasks = PipelineChanges.for_pipeline(state.tenant_id, to_string(state.pipeline.id), user)
+    %{state | history: %{history | tasks: tasks, task_choices: nil}}
+  end
+
+  @doc """
   What changed from `old` to `new` (both pipelines as stored), on `flow`
   (`new` drawn): `nodes`, path => `:added`, `:changed` or `:moved`;
   `removed`, the steps `old` held that `new` does not; `meta`, the
@@ -333,11 +386,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
     before = old |> FlowGraph.build() |> index()
     now = index(flow)
 
-    nodes =
+    marked =
       for {id, {node, parent}} <- now,
           mark = mark(Map.get(before, id), node, parent),
-          into: %{},
-          do: {node.path, mark}
+          do: {node, mark, what_changed(Map.get(before, id), node, mark)}
+
+    nodes = Map.new(marked, fn {node, mark, _what} -> {node.path, mark} end)
+
+    steps =
+      marked
+      |> Enum.map(fn {node, mark, what} ->
+        %{path: node.path, name: node_name(node), mark: mark, what: what}
+      end)
+      |> Enum.sort_by(& &1.path)
 
     removed =
       for {id, {node, _parent}} <- before, not Map.has_key?(now, id) do
@@ -346,6 +407,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
     %{
       nodes: nodes,
+      steps: steps,
       removed: Enum.sort_by(removed, & &1.id),
       meta: Enum.filter(@meta_fields, &(field(old, &1) != field(new, &1))),
       match?:
@@ -361,6 +423,57 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
       fingerprint(old) != fingerprint(node) -> :changed
       old_parent != parent -> :moved
       true -> nil
+    end
+  end
+
+  # What changed in a changed node, in words: its own fields, and for a
+  # step each top-level setting that differs (a Request step's `retry`,
+  # `headers`), as the export names it.
+  defp what_changed({old, _parent}, node, :changed) do
+    old_print = fingerprint(old)
+    new_print = fingerprint(node)
+
+    fields =
+      for key <- Map.keys(new_print),
+          key not in [:settings, :lanes],
+          Map.get(old_print, key) != Map.get(new_print, key),
+          do: field_words(key)
+
+    settings = setting_keys(Map.get(old_print, :settings), Map.get(new_print, :settings))
+
+    lanes =
+      if Map.get(old_print, :lanes) != Map.get(new_print, :lanes), do: ["branches"], else: []
+
+    Enum.sort(fields) ++ settings ++ lanes
+  end
+
+  defp what_changed(_old, _node, _mark), do: []
+
+  defp setting_keys(old, new) when is_map(old) and is_map(new) do
+    (Map.keys(old) ++ Map.keys(new))
+    |> Enum.uniq()
+    |> Enum.filter(&(Map.get(old, &1) != Map.get(new, &1)))
+    |> Enum.map(&to_string/1)
+    |> Enum.sort()
+  end
+
+  defp setting_keys(old, new) when old == new, do: []
+  defp setting_keys(_old, _new), do: ["settings"]
+
+  defp field_words(:plugin), do: "plugin"
+  defp field_words(:disabled?), do: "enabled"
+  defp field_words(:description), do: "description"
+  defp field_words(:on_error), do: "error policy"
+  defp field_words(:timeout_ms), do: "timeout"
+  defp field_words(:kind), do: "kind"
+  defp field_words(:summary), do: "settings"
+  defp field_words(key), do: to_string(key)
+
+  defp node_name(node) do
+    case {Map.get(node, :name), node.step_id} do
+      {name, id} when is_binary(name) and is_binary(id) and name != id -> "#{name} (#{id})"
+      {_name, id} when is_binary(id) -> id
+      {name, _id} -> name || to_string(node.kind)
     end
   end
 

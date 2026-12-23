@@ -2,7 +2,9 @@ defmodule Alternera.Conversations.Changes.NormalizeSuggestions do
   @moduledoc """
   Keeps `suggestions` in their stored shape: string keys `id`, `answer`,
   `value`, `reason`, `starts_on` (an ISO date the change starts on, or nil
-  for now) and `state` (`open`, `applied`, `dismissed`), an id on each, and
+  for now), `state` (`open`, `applied`, `dismissed`) and `version`, the
+  request's version it was suggested against (nil on one from before it
+  was kept), an id on each, and
   no entry without an answer key.
   """
 
@@ -34,7 +36,8 @@ defmodule Alternera.Conversations.Changes.NormalizeSuggestions do
         "value" => s["value"],
         "reason" => text(s["reason"]),
         "starts_on" => day(s["starts_on"]),
-        "state" => if(to_string(s["state"]) in @states, do: to_string(s["state"]), else: "open")
+        "state" => if(to_string(s["state"]) in @states, do: to_string(s["state"]), else: "open"),
+        "version" => if(is_integer(s["version"]), do: s["version"])
       }
     end)
   end

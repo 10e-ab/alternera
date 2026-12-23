@@ -503,7 +503,9 @@ forward again, back to what you had typed. A message brought back can be
 edited before you send it. The answer streams in, formatted as
 it goes; each proxy tool the agent calls appears as a card with the
 tool's name, a short summary of its input, and what it returned, or the
-error it got.
+error it got. The copy button under an answer copies it as the agent
+wrote it, in Markdown; each block of code or text in a box has a copy
+button of its own in its corner, which copies only that block.
 
 - One answer at a time: a message you send while the agent is answering
   (the button then reads **Queue**) waits above the message box, and

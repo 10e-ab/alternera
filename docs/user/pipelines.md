@@ -4789,11 +4789,28 @@ timezone) and how many fields changed. The current revision is marked
   error policy, timeout, a choice's branches) or **moved**, marked in
   words and colour; a bar names removed steps, and the Pipeline and
   Match boxes say **changed** when theirs did. Steps are matched by id.
+  **What changed** names each marked step with what changed in it (its
+  description, timeout, error policy, or the setting by name, such as a
+  Request step's `retry`), so a change reads without finding its mark on
+  a zoomed-out diagram; a click on a step's name picks it.
 - **Text** shows the two revisions as an export writes them (without
   tests, which are not versioned) as a line diff, naming each proxy
   user beside its id; **UI** goes back and
   **Clear** drops the comparison. In the Text layout the comparison is
   always the line diff.
+
+Each version says under its date which task it was made for (**For**
+and the task's title), and the drawn revision's panel lists those tasks
+under **Made for**, each linked to its task and its request; a
+comparison lists the tasks of every save between the two. A save is
+linked by itself to the task it was made for: an assistant's to the task
+it started in that conversation, a person's to their one working task
+(with several, to the one whose request's flow runs this pipeline;
+otherwise to none). When a save was missed or linked wrongly, a tenant
+admin fixes it here: **Link to a task** picks one (the tasks of the
+requests that run the pipeline first; **Cancel** closes the picker), and **×** beside a task takes the
+link away. A link made by hand says who made it. See
+[Pipeline changes](work.md#pipeline-changes) for the task's side.
 
 A clicked step opens a second tab beside the revision's panel and stays
 picked across revisions by step id. History edits nothing: opening it

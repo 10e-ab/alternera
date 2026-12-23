@@ -47,6 +47,7 @@ defmodule Alternera.Work.Tasks do
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
+  alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Task
   alias Alternera.Work.TaskEntry
   alias Alternera.Work.TimeEntry
@@ -147,7 +148,9 @@ defmodule Alternera.Work.Tasks do
   @doc """
   One task with what its page shows: its comments and activity
   (`entries`), the tasks it waits on and the tasks that wait on it
-  (`%{task:, waits_on: [Task], blocks: [Task]}`), or `{:ok, nil}`.
+  (`%{task:, waits_on: [Task], blocks: [Task], pipelines: [range]}`, the
+  pipeline revisions made for it as `Work.PipelineChanges.for_task/2`
+  gives them), or `{:ok, nil}`.
   """
   @spec details(String.t(), term(), String.t()) :: {:ok, map() | nil} | {:error, term()}
   def details(tenant_id, actor, id) do
@@ -161,7 +164,8 @@ defmodule Alternera.Work.Tasks do
          task: task,
          thread: thread(task.entries, comments),
          waits_on: waits_on,
-         blocks: blocks
+         blocks: blocks,
+         pipelines: PipelineChanges.for_task(task, actor)
        }}
     end
   end

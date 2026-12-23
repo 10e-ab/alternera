@@ -522,6 +522,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/show.html.heex"
     ),
     tab.(
+      :request_pipelines,
+      "request_live/show.html.heex",
+      "pipelines",
+      "/requests/:id?tab=pipelines",
+      :request_page,
+      "request_live/show.html.heex"
+    ),
+    tab.(
       :request_changes,
       "request_live/show.html.heex",
       "changes",

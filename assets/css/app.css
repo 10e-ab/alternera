@@ -230,7 +230,9 @@
    * toggle in Settings does (root.html.heex sets data-theme-mode). */
   [data-theme-mode="manual"][data-theme="light"] .alternera-theme-segment[data-phx-theme="light"],
   [data-theme-mode="manual"][data-theme="dark"] .alternera-theme-segment[data-phx-theme="dark"],
-  [data-theme-mode="system"] .alternera-theme-segment[data-phx-theme="system"] {
+  [data-theme-mode="system"] .alternera-theme-segment[data-phx-theme="system"],
+  [data-text-width="readable"] .alternera-text-width-segment[data-text-width="readable"],
+  [data-text-width="full"] .alternera-text-width-segment[data-text-width="full"] {
     @apply bg-blue-600 text-white dark:bg-blue-500;
   }
 
@@ -2849,13 +2851,18 @@ html:has([data-modal-panel]) {
      open beside the side nav it is narrower than the window says, and the
      right-hand column goes under the section instead of crushing it. */
   .alternera-request-main { container: alternera-request-main / inline-size; min-width: 0; }
+  /* The rail's heading when it has gone under the section: a line and a
+     name, so its cards do not read as more of the tab above them. */
+  .alternera-rail-wrapped { display: none; }
   @container alternera-request-main (max-width: 48rem) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
     .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
+    .alternera-rail-wrapped { display: block; border-top: 1px solid var(--alternera-page-line); padding-top: 20px; margin: 12px 0 14px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   }
   @media (max-width: 1023px) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
     .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
+    .alternera-rail-wrapped { display: block; border-top: 1px solid var(--alternera-page-line); padding-top: 20px; margin: 12px 0 14px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   }
   .alternera-page-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--alternera-page-line); margin-bottom: 24px; }
   .alternera-page-tabs .alternera-tab { padding: 10px 14px; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; margin-bottom: -1px; }
@@ -2937,6 +2944,26 @@ html:has([data-modal-panel]) {
   .alternera-open-link { color: #0369a1; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; font-weight: 500; overflow-wrap: anywhere; }
   .alternera-open-link:hover { color: #075985; text-decoration-thickness: 2px; }
   [data-theme="dark"] .alternera-open-link { color: #38bdf8; }
+  /* Hand over's table of checks: fixed columns (set on its colgroup), so
+     a long note cannot squeeze what was asked; the note shows three lines
+     until Show all, and a written result wraps inside its pill. */
+  .alternera-handover-table { table-layout: fixed; width: 100%; }
+  .alternera-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .alternera-pill-wrap { white-space: normal; line-height: 1.3; }
+  /* The check modal: the line it is for, each field's label, the picker's offers. */
+  .alternera-check-line { margin: 0 0 1.25rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--color-blue-500); background: var(--alternera-page-soft); border-radius: 4px; font-size: 0.875rem; }
+  .alternera-check-label { display: block; font-size: 0.875rem; font-weight: 600; margin-bottom: 0.125rem; }
+  .alternera-check-option { display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; border-radius: 4px; padding: 0.125rem 0.25rem; font-size: 0.8125rem; }
+  .alternera-check-option:hover { background: var(--alternera-page-soft); }
+  .alternera-check-option-hint { display: block; font-size: 0.75rem; color: var(--alternera-page-muted); }
+  .alternera-check-option input { margin-top: 0.2rem; }
+  /* The request's Next step card: the rail's one card to act on, framed
+     in blue all round. The dark rule outranks the card's dark border. */
+  .alternera-next-step { border: 2px solid var(--color-blue-500); }
+  [data-theme="dark"] .alternera-next-step { border-color: var(--color-blue-400); }
+  /* A request's pipeline changes: the version a group of revisions went into. */
+  .alternera-table th.alternera-pipeline-work-group { text-transform: none; letter-spacing: 0; font-size: 0.75rem; font-weight: 600; color: #374151; background: #f9fafb; }
+  [data-theme="dark"] .alternera-table th.alternera-pipeline-work-group { color: #e5e7eb; background: rgb(17 24 39 / 0.5); }
   [data-theme="dark"] .alternera-open-link:hover { color: #7dd3fc; }
   .alternera-link-btn { background: none; border: 0; padding: 0; color: var(--alternera-page-accent); font-size: 13px; cursor: pointer; text-decoration: none; }
   .alternera-link-btn:hover { text-decoration: underline; }
@@ -2961,7 +2988,7 @@ html:has([data-modal-panel]) {
   /* Prose sections */
   .alternera-prose h3 { font-size: 18px; font-weight: 650; margin: 30px 0 8px; }
   .alternera-prose h3:first-child { margin-top: 0; }
-  .alternera-prose p, .alternera-prose li { font-size: 15px; line-height: 1.65; max-width: 68ch; }
+  .alternera-prose p, .alternera-prose li { font-size: 15px; line-height: 1.65; max-width: 100ch; }
   .alternera-prose p { margin: 0 0 12px; }
   .alternera-prose ol { margin: 0 0 12px; padding-left: 22px; list-style: decimal; }
   .alternera-prose ul { margin: 0 0 12px; padding-left: 22px; list-style: disc; }
@@ -2983,19 +3010,21 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-prose-card h3 { margin-top: 0; }
   .alternera-prose-card .alternera-prose-empty,
   .alternera-prose-card .alternera-source { margin-bottom: 0; }
-  .alternera-prose-text { font-size: 15px; line-height: 1.65; max-width: 68ch; white-space: pre-wrap; margin-bottom: 12px; }
+  .alternera-prose-text { font-size: 15px; line-height: 1.65; white-space: pre-wrap; margin-bottom: 12px; }
   .alternera-prose-prompt { font-size: 12.5px; color: var(--alternera-page-muted); margin: -4px 0 8px; }
-  .alternera-prose-empty { border: 1px dashed var(--alternera-page-line-strong); border-radius: 8px; padding: 12px 14px; color: var(--alternera-page-muted); font-size: 14px; max-width: 68ch; cursor: pointer; display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; margin-bottom: 12px; }
+  .alternera-prose-empty { border: 1px dashed var(--alternera-page-line-strong); border-radius: 8px; padding: 12px 14px; color: var(--alternera-page-muted); font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; margin-bottom: 12px; }
   .alternera-prose-empty:hover { border-color: var(--alternera-page-accent); color: var(--alternera-page-text); }
   .alternera-prose-empty .alternera-link-btn { margin-left: auto; white-space: nowrap; }
   /* A long text written in Markdown (AlterneraWeb.Markdown), shown
      rendered: its headings sit under the card's h3 as h4 and small
      uppercase h5. */
   .alternera-md { white-space: normal; color: var(--alternera-page-text); }
-  .alternera-md > :first-child { margin-top: 0; }
+  .alternera-md > :first-child, .alternera-md > .alternera-md-read-tools + * { margin-top: 0; }
   .alternera-md > :last-child { margin-bottom: 0; }
   .alternera-md p { margin: 0 0 10px; }
-  .alternera-md h4 { font-size: 15.5px; font-weight: 650; margin: 18px 0 6px; }
+  /* A section heading: a little larger than the text, with room above
+     it, so a long answer reads as sections. */
+  .alternera-md h4 { font-size: 17px; font-weight: 650; line-height: 1.35; margin: 24px 0 8px; }
   .alternera-md h5 { font-size: 14px; font-weight: 650; margin: 14px 0 4px; color: var(--alternera-page-muted); text-transform: uppercase; letter-spacing: .04em; }
   .alternera-md ul, .alternera-md ol { margin: 0 0 10px; padding-left: 1.4em; }
   .alternera-md ul { list-style: disc; }
@@ -3025,8 +3054,26 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-record-by { margin-left: auto; font-size: 12px; color: var(--alternera-page-muted); }
   .alternera-record-foot { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--alternera-page-line); font-size: 12px; color: var(--alternera-page-muted); }
   /* Shown, editable: a click on it (not on a link) starts the editing. */
-  .alternera-md-read { cursor: text; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 4px 8px; transition: background .12s; }
-  .alternera-md-read:hover { background: var(--alternera-page-soft); }
+  .alternera-md-read { cursor: pointer; position: relative; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 4px 32px 4px 8px; }
+  /* The answer spans the card, so the pen sits in its corner; its text
+     stops at 100 characters a line, where a long paragraph is still easy
+     to follow on a very wide screen. */
+  .alternera-md-read > :not(.alternera-md-read-tools) { max-width: 100ch; }
+  /* Text width Full (the avatar menu, a reader's own choice): no cap. */
+  [data-text-width="full"] .alternera-md-read > :not(.alternera-md-read-tools),
+  [data-text-width="full"] .alternera-prose p,
+  [data-text-width="full"] .alternera-prose li,
+  [data-text-width="full"] .alternera-md-editor { max-width: none; }
+  /* The pen: muted, the accent under the pointer. */
+  .alternera-md-read-tools { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; gap: 2px; }
+  /* Under a card's heading the pen rises to the heading's line, in the
+     card's top right corner. */
+  .alternera-prose-card h3 + .alternera-prose-field .alternera-md-read-tools { top: -27px; right: 0; }
+  .alternera-prose-card h3 + .alternera-prose-field .alternera-md-read { padding-right: 8px; }
+  .alternera-md-read-pen { padding: 2px; color: var(--alternera-page-muted); line-height: 0; }
+  .alternera-md-read:hover .alternera-md-read-pen, .alternera-md-read:focus-visible .alternera-md-read-pen { color: var(--alternera-page-accent); }
+  /* No tint on hover: a long answer greyed under the pointer is hard to
+     read. The pen and the hand pointer say it can be edited. */
   .alternera-md-read:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: 0; }
   .alternera-md-read a { cursor: pointer; }
   /* The ProseEdit hook's states: data-editing swaps the shown text (or the
@@ -3054,8 +3101,13 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   #request-text, #guest-ask-text { --alternera-md-min-height: calc(8 * 1.65em); }
   /* The Markdown editor (CodeMirror, lua_editor/markdown_editor.js, draws
      the text itself) and its toolbar, sitting in the card. */
-  .alternera-md-editor { position: relative; max-width: calc(68ch + 16px); border-radius: 8px; box-shadow: 0 0 0 2px var(--alternera-page-accent); background: var(--alternera-page-card); margin: 0 -8px 12px; }
+  .alternera-md-editor { position: relative; max-width: calc(100ch + 16px); border-radius: 8px; box-shadow: 0 0 0 2px var(--alternera-page-accent); background: var(--alternera-page-card); margin: 0 -8px 12px; }
   .alternera-md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--alternera-page-line); position: sticky; top: 0; background: var(--alternera-page-card); border-radius: 8px 8px 0 0; z-index: 5; }
+  /* A long text scrolls inside the editor, so the toolbar above it stays
+     in reach while the lines far down are edited. */
+  .alternera-md-cm .cm-editor { max-height: min(65vh, 40rem); }
+  .alternera-md-cm .cm-scroller { overflow: auto; }
+  .alternera-md-fallback { max-height: min(65vh, 40rem); }
   .alternera-md-sep { width: 1px; height: 18px; background: var(--alternera-page-line); margin: 0 5px; }
   .alternera-md-toolbar button[data-md] { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 5px; color: var(--alternera-page-muted); font-size: 14px; }
   .alternera-md-toolbar button[data-md]:hover { background: var(--alternera-page-soft); color: var(--alternera-page-text); }
@@ -3065,9 +3117,14 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-md-quote { font-family: Georgia, serif; font-size: 20px; line-height: 1; margin-top: 6px; }
   .alternera-md-hint { font-size: 12px; color: var(--alternera-page-muted); padding-right: 4px; }
   .alternera-md-fallback { display: block; width: 100%; min-height: calc(5lh + 22px); padding: 10px 14px 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--alternera-page-text); font: inherit; font-size: 15px; line-height: 1.65; resize: vertical; outline: none; }
-  .alternera-md-foot { display: flex; gap: 14px; flex-wrap: wrap; padding: 6px 14px 8px; border-top: 1px solid var(--alternera-page-line); font-size: 12px; color: var(--alternera-page-muted); }
+  .alternera-md-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 6px 14px 8px; border-top: 1px solid var(--alternera-page-line); font-size: 12px; color: var(--alternera-page-muted); }
   .alternera-md-foot kbd { font-family: inherit; font-size: 11px; padding: 0 4px; border: 1px solid var(--alternera-page-line-strong); border-radius: 3px; }
   .alternera-md-foot .grow { flex: 1; }
+  /* Esc or Cancel on a changed text: the foot asks Save, Discard or Keep
+     editing in its place. */
+  .alternera-md-unsaved { display: none; color: var(--alternera-page-text); font-size: 12.5px; }
+  .alternera-prose-field[data-unsaved] .alternera-md-unsaved { display: flex; }
+  .alternera-prose-field[data-unsaved] .alternera-md-foot:not(.alternera-md-unsaved) { display: none; }
   .alternera-md-linkpop { position: absolute; z-index: 30; width: 330px; padding: 10px; }
   .alternera-md-linkpop label { display: block; font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 3px; }
   .alternera-md-linknote { font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 8px; }
@@ -3100,6 +3157,12 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-change-row del { color: var(--alternera-page-was); }
   .alternera-change-row ins { text-decoration: none; font-weight: 600; }
   .alternera-change-src { font-size: 12.5px; color: var(--alternera-page-muted); }
+  /* The saves folded into one change card, each with its own Undo. */
+  .alternera-change-steps { margin-top: 10px; border-top: 1px solid var(--alternera-page-line); padding-top: 8px; }
+  .alternera-change-steps > summary { cursor: pointer; font-size: 12.5px; color: var(--alternera-page-muted); }
+  .alternera-change-step { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--alternera-page-line); }
+  .alternera-change-step-what { color: var(--alternera-page-text); font-weight: 600; }
+  .alternera-change-step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--alternera-page-muted); margin-bottom: 4px; }
   /* A change side by side: per answer a Before and an After column, line
      for line; a changed line tinted on both sides, unchanged ones muted
      (in a text folded away behind "N unchanged lines · show"). On a narrow
@@ -3126,6 +3189,9 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   }
   .alternera-change-milestone { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 2px 16px; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-change-milestone b { color: var(--alternera-page-text); font-weight: 600; }
+  /* A move with a message (a hand-over's): a change card, its line as the header. */
+  .alternera-change-card > header.alternera-change-milestone { padding: 12px 16px 4px; }
+  .alternera-change-note { padding: 4px 16px 14px 35px; font-size: 13.5px; color: var(--alternera-page-text); }
   .alternera-change-milestone .alternera-change-dot { margin-right: 0; }
   .alternera-change-milestone[data-built] .alternera-change-dot { width: 9px; height: 9px; box-shadow: 0 0 0 3px var(--alternera-page-accent-soft); }
   .alternera-change-milestone[data-stale] .alternera-change-dot { background: transparent; border: 1.5px solid var(--alternera-page-muted); }
@@ -3170,7 +3236,7 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   /* A column, so the card's buttons sit at its foot whatever its text,
      level with those of the cards beside it. */
   .alternera-system-card { padding: 16px; font-size: 14px; display: flex; flex-direction: column; }
-  .alternera-system-card-actions { margin-top: auto; padding-top: 8px; display: flex; justify-content: flex-end; gap: 4px; }
+  .alternera-system-card-actions { display: flex; gap: 2px; flex-shrink: 0; align-self: flex-start; margin: -4px -6px 0 0; }
   .alternera-answers { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
   @media (max-width: 767px) { .alternera-answers { grid-template-columns: 1fr; } }
   .alternera-answer-row { padding: 14px 18px; border-bottom: 1px solid var(--alternera-page-line); }

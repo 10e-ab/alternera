@@ -1665,7 +1665,10 @@ newer one with `FlowHistory.diff/3`: steps matched by step id across
 both `FlowGraph` builds, `:changed` when their plugin, settings,
 description, enabled state, error policy or timeout differ (a
 container's kind and lane labels), `:moved` when the list they sit in
-did; the text diff is `DiffHelper.numbered_diff/2` over both revisions'
+did. Its `steps` list each marked node by path with its name and `what`
+changed in words: the fields that differ, and for a step each top-level
+setting key that differs (`retry`, `headers`); `FlowHistoryPanel` lists
+them under What changed, each name a `select_node` button. The text diff is `DiffHelper.numbered_diff/2` over both revisions'
 `Exporter` YAML, tests left out. Restore is `Revisions.restore/5`, the
 version's fields the update accepts saved as a new revision. Its
 Executions mode (`PipelinesLive.FlowExecutions`, the state's
@@ -2709,7 +2712,11 @@ per comparison. Open on canvas opens the pipeline's flow tab with
 `?compare=<a>,<b>`, which `PipelineFlowItem` turns into `compare_asked`
 and, when the tab is next drawn, History with both revisions ticked
 (`FlowHistory.toggle_compare/3`); a tab already open does the same through
-`reopen/2`. With a ready release on the right, a user who may write pipelines
+`reopen/2`. `update/2` sets these asks (`@asks`: `tab_asked`,
+`edit_asked?`, `compare_asked`, `step_asked`) aside before a tab shown
+again (a Workbench restored after a minimise) reads itself again
+(`FlowState.refresh/2`, whose fresh state keeps none of them), and
+applies them after. With a ready release on the right, a user who may write pipelines
 changes what it holds: ticked cards taken out, a card's revision chosen
 among the saves since what is live (`Releases.change_selection/4`), or a
 card's ticked changes taken out (`Releases.leave_out/5`, an opener and its

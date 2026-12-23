@@ -24,6 +24,7 @@ defmodule AlterneraWeb.Components.VersionList do
   attr :label, :string, required: true, doc: "what a revision's number follows"
   attr :hint, :string, required: true
   slot :footer, doc: "under the list: its pager"
+  slot :note, doc: "a line under a version's date, given the version (`:let`)"
 
   def list(assigns) do
     ~H"""
@@ -83,6 +84,7 @@ defmodule AlterneraWeb.Components.VersionList do
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
               {format_at(version.at, @current_user)} · {fields_text(version.fields)}
             </span>
+            {render_slot(@note, version)}
           </button>
         </li>
       </ol>

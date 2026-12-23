@@ -9,15 +9,19 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  require Ash.Query
+
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.RequestLive.Builder
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -347,6 +351,25 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
              Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: ctx.request.id})
   end
 
+  test "a task to bring the request up to a version says which version", ctx do
+    {:ok, task} =
+      Ash.create(
+        Alternera.Work.Task,
+        %{title: "Bring it up to date", intake_id: ctx.request.id, request_version: 3},
+        action: :add,
+        actor: Alternera.SystemActor.new(),
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
+    assert view |> element("#version-#{task.id}") |> render() =~ "For version 3"
+
+    {:ok, view, _html} =
+      live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+
+    assert has_element?(view, "[id$='-task-version']", "For version 3")
+  end
+
   test "Work's Tasks tab has New task, which opens the task form", ctx do
     {:ok, view, _html} = live(ctx.conn, "/work?list=tasks")
     refute has_element?(view, "#new-request")
@@ -441,7 +464,18 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, _} = Submissions.transition(request, ctx.admin, :approved)
 
+    # The assistant's draft (plan_request's handover) is in the message
+    # field, rendered from its Markdown; the builder's own edit is kept.
+    {:ok, _} = Submissions.plan(request, ctx.admin, %{handover_draft: "It **runs**."})
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=handover")
+    assert has_element?(view, "#handover-message-shown strong", "runs")
+
+    view
+    |> form("#handover-form", %{"message" => "It runs. Orders arrive within seconds."})
+    |> render_change()
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+    assert request.handover_draft == "It runs. Orders arrive within seconds."
 
     view
     |> form("#handover-form", %{"message" => "It runs. Orders arrive within seconds."})
@@ -450,9 +484,104 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     assert request.status == :built
     assert request.built_version == 1
+    assert request.handover_draft == nil
     assert has_element?(view, "#handover-done")
     {:ok, messages} = Threads.messages(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id})
     assert Enum.any?(messages, &(&1.body =~ "It runs."))
+
+    # Changes shows the message as Markdown under Built.
+    {:ok, request} = Submissions.transition(request, ctx.admin, :in_progress)
+    {:ok, _} = Submissions.transition(request, ctx.admin, :built, "It **runs** now.")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=changes")
+    assert has_element?(view, "[id^='change-move-'][id$='-note'] strong", "runs")
+  end
+
+  test "Next step says what to do: start building, then after a change start version 2",
+       ctx do
+    {:ok, request} =
+      Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
+
+    {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
+    assert has_element?(view, "#request-next-step-go", "Start building")
+
+    {:ok, request} = Submissions.transition(request, ctx.admin, :built, "It runs")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
+    refute has_element?(view, "#request-next-step")
+
+    # A change after the build: what changed, and Start version 2.
+    {:ok, _} =
+      Versions.write(request, ctx.admin, %{"_title" => "Orders, faster"})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
+    assert has_element?(view, "#request-next-step-changed", "Changed since version 1 was built")
+    assert has_element?(view, "#request-what-changed")
+
+    view |> element("#request-next-step-go", "Start version 2") |> render_click()
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+    assert request.status == :in_progress
+
+    # The task to bring what was built up to version 2 is still open, so
+    # the rebuild is not done yet; once it is, Hand over version 2.
+    assert has_element?(view, "#request-next-step-go", "Show the tasks")
+
+    {:ok, tasks} =
+      Alternera.Work.Task
+      |> Ash.Query.filter(intake_id == ^ctx.request.id and state != :done)
+      |> Ash.read(actor: Alternera.SystemActor.new(), tenant: ctx.tenant.id)
+
+    assert tasks != []
+    for task <- tasks, do: {:ok, _} = Tasks.set_state(task, ctx.admin, :done)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
+    assert has_element?(view, "#request-next-step-go", "Hand over version 2")
+  end
+
+  test "on a rebuild Hand over shows only the lines new since the last build", ctx do
+    {:ok, _} =
+      Versions.write(ctx.request, ctx.admin, %{
+        "what_should_happen" => "- An order is sent\n- A sales order is created"
+      })
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+
+    {:ok, request} =
+      Submissions.plan(request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
+
+    {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
+    {:ok, request} = Submissions.transition(request, ctx.admin, :built, "It runs")
+
+    {:ok, _} =
+      Versions.write(request, ctx.admin, %{
+        "what_should_happen" =>
+          "- An order is sent\n- A sales order is created\n- A failed order is tried once more"
+      })
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+    {:ok, _} = Submissions.transition(request, ctx.admin, :in_progress)
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=handover")
+
+    assert has_element?(view, "#handover-asked-2:not(.hidden)", "tried once more")
+    assert has_element?(view, "#handover-asked-0.hidden[data-unchanged]")
+    assert has_element?(view, "#handover-asked-1.hidden[data-unchanged]")
+
+    assert has_element?(
+             view,
+             "#handover-asked-unchanged-toggle",
+             "Show the 2 lines unchanged since version 1"
+           )
+
+    # The assistant is asked to fill the new line only.
+    assert has_element?(view, "#handover-fill-checks", "Fill the checks with the assistant")
+
+    prompt =
+      Builder.checks_prompt(ctx.request, [
+        "A failed order is tried once more"
+      ])
+
+    assert prompt =~ "- A failed order is tried once more"
+    refute prompt =~ "An order is sent"
   end
 
   test "a system and a person show their tasks", ctx do
@@ -468,5 +597,54 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/people/#{ctx.sam.id}?tab=tasks")
     assert view |> element("#person-task-list-table") |> render() =~ "Renew the certificate"
+  end
+
+  test "a task lists the pipeline revisions made for it, and one is linked by hand", ctx do
+    pipeline =
+      Alternera.PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "orders-to-erp"
+      })
+
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Map the orders", intake_id: ctx.request.id})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
+    assert has_element?(view, "#request-tasks-task-pipelines-empty")
+
+    # Cancel closes the form and links nothing.
+    view |> element("#request-tasks-task-pipelines-add") |> render_click()
+    view |> element("#request-tasks-task-pipelines-cancel") |> render_click()
+    refute has_element?(view, "#request-tasks-task-pipelines-form")
+    assert has_element?(view, "#request-tasks-task-pipelines-add")
+
+    view |> element("#request-tasks-task-pipelines-add") |> render_click()
+
+    view
+    |> form("#request-tasks-task-pipelines-form", %{
+      "pipeline_id" => pipeline.id,
+      "from" => "1",
+      "to" => "1"
+    })
+    |> render_submit()
+
+    assert has_element?(view, "#request-tasks-task-pipeline-#{pipeline.id}", "orders-to-erp")
+    assert has_element?(view, "#request-tasks-task-pipeline-#{pipeline.id}", "Linked by hand")
+
+    assert has_element?(
+             view,
+             "#request-tasks-task-pipeline-#{pipeline.id}-compare[data-workbench-open*='#{pipeline.id}']"
+           )
+
+    # The request lists it too, under the build it goes into: none yet.
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=pipelines")
+    assert has_element?(view, "#request-tabs button[phx-value-tab=pipelines]", "Pipeline changes")
+    assert has_element?(view, "#request-pipeline-work-coming", "Not built yet")
+
+    assert has_element?(
+             view,
+             "#request-pipeline-work-coming-#{task.id}-#{pipeline.id}",
+             "Map the orders"
+           )
   end
 end

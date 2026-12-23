@@ -760,6 +760,11 @@ config :alternera, :web_endpoint, AlterneraWeb.Endpoint
 # The user guide's implementation, as the core reads it (`Alternera.UserGuide`).
 config :alternera, :user_guide, AlterneraWeb.UserDocs
 
+# Who links a pipeline save to the task it was saved for
+# (`Pipelines.Changes.LinkToTask`): named here because Pipelines sits
+# below Work and may not refer to it.
+config :alternera, :pipeline_saved, Alternera.Work.PipelineChanges
+
 # What the plugin SDK asks of the pipelines (`Alternera.Plugin.Host`).
 config :alternera_plugin_sdk, :host, Alternera.Plugins.PluginHost
 

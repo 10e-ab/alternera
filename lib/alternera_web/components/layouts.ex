@@ -782,6 +782,27 @@ defmodule AlterneraWeb.Layouts do
               <span class="ml-1">{label}</span>
             </button>
           </div>
+          <span class="block text-xs text-gray-500 dark:text-gray-300 mt-3 mb-1.5">
+            Text width
+          </span>
+          <div class="alternera-segmented w-full" role="group" aria-label="Text width">
+            <button
+              :for={
+                {width, label, title} <- [
+                  {"readable", "Readable", "Written text stops at 100 characters a line"},
+                  {"full", "Full", "Written text uses the whole width"}
+                ]
+              }
+              type="button"
+              id={"header-text-width-#{width}"}
+              class="alternera-segment alternera-text-width-segment flex-1 px-2"
+              phx-click={JS.dispatch("alternera:set-text-width")}
+              data-text-width={width}
+              title={title}
+            >
+              {label}
+            </button>
+          </div>
         </div>
       </:group>
       <:group :if={@current_scope}>

@@ -25,6 +25,8 @@ defmodule AlterneraWeb.RequestLive.Components do
   import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraWeb.Components.InputField, only: [input: 1]
 
+  require Logger
+
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowPath
@@ -117,8 +119,118 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   def tab_mark(_intake, _tab), do: nil
 
+  @doc "When a pipeline revision was saved, in the reader's time zone: \"23 Dec 12:37\"."
+  def saved_words(at, zone) do
+    local =
+      case DateTime.shift_zone(at, zone) do
+        {:ok, local} ->
+          local
+
+        {:error, error} ->
+          Logger.warning("Requests: time zone #{inspect(zone)} not usable: #{inspect(error)}")
+          at
+      end
+
+    Calendar.strftime(local, "%-d %b %H:%M")
+  end
+
   @doc "The status pill's colour and words."
   def status_pill(status), do: {Flow.color(status), Flow.label(status)}
+
+  attr :groups, :list, required: true, doc: "`Work.PipelineChanges.for_request/4`"
+  attr :built, :boolean, required: true, doc: "whether the request was ever built"
+  attr :link, :any, required: true, doc: "a path to the page's href, keeping its tenant"
+  attr :zone, :string, required: true, doc: "the reader's time zone"
+
+  @doc """
+  The pipeline revisions saved for the request's tasks, grouped by the
+  build they went into (newest first; those after the latest build on
+  top): each pipeline's range, the task it was made for, and Compare,
+  which opens the pipeline's History comparing the two revisions.
+  """
+  def pipeline_work(assigns) do
+    ~H"""
+    <div class="alternera-card mt-4" style="overflow-x:auto" id="request-pipeline-work">
+      <AlterneraWeb.Components.RecordPage.card_head
+        title="Pipeline changes"
+        sub="The pipeline revisions saved for this request's tasks, by the version they went into."
+      />
+      <p :if={@groups == []} class="alternera-page-note p-4" id="request-pipeline-work-empty">
+        None yet. A pipeline saved while one of the request's tasks is working is listed here.
+      </p>
+      <table :if={@groups != []} class="alternera-table" id="request-pipeline-work-table">
+        <thead>
+          <tr>
+            <th>Pipeline</th><th>Revisions</th><th>Saved</th><th>For task</th><th></th>
+          </tr>
+        </thead>
+        <%= for group <- @groups do %>
+          <tbody id={"request-pipeline-work-#{group.build || "coming"}"}>
+            <tr>
+              <th colspan="5" class="alternera-pipeline-work-group">
+                <%= cond do %>
+                  <% group.build -> %>
+                    Version {group.build}
+                  <% @built -> %>
+                    Since the last build
+                  <% true -> %>
+                    Not built yet
+                <% end %>
+              </th>
+            </tr>
+            <tr
+              :for={range <- group.ranges}
+              id={"request-pipeline-work-#{group.build || "coming"}-#{range.task_id}-#{range.pipeline_id}"}
+            >
+              <td>
+                <.link
+                  :if={range.pipeline}
+                  class="alternera-open-link"
+                  navigate={@link.(FlowComponents.flow_path(range.pipeline_id))}
+                  data-workbench-open={FlowComponents.workbench_key(range.pipeline_id)}
+                  title="Open the pipeline as it is now"
+                >{range.pipeline.name}</.link>
+                <span :if={is_nil(range.pipeline)}>A pipeline you cannot see</span>
+              </td>
+              <td class="tabular-nums whitespace-nowrap">
+                {if range.from == 0,
+                  do: "Created · 1 → #{range.to}",
+                  else: "#{range.from} → #{range.to}"}
+              </td>
+              <td
+                class="tabular-nums whitespace-nowrap"
+                title="When the newest of these revisions was saved"
+              >
+                {saved_words(range.saved_at, @zone)}
+              </td>
+              <td>
+                <.link
+                  :if={range.task}
+                  class="alternera-row-link"
+                  patch={"?tab=work&task=#{range.task_id}"}
+                >{range.task.title}</.link>
+              </td>
+              <td class="text-right">
+                <.link
+                  :if={range.pipeline}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  navigate={@link.(FlowComponents.flow_path(range.pipeline_id, nil, tab: :history))}
+                  data-workbench-open={
+                    if range.from > 0,
+                      do: "pipeline-flow:#{range.pipeline_id}?compare=#{range.from},#{range.to}",
+                      else: FlowComponents.workbench_key(range.pipeline_id, nil, tab: :history)
+                  }
+                >
+                  {if range.from > 0, do: "Compare", else: "Open"}
+                </.link>
+              </td>
+            </tr>
+          </tbody>
+        <% end %>
+      </table>
+    </div>
+    """
+  end
 
   @doc "A request's status pill, built ones naming the version: `Built · version 4`."
   def status_pill(status, build_number),
@@ -847,10 +959,12 @@ defmodule AlterneraWeb.RequestLive.Components do
                 type="button"
                 class="alternera-icon-btn"
                 aria-label={"Remove the flow #{flow["name"]}"}
+                title="Remove"
                 phx-click={@remove_event}
                 phx-value-index={index}
+                data-confirm={"Remove the flow #{flow["name"]}?"}
               >
-                <.icon name="hero-x-mark" class="h-4 w-4" />
+                <.icon name="hero-trash" class="h-4 w-4" />
               </button>
             </td>
           </tr>

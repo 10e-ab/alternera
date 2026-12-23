@@ -224,7 +224,18 @@ defmodule Alternera.Intakes.Intake do
 
     update :plan do
       description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses, a reason to go on without one and what checks each line of What should happen. A tenant admin or the request's builder."
-      accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows, :checks]
+
+      accept [
+        :review,
+        :estimate,
+        :decisions,
+        :yeses,
+        :yes_waived,
+        :flows,
+        :checks,
+        :handover_draft
+      ]
+
       require_atomic? false
       validate Validations.ChecksShape
       change Changes.NormalizeRows
@@ -409,6 +420,14 @@ defmodule Alternera.Intakes.Intake do
       public? true
 
       description "The builder's estimate: agent_hours, builder_hours and days until it runs in production, each a number."
+    end
+
+    attribute :handover_draft, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000
+
+      description "The hand-over message to the requester as it is being written, in Markdown, by the builder or the assistant (plan_request's handover); sent and emptied by Hand over."
     end
 
     attribute :decisions, :string do

@@ -11,6 +11,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
   import Alternera.TestHelpers
 
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Work.PipelineChanges
+  alias Alternera.Work.Tasks
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -172,6 +174,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
     assert has_element?(view, "#pipeline-flow-node-pipeline-diff", "changed")
     refute has_element?(view, "#pipeline-flow-node-match-diff")
     assert has_element?(view, "#pipeline-flow-history-meta", "priority")
+
+    # The panel names each marked step and what changed in it, so a
+    # change is read without finding its mark on the diagram.
+    assert has_element?(view, "#pipeline-flow-history-step-before\\/0", "keep")
+    assert has_element?(view, "#pipeline-flow-history-step-before\\/0", "rewrites")
+    assert has_element?(view, "#pipeline-flow-history-step-before\\/1", "added")
 
     # Text: the two as the export writes them, in a line diff.
     view |> element("#pipeline-flow-history-text") |> render_click()
@@ -500,5 +508,79 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
       assert has_element?(view, "#pipeline-flow-history-list [data-revision='23']", "current")
       refute address(view) =~ "pipelines_history_page"
     end
+  end
+
+  test "a revision is linked to the task it was made for, and the link taken away",
+       %{conn: conn, pipeline: pipeline, tenant: tenant, user: user} do
+    {:ok, task} = Tasks.add(tenant.id, user, %{title: "Change the header"})
+
+    view = history(conn, pipeline)
+    assert has_element?(view, "#pipeline-flow-history-tasks", "No task.")
+
+    # Cancel closes the picker and links nothing.
+    view |> element("#pipeline-flow-history-task-choose") |> render_click()
+    view |> element("#pipeline-flow-history-task-cancel") |> render_click()
+    refute has_element?(view, "#pipeline-flow-history-task-form")
+    assert has_element?(view, "#pipeline-flow-history-task-choose")
+
+    view |> element("#pipeline-flow-history-task-choose") |> render_click()
+
+    view
+    |> form("#pipeline-flow-history-task-form", %{"task_id" => task.id})
+    |> render_submit()
+
+    assert has_element?(view, "#pipeline-flow-history-tasks", "Change the header")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-history-list [data-revision='2']",
+             "For Change the header"
+           )
+
+    [link] =
+      PipelineChanges.for_pipeline(tenant.id, pipeline.id, user) |> Map.fetch!(2)
+
+    assert link.how == :by_hand
+    assert has_element?(view, "#pipeline-flow-history-task-#{link.id}", "Linked by")
+
+    view |> element("#pipeline-flow-history-task-#{link.id}-unlink") |> render_click()
+    assert has_element?(view, "#pipeline-flow-history-tasks", "No task.")
+    refute has_element?(view, "#pipeline-flow-history-list [data-revision='2']", "For ")
+  end
+
+  test "a Workbench key with pipeline_tab=history opens on History",
+       %{pipeline: pipeline, tenant: tenant, user: user} do
+    item = %{current_user: user, tenant_id: tenant.id, page_url: "/pipelines"}
+
+    assert {:ok, %{details_tab: :history, history: %{}}} =
+             PipelineFlowItem.load("#{pipeline.id}?pipeline_tab=history", item)
+  end
+
+  test "Compare on a Workbench tab already open ticks the two revisions again",
+       %{conn: conn, pipeline: pipeline} do
+    set_feature_flag(:workbench_enabled, true)
+    {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines",
+      "stored" => nil
+    })
+
+    # The pipeline already open as a link opens it, then Compare.
+    render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+    key = "pipeline-flow:#{pipeline.id}?compare=1,2"
+    render_hook(view, "open", %{"item" => key})
+    assert has_element?(view, "[id$='-history-compare-1'][checked]")
+    assert has_element?(view, "[id$='-history-compare-2'][checked]")
+
+    # The comparison cleared, the tab open: Compare again ticks both.
+    view |> element("[id$='-history-clear']") |> render_click()
+    refute has_element?(view, "[id$='-history-compare-1'][checked]")
+
+    # Minimised meanwhile, as one goes back to the task to click it.
+    render_hook(view, "minimise", %{})
+    render_hook(view, "open", %{"item" => key})
+    assert has_element?(view, "[id$='-history-compare-1'][checked]")
+    assert has_element?(view, "[id$='-history-compare-2'][checked]")
   end
 end

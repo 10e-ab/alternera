@@ -812,10 +812,44 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert tests =~ "1 passes, 1 fails, 1 not run yet"
     assert tests =~ "/pipelines/#{pipeline.id}/flow?pipeline_tab=tests"
 
-    # The builder sets what checks each line: its tests, a note, a verdict.
+    # The builder sets what checks each line, in a modal: its tests are
+    # picked from a search and show as chips, then a note and a verdict.
+    assert has_element?(view, "#handover-asked-0-edit", "Add check")
+    view |> element("#handover-asked-0-edit") |> render_click()
+    assert has_element?(view, "#handover-check-line", "The web shop sends the order to Alternera")
+    assert has_element?(view, "#handover-check-option-#{passing.id}", "orders-to-erp · passes")
+
+    view
+    |> element("#handover-check-form")
+    |> render_change(%{"check" => %{"test_ids" => ["", passing.id]}})
+
+    assert has_element?(view, "#handover-check-chip-#{passing.id}", "accepts a paid order")
+    refute has_element?(view, "#handover-check-option-#{passing.id}")
+
+    # A refused Save says why inside the modal, not behind it.
+    view
+    |> element("#handover-check-form")
+    |> render_submit(%{
+      "check" => %{
+        "line" => "The web shop sends the order to Alternera",
+        "test_ids" => [Ecto.UUID.generate()],
+        "holds" => "true"
+      }
+    })
+
+    assert has_element?(view, "#handover-check-modal #handover-check-error")
+
+    # Cancel keeps nothing.
+    view |> element("#handover-check-modal button", "Cancel") |> render_click()
+    refute has_element?(view, "#handover-check-modal")
+    assert has_element?(view, "#handover-asked-0-result", "Not checked")
+
     set_check(view, 0, "The web shop sends the order to Alternera", %{
       "test_ids" => ["", passing.id]
     })
+
+    assert has_element?(view, "#handover-asked-0-edit", "Edit check")
+    refute has_element?(view, "#handover-check-modal")
 
     assert has_element?(view, "#handover-asked-0 td", ~s(Test "accepts a paid order"))
     assert has_element?(view, "#handover-asked-0-result.alternera-pill-sky", "Passes")
@@ -854,7 +888,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     view |> element("#handover-asked-#{index}-edit") |> render_click()
 
     view
-    |> element("#handover-asked-#{index}-form")
+    |> element("#handover-check-form")
     |> render_submit(%{"check" => Map.merge(%{"line" => line, "holds" => "true"}, fields)})
   end
 

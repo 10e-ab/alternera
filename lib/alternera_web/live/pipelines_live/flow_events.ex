@@ -107,7 +107,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
-             flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
+             flow_history_restore flow_history_panel flow_history_link flow_history_unlink flow_history_choose_task flow_history_cancel_task flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
              flow_execution_mode flow_execution_preview
              replay_picker_close replay_picker_pick replay_picker_example replay_picker_new
@@ -311,6 +311,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
       end
     end)
   end
+
+  # The task a revision was made for (`Work.PipelineChanges`): linked,
+  # taken away, the picker of tasks opened.
+  def handle("flow_history_choose_task", _params, state, user),
+    do: FlowHistory.choose_task(state, user)
+
+  def handle("flow_history_cancel_task", _params, state, _user),
+    do: FlowHistory.cancel_task(state)
+
+  def handle("flow_history_link", %{"revision" => revision, "task_id" => task_id}, state, user)
+      when task_id != "",
+      do: with_revision(revision, state, &FlowHistory.link_task(state, &1, task_id, user))
+
+  def handle("flow_history_link", _params, state, _user), do: state
+
+  def handle("flow_history_unlink", %{"id" => id}, state, user) when is_binary(id),
+    do: FlowHistory.unlink_task(state, id, user)
 
   # Executions (`FlowExecutions`): an execution's exchange previewed, the
   # pipeline connected to it.

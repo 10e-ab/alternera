@@ -691,6 +691,10 @@ defmodule Alternera.Pipelines.Pipeline do
 
   changes do
     change Alternera.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
+    # After a save that took a new revision (a create, or an update
+    # `Changes.BumpRevision` moved on): the revision linked to the task it
+    # was saved for (`Work.PipelineChanges`).
+    change Alternera.Pipelines.Changes.LinkToTask, on: [:create, :update]
 
     # Snapshot versions dump every attribute of the result: a record read
     # with a narrower select must still come back whole.

@@ -1566,8 +1566,20 @@ defmodule Alternera.Mcp do
       description "Finish a task given to the assistant with what was done, or as waiting for an answer."
     end
 
+    tool :list_pipeline_changes, Alternera.Mcp.WorkTools, :list_pipeline_changes do
+      description "The pipeline revisions made for a task, or the tasks a pipeline's revisions were made for."
+    end
+
+    tool :link_pipeline_change, Alternera.Mcp.WorkTools, :link_pipeline_change do
+      description "Link pipeline revisions to the task they were made for, when a save missed it. Tenant admin."
+    end
+
+    tool :unlink_pipeline_change, Alternera.Mcp.WorkTools, :unlink_pipeline_change do
+      description "Take pipeline revisions away from a task they were not made for. Tenant admin."
+    end
+
     tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do
-      description "The builder's plan of a request: sections checked, flows, estimate, what was decided."
+      description "The builder's plan of a request: sections checked, flows, estimate, what was decided, and Hand over's checks (the assistant's are marked as its)."
     end
 
     tool :list_alerts, Alternera.Mcp.AlertTools, :list_alerts do

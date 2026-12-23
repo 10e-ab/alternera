@@ -17,7 +17,7 @@ defmodule Alternera.Work do
 
   use Boundary,
     top_level?: true,
-    deps: [Alternera, Alternera.{Alerts, Conversations, Intakes, Landscape}],
+    deps: [Alternera, Alternera.{Alerts, Conversations, Intakes, Landscape, Pipelines}],
     exports: :all
 
   use Ash.Domain,
@@ -27,5 +27,6 @@ defmodule Alternera.Work do
     resource Alternera.Work.Task
     resource Alternera.Work.TimeEntry
     resource Alternera.Work.TaskEntry
+    resource Alternera.Work.PipelineChange
   end
 end

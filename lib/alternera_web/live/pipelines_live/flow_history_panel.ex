@@ -51,6 +51,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
       label="rev"
       hint="Click one to draw it. Tick two to compare them."
     >
+      <:note :let={version}>
+        <span
+          :if={links = version.revision && Map.get(@history.tasks, version.revision)}
+          class="block truncate text-xs text-gray-500 dark:text-gray-400"
+        >
+          For {Enum.map_join(links, ", ", &task_title/1)}
+        </span>
+      </:note>
       <:footer>
         <.alternera_pagination
           id={"#{@id}-history-pager"}
@@ -158,7 +166,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
               Clear
             </.alternera_button>
           </div>
-          <.diff_summary id={@id} diff={@diff} />
+          <.diff_summary id={@id} diff={@diff} target={@target} />
+          <.made_for
+            id={@id}
+            links={range_links(@history.tasks, @diff.from, @drawn)}
+            title="Made for"
+            empty="No task: none of these saves was linked to one."
+          />
         <% else %>
           <section :if={@version} id={"#{@id}-history-version"}>
             <h3 class="alternera-flow-details-heading">This save</h3>
@@ -172,6 +186,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
               {Enum.join(@version.fields, ", ")}
             </p>
           </section>
+          <.made_for
+            id={@id}
+            links={Map.get(@history.tasks, @drawn, [])}
+            title="Made for"
+            empty="No task."
+            revision={@drawn}
+            can_link={@history.can_restore?}
+            choices={@history.task_choices}
+            target={@target}
+          />
           <section :if={@history.can_restore? and @drawn != @current}>
             <.alternera_button
               id={"#{@id}-history-restore"}
@@ -194,10 +218,130 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
     """
   end
 
+  attr :id, :string, required: true
+  attr :links, :list, required: true
+  attr :title, :string, required: true
+  attr :empty, :string, required: true
+  attr :revision, :integer, default: nil, doc: "the revision drawn, to link it; nil compares"
+  attr :can_link, :boolean, default: false
+  attr :choices, :list, default: nil, doc: "the tasks to pick from, once the picker is opened"
+  attr :target, :any, default: nil
+
+  # The tasks the drawn revision (or the compared range) was made for
+  # (`Work.PipelineChanges`), each linked to the task and its request; an
+  # editor takes a link away or links another task.
+  defp made_for(assigns) do
+    ~H"""
+    <section id={"#{@id}-history-tasks"}>
+      <h3 class="alternera-flow-details-heading">{@title}</h3>
+      <p :if={@links == []} class="text-xs text-gray-500 dark:text-gray-400">{@empty}</p>
+      <ul :if={@links != []} class="space-y-1.5">
+        <li :for={link <- @links} id={"#{@id}-history-task-#{link.id}"} class="flex items-start gap-2">
+          <div class="min-w-0 flex-1 text-xs">
+            <.link
+              navigate={"/work?task=#{link.task_id}"}
+              class="alternera-open-link"
+              id={"#{@id}-history-task-#{link.id}-open"}
+            >
+              {task_title(link)}
+            </.link>
+            <span
+              :if={link.task && link.task.intake}
+              class="block text-gray-500 dark:text-gray-400"
+            >
+              in
+              <.link navigate={"/requests/#{link.task.intake_id}"} class="alternera-open-link">
+                {link.task.intake.title}
+              </.link>
+            </span>
+            <span :if={link.how == :by_hand} class="block text-gray-500 dark:text-gray-400">
+              Linked by {(link.linked_by && link.linked_by.email) || "someone"}
+            </span>
+          </div>
+          <button
+            :if={@can_link and @revision}
+            type="button"
+            class="alternera-icon-btn"
+            id={"#{@id}-history-task-#{link.id}-unlink"}
+            phx-click="flow_history_unlink"
+            phx-value-id={link.id}
+            phx-target={@target}
+            aria-label={"Take the link to #{task_title(link)} away"}
+            title="Not made for this task"
+          >
+            <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+          </button>
+        </li>
+      </ul>
+      <%= cond do %>
+        <% not @can_link or is_nil(@revision) -> %>
+        <% is_nil(@choices) -> %>
+          <button
+            type="button"
+            class="alternera-link-btn mt-2"
+            id={"#{@id}-history-task-choose"}
+            phx-click="flow_history_choose_task"
+            phx-target={@target}
+          >
+            Link to a task
+          </button>
+        <% true -> %>
+          <form
+            id={"#{@id}-history-task-form"}
+            phx-submit="flow_history_link"
+            phx-target={@target}
+            class="mt-2 flex items-center gap-2"
+          >
+            <input type="hidden" name="revision" value={@revision} />
+            <select
+              name="task_id"
+              id={"#{@id}-history-task-pick"}
+              class="alternera-input-xs min-w-0 flex-1"
+              aria-label={"The task revision #{@revision} was made for"}
+            >
+              <option value="">Pick a task…</option>
+              <option
+                :for={task <- @choices}
+                value={task.id}
+                disabled={Enum.any?(@links, &(&1.task_id == task.id))}
+              >
+                {task.title}{if task.intake, do: " · #{task.intake.title}"}
+              </option>
+            </select>
+            <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
+              Link
+            </button>
+            <button
+              type="button"
+              id={"#{@id}-history-task-cancel"}
+              class="alternera-btn alternera-btn-outline alternera-btn-xs"
+              phx-click="flow_history_cancel_task"
+              phx-target={@target}
+            >
+              Cancel
+            </button>
+          </form>
+      <% end %>
+    </section>
+    """
+  end
+
+  defp task_title(%{task: %{title: title}}), do: title
+  defp task_title(_link), do: "a task you cannot see"
+
+  # The links of the saves after `from` up to `to`, one per task.
+  defp range_links(tasks, from, to) do
+    tasks
+    |> Enum.filter(fn {revision, _links} -> revision > from and revision <= to end)
+    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.uniq_by(& &1.task_id)
+  end
+
   # What changed between the two compared: steps by mark, the ones
   # removed, the pipeline's settings and its match.
   attr :id, :string, required: true
   attr :diff, :map, required: true
+  attr :target, :any, default: nil
 
   defp diff_summary(assigns) do
     counts = Enum.frequencies(Map.values(assigns.diff.nodes))
@@ -215,6 +359,28 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
       <div :if={@counts != %{}} class="flex flex-wrap gap-1.5">
         <.diff_badge :for={{mark, count} <- Enum.sort(@counts)} mark={mark} count={count} />
       </div>
+      <%!-- Each marked step by name, with what changed in it: the diagram's
+           marks are too small to read zoomed out. A click picks the step. --%>
+      <ul :if={Map.get(@diff, :steps, []) != []} id={"#{@id}-history-steps"} class="space-y-1">
+        <li :for={step <- @diff.steps} id={"#{@id}-history-step-#{step.path}"} class="text-xs">
+          <button
+            type="button"
+            class="alternera-link-btn text-left"
+            phx-click="select_node"
+            phx-value-path={step.path}
+            phx-target={@target}
+          >
+            {step.name}
+          </button>
+          <.diff_badge mark={step.mark} class="ml-1" />
+          <span
+            :if={step.what != []}
+            class="block font-mono text-gray-600 dark:text-gray-300"
+          >
+            {Enum.join(step.what, ", ")}
+          </span>
+        </li>
+      </ul>
       <div :if={@diff.removed != []} id={"#{@id}-history-removed"}>
         <p class="text-xs font-medium text-gray-700 dark:text-gray-200">Removed</p>
         <p class="font-mono text-xs text-gray-600 dark:text-gray-300">

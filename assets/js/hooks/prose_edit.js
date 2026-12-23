@@ -24,8 +24,10 @@
 // (normalizeProse), is pushed as `data-event` (default "inline_save")
 // with {field, value, ...data-value-*}, as InlineEdit does, when it
 // changed. The server saves it, renders the new text in place and
-// answers "record-saved" (the page's "Saved" mark). Escape (outside the
-// link popover) ends it with the text put back. "record-refused" with
+// answers "record-saved" (the page's "Saved" mark); the foot's Done
+// button does the same. Escape (outside the link popover) or Cancel ends
+// it with the text put back; when the text changed, the foot asks first
+// (Save, Discard, Keep editing; Escape there keeps editing). "record-refused" with
 // this field puts the old text back. data-editing and data-editor are
 // kept out of patches (ignoreAttributes); a patch while the editing is
 // going on does not touch the text being written.
@@ -57,7 +59,7 @@ export const ProseEdit = {
   mounted() {
     this.original = this.el.dataset.markdown || "";
     this.editing = false;
-    this.js().ignoreAttributes(this.el, ["data-editing", "data-editor"]);
+    this.js().ignoreAttributes(this.el, ["data-editing", "data-editor", "data-unsaved"]);
 
     this.container = this.el.querySelector("[data-prose-editor]");
     this.textarea = this.el.querySelector("[data-prose-fallback]");
@@ -106,6 +108,23 @@ export const ProseEdit = {
     this.container.addEventListener("mousedown", (event) => {
       if (event.target.closest("[data-md]")) event.preventDefault();
     });
+    // Done saves, as a click away does. Cancel, as Escape, leaves: at
+    // once when nothing changed, else after asking (`leave/0`): Save,
+    // Discard or Keep editing.
+    this.container.addEventListener("click", (event) => {
+      if (!this.editing) return;
+      if (event.target.closest("[data-prose-done]")) this.finish(true);
+      else if (event.target.closest("[data-prose-cancel]")) this.leave();
+      else if (event.target.closest("[data-prose-discard]")) this.finish(false);
+      else if (event.target.closest("[data-prose-keep]")) this.keepEditing();
+    });
+    this.container.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && event.target.closest("[data-prose-unsaved]")) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.keepEditing();
+      }
+    });
     this.container.addEventListener("click", (event) => {
       const button = event.target.closest("[data-md]");
       if (!button || !this.editor) return;
@@ -129,7 +148,7 @@ export const ProseEdit = {
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        this.finish(false);
+        this.leave();
       }
     });
 
@@ -201,7 +220,7 @@ export const ProseEdit = {
       doc: this.composer ? this.textarea.value : this.original,
       label: this.el.getAttribute("aria-label") || this.el.dataset.field,
       placeholder: this.el.dataset.placeholder,
-      onEscape: () => (this.composer ? this.editor && this.editor.view.contentDOM.blur() : this.finish(false)),
+      onEscape: () => (this.composer ? this.editor && this.editor.view.contentDOM.blur() : this.leave()),
       onChange: this.composer ? (text) => this.changed(text) : null,
       onSubmit: this.composer ? () => this.submit() : null,
       onLink: () => this.openLink(),
@@ -257,11 +276,28 @@ export const ProseEdit = {
     this.textarea.value = text;
   },
 
+  // Escape or Cancel: an unchanged text closes at once; a changed one
+  // asks first, in the editor's foot, with Save in focus.
+  leave() {
+    if (!this.editing) return;
+    if (normalizeProse(this.text()) === this.original) return this.finish(false);
+    this.el.setAttribute("data-unsaved", "");
+    const save = this.container.querySelector("[data-prose-unsaved] [data-prose-done]");
+    if (save) save.focus();
+  },
+
+  keepEditing() {
+    this.el.removeAttribute("data-unsaved");
+    if (this.editor && this.el.getAttribute("data-editor") === "markdown") this.editor.focus(false);
+    else this.textarea.focus();
+  },
+
   // Ends the editing; with `save`, a changed text goes to the server.
   finish(save) {
     if (!this.editing) return;
     const value = normalizeProse(this.text());
     this.editing = false;
+    this.el.removeAttribute("data-unsaved");
     this.closeLink(false);
     this.el.removeAttribute("data-editing");
     if (document.activeElement && this.container.contains(document.activeElement)) document.activeElement.blur();
