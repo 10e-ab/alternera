@@ -226,6 +226,7 @@ defmodule Alternera.Intakes.Intake do
       accept [:review, :estimate, :decisions, :yeses, :yes_waived, :flows, :checks]
       require_atomic? false
       validate Validations.ChecksShape
+      change Changes.NormalizeRows
     end
 
     update :assign do
@@ -461,7 +462,7 @@ defmodule Alternera.Intakes.Intake do
       default []
       public? true
 
-      description ~s[The systems in the request by registry id, each with its role: %{"id", "role"}, role sends, receives, looked_up or other.]
+      description ~s[The systems in the request by registry id, each with its role: %{"id", "role"}, role sends, receives, looked_up, between (a system in the middle that the data passes through on its way into or out of Alternera, such as a message queue) or other.]
     end
 
     attribute :flows, {:array, :map} do
@@ -469,7 +470,7 @@ defmodule Alternera.Intakes.Intake do
       default []
       public? true
 
-      description ~s[What happens, flow by flow: %{"starts_when", "name", "does", "pipeline_id"}.]
+      description ~s[What happens, flow by flow: %{"starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}. "from" and "to" are lists of the request's system ids (left out: every sender, every other system; empty: Alternera itself), "comes_through" and "goes_through" the id of a system with role between that the flow passes on its way into or out of Alternera, and "pipeline_id" the pipeline that runs it once built (left out: planned).]
     end
 
     attribute :data_rows, {:array, :map} do

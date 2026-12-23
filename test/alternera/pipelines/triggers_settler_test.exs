@@ -80,6 +80,7 @@ defmodule Alternera.Pipelines.TriggersSettlerTest do
 
     Settler.hold(ctx.settler, ctx.opened, [long], at, at + 3_600_000)
     Settler.hold(ctx.settler, ctx.opened, [short], at, at + 3_000)
+    beat_at = System.monotonic_time(:millisecond)
     send(ctx.settler, :beat)
 
     wait_until(fn -> {:extend, 2} in MemorySource.calls(ctx.queue) end)
@@ -87,7 +88,10 @@ defmodule Alternera.Pipelines.TriggersSettlerTest do
     [long_id, short_id] = Enum.map([long, short], &(&1 |> String.split("/") |> hd()))
     now = System.monotonic_time(:millisecond)
     assert MemorySource.visible_at(ctx.queue, long_id) > now + Settler.short_hold_ms() - 2_000
-    assert MemorySource.visible_at(ctx.queue, short_id) <= at + 3_000 + 50
+    # The extend asks for what is left of the full hold when the beat runs,
+    # and the source counts it from when the call reaches it: the end can
+    # pass the full hold by at most the time from the beat to that call.
+    assert MemorySource.visible_at(ctx.queue, short_id) <= at + 3_000 + (now - beat_at)
   end
 
   test "a message whose settle was asked is extended no more", ctx do

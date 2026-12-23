@@ -67,8 +67,9 @@ check it.
 ## Scope
 
 **Scope** turns what was asked into what will be built: the picture, the
-flows (one row per thing Alternera does: what starts it, its name, what
-it calls), and the estimate: agent time, your own time, and how long
+flows (one row per thing Alternera does: what starts it, its name, its
+path from system to system, what it calls and the pipeline that runs it,
+as on [the request's Systems and data](requests.md)), and the estimate: agent time, your own time, and how long
 until it runs in production, each picked with a click. Under the
 estimate, what finished requests against the same systems took, from
 their tasks. **What was decided** keeps what you settled with the
@@ -91,6 +92,10 @@ may **Approve without the yes** by giving the reason: the reason stays on
 the request and each owner whose yes is missing is told in their
 conversation. A system set to **Nothing is built without a yes** (on its
 [page](systems.md)) takes no reason: its owner's yes is required.
+
+Link each flow to its pipeline in the **Pipeline** column once it is
+built: the flow's **New** becomes **Built** and the picture draws it
+solid, so the picture shows what runs and what is still planned.
 
 ## Tasks
 

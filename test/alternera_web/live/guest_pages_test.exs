@@ -186,6 +186,37 @@ defmodule AlterneraWeb.GuestPagesTest do
     assert render(view) =~ "Yes to version 1, go ahead for ERP. Not on Sundays."
   end
 
+  test "the flows say where they go and whether they are built", ctx do
+    {:ok, _} =
+      ctx.orders
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:systems, [
+        %{"id" => ctx.crm.id, "role" => "sends"},
+        %{"id" => ctx.pay.id, "role" => "between"},
+        %{"id" => ctx.erp.id, "role" => "receives"}
+      ])
+      |> Ash.Changeset.force_change_attribute(:flows, [
+        %{
+          "name" => "Orders",
+          "from" => [ctx.crm.id],
+          "comes_through" => ctx.pay.id,
+          "to" => [ctx.erp.id]
+        },
+        %{"name" => "Stock", "pipeline_id" => Ecto.UUID.generate()}
+      ])
+      |> Ash.update(authorize?: false)
+
+    {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}?tab=decide")
+    view |> element("#guest-request-tabs button[phx-value-tab=decide]") |> render_click()
+    assert has_element?(view, "#guest-flow-0", "CRM → Payments → Alternera → ERP · planned")
+
+    assert has_element?(
+             view,
+             "#guest-flow-1",
+             "Every sender → Alternera → every system it reaches · built"
+           )
+  end
+
   test "a change to what they decided about asks again and shows what changed since", ctx do
     yes = %{"by" => "Sam Cole", "at" => DateTime.to_iso8601(DateTime.utc_now()), "version" => 1}
     {:ok, orders} = Submissions.plan(ctx.orders, ctx.admin, %{yeses: %{ctx.erp.id => yes}})

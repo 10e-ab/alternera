@@ -18,6 +18,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.FlowPath
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
@@ -30,6 +31,7 @@ defmodule AlterneraWeb.RequestLive.Components do
     {"sends", "Sends", "the data comes from it"},
     {"receives", "Receives", "the data goes to it"},
     {"looked_up", "Looked up", "asked for something on the way"},
+    {"between", FlowPath.between_label(), "the data passes through it on its way to Alternera"},
     {"other", "Takes part", "in the request some other way"}
   ]
 
@@ -227,12 +229,40 @@ defmodule AlterneraWeb.RequestLive.Components do
   def value_words("_systems", systems, _fields, names) when is_list(systems),
     do: Enum.map_join(systems, ", ", &Map.get(names, &1["id"], "a removed system"))
 
+  def value_words("_flows", flows, _fields, names) when is_list(flows),
+    do: Enum.map_join(flows, "; ", &flow_words(&1, names))
+
   def value_words(key, value, fields, _names) do
     case Enum.find(fields, &(&1["key"] == key)) do
       nil -> Markdown.plain(value)
       field -> Answers.display(field, value)
     end
   end
+
+  # A flow in a change's words: its name, the systems it names in order and
+  # whether it is built. Rows of a change carry no roles, so the ends are
+  # named as written.
+  defp flow_words(flow, names) when is_map(flow) do
+    name = fn id -> Map.get(names, id, "a removed system") end
+
+    path =
+      [flow["from"], flow["comes_through"], :alternera, flow["goes_through"], flow["to"]]
+      |> Enum.map(fn
+        :alternera -> "Alternera"
+        ids -> ids |> FlowPath.ids() |> Enum.map_join(", ", name)
+      end)
+      |> Enum.reject(&(&1 == ""))
+      |> then(&if(&1 == ["Alternera"], do: "", else: Enum.join(&1, " → ")))
+
+    state = if FlowPath.built?(flow), do: "built", else: nil
+    details = Enum.reject([path, state], &(&1 in [nil, ""]))
+
+    if details == [],
+      do: flow["name"] || "A flow",
+      else: "#{flow["name"] || "A flow"} (#{Enum.join(details, "; ")})"
+  end
+
+  defp flow_words(other, _names), do: Markdown.plain(other)
 
   attr :key, :string, required: true
   attr :marks, :map, required: true
@@ -419,12 +449,21 @@ defmodule AlterneraWeb.RequestLive.Components do
   # ---- The picture --------------------------------------------------------
 
   @doc """
-  The request's picture for `Picture.landscape/1`: the systems that send
-  on the left, the others on the right, and its flows (or one planned
-  chip, "To be built") from the senders to the rest, all planned: nothing
-  of a request runs yet. `systems` are `%{id:, name:, kind:, role:}`.
+  The request's picture for `Picture.landscape/1`, from its systems and
+  flows (`Intakes.FlowPath`): on the left the systems that send and any a
+  flow names as where it starts, on the right the others and any a flow
+  names as where it goes (a system on both sides is drawn on both), and
+  the systems in between in a column left of Alternera for the flows that
+  come through them and one right of it for the flows that go through
+  them. A system in between no flow passes is drawn on the right. With no
+  flows, one planned chip, "To be built", from every sender to the rest.
+  A flow linked to a pipeline is built, any other planned.
+
+  `systems` are `%{id:, name:, role:}` (and `:system`, the record).
+  Returns the columns, `built` and `planned` (how many of each) and
+  `label`, the words for the picture's `aria-label`.
   """
-  def picture(systems, flows, href) do
+  def picture(systems, flows, href, label \\ "The systems and the flows between them") do
     node = fn system ->
       %{
         id: system.id,
@@ -438,24 +477,446 @@ defmodule AlterneraWeb.RequestLive.Components do
       }
     end
 
-    {left, right} = Enum.split_with(systems, &(&1.role == "sends"))
-    from = Enum.map(left, & &1.id)
-    to = Enum.map(right, & &1.id)
+    ends = Enum.map(flows, &FlowPath.flow_ends(&1, systems))
+    named = fn key -> ends |> Enum.flat_map(&List.wrap(Map.get(&1, key))) |> Enum.map(& &1.id) end
+    from_ids = MapSet.new(named.(:from))
+    to_ids = MapSet.new(named.(:to))
+    in_ids = MapSet.new(named.(:comes_through))
+    out_ids = MapSet.new(named.(:goes_through))
+
+    left = Enum.filter(systems, &(&1.role == "sends" or MapSet.member?(from_ids, &1.id)))
+    middle_in = Enum.filter(systems, &MapSet.member?(in_ids, &1.id))
+    middle_out = Enum.filter(systems, &MapSet.member?(out_ids, &1.id))
+
+    passed = MapSet.union(in_ids, out_ids)
+    right = Enum.filter(systems, &right_side?(&1, to_ids, passed))
 
     chips =
       case flows do
         [] ->
-          [%{id: "new", name: "To be built", planned: true, from: from, to: to}]
+          [
+            %{
+              id: "new",
+              name: "To be built",
+              planned: true,
+              from: systems |> Enum.filter(&(&1.role == "sends")) |> Enum.map(& &1.id),
+              to: systems |> Enum.reject(&(&1.role in ["sends", "between"])) |> Enum.map(& &1.id)
+            }
+          ]
 
         flows ->
           flows
+          |> Enum.zip(ends)
           |> Enum.with_index()
-          |> Enum.map(fn {flow, i} ->
-            %{id: "flow-#{i}", name: flow["name"], planned: true, from: from, to: to}
+          |> Enum.map(fn {{flow, ends}, i} ->
+            %{
+              id: "flow-#{i}",
+              name: flow["name"],
+              planned: not built?(flow),
+              from: Enum.map(ends.from, & &1.id),
+              to: Enum.map(ends.to, & &1.id),
+              comes_through: ends.comes_through && ends.comes_through.id,
+              goes_through: ends.goes_through && ends.goes_through.id
+            }
           end)
       end
 
-    %{left: Enum.map(left, node), right: Enum.map(right, node), flows: chips}
+    built = Enum.count(flows, &built?/1)
+    planned = length(flows) - built
+
+    %{
+      left: Enum.map(left, node),
+      middle_in: Enum.map(middle_in, node),
+      middle_out: Enum.map(middle_out, node),
+      right: Enum.map(right, node),
+      flows: chips,
+      built: built,
+      planned: planned,
+      label: label <> ": " <> built_words(built, planned)
+    }
+  end
+
+  # A system on the right: one a flow goes to, else any that neither
+  # sends nor is in between on some flow's way.
+  defp right_side?(system, to_ids, passed) do
+    cond do
+      MapSet.member?(to_ids, system.id) -> true
+      system.role == "sends" -> false
+      system.role == "between" -> not MapSet.member?(passed, system.id)
+      true -> true
+    end
+  end
+
+  @doc """
+  The key of a request's picture: Planned while any flow (or the "To be
+  built" chip) waits for its pipeline, Built once any flow has one.
+  """
+  attr :picture, :map, required: true
+
+  def picture_legend(assigns) do
+    ~H"""
+    <span :if={@picture.planned > 0 or @picture.built == 0}><i data-planned></i>Planned</span>
+    <span :if={@picture.built > 0}><i></i>Built: runs in a pipeline</span>
+    """
+  end
+
+  defp built_words(0, 0), do: "nothing written down yet, to be built"
+  defp built_words(0, planned), do: "#{count(planned, "flow")} planned"
+  defp built_words(built, 0), do: "#{count(built, "flow")} built"
+  defp built_words(built, planned), do: "#{built} built, #{planned} planned"
+
+  defp count(1, word), do: "1 #{word}"
+  defp count(n, word), do: "#{n} #{word}s"
+
+  defdelegate built?(flow), to: FlowPath
+  defdelegate flow_ends(flow, systems), to: FlowPath
+  defdelegate path_words(flow, systems), to: FlowPath
+  defp ids(ids), do: FlowPath.ids(ids)
+
+  # ---- The flow table -----------------------------------------------------
+
+  @doc """
+  A request's flows as a table: when each starts, its name with New (not
+  built yet) or Built (linked to a pipeline), its path (from, what it
+  comes through, Alternera, what it goes through, to) and the pipeline
+  that runs it. `editable` makes
+  the path and the pipeline selects that send `pick_event` with `field`
+  ("<index>:<key>") and `value`, and adds a remove button sending
+  `remove_event` with `index`. `systems` are the request's
+  (`%{id:, name:, role:}`), `pipelines` `{id, name}`.
+  """
+  attr :id, :string, required: true
+  attr :row_id, :string, required: true, doc: "each row's id, before its index"
+  attr :flows, :list, required: true
+  attr :systems, :list, required: true
+  attr :pipelines, :list, required: true
+  attr :editable, :boolean, default: true
+  attr :pick_event, :string, required: true
+  attr :remove_event, :string, required: true
+  attr :empty, :string, default: "No flows yet."
+
+  def flow_table(assigns) do
+    assigns =
+      assign(assigns,
+        starts: ends_options(assigns.systems, "sends"),
+        between: Enum.filter(assigns.systems, &(&1.role == "between")),
+        goes: ends_options(assigns.systems, nil),
+        pipeline_names: Map.new(assigns.pipelines)
+      )
+
+    ~H"""
+    <div class="alternera-card" style="overflow-x:auto">
+      <table class="alternera-table" id={@id}>
+        <thead>
+          <tr>
+            <th>Starts when</th><th>Flow</th><th>What it does and calls</th><th :if={!@editable}>
+              Pipeline
+            </th><th :if={@editable}></th>
+          </tr>
+        </thead>
+        <tbody :if={@flows == []}>
+          <tr>
+            <td colspan="5" class="alternera-page-note">{@empty}</td>
+          </tr>
+        </tbody>
+        <%!-- One tbody per flow: its row, then (when editable) its path
+             across the whole width, so the selects wrap on one or two
+             lines instead of a stack in the Flow column. --%>
+        <tbody
+          :for={{flow, index} <- Enum.with_index(@flows)}
+          class="divide-y-0 border-t border-gray-200 dark:border-gray-700"
+        >
+          <% ends = flow_ends(flow, @systems) %>
+          <tr id={"#{@row_id}-#{index}"}>
+            <td>{flow["starts_when"]}</td>
+            <td>
+              <strong>{flow["name"]}</strong>
+              <span :if={!built?(flow)} class="alternera-pill alternera-pill-blue">New</span>
+              <span :if={built?(flow)} class="alternera-pill alternera-pill-sky">Built</span>
+              <div :if={!@editable} class="alternera-page-note" id={"#{@row_id}-#{index}-path"}>
+                {path_words(flow, @systems)}
+              </div>
+              <.flow_off :if={!@editable} id={"#{@row_id}-#{index}-off"} off={ends.off} />
+            </td>
+            <td>{flow["does"]}</td>
+            <td :if={!@editable}>{pipeline_words(flow, @pipeline_names)}</td>
+            <td :if={@editable} class="text-right">
+              <button
+                type="button"
+                class="alternera-icon-btn"
+                aria-label={"Remove the flow #{flow["name"]}"}
+                phx-click={@remove_event}
+                phx-value-index={index}
+              >
+                <.icon name="hero-x-mark" class="h-4 w-4" />
+              </button>
+            </td>
+          </tr>
+          <tr :if={@editable} id={"#{@row_id}-#{index}-route"}>
+            <td colspan="4" class="pt-0">
+              <div class="flex flex-wrap items-center gap-1" id={"#{@row_id}-#{index}-path"}>
+                <.flow_pick
+                  id={"#{@row_id}-#{index}-from"}
+                  event={@pick_event}
+                  field={"#{index}:from"}
+                  label={"Where #{flow["name"]} starts"}
+                  value={ids_value(flow["from"])}
+                  none="Every sender"
+                  options={@starts}
+                />
+                <%= if @between != [] or ends.comes_through do %>
+                  <span aria-hidden="true">→</span>
+                  <.flow_pick
+                    id={"#{@row_id}-#{index}-comes"}
+                    event={@pick_event}
+                    field={"#{index}:comes_through"}
+                    label={"What #{flow["name"]} comes through on its way in"}
+                    value={ids_value(flow["comes_through"])}
+                    none="Comes in straight"
+                    options={@between}
+                    alternera={false}
+                  />
+                <% end %>
+                <span aria-hidden="true">→ Alternera →</span>
+                <%= if @between != [] or ends.goes_through do %>
+                  <.flow_pick
+                    id={"#{@row_id}-#{index}-goes"}
+                    event={@pick_event}
+                    field={"#{index}:goes_through"}
+                    label={"What #{flow["name"]} goes through on its way out"}
+                    value={ids_value(flow["goes_through"])}
+                    none="Goes out straight"
+                    options={@between}
+                    alternera={false}
+                  />
+                  <span aria-hidden="true">→</span>
+                <% end %>
+                <.flow_pick
+                  id={"#{@row_id}-#{index}-to"}
+                  event={@pick_event}
+                  field={"#{index}:to"}
+                  label={"Where #{flow["name"]} goes"}
+                  value={ids_value(flow["to"])}
+                  none="Every system it reaches"
+                  options={@goes}
+                />
+              </div>
+              <.flow_off id={"#{@row_id}-#{index}-off"} off={ends.off} />
+              <div class="flex flex-wrap items-center gap-2 mt-1">
+                <span class="alternera-page-note">Pipeline</span>
+                <form
+                  id={"#{@row_id}-#{index}-pipeline"}
+                  phx-change={@pick_event}
+                >
+                  <input type="hidden" name="field" value={"#{index}:pipeline_id"} />
+                  <select
+                    name="value"
+                    class="alternera-input-xs max-w-48"
+                    aria-label={"The pipeline that runs #{flow["name"]}"}
+                  >
+                    <option value="">Not built yet</option>
+                    <option
+                      :if={built?(flow) and not Map.has_key?(@pipeline_names, flow["pipeline_id"])}
+                      value={flow["pipeline_id"]}
+                      selected
+                    >
+                      A pipeline you cannot see
+                    </option>
+                    <option
+                      :for={{id, name} <- @pipelines}
+                      value={id}
+                      selected={id == flow["pipeline_id"]}
+                    >
+                      {name}
+                    </option>
+                  </select>
+                </form>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  # Why a flow's lines are not drawn, one sentence each.
+  attr :id, :string, required: true
+  attr :off, :list, required: true
+
+  defp flow_off(assigns) do
+    ~H"""
+    <div :if={@off != []} id={@id}>
+      <p :for={off <- @off} class="alternera-page-note">
+        <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5 text-orange-600" />
+        Not drawn: it {off}.
+      </p>
+    </div>
+    """
+  end
+
+  defp pipeline_words(flow, names) do
+    cond do
+      not built?(flow) -> "Not built yet"
+      name = names[flow["pipeline_id"]] -> name
+      true -> "A pipeline you cannot see"
+    end
+  end
+
+  # A flow's end as one select value: "" left out (every system), "none"
+  # an empty list (Alternera itself), else the ids joined by commas.
+  defp ids_value([]), do: "none"
+  defp ids_value(ids), do: Enum.join(ids(ids), ",")
+
+  # The systems a flow can start at (`first` = "sends") or go to: every
+  # system but the ones in between, those of the side's own part first.
+  defp ends_options(systems, first) do
+    {own, rest} =
+      systems
+      |> Enum.reject(&(&1.role == "between"))
+      |> Enum.split_with(fn system ->
+        if first, do: system.role == first, else: system.role != "sends"
+      end)
+
+    own ++ rest
+  end
+
+  # One part of a flow's path as a select: `none` (the key left out),
+  # Alternera itself (an empty list, for `from` and `to`), the systems that
+  # fit, and, when the flow names others (several, or ones that do not
+  # fit), them as they are, so the select shows what is stored.
+  attr :id, :string, required: true
+  attr :event, :string, required: true
+  attr :field, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :none, :string, required: true
+  attr :options, :list, required: true
+  attr :alternera, :boolean, default: true, doc: "offers Alternera itself"
+
+  defp flow_pick(assigns) do
+    assigns =
+      assign(assigns,
+        stored?:
+          assigns.value not in ["", "none"] and
+            not Enum.any?(assigns.options, &(&1.id == assigns.value))
+      )
+
+    ~H"""
+    <form id={@id} phx-change={@event} class="inline">
+      <input type="hidden" name="field" value={@field} />
+      <select name="value" class="alternera-input-xs max-w-44" aria-label={@label}>
+        <option value="">{@none}</option>
+        <option :if={@alternera} value="none" selected={@value == "none"}>Alternera itself</option>
+        <option :if={@stored?} value={@value} selected>
+          {stored_words(@value, @options)}
+        </option>
+        <option :for={system <- @options} value={system.id} selected={system.id == @value}>
+          {system.name}
+        </option>
+      </select>
+    </form>
+    """
+  end
+
+  defp stored_words(value, options) do
+    names = Map.new(options, &{&1.id, &1.name})
+    ids = String.split(value, ",")
+
+    case Enum.map(ids, &names[&1]) |> Enum.reject(&is_nil/1) do
+      [] -> "As written (#{length(ids)})"
+      found when length(found) == length(ids) -> Enum.join(found, ", ")
+      found -> Enum.join(found, ", ") <> " and #{length(ids) - length(found)} more"
+    end
+  end
+
+  @doc """
+  The form that adds a flow: when it starts, its name, what it does, where
+  it starts and goes (or Alternera itself), what it comes through and goes
+  through (systems in between) and, when it is built already, its
+  pipeline.
+  """
+  attr :id, :string, required: true
+  attr :event, :string, required: true
+  attr :button_id, :string, required: true
+  attr :systems, :list, required: true
+  attr :pipelines, :list, required: true
+
+  def add_flow_form(assigns) do
+    assigns =
+      assign(assigns,
+        starts: ends_options(assigns.systems, "sends"),
+        between: Enum.filter(assigns.systems, &(&1.role == "between")),
+        goes: ends_options(assigns.systems, nil)
+      )
+
+    ~H"""
+    <form id={@id} phx-submit={@event} class="alternera-page-add flex flex-wrap items-center gap-2">
+      <input
+        name="flow[starts_when]"
+        class="alternera-input-sm w-56"
+        placeholder="Starts when…"
+        aria-label="Starts when"
+      />
+      <input
+        name="flow[name]"
+        class="alternera-input-sm w-40"
+        placeholder="Flow name"
+        aria-label="Flow name"
+      />
+      <input
+        name="flow[does]"
+        class="alternera-input-sm grow"
+        placeholder="What it does and calls"
+        aria-label="What it does"
+      />
+      <div class="flex flex-wrap items-center gap-2 w-full">
+        <select name="flow[from]" class="alternera-input-sm w-44" aria-label="Where it starts">
+          <option value="">From every sender</option>
+          <option value="none">From Alternera itself</option>
+          <option :for={system <- @starts} value={system.id}>From {system.name}</option>
+        </select>
+        <select
+          :if={@between != []}
+          name="flow[comes_through]"
+          class="alternera-input-sm w-48"
+          aria-label="What it comes through on its way in"
+        >
+          <option value="">Comes in straight</option>
+          <option :for={system <- @between} value={system.id}>In through {system.name}</option>
+        </select>
+        <select
+          :if={@between != []}
+          name="flow[goes_through]"
+          class="alternera-input-sm w-48"
+          aria-label="What it goes through on its way out"
+        >
+          <option value="">Goes out straight</option>
+          <option :for={system <- @between} value={system.id}>Out through {system.name}</option>
+        </select>
+        <select name="flow[to]" class="alternera-input-sm w-44" aria-label="Where it goes">
+          <option value="">To every system it reaches</option>
+          <option value="none">Ends in Alternera</option>
+          <option :for={system <- @goes} value={system.id}>To {system.name}</option>
+        </select>
+        <select
+          name="flow[pipeline_id]"
+          class="alternera-input-sm w-48"
+          aria-label="The pipeline that runs it"
+        >
+          <option value="">Not built yet</option>
+          <option :for={{id, name} <- @pipelines} value={id}>Built: {name}</option>
+        </select>
+        <button
+          type="submit"
+          id={@button_id}
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          Add a flow
+        </button>
+      </div>
+    </form>
+    """
   end
 
   @doc """

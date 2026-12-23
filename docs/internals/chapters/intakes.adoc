@@ -25,7 +25,7 @@ layer use it; it uses none of them.
 
 | `Intakes.Intake`
 | `intakes`
-| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"starts_when", "name", "does"}`), `data_rows` (`%{"what", "from", "to", "sensitivity", "note"}`), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
+| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}`), `data_rows` (`%{"what", "from", "to", "sensitivity", "note"}`), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
 
 | `Intakes.IntakeEvent`
 | `intake_events`
@@ -79,12 +79,39 @@ so the name survives the object. `Answers.validate/2` checks required
 fields and limits on the visible fields only: a field whose `show_when`
 does not hold is dropped from the answers on submit.
 
-`Changes.NormalizeRows` runs on `edit` and `apply_version` first: it
-refuses a system row whose role is not `sends`, `receives`, `looked_up`
-or `other`, keeps only the known keys of each row (string keys, or the
-same names as atoms, made at compile time), trims the text and drops
-a row without its main column (the system id, the flow's name, the data's
-what).
+`Changes.NormalizeRows` runs on `edit`, `apply_version` and `plan`
+first: it refuses a system row whose role is not `sends`, `receives`,
+`looked_up`, `between` or `other`, keeps only the known keys of each row
+(string keys, or the same names as atoms, made at compile time), trims
+the text and drops a row without its main column (the system id, the
+flow's name, the data's what). A flow's `from` and `to` are lists of
+system ids (one id is taken as a list of one; blanks and repeats go; a
+list of only blanks is left out, an empty list is kept and means
+Alternera itself), `comes_through` and `goes_through` one system id
+each. They are not checked
+against the request's systems: a system taken out and put back finds its
+lines again. A `pipeline_id` that the change brings in, one no flow of the
+stored request holds, must name a pipeline of the request's tenant (one
+read, without the actor's policies), or the save is refused; one already
+held stays even if its pipeline is gone, since a `pipeline_id` is what
+makes a flow built.
+
+`Intakes.FlowPath` reads a flow against the request's systems: a `from`
+left out is every `sends` system, a `to` left out every system that
+neither sends nor is `between`; an empty `from` or `to` is Alternera
+itself, drawn with no line on that side. A named end may be any system
+in the request that is not `between` (a sender named in `to` is drawn on
+the right as well). A named system no longer in the request, a `between`
+system named as an end, and a `comes_through` or `goes_through` that is
+not `between` or is gone are not drawn and are said in `off`, which the
+flow table shows as **Not drawn**; such a passage is drawn straight. A
+flow with a `pipeline_id` is built, any other planned. The request page's
+picture (`RequestLive.Components.picture/4`) passes the `between`
+systems some flow comes through to `Picture.landscape/1` as `middle_in`
+and those some flow goes through as `middle_out` (<<landscape>>); a
+`between` system no flow passes is drawn on the right. The brief's
+`## Flows` line gives each flow's path (`Master data → Message queue →
+Alternera → ERP`) and state.
 
 `Changes.DeriveAnswers` runs on every write that touches answers or the
 title and sets two derived columns:

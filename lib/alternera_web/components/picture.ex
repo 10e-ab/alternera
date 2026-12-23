@@ -238,9 +238,27 @@ defmodule AlterneraWeb.Components.Picture do
   calls with `:made`; a chip with `:open` (a folded group of pipelines) is a
   button that sends `open_event` with it, as a node is. Any node or chip with `:title` shows it on hover: the
   whole text a box cuts short, one fact per line.
+
+  Systems the data passes on its way, such as a message queue, sit in
+  columns of their own on either side of Alternera: `middle_in`, between
+  the left side and Alternera, and `middle_out`, between Alternera and the
+  right side. A chip with `:comes_through` (a `middle_in` node's id) is
+  reached through that node: its senders' lines go into the node, one line
+  per sender, and one straight line goes on from the node to the chip. A
+  chip with `:goes_through` (a `middle_out` node's id) sends one straight
+  line into that node, and the node one line to each of its receivers. A
+  chip may use either, both or neither. The chips of one middle node sit
+  together and the node spans their rows; the lines that go straight pass
+  above or below it at their chip's height, never behind it. A system in
+  both middle columns is drawn in each, and no line runs back across
+  Alternera. A middle column is drawn only when a chip passes it; with
+  none, the picture is laid out as it always was, and with one, the boxes
+  and gaps are narrower.
   """
   attr :left, :list, required: true
   attr :right, :list, required: true
+  attr :middle_in, :list, default: [], doc: "Nodes between the left side and Alternera."
+  attr :middle_out, :list, default: [], doc: "Nodes between Alternera and the right side."
   attr :flows, :list, required: true
   attr :detailed, :boolean, default: true
   attr :label, :string, required: true
@@ -262,90 +280,108 @@ defmodule AlterneraWeb.Components.Picture do
     default: nil,
     doc: "The id of the node or chip selected: what it connects to is lit, the rest dimmed."
 
+  @hub_w 190
+  @chip_w 150
+
   def landscape(assigns) do
-    {left, flows, right} = untangle(assigns.left, assigns.flows, assigns.right)
+    in_ids = MapSet.new(assigns.middle_in, & &1.id)
+    out_ids = MapSet.new(assigns.middle_out, & &1.id)
+
+    chips =
+      Enum.map(assigns.flows, fn flow ->
+        Map.merge(flow, %{
+          comes_through:
+            if(MapSet.member?(in_ids, flow[:comes_through]), do: flow[:comes_through]),
+          goes_through: if(MapSet.member?(out_ids, flow[:goes_through]), do: flow[:goes_through])
+        })
+      end)
+
+    {left, flows, right} = untangle(assigns.left, chips, assigns.right)
+    flows = group_through(flows)
+    g = columns(Enum.any?(flows, & &1.comes_through), Enum.any?(flows, & &1.goes_through))
+    g = Map.put(g, :chip_x, g.hub_x + 20)
     assigns = assign(assigns, left: left, flows: flows, right: right)
-    rows = Enum.max([length(assigns.left), length(assigns.right), length(assigns.flows), 1])
+
+    rows = Enum.max([length(left), length(right), length(flows), 1])
     height = max(392, rows * 84 + 56)
     pitch = fn count -> (height - 60) / max(count, 1) end
 
-    place = fn nodes, x ->
+    place = fn nodes, x, w ->
       step = pitch.(length(nodes))
 
       nodes
       |> Enum.with_index()
       |> Enum.map(fn {node, index} ->
         y = round(40 + step * index + (step - 60) / 2)
-        Map.merge(node, %{x: x, y: y, cy: y + 30})
+        Map.merge(node, %{x: x, y: y, w: w, h: 60, ty: y, cy: y + 30})
       end)
     end
 
-    left = place.(assigns.left, 30)
-    right = place.(assigns.right, 780)
-    chip_step = pitch.(length(assigns.flows))
+    left = place.(left, g.left_x, g.left_w)
+    right = place.(right, g.right_x, g.right_w)
+    chip_step = pitch.(length(flows))
 
     flows =
-      assigns.flows
+      flows
       |> Enum.with_index()
       |> Enum.map(fn {flow, index} ->
         y = round(40 + chip_step * index + (chip_step - 32) / 2)
         Map.merge(flow, %{y: y, cy: y + 16})
       end)
 
-    at = Map.new(left ++ right, &{&1.id, &1})
+    boxes_in = boxes(flows, :comes_through, assigns.middle_in, g[:in_x], g[:in_w])
+    boxes_out = boxes(flows, :goes_through, assigns.middle_out, g[:out_x], g[:out_w])
+    at_left = Map.new(left, &{&1.id, &1})
+    at_right = Map.new(right, &{&1.id, &1})
+    box_in = for box <- boxes_in, chip <- box.chips, into: %{}, do: {chip, box}
+    box_out = for box <- boxes_out, chip <- box.chips, into: %{}, do: {chip, box}
 
     edges =
-      Enum.flat_map(flows, fn flow ->
-        ins =
-          for id <- flow[:from] || [], node <- List.wrap(at[id]) do
-            %{
-              d: "M220 #{node.cy} C310 #{node.cy}, 330 #{flow.cy}, 425 #{flow.cy}",
-              flow: flow.id,
-              node: node.id,
-              planned: flow[:planned],
-              made: flow[:made],
-              label: flow[:labels] && flow.labels[id],
-              lx: 322,
-              ly: div(node.cy + flow.cy, 2) - 6,
-              arrow: nil
-            }
-          end
+      Enum.flat_map(boxes_in, &into_box(&1, flows, at_left, g)) ++
+        Enum.flat_map(flows, &flow_edges(&1, at_left, at_right, {box_in, box_out}, g)) ++
+        Enum.flat_map(boxes_out, &out_of_box(&1, flows, at_right, g))
 
-        outs =
-          for id <- flow[:to] || [], node <- List.wrap(at[id]) do
-            %{
-              d: "M575 #{flow.cy} C670 #{flow.cy}, 690 #{node.cy}, 772 #{node.cy}",
-              flow: flow.id,
-              node: node.id,
-              planned: flow[:planned],
-              made: flow[:made],
-              label: flow[:labels] && flow.labels[id],
-              lx: 678,
-              ly: div(node.cy + flow.cy, 2) - 6,
-              arrow: "M772 #{node.cy - 6} l10 6 l-10 6 z"
-            }
-          end
-
-        ins ++ outs
-      end)
-
-    lit = lit(assigns.selected, left, right, flows)
+    lit =
+      lit(assigns.selected, %{
+        left: left,
+        right: right,
+        boxes: boxes_in ++ boxes_out,
+        flows: flows
+      })
 
     assigns =
       assign(assigns,
         height: height,
-        nodes: left ++ right,
+        nodes: left ++ right ++ boxes_in ++ boxes_out,
         chips: flows,
         edges: edges,
         lit: lit,
+        hub_x: g.hub_x,
+        hub_mid: g.hub_x + div(@hub_w, 2),
+        chip_x: g.chip_x,
+        hub_w: @hub_w,
+        chip_w: @chip_w,
         empty?: assigns.left == [] and assigns.right == []
       )
 
     ~H"""
     <svg data-picture viewBox={"0 0 1000 #{@height}"} role="img" aria-label={@label}>
-      <rect class="alternera-pic-hub" x="405" y="14" width="190" height={@height - 28} rx="18" />
-      <text class="alternera-pic-hub-t" x="500" y="40" text-anchor="middle">ALTERNERA</text>
-      <text :if={@empty?} class="alternera-pic-hint" x="500" y={div(@height, 2)} text-anchor="middle">
+      <rect
+        class="alternera-pic-hub"
+        x={@hub_x}
+        y="14"
+        width={@hub_w}
+        height={@height - 28}
+        rx="18"
+      />
+      <text class="alternera-pic-hub-t" x={@hub_mid} y="40" text-anchor="middle">ALTERNERA</text>
+      <text
+        :if={@empty?}
+        class="alternera-pic-hint"
+        x={@hub_mid}
+        y={div(@height, 2)}
+        text-anchor="middle"
+      >
         {@empty}
       </text>
       <%= for edge <- @edges do %>
@@ -353,7 +389,7 @@ defmodule AlterneraWeb.Components.Picture do
           class="alternera-pic-edge"
           data-planned={edge.planned}
           data-made={edge.made}
-          data-dim={dim?(@lit, {edge.flow, edge.node})}
+          data-dim={dim_any?(@lit, edge.keys)}
           d={edge.d}
         />
         <path
@@ -361,7 +397,7 @@ defmodule AlterneraWeb.Components.Picture do
           class="alternera-pic-arrow"
           data-planned={edge.planned}
           data-made={edge.made}
-          data-dim={dim?(@lit, {edge.flow, edge.node})}
+          data-dim={dim_any?(@lit, edge.keys)}
           d={edge.arrow}
         />
         <text
@@ -392,14 +428,10 @@ defmodule AlterneraWeb.Components.Picture do
             data-dim={dim?(@lit, chip.id)}
             data-selected={@selected == chip.id}
           >
-            <title :if={chip[:title]}>{chip.title}</title>
-            <rect x="425" y={chip.y} width="150" height="32" rx="16" />
-            <text x="500" y={chip.y + 21} text-anchor="middle">
-              {clip(chip[:short] || chip.name, if(chip[:planned], do: 13, else: 20))}{if chip[
-                                                                                           :planned
-                                                                                         ],
-                                                                                         do:
-                                                                                           " · planned"}
+            <title :if={chip[:title] || chip_clipped?(chip)}>{chip[:title] || chip.name}</title>
+            <rect x={@chip_x} y={chip.y} width={@chip_w} height="32" rx="16" />
+            <text x={@chip_x + div(@chip_w, 2)} y={chip.y + 21} text-anchor="middle">
+              {chip_text(chip)}
             </text>
           </g>
         </.maybe_link>
@@ -421,21 +453,21 @@ defmodule AlterneraWeb.Components.Picture do
             data-dim={dim?(@lit, node.id)}
             data-selected={@selected == node.id}
           >
-            <title :if={node[:title]}>{node.title}</title>
-            <rect class="box" x={node.x} y={node.y} width="190" height="60" rx="12" />
+            <title :if={node[:title] || clipped?(node)}>{node[:title] || node.name}</title>
+            <rect class="box" x={node.x} y={node.y} width={node.w} height={node.h} rx="12" />
             <%= if node[:picture] do %>
               <.svg_avatar
                 picture={node.picture}
                 id={"land-#{node.x}-#{node.y}"}
                 x={node.x + 12}
-                y={node.y + 14}
+                y={node.ty + 14}
                 size={32}
               />
             <% else %>
               <rect
                 class="alternera-pic-badge"
                 x={node.x + 12}
-                y={node.y + 14}
+                y={node.ty + 14}
                 width="32"
                 height="32"
                 rx="8"
@@ -443,26 +475,33 @@ defmodule AlterneraWeb.Components.Picture do
               <text
                 class="alternera-pic-badge-t"
                 x={node.x + 28}
-                y={node.y + 35}
+                y={node.ty + 35}
                 text-anchor="middle"
               >
                 {node.badge}
               </text>
             <% end %>
+            <% lines = name_lines(node.name, name_room(node)) %>
             <text
+              :for={{line, i} <- Enum.with_index(lines)}
               class="alternera-pic-name"
               x={node.x + 56}
-              y={if(@detailed, do: node.y + 27, else: node.y + 35)}
+              y={name_y(@detailed, length(lines), node.ty) + 15 * i}
             >
-              {clip(node.name, 17)}
+              {line}
             </text>
-            <text :if={@detailed} class="alternera-pic-sub" x={node.x + 56} y={node.y + 44}>
+            <text
+              :if={@detailed}
+              class="alternera-pic-sub"
+              x={node.x + 56}
+              y={if(length(lines) == 1, do: node.ty + 44, else: node.ty + 52)}
+            >
               {node[:sub]}
             </text>
             <circle
               :if={node[:warn]}
               class="alternera-pic-warn"
-              cx={node.x + 176}
+              cx={node.x + node.w - 14}
               cy={node.y + 14}
               r="5"
             >
@@ -474,13 +513,286 @@ defmodule AlterneraWeb.Components.Picture do
           :if={@detailed && node[:owners] not in [nil, []]}
           id={"land-owner-#{node.x}-#{node.y}"}
           owners={node.owners}
-          right={node.x + 182}
-          y={node.y + 48}
+          right={node.x + node.w - 8}
+          y={node.ty + 48}
           max={3}
         />
       <% end %>
     </svg>
     """
+  end
+
+  # How many characters of a box's name fit: it starts 56 in, after the
+  # badge, keeps 12 clear of the right edge, and a character of the 14px
+  # semibold name is about 7.5 wide.
+  defp name_room(node), do: div((node.w - 56 - 12) * 2, 15)
+
+  # A name that does not fit on one line also goes in the box's title,
+  # whole, for the pointer and screen readers.
+  defp clipped?(node), do: String.length(node.name || "") > name_room(node)
+
+  # A box's name on one line when it fits, else broken at a word onto two,
+  # the second cut if it is still too long; a first word that does not fit
+  # is cut on one line.
+  defp name_lines(name, room) do
+    name = name || ""
+
+    if String.length(name) <= room do
+      [name]
+    else
+      {first, rest} =
+        name
+        |> String.split(" ", trim: true)
+        |> Enum.reduce({[], []}, fn word, {first, rest} ->
+          line = Enum.join(first ++ [word], " ")
+
+          if rest == [] and String.length(line) <= room,
+            do: {first ++ [word], rest},
+            else: {first, rest ++ [word]}
+        end)
+
+      case first do
+        [] -> [clip(name, room)]
+        _ -> [Enum.join(first, " "), clip(Enum.join(rest, " "), room)]
+      end
+    end
+  end
+
+  # The first name line's baseline: one line where it always was, two a
+  # little higher so the role (detailed) still fits under them.
+  defp name_y(true, 1, ty), do: ty + 27
+  defp name_y(false, 1, ty), do: ty + 35
+  defp name_y(true, _two, ty), do: ty + 21
+  defp name_y(false, _two, ty), do: ty + 28
+
+  defp chip_clipped?(chip),
+    do: String.length(chip[:short] || chip.name || "") > if(chip[:planned], do: 11, else: 20)
+
+  defp chip_text(chip) do
+    if chip[:planned],
+      do: clip(chip[:short] || chip.name, 11) <> " · planned",
+      else: clip(chip[:short] || chip.name, 20)
+  end
+
+  # The columns' x and width, by which middle columns are drawn. Without
+  # one the picture is the one it always was; with one, boxes and gaps are
+  # narrower to make room.
+  defp columns(false, false),
+    do: %{left_x: 30, left_w: 190, right_x: 780, right_w: 190, hub_x: 405}
+
+  defp columns(true, false),
+    do: %{left_x: 20, left_w: 160, in_x: 270, in_w: 150, hub_x: 450, right_x: 800, right_w: 170}
+
+  defp columns(false, true),
+    do: %{left_x: 30, left_w: 170, hub_x: 360, out_x: 580, out_w: 150, right_x: 820, right_w: 160}
+
+  defp columns(true, true) do
+    %{
+      left_x: 10,
+      left_w: 150,
+      in_x: 230,
+      in_w: 130,
+      hub_x: 390,
+      out_x: 610,
+      out_w: 130,
+      right_x: 830,
+      right_w: 150
+    }
+  end
+
+  # The chips of each middle node moved together: the chips that come
+  # through one node make a block where the first of them is (every other
+  # chip a block of its own), the blocks whose chips go out through one
+  # node move to the first block that does, and in a block the chips are
+  # sorted by the node they go out through. A chip with neither keeps its
+  # order. When both sides cannot be kept together, `boxes/5` draws a node
+  # once per run of its chips, so no line passes behind it.
+  defp group_through(flows) do
+    if Enum.all?(flows, &(is_nil(&1.comes_through) and is_nil(&1.goes_through))) do
+      flows
+    else
+      keys =
+        flows
+        |> Enum.with_index()
+        |> Enum.map(fn {flow, index} -> flow.comes_through || {:own, index} end)
+
+      grouped = keys |> Enum.zip(flows) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      blocks = keys |> Enum.uniq() |> Enum.map(&grouped[&1])
+
+      first_out =
+        blocks
+        |> Enum.with_index()
+        |> Enum.flat_map(fn {block, i} ->
+          for f <- block, f.goes_through, do: {f.goes_through, i}
+        end)
+        |> Enum.reverse()
+        |> Map.new()
+
+      out_rank = fn flow ->
+        if flow.goes_through, do: {0, first_out[flow.goes_through]}, else: {1, 0}
+      end
+
+      blocks
+      |> Enum.with_index()
+      |> Enum.sort_by(fn {block, i} ->
+        outs = for f <- block, f.goes_through, do: first_out[f.goes_through]
+        {if(outs == [], do: i, else: Enum.min(outs)), i}
+      end)
+      |> Enum.flat_map(fn {block, _i} -> Enum.sort_by(block, out_rank) end)
+    end
+  end
+
+  # The boxes of a middle column: one per run of chips that pass the same
+  # node (`key`), spanning their rows, 14 above and below; `chips` are
+  # their ids.
+  defp boxes(_flows, _key, _nodes, nil, _w), do: []
+
+  defp boxes(flows, key, nodes, x, w) do
+    by_id = Map.new(nodes, &{&1.id, &1})
+
+    flows
+    |> Enum.chunk_by(&Map.get(&1, key))
+    |> Enum.filter(&Map.get(hd(&1), key))
+    |> Enum.map(fn run ->
+      top = hd(run).y - 14
+      h = List.last(run).y + 32 + 14 - top
+
+      Map.merge(by_id[Map.get(hd(run), key)], %{
+        x: x,
+        y: top,
+        w: w,
+        h: h,
+        ty: top + div(h - 60, 2),
+        cy: top + div(h, 2),
+        chips: Enum.map(run, & &1.id)
+      })
+    end)
+  end
+
+  # The lines from the senders into a box on the way in: one per sender,
+  # whatever the number of its chips behind it.
+  defp into_box(box, flows, at_left, g) do
+    chips = Enum.filter(flows, &(&1.id in box.chips))
+    gap = g.left_x + g.left_w
+    to = g.in_x - 10
+
+    for node <- Enum.uniq(for chip <- chips, id <- chip[:from] || [], n = at_left[id], do: n) do
+      joined = Enum.filter(chips, &(node.id in (&1[:from] || [])))
+
+      %{
+        edge(
+          nil,
+          "M#{gap} #{node.cy} C#{gap + 40} #{node.cy}, #{gap + 40} #{box.cy}, #{to} #{box.cy}",
+          nil
+        )
+        | keys: Enum.map(joined, &{&1.id, node.id}),
+          planned: Enum.all?(joined, & &1[:planned]),
+          arrow: "M#{to} #{box.cy - 6} l10 6 l-10 6 z"
+      }
+    end
+  end
+
+  # The lines from a box on the way out to its receivers: one per receiver.
+  defp out_of_box(box, flows, at_right, g) do
+    chips = Enum.filter(flows, &(&1.id in box.chips))
+    from = g.out_x + g.out_w
+    tip = g.right_x - 8
+
+    for node <- Enum.uniq(for chip <- chips, id <- chip[:to] || [], n = at_right[id], do: n) do
+      joined = Enum.filter(chips, &(node.id in (&1[:to] || [])))
+
+      %{
+        edge(
+          nil,
+          "M#{from} #{box.cy} C#{from + 45} #{box.cy}, #{from + 45} #{node.cy}, #{tip} #{node.cy}",
+          nil
+        )
+        | keys: Enum.map(joined, &{&1.id, node.id}),
+          planned: Enum.all?(joined, & &1[:planned]),
+          arrow: "M#{tip} #{node.cy - 6} l10 6 l-10 6 z"
+      }
+    end
+  end
+
+  defp flow_edges(flow, at_left, at_right, {box_in, box_out}, g),
+    do:
+      in_edges(flow, at_left, box_in[flow.id], g) ++
+        out_edges(flow, at_right, box_out[flow.id], g)
+
+  # The lines into a chip: one from its box, or one from each sender,
+  # turning in the gap before the middle column when there is one.
+  defp in_edges(flow, _at_left, %{} = box, g),
+    do: [edge(flow, "M#{g.in_x + g.in_w} #{flow.cy} L#{g.chip_x} #{flow.cy}", box.id)]
+
+  defp in_edges(flow, at_left, nil, g) do
+    left_end = g.left_x + g.left_w
+
+    for id <- flow[:from] || [], node <- List.wrap(at_left[id]) do
+      {d, lx} =
+        if Map.has_key?(g, :in_x),
+          do:
+            {"M#{left_end} #{node.cy} C#{left_end + 40} #{node.cy}, #{left_end + 40} #{flow.cy}, " <>
+               "#{g.in_x - 10} #{flow.cy} L#{g.chip_x} #{flow.cy}", left_end + 45},
+          else:
+            {"M#{left_end} #{node.cy} C#{left_end + 90} #{node.cy}, #{left_end + 110} #{flow.cy}, #{g.chip_x} #{flow.cy}",
+             left_end + 102}
+
+      %{edge(flow, d, node.id) | lx: lx, ly: div(node.cy + flow.cy, 2) - 6}
+    end
+  end
+
+  # The lines out of a chip: one into its box, or one to each receiver,
+  # straight past the middle column when there is one and turning after it.
+  defp out_edges(flow, _at_right, %{} = box, g) do
+    chip_end = g.chip_x + @chip_w
+    to = g.out_x - 10
+
+    [
+      %{
+        edge(flow, "M#{chip_end} #{flow.cy} L#{to} #{flow.cy}", box.id)
+        | arrow: "M#{to} #{flow.cy - 6} l10 6 l-10 6 z"
+      }
+    ]
+  end
+
+  defp out_edges(flow, at_right, nil, g) do
+    chip_end = g.chip_x + @chip_w
+    tip = g.right_x - 8
+
+    for id <- flow[:to] || [], node <- List.wrap(at_right[id]) do
+      {d, lx} =
+        if Map.has_key?(g, :out_x) do
+          turn = g.out_x + g.out_w + 10
+
+          {"M#{chip_end} #{flow.cy} L#{turn} #{flow.cy} C#{turn + 40} #{flow.cy}, " <>
+             "#{turn + 40} #{node.cy}, #{tip} #{node.cy}", turn + 36}
+        else
+          {"M#{chip_end} #{flow.cy} C#{chip_end + 95} #{flow.cy}, #{chip_end + 115} #{node.cy}, #{tip} #{node.cy}",
+           chip_end + 103}
+        end
+
+      %{
+        edge(flow, d, node.id)
+        | lx: lx,
+          ly: div(node.cy + flow.cy, 2) - 6,
+          arrow: "M#{tip} #{node.cy - 6} l10 6 l-10 6 z"
+      }
+    end
+  end
+
+  # One line of `flow` to `node_id`; `flow` nil for a line several chips
+  # share, whose keys and state the caller sets.
+  defp edge(flow, d, node_id) do
+    %{
+      d: d,
+      keys: if(flow, do: [{flow.id, node_id}], else: []),
+      planned: flow && flow[:planned],
+      made: flow && flow[:made],
+      label: flow && flow[:labels] && flow.labels[node_id],
+      lx: nil,
+      ly: nil,
+      arrow: nil
+    }
   end
 
   # A system's owners as overlapping round pictures, up to `max` and then
@@ -681,47 +993,67 @@ defmodule AlterneraWeb.Components.Picture do
 
   # What a selection lights: `nil` with nothing selected (or a selection no
   # longer drawn), else the set of node ids, chip ids and `{chip, node}`
-  # edges on its paths. A chip lights all its lines. A node lights the chips
-  # it has a line to; through them, a caller lights the systems they reach
-  # and a system the callers that reach them, but not the chips' other
-  # lines on its own side (a chip's calls are not split by caller and
-  # system, so those would claim more than is known).
-  defp lit(nil, _left, _right, _flows), do: nil
+  # edges on its paths. A chip lights all its lines, its middle nodes
+  # included. A node lights the chips it has a line to; through them, a
+  # caller lights the systems they reach and a system the callers that
+  # reach them, but not the chips' other lines on its own side (a chip's
+  # calls are not split by caller and system, so those would claim more
+  # than is known), and the middle nodes the chips pass. A middle node
+  # lights its chips and both their ends. A node drawn in several columns
+  # lights what each of them does.
+  defp lit(nil, _columns), do: nil
 
-  defp lit(id, left, right, flows) do
-    left_ids = MapSet.new(left, & &1.id)
-    right_ids = MapSet.new(right, & &1.id)
+  defp lit(id, %{left: left, right: right, boxes: boxes, flows: flows}) do
+    in? = fn nodes -> Enum.any?(nodes, &(&1.id == id)) end
 
     cond do
       chip = Enum.find(flows, &(&1.id == id)) ->
-        ends = ends(chip, :from) ++ ends(chip, :to)
+        ends =
+          ends(chip, :from) ++ ends(chip, :to) ++ through(chip)
+
         MapSet.new([id | ends] ++ Enum.map(ends, &{id, &1}))
 
-      MapSet.member?(left_ids, id) ->
-        lit_node(id, flows, :from, :to)
-
-      MapSet.member?(right_ids, id) ->
-        lit_node(id, flows, :to, :from)
+      in?.(left) or in?.(right) or in?.(boxes) ->
+        [
+          in?.(left) && lit_node(id, Enum.filter(flows, &(id in ends(&1, :from))), [:to]),
+          in?.(right) && lit_node(id, Enum.filter(flows, &(id in ends(&1, :to))), [:from]),
+          in?.(boxes) && lit_node(id, Enum.filter(flows, &(id in through(&1))), [:from, :to])
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.reduce(&MapSet.union/2)
 
       true ->
         nil
     end
   end
 
-  # A node on the `near` side of its chips: the chips, its lines to them,
-  # and their lines and nodes on the `far` side.
-  defp lit_node(id, flows, near, far) do
-    chips = Enum.filter(flows, &(id in ends(&1, near)))
-    far = Enum.flat_map(chips, fn chip -> for to <- ends(chip, far), do: {chip.id, to} end)
-    near = Enum.map(chips, &{&1.id, id})
+  # A node's `chips`: them, its lines to them, and their lines and nodes on
+  # the `far` sides and through their middle nodes.
+  defp lit_node(id, chips, far_sides) do
+    far =
+      for chip <- chips,
+          side <- far_sides,
+          to <- ends(chip, side),
+          do: {chip.id, to}
 
-    MapSet.new([id] ++ Enum.map(chips, & &1.id) ++ near ++ far ++ Enum.map(far, &elem(&1, 1)))
+    via = for chip <- chips, node <- through(chip), node != id, do: {chip.id, node}
+    near = Enum.map(chips, &{&1.id, id})
+    others = Enum.map(far ++ via, &elem(&1, 1))
+
+    MapSet.new([id] ++ Enum.map(chips, & &1.id) ++ near ++ far ++ via ++ others)
   end
 
   defp ends(chip, side), do: chip[side] || []
 
+  defp through(chip), do: Enum.reject([chip[:comes_through], chip[:goes_through]], &is_nil/1)
+
   defp dim?(nil, _key), do: nil
   defp dim?(lit, key), do: not MapSet.member?(lit, key)
+
+  # A line drawn for several chips (a sender's line into a middle node) is
+  # lit when any of them is.
+  defp dim_any?(nil, _keys), do: nil
+  defp dim_any?(lit, keys), do: not Enum.any?(keys, &MapSet.member?(lit, &1))
 
   @doc """
   The owners of a system with its roles loaded (`roles: [person: …]`), for
@@ -747,7 +1079,9 @@ defmodule AlterneraWeb.Components.Picture do
   @doc """
   Mermaid flowchart text for nodes and flows: `nodes` are `{id, name}`,
   `flows` maps with `:id`, `:name`, `:planned`, `:from` and `:to` (node
-  ids). The flows sit in an "Alternera" subgraph; planned edges are dotted.
+  ids) and optionally `:comes_through` and `:goes_through`, the ids of
+  the nodes the flow passes on its way in and out. The flows sit in an
+  "Alternera" subgraph; planned edges are dotted.
   """
   @spec mermaid([{String.t(), String.t()}], [map()]) :: String.t()
   def mermaid(nodes, flows) do
@@ -765,19 +1099,10 @@ defmodule AlterneraWeb.Components.Picture do
       end)
 
     edge_lines =
-      flows
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {flow, index} ->
-        arrow = if flow[:planned], do: "-.->", else: "-->"
-        f = "f#{index + 1}"
-
-        Enum.flat_map(flow[:from] || [], fn id ->
-          if ids[id], do: ["  #{ids[id]} #{arrow} #{f}"], else: []
-        end) ++
-          Enum.flat_map(flow[:to] || [], fn id ->
-            if ids[id], do: ["  #{f} #{arrow} #{ids[id]}"], else: []
-          end)
-      end)
+      mermaid_through_lines(flows, ids) ++
+        (flows
+         |> Enum.with_index()
+         |> Enum.flat_map(fn {flow, index} -> mermaid_edges(flow, "f#{index + 1}", ids) end))
 
     Enum.join(
       ["flowchart LR"] ++
@@ -785,6 +1110,54 @@ defmodule AlterneraWeb.Components.Picture do
         ["  subgraph Alternera"] ++ flow_lines ++ ["  end"] ++ edge_lines,
       "\n"
     )
+  end
+
+  # A flow's lines: from the node it comes through (or each sender) and to
+  # the node it goes through (or each receiver).
+  defp mermaid_edges(flow, f, ids) do
+    arrow = if flow[:planned], do: "-.->", else: "-->"
+    from = mermaid_side(flow[:comes_through], flow[:from], ids)
+    to = mermaid_side(flow[:goes_through], flow[:to], ids)
+
+    for(node <- from, do: "  #{node} #{arrow} #{f}") ++
+      for(node <- to, do: "  #{f} #{arrow} #{node}")
+  end
+
+  # One side of a flow: the middle node it passes, else its systems.
+  defp mermaid_side(through, systems, ids) do
+    case through && ids[through] do
+      nil -> for id <- systems || [], ids[id], do: ids[id]
+      node -> [node]
+    end
+  end
+
+  # The lines between the middle nodes and the systems: a sender's line
+  # into the node a flow comes through, and the line from the node a flow
+  # goes through to a receiver, each once whatever the flows behind it,
+  # dotted only when every one of them is planned.
+  defp mermaid_through_lines(flows, ids) do
+    pairs =
+      Enum.flat_map(flows, fn flow ->
+        ins =
+          if flow[:comes_through] && ids[flow.comes_through],
+            do: for(id <- flow[:from] || [], ids[id], do: {{id, flow.comes_through}, flow}),
+            else: []
+
+        outs =
+          if flow[:goes_through] && ids[flow.goes_through],
+            do: for(id <- flow[:to] || [], ids[id], do: {{flow.goes_through, id}, flow}),
+            else: []
+
+        ins ++ outs
+      end)
+
+    pairs
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort_by(fn {{a, b}, _} -> {ids[a], ids[b]} end)
+    |> Enum.map(fn {{a, b}, chips} ->
+      arrow = if Enum.all?(chips, & &1[:planned]), do: "-.->", else: "-->"
+      "  #{ids[a]} #{arrow} #{ids[b]}"
+    end)
   end
 
   defp escape(text), do: String.replace(text, "\"", "'")

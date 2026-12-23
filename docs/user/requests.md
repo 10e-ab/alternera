@@ -62,12 +62,33 @@ phone, a list above the page). **The request** holds what was asked:
 - **Systems and data**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
   [systems](systems.md) you already have; the part each plays (**Sends**,
-  **Receives**, **Looked up**, **Other**) is a click away and decides where
-  it sits in the picture. Each system's card says where it is reached and
-  who owns it. **What happens, flow by flow** has one row per thing
-  Alternera is to do, and **Data that moves** one row per kind of data,
-  with its sensitivity. The answers whose section is **Systems and data**
-  follow them.
+  **Receives**, **Looked up**, **In between**, **Takes part**) is a click
+  away and decides where it sits in the picture: senders on the left, the
+  rest on the right, and the systems in between (a message queue the data
+  waits in on its way, say) in a column of their own beside Alternera:
+  left of it for what comes in through them, right of it for what goes
+  out through them. Each system's card
+  says where it is reached and who owns it. **What happens, flow by flow**
+  has one row per thing Alternera is to do, and **Data that moves** one
+  row per kind of data, with its sensitivity. The answers whose section
+  is **Systems and data** follow them.
+
+  Under each flow's name, its path: where it starts, what it comes in
+  through, where it goes out through and where it ends, each picked from
+  the request's systems. Left at **Every sender** and **Every system it
+  reaches**, the flow joins all of them in the picture; picked, it is
+  drawn only to those. **Alternera itself** at either end is a flow that
+  starts or ends in Alternera, such as a report a scheduled pipeline
+  sends. A flow that passes a system in between is drawn through that
+  system's box on its side of Alternera, on the way in, on the way out or
+  both; the others go straight, above or below the box. **Pipeline** links the flow to the pipeline that runs it: until
+  then it is **New** and drawn dashed as planned, after it **Built** and
+  drawn solid, and the picture's key says which of the two it shows. A
+  flow that names a system taken out of the request, or one that plays
+  another part (a system in between as where it starts or ends, or one
+  not in between as what it passes), says **Not drawn** with the
+  reason under its path, and that line is left out of the picture until
+  it is put right.
 - **Technical details**: the answers whose section is **Technical
   details**.
 
@@ -297,7 +318,8 @@ dates), then the answers under the three tabs, `## The request`,
 answers as `key: value` lines and its long answers as sections, then
 `## Unanswered`, the questions with no answer yet and the tab each is on,
 which an agent is told to ask about rather than guess, then the
-systems with their parts, the flows, the data that moves, the result and
+systems with their parts, the flows (each with its path and whether it
+is built or planned), the data that moves, the result and
 the history. It is built from the saved version, never from a draft
 change: save a version and the brief changes.
 

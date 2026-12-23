@@ -314,13 +314,51 @@ start when none beats it; equal heights keep the earlier order). A box with
 no line, a quiet system or `+N more`, stays at the bottom. The Mermaid text
 keeps the filter's order.
 
+`Picture.landscape/1` also takes `middle_in` and `middle_out`, nodes
+drawn in a column of their own between the left side and Alternera and
+between Alternera and the right side (a request's systems in between,
+<<intakes>>; the Systems page passes neither). A chip with
+`:comes_through`, a `middle_in` node's id, is reached through it: one
+line per sender and node, whatever the chips behind it, then one
+straight line from the node's right edge to each of its chips. A chip
+with `:goes_through` runs straight from the hub into its `middle_out`
+node, and one line goes from the node to each receiver. A system used on
+both sides is drawn once in each column; no line runs back across the
+hub. After the sweeps the chips are grouped: those that come through
+the same node together, the groups that share an out node next to each
+other, and within a group by out node. A node is drawn once per run of
+consecutive chips that pass it, spanning their rows, 14 above and below.
+The other lines turn in the gap beside a middle column and run straight
+at their chip's height, so none passes behind a middle node. A middle
+column is there only when some chip uses it, and only then do the
+columns narrow (x and width of each box):
+
+[cols="2,1,1,1,1,1"]
+|===
+| Columns | Left | In | Hub | Out | Right
+
+| neither (the geometry above) | 30, 190 | | 405 | | 780, 190
+| in only | 20, 160 | 270, 150 | 450 | | 800, 170
+| out only | 30, 170 | | 360 | 580, 150 | 820, 160
+| both | 10, 150 | 230, 130 | 390 | 610, 130 | 830, 150
+|===
+
+With no middle column the output is byte for byte the one without the
+middle attributes. The Mermaid text draws a sender into an in node and
+an out node into a receiver once each (dotted only when every flow on
+that line is planned), an in node into each of its flows and each flow
+into its out node.
+
 On the Systems page a click on a node or chip selects it
 (`select_event`, `SystemsLive`'s `map_selected`) instead of following
 its link; a group still opens. `Picture.landscape/1` lights the
 selection's paths and marks everything else `data-dim`: a chip lights all
-its lines; a node lights its chips and, through them, the nodes on the
-far side, but not those chips' other lines on its own side, since a chip's
-calls are not split by caller and system. The panel beside the map
+its lines, the middle nodes it passes included; a node lights its
+chips and, through them, the nodes on the far side and the middle nodes
+they pass, but not those chips' other lines on its own side, since a
+chip's calls are not split by caller and system; a middle node lights
+its chips and both their ends. A line into or out of a middle node,
+drawn once for several chips, is lit when any of them is. The panel beside the map
 (`SystemsLive.map_selection/2`) shows the box's calls, failures, hover
 lines and owners and links to its page; a second click, Escape or the
 close button lets go, and a change of filter clears it.

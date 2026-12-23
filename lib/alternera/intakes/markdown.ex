@@ -16,8 +16,10 @@ defmodule Alternera.Intakes.Markdown do
 
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.FlowPath
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Versions
   alias Alternera.SystemActor
@@ -56,7 +58,7 @@ defmodule Alternera.Intakes.Markdown do
       answers(shown, intake.answers, removed),
       unanswered(shown, intake.answers),
       systems(intake, names),
-      flows(intake),
+      flows(intake, names),
       data_rows(intake),
       coming(versions.coming, fields),
       version_list(versions.saved),
@@ -195,29 +197,35 @@ defmodule Alternera.Intakes.Markdown do
     "sends" => "sends",
     "receives" => "receives",
     "looked_up" => "is looked up",
+    "between" => "is in between",
     "other" => "takes part"
   }
 
   defp systems(%{systems: [_ | _] = systems}, names) do
     "## Systems\n\n" <>
       Enum.map_join(systems, "", fn system ->
-        name = Map.get(names, system["id"], "(removed)")
+        name = Map.get(names, system["id"], Owners.removed_system())
         "- #{escape(name)}: #{Map.get(@role_words, system["role"], "takes part")}\n"
       end)
   end
 
   defp systems(_intake, _names), do: nil
 
-  defp flows(%{flows: [_ | _] = flows}) do
+  # Each flow with its path and whether it is built yet.
+  defp flows(%{flows: [_ | _] = flows} = intake, names) do
+    systems = Owners.flow_systems(intake, names)
+
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->
         starts = if flow["starts_when"], do: "When #{escape(flow["starts_when"])}: ", else: ""
         does = if flow["does"], do: " " <> escape(flow["does"]), else: ""
-        "- #{starts}**#{escape(flow["name"])}**.#{does}\n"
+        state = if FlowPath.built?(flow), do: "built", else: "planned"
+        path = escape(FlowPath.path_words(flow, systems))
+        "- #{starts}**#{escape(flow["name"])}** (#{path}; #{state}).#{does}\n"
       end)
   end
 
-  defp flows(_intake), do: nil
+  defp flows(_intake, _names), do: nil
 
   defp data_rows(%{data_rows: [_ | _] = rows}) do
     "## Data that moves\n\n| What | From | To | Sensitivity | Note |\n|---|---|---|---|---|\n" <>

@@ -375,7 +375,13 @@
                 Turn what was asked into what will be built. The requester sees the picture and the estimate; the flow table is yours.
                 <.help_link topic={:request_scope} />
               </p>
-              <% picture = picture(systems, @request.flows, &href.("/systems/#{&1}")) %>
+              <% picture =
+                picture(
+                  systems,
+                  @view.flows,
+                  &href.("/systems/#{&1}"),
+                  "What will be built: the systems and the flows between them"
+                ) %>
               <Picture.picture_card
                 id="scope-picture"
                 name={"scope-#{@request.id}"}
@@ -383,81 +389,33 @@
               >
                 <Picture.landscape
                   left={picture.left}
+                  middle_in={picture.middle_in}
+                  middle_out={picture.middle_out}
                   right={picture.right}
                   flows={picture.flows}
-                  label="What will be built: the systems and the flows between them"
+                  label={picture.label}
                 />
-                <:legend><span><i data-planned></i>To be built</span></:legend>
+                <:legend><.picture_legend picture={picture} /></:legend>
               </Picture.picture_card>
 
               <h2 class="alternera-page-h2">Flows</h2>
-              <div class="alternera-card" style="overflow-x:auto">
-                <table class="alternera-table" id="scope-flows">
-                  <thead>
-                    <tr>
-                      <th>Starts when</th><th>Flow</th><th>What it does and calls</th><th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr :if={@request.flows == []}>
-                      <td colspan="4" class="alternera-page-note">
-                        No flows yet. Add one per thing Alternera does.
-                      </td>
-                    </tr>
-                    <tr
-                      :for={{flow, index} <- Enum.with_index(@request.flows)}
-                      id={"scope-flow-#{index}"}
-                    >
-                      <td>{flow["starts_when"]}</td>
-                      <td>
-                        <strong>{flow["name"]}</strong>
-                        <span class="alternera-pill alternera-pill-blue">New</span>
-                      </td>
-                      <td>{flow["does"]}</td>
-                      <td class="text-right">
-                        <button
-                          type="button"
-                          class="alternera-icon-btn"
-                          aria-label={"Remove the flow #{flow["name"]}"}
-                          phx-click="plan_remove_flow"
-                          phx-value-index={index}
-                        >
-                          <.icon name="hero-x-mark" class="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <form
+              <.flow_table
+                id="scope-flows"
+                row_id="scope-flow"
+                flows={@view.flows}
+                systems={systems}
+                pipelines={@pipelines}
+                pick_event="plan_pick_flow"
+                remove_event="plan_remove_flow"
+                empty="No flows yet. Add one per thing Alternera does."
+              />
+              <.add_flow_form
                 id="scope-add-flow"
-                phx-submit="plan_add_flow"
-                class="alternera-page-add flex flex-wrap items-center gap-2"
-              >
-                <input
-                  name="flow[starts_when]"
-                  class="alternera-input-sm w-56"
-                  placeholder="Starts when…"
-                  aria-label="Starts when"
-                />
-                <input
-                  name="flow[name]"
-                  class="alternera-input-sm w-40"
-                  placeholder="Flow name"
-                  aria-label="Flow name"
-                />
-                <input
-                  name="flow[does]"
-                  class="alternera-input-sm grow"
-                  placeholder="What it does and calls"
-                  aria-label="What it does"
-                />
-                <button
-                  type="submit"
-                  id="scope-add-flow-button"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                >Add a flow</button>
-              </form>
+                event="plan_add_flow"
+                button_id="scope-add-flow-button"
+                systems={systems}
+                pipelines={@pipelines}
+              />
 
               <h2 class="alternera-page-h2">Estimate</h2>
               <div class="alternera-card alternera-review-card" id="scope-estimate">
@@ -797,7 +755,13 @@
 
             <%!-- SYSTEMS AND DATA --%>
             <section :if={@tab == "systems"} id="request-systems">
-              <% picture = picture(systems, @view.flows, &href.("/systems/#{&1}")) %>
+              <% picture =
+                picture(
+                  systems,
+                  @view.flows,
+                  &href.("/systems/#{&1}"),
+                  "The systems of this request and how data moves between them"
+                ) %>
               <Picture.picture_card
                 id="request-picture"
                 name={"request-#{@request.id}"}
@@ -806,11 +770,13 @@
               >
                 <Picture.landscape
                   left={picture.left}
+                  middle_in={picture.middle_in}
+                  middle_out={picture.middle_out}
                   right={picture.right}
                   flows={picture.flows}
-                  label="The systems of this request and how data moves between them"
+                  label={picture.label}
                 />
-                <:legend><span><i data-planned></i>This request</span></:legend>
+                <:legend><.picture_legend picture={picture} /></:legend>
               </Picture.picture_card>
 
               <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
@@ -928,72 +894,24 @@
               <p class="alternera-page-sub">
                 One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows.
               </p>
-              <div class="alternera-card" style="overflow:hidden">
-                <table class="alternera-table" id="request-flows">
-                  <thead>
-                    <tr>
-                      <th>Starts when</th><th>Flow</th><th>What it does and calls</th><th :if={
-                        editable
-                      }>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr :if={@view.flows == []}>
-                      <td colspan="4" class="alternera-page-note">No flows yet.</td>
-                    </tr>
-                    <tr
-                      :for={{flow, index} <- Enum.with_index(@view.flows)}
-                      id={"request-flow-#{index}"}
-                    >
-                      <td>{flow["starts_when"]}</td>
-                      <td><strong>{flow["name"]}</strong></td>
-                      <td>{flow["does"]}</td>
-                      <td :if={editable} class="text-right">
-                        <button
-                          type="button"
-                          class="alternera-icon-btn"
-                          aria-label="Remove this flow"
-                          phx-click="remove_flow"
-                          phx-value-index={index}
-                        >
-                          <.icon name="hero-x-mark" class="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <form
+              <.flow_table
+                id="request-flows"
+                row_id="request-flow"
+                flows={@view.flows}
+                systems={systems}
+                pipelines={@pipelines}
+                editable={editable}
+                pick_event="pick_flow"
+                remove_event="remove_flow"
+              />
+              <.add_flow_form
                 :if={editable}
                 id="request-add-flow"
-                phx-submit="add_flow"
-                class="alternera-page-add flex flex-wrap items-center gap-2"
-              >
-                <input
-                  name="flow[starts_when]"
-                  class="alternera-input-sm w-56"
-                  placeholder="Starts when…"
-                  aria-label="Starts when"
-                />
-                <input
-                  name="flow[name]"
-                  class="alternera-input-sm w-40"
-                  placeholder="Flow name"
-                  aria-label="Flow name"
-                />
-                <input
-                  name="flow[does]"
-                  class="alternera-input-sm grow"
-                  placeholder="What it does and calls"
-                  aria-label="What it does"
-                />
-                <button
-                  type="submit"
-                  id="add-flow"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                >Add a flow</button>
-              </form>
+                event="add_flow"
+                button_id="add-flow"
+                systems={systems}
+                pipelines={@pipelines}
+              />
 
               <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
                 Data that moves <% deciders = deciders_of(@request, @asks, "_data_rows") %>

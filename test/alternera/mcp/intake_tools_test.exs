@@ -79,6 +79,99 @@ defmodule Alternera.Mcp.IntakeToolsTest do
              run(:list_intakes, %{requester: "me", status: "submitted"}, ctx.tenant, viewer)
   end
 
+  test "update_intake takes a flow's ends, the system in between and its pipeline", ctx do
+    {:ok, shop} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "shop", name: "Shop"}, [])
+    {:ok, queue} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "queue", name: "Queue"}, [])
+    {:ok, erp} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [])
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
+
+    {:ok, %{id: id}} =
+      run(:start_intake, %{type: "request", title: "Orders"}, ctx.tenant, ctx.admin)
+
+    assert {:ok, _} =
+             run(
+               :update_intake,
+               %{
+                 intake: id,
+                 systems: [
+                   %{"id" => shop.id, "role" => "sends"},
+                   %{"id" => queue.id, "role" => "between"},
+                   %{"id" => erp.id, "role" => "receives"}
+                 ],
+                 flows: [
+                   %{
+                     "name" => "Order batch",
+                     "from" => shop.id,
+                     "comes_through" => queue.id,
+                     "goes_through" => " ",
+                     "to" => [erp.id, " ", erp.id],
+                     "pipeline_id" => to_string(pipeline.id)
+                   },
+                   %{"name" => "Plain", "from" => [""], "to" => [], "comes_through" => ""},
+                   %{
+                     "name" => "Report",
+                     "from" => [],
+                     "goes_through" => queue.id,
+                     "to" => [shop.id]
+                   }
+                 ]
+               },
+               ctx.tenant,
+               ctx.admin
+             )
+
+    # One id is a list of one, blanks and repeats go; an end of only blanks
+    # is left out (every sender), an empty one kept (Alternera itself).
+    {:ok, %{flows: flows}} = run(:get_intake, %{intake: id}, ctx.tenant, ctx.admin)
+
+    assert flows == [
+             %{
+               "name" => "Order batch",
+               "from" => [shop.id],
+               "comes_through" => queue.id,
+               "to" => [erp.id],
+               "pipeline_id" => to_string(pipeline.id)
+             },
+             %{"name" => "Plain", "to" => []},
+             %{"name" => "Report", "from" => [], "goes_through" => queue.id, "to" => [shop.id]}
+           ]
+
+    assert {:error, error} =
+             run(
+               :update_intake,
+               %{intake: id, systems: [%{"id" => shop.id, "role" => "middle"}]},
+               ctx.tenant,
+               ctx.admin
+             )
+
+    assert inspect(error) =~ "between"
+
+    # A pipeline new to the flows must be the tenant's: one of another
+    # tenant, or none at all, would mark the flow built.
+    elsewhere = PipelineFactory.insert_pipeline(%{tenant_id: TestHelpers.create_tenant().id})
+
+    for stranger <- [to_string(elsewhere.id), Ecto.UUID.generate(), "not-an-id"] do
+      assert {:error, error} =
+               run(
+                 :update_intake,
+                 %{intake: id, flows: flows ++ [%{"name" => "Odd", "pipeline_id" => stranger}]},
+                 ctx.tenant,
+                 ctx.admin
+               )
+
+      assert inspect(error) =~ "not a pipeline of this tenant"
+    end
+
+    # One the request already held is kept as it is, without a new check.
+    assert {:ok, _} =
+             run(
+               :update_intake,
+               %{intake: id, flows: flows ++ [%{"name" => "More"}]},
+               ctx.tenant,
+               ctx.admin
+             )
+  end
+
   test "an unknown reference is refused by name", ctx do
     assert {:error, message} =
              run(
