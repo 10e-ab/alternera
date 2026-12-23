@@ -27,13 +27,13 @@
     # The WebAssembly framework and the language steps on it
     # (github.com/10e-ab/alternera-wasm). Overridden: in a checkout they name
     # each other by path.
-    {:alternera_plugin_wasm_framework, "~> 0.9.4",
+    {:alternera_plugin_wasm_framework, "~> 0.9.5",
      checkout: {"ALTERNERA_WASM_PATH", :subdir}, override: true},
-    {:alternera_plugin_javascript, "~> 0.9.4",
+    {:alternera_plugin_javascript, "~> 0.9.5",
      checkout: {"ALTERNERA_WASM_PATH", :subdir}, override: true},
-    {:alternera_plugin_lua54, "~> 0.9.4",
+    {:alternera_plugin_lua54, "~> 0.9.5",
      checkout: {"ALTERNERA_WASM_PATH", :subdir}, override: true},
-    {:alternera_plugin_wasm_module, "~> 0.9.4",
+    {:alternera_plugin_wasm_module, "~> 0.9.5",
      checkout: {"ALTERNERA_WASM_PATH", :subdir}, override: true}
   ]
 }
