@@ -196,6 +196,7 @@ defmodule Alternera.Intakes.Markdown do
   @role_words %{
     "sends" => "sends",
     "receives" => "receives",
+    "sends_receives" => "sends and receives",
     "looked_up" => "is looked up",
     "between" => "is in between",
     "other" => "takes part"

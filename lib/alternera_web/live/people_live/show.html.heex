@@ -148,10 +148,11 @@
 
         <%!-- SYSTEMS AND ROLES --%>
         <section :if={@tab == "roles"} id="person-roles">
-          <p class="alternera-page-sub">
-            What {name} is to each system. The role decides who is asked, who is told, and what {name} would see with a login.
-          </p>
           <div class="alternera-card" style="overflow:hidden">
+            <.card_head
+              title="Systems and roles"
+              sub={"What #{name} is to each system. The role decides who is asked, who is told, and what #{name} would see with a login."}
+            />
             <table class="alternera-table" id="person-roles-table">
               <thead>
                 <tr>
@@ -232,11 +233,12 @@
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             >Add</button>
           </.form>
-          <div class="alternera-page-group" id="person-clients-group">Clients</div>
-          <p class="alternera-page-sub">
-            A person who handles a client's keys makes, replaces and removes them, and sees what the client has used and may call. This part is given here alone: it is about a secret, so no other part brings it along. Changing the client's APIs or plan stays with an admin.
-          </p>
-          <div class="alternera-card" style="overflow:hidden">
+          <div class="alternera-card alternera-card-group" style="overflow:hidden">
+            <.card_head
+              id="person-clients-group"
+              title="Clients"
+              sub="A person who handles a client's keys makes, replaces and removes them, and sees what the client has used and may call. This part is given here alone: it is about a secret, so no other part brings it along. Changing the client's APIs or plan stays with an admin."
+            />
             <table class="alternera-table" id="person-clients-table">
               <thead>
                 <tr>
@@ -291,9 +293,9 @@
             </button>
           </.form>
 
-          <div class="alternera-page-group">The four parts a person can have</div>
-          <div class="alternera-card p-4">
-            <ul class="alternera-parts">
+          <div class="alternera-card alternera-card-group">
+            <.card_head title="The four parts a person can have" />
+            <ul class="alternera-parts p-4">
               <li :for={{_value, label, hint} <- part_options()}>
                 <b>{label}</b> <span>· {hint}</span>
               </li>
@@ -598,8 +600,8 @@
           <% end %>
 
           <div :if={@login && @login.events != []} id="person-login-log">
-            <div class="alternera-page-group">What {name} has done here</div>
-            <div class="alternera-card">
+            <div class="alternera-card alternera-card-group">
+              <.card_head title={"What #{name} has done here"} />
               <ul class="alternera-login-log">
                 <li :for={event <- @login.events}>
                   <b>{event_when(event["at"])}</b> · {event["what"]}
@@ -707,13 +709,11 @@
           />
         </section>
         <section :if={@tab == "tasks"} id="person-tasks">
-          <p class="alternera-page-sub">
-            The tasks given to {@person.name}, wherever they come from.
-            <.help_link topic={:entity_tasks} />
-          </p>
           <.live_component
             module={AlterneraWeb.Live.Components.TasksPanel}
             id="person-task-list"
+            boxed
+            intro_help={:entity_tasks}
             scope={{:person, @person.id, @person.user_id}}
             layout={:list}
             tenant_id={@tenant_id}

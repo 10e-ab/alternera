@@ -59,9 +59,22 @@ defmodule AlterneraWeb.Components.Picture do
       data-name={@name}
     >
       <div :if={@title || @toggle_event || @actions != []} class="alternera-picture-head">
+        <%!-- The title as every record-page card's label; the sentence on
+             it behind an information icon, as in `RecordPage.card_head/1`. --%>
         <div :if={@title}>
-          <h2>{@title}</h2>
-          <p :if={@sub}>{@sub}</p>
+          <h2 class="flex items-center gap-1.5">
+            {@title}
+            <span
+              :if={@sub}
+              class="alternera-card-head-info"
+              tabindex="0"
+              role="note"
+              title={@sub}
+              aria-label={@sub}
+            >
+              <AlterneraWeb.Components.Icon.icon name="hero-information-circle" class="h-3.5 w-3.5" />
+            </span>
+          </h2>
         </div>
         <div class="ml-auto flex items-center gap-2">
           {render_slot(@actions)}
@@ -92,7 +105,74 @@ defmodule AlterneraWeb.Components.Picture do
           </div>
         </div>
       </div>
-      <div class="alternera-picture-body">{render_slot(@inner_block)}</div>
+      <%!-- Zoom, pan and fullscreen are the PictureExport hook's, in the
+           browser alone, as on the pipeline flow: the buttons (the
+           percentage is Actual size), Ctrl/Cmd + wheel or a pinch,
+           + - 0 f on the focused picture, and a drag to move a zoomed one. --%>
+      <div class="alternera-picture-stage">
+        <div
+          class="alternera-picture-body"
+          data-picture-viewport
+          tabindex="0"
+          aria-label="Picture: Ctrl or Cmd and the wheel zooms, drag to move"
+        >
+          {render_slot(@inner_block)}
+        </div>
+        <div class="alternera-picture-zoom" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            class="alternera-icon-btn"
+            data-zoom="out"
+            id={"#{@id}-zoom-out"}
+            aria-label="Zoom out"
+            title="Zoom out (-)"
+          >
+            <AlterneraWeb.Components.Icon.icon name="hero-minus" class="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
+            data-zoom="actual"
+            data-picture-zoom-label
+            id={"#{@id}-zoom-actual"}
+            title="Actual size (0)"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            class="alternera-icon-btn"
+            data-zoom="in"
+            id={"#{@id}-zoom-in"}
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+          >
+            <AlterneraWeb.Components.Icon.icon name="hero-plus" class="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-1"
+            data-zoom="fit"
+            id={"#{@id}-zoom-fit"}
+            title="Fit to view (F)"
+          >
+            <AlterneraWeb.Components.Icon.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" />
+            Fit
+          </button>
+          <%!-- As the pipeline flow's: the Fullscreen API on the card, Esc
+               leaves, and the label says which way it goes. --%>
+          <button
+            type="button"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            data-zoom="fullscreen"
+            id={"#{@id}-fullscreen"}
+            title="Fullscreen"
+          >
+            <AlterneraWeb.Components.Icon.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
+            <span data-picture-fullscreen-label>Fullscreen</span>
+          </button>
+        </div>
+      </div>
       <div class="alternera-picture-legend">
         {render_slot(@legend)}
         <span class="grow"></span>
@@ -113,7 +193,7 @@ defmodule AlterneraWeb.Components.Picture do
         id={"#{@id}-mermaid"}
         class="alternera-picture-mermaid hidden"
         phx-no-curly-interpolation
-      >{@mermaid}</pre>
+      ><%= @mermaid %></pre>
     </div>
     """
   end
@@ -491,12 +571,12 @@ defmodule AlterneraWeb.Components.Picture do
               {line}
             </text>
             <text
-              :if={@detailed}
+              :for={{sub, i} <- Enum.with_index(sub_lines(@detailed, node, length(lines)))}
               class="alternera-pic-sub"
               x={node.x + 56}
-              y={if(length(lines) == 1, do: node.ty + 44, else: node.ty + 52)}
+              y={if(length(lines) == 1, do: node.ty + 44, else: node.ty + 52) + 13 * i}
             >
-              {node[:sub]}
+              {sub}
             </text>
             <circle
               :if={node[:warn]}
@@ -526,6 +606,52 @@ defmodule AlterneraWeb.Components.Picture do
   # badge, keeps 12 clear of the right edge, and a character of the 14px
   # semibold name is about 7.5 wide.
   defp name_room(node), do: div((node.w - 56 - 12) * 2, 15)
+
+  # How many characters of a box's second line (its kind and traffic) fit:
+  # a character of the 11.5px line is about 5 wide (5.5 here, to keep
+  # clear of the edge), and the owners' round pictures, at the bottom
+  # right, take about nine of them.
+  defp sub_room(node) do
+    room = div((node.w - 56 - 12) * 2, 11)
+    if node[:owners] in [nil, []], do: room, else: room - 9
+  end
+
+  # A box's second line, when the picture is detailed: on one line when it
+  # fits; else, under a one-line name, broken between its " · " parts onto
+  # two ("Internal service" over "no calls in 7 d"), and under a two-line
+  # name, where there is no room for a second, cut with "…". Either way it
+  # stays inside the box.
+  defp sub_lines(false, _node, _name_lines), do: []
+
+  defp sub_lines(true, node, name_lines) do
+    sub = node[:sub] || ""
+    room = sub_room(node)
+
+    cond do
+      sub == "" -> []
+      String.length(sub) <= room -> [sub]
+      name_lines > 1 -> [clip(sub, room)]
+      true -> broken_sub(String.split(sub, " · "), room)
+    end
+  end
+
+  defp broken_sub([only], room), do: name_lines(only, room)
+
+  defp broken_sub(parts, room) do
+    {first, rest} =
+      Enum.reduce(parts, {[], []}, fn part, {first, rest} ->
+        line = Enum.join(first ++ [part], " · ")
+
+        if rest == [] and String.length(line) <= room,
+          do: {first ++ [part], rest},
+          else: {first, rest ++ [part]}
+      end)
+
+    case first do
+      [] -> [clip(hd(parts), room), clip(Enum.join(tl(parts), " · "), room)]
+      _ -> [Enum.join(first, " · "), clip(Enum.join(rest, " · "), room)]
+    end
+  end
 
   # A name that does not fit on one line also goes in the box's title,
   # whole, for the pointer and screen readers.
@@ -720,26 +846,45 @@ defmodule AlterneraWeb.Components.Picture do
         out_edges(flow, at_right, box_out[flow.id], g)
 
   # The lines into a chip: one from its box, or one from each sender,
-  # turning in the gap before the middle column when there is one.
-  defp in_edges(flow, _at_left, %{} = box, g),
-    do: [edge(flow, "M#{g.in_x + g.in_w} #{flow.cy} L#{g.chip_x} #{flow.cy}", box.id)]
+  # turning in the gap before the middle column when there is one. Each
+  # ends in an arrowhead at the chip, as every line ends in one where it
+  # arrives, so the picture says which way the data goes.
+  defp in_edges(flow, _at_left, %{} = box, g) do
+    tip = g.chip_x - 10
+
+    [
+      %{
+        edge(flow, "M#{g.in_x + g.in_w} #{flow.cy} L#{tip} #{flow.cy}", box.id)
+        | arrow: chip_arrow(flow, g)
+      }
+    ]
+  end
 
   defp in_edges(flow, at_left, nil, g) do
     left_end = g.left_x + g.left_w
+    tip = g.chip_x - 10
 
     for id <- flow[:from] || [], node <- List.wrap(at_left[id]) do
       {d, lx} =
         if Map.has_key?(g, :in_x),
           do:
             {"M#{left_end} #{node.cy} C#{left_end + 40} #{node.cy}, #{left_end + 40} #{flow.cy}, " <>
-               "#{g.in_x - 10} #{flow.cy} L#{g.chip_x} #{flow.cy}", left_end + 45},
+               "#{g.in_x - 10} #{flow.cy} L#{tip} #{flow.cy}", left_end + 45},
           else:
-            {"M#{left_end} #{node.cy} C#{left_end + 90} #{node.cy}, #{left_end + 110} #{flow.cy}, #{g.chip_x} #{flow.cy}",
+            {"M#{left_end} #{node.cy} C#{left_end + 90} #{node.cy}, #{left_end + 110} #{flow.cy}, #{tip} #{flow.cy}",
              left_end + 102}
 
-      %{edge(flow, d, node.id) | lx: lx, ly: div(node.cy + flow.cy, 2) - 6}
+      %{
+        edge(flow, d, node.id)
+        | lx: lx,
+          ly: div(node.cy + flow.cy, 2) - 6,
+          arrow: chip_arrow(flow, g)
+      }
     end
   end
+
+  # The arrowhead where a line arrives at a flow's chip.
+  defp chip_arrow(flow, g), do: "M#{g.chip_x - 10} #{flow.cy - 6} l10 6 l-10 6 z"
 
   # The lines out of a chip: one into its box, or one to each receiver,
   # straight past the middle column when there is one and turning after it.
@@ -852,6 +997,21 @@ defmodule AlterneraWeb.Components.Picture do
     """
   end
 
+  @doc """
+  What a select event from `landscape/1` asks for: `:toggle` for a click
+  or Enter or Space on a box or chip, `:clear` for Escape, `:ignore` for any
+  other key.
+
+  The keydown binding carries no `phx-key`, so the page gets every key
+  pressed on a focused box: a focused element with a key binding of its own
+  keeps the page's `phx-window-keydown` from seeing the key, so a box that
+  bound Enter alone swallowed the Escape that should let go of it.
+  """
+  def select_intent(%{"key" => key}) when key in ["Enter", " "], do: :toggle
+  def select_intent(%{"key" => "Escape"}), do: :clear
+  def select_intent(%{"key" => _}), do: :ignore
+  def select_intent(_click), do: :toggle
+
   attr :href, :string, default: nil
   attr :open, :string, default: nil
   attr :open_event, :string, default: nil
@@ -879,7 +1039,8 @@ defmodule AlterneraWeb.Components.Picture do
   end
 
   # With a select event, a click selects the node or chip; a second click on
-  # the selected one sends it again, and the page lets go of it.
+  # the selected one sends it again, and the page lets go of it. Keys go to
+  # the page as they are; `select_intent/1` sorts them.
   defp maybe_link(%{select_event: event} = assigns) when is_binary(event) do
     ~H"""
     <g
@@ -891,7 +1052,6 @@ defmodule AlterneraWeb.Components.Picture do
       phx-click={@select_event}
       phx-value-id={@id}
       phx-keydown={@select_event}
-      phx-key="Enter"
     >
       {render_slot(@inner_block)}
     </g>

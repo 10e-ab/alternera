@@ -27,30 +27,57 @@ defmodule AlterneraWeb.RequestLive.Builder do
     {"files", "Documents and examples"}
   ]
 
-  @agent_choices [
-    {60, "1 hour"},
-    {120, "2 hours"},
-    {240, "4 hours"},
-    {360, "6 hours"},
-    {480, "8 hours"},
-    {960, "2 days"}
-  ]
-  @people_choices [
-    {60, "1 hour"},
-    {120, "2 hours"},
-    {180, "3 hours"},
-    {300, "5 hours"},
-    {480, "1 day"},
-    {960, "2 days"}
-  ]
+  # What the estimate's fields offer as their text is typed; any length
+  # `parse_estimate/1` reads is taken.
+  @agent_choices ["1 hour", "4 hours", "1 day", "1 week", "2 weeks", "1 month"]
+  @people_choices ["1 hour", "3 hours", "1 day", "2 days", "1 week"]
   @until_choices ["3 working days", "5 working days", "2 weeks", "1 month", "3 months"]
+
+  # A working day, week and month in minutes: an estimate counts working
+  # time, so a day is 8 hours, a week 5 days and a month 20 days.
+  @day 8 * 60
+  @lengths [
+    {~r/^(?:d|days?)$/, @day},
+    {~r/^(?:w|wks?|weeks?)$/, 5 * @day},
+    {~r/^(?:mo|mos|months?)$/, 20 * @day}
+  ]
 
   @doc "The Review tab's sections, `{key, title}`."
   def sections, do: @sections
 
   def agent_choices, do: @agent_choices
   def people_choices, do: @people_choices
-  def until_choices, do: Enum.map(@until_choices, &{&1, &1})
+  def until_choices, do: @until_choices
+
+  @doc """
+  Minutes of working time from an estimate as someone wrote it: `"1 week"`,
+  `"2 months"`, `"3 working days"`, `"1.5 d"`, and whatever
+  `Tasks.parse_minutes/1` reads (`"4 h"`, `"1 h 30"`, `"45 min"`). A day
+  is 8 hours, a week 5 days, a month 20 days. `:error` for nothing written
+  and for text it cannot read.
+  """
+  @spec parse_estimate(String.t() | nil) :: {:ok, pos_integer()} | :error
+  def parse_estimate(text) when is_binary(text) do
+    text = text |> String.downcase() |> String.replace(",", ".") |> String.trim()
+
+    with [_all, number, unit] <-
+           Regex.run(~r/^(\d+(?:\.\d+)?)\s*(?:working\s+)?([a-z]+)$/, text),
+         {_re, per} <- Enum.find(@lengths, fn {re, _per} -> Regex.match?(re, unit) end) do
+      {value, ""} = Float.parse(number)
+      positive(round(value * per))
+    else
+      _ ->
+        case Tasks.parse_minutes(text) do
+          {:ok, minutes} when is_integer(minutes) -> positive(minutes)
+          _ -> :error
+        end
+    end
+  end
+
+  def parse_estimate(_text), do: :error
+
+  defp positive(minutes) when minutes > 0, do: {:ok, minutes}
+  defp positive(_minutes), do: :error
 
   @doc "Whether `user` builds `request`: its builder, or a tenant admin."
   def builder?(%{status: :draft}, _user, _can_admin), do: false
@@ -81,24 +108,13 @@ defmodule AlterneraWeb.RequestLive.Builder do
         &(Map.get(request.answers, &1["key"]) in [nil, "", []])
       )
 
-    drafted =
-      Enum.filter(prose_fields(request), &(&1["key"] in (request.drafted_fields || [])))
-
     who = person_name(request.requester, "someone")
 
     [
-      {:ok,
-       "Written by #{who}" <> if(request.source_text, do: ", drafted from their text", else: ""),
+      {:ok, "Written by #{who}",
        if(request.submitted_at, do: "· submitted #{day(request.submitted_at)}", else: nil)}
     ] ++
-      Enum.map(empty, &{:warn, "\"#{&1["label"]}\" is empty", nil}) ++
-      if(drafted != [],
-        do: [
-          {:warn, "#{count(drafted, "paragraph")} drafted by the assistant and not changed since",
-           "· confirm or edit them where they are"}
-        ],
-        else: []
-      )
+      Enum.map(empty, &{:warn, "\"#{&1["label"]}\" is empty", nil})
   end
 
   def facts("systems", request, systems, _counts, _sources) do
@@ -201,20 +217,60 @@ defmodule AlterneraWeb.RequestLive.Builder do
       end
   end
 
+  @doc """
+  Where a checklist line that does not hold yet is settled, `{tab, dom_id}`
+  (`tab` nil: the line's own card, on any tab): the first section not
+  checked, the first one with a question waiting, the flows, the estimate,
+  or a system's missing yes.
+  """
+  def check_target("sections", request) do
+    case Enum.find(@sections, fn {key, _} ->
+           not match?(%{"state" => "checked"}, review(request, key))
+         end) do
+      {key, _} -> {"review", "review-#{key}"}
+      nil -> nil
+    end
+  end
+
+  def check_target("questions", request) do
+    case Enum.find(@sections, fn {key, _} ->
+           match?(%{"state" => "asked"}, review(request, key))
+         end) do
+      {key, _} -> {"review", "review-#{key}"}
+      nil -> nil
+    end
+  end
+
+  def check_target("flows", _request), do: {"scope", "scope-flows"}
+  def check_target("estimate", _request), do: {"scope", "estimate-agent"}
+  def check_target("yes-" <> system_id, _request), do: {nil, "owner-#{system_id}"}
+  def check_target(_id, _request), do: nil
+
   @doc "Whether every line of the checklist holds: Approve waits for it."
   def ready?(request, asks),
     do: Enum.all?(checklist(request, asks), fn {_id, ok, _text} -> ok end)
 
-  def estimate_label(nil, _choices), do: "Not set"
-
-  def estimate_label(minutes, choices) when is_integer(minutes) do
-    case List.keyfind(choices, minutes, 0) do
-      {_, label} -> label
-      nil -> Tasks.say_minutes(minutes)
+  @doc """
+  An estimate field's text as it was written (`"1 week"`), from the
+  estimate map: the `<field>_text` kept with the minutes, else the minutes
+  said (an estimate saved before the text was kept), else nil.
+  """
+  def estimate_text(estimate, field) do
+    case {estimate["#{field}_text"], estimate[field]} do
+      {text, _} when is_binary(text) -> text
+      {nil, minutes} when is_integer(minutes) -> Tasks.say_minutes(minutes)
+      {nil, text} when is_binary(text) -> text
+      _ -> nil
     end
   end
 
-  def estimate_label(text, _choices), do: to_string(text)
+  @doc ~s[What an estimate field counts as, "Counted as 40 h", or nil.]
+  def counted_as(estimate, field) do
+    case estimate[field] do
+      minutes when is_integer(minutes) -> "Counted as #{Tasks.say_minutes(minutes)}"
+      _ -> nil
+    end
+  end
 
   @doc "The estimate's footer: what finished requests against the same systems took."
   def suggestion_line([]),
@@ -260,18 +316,67 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def asked_lines(request) do
     case what_should_happen(request) do
       {label, text} ->
-        lines =
-          text
-          |> String.split(~r/\R/u)
-          |> Enum.map(&(&1 |> String.trim() |> String.replace(~r/^([-*•]|\d+[.)])\s+/u, "")))
-          |> Enum.reject(&(&1 == ""))
-
-        {label, lines}
+        {label, markdown_lines(text)}
 
       nil ->
         nil
     end
   end
+
+  @doc """
+  The things asked for in a Markdown answer, one per line: a list item
+  without its bullet or number, a table's row (its cells joined, its
+  header and rule left out), a paragraph's line. Headings, code blocks and
+  the marks around words (`code`, **bold**) are not things asked for.
+  """
+  def markdown_lines(text) do
+    {lines, _state} =
+      text
+      |> String.split(~r/\R/u)
+      |> Enum.map(&String.trim/1)
+      |> Enum.map_reduce(%{code: false}, &markdown_line/2)
+
+    lines
+    |> Enum.reject(&is_nil/1)
+    |> drop_table_heads()
+    |> Enum.map(&plain/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp markdown_line("```" <> _rest, state), do: {nil, %{state | code: not state.code}}
+  defp markdown_line(_line, %{code: true} = state), do: {nil, state}
+  defp markdown_line("#" <> _heading, state), do: {nil, state}
+  defp markdown_line("|" <> _row = line, state), do: {table_row(line), state}
+  defp markdown_line(">" <> quoted, state), do: markdown_line(String.trim(quoted), state)
+
+  defp markdown_line(line, state),
+    do: {String.replace(line, ~r/^([-*•+]|\d+[.)])\s+/u, ""), state}
+
+  # A table row as `{:row, cells}`, its rule (`|---|:--|`) as `:rule`.
+  defp table_row(line) do
+    cells =
+      line
+      |> String.trim()
+      |> String.trim_leading("|")
+      |> String.trim_trailing("|")
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+
+    if Enum.all?(cells, &Regex.match?(~r/^:?-+:?$/, &1)), do: :rule, else: {:row, cells}
+  end
+
+  # A row followed by a rule is the table's header: both go; every other
+  # row becomes its cells, joined.
+  defp drop_table_heads([{:row, _head}, :rule | rest]), do: drop_table_heads(rest)
+  defp drop_table_heads([:rule | rest]), do: drop_table_heads(rest)
+
+  defp drop_table_heads([{:row, cells} | rest]),
+    do: [cells |> Enum.reject(&(&1 == "")) |> Enum.join(": ") | drop_table_heads(rest)]
+
+  defp drop_table_heads([line | rest]), do: [line | drop_table_heads(rest)]
+  defp drop_table_heads([]), do: []
+
+  defp plain(line), do: line |> String.replace(~r/\*\*|__|`/u, "") |> String.trim()
 
   @doc """
   The Checked by cell of a line's check (`Intakes.Built`): the tests by

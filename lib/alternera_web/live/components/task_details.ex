@@ -74,7 +74,13 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
 
       <div class="alternera-task-grid">
         <div class="space-y-4 min-w-0">
-          <.what_to_do id={@id} task={@task} target={@target} can_edit={@can_edit} />
+          <.what_to_do
+            id={@id}
+            task={@task}
+            target={@target}
+            can_edit={@can_edit}
+            zone={TimezoneHelpers.user_timezone(@current_user)}
+          />
           <.steps id={@id} task={@task} target={@target} can_edit={@can_edit} />
           <.activity
             id={@id}
@@ -197,6 +203,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   attr :task, :map, required: true
   attr :target, :any, required: true
   attr :can_edit, :boolean, required: true
+  attr :zone, :string, required: true
 
   defp what_to_do(assigns) do
     ~H"""
@@ -240,14 +247,27 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
       <p :if={not @can_edit and is_nil(@task.notes)} class="alternera-page-note">
         Nothing more is written about it.
       </p>
-      <div :if={@task.result} class="mt-3" id={"#{@id}-result"}>
-        <h4 class="text-xs font-semibold uppercase text-gray-500 dark:text-gray-300 mb-1">
-          What came of it
-        </h4>
+      <%!-- A record, not a field: the assistant's own account of the work,
+           written when it finished. Set apart from the editable text above
+           by its frame, the made colour's stripe and its byline, and it
+           has no edit control. --%>
+      <figure :if={@task.result} class="alternera-record mt-4" id={"#{@id}-result"}>
+        <figcaption class="alternera-record-head">
+          <.icon name="hero-check-badge" class="alternera-record-icon" />
+          <span class="alternera-record-title">The assistant's report</span>
+          <span class="alternera-record-by" id={"#{@id}-result-by"}>
+            Written when it finished the task{if @task.done_at,
+              do: " · " <> Calendar.strftime(local(@task.done_at, @zone), "%-d %b %H:%M")}
+          </span>
+        </figcaption>
         <div class="alternera-task-text alternera-md" id={"#{@id}-result-text"}>
           {AlterneraWeb.Markdown.prose(@task.result)}
         </div>
-      </div>
+        <p class="alternera-record-foot">
+          <.icon name="hero-lock-closed" class="size-3.5 shrink-0" />
+          <span>Kept as written; add to it in a comment.</span>
+        </p>
+      </figure>
     </section>
     """
   end

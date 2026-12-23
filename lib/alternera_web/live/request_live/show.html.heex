@@ -43,31 +43,8 @@
     <.page_crumbs items={[
       {"Work", href.("/work")},
       {"Requests", href.("/work")},
-      {@request.intake_type.name, nil},
       {@request.title, nil}
     ]} />
-
-    <div
-      :if={@banner}
-      class="alternera-card alternera-request-banner"
-      id="request-drafted"
-    >
-      <span>
-        <b>Drafted from your text.</b>
-        Click anything to change it<%= if missing != [] do %>
-          , answer the {length(missing)} missing {if length(missing) == 1,
-            do: "question",
-            else: "questions"}
-        <% end %>, then submit.
-      </span>
-      <button
-        type="button"
-        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        phx-click="dismiss_banner"
-      >
-        Got it
-      </button>
-    </div>
 
     <.page_titlebar
       id="request"
@@ -286,16 +263,18 @@
             />
             <%!-- REVIEW (the builder) --%>
             <section :if={@tab == "review"} id="request-review">
-              <p class="alternera-section-sub">
-                Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
-                <.help_link topic={:building} />
-              </p>
               <div
                 :for={{key, title} <- Builder.sections()}
                 class="alternera-card alternera-review-card"
                 id={"review-#{key}"}
               >
                 <% review = Builder.review(@request, key) %>
+                <%!-- The tab's intro, in its first card: text above the card
+                     would start this column below the ones beside it. --%>
+                <p :if={key == "request"} class="alternera-card-lede" id="request-review-lede">
+                  Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
+                  <.help_link topic={:building} />
+                </p>
                 <header>
                   <b>{title}</b>
                   <button
@@ -371,10 +350,6 @@
 
             <%!-- SCOPE (the builder) --%>
             <section :if={@tab == "scope"} id="request-scope">
-              <p class="alternera-section-sub">
-                Turn what was asked into what will be built. The requester sees the picture and the estimate; the flow table is yours.
-                <.help_link topic={:request_scope} />
-              </p>
               <% picture =
                 picture(
                   systems,
@@ -386,6 +361,8 @@
                 id="scope-picture"
                 name={"scope-#{@request.id}"}
                 title="What will be built"
+                sub="Turn what was asked into what will be built. The requester sees the picture and the estimate; the flow table is yours."
+                mermaid={picture_mermaid(picture)}
               >
                 <Picture.landscape
                   left={picture.left}
@@ -394,84 +371,85 @@
                   right={picture.right}
                   flows={picture.flows}
                   label={picture.label}
+                  select_event="select_on_picture"
+                  selected={
+                    picture_selected(@picture_selected, systems, @view.flows) && @picture_selected
+                  }
                 />
                 <:legend><.picture_legend picture={picture} /></:legend>
               </Picture.picture_card>
 
-              <h2 class="alternera-page-h2">Flows</h2>
+              <h2 class="alternera-page-h2 flex items-center gap-1.5">
+                Flows <.help_link topic={:request_scope} />
+              </h2>
               <.flow_table
                 id="scope-flows"
                 row_id="scope-flow"
                 flows={@view.flows}
                 systems={systems}
                 pipelines={@pipelines}
-                pick_event="plan_pick_flow"
                 remove_event="plan_remove_flow"
+                href={href}
                 empty="No flows yet. Add one per thing Alternera does."
               />
-              <.add_flow_form
+              <div class="alternera-page-add">
+                <.alternera_button
+                  id="scope-add-flow-button"
+                  variant="secondary"
+                  size="sm"
+                  phx-click="open_add"
+                  phx-value-kind="flow"
+                >
+                  <.icon name="hero-plus" class="h-4 w-4" /> Add a flow
+                </.alternera_button>
+              </div>
+              <.add_flow_modal
                 id="scope-add-flow"
+                show={@adding == "flow"}
                 event="plan_add_flow"
-                button_id="scope-add-flow-button"
+                error={@error}
                 systems={systems}
                 pipelines={@pipelines}
+                flow={edited_row(@view.flows, @edit_at)}
+                index={@edit_at}
               />
 
               <h2 class="alternera-page-h2">Estimate</h2>
               <div class="alternera-card alternera-review-card" id="scope-estimate">
                 <% estimate = @request.estimate || %{} %>
                 <div class="alternera-estimate">
-                  <div>
-                    <b class="text-xl">
-                      <.inline_pick
-                        id="estimate-agent"
-                        field="agent"
-                        event="estimate"
-                        value={estimate["agent"]}
-                        label={Builder.estimate_label(estimate["agent"], Builder.agent_choices())}
-                        options={Builder.agent_choices()}
-                        strong
-                      />
-                    </b>
-                    <label>agent time</label>
-                  </div>
-                  <div>
-                    <b class="text-xl">
-                      <.inline_pick
-                        id="estimate-people"
-                        field="people"
-                        event="estimate"
-                        value={estimate["people"]}
-                        label={
-                          Builder.estimate_label(estimate["people"], Builder.people_choices())
-                        }
-                        options={Builder.people_choices()}
-                        strong
-                      />
-                    </b>
-                    <label>your time: review, decisions, release</label>
-                  </div>
-                  <div>
-                    <b class="text-xl">
-                      <.inline_pick
-                        id="estimate-until"
-                        field="until"
-                        event="estimate"
-                        value={estimate["until"]}
-                        label={estimate["until"] || "Not set"}
-                        options={Builder.until_choices()}
-                        strong
-                      />
-                    </b>
-                    <label>until it runs in production</label>
-                  </div>
+                  <.estimate_field
+                    field="agent"
+                    label="Agent time"
+                    estimate={estimate}
+                    choices={Builder.agent_choices()}
+                    error={@estimate_errors["agent"]}
+                  />
+                  <.estimate_field
+                    field="people"
+                    label="Your time"
+                    note="Your review, the decisions and the release"
+                    estimate={estimate}
+                    choices={Builder.people_choices()}
+                    error={@estimate_errors["people"]}
+                  />
+                  <.estimate_field
+                    field="until"
+                    label="Until it runs in production"
+                    estimate={estimate}
+                    choices={Builder.until_choices()}
+                    error={@estimate_errors["until"]}
+                  />
                 </div>
                 <div class="alternera-card-foot" id="scope-estimate-from">
                   <span>{Builder.suggestion_line(@estimate_from)}</span>
                 </div>
               </div>
 
-              <section class="alternera-prose mt-4" id="scope-decisions-section">
+              <section
+                class="alternera-card alternera-prose-card px-5 py-4 mt-4"
+                id="scope-decisions-section"
+              >
                 <.prose_section
                   id="scope-decisions"
                   heading="What was decided"
@@ -485,16 +463,14 @@
 
             <%!-- WORK (the builder) --%>
             <section :if={@tab == "work"} id="request-work">
-              <p class="alternera-section-sub">
-                One list for people and for the assistant. A task for the assistant starts from this request: the flows, the answers, the example and the documents.
-                <.help_link topic={:request_work} />
-              </p>
               <.live_component
                 module={AlterneraWeb.Live.Components.TasksPanel}
                 id="request-tasks"
                 scope={{:intake, @request.id}}
                 open_task={@open_task}
                 layout={:request}
+                boxed
+                intro_help={:request_work}
                 tenant_id={@tenant_id}
                 tenant_query={@tenant_query}
                 current_user={@current_user}
@@ -504,14 +480,15 @@
 
             <%!-- HAND OVER (the builder) --%>
             <section :if={@tab == "handover"} id="request-handover">
-              <p class="alternera-section-sub">
-                What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result.
-                <.help_link topic={:request_handover} />
-              </p>
               <%= case Builder.asked_lines(@request) do %>
                 <% {label, asked} -> %>
-                  <div class="alternera-page-group">Checked against "{label}"</div>
                   <div class="alternera-card" style="overflow-x:auto">
+                    <.card_head
+                      id="handover-asked-head"
+                      title={"Checked against \"#{label}\""}
+                      sub="What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result."
+                      help={:request_handover}
+                    />
                     <table class="alternera-table" id="handover-asked">
                       <thead>
                         <tr>
@@ -636,15 +613,20 @@
                     </table>
                   </div>
                 <% nil -> %>
-                  <div class="alternera-page-group">Checked against "What should happen"</div>
-                  <div class="alternera-card p-4" id="handover-asked">
-                    <p class="alternera-page-note">
+                  <div class="alternera-card" id="handover-asked">
+                    <.card_head
+                      id="handover-asked-head"
+                      title={~s(Checked against "What should happen")}
+                      sub="What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result."
+                      help={:request_handover}
+                    />
+                    <p class="alternera-page-note p-4">
                       The request says nothing under "What should happen".
                     </p>
                   </div>
               <% end %>
-              <div class="alternera-page-group">What was built</div>
-              <div class="alternera-card" style="overflow-x:auto">
+              <div class="alternera-card mt-4" style="overflow-x:auto">
+                <.card_head title="What was built" />
                 <table class="alternera-table" id="handover-built">
                   <thead>
                     <tr>
@@ -767,6 +749,7 @@
                 name={"request-#{@request.id}"}
                 title="The picture"
                 sub="Drawn from the systems and flows on this page. Change them and it follows; nobody draws it by hand."
+                mermaid={picture_mermaid(picture)}
               >
                 <Picture.landscape
                   left={picture.left}
@@ -775,12 +758,18 @@
                   right={picture.right}
                   flows={picture.flows}
                   label={picture.label}
+                  select_event="select_on_picture"
+                  selected={
+                    picture_selected(@picture_selected, systems, @view.flows) && @picture_selected
+                  }
                 />
                 <:legend><.picture_legend picture={picture} /></:legend>
               </Picture.picture_card>
 
               <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
-                Systems in this request <% deciders = deciders_of(@request, @asks, "_systems") %>
+                Systems in this request
+                <.info_note text="Pick from the systems you already have. The part each one plays decides where it sits in the picture." />
+                <% deciders = deciders_of(@request, @asks, "_systems") %>
                 <.decides_pill names={deciders.yes} waits={deciders.waits} />
               </h2>
               <.mark_line
@@ -792,16 +781,15 @@
                 asks={@asks}
                 editable={editable}
               />
-              <p class="alternera-page-sub">
-                Pick from the systems you already have. The part each one plays decides where it sits in the picture.
-              </p>
               <div class="alternera-system-cards" id="request-system-cards">
                 <div
                   :for={system <- systems}
                   class="alternera-card alternera-system-card"
                   id={"request-system-#{system.id}"}
                 >
-                  <div class="flex items-start gap-2">
+                  <%!-- The name beside the avatar; every other line below them,
+                       from the card's left edge. --%>
+                  <div class="flex items-center gap-2 mb-2">
                     <.alternera_avatar for={system.system} shape={:square} size="sm" />
                     <div class="min-w-0 grow">
                       <.link
@@ -812,46 +800,61 @@
                         {system.name}
                       </.link>
                       <span :if={is_nil(system.system)}>{system.name}</span>
-                      <small :if={system.system} class="block alternera-page-note">
-                        {AlterneraWeb.SystemsLive.Components.kind_label(system.system.kind)} · {AlterneraWeb.SystemsLive.Components.lifecycle_label(
-                          system.system.lifecycle
-                        )}
-                      </small>
                     </div>
-                    <.inline_pick
-                      id={"request-role-#{system.id}"}
-                      field={system.id}
-                      event="pick_role"
-                      value={system.role}
-                      label={role_label(system.role)}
-                      editable={editable}
-                      options={role_options()}
-                    />
                   </div>
-                  <p
-                    :if={system.system && system.system.endpoints != []}
-                    class="alternera-page-note mt-2"
-                  >
-                    Reached at <code>{Enum.map_join(Enum.take(system.system.endpoints, 2), ", ", & &1.host_pattern)}</code>{if length(
-                                                                                                                                 system.system.endpoints
-                                                                                                                               ) >
-                                                                                                                                 2,
-                                                                                                                               do:
-                                                                                                                                 " and #{length(system.system.endpoints) - 2} more"}
-                  </p>
-                  <p class="alternera-page-note">
-                    Owner {if system.owner, do: system.owner.name, else: "not set"}
-                  </p>
-                  <button
-                    :if={editable}
-                    type="button"
-                    class="alternera-link-btn mt-1"
-                    phx-click="remove_system"
-                    phx-value-id={system.id}
-                    id={"remove-system-#{system.id}"}
-                  >
-                    Remove
-                  </button>
+                  <div class="min-w-0">
+                    <%!-- The part is changed in the system's Edit modal. --%>
+                    <span
+                      id={"request-role-#{system.id}"}
+                      class="block text-sm text-gray-700 dark:text-gray-200"
+                    >
+                      {role_label(system.role)}
+                    </span>
+                    <small :if={system.system} class="block alternera-page-note">
+                      {AlterneraWeb.SystemsLive.Components.kind_label(system.system.kind)} · {AlterneraWeb.SystemsLive.Components.lifecycle_label(
+                        system.system.lifecycle
+                      )}
+                    </small>
+                    <div class="mt-2">
+                      <p
+                        :if={system.system && system.system.endpoints != []}
+                        class="alternera-page-note"
+                      >
+                        Reached at <code>{Enum.map_join(Enum.take(system.system.endpoints, 2), ", ", & &1.host_pattern)}</code>{if length(
+                                                                                                                                     system.system.endpoints
+                                                                                                                                   ) >
+                                                                                                                                     2,
+                                                                                                                                   do:
+                                                                                                                                     " and #{length(system.system.endpoints) - 2} more"}
+                      </p>
+                      <p class="alternera-page-note">
+                        Owner {if system.owner, do: system.owner.name, else: "not set"}
+                      </p>
+                    </div>
+                  </div>
+                  <div :if={editable} class="alternera-system-card-actions">
+                    <button
+                      type="button"
+                      class="alternera-icon-btn"
+                      aria-label={"Edit #{system.name}"}
+                      phx-click="open_edit"
+                      phx-value-kind="system"
+                      phx-value-at={system.id}
+                      id={"edit-system-#{system.id}"}
+                    >
+                      <.icon name="hero-pencil-square" class="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      class="alternera-icon-btn"
+                      aria-label={"Remove #{system.name}"}
+                      phx-click="remove_system"
+                      phx-value-id={system.id}
+                      id={"remove-system-#{system.id}"}
+                    >
+                      <.icon name="hero-x-mark" class="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
                 <p :if={systems == []} class="alternera-page-note" id="request-no-systems">
                   No systems yet. Add the ones the data comes from and goes to.
@@ -859,29 +862,31 @@
               </div>
               <% free =
                 Enum.reject(@registry, fn s -> Enum.any?(@view.systems, &(&1["id"] == s.id)) end) %>
-              <form
-                :if={editable and free != []}
-                id="request-add-system"
-                phx-submit="add_system"
-                class="alternera-page-add flex items-center gap-2"
-              >
-                <select name="system[id]" class="alternera-input-sm w-56" aria-label="System">
-                  <option value="">Add a system…</option>
-                  <option :for={system <- free} value={system.id}>{system.name}</option>
-                </select>
-                <select name="system[role]" class="alternera-input-sm w-40" aria-label="Its part">
-                  <option :for={{value, label, _hint} <- role_options()} value={value}>
-                    {label}
-                  </option>
-                </select>
-                <button
-                  type="submit"
+              <div :if={editable} class="alternera-page-add">
+                <.alternera_button
                   id="add-system"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                >Add</button>
-              </form>
+                  variant="secondary"
+                  size="sm"
+                  phx-click="open_add"
+                  phx-value-kind="system"
+                >
+                  <.icon name="hero-plus" class="h-4 w-4" /> Add a system
+                </.alternera_button>
+              </div>
+              <.add_system_modal
+                :if={editable}
+                id="request-add-system"
+                show={@adding == "system"}
+                free={free}
+                systems_href={href.("/systems")}
+                error={@error}
+                system={@edit_at && Enum.find(systems, &(&1.id == @edit_at))}
+              />
 
-              <h2 class="alternera-page-h2">What happens, flow by flow</h2>
+              <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+                What happens, flow by flow
+                <.info_note text="One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows." />
+              </h2>
               <.mark_line
                 key="_flows"
                 marks={@marks}
@@ -891,9 +896,6 @@
                 asks={@asks}
                 editable={editable}
               />
-              <p class="alternera-page-sub">
-                One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows.
-              </p>
               <.flow_table
                 id="request-flows"
                 row_id="request-flow"
@@ -901,16 +903,30 @@
                 systems={systems}
                 pipelines={@pipelines}
                 editable={editable}
-                pick_event="pick_flow"
                 remove_event="remove_flow"
+                href={href}
               />
-              <.add_flow_form
+              <div :if={editable} class="alternera-page-add">
+                <.alternera_button
+                  id="add-flow"
+                  variant="secondary"
+                  size="sm"
+                  phx-click="open_add"
+                  phx-value-kind="flow"
+                >
+                  <.icon name="hero-plus" class="h-4 w-4" /> Add a flow
+                </.alternera_button>
+              </div>
+              <.add_flow_modal
                 :if={editable}
                 id="request-add-flow"
+                show={@adding == "flow"}
                 event="add_flow"
-                button_id="add-flow"
+                error={@error}
                 systems={systems}
                 pipelines={@pipelines}
+                flow={edited_row(@view.flows, @edit_at)}
+                index={@edit_at}
               />
 
               <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
@@ -949,11 +965,22 @@
                       <td>{row["to"]}</td>
                       <td>{row["sensitivity"]}</td>
                       <td>{row["note"]}</td>
-                      <td :if={editable} class="text-right">
+                      <td :if={editable} class="text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          id={"request-data-#{index}-edit"}
+                          class="alternera-icon-btn"
+                          aria-label={"Edit the row #{row["what"]}"}
+                          phx-click="open_edit"
+                          phx-value-kind="data"
+                          phx-value-at={index}
+                        >
+                          <.icon name="hero-pencil-square" class="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           class="alternera-icon-btn"
-                          aria-label="Remove this row"
+                          aria-label={"Remove the row #{row["what"]}"}
                           phx-click="remove_data"
                           phx-value-index={index}
                         >
@@ -964,52 +991,27 @@
                   </tbody>
                 </table>
               </div>
-              <form
+              <%!-- The answers' heading under it is small: the gap a section
+                   heading has above it keeps the two apart. --%>
+              <div :if={editable} class="alternera-page-add alternera-page-add-end">
+                <.alternera_button
+                  id="add-data"
+                  variant="secondary"
+                  size="sm"
+                  phx-click="open_add"
+                  phx-value-kind="data"
+                >
+                  <.icon name="hero-plus" class="h-4 w-4" /> Add a row
+                </.alternera_button>
+              </div>
+              <.add_data_modal
                 :if={editable}
                 id="request-add-data"
-                phx-submit="add_data"
-                class="alternera-page-add flex flex-wrap items-center gap-2"
-              >
-                <input
-                  name="data[what]"
-                  class="alternera-input-sm w-36"
-                  placeholder="What"
-                  aria-label="What"
-                />
-                <input
-                  name="data[from]"
-                  class="alternera-input-sm w-36"
-                  placeholder="From"
-                  aria-label="From"
-                />
-                <input
-                  name="data[to]"
-                  class="alternera-input-sm w-36"
-                  placeholder="To"
-                  aria-label="To"
-                />
-                <select
-                  name="data[sensitivity]"
-                  class="alternera-input-sm w-36"
-                  aria-label="Sensitivity"
-                >
-                  <option value="Business">Business</option>
-                  <option value="Personal data">Personal data</option>
-                  <option value="Confidential">Confidential</option>
-                  <option value="Public">Public</option>
-                </select>
-                <input
-                  name="data[note]"
-                  class="alternera-input-sm grow"
-                  placeholder="Note"
-                  aria-label="Note"
-                />
-                <button
-                  type="submit"
-                  id="add-data"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                >Add a row</button>
-              </form>
+                show={@adding == "data"}
+                error={@error}
+                row={edited_row(@view.data_rows, @edit_at)}
+                index={@edit_at}
+              />
               <.answer_rows tab="systems" heading="More about them" {answer_assigns} />
               <.prose_cards tab="systems" {answer_assigns} />
             </section>
@@ -1071,11 +1073,11 @@
 
             <%!-- RESULT AND HISTORY --%>
             <section :if={@tab == "result"} id="request-result">
-              <div class="alternera-page-group">What was built</div>
-              <p class="alternera-page-sub">
-                Each thing names the version of the request it was built against.
-              </p>
               <div class="alternera-card" style="overflow-x:auto" id="request-links">
+                <.card_head
+                  title="What was built"
+                  sub="Each thing names the version of the request it was built against."
+                />
                 <p :if={@links == []} class="alternera-page-note p-4">
                   Nothing yet. The pipelines and APIs built from this request will be listed here.
                 </p>
@@ -1128,10 +1130,10 @@
                   </tbody>
                 </table>
               </div>
-              <div class="alternera-page-group">History</div>
-              <div class="alternera-card p-4" id="request-history">
+              <div class="alternera-card mt-4" id="request-history">
+                <.card_head title="History" />
                 <% labels = Map.new(fields(@request), &{&1["key"], &1["label"]}) %>
-                <ul class="alternera-history">
+                <ul class="alternera-history p-4">
                   <li :for={
                     event <- Enum.sort_by(@request.events, & &1.inserted_at, {:desc, DateTime})
                   }>
@@ -1145,41 +1147,82 @@
 
             <%!-- WHAT THE ASSISTANT READS --%>
             <section :if={@tab == "brief"} id="request-brief" class="alternera-brief">
-              <p class="alternera-page-sub">
-                The same request, as an agent gets it over MCP (<code>get_intake</code>
-                with <code>format: brief</code>) or as the Markdown download. It is built from what is on the other tabs right now: change an answer there and this changes.
-              </p>
-              <.code_block id="request-brief-text" phx-no-format>{brief(@request, @links)}</.code_block>
+              <div class="alternera-card">
+                <.card_head
+                  title="What the assistant reads"
+                  sub="The same request, as an agent gets it over MCP (get_intake with format: brief) or as the Markdown download. It is built from what is on the other tabs right now: change an answer there and this changes."
+                />
+                <div class="p-4">
+                  <.code_block id="request-brief-text" phx-no-format>{brief(@request, @links)}</.code_block>
+                </div>
+              </div>
             </section>
           </div>
 
           <aside :if={not @task_open} class="alternera-rail" id="request-rail">
-            <.versions_card
-              :if={
-                @request.version > 0 and
-                  (@drafting or not (builder and @tab in ~w(review scope work handover)))
-              }
-              request={@request}
-              versions={@versions}
-              asks={@asks}
-              links={@links}
-              tasks={@tasks}
-              draft={@drafting && @draft}
-              fields={all_fields}
+            <%!-- What a click on the picture selected, first in the rail so it
+                 is seen beside the picture, as the Systems map's panel is. --%>
+            <% selection =
+              @tab in ~w(systems scope) &&
+                picture_selected(@picture_selected, systems, @view.flows) %>
+            <.picture_selection
+              :if={selection}
+              id="request-picture-selection"
+              selection={selection}
+              systems={systems}
+              pipelines={@pipelines}
+              href={&href.("/systems/#{&1}")}
+              clear_event="clear_picture_selection"
             />
+            <% checklist = Builder.checklist(@request, @asks) %>
+            <% left = Enum.count(checklist, fn {_id, ok, _text} -> !ok end) %>
+            <% ready = left == 0 %>
+            <%!-- First in the column while anything is open: it is what the
+                 builder has to do next. --%>
             <div
               :if={builder and @request.status == :submitted}
-              class="alternera-card"
+              class="alternera-card alternera-approve-card"
               id="request-before-approve"
+              data-ready={ready}
             >
-              <h4>Before you approve</h4>
+              <div class="alternera-approve-head">
+                <h4>Before you approve</h4>
+                <span
+                  :if={left > 0}
+                  class="alternera-pill alternera-pill-amber"
+                  id="request-approve-left"
+                >
+                  {left} to do
+                </span>
+                <span
+                  :if={left == 0}
+                  class="alternera-pill alternera-pill-sky"
+                  id="request-approve-left"
+                >
+                  Ready to approve
+                </span>
+              </div>
               <ul class="alternera-checklist" id="request-checklist">
                 <li
-                  :for={{id, ok, text} <- Builder.checklist(@request, @asks)}
+                  :for={{id, ok, text} <- checklist}
                   id={"check-#{id}"}
                   data-ok={ok}
                 >
-                  <span class="sr-only">{if ok, do: "Done:", else: "Not yet:"}</span>{text}
+                  <span class="sr-only">{if ok, do: "Done:", else: "Not yet:"}</span>
+                  <% target = !ok && Builder.check_target(id, @request) %>
+                  <%!-- A line not done yet goes to where it is done. --%>
+                  <button
+                    :if={target}
+                    type="button"
+                    id={"check-#{id}-go"}
+                    class="alternera-link-btn text-left"
+                    phx-click="go_to_check"
+                    phx-value-tab={elem(target, 0)}
+                    phx-value-to={elem(target, 1)}
+                  >
+                    {text}
+                  </button>
+                  <span :if={!target}>{text}</span>
                 </li>
               </ul>
               <% missing_yes = Enum.filter(@asks, &is_nil(&1.yes)) %>
@@ -1264,6 +1307,19 @@
                 ]}{if yes["note"], do: " · " <> yes["note"]}
               </p>
             </div>
+            <.versions_card
+              :if={
+                @request.version > 0 and
+                  (@drafting or not (builder and @tab in ~w(review scope work handover)))
+              }
+              request={@request}
+              versions={@versions}
+              asks={@asks}
+              links={@links}
+              tasks={@tasks}
+              draft={@drafting && @draft}
+              fields={all_fields}
+            />
 
             <div
               :if={builder and @request.status in [:approved, :in_progress, :built]}

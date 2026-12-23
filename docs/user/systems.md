@@ -147,12 +147,17 @@ pipelines fold into one box per app (**ifs-sapi · 7 routes**); clicking a
 box opens it, and **Group them again** closes them. If the pipelines still
 do not fit, the quietest are named in a last **+N more** box, which opens
 like a group. Once a box of pipelines is open, every pipeline is drawn
-and the map grows to hold them. An orange dot marks a system, or
+and the map grows to hold them. A line that runs through Alternera moves
+slowly the way the call goes (still for those whose system reduces
+motion); a line planned in a request is dashed and still. An orange dot marks a system, or
 a box, with something to look at. **Simple** and **Detailed** switch the
 labels on the lines; **Detailed** also puts the round pictures of the
 people who decide about or look after a system on its box's lower edge,
 up to three and then **+N**, each naming the person and their part and
-opening their page. The drawing can be saved as SVG or PNG, with the
+opening their page. **+** and **−** in the drawing's corner, or Ctrl
+(Cmd on a Mac) and the wheel, zoom from 20% to 250% of its own size; the
+percentage goes back to 100%, **Fit** shows it whole again, a drag moves
+a zoomed drawing, and **Fullscreen** shows it alone. The drawing can be saved as SVG or PNG, with the
 uploaded pictures in the file, or copied as Mermaid text, which has no
 pictures.
 

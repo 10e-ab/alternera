@@ -286,14 +286,15 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :answers, :map, default: %{}, description: "Field key to answer"
 
       argument :systems, {:array, :map},
-        description: "Replaces: [{id, role: sends|receives|looked_up|between|other}]"
+        description:
+          "Replaces: [{id, role: sends|receives|sends_receives|looked_up|between|other}]"
 
       argument :flows, {:array, :map},
         description:
-          "Replaces: [{starts_when, name, does, from, comes_through, goes_through, to, pipeline_id}]; from/to: id lists, []: Alternera"
+          "Replaces: [{starts_when, name, does, from, no_caller, comes_through, goes_through, to, pipeline_id}]; from/to: ids, []: Alternera"
 
       argument :data_rows, {:array, :map},
-        description: "Replaces the list: [{what, from, to, sensitivity, note}]"
+        description: "Replaces: [{what, from, to, sensitivity, note}]"
 
       run fn input, context ->
         with_context(context, "update_intake", fn tenant_id, actor ->

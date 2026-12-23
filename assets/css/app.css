@@ -2009,6 +2009,15 @@
 /* Tailwind v4 preflight leaves buttons with the browser default cursor.
    Make anything clickable show the pointer cursor consistently. */
 @layer base {
+  /* A word too long for its line (a host name, a path, an id, a URL) breaks
+     where it must instead of running out of its card. Inherited, so it
+     reaches every page; break-word, not anywhere, so it changes no column's
+     or flex item's size and wraps nothing that fits. A place that wants one
+     line keeps it with white-space: nowrap or truncate. */
+  body {
+    overflow-wrap: break-word;
+  }
+
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
@@ -2100,6 +2109,15 @@
   @apply bg-transparent whitespace-normal;
 }
 .docs-prose pre.mermaid svg { max-width: 100%; height: auto; }
+/* A diagram in the app's own Markdown (AlterneraWeb.Markdown.prose/1): the
+   source shows as code until it is drawn, then centred with no frame. */
+.alternera-md pre.mermaid.mermaid-rendered { display: flex; justify-content: center; background: transparent; white-space: normal; overflow-x: auto; }
+.alternera-md pre.mermaid svg { max-width: 100%; height: auto; }
+/* The picture's selection panel: a system's flows under Sends, Receives and
+   Passes through it, each with its count. */
+.alternera-selection-group + .alternera-selection-group { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--alternera-page-line); }
+.alternera-selection-head { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
+.alternera-selection-count { margin-left: auto; font-weight: 500; letter-spacing: 0; }
 
 /* Live shared editing (feature 055): what another client just changed rings
    for a moment (EditingFocus `editing:flash`, a toast's Show). An outline,
@@ -2852,6 +2870,8 @@ html:has([data-modal-panel]) {
   .alternera-page-toolbar .grow { flex: 1; }
   .alternera-page-note { font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-page-add { margin-top: 12px; }
+  /* An add button that ends a section: the gap a section heading has above it. */
+  .alternera-page-add-end { margin-bottom: 34px; }
 
   .alternera-count { display: inline-block; font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); color: var(--alternera-page-muted); }
   /* The picture of a system (a rounded square) or a person (round):
@@ -2991,6 +3011,15 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-md th { font-weight: 600; background: var(--alternera-page-soft); }
   /* A task's notes and result: the same Markdown at the panel's size. */
   .alternera-task-text { font-size: 14px; line-height: 1.6; max-width: 72ch; }
+  /* A record someone wrote once and nobody edits (a task's What came of it):
+     a sunken frame with the made colour's stripe, a byline in its head and a
+     lock line at its foot, so it never reads as the editable text above. */
+  .alternera-record { margin-inline: 0; margin-bottom: 0; padding: 12px 14px; background: var(--alternera-page-hub); border: 1px solid var(--alternera-page-line); border-left: 4px solid var(--alternera-page-made); border-radius: 8px; }
+  .alternera-record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 8px; }
+  .alternera-record-icon { width: 16px; height: 16px; color: var(--alternera-page-made); }
+  .alternera-record-title { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-text); }
+  .alternera-record-by { margin-left: auto; font-size: 12px; color: var(--alternera-page-muted); }
+  .alternera-record-foot { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--alternera-page-line); font-size: 12px; color: var(--alternera-page-muted); }
   /* Shown, editable: a click on it (not on a link) starts the editing. */
   .alternera-md-read { cursor: text; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 4px 8px; transition: background .12s; }
   .alternera-md-read:hover { background: var(--alternera-page-soft); }
@@ -3069,7 +3098,7 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-change-row del { color: var(--alternera-page-was); }
   .alternera-change-row ins { text-decoration: none; font-weight: 600; }
   .alternera-change-src { font-size: 12.5px; color: var(--alternera-page-muted); }
-  .alternera-change-filter { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; font-size: 13px; color: var(--alternera-page-muted); flex-wrap: wrap; }
+  .alternera-change-filter { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 13px; color: var(--alternera-page-muted); flex-wrap: wrap; }
   .alternera-versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; }
   .alternera-versions li { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: baseline; }
   .alternera-versions li > span:first-child { color: var(--alternera-page-muted); }
@@ -3085,12 +3114,34 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
      when something is, with the words in its title and for screen readers. */
   .alternera-tab-mark { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--color-sky-500); }
   .alternera-tab-mark[data-mark="missing"] { background: transparent; border: 1.5px solid var(--color-orange-500); }
-  .alternera-request-banner { display: flex; align-items: center; gap: 12px; border-left: 4px solid var(--alternera-page-accent); padding: 11px 14px; margin-bottom: 18px; font-size: 14px; }
-  .alternera-request-banner button { margin-left: auto; flex: none; }
+  /* A request's flows: one read row per flow, its editor opened by the row's pencil. */
+  .alternera-flow-table td { vertical-align: top; }
+  .alternera-flow-table .alternera-flow-starts { width: 15%; }
+  .alternera-flow-table .alternera-flow-name { width: 30%; }
+  .alternera-flow-path { display: inline-flex; flex-wrap: wrap; column-gap: 4px; }
+  .alternera-flow-table .alternera-flow-name .alternera-pill { margin-left: 6px; }
+  /* A flow's name opens its details under the row. */
+  .alternera-flow-toggle {
+    display: inline-flex; align-items: flex-start; gap: 4px;
+    text-align: left; border-radius: 4px;
+  }
+  .alternera-flow-toggle:hover strong { text-decoration: underline; }
+  .alternera-flow-toggle:focus-visible { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
+  .alternera-flow-details {
+    margin-left: 18px; padding: 8px 12px;
+    border-left: 2px solid var(--color-gray-200);
+  }
+  [data-theme="dark"] .alternera-flow-details { border-left-color: var(--color-gray-700); }
+  .alternera-flow-editor { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--alternera-page-line); }
+  .alternera-flow-field { display: flex; flex-direction: column; gap: 2px; }
+  .alternera-flow-field > span, .alternera-flow-field > label { font-size: 12px; color: var(--alternera-page-muted); }
   .alternera-drafted-tag { font-size: 11.5px; color: var(--alternera-page-new-text); margin-left: 8px; }
   .alternera-page-next { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--alternera-page-line); }
   .alternera-system-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; margin-bottom: 8px; }
-  .alternera-system-card { padding: 16px; font-size: 14px; }
+  /* A column, so the card's buttons sit at its foot whatever its text,
+     level with those of the cards beside it. */
+  .alternera-system-card { padding: 16px; font-size: 14px; display: flex; flex-direction: column; }
+  .alternera-system-card-actions { margin-top: auto; padding-top: 8px; display: flex; justify-content: flex-end; gap: 4px; }
   .alternera-answers { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
   @media (max-width: 767px) { .alternera-answers { grid-template-columns: 1fr; } }
   .alternera-answer-row { padding: 14px 18px; border-bottom: 1px solid var(--alternera-page-line); }
@@ -3175,6 +3226,13 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-facts span { color: var(--alternera-page-muted); }
   .alternera-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--alternera-page-line); font-size: 12.5px; color: var(--alternera-page-muted); }
   .alternera-card-foot .grow { flex: 1; }
+  /* Before you approve: an amber stripe while lines are open, sky once
+     every line holds (the colours of a warning and a pass, as elsewhere). */
+  .alternera-approve-card { border-left: 4px solid var(--color-amber-500); }
+  .alternera-approve-card[data-ready] { border-left-color: var(--color-sky-500); }
+  .alternera-approve-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .alternera-approve-head h4 { margin: 0; min-width: 0; flex: 1 1 auto; }
+  .alternera-approve-head .alternera-pill { flex-shrink: 0; white-space: nowrap; }
   .alternera-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13.5px; }
   .alternera-checklist li { display: flex; gap: 8px; align-items: baseline; }
   .alternera-checklist li::before { content: "\25CB"; color: var(--alternera-page-muted); }
@@ -3183,11 +3241,43 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-time-bar { height: 6px; border-radius: 3px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); overflow: hidden; margin: 8px 0 4px; }
   .alternera-time-bar i { display: block; height: 100%; background: var(--alternera-page-accent); }
   .alternera-time-bar[data-over] i { background: var(--color-orange-500); }
-  .alternera-estimate { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 6px; }
-  .alternera-estimate label { display: block; font-size: 12.5px; color: var(--alternera-page-muted); }
-  .alternera-estimate input { font-size: 18px; font-weight: 650; width: 6rem; }
+  /* Three across where they fit, else one under the other: a typed
+     length needs room. */
+  .alternera-estimate { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-top: 6px; }
+  .alternera-estimate label { display: block; font-size: 12.5px; color: var(--alternera-page-muted); margin-bottom: 4px; }
+  .alternera-estimate-field { min-width: 0; }
+  .alternera-estimate-field input[type=text] { font-size: 15px; font-weight: 600; }
+  .alternera-estimate-note, .alternera-estimate-error { display: block; font-size: 12px; margin-top: 4px; min-height: 1.25em; }
+  .alternera-estimate-note { color: var(--alternera-page-muted); }
+  .alternera-estimate-error { color: rgb(220 38 38); }
+  [data-theme=dark] .alternera-estimate-error { color: rgb(248 113 113); }
   @media (max-width: 640px) { .alternera-estimate { grid-template-columns: 1fr; } }
   .alternera-group-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 22px 0 8px; }
+  /* A card's header (`RecordPage.card_head/1`): the label, intro and
+     controls that would otherwise sit above the card and push its column
+     below the others. */
+  /* Drawn as the rail cards' labels (`.alternera-rail h4`): every card on a
+     record page opens with the same small label, with no rule under it. */
+  .alternera-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 16px 16px 8px; }
+  .alternera-card-head-title { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0; display: flex; align-items: center; gap: 6px; }
+  .alternera-card-head-info { display: inline-flex; color: var(--alternera-page-muted); cursor: help; border-radius: 9999px; }
+  .alternera-card-head-info:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: 2px; }
+  .alternera-card-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  /* A card that is only a head (a tab's controls above the cards it
+     filters) pads itself evenly. */
+  .alternera-card > .alternera-card-head:last-child { padding-bottom: 16px; }
+  .alternera-answers > .alternera-card-head { grid-column: 1 / -1; }
+  .alternera-card-head .alternera-filebar { margin: 0; }
+  /* A table in a record page's card: its column labels sit on the card
+     itself in quiet sentence case, not on a darker upper-case band that
+     reads as a second head under the card's label. */
+  .alternera-page-grid .alternera-card .alternera-table > thead { background: transparent; }
+  .alternera-page-grid .alternera-card .alternera-table > thead > tr > th { text-transform: none; font-weight: 400; color: var(--alternera-page-muted); }
+  /* Cards that follow one another in a tab, each with its own head. */
+  .alternera-card-group { margin-top: 16px; }
+  section > .alternera-card-group:first-child { margin-top: 0; }
+  /* A tab's intro inside a card that has a header of its own. */
+  .alternera-card-lede { font-size: 13px; color: var(--alternera-page-muted); margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--alternera-page-line); }
   .alternera-section-sub { font-size: 13.5px; color: var(--alternera-page-muted); margin: 0 0 14px; max-width: 76ch; }
 
   /* Alerts (plan 072 phase 6) */
@@ -3482,19 +3572,39 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-chart-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--alternera-page-muted); padding: 2px 4px 0; }
 
   /* The generated picture: a card with a dotted canvas and a legend. */
-  .alternera-picture { padding: 0; overflow: hidden; }
+  /* Full width, also in a row beside a selection panel, where a flex
+     item would otherwise shrink to its picture's own size. */
+  .alternera-picture { padding: 0; overflow: hidden; width: 100%; min-width: 0; }
   .alternera-picture-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--alternera-page-line); }
   .alternera-picture-head > div:first-child { min-width: 0; }
-  .alternera-picture-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
-  .alternera-picture-head p { margin: 0; font-size: 13px; color: var(--alternera-page-muted); }
+  /* On a record page a section's heading between cards and a prose card's
+     title take the same label as the cards' heads and the rail's. */
+  .alternera-page-grid .alternera-page-h2,
+  .alternera-prose-card h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
+  .alternera-page-grid .alternera-page-h2 { margin: 28px 0 10px; }
+  .alternera-picture-head h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0; }
+  .alternera-picture-head p { margin: 2px 0 0; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-picture-head .alternera-segmented { margin-left: auto; flex-shrink: 0; }
   .alternera-picture-head .alternera-segment { white-space: nowrap; }
   .alternera-picture-body { padding: 8px 10px 4px; background: radial-gradient(circle at 1px 1px, var(--alternera-page-line) 1px, transparent 0) 0 0 / 22px 22px; }
-  .alternera-picture-body svg { display: block; width: 100%; height: auto; }
+  /* At most the window's height less the page header and the card's own
+     head and legend, so the whole picture is seen at once; the viewBox
+     keeps its shape and centres it. Never under 480px on a short window. */
+  .alternera-picture-body svg { display: block; width: 100%; height: auto; max-height: max(480px, calc(100dvh - 200px)); }
+  /* Zoomed (PictureExport sets data-zoomed and the svg's width): the body
+     keeps the fitted picture's height and scrolls, and a drag moves it. */
+  .alternera-picture-stage { position: relative; }
+  .alternera-picture-body[data-zoomed] { display: grid; overflow: auto; height: max(480px, calc(100dvh - 200px)); cursor: grab; }
+  .alternera-picture-body[data-zoomed] svg { max-height: none; width: var(--alternera-picture-width); max-width: none; margin: auto; }
+  .alternera-picture-body[data-panning] { cursor: grabbing; user-select: none; }
+  .alternera-picture-body:focus-visible { outline: 2px solid var(--alternera-page-accent); outline-offset: -2px; }
+  .alternera-picture-zoom { position: absolute; top: 8px; right: 12px; display: flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--alternera-page-line); border-radius: 8px; background: var(--alternera-page-card, var(--alternera-page-bg)); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); z-index: 1; }
   .alternera-picture-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px 18px 14px; font-size: 12px; color: var(--alternera-page-muted); border-top: 1px solid var(--alternera-page-line); }
   .alternera-picture-legend i { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--alternera-page-edge); vertical-align: middle; margin-right: 7px; }
   .alternera-picture-legend i[data-planned] { border-top: 3px dashed var(--alternera-page-accent); }
-  .alternera-picture-legend i[data-made] { border-top-color: var(--alternera-page-made); }
+  /* The running key moves as its lines do; the planned key is still. */
+  .alternera-picture-legend i:not([data-planned]):not(.alternera-pic-warn-key) { height: 2px; border: 0; color: var(--alternera-page-edge); background: repeating-linear-gradient(90deg, currentColor 0 12px, transparent 12px 16px); animation: alternera-pic-run-key 2.4s linear infinite; }
+  .alternera-picture-legend i[data-made]:not([data-planned]) { color: var(--alternera-page-made); }
   .alternera-picture-legend i.alternera-pic-warn-key { width: 9px; height: 9px; border: 0; border-radius: 9999px; background: #ea580c; }
   .alternera-picture-legend .grow { flex: 1; }
   .alternera-picture-mermaid { margin: 0; padding: 12px 18px; font-size: 12.5px; line-height: 1.55; border-top: 1px solid var(--alternera-page-line); background: var(--alternera-page-soft); color: var(--alternera-page-text); white-space: pre-wrap; }
@@ -3515,7 +3625,13 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-pic-chip[data-planned] rect { fill: var(--alternera-page-accent-soft); stroke: var(--alternera-page-accent); stroke-width: 1.4; }
   .alternera-pic-chip[data-planned] text { fill: var(--alternera-page-new-text); font-weight: 600; }
   .alternera-pic-edge { fill: none; stroke: var(--alternera-page-edge); stroke-width: 1.4; opacity: 0.75; }
-  .alternera-pic-edge[data-planned] { stroke: var(--alternera-page-accent); stroke-width: 2.6; opacity: 1; stroke-dasharray: 7 6; animation: alternera-pic-flow 1.2s linear infinite; }
+  /* A planned line is a drawing of what is not built: dashed and still.
+     A line that runs (built, made by a pipeline, seen in traffic) moves,
+     slowly, in long dashes, the way the call goes; still and solid for
+     those who ask for less motion, and still while it is dimmed. */
+  .alternera-pic-edge[data-planned] { stroke: var(--alternera-page-accent); stroke-width: 2.6; opacity: 1; stroke-dasharray: 7 6; }
+  .alternera-pic-edge:not([data-planned]) { stroke-dasharray: 12 4; animation: alternera-pic-run 2.4s linear infinite; }
+  [data-picture] .alternera-pic-edge[data-dim] { animation: none; }
   .alternera-pic-label { font-size: 11.5px; fill: var(--alternera-page-muted); }
   .alternera-pic-label[data-planned] { fill: var(--alternera-page-new-text); font-weight: 600; }
   .alternera-pic-arrow { fill: var(--alternera-page-edge); }
@@ -3539,6 +3655,10 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   [data-picture] [role="button"]:focus-visible .box,
   [data-picture] [role="button"]:focus-visible rect { stroke: var(--color-blue-500); stroke-width: 2; }
   g[role="button"]:focus-visible .alternera-pic-node .box { stroke: var(--alternera-page-accent); stroke-width: 2.5; }
-  @keyframes alternera-pic-flow { to { stroke-dashoffset: -13; } }
-  @media (prefers-reduced-motion: reduce) { .alternera-pic-edge[data-planned] { animation: none; } }
+  @keyframes alternera-pic-run { to { stroke-dashoffset: -16; } }
+  @keyframes alternera-pic-run-key { to { background-position: 16px 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .alternera-pic-edge:not([data-planned]) { animation: none; stroke-dasharray: none; }
+    .alternera-picture-legend i:not([data-planned]):not(.alternera-pic-warn-key) { animation: none; background: currentColor; }
+  }
 }

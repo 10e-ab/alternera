@@ -18,6 +18,10 @@ defmodule Alternera.Intakes.FlowPath do
   on the way out, between Alternera and the receivers. A flow may use
   either, both or neither. A flow with a `pipeline_id` is built; any
   other is planned.
+
+  `no_caller` ("true") marks a flow that nothing is known to start: an
+  operation offered that no system calls yet. It has no start, whatever
+  `from` holds, and its path begins "No known caller".
   """
 
   @between "In between"
@@ -25,6 +29,17 @@ defmodule Alternera.Intakes.FlowPath do
   @doc "The label of the `between` role, as the request page and these sentences show it."
   @spec between_label() :: String.t()
   def between_label, do: @between
+
+  @doc """
+  Whether a system with this role sends: `sends`, or `sends_receives`, a
+  system the data both comes from and goes to (one that sends records and
+  is sent reports back, say). A flow that names no start starts at these.
+  """
+  @spec sends?(String.t() | nil) :: boolean()
+  def sends?(role), do: role in ["sends", "sends_receives"]
+
+  @doc "Whether nothing is known to start a flow (its `no_caller` mark)."
+  def no_caller?(flow), do: flow["no_caller"] in ["true", true]
 
   @doc "Whether a flow is built: linked to the pipeline that runs it."
   def built?(flow), do: is_binary(flow["pipeline_id"]) and flow["pipeline_id"] != ""
@@ -40,10 +55,14 @@ defmodule Alternera.Intakes.FlowPath do
   """
   def flow_ends(flow, systems) do
     by_id = Map.new(systems, &{&1.id, &1})
-    senders = Enum.filter(systems, &(&1.role == "sends"))
+    senders = Enum.filter(systems, &sends?(&1.role))
     others = Enum.reject(systems, &(&1.role in ["sends", "between"]))
 
-    {from, from_off} = side(flow["from"], by_id, senders, "starts at")
+    {from, from_off} =
+      if no_caller?(flow),
+        do: {[], []},
+        else: side(flow["from"], by_id, senders, "starts at")
+
     {to, to_off} = side(flow["to"], by_id, others, "goes to")
     {comes, comes_off} = through(flow["comes_through"], by_id, "comes through")
     {goes, goes_off} = through(flow["goes_through"], by_id, "goes through")
@@ -93,13 +112,15 @@ defmodule Alternera.Intakes.FlowPath do
   A flow's path in words, Alternera in its place:
   "Profisee → Message queue → Alternera → Shofia". A side left out is
   "Every sender" or "every system it reaches"; an empty one is Alternera
-  itself, said once.
+  itself, said once. A flow nothing is known to start begins "No known
+  caller".
   """
   def path_words(flow, systems) do
     ends = flow_ends(flow, systems)
 
     from =
       cond do
+        no_caller?(flow) -> ["No known caller"]
         is_nil(flow["from"]) or flow["from"] == "" -> ["Every sender"]
         ids(flow["from"]) == [] -> []
         true -> [names_or(ends.from, "no system in the request")]

@@ -240,25 +240,29 @@
 
             <%!-- WHO TO TALK TO --%>
             <section :if={@tab == "people"} id="system-talk-to">
-              <p class="alternera-page-sub">
-                Who decides about {@system.name} and who looks after it.
-              </p>
-              <div class="alternera-people-grid" id="system-people">
-                <p :if={talk == []} class="alternera-page-note" style="grid-column:1/-1">
-                  Nobody yet.
-                </p>
-                <.link
-                  :for={{person, part} <- talk}
-                  id={"system-person-#{person.id}"}
-                  class="alternera-person-chip"
-                  navigate={href(@tenant_query, "/people/#{person.id}")}
-                >
-                  <.alternera_avatar for={person} size="sm" />
-                  <div>
-                    <b>{person.name}</b><span>{part}{if person.hours && part == "Outside contact",
-                      do: " · #{person.hours}"}</span>
-                  </div>
-                </.link>
+              <div class="alternera-card">
+                <.card_head
+                  title="Who to talk to"
+                  sub={"Who decides about #{@system.name} and who looks after it."}
+                />
+                <div class="alternera-people-grid p-4" id="system-people">
+                  <p :if={talk == []} class="alternera-page-note" style="grid-column:1/-1">
+                    Nobody yet.
+                  </p>
+                  <.link
+                    :for={{person, part} <- talk}
+                    id={"system-person-#{person.id}"}
+                    class="alternera-person-chip"
+                    navigate={href(@tenant_query, "/people/#{person.id}")}
+                  >
+                    <.alternera_avatar for={person} size="sm" />
+                    <div>
+                      <b>{person.name}</b><span>{part}{if person.hours &&
+                                                            part == "Outside contact",
+                                                          do: " · #{person.hours}"}</span>
+                    </div>
+                  </.link>
+                </div>
               </div>
               <button
                 :if={@can_admin}
@@ -273,12 +277,10 @@
 
             <%!-- HOW IT IS CONNECTED --%>
             <section :if={@tab == "connected"} id="system-connected">
-              <p class="alternera-page-sub">
-                Drawn from what runs against it and from open requests.
-              </p>
               <% near = near_flows(@system, @overview) %>
               <Picture.picture_card
                 id="system-near"
+                sub="Drawn from what runs against it and from open requests."
                 name={"#{@system.key}-connections"}
                 mermaid={near_mermaid(@system, near)}
               >
@@ -319,9 +321,6 @@
 
             <%!-- CONNECTIONS --%>
             <section :if={@tab == "connections"} id="system-connections">
-              <p class="alternera-page-sub">
-                Everything in Alternera whose host matches one of this system's hosts. Nothing here is linked by hand.
-              </p>
               <.callout
                 :if={failed_kinds(@links) != []}
                 id="links-error"
@@ -331,8 +330,11 @@
                 Some of the configuration could not be read, so this list may be short.
               </.callout>
 
-              <div class="alternera-page-group">Flows that call it</div>
-              <div class="alternera-card" style="overflow:hidden">
+              <div class="alternera-card alternera-card-group" style="overflow:hidden">
+                <.card_head
+                  title="Flows that call it"
+                  sub="Everything in Alternera whose host matches one of this system's hosts. Nothing here is linked by hand."
+                />
                 <table class="alternera-table" id="system-flows">
                   <thead>
                     <tr>
@@ -363,8 +365,8 @@
                 </table>
               </div>
 
-              <div class="alternera-page-group">How Alternera signs in to it</div>
-              <div class="alternera-card" style="overflow:hidden">
+              <div class="alternera-card alternera-card-group" style="overflow:hidden">
+                <.card_head title="How Alternera signs in to it" />
                 <table class="alternera-table" id="system-sign-in">
                   <thead>
                     <tr>
@@ -410,8 +412,8 @@
                 </table>
               </div>
 
-              <div class="alternera-page-group">Other things on its hosts</div>
-              <div class="alternera-card" style="overflow:hidden">
+              <div class="alternera-card alternera-card-group" style="overflow:hidden">
+                <.card_head title="Other things on its hosts" />
                 <table class="alternera-table" id="system-other">
                   <thead>
                     <tr>
@@ -486,8 +488,8 @@
                     />
                 <% end %>
               </div>
-              <div class="alternera-page-group">By host</div>
-              <div class="alternera-card" style="overflow:hidden">
+              <div class="alternera-card alternera-card-group" style="overflow:hidden">
+                <.card_head title="By host" />
                 <table class="alternera-table" id="system-hosts-traffic">
                   <thead>
                     <tr>
@@ -518,11 +520,10 @@
 
             <%!-- REQUESTS, CONVERSATION AND FILES (plan 072 phases 3 and 4) --%>
             <section :if={@tab == "requests"} id="system-requests">
-              <p class="alternera-page-sub">
-                Requests that name this system. Each one is the record of why something was built.
-              </p>
               <.system_requests_table
                 id="system-request-list"
+                title="Requests"
+                sub="Requests that name this system. Each one is the record of why something was built."
                 requests={@requests}
                 tenant_id={@tenant_id}
                 tenant_query={@tenant_query}
@@ -543,13 +544,11 @@
               />
             </section>
             <section :if={@tab == "tasks"} id="system-tasks">
-              <p class="alternera-page-sub">
-                What someone has to do about the {@system.name}, whether a person or the assistant. The same tasks are listed under Work.
-                <.help_link topic={:entity_tasks} />
-              </p>
               <.live_component
                 module={AlterneraWeb.Live.Components.TasksPanel}
                 id="system-task-list"
+                boxed
+                intro_help={:entity_tasks}
                 scope={{:system, @system.id}}
                 open_task={@open_task}
                 layout={:subject}

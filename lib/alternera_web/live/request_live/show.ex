@@ -7,7 +7,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     * **The request**: the answers whose section is The request.
     * **Systems and data**: the picture drawn from the request's systems,
       the systems from the registry with the role each plays (sends,
-      receives, looked up), what happens flow by flow, the data that
+      receives, sends and receives, looked up), what happens flow by flow, the data that
       moves, and the answers whose section is Systems and data.
     * **Technical details**: the answers whose section is Technical
       details.
@@ -67,13 +67,22 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   @tabs ~w(request systems technical conversation documents changes result brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
+  # A request opens on Systems and data, for everyone and in every state:
+  # the picture of what it connects is the quickest way into it.
+  @default_tab "systems"
   @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow
-                     plan_pick_flow record_yes
+                     record_yes
                      ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
-                   remove_flow pick_flow add_data remove_data submit undo_change discard_change
+                   remove_flow add_data remove_data submit undo_change discard_change
                    save_change look_at_draft reschedule withdraw_coming)
   @admin_events ~w(move assign delete_request)
+  # The events that add a flow, a system or a data row from their modal, or
+  # save one edited there (the form then carries `index`, the row's place,
+  # or for a system its id): the modal closes once the row is saved, and
+  # stays open, with what was typed, when it is not.
+  @add_events ~w(add_flow plan_add_flow add_system add_data)
+  @add_kinds ~w(flow system data)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -111,10 +120,9 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:waiving, false)
      |> assign(:handover_text, nil)
      |> assign(:sources, %{})
-     |> assign(:tab, "request")
+     |> assign(:tab, @default_tab)
      |> assign(:task_open, false)
      |> assign(:open_task, nil)
-     |> assign(:banner, false)
      |> assign(:asked, false)
      |> assign(:error, nil)
      |> assign(:submit_errors, %{})
@@ -126,7 +134,11 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:marks, %{})
      |> assign(:changes_filter, "all")
      |> assign(:compare, nil)
-     |> assign(:rescheduling, nil)}
+     |> assign(:rescheduling, nil)
+     |> assign(:adding, nil)
+     |> assign(:edit_at, nil)
+     |> assign(:estimate_errors, %{})
+     |> assign(:picture_selected, nil)}
   end
 
   @impl true
@@ -136,7 +148,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     socket =
       if same_request?,
         do: socket,
-        else: socket |> load(id) |> assign_banner()
+        else: socket |> load(id)
 
     tab = shown_tab(socket, params["tab"])
 
@@ -153,7 +165,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     socket =
       if params["draft"] == "1" and socket.assigns.request != nil and not socket.assigns.asked do
         socket
-        |> assign(asked: true, banner: true)
+        |> assign(asked: true)
         |> push_event("alternera:ask-assistant-now", %{
           text: draft_prompt(socket.assigns.request),
           fresh: true
@@ -162,21 +174,18 @@ defmodule AlterneraWeb.RequestLive.Show do
         socket
       end
 
+    # `at` names a place on the tab to bring into view (a line of Before
+    # you approve), once this render has drawn it.
+    socket =
+      case params["at"] do
+        at when is_binary(at) and at != "" -> push_event(socket, "request:scroll_to", %{id: at})
+        _none -> socket
+      end
+
     {:noreply, socket}
   end
 
-  # A builder lands on Review while a request waits for review, and on Work
-  # once it is being built; everyone else on The request.
-  defp default_tab(%{assigns: %{request: %{} = request}} = socket) do
-    cond do
-      not builder_here?(socket) -> "request"
-      request.status == :submitted -> "review"
-      request.status in [:approved, :in_progress] -> "work"
-      true -> "request"
-    end
-  end
-
-  defp default_tab(_socket), do: "request"
+  defp default_tab(_socket), do: @default_tab
 
   defp builder_here?(%{
          assigns: %{request: %{} = request, current_user: user, can_admin: can_admin}
@@ -185,7 +194,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp builder_here?(_socket), do: false
 
-  # The tab asked for, if this user may see it; else The request. An
+  # The tab asked for, if this user may see it; else Systems and data. An
   # address from before Files was named Documents (`?tab=files`) opens
   # Documents.
   defp shown_tab(socket, "files"), do: shown_tab(socket, "documents")
@@ -194,7 +203,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     tab = if asked in @tabs, do: asked, else: default_tab(socket)
 
     if tab in @builder_tabs and not builder_here?(socket) and not tasks_here?(socket, tab),
-      do: "request",
+      do: @default_tab,
       else: tab
   end
 
@@ -204,7 +213,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp tasks_here?(_socket, _tab), do: false
 
   # Someone who is not the builder sees Tasks only while there are tasks:
-  # when the last one goes, they go back to The request.
+  # when the last one goes, they go back to Systems and data.
   defp leave_empty_tasks(%{assigns: %{tab: "work"}} = socket) do
     if builder_here?(socket) or tasks_here?(socket, "work") do
       socket
@@ -214,26 +223,13 @@ defmodule AlterneraWeb.RequestLive.Show do
           SystemsComponents.href(
             socket.assigns.tenant_query,
             "/requests/#{socket.assigns.request.id}",
-            %{"tab" => "request"}
+            %{"tab" => @default_tab}
           )
       )
     end
   end
 
   defp leave_empty_tasks(socket), do: socket
-
-  # "Drafted from your text" while the assistant's draft is unchecked;
-  # Got it puts it away for this visit.
-  defp assign_banner(%{assigns: %{request: %{} = request}} = socket) do
-    assign(
-      socket,
-      :banner,
-      request.status == :draft and request.drafted_fields != [] and
-        not is_nil(request.source_text)
-    )
-  end
-
-  defp assign_banner(socket), do: socket
 
   @doc "The page's place for the assistant: a conversation started here works on this request."
   def assistant_page_context(%{request: %{id: id}}) when is_binary(id), do: [intake_id: id]
@@ -273,8 +269,21 @@ defmodule AlterneraWeb.RequestLive.Show do
      )}
   end
 
-  def handle_event("dismiss_banner", _params, socket),
-    do: {:noreply, assign(socket, :banner, false)}
+  # A line of Before you approve: its tab, with the place on it that
+  # settles it, which `handle_params/3` brings into view once drawn.
+  def handle_event("go_to_check", %{"to" => to} = params, socket) do
+    tab = if params["tab"] in @tabs, do: params["tab"], else: socket.assigns.tab
+
+    {:noreply,
+     push_patch(socket,
+       to:
+         SystemsComponents.href(
+           socket.assigns.tenant_query,
+           "/requests/#{socket.assigns.request.id}",
+           %{"tab" => tab, "at" => to}
+         )
+     )}
+  end
 
   def handle_event("changes_filter", %{"filter" => filter}, socket)
       when filter in ~w(all built yes) do
@@ -321,12 +330,45 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   def handle_event("open_waive", _params, socket), do: {:noreply, assign(socket, :waiving, true)}
 
+  def handle_event("open_add", %{"kind" => kind}, socket) when kind in @add_kinds,
+    do: {:noreply, assign(socket, adding: kind, edit_at: nil, error: nil)}
+
+  # The same modal, with the row at `at` in it (a flow's or data row's
+  # index, a system's id), to edit it.
+  def handle_event("open_edit", %{"kind" => kind, "at" => at}, socket) when kind in @add_kinds,
+    do: {:noreply, assign(socket, adding: kind, edit_at: at, error: nil)}
+
+  # A click on a box or flow of the request's picture selects it, as on
+  # the Systems map; a second click on it, its close button or Escape lets
+  # go.
+  def handle_event("select_on_picture", %{"id" => id} = params, socket) do
+    case Picture.select_intent(params) do
+      :toggle ->
+        {:noreply,
+         update(socket, :picture_selected, fn selected -> if selected == id, do: nil, else: id end)}
+
+      :clear ->
+        {:noreply, assign(socket, :picture_selected, nil)}
+
+      :ignore ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_picture_selection", _params, socket),
+    do: {:noreply, assign(socket, :picture_selected, nil)}
+
+  def handle_event("close_add", _params, socket),
+    do: {:noreply, assign(socket, adding: nil, edit_at: nil, error: nil)}
+
   def handle_event("close_waive", _params, socket),
     do: {:noreply, assign(socket, :waiving, false)}
 
   def handle_event(event, params, socket) when event in @builder_events do
     if builder_here?(socket) do
-      builder_event(event, params, socket)
+      if event in @add_events,
+        do: event |> builder_event(params, clear_flash(socket, :error)) |> close_added(),
+        else: builder_event(event, params, socket)
     else
       Logger.error(
         "Requests: #{event} on #{socket.assigns.request.id} refused for user #{socket.assigns.current_user.id}: not its builder"
@@ -341,7 +383,9 @@ defmodule AlterneraWeb.RequestLive.Show do
     %{request: request, current_user: user, can_admin: can_admin} = socket.assigns
 
     if write_allowed?(event, request, user, can_admin) do
-      write_event(event, params, socket)
+      if event in @add_events,
+        do: event |> write_event(params, clear_flash(socket, :error)) |> close_added(),
+        else: write_event(event, params, socket)
     else
       Logger.error("Requests: #{event} on #{request.id} refused for user #{user.id}")
       {:noreply, put_flash(socket, :error, "This request cannot be changed by you now.")}
@@ -358,6 +402,14 @@ defmodule AlterneraWeb.RequestLive.Show do
 
       {:noreply, put_flash(socket, :error, "Only a tenant admin can do that.")}
     end
+  end
+
+  # An add closes its modal once it is saved; a refusal (`:error`) or a
+  # failed save (an error flash) keeps it open with what was typed.
+  defp close_added({:noreply, socket}) do
+    if socket.assigns.error || Phoenix.Flash.get(socket.assigns.flash, :error),
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, adding: nil, edit_at: nil)}
   end
 
   defp write_allowed?("submit", request, user, can_admin),
@@ -406,6 +458,9 @@ defmodule AlterneraWeb.RequestLive.Show do
     save(socket, %{systems: systems}, "systems")
   end
 
+  defp write_event("add_system", %{"index" => id, "system" => %{"role" => role}}, socket),
+    do: write_event("pick_role", %{"field" => id, "value" => role}, socket)
+
   defp write_event("add_system", %{"system" => %{"id" => id, "role" => role}}, socket)
        when id != "" do
     systems = socket.assigns.view.systems
@@ -415,7 +470,8 @@ defmodule AlterneraWeb.RequestLive.Show do
       else: save(socket, %{systems: systems ++ [%{"id" => id, "role" => role}]}, "systems")
   end
 
-  defp write_event("add_system", _params, socket), do: {:noreply, socket}
+  defp write_event("add_system", _params, socket),
+    do: {:noreply, assign(socket, :error, "Pick a system.")}
 
   defp write_event("remove_system", %{"id" => id}, socket),
     do:
@@ -425,13 +481,16 @@ defmodule AlterneraWeb.RequestLive.Show do
         "systems"
       )
 
-  defp write_event("add_flow", %{"flow" => flow}, socket),
-    do: save(socket, %{flows: socket.assigns.view.flows ++ [flow_params(flow)]}, "flows")
+  defp write_event("add_flow", %{"flow" => flow} = params, socket) do
+    case added_flow(flow, socket.assigns.pipelines) do
+      {:ok, %{"name" => _} = flow} ->
+        save(socket, %{flows: put_row(socket.assigns.view.flows, flow, params)}, "flows")
 
-  defp write_event("pick_flow", %{"field" => field, "value" => value}, socket) do
-    case pick_flow(socket.assigns.view.flows, field, value) do
-      {:ok, flows} -> save(socket, %{flows: flows}, "flows")
-      :error -> {:noreply, socket}
+      {:ok, _nameless} ->
+        {:noreply, assign(socket, :error, "Give the flow a name.")}
+
+      {:error, message} ->
+        {:noreply, assign(socket, :error, message)}
     end
   end
 
@@ -443,8 +502,16 @@ defmodule AlterneraWeb.RequestLive.Show do
         "flows"
       )
 
-  defp write_event("add_data", %{"data" => row}, socket),
-    do: save(socket, %{data_rows: socket.assigns.view.data_rows ++ [row]}, "data_rows")
+  defp write_event("add_data", %{"data" => row} = params, socket) do
+    if String.trim(row["what"] || "") == "",
+      do: {:noreply, assign(socket, :error, "Say what the data is.")},
+      else:
+        save(
+          socket,
+          %{data_rows: put_row(socket.assigns.view.data_rows, row, params)},
+          "data_rows"
+        )
+  end
 
   defp write_event("remove_data", %{"index" => index}, socket),
     do:
@@ -606,25 +673,57 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  # An estimate field as it was typed (`"1 week"`): agent time and people's
+  # time are kept as minutes of working time with the text beside them,
+  # how long until production as the text. Text that is no length is
+  # refused under its field and nothing is saved; the same text again
+  # (a blur after Enter) saves nothing.
   defp builder_event("estimate", %{"field" => field, "value" => value}, socket)
        when field in ["agent", "people", "until"] do
-    value = if field == "until", do: value, else: String.to_integer(value)
-    estimate = Map.put(socket.assigns.request.estimate || %{}, field, value)
-    plan(socket, %{estimate: estimate}, "the estimate")
+    text = String.trim(value)
+    estimate = socket.assigns.request.estimate || %{}
+    errors = Map.delete(socket.assigns.estimate_errors, field)
+    same? = text == Builder.estimate_text(estimate, field)
+
+    case Builder.parse_estimate(text) do
+      _ when text == "" or same? ->
+        {:noreply, assign(socket, :estimate_errors, errors)}
+
+      {:ok, minutes} ->
+        estimate =
+          if field == "until",
+            do: Map.put(estimate, "until", text),
+            else: estimate |> Map.put(field, minutes) |> Map.put("#{field}_text", text)
+
+        socket
+        |> assign(:estimate_errors, errors)
+        |> plan(%{estimate: estimate}, "the estimate")
+
+      :error ->
+        # The refused text stays in the field, to be corrected.
+        {:noreply,
+         assign(
+           socket,
+           :estimate_errors,
+           Map.put(errors, field, {"Write a length, like 4 hours, 1 week or 2 months", text})
+         )}
+    end
   end
 
-  defp builder_event("plan_add_flow", %{"flow" => flow}, socket) do
-    flow = flow_params(flow)
+  defp builder_event("plan_add_flow", %{"flow" => flow} = params, socket) do
+    case added_flow(flow, socket.assigns.pipelines) do
+      {:ok, flow} ->
+        if String.trim(flow["name"] || "") == "",
+          do: {:noreply, assign(socket, :error, "Give the flow a name.")},
+          else:
+            plan_or_save(
+              socket,
+              %{flows: put_row(socket.assigns.view.flows, flow, params)},
+              "flows"
+            )
 
-    if String.trim(flow["name"] || "") == "",
-      do: {:noreply, assign(socket, :error, "Give the flow a name.")},
-      else: plan_or_save(socket, %{flows: socket.assigns.view.flows ++ [flow]}, "flows")
-  end
-
-  defp builder_event("plan_pick_flow", %{"field" => field, "value" => value}, socket) do
-    case pick_flow(socket.assigns.view.flows, field, value) do
-      {:ok, flows} -> plan_or_save(socket, %{flows: flows}, "flows")
-      :error -> {:noreply, socket}
+      {:error, message} ->
+        {:noreply, assign(socket, :error, message)}
     end
   end
 
@@ -933,8 +1032,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
     case Submissions.submit(request, socket.assigns.current_user, %{}, nil, note) do
       {:ok, _submitted} ->
-        {:noreply,
-         socket |> assign(error: nil, submit_errors: %{}, banner: false) |> reload() |> saved()}
+        {:noreply, socket |> assign(error: nil, submit_errors: %{}) |> reload() |> saved()}
 
       {:error, error} ->
         Logger.error("Requests: failed to submit #{request.id}: #{inspect(error)}")
@@ -1229,40 +1327,74 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # A flow from a form: its own keys, trimmed, blanks left out; `from` and
   # `to` hold one system each from the form, as a list of one, or "none"
-  # (Alternera itself), an empty list.
+  # (Alternera itself), an empty list. A `from` of "unknown" (no known
+  # caller) is the flow's `no_caller` mark.
   defp flow_params(flow) do
     for key <- ~w(starts_when name does from comes_through goes_through to pipeline_id),
         value = String.trim(flow[key] || ""),
         value != "",
-        into: %{},
-        do: {key, flow_value(key, value)}
+        reduce: %{} do
+      acc -> put_flow_value(acc, key, value)
+    end
   end
+
+  # `from` "unknown" marks the flow as having no known caller; any other
+  # start takes the mark off.
+  defp put_flow_value(flow, "from", "unknown"),
+    do: flow |> Map.put("from", []) |> Map.put("no_caller", "true")
+
+  defp put_flow_value(flow, "from", value),
+    do: flow |> Map.delete("no_caller") |> Map.put("from", flow_value("from", value))
+
+  defp put_flow_value(flow, key, value), do: Map.put(flow, key, flow_value(key, value))
 
   defp flow_value(key, "none") when key in ~w(from to), do: []
   defp flow_value(key, value) when key in ~w(from to), do: String.split(value, ",", trim: true)
   defp flow_value(_key, value), do: value
 
-  # A pick on one flow's row: `field` is "<index>:<key>", a `from` or `to`
-  # value one id or several joined by commas, or "none"; an empty value
-  # takes the key out (every sender, every system, straight to Alternera,
-  # not built yet).
-  defp pick_flow(flows, field, value) do
-    with [index, key] when key in ~w(from comes_through goes_through to pipeline_id) <-
-           String.split(field, ":"),
-         {index, ""} <- Integer.parse(index),
-         %{} = flow <- Enum.at(flows, index) do
-      value = String.trim(value)
+  # A row from a modal: added at the end, or, when the form says which
+  # (`index`), put in that row's place. An edited flow keeps the keys the
+  # form does not show; the ones it shows are as the form has them, a
+  # field left empty taking its key out.
+  @flow_form_keys ~w(starts_when name does from comes_through goes_through to pipeline_id no_caller)
 
-      flow =
-        if value == "",
-          do: Map.delete(flow, key),
-          else: Map.put(flow, key, flow_value(key, value))
-
-      {:ok, List.replace_at(flows, index, flow)}
+  defp put_row(rows, row, %{"index" => index}) do
+    with {at, ""} <- Integer.parse(index), %{} = old <- Enum.at(rows, at) do
+      kept = if Map.has_key?(row, "name"), do: Map.drop(old, @flow_form_keys), else: %{}
+      List.replace_at(rows, at, Map.merge(kept, row))
     else
-      _other ->
-        Logger.warning("Requests: a pick on a flow named no flow: #{inspect(field)}")
-        :error
+      _ ->
+        Logger.warning("Requests: an edit named no row: #{inspect(index)}")
+        rows ++ [row]
+    end
+  end
+
+  defp put_row(rows, row, _params), do: rows ++ [row]
+
+  # A new flow's fields, its pipeline name turned into the pipeline's id.
+  defp added_flow(flow, pipelines) do
+    case pipeline_id(flow["pipeline_id"] || "", pipelines) do
+      {:ok, id} ->
+        {:ok, flow_params(Map.put(flow, "pipeline_id", id))}
+
+      :unknown ->
+        {:error, "No pipeline is named #{String.trim(flow["pipeline_id"])}."}
+    end
+  end
+
+  # A pipeline by its name (or its id): "" for none.
+  defp pipeline_id(value, pipelines) do
+    value = String.trim(value)
+
+    cond do
+      value == "" ->
+        {:ok, ""}
+
+      found = Enum.find(pipelines, fn {id, name} -> name == value or id == value end) ->
+        {:ok, elem(found, 0)}
+
+      true ->
+        :unknown
     end
   end
 
@@ -1311,10 +1443,65 @@ defmodule AlterneraWeb.RequestLive.Show do
   # The registry's names by id, for the words of a change to the systems.
   def system_names(registry), do: Map.new(registry, &{&1.id, &1.name})
 
+  # One of the estimate's lengths, typed (`"1 week"`) with the usual ones
+  # offered as the text is written; saved on Enter and when it loses focus.
+  attr :field, :string, required: true
+  attr :label, :string, required: true
+  attr :estimate, :map, required: true
+  attr :choices, :list, required: true
+  attr :error, :any, default: nil, doc: "`{message, the refused text}`"
+  attr :note, :string, default: nil, doc: "what the length covers, behind an icon"
+
+  defp estimate_field(assigns) do
+    {error, text} =
+      case assigns.error do
+        {message, refused} -> {message, refused}
+        nil -> {nil, Builder.estimate_text(assigns.estimate, assigns.field)}
+      end
+
+    assigns =
+      assign(assigns,
+        error: error,
+        text: text,
+        counted: Builder.counted_as(assigns.estimate, assigns.field)
+      )
+
+    ~H"""
+    <form id={"estimate-#{@field}-form"} phx-submit="estimate" class="alternera-estimate-field">
+      <label for={"estimate-#{@field}"} class="flex items-center gap-1">
+        {@label} <.info_note :if={@note} text={@note} />
+      </label>
+      <input type="hidden" name="field" value={@field} />
+      <input
+        type="text"
+        id={"estimate-#{@field}"}
+        name="value"
+        value={@text}
+        placeholder="Not set"
+        list={"estimate-#{@field}-choices"}
+        autocomplete="off"
+        phx-blur="estimate"
+        phx-value-field={@field}
+        aria-invalid={@error && "true"}
+        aria-describedby={"estimate-#{@field}-note"}
+        class={["alternera-input-sm w-full", @error && "alternera-input-error"]}
+      />
+      <datalist id={"estimate-#{@field}-choices"}>
+        <option :for={choice <- @choices} value={choice} />
+      </datalist>
+      <small :if={@error} id={"estimate-#{@field}-note"} class="alternera-estimate-error">
+        {@error}
+      </small>
+      <small :if={!@error} id={"estimate-#{@field}-note"} class="alternera-estimate-note">
+        {@counted}
+      </small>
+    </form>
+    """
+  end
+
   # The long answers on a tab, as prose: each edited in place, with its
-  # draft and version marks. One "drafted" note when the assistant wrote
-  # every paragraph there is on the tab; a mark on each of its paragraphs
-  # once a person has written some of the others.
+  # version marks. What the assistant wrote is not marked as its own: the
+  # text is the request's, whoever wrote it.
   attr :tab, :string, required: true
   attr :view, :map, required: true
   attr :request, :map, required: true
@@ -1327,28 +1514,9 @@ defmodule AlterneraWeb.RequestLive.Show do
   attr :rest, :global
 
   defp prose_cards(assigns) do
-    written =
-      Enum.filter(
-        prose_fields(assigns.request, assigns.tab),
-        &(Map.get(assigns.view.answers, &1["key"]) not in [nil, ""])
-      )
-
-    drafted = Enum.filter(written, &(&1["key"] in assigns.request.drafted_fields))
-
-    assigns =
-      assign(assigns,
-        fields: prose_fields(assigns.view, assigns.tab),
-        all_drafted: drafted != [] and drafted == written
-      )
+    assigns = assign(assigns, fields: prose_fields(assigns.view, assigns.tab))
 
     ~H"""
-    <p
-      :if={@all_drafted}
-      class="alternera-drafted mb-4"
-      id={if @tab == "request", do: "request-drafted-note", else: "request-#{@tab}-drafted-note"}
-    >
-      Drafted by the assistant from your text · click any paragraph to edit it
-    </p>
     <div
       :for={field <- @fields}
       id={"request-prose-#{field["key"]}"}
@@ -1360,7 +1528,6 @@ defmodule AlterneraWeb.RequestLive.Show do
         field={"answer:" <> field["key"]}
         value={Map.get(@view.answers, field["key"])}
         editable={@editable}
-        drafted={field["key"] in @request.drafted_fields and not @all_drafted}
         source={source_line(@request, field["key"], @sources)}
         empty={field["help"] || "Nothing written yet."}
       />
@@ -1405,8 +1572,8 @@ defmodule AlterneraWeb.RequestLive.Show do
       phx-change="save_answers"
       phx-submit="save_answers"
     >
-      <div class="alternera-page-group">{@heading}</div>
       <div class="alternera-card alternera-answers">
+        <.card_head title={@heading} />
         <div
           :for={field <- @fields}
           class="alternera-answer-row"
@@ -1429,7 +1596,6 @@ defmodule AlterneraWeb.RequestLive.Show do
               options={Map.get(@options, field["type"], [])}
               editable={@editable}
             />
-            <span :if={field["key"] in @request.drafted_fields} class="alternera-drafted-tag">drafted</span>
             <span :if={source_line(@request, field["key"], @sources)} class="alternera-source">
               {source_line(@request, field["key"], @sources)}
             </span>

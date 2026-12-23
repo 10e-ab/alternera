@@ -434,7 +434,7 @@ defmodule Alternera.Mcp.WorkTools do
           do:
             Map.take(
               stringify(flow),
-              ~w(starts_when name does from comes_through goes_through to pipeline_id)
+              ~w(starts_when name does from no_caller comes_through goes_through to pipeline_id)
             )
 
     %{}

@@ -543,15 +543,27 @@ defmodule AlterneraWeb.UserDocs.Builder do
 
   defp transform_node(node, acc, _ctx), do: {node, acc}
 
+  @doc """
+  Whether a Mermaid source is of a diagram type the docs bundle is
+  budgeted for (`@mermaid_keywords`): its first line that is not blank or
+  a `%%` comment starts with one. `AlterneraWeb.Markdown` draws only these
+  in the app's own Markdown, and shows any other as code.
+  """
+  @spec budgeted_mermaid?(String.t()) :: boolean()
+  def budgeted_mermaid?(source), do: mermaid_keyword(source) in @mermaid_keywords
+
+  defp mermaid_keyword(source) do
+    source
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "%%")))
+    |> List.first("")
+    |> String.split(~r/[\s;]/, parts: 2)
+    |> hd()
+  end
+
   defp check_mermaid!(ctx, source) do
-    keyword =
-      source
-      |> String.split("\n")
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "%%")))
-      |> List.first("")
-      |> String.split(~r/[\s;]/, parts: 2)
-      |> hd()
+    keyword = mermaid_keyword(source)
 
     unless keyword in @mermaid_keywords do
       raise ArgumentError,

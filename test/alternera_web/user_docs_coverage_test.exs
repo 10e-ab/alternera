@@ -123,7 +123,11 @@ defmodule AlterneraWeb.UserDocsCoverageTest do
         path = Path.expand(Path.join("../..", surface.template), __DIR__)
         assert File.exists?(path), "#{surface.id}: #{surface.template} does not exist"
 
-        assert File.read!(path) =~ ~r/<\.help_link\s[^>]*topic=\{:#{surface.topic}\}/,
+        # The link is written out, or handed to a component that draws it
+        # in its card head (`help=` on `RecordPage.card_head/1`,
+        # `intro_help=` on the tasks panel).
+        assert File.read!(path) =~
+                 ~r/(<\.help_link\s[^>]*topic=|\s(?:intro_)?help=)\{:#{surface.topic}\}/,
                "#{surface.id}: #{surface.template} has no <.help_link topic={:#{surface.topic}}"
       end
     end

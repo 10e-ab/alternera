@@ -419,53 +419,87 @@ defmodule AlterneraWeb.SystemsLive.Components do
   with who asked, when, their state and what came of them (the objects
   linked to each, `Intakes.IntakeLink`, by the name kept on the link). The
   requests come with their `links` loaded.
+
+  With a `title` the list is one card with that title and `sub` in its
+  head, the empty note inside it, so the tab starts with a card.
   """
   attr :id, :string, required: true
   attr :requests, :list, required: true
   attr :tenant_id, :string, required: true
   attr :tenant_query, :map, required: true
   attr :empty, :string, required: true
+  attr :title, :string, default: nil
+  attr :sub, :string, default: nil
 
   def system_requests_table(assigns) do
     ~H"""
-    <p :if={@requests == []} class="alternera-page-note" id={"#{@id}-empty"}>{@empty}</p>
-    <div :if={@requests != []} class="alternera-card" style="overflow-x:auto">
-      <table class="alternera-table" id={@id}>
-        <thead>
-          <tr>
-            <th>Request</th><th>Asked by</th><th>When</th><th>State</th><th>Came of it</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr :for={request <- @requests} id={"#{@id}-#{request.id}"}>
-            <td>
-              <.link
-                class="alternera-row-link"
-                navigate={href(@tenant_query, "/requests/#{request.id}")}
-              >
-                {request.title}
-              </.link>
-            </td>
-            <td>{RequestComponents.person_name(request.requester, "Unknown")}</td>
-            <td>{RequestComponents.day(request.inserted_at)}</td>
-            <td>
-              <% {colour, words} = RequestComponents.status_pill(request.status) %>
-              <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
-            </td>
-            <td data-role="came-of-it">
-              <% links = came_of_it(request) %>
-              <span :if={links == []}>-</span>
-              <%= for {link, index} <- Enum.with_index(links) do %>
-                {if index > 0, do: ", "}<.link
-                  class="alternera-row-link"
-                  navigate={IntakeLinks.href(link.kind, link.target_id, @tenant_id)}
-                >{link.target_name || IntakeLinks.kind_label(link.kind)}</.link>
-              <% end %>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div :if={@title} class="alternera-card" style="overflow-x:auto">
+      <AlterneraWeb.Components.RecordPage.card_head title={@title} sub={@sub} />
+      <p :if={@requests == []} class="alternera-page-note p-4" id={"#{@id}-empty"}>{@empty}</p>
+      <.requests_rows
+        :if={@requests != []}
+        id={@id}
+        requests={@requests}
+        tenant_id={@tenant_id}
+        tenant_query={@tenant_query}
+      />
     </div>
+    <p :if={!@title and @requests == []} class="alternera-page-note" id={"#{@id}-empty"}>
+      {@empty}
+    </p>
+    <div :if={!@title and @requests != []} class="alternera-card" style="overflow-x:auto">
+      <.requests_rows
+        id={@id}
+        requests={@requests}
+        tenant_id={@tenant_id}
+        tenant_query={@tenant_query}
+      />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :requests, :list, required: true
+  attr :tenant_id, :string, required: true
+  attr :tenant_query, :map, required: true
+
+  defp requests_rows(assigns) do
+    ~H"""
+    <table class="alternera-table" id={@id}>
+      <thead>
+        <tr>
+          <th>Request</th><th>Asked by</th><th>When</th><th>State</th><th>Came of it</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={request <- @requests} id={"#{@id}-#{request.id}"}>
+          <td>
+            <.link
+              class="alternera-row-link"
+              navigate={href(@tenant_query, "/requests/#{request.id}")}
+            >
+              {request.title}
+            </.link>
+          </td>
+          <td>{RequestComponents.person_name(request.requester, "Unknown")}</td>
+          <td>{RequestComponents.day(request.inserted_at)}</td>
+          <td>
+            <% {colour, words} = RequestComponents.status_pill(request.status) %>
+            <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
+          </td>
+          <td data-role="came-of-it">
+            <% links = came_of_it(request) %>
+            <span :if={links == []}>-</span>
+            <%= for {link, index} <- Enum.with_index(links) do %>
+              {if index > 0, do: ", "}<.link
+                class="alternera-row-link"
+                navigate={IntakeLinks.href(link.kind, link.target_id, @tenant_id)}
+              >{link.target_name || IntakeLinks.kind_label(link.kind)}</.link>
+            <% end %>
+          </td>
+        </tr>
+      </tbody>
+    </table>
     """
   end
 

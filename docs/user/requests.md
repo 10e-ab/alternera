@@ -50,45 +50,79 @@ The title and the sentence under it are edited where they are: click
 them. The line under them says the status, who asked and when, the
 builder, and the wanted date and priority when the request has them.
 
-What the assistant wrote stays marked **drafted** until a person changes
-it, so you can see what you have checked. A banner says the request was
-drafted from your text until you dismiss it with **Got it**.
+What the assistant wrote is not marked as its own: the text is the
+request's, whoever wrote it.
 
 The page's sections are listed down the left side, in groups (on a
-phone, a list above the page). **The request** holds what was asked:
+phone, a list above the page). A request opens on **Systems and data**,
+whoever you are and whatever its state. **The request** holds what was asked:
 
 - **What is asked**: the answers whose section is **The request**, such
   as why it is needed and what should happen.
 - **Systems and data**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
   [systems](systems.md) you already have; the part each plays (**Sends**,
-  **Receives**, **Looked up**, **In between**, **Takes part**) is a click
-  away and decides where it sits in the picture: senders on the left, the
-  rest on the right, and the systems in between (a message queue the data
+  **Receives**, **Sends and receives**, **Looked up**, **In between**,
+  **Takes part**) is set in the system's form and decides where it sits
+  in the picture: senders on the left, the rest on the right, and a system that
+  sends and receives on both sides (marked Sends on the left and
+  Receives on the right), and the systems in between (a message queue the data
   waits in on its way, say) in a column of their own beside Alternera:
   left of it for what comes in through them, right of it for what goes
   out through them. Each system's card
   says where it is reached and who owns it. **What happens, flow by flow**
   has one row per thing Alternera is to do, and **Data that moves** one
   row per kind of data, with its sensitivity. The answers whose section
-  is **Systems and data** follow them.
+  is **Systems and data** follow them. **Add a system**, **Add a flow**
+  and **Add a row** each open a form with a line under every field on
+  what to put there; it closes on ×, **Cancel** or Escape, and once what
+  it adds is saved. A system that is not on [**Systems**](app:/systems)
+  yet is added there first. The same forms change what is there: the
+  pencil on a system's card, a flow's row or a data row opens the form
+  with what is there in it, saved in its place with **Save**, and the ×
+  beside it removes it.
 
-  Under each flow's name, its path: where it starts, what it comes in
-  through, where it goes out through and where it ends, each picked from
-  the request's systems. Left at **Every sender** and **Every system it
-  reaches**, the flow joins all of them in the picture; picked, it is
-  drawn only to those. **Alternera itself** at either end is a flow that
+  Each flow's row reads its path (where it starts, what it comes in
+  through, Alternera, what it goes out through and where it ends) and the
+  pipeline that runs it. A click on its name opens its details under the
+  row: each part of the path with the systems it names, linked to their
+  pages, and the pipeline, linked to it. In the flow's form the path's parts are picked
+  from the request's systems, and the pipeline is found by typing part of
+  its name. Left at **Every sender** and **Every
+  system it reaches**, the flow joins all of them in the picture; picked,
+  it is drawn only to those. **Alternera itself** at either end is a flow that
   starts or ends in Alternera, such as a report a scheduled pipeline
-  sends. A flow that passes a system in between is drawn through that
+  sends. **No known caller** is for an operation the API offers that no
+  system is known to call: its path starts "No known caller", and the
+  picture draws no line into it. A flow that passes a system in between is drawn through that
   system's box on its side of Alternera, on the way in, on the way out or
   both; the others go straight, above or below the box. **Pipeline** links the flow to the pipeline that runs it: until
-  then it is **New** and drawn dashed as planned, after it **Built** and
-  drawn solid, and the picture's key says which of the two it shows. A
+  then it is **New** and drawn as a still, dashed line, after it **Built**
+  and drawn as a line that moves slowly the way the call goes (solid and
+  still if your system is set to reduce motion), and the picture's key
+  says which of the two it shows. A
   flow that names a system taken out of the request, or one that plays
   another part (a system in between as where it starts or ends, or one
   not in between as what it passes), says **Not drawn** with the
   reason under its path, and that line is left out of the picture until
   it is put right.
+
+  A click on a box or a flow in the picture selects it, as on the
+  map on [**Systems**](app:/systems): what it connects to stays lit
+  and the rest is dimmed, and a panel at the top of the right-hand column says what it is.
+  For a system that is its part and the request's flows it takes part
+  in, under **Sends**, **Receives** and **Passes through it**, with
+  **Open** to go to the system; for a flow, when it starts, its
+  path and its pipeline. Click it again, press Escape or close the panel
+  to let go. The picture on **Scope** works the same way.
+  The picture opens fitted, all of it in view. Zoom with **+** and **−**
+  in its corner, by holding Ctrl (Cmd on a Mac) and turning the wheel or
+  pinching on a trackpad, or with **+** and **−** while the picture is
+  focused, from 20% to 250% of its own size. The percentage between the
+  buttons goes to its own size (100%, or **0**), **Fit** shows all of it
+  again (or **F**), and a zoomed picture is moved by dragging it.
+  **Fullscreen** shows the picture alone, as on a pipeline's flow; Esc
+  leaves.
 - **Technical details**: the answers whose section is **Technical
   details**.
 
@@ -158,6 +192,7 @@ the marks in for you:
 | a link | `[text](https://example.com)` | ⌘K (Ctrl+K) |
 | `code` | `` `code` `` | ⌘E (Ctrl+E) |
 | a code block | a line of three backticks before and after it | |
+| a diagram | a code block that starts with `` ```mermaid `` and then `flowchart`, `graph`, `sequenceDiagram` or `stateDiagram` | |
 | a table | rows of cells between `\|`, the second row `\|---\|---\|` | |
 
 **Enter** on a list line starts the next item, and **Tab** and
@@ -165,7 +200,9 @@ the marks in for you:
 box for the text and the address: a web address (`https://…`, opened in a
 new tab) or a page in Alternera (`/systems/…`). Other addresses are shown
 as the text that was written. Pictures are shown as their Markdown, and
-HTML in the text as the text it is. Pasted text goes in as plain text.
+HTML in the text as the text it is. A Mermaid diagram is drawn in the
+page's light or dark theme, as in this guide; another kind of Mermaid
+diagram, or one that cannot be drawn, shows as its code. Pasted text goes in as plain text.
 
 What is stored is the text as written, so the brief, the Markdown
 download, the versions and the changes of a request show the same

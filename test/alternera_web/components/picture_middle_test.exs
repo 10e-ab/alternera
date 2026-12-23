@@ -126,8 +126,9 @@ defmodule AlterneraWeb.Components.PictureMiddleTest do
     assert length(out_of_box) == 2
 
     # The two direct flows: from a sender, past the middle column, into the
-    # chip, never ending in the box.
-    direct = Enum.filter(edges, &(&1 =~ ~r/^M180 .* L470 /))
+    # chip, never ending in the box (the line stops short of the chip, for
+    # its arrow).
+    direct = Enum.filter(edges, &(&1 =~ ~r/^M180 .* L460 /))
     assert length(direct) == 2
 
     # An arrow points into the box, as into a receiver.

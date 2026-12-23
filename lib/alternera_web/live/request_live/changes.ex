@@ -14,13 +14,12 @@ defmodule AlterneraWeb.RequestLive.Changes do
 
   use Phoenix.Component
 
-  import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
-
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Versions
+  alias AlterneraWeb.Components.RecordPage
   alias Phoenix.LiveView.JS
 
   # ---- Who decides --------------------------------------------------------
@@ -457,70 +456,82 @@ defmodule AlterneraWeb.RequestLive.Changes do
       )
 
     ~H"""
-    <p class="alternera-section-sub">
-      Every saved version of the request, newest first, and the changes coming on a later day.
-      <.help_link topic={:request_changes} />
-    </p>
-    <div class="alternera-change-filter">
-      <div
-        class="alternera-segmented"
-        role="radiogroup"
-        aria-label="Which changes"
-        id="changes-filter"
+    <%!-- The tab's intro and filter in a card of their own, so the column
+         starts with a card like the ones beside it. --%>
+    <div class="alternera-card mb-3.5" id="changes-head">
+      <RecordPage.card_head
+        title="Versions"
+        sub="Every saved version of the request, newest first, and the changes coming on a later day."
+        help={:request_changes}
       >
-        <button
-          type="button"
-          class="alternera-segment px-3"
-          role="radio"
-          aria-checked={to_string(@filter == "all")}
-          phx-click="changes_filter"
-          phx-value-filter="all"
-        >
-          All
-        </button>
-        <button
-          :if={@request.built_version}
-          type="button"
-          class="alternera-segment px-3"
-          role="radio"
-          aria-checked={to_string(@filter == "built")}
-          phx-click="changes_filter"
-          phx-value-filter="built"
-        >
-          Since it was built
-        </button>
-        <button
-          :if={@decider}
-          type="button"
-          class="alternera-segment px-3"
-          role="radio"
-          aria-checked={to_string(@filter == "yes")}
-          phx-click="changes_filter"
-          phx-value-filter="yes"
-        >
-          Since {@decider}'s yes
-        </button>
-      </div>
-      <form
-        :if={length(@numbers) > 1}
-        id="changes-compare"
-        phx-submit="compare"
-        class="inline-flex flex-wrap items-center gap-2"
-      >
-        <span>Compare version</span>
-        <select name="compare[from]" class="alternera-input-xs w-16" aria-label="From version">
-          <option :for={n <- Enum.reverse(@numbers)} value={n} selected={n == Enum.min(@numbers)}>
-            {n}
-          </option>
-        </select>
-        <span>with</span>
-        <select name="compare[to]" class="alternera-input-xs w-16" aria-label="To version">
-          <option :for={n <- @numbers} value={n}>{n}</option>
-        </select>
-        <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
-          Compare
-        </button>
-      </form>
+        <:actions>
+          <div class="alternera-change-filter">
+            <div
+              class="alternera-segmented"
+              role="radiogroup"
+              aria-label="Which changes"
+              id="changes-filter"
+            >
+              <button
+                type="button"
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@filter == "all")}
+                phx-click="changes_filter"
+                phx-value-filter="all"
+              >
+                All
+              </button>
+              <button
+                :if={@request.built_version}
+                type="button"
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@filter == "built")}
+                phx-click="changes_filter"
+                phx-value-filter="built"
+              >
+                Since it was built
+              </button>
+              <button
+                :if={@decider}
+                type="button"
+                class="alternera-segment px-3"
+                role="radio"
+                aria-checked={to_string(@filter == "yes")}
+                phx-click="changes_filter"
+                phx-value-filter="yes"
+              >
+                Since {@decider}'s yes
+              </button>
+            </div>
+            <form
+              :if={length(@numbers) > 1}
+              id="changes-compare"
+              phx-submit="compare"
+              class="inline-flex flex-wrap items-center gap-2"
+            >
+              <span>Compare version</span>
+              <select name="compare[from]" class="alternera-input-xs w-16" aria-label="From version">
+                <option
+                  :for={n <- Enum.reverse(@numbers)}
+                  value={n}
+                  selected={n == Enum.min(@numbers)}
+                >
+                  {n}
+                </option>
+              </select>
+              <span>with</span>
+              <select name="compare[to]" class="alternera-input-xs w-16" aria-label="To version">
+                <option :for={n <- @numbers} value={n}>{n}</option>
+              </select>
+              <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
+                Compare
+              </button>
+            </form>
+          </div>
+        </:actions>
+      </RecordPage.card_head>
     </div>
 
     <div class="grid gap-3.5" id="changes-list">

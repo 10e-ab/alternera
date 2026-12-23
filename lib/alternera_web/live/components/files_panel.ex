@@ -24,6 +24,7 @@ defmodule AlterneraWeb.Live.Components.FilesPanel do
   alias Alternera.Conversations.Document
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   @impl true
@@ -189,40 +190,53 @@ defmodule AlterneraWeb.Live.Components.FilesPanel do
     ~H"""
     <div id={@id} class="alternera-files">
       <.callout :if={@error} kind={:error} id={"#{@id}-error"} class="mb-3">{@error}</.callout>
-      <form id={"#{@id}-upload"} phx-change="validate" phx-target={@myself} class="alternera-filebar">
-        <label
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
-          for={@uploads.files.ref}
-        >
-          Add a file
-        </label>
-        <.live_file_input upload={@uploads.files} class="sr-only" />
-        <button
-          type="button"
-          id={"#{@id}-write-page"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          phx-click="write_page"
-          phx-target={@myself}
-        >
-          Write a page
-        </button>
-        <button
-          :if={
-            @request &&
-              not Enum.any?(
-                @documents,
-                &(&1.generated_from == "brief" and &1.intake_id == @request.id)
-              )
-          }
-          type="button"
-          id={"#{@id}-add-brief"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          phx-click="add_brief"
-          phx-target={@myself}
-        >
-          Add the brief
-        </button>
-      </form>
+      <%!-- The buttons in a card's head: a column starts with a card, level
+           with the columns beside it. --%>
+      <div class="alternera-card mb-3.5" id={"#{@id}-head"}>
+        <RecordPage.card_head title="Documents">
+          <:actions>
+            <form
+              id={"#{@id}-upload"}
+              phx-change="validate"
+              phx-target={@myself}
+              class="alternera-filebar"
+            >
+              <label
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+                for={@uploads.files.ref}
+              >
+                Add a file
+              </label>
+              <.live_file_input upload={@uploads.files} class="sr-only" />
+              <button
+                type="button"
+                id={"#{@id}-write-page"}
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                phx-click="write_page"
+                phx-target={@myself}
+              >
+                Write a page
+              </button>
+              <button
+                :if={
+                  @request &&
+                    not Enum.any?(
+                      @documents,
+                      &(&1.generated_from == "brief" and &1.intake_id == @request.id)
+                    )
+                }
+                type="button"
+                id={"#{@id}-add-brief"}
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                phx-click="add_brief"
+                phx-target={@myself}
+              >
+                Add the brief
+              </button>
+            </form>
+          </:actions>
+        </RecordPage.card_head>
+      </div>
 
       <div
         :for={entry <- @uploads.files.entries}

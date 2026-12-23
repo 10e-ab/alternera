@@ -55,7 +55,11 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        people: [],
        reminded: nil,
        open: nil,
-       open_task: nil
+       open_task: nil,
+       # A record page's Tasks tab: the list in one card under a Tasks
+       # label with this help topic.
+       boxed: false,
+       intro_help: nil
      )}
   end
 
@@ -620,212 +624,220 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
       />
 
       <div :if={is_nil(@open)} id={"#{@id}-list"}>
-        <p
-          :if={@tasks == [] and not @adding and filtered?(@filters)}
-          class="alternera-page-note mb-3"
-          id={"#{@id}-empty"}
-        >
-          No task matches the filter.
-        </p>
-        <p
-          :if={@tasks == [] and not @adding and not filtered?(@filters)}
-          class="alternera-page-note mb-3"
-          id={"#{@id}-empty"}
-        >
-          No tasks yet. A task can be given to someone, or to the assistant, which works from {if match?(
-                                                                                                    {:intake,
-                                                                                                     _},
-                                                                                                    @scope
-                                                                                                  ),
-                                                                                                  do:
-                                                                                                    "this request",
-                                                                                                  else:
-                                                                                                    "where the task comes from"}.
-        </p>
+        <%!-- Boxed (a record page's Tasks tab) the list is one card that
+             opens with the label every record-page card has. --%>
+        <div class={@boxed && "alternera-card alternera-tasks-box"} id={"#{@id}-box"}>
+          <RecordPage.card_head :if={@boxed} title="Tasks" help={@intro_help} />
+          <p
+            :if={@tasks == [] and not @adding and filtered?(@filters)}
+            class={["alternera-page-note", if(@boxed, do: "p-4", else: "mb-3")]}
+            id={"#{@id}-empty"}
+          >
+            No task matches the filter.
+          </p>
+          <p
+            :if={@tasks == [] and not @adding and not filtered?(@filters)}
+            class={["alternera-page-note", if(@boxed, do: "p-4", else: "mb-3")]}
+            id={"#{@id}-empty"}
+          >
+            No tasks yet. A task can be given to someone, or to the assistant, which works from {if match?(
+                                                                                                      {:intake,
+                                                                                                       _},
+                                                                                                      @scope
+                                                                                                    ),
+                                                                                                    do:
+                                                                                                      "this request",
+                                                                                                    else:
+                                                                                                      "where the task comes from"}.
+          </p>
 
-        <div :if={@tasks != []} class="alternera-card" style="overflow-x:auto">
-          <table class="alternera-table" id={"#{@id}-table"}>
-            <thead :if={@layout == :request}>
-              <tr>
-                <th>Task</th><th>Who</th><th>State</th><th>Time</th><th></th>
-              </tr>
-            </thead>
-            <thead :if={@layout == :list}>
-              <tr>
-                <th>Task</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
-              </tr>
-            </thead>
-            <thead :if={@layout == :subject}>
-              <tr>
-                <th>Task</th><th>Who</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <%= for {label, tasks} <- if(@layout == :list, do: groups(@tasks, @current_user), else: [{nil, @tasks}]) do %>
-                <tr :if={label} class="alternera-row-group">
-                  <td colspan="6">{label}</td>
+          <div :if={@tasks != []} class={!@boxed && "alternera-card"} style="overflow-x:auto">
+            <table class="alternera-table" id={"#{@id}-table"}>
+              <thead :if={@layout == :request}>
+                <tr>
+                  <th>Task</th><th>Who</th><th>State</th><th>Time</th><th></th>
                 </tr>
-                <tr :for={task <- tasks} id={"task-#{task.id}"} data-state={task.state}>
-                  <td style="min-width:14rem">
-                    <button
-                      type="button"
-                      id={"open-#{task.id}"}
-                      class={[
-                        "alternera-task-title",
-                        @layout == :list && "font-medium text-blue-600 dark:text-blue-400"
-                      ]}
-                      phx-click="open_task"
-                      phx-value-task={task.id}
-                      phx-target={@myself}
-                    >
-                      {task.title}
-                    </button>
-                    <span
-                      :if={task.steps != []}
-                      class="ml-1 text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap"
-                      title="Steps done"
-                    >
-                      {Enum.count(task.steps, & &1["done"])}/{length(task.steps)}
-                    </span>
-                    <span
-                      :if={task.priority == :high}
-                      class="alternera-pill alternera-pill-orange ml-1"
-                    >
-                      High
-                    </span>
-                    <span
-                      :if={
-                        @layout == :list and not task.for_assistant and not mine?(task, @current_user)
-                      }
-                      class="ml-2 inline-flex items-center"
-                    >
-                      <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
-                    </span>
-                    <%!-- The result opens the task too, for a pointer; the title
+              </thead>
+              <thead :if={@layout == :list}>
+                <tr>
+                  <th>Task</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
+                </tr>
+              </thead>
+              <thead :if={@layout == :subject}>
+                <tr>
+                  <th>Task</th><th>Who</th><th>Comes from</th><th>Due</th><th>State</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <%= for {label, tasks} <- if(@layout == :list, do: groups(@tasks, @current_user), else: [{nil, @tasks}]) do %>
+                  <tr :if={label} class="alternera-row-group">
+                    <td colspan="6">{label}</td>
+                  </tr>
+                  <tr :for={task <- tasks} id={"task-#{task.id}"} data-state={task.state}>
+                    <td style="min-width:14rem">
+                      <button
+                        type="button"
+                        id={"open-#{task.id}"}
+                        class={[
+                          "alternera-task-title",
+                          @layout == :list && "font-medium text-blue-600 dark:text-blue-400"
+                        ]}
+                        phx-click="open_task"
+                        phx-value-task={task.id}
+                        phx-target={@myself}
+                      >
+                        {task.title}
+                      </button>
+                      <span
+                        :if={task.steps != []}
+                        class="ml-1 text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap"
+                        title="Steps done"
+                      >
+                        {Enum.count(task.steps, & &1["done"])}/{length(task.steps)}
+                      </span>
+                      <span
+                        :if={task.priority == :high}
+                        class="alternera-pill alternera-pill-orange ml-1"
+                      >
+                        High
+                      </span>
+                      <span
+                        :if={
+                          @layout == :list and not task.for_assistant and
+                            not mine?(task, @current_user)
+                        }
+                        class="ml-2 inline-flex items-center"
+                      >
+                        <.alternera_avatar for={who_picture(task)} shape={:round} />{who_name(task)}
+                      </span>
+                      <%!-- The result opens the task too, for a pointer; the title
                     stays the one control a keyboard reaches. --%>
-                    <small
-                      :if={task.result}
-                      id={"result-#{task.id}"}
-                      class="block alternera-page-note alternera-task-result"
-                      phx-click="open_task"
-                      phx-value-task={task.id}
-                      phx-target={@myself}
-                    >
-                      {task.result}
-                    </small>
-                  </td>
-                  <td :if={@layout == :subject}>
-                    <.task_who task={task} />
-                  </td>
-                  <td :if={@layout == :subject and own_task?(task, @scope)}>This system</td>
-                  <td :if={@layout == :list or (@layout == :subject and not own_task?(task, @scope))}>
-                    <% href = comes_from_href(@tenant_query, task) %>
-                    <.link :if={href} navigate={href} class="alternera-link">{comes_from(task)}</.link>
-                    <span :if={is_nil(href)}>{comes_from(task)}</span>
-                  </td>
-                  <td :if={@layout in [:list, :subject]}>{due(task)}</td>
-                  <td :if={@layout == :request}>
-                    <.task_who task={task} />
-                  </td>
-                  <td>
-                    <% {colour, words} = state_pill(task, @agent) %>
-                    <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
-                  </td>
-                  <td :if={@layout == :request} class="whitespace-nowrap">{time(task, @agent)}</td>
-                  <td class="text-right whitespace-nowrap">
-                    <%= cond do %>
-                      <% @finishing == task.id -> %>
-                        <form
-                          id={"finish-#{task.id}"}
-                          class="inline-flex items-center gap-2"
-                          phx-submit="finished"
-                          phx-target={@myself}
-                        >
-                          <input type="hidden" name="task" value={task.id} />
-                          <input
-                            name="minutes"
-                            class="alternera-input-xs w-20"
-                            inputmode="numeric"
-                            placeholder="Minutes"
-                            aria-label="Minutes it took you"
-                          />
-                          <button
-                            type="submit"
-                            class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                          >Done</button>
-                          <button
-                            type="button"
-                            class="alternera-link-btn"
-                            phx-click="cancel_finish"
+                      <small
+                        :if={task.result}
+                        id={"result-#{task.id}"}
+                        class="block alternera-page-note alternera-task-result"
+                        phx-click="open_task"
+                        phx-value-task={task.id}
+                        phx-target={@myself}
+                      >
+                        {task.result}
+                      </small>
+                    </td>
+                    <td :if={@layout == :subject}>
+                      <.task_who task={task} />
+                    </td>
+                    <td :if={@layout == :subject and own_task?(task, @scope)}>This system</td>
+                    <td :if={
+                      @layout == :list or (@layout == :subject and not own_task?(task, @scope))
+                    }>
+                      <% href = comes_from_href(@tenant_query, task) %>
+                      <.link :if={href} navigate={href} class="alternera-link">{comes_from(task)}</.link>
+                      <span :if={is_nil(href)}>{comes_from(task)}</span>
+                    </td>
+                    <td :if={@layout in [:list, :subject]}>{due(task)}</td>
+                    <td :if={@layout == :request}>
+                      <.task_who task={task} />
+                    </td>
+                    <td>
+                      <% {colour, words} = state_pill(task, @agent) %>
+                      <span class={"alternera-pill alternera-pill-#{colour}"}>{words}</span>
+                    </td>
+                    <td :if={@layout == :request} class="whitespace-nowrap">{time(task, @agent)}</td>
+                    <td class="text-right whitespace-nowrap">
+                      <%= cond do %>
+                        <% @finishing == task.id -> %>
+                          <form
+                            id={"finish-#{task.id}"}
+                            class="inline-flex items-center gap-2"
+                            phx-submit="finished"
                             phx-target={@myself}
                           >
-                            Cancel
+                            <input type="hidden" name="task" value={task.id} />
+                            <input
+                              name="minutes"
+                              class="alternera-input-xs w-20"
+                              inputmode="numeric"
+                              placeholder="Minutes"
+                              aria-label="Minutes it took you"
+                            />
+                            <button
+                              type="submit"
+                              class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                            >Done</button>
+                            <button
+                              type="button"
+                              class="alternera-link-btn"
+                              phx-click="cancel_finish"
+                              phx-target={@myself}
+                            >
+                              Cancel
+                            </button>
+                          </form>
+                        <% task.state == :done -> %>
+                          <button
+                            type="button"
+                            id={"reopen-#{task.id}"}
+                            class="alternera-link-btn"
+                            phx-click="reopen"
+                            phx-value-task={task.id}
+                            phx-target={@myself}
+                          >
+                            Open again
                           </button>
-                        </form>
-                      <% task.state == :done -> %>
-                        <button
-                          type="button"
-                          id={"reopen-#{task.id}"}
-                          class="alternera-link-btn"
-                          phx-click="reopen"
-                          phx-value-task={task.id}
-                          phx-target={@myself}
-                        >
-                          Open again
-                        </button>
-                      <% task.for_assistant -> %>
-                        <button
-                          type="button"
-                          id={"give-#{task.id}"}
-                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                          phx-click="give"
-                          phx-value-task={task.id}
-                          phx-target={@myself}
-                        >
-                          {if task.state == :not_started, do: "Give to the assistant", else: "Open"}
-                        </button>
-                      <% not mine?(task, @current_user) and (task.assignee_person_id || task.assignee_user_id) -> %>
-                        <span :if={@reminded == task.id} class="alternera-page-note mr-2">Reminded</span>
-                        <button
-                          :if={@reminded != task.id}
-                          type="button"
-                          id={"remind-#{task.id}"}
-                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                          phx-click="remind"
-                          phx-value-task={task.id}
-                          phx-target={@myself}
-                        >
-                          Remind
-                        </button>
-                      <% true -> %>
-                        <button
-                          type="button"
-                          id={"done-#{task.id}"}
-                          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                          phx-click="finish"
-                          phx-value-task={task.id}
-                          phx-target={@myself}
-                        >
-                          Done
-                        </button>
-                    <% end %>
-                    <button
-                      :if={@can_admin or task.created_by_id == @current_user.id}
-                      type="button"
-                      class="alternera-icon-btn ml-1"
-                      aria-label={"Delete #{task.title}"}
-                      phx-click="delete"
-                      phx-value-task={task.id}
-                      phx-target={@myself}
-                      data-confirm={"Delete the task #{task.title}?"}
-                    >
-                      <.icon name="hero-trash" class="h-4 w-4" />
-                    </button>
-                  </td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
+                        <% task.for_assistant -> %>
+                          <button
+                            type="button"
+                            id={"give-#{task.id}"}
+                            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                            phx-click="give"
+                            phx-value-task={task.id}
+                            phx-target={@myself}
+                          >
+                            {if task.state == :not_started, do: "Give to the assistant", else: "Open"}
+                          </button>
+                        <% not mine?(task, @current_user) and (task.assignee_person_id || task.assignee_user_id) -> %>
+                          <span :if={@reminded == task.id} class="alternera-page-note mr-2">Reminded</span>
+                          <button
+                            :if={@reminded != task.id}
+                            type="button"
+                            id={"remind-#{task.id}"}
+                            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                            phx-click="remind"
+                            phx-value-task={task.id}
+                            phx-target={@myself}
+                          >
+                            Remind
+                          </button>
+                        <% true -> %>
+                          <button
+                            type="button"
+                            id={"done-#{task.id}"}
+                            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                            phx-click="finish"
+                            phx-value-task={task.id}
+                            phx-target={@myself}
+                          >
+                            Done
+                          </button>
+                      <% end %>
+                      <button
+                        :if={@can_admin or task.created_by_id == @current_user.id}
+                        type="button"
+                        class="alternera-icon-btn ml-1"
+                        aria-label={"Delete #{task.title}"}
+                        phx-click="delete"
+                        phx-value-task={task.id}
+                        phx-target={@myself}
+                        data-confirm={"Delete the task #{task.title}?"}
+                      >
+                        <.icon name="hero-trash" class="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <form

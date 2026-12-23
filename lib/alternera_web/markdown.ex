@@ -27,6 +27,13 @@ defmodule AlterneraWeb.Markdown do
       (`:shift`, prose: the text sits under its card's `h3`) or made bold
       paragraphs (`:bold`, the assistant's narrow sidebar).
 
+  `prose/1` also draws a code block tagged `mermaid` as a diagram, with the
+  user guide's renderer (the `MermaidDiagram` hook, Mermaid's `strict`
+  security level, the docs bundle loaded on first use): only the diagram
+  types that bundle is budgeted for
+  (`AlterneraWeb.UserDocs.Builder.budgeted_mermaid?/1`); any other stays
+  a code block. The source is the element's text, escaped like any other.
+
   `prose/1` lets through `http(s)://` links, which open in a new tab with
   `rel="noopener noreferrer"`, and paths in the app (`/systems/…`, not
   `//host`), which LiveView navigates.
@@ -37,6 +44,7 @@ defmodule AlterneraWeb.Markdown do
   them.
   """
 
+  alias AlterneraWeb.UserDocs.Builder
   alias AlterneraWeb.UserDocs.Html
 
   @allowed ~w(p strong em del code pre ul ol li blockquote br hr table thead tbody tr th td)
@@ -51,11 +59,12 @@ defmodule AlterneraWeb.Markdown do
   web links and in-app paths live. An empty text is an empty string.
   """
   @spec prose(String.t() | nil) :: Phoenix.HTML.safe()
-  def prose(text), do: to_html(text, headings: :shift, link: &prose_link/1)
+  def prose(text), do: to_html(text, headings: :shift, link: &prose_link/1, diagrams: true)
 
   @doc """
   `text` as safe HTML. Options: `:headings` (`:shift` or `:bold`, the
-  default) and `:link`, a `t:link_fun/0` (by default no link is live).
+  default), `:link`, a `t:link_fun/0` (by default no link is live), and
+  `:diagrams`, true to draw `mermaid` blocks (by default they are code).
   """
   @spec to_html(String.t() | nil, keyword()) :: Phoenix.HTML.safe()
   def to_html(nil, _opts), do: Phoenix.HTML.raw("")
@@ -63,7 +72,11 @@ defmodule AlterneraWeb.Markdown do
   def to_html(text, opts) when is_binary(text) do
     opts = %{
       headings: Keyword.get(opts, :headings, :bold),
-      link: Keyword.get(opts, :link, fn _href -> :error end)
+      link: Keyword.get(opts, :link, fn _href -> :error end),
+      diagrams: Keyword.get(opts, :diagrams, false),
+      # The diagrams' ids: the same text gives the same ids, so a render
+      # that changes nothing leaves the drawn diagram in place.
+      key: text |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 10)
     }
 
     # The parser reports problems (an unclosed fence, say) with the AST it
@@ -195,6 +208,24 @@ defmodule AlterneraWeb.Markdown do
     do: source(tag, atts, children)
 
   defp clean({"a", atts, children, _meta}, opts), do: link(atts, children, opts)
+
+  defp clean({"pre", _atts, [{"code", code_atts, [source], _}], _meta}, %{diagrams: true} = opts)
+       when is_binary(source) do
+    if attr(code_atts, "class") == "mermaid" and
+         Builder.budgeted_mermaid?(source) do
+      {"pre",
+       [
+         {"id",
+          "mermaid-#{opts.key}-#{source |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 8)}"},
+         {"class", "mermaid"},
+         {"phx-hook", "MermaidDiagram"},
+         {"phx-update", "ignore"},
+         {"data-docs-js", AlterneraWeb.Endpoint.static_path("/assets/js/docs/docs.js")}
+       ], [source], %{}}
+    else
+      {"pre", [], [{"code", [], [source], %{}}], %{}}
+    end
+  end
 
   defp clean({"img", atts, _children, _meta}, _opts),
     do: "![#{attr(atts, "alt")}](#{attr(atts, "src")})"

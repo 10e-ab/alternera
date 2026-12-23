@@ -9,6 +9,9 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
   as a list of one; blanks and repeats go). Left out, they mean every
   sender and every system on the far side, as a flow written before them;
   an empty list means none: the flow starts or ends in Alternera itself.
+  `no_caller` ("true") says nothing is known to start the flow (an
+  operation offered that no system calls yet): it is drawn and said with
+  no start, whatever `from` holds.
   `comes_through` and `goes_through` are one system id each, a system in
   between on the way in (between the sender and Alternera) and on the way
   out (between Alternera and the receiver). None of them is checked
@@ -26,10 +29,11 @@ defmodule Alternera.Intakes.Changes.NormalizeRows do
   require Ash.Query
   require Logger
 
-  @roles ~w(sends receives looked_up between other)
+  @roles ~w(sends receives sends_receives looked_up between other)
   @keys %{
     systems: {~w(id role), "id"},
-    flows: {~w(starts_when name does pipeline_id from comes_through goes_through to), "name"},
+    flows:
+      {~w(starts_when name does pipeline_id from no_caller comes_through goes_through to), "name"},
     data_rows: {~w(what from to sensitivity note), "what"}
   }
 

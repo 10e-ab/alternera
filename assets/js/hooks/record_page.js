@@ -15,7 +15,19 @@
 //
 // PictureExport: on the picture card. Buttons inside with data-export="svg"
 // or "png" download the card's first <svg>, its colours inlined from the
-// page's computed styles, as a file named data-name.
+// page's computed styles, as a file named data-name. It also zooms the
+// picture as the pipeline flow's canvas does: buttons with data-zoom="in" /
+// "out" / "actual" (100%) / "fit", Ctrl/Cmd + wheel or a trackpad pinch
+// towards the pointer, + - 0 f while the picture ([data-picture-viewport])
+// has focus, and a drag moves a zoomed picture (a drag is not a click: the
+// click after it does not pick a system). The scale is screen pixels per
+// viewBox unit, 100% the picture's own size, from ZOOM_MIN to ZOOM_MAX; a
+// picture starts fitted (`scale` null: the whole of it in the card, its
+// percentage whatever that comes to). The zoom is the browser's alone and
+// outlives a re-render, which drops the attributes it sets.
+// data-zoom="fullscreen" shows the card alone, as the pipeline flow's
+// Fullscreen does (the Fullscreen API on the card, Esc leaves); entering
+// or leaving fits the picture again.
 
 import { inlinePayload } from "./prose_edit_state";
 
@@ -165,8 +177,16 @@ const download = (href, name) => {
   link.remove();
 };
 
+const ZOOM_MIN = 0.2;
+const ZOOM_MAX = 2.5;
+const ZOOM_STEP = 1.25;
+const DRAG_THRESHOLD = 4;
+
 export const PictureExport = {
   mounted() {
+    this.scale = null;
+    this.setUpZoom();
+    this.applyZoom();
     this.el.addEventListener("click", async (event) => {
       const button = event.target.closest("[data-export]");
       if (!button) return;
@@ -195,6 +215,170 @@ export const PictureExport = {
         image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
       }
     });
+  },
+  beforeUpdate() {
+    const viewport = this.viewport();
+    if (viewport) this.scrolled = [viewport.scrollLeft, viewport.scrollTop];
+  },
+  updated() {
+    this.applyZoom();
+    const viewport = this.viewport();
+    if (viewport && this.scrolled) [viewport.scrollLeft, viewport.scrollTop] = this.scrolled;
+  },
+  destroyed() {
+    document.removeEventListener("fullscreenchange", this.onFullscreen);
+  },
+  viewport() {
+    return this.el.querySelector("[data-picture-viewport]");
+  },
+  toggleFullscreen() {
+    if (document.fullscreenElement === this.el) {
+      document.exitFullscreen().catch((err) => console.warn("PictureExport: exit fullscreen", err));
+    } else if (this.el.requestFullscreen) {
+      this.el.requestFullscreen().catch((err) => console.warn("PictureExport: fullscreen refused", err));
+    }
+  },
+  setUpZoom() {
+    this.el.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-zoom]");
+      if (!button) return;
+      const kind = button.dataset.zoom;
+      if (kind === "fullscreen") return this.toggleFullscreen();
+      if (kind === "fit") this.fit();
+      else if (kind === "actual") this.zoomTo(1);
+      else this.zoomTo(kind === "in" ? this.current() * ZOOM_STEP : this.current() / ZOOM_STEP);
+    });
+
+    this.onFullscreen = () => {
+      const label = this.el.querySelector("[data-picture-fullscreen-label]");
+      if (label) label.textContent = document.fullscreenElement === this.el ? "Exit fullscreen" : "Fullscreen";
+      this.fit();
+    };
+    document.addEventListener("fullscreenchange", this.onFullscreen);
+
+    const viewport = this.viewport();
+    if (!viewport) return;
+
+    // Ctrl/Cmd + wheel, and a pinch (which arrives as a ctrl wheel); a
+    // plain wheel scrolls as ever.
+    viewport.addEventListener(
+      "wheel",
+      (event) => {
+        if (!(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        this.zoomTo(this.current() * Math.exp(-event.deltaY * 0.002), event);
+      },
+      { passive: false },
+    );
+
+    viewport.addEventListener("keydown", (event) => {
+      if (event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "f") {
+        event.preventDefault();
+        return this.fit();
+      }
+      const next = { "+": this.current() * ZOOM_STEP, "=": this.current() * ZOOM_STEP, "-": this.current() / ZOOM_STEP, 0: 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      this.zoomTo(next);
+    });
+
+    // A drag moves a zoomed picture. Past the threshold it is a drag, and
+    // the click it ends in is swallowed before LiveView sees it.
+    let drag = null;
+    viewport.addEventListener("pointerdown", (event) => {
+      if (this.scale === null || event.button !== 0) return;
+      drag = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop, id: event.pointerId, moved: false };
+    });
+    viewport.addEventListener("pointermove", (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        viewport.setPointerCapture(event.pointerId);
+        viewport.setAttribute("data-panning", "");
+      }
+      viewport.scrollLeft = drag.left - dx;
+      viewport.scrollTop = drag.top - dy;
+    });
+    const end = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (drag.moved) {
+        viewport.removeAttribute("data-panning");
+        const swallow = (click) => {
+          click.preventDefault();
+          click.stopPropagation();
+        };
+        viewport.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => viewport.removeEventListener("click", swallow, { capture: true }), 0);
+      }
+      drag = null;
+    };
+    viewport.addEventListener("pointerup", end);
+    viewport.addEventListener("pointercancel", end);
+  },
+  svg() {
+    const viewport = this.viewport();
+    return viewport && viewport.querySelector("svg[data-picture]");
+  },
+  // The scale of the fitted picture: the width the drawing takes in its
+  // box (the viewBox keeps its shape, so a tall picture in a wide box is
+  // drawn narrower than the box) per viewBox unit. Measured while fitted.
+  fitScale() {
+    const svg = this.svg();
+    const view = svg && svg.viewBox.baseVal;
+    if (!view || !view.width || !view.height) return 1;
+    const rect = svg.getBoundingClientRect();
+    return Math.min(rect.width / view.width, rect.height / view.height);
+  },
+  current() {
+    return this.scale === null ? this.fitScale() : this.scale;
+  },
+  fit() {
+    this.scale = null;
+    this.applyZoom();
+  },
+  // To `scale`, the point under the pointer (`at`, a mouse event), or else
+  // the middle of what is seen, kept where it is.
+  zoomTo(scale, at) {
+    const viewport = this.viewport();
+    const svg = this.svg();
+    if (!svg) return;
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
+    if (Math.abs(next - this.current()) < 0.001) return;
+
+    // Zoomed, the card keeps the height it had fitted.
+    if (this.scale === null) this.fitHeight = viewport.clientHeight;
+
+    const box = viewport.getBoundingClientRect();
+    const sx = at ? at.clientX : box.left + viewport.clientWidth / 2;
+    const sy = at ? at.clientY : box.top + viewport.clientHeight / 2;
+    const point = new DOMPoint(sx, sy).matrixTransform(svg.getScreenCTM().inverse());
+
+    this.scale = next;
+    this.applyZoom();
+
+    const moved = point.matrixTransform(svg.getScreenCTM());
+    viewport.scrollLeft += moved.x - sx;
+    viewport.scrollTop += moved.y - sy;
+  },
+  applyZoom() {
+    const viewport = this.viewport();
+    const svg = this.svg();
+    if (!viewport || !svg) return;
+    if (this.scale === null) {
+      viewport.removeAttribute("data-zoomed");
+      viewport.style.removeProperty("--alternera-picture-width");
+      viewport.style.removeProperty("height");
+    } else {
+      viewport.setAttribute("data-zoomed", "");
+      viewport.style.setProperty("--alternera-picture-width", `${svg.viewBox.baseVal.width * this.scale}px`);
+      viewport.style.height = `${this.fitHeight}px`;
+    }
+    const label = this.el.querySelector("[data-picture-zoom-label]");
+    if (label) label.textContent = `${Math.round(this.current() * 100)}%`;
   },
 };
 

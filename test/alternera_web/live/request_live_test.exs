@@ -114,7 +114,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     {:ok, view, _html} = live(ctx.conn, to)
     assert_push_event(view, "alternera:ask-assistant-now", %{text: text})
     assert text =~ id
-    assert has_element?(view, "#request-drafted")
+    refute has_element?(view, "#request-drafted")
 
     view |> element("#request-tabs button[phx-value-tab=conversation]") |> render_click()
     assert has_element?(view, ".alternera-message", "manual order entry")
@@ -129,9 +129,25 @@ defmodule AlterneraWeb.RequestLiveTest do
              view |> element("#request-empty") |> render_click()
   end
 
+  test "what the assistant wrote is not marked as its own", ctx do
+    {:ok, request} =
+      request!(ctx)
+      |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
+      |> Ash.Changeset.force_change_attribute(:answers, %{
+        "business_purpose" => "Stop typing orders."
+      })
+      |> Ash.Changeset.force_change_attribute(:drafted_fields, ["business_purpose"])
+      |> Ash.update(authorize?: false)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
+    assert has_element?(view, "#request-answer-business_purpose")
+    refute has_element?(view, "#request-prose-business_purpose .alternera-drafted")
+    refute has_element?(view, ".alternera-drafted-tag")
+  end
+
   test "the page shows what is missing, saves in place and submits when nothing is", ctx do
     request = reload(ctx, request!(ctx))
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
 
     assert has_element?(view, "#submit-request[disabled]")
     assert has_element?(view, "#request-missing li", "Business purpose")
@@ -171,21 +187,41 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     view |> element("#request-tabs button[phx-value-tab=systems]") |> render_click()
 
-    view
-    |> form("#request-add-system", system: %{id: ctx.shop.id, role: "sends"})
-    |> render_submit()
+    view |> element("#add-system") |> render_click()
 
     view
-    |> form("#request-add-system", system: %{id: ctx.erp.id, role: "receives"})
+    |> form("#request-add-system-form", system: %{id: ctx.shop.id, role: "sends"})
+    |> render_submit()
+
+    view |> element("#add-system") |> render_click()
+
+    view
+    |> form("#request-add-system-form", system: %{id: ctx.erp.id, role: "receives"})
     |> render_submit()
 
     assert has_element?(view, "#request-system-#{ctx.erp.id}", "Receives")
     assert has_element?(view, "#request-picture svg")
+    # The picture as Mermaid text, behind its button: the text itself, not
+    # the template's placeholder.
+    assert has_element?(view, "#request-picture-mermaid", "flowchart LR")
 
-    render_hook(view, "pick_role", %{"field" => ctx.erp.id, "value" => "looked_up"})
+    # The part is changed in the system's form, not on the card.
+    refute has_element?(view, "#request-role-#{ctx.erp.id} button")
+    view |> element("#edit-system-#{ctx.erp.id}") |> render_click()
+    view |> form("#request-add-system-form", system: %{role: "looked_up"}) |> render_submit()
+
+    # A flow with no name is refused, and the modal stays open with the
+    # reason; one that is saved closes it.
+    view |> element("#add-flow") |> render_click()
 
     view
-    |> form("#request-add-flow",
+    |> form("#request-add-flow-form", flow: %{starts_when: "An order is paid", name: ""})
+    |> render_submit()
+
+    assert has_element?(view, "#request-add-flow-error", "Give the flow a name.")
+
+    view
+    |> form("#request-add-flow-form",
       flow: %{
         starts_when: "An order is paid",
         name: "Order to ERP",
@@ -194,17 +230,68 @@ defmodule AlterneraWeb.RequestLiveTest do
     )
     |> render_submit()
 
+    view |> element("#add-data") |> render_click()
+
     view
-    |> form("#request-add-data",
+    |> form("#request-add-data-form",
       data: %{what: "Order", from: "Web shop", to: "ERP", sensitivity: "Personal data", note: ""}
     )
     |> render_submit()
 
+    refute has_element?(view, "#request-add-flow")
+    refute has_element?(view, "#request-add-data")
     assert has_element?(view, "#request-flow-0", "Order to ERP")
+    # Its name opens its details: the path's systems, linked to their pages.
+    assert has_element?(view, "#request-flow-0-details.hidden")
+    assert has_element?(view, "#request-flow-0-toggle[aria-controls='request-flow-0-details']")
+    assert has_element?(view, "#request-flow-0-details-list a[href*='/systems/']")
     assert has_element?(view, "#request-data-0", "Personal data")
 
+    # Editing a flow, a data row and a system's part opens the add modal
+    # with the row in it; a save puts it back in its place. No known
+    # caller: the path says so and the flow keeps the mark.
+    view |> element("#request-flow-0-edit") |> render_click()
+    assert has_element?(view, "#request-add-flow-name[value='Order to ERP']")
+
+    view
+    |> form("#request-add-flow-form", flow: %{from: "unknown", does: "Creates the order"})
+    |> render_submit()
+
+    refute has_element?(view, "#request-add-flow")
+
+    assert [%{"name" => "Order to ERP", "does" => "Creates the order"}] =
+             reload(ctx, request).flows
+
+    view |> element("#request-data-0-edit") |> render_click()
+    view |> form("#request-add-data-form", data: %{note: "Only the name"}) |> render_submit()
+    assert [%{"what" => "Order", "note" => "Only the name"}] = reload(ctx, request).data_rows
+
+    view |> element("#edit-system-#{ctx.erp.id}") |> render_click()
+    view |> form("#request-add-system-form", system: %{role: "receives"}) |> render_submit()
+
+    assert Enum.find(reload(ctx, request).systems, &(&1["id"] == ctx.erp.id))["role"] ==
+             "receives"
+
+    assert has_element?(view, "#request-flow-0-words", "No known caller")
+    assert [%{"no_caller" => "true", "from" => []}] = reload(ctx, request).flows
+
+    # A click on a box selects it, as on the Systems map, instead of
+    # opening the system; a second click lets go.
+    erp = ~s(#request-picture [aria-label="Select #{ctx.erp.name}"])
+    view |> element(erp) |> render_click()
+    assert has_element?(view, "#request-picture-selection-receives-flow-0", "Order to ERP")
+    assert has_element?(view, "#request-picture-selection-open")
+    view |> element(erp) |> render_click()
+    refute has_element?(view, "#request-picture-selection")
+
+    # Escape on the focused box lets go too: the box's own key binding
+    # would otherwise keep it from the page's Escape.
+    view |> element(erp) |> render_click()
+    view |> element(erp) |> render_keydown(%{"key" => "Escape"})
+    refute has_element?(view, "#request-picture-selection")
+
     request = reload(ctx, request)
-    assert [%{"id" => _, "role" => "sends"}, %{"role" => "looked_up"}] = request.systems
+    assert [%{"id" => _, "role" => "sends"}, %{"role" => "receives"}] = request.systems
     assert ctx.erp.id in request.system_ids
 
     view |> element("#request-tabs button[phx-value-tab=brief]") |> render_click()
@@ -297,11 +384,13 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
     assert has_element?(view, "#request-system-#{queue.id}", "In between")
-    assert has_element?(view, "#request-flow-0-path select[aria-label='Where Old flow starts']")
+    assert has_element?(view, "#request-flow-0-edit[aria-label='Edit the flow Old flow']")
     assert has_element?(view, "#request-picture svg[aria-label$='1 flow planned']")
 
+    view |> element("#add-flow") |> render_click()
+
     view
-    |> form("#request-add-flow",
+    |> form("#request-add-flow-form",
       flow: %{
         name: "Order batch",
         from: ctx.shop.id,
@@ -326,15 +415,22 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-picture svg[aria-label$='2 flows planned']")
     refute has_element?(view, "#request-picture .alternera-picture-legend", "Built")
 
-    # The same queue on the way out, picked in the table: the flow now
-    # passes it on both sides of Alternera.
-    view |> form("#request-flow-1-goes", %{"value" => queue.id}) |> render_change()
-    assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("goes_through") == queue.id
-    assert has_element?(view, "#request-flow-1-path option[selected]", "Order queue")
+    # The same queue on the way out, set in the flow's edit modal: the
+    # flow now passes it on both sides of Alternera, and keeps the rest.
+    edit_flow = fn changes ->
+      view |> element("#request-flow-1-edit") |> render_click()
+      view |> form("#request-add-flow-form", flow: changes) |> render_submit()
+    end
 
-    view
-    |> form("#request-flow-1-pipeline", %{"value" => to_string(pipeline.id)})
-    |> render_change()
+    edit_flow.(%{goes_through: queue.id})
+
+    assert %{"goes_through" => goes, "name" => "Order batch"} =
+             reload(ctx, request).flows |> Enum.at(1)
+
+    assert goes == queue.id
+    assert has_element?(view, "#request-flow-1-words", "Order queue")
+
+    edit_flow.(%{pipeline_id: pipeline.name})
 
     assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("pipeline_id") ==
              to_string(pipeline.id)
@@ -346,9 +442,9 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     # Every sender again: the key is taken out. Alternera itself: an
     # empty list.
-    view |> form("#request-flow-1-from", %{"value" => ""}) |> render_change()
+    edit_flow.(%{from: ""})
     refute reload(ctx, request).flows |> Enum.at(1) |> Map.has_key?("from")
-    view |> form("#request-flow-1-from", %{"value" => "none"}) |> render_change()
+    edit_flow.(%{from: "none"})
     assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("from") == []
 
     # The system the flow goes to leaves the request: the flow keeps naming
@@ -380,8 +476,15 @@ defmodule AlterneraWeb.RequestLiveTest do
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
 
+    # The picture zooms and goes fullscreen in the browser: its controls are there.
+    for control <- ~w(zoom-out zoom-actual zoom-in zoom-fit fullscreen) do
+      assert has_element?(view, "#scope-picture-#{control}")
+    end
+
+    view |> element("#scope-add-flow-button") |> render_click()
+
     view
-    |> form("#scope-add-flow",
+    |> form("#scope-add-flow-form",
       flow: %{name: "Order to ERP", from: ctx.shop.id, to: ctx.erp.id, pipeline_id: ""}
     )
     |> render_submit()
@@ -389,10 +492,23 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert [%{"from" => [_], "to" => [_]}] = reload(ctx, request).flows
     assert has_element?(view, "#scope-flow-0", "New")
 
-    view
-    |> form("#scope-flow-0-pipeline", %{"value" => to_string(pipeline.id)})
-    |> render_change()
+    # The pipeline is picked by its name in the flow's edit modal; a name
+    # that names no pipeline is refused and the modal stays open.
+    view |> element("#scope-flow-0-edit") |> render_click()
 
+    view
+    |> form("#scope-add-flow-form", flow: %{pipeline_id: "orders-to"})
+    |> render_submit()
+
+    assert has_element?(view, "#scope-add-flow-error", "No pipeline is named orders-to.")
+    assert has_element?(view, "#scope-flow-0", "New")
+
+    view
+    |> form("#scope-add-flow-form", flow: %{pipeline_id: pipeline.name})
+    |> render_submit()
+
+    assert [%{"pipeline_id" => pipeline_id}] = reload(ctx, request).flows
+    assert pipeline_id == to_string(pipeline.id)
     assert has_element?(view, "#scope-flow-0", "Built")
     assert has_element?(view, "#scope-picture svg[aria-label$='1 flow built']")
   end
@@ -410,8 +526,10 @@ defmodule AlterneraWeb.RequestLiveTest do
     # Removing the first flow goes into the draft change: the saved version
     # keeps both, and the table shows the draft, so the next pick lands on
     # the flow it shows.
+    view |> element("#scope-add-flow-button") |> render_click()
+
     view
-    |> form("#scope-add-flow", flow: %{name: "Invoices", from: "", to: "", pipeline_id: ""})
+    |> form("#scope-add-flow-form", flow: %{name: "Invoices", from: "", to: "", pipeline_id: ""})
     |> render_submit()
 
     view |> element("#scope-flow-0 button[phx-click=plan_remove_flow]") |> render_click()
@@ -426,7 +544,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     key = long_text_key(request)
     day = Date.add(Date.utc_today(), 30)
 
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
     render_hook(view, "inline_save", %{"field" => "answer:" <> key, "value" => "Hourly"})
 
     view

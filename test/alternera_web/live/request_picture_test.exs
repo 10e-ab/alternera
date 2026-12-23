@@ -6,7 +6,8 @@ defmodule AlterneraWeb.RequestPictureTest do
   that starts or ends in Alternera, built once it has a pipeline, systems
   in between on the way in and out, and what a flow names but cannot be
   drawn (a system taken out of the request, a system in between named as
-  an end, a passage through a system that is not in between).
+  an end, a passage through a system that is not in between), a flow with
+  no known caller, and what a click on the picture selects.
   """
 
   use ExUnit.Case, async: true
@@ -146,6 +147,57 @@ defmodule AlterneraWeb.RequestPictureTest do
              "comes through ERP, which is not In between",
              "goes through a system no longer in this request"
            ]
+  end
+
+  test "a system that sends and receives is on both sides and is a default start and end" do
+    systems =
+      [%{id: "mdm", name: "Master data", role: "sends_receives"} | Enum.drop(@systems, 2)] ++
+        [%{id: "crm", name: "CRM", role: "sends"}]
+
+    picture = Components.picture(systems, [%{"name" => "Orders"}], &"/systems/#{&1}", "P")
+
+    assert "mdm" in ids(picture.left) and "mdm" in ids(picture.right)
+    assert %{from: from, to: to} = chip(picture, "Orders")
+    assert "mdm" in from and "mdm" in to
+    refute "crm" in to
+    assert Components.role_label("sends_receives") == "Sends and receives"
+    # Each side says the part it plays there.
+    assert Enum.find(picture.left, &(&1.id == "mdm")).sub == "Sends"
+    assert Enum.find(picture.right, &(&1.id == "mdm")).sub == "Receives"
+  end
+
+  test "a flow with no known caller has no start, whatever from holds" do
+    flow = %{"name" => "Get orders", "from" => ["crm"], "no_caller" => "true", "to" => ["erp"]}
+
+    assert %{from: [], to: ["erp"]} = chip(picture([flow]), "Get orders")
+    assert FlowPath.path_words(flow, @systems) == "No known caller → Alternera → ERP"
+  end
+
+  test "a click selects a system with the flows it takes part in, or a flow" do
+    flows = [
+      %{"name" => "Orders", "from" => ["crm"], "to" => ["erp"]},
+      %{"name" => "Prices", "from" => ["mdm"], "comes_through" => "mq", "to" => ["tax"]}
+    ]
+
+    assert %{kind: :system, system: %{id: "erp"}, flows: [{0, %{"name" => "Orders"}}]} =
+             Components.picture_selected("erp", @systems, flows)
+
+    assert %{kind: :system, flows: [{1, _}]} = Components.picture_selected("mq", @systems, flows)
+
+    # Grouped by the system's part in each flow.
+    assert %{groups: [{:receives, "Receives", [{0, _}]}]} =
+             Components.picture_selected("erp", @systems, flows)
+
+    assert %{groups: [{:sends, "Sends", [{1, _}]}]} =
+             Components.picture_selected("mdm", @systems, flows)
+
+    assert %{groups: [{:passes, _, [{1, _}]}]} =
+             Components.picture_selected("mq", @systems, flows)
+
+    assert %{kind: :flow, index: 1} = Components.picture_selected("flow-1", @systems, flows)
+    assert Components.picture_selected("flow-9", @systems, flows) == nil
+    assert Components.picture_selected("gone", @systems, flows) == nil
+    assert Components.picture_selected(nil, @systems, flows) == nil
   end
 
   test "one id written by hand counts as a list of one" do

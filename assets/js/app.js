@@ -2477,6 +2477,15 @@ window.addEventListener("phx:assistant:refresh", () => {
   liveSocket.js().navigate(window.location.href, { replace: true });
 });
 
+// A request page's link to a place on a tab (Before you approve): the
+// server patches to the tab with `?at=<id>` and pushes this with the render
+// that draws it.
+window.addEventListener("phx:request:scroll_to", (e) => {
+  const { id } = e.detail;
+  if (typeof id !== "string") return;
+  scrollToWhenDrawn(`#${CSS.escape(id)}`, true);
+});
+
 window.addEventListener("phx:assistant:scroll_to", (e) => {
   const { id } = e.detail;
   if (typeof id !== "string") return;

@@ -54,8 +54,7 @@ the other tab does not have.
 **Review** shows the request in four sections: the request itself,
 **Systems and data**, **Technical details**, and **Documents and examples**.
 Beside each, what Alternera already knows: whether each system is in the
-registry and who owns it, which paragraphs the assistant drafted and
-nobody has changed since, which questions are unanswered, which answers
+registry and who owns it, which questions are unanswered, which answers
 came from a mail, which files are attached. A tick is a fact that holds,
 an exclamation mark one to check, an "i" a note.
 
@@ -70,7 +69,12 @@ check it.
 flows (one row per thing Alternera does: what starts it, its name, its
 path from system to system, what it calls and the pipeline that runs it,
 as on [the request's Systems and data](requests.md)), and the estimate: agent time, your own time, and how long
-until it runs in production, each picked with a click. Under the
+until it runs in production, each typed as a length (**4 hours**,
+**1 week**, **2 months**; the usual ones are offered as you type) and
+saved on Enter or when you leave the field. Lengths count working time:
+a day is 8 hours, a week 5 days, a month 20 days, and the line under a
+field says what it was counted as. Text that is no length is refused
+under its field. Under the
 estimate, what finished requests against the same systems took, from
 their tasks. **What was decided** keeps what you settled with the
 requester and the owners, edited in place in Markdown (see [Writing in
@@ -83,7 +87,10 @@ for: all four sections checked, no question waiting for an answer, flows
 written down, an estimate, and the yes of everyone who decides about a
 system the request names (their part on the system is **Decides**, see
 [People](people.md)). **Approve** stays greyed out until every line
-holds.
+holds. A line that does not hold yet is a link to where it is done: the
+first section not checked or with a question waiting on **Review**, the
+flows or the estimate on **Scope**, and a missing yes to its **Ask** and
+**Record their yes** below the list.
 
 For each missing yes, **Ask** puts the question in that person's
 conversation, and **Record their yes** keeps a yes they gave elsewhere,
@@ -123,8 +130,10 @@ open. It holds:
   and shown as it reads (see [Writing in
   Markdown](requests.md#writing-in-markdown)): click the text to write in
   it, and it is saved when you click away. Under it, once the task is
-  done, **What came of it**: what the assistant recorded, shown the same
-  way.
+  done by the assistant, **The assistant's report**: its own account of
+  what it did, written when it finished the task, with when, in a frame
+  of its own with a lock at its foot. It is a record, so it is not
+  edited: add to it in a comment.
 - **Steps**: the things to do, in order. Tick a step when it is done;
   the task shows how many are ticked, in its page and in the list.
 - **Comments and activity**: comments, with a **Reply** under each, and

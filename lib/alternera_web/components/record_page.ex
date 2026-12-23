@@ -34,6 +34,54 @@ defmodule AlterneraWeb.Components.RecordPage do
   alias Phoenix.LiveView
   alias Phoenix.LiveView.JS
 
+  @doc """
+  A card's header: its label, a sentence on what the card holds (with a
+  help link when `help` names a topic) and, on the right, its controls.
+
+  A tab's intro and a section's label go here, inside the first card, never
+  above it: a line of text above a column's first card starts that column
+  lower than the columns beside it. The card holding a head carries no
+  padding of its own; the head and the card's body pad themselves.
+
+  The title is drawn as the rail cards' labels are (small, upper case,
+  muted), so every card on a record page opens the same way. There is no
+  paragraph under it: the help link explains the card, and without one an
+  information icon shows `sub` when hovered or focused.
+  """
+  attr :id, :string, default: nil
+  attr :title, :string, required: true
+  attr :sub, :string, default: nil
+  attr :help, :atom, default: nil, doc: "a `UserDocs.Help` topic"
+  slot :actions
+
+  def card_head(assigns) do
+    ~H"""
+    <header class="alternera-card-head" id={@id}>
+      <h4 class="alternera-card-head-title">
+        {@title}
+        <AlterneraWeb.Components.HelpLink.help_link :if={@help} topic={@help} />
+        <.info_note :if={@sub && !@help} text={@sub} />
+      </h4>
+      <div :if={@actions != []} class="alternera-card-head-actions">{render_slot(@actions)}</div>
+    </header>
+    """
+  end
+
+  @doc """
+  An information icon that shows `text` when hovered or focused: a card's
+  or section's explaining sentence, kept beside its label instead of as a
+  paragraph under it.
+  """
+  attr :text, :string, required: true
+
+  def info_note(assigns) do
+    ~H"""
+    <span class="alternera-card-head-info" tabindex="0" role="note" title={@text} aria-label={@text}>
+      <.icon name="hero-information-circle" class="h-3.5 w-3.5" />
+    </span>
+    """
+  end
+
   @doc "Tells the page's saved mark to show \"Saved\"."
   @spec saved(LiveView.Socket.t()) :: LiveView.Socket.t()
   def saved(socket), do: LiveView.push_event(socket, "record-saved", %{})

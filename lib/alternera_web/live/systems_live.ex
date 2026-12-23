@@ -217,10 +217,19 @@ defmodule AlterneraWeb.SystemsLive do
   # A click on the map selects a box (a second click on it lets go); Escape
   # and the panel's close button let go too. Opening the box's own page is
   # the panel's link.
-  def handle_event("select_on_map", %{"id" => id}, socket),
-    do:
-      {:noreply,
-       update(socket, :map_selected, fn selected -> if selected == id, do: nil, else: id end)}
+  def handle_event("select_on_map", %{"id" => id} = params, socket) do
+    case Picture.select_intent(params) do
+      :toggle ->
+        {:noreply,
+         update(socket, :map_selected, fn selected -> if selected == id, do: nil, else: id end)}
+
+      :clear ->
+        {:noreply, assign(socket, :map_selected, nil)}
+
+      :ignore ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("clear_map_selection", _params, socket),
     do: {:noreply, assign(socket, :map_selected, nil)}

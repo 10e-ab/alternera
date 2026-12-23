@@ -279,6 +279,17 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work&task=#{task.id}")
     assert has_element?(view, "#request-tasks-task-result-text.alternera-md td code", "k1")
+
+    # It says whose report it is and when it was written, and offers no editor.
+    assert has_element?(view, "#request-tasks-task-result", "The assistant's report")
+
+    assert has_element?(
+             view,
+             "#request-tasks-task-result-by",
+             "Written when it finished the task"
+           )
+
+    refute has_element?(view, "#request-tasks-task-result textarea")
   end
 
   test "comments and replies are written in Markdown and shown rendered", ctx do
@@ -341,10 +352,19 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
   end
 
   test "Approve waits for the review, the estimate and the owner's yes", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=review")
     assert has_element?(view, "#request-review")
     assert has_element?(view, "#request-approve[disabled]")
     assert has_element?(view, "#owner-#{ctx.erp.id}")
+
+    # A line not done yet goes to where it is done: the estimate on Scope,
+    # the first section not checked on Review.
+    view |> element("#check-estimate-go") |> render_click()
+    assert assert_patch(view) =~ "tab=scope"
+    assert_push_event(view, "request:scroll_to", %{id: "estimate-agent"})
+    view |> element("#check-sections-go") |> render_click()
+    assert assert_patch(view) =~ "tab=review"
+    assert_push_event(view, "request:scroll_to", %{id: "review-request"})
 
     for section <- ~w(request systems technical files) do
       view |> element("#review-#{section}-ok") |> render_click()
@@ -366,7 +386,15 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, _} = Submissions.plan(ctx.request, ctx.admin, %{flows: [%{"name" => "Order to ERP"}]})
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=scope")
-    render_click(view, "estimate", %{"field" => "agent", "value" => "240"})
+    # The estimate is typed: text that is no length is refused under its
+    # field, a length is kept as written and counted in working time.
+    view |> form("#estimate-agent-form", %{"value" => "soon"}) |> render_submit()
+    assert has_element?(view, "#estimate-agent-note", "Write a length")
+    refute has_element?(view, "#check-estimate[data-ok]")
+
+    view |> form("#estimate-agent-form", %{"value" => "1 week"}) |> render_submit()
+    assert has_element?(view, "#estimate-agent[value='1 week']")
+    assert has_element?(view, "#estimate-agent-note", "Counted as 40 h")
     assert has_element?(view, "#check-estimate[data-ok]")
     assert has_element?(view, "#request-approve[disabled]")
 
@@ -383,7 +411,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
   end
 
   test "approving without the yes keeps the reason and tells the owner", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=review")
     view |> element("#open-waive") |> render_click()
     view |> form("#waive-yes", %{"reason" => "Sam is away; it only reads."}) |> render_submit()
 
