@@ -15,12 +15,9 @@
    `mix alternera.plugin_assets` (wherever the package lives: packages/ or
    deps/). */
 @import "./plugin_sources.css";
-/* Required for Tailwind to pick up changes in colocated CSS files. The env
-   segment is a glob: pinning it to dev made a prod build in a tree that also
-   holds a dev build (the CI image builds both) scan dev's output instead of
-   its own. The generated files are identical across envs, so matching them
-   all is safe. */
-@source "../../_build/*/phoenix-colocated/alternera/*/";
+/* The proxy's own colocated output is scanned through plugin_sources.css,
+   which names this build's directory: a `_build/*` glob here made Tailwind
+   walk the whole project on every rebuild. */
 
 /* A Tailwind plugin that makes "hero-#{ICON}" classes available.
    The heroicons installation itself is managed by your mix.exs */

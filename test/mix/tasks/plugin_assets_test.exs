@@ -41,6 +41,13 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
     # The editor contract comes from the SDK's repository, wherever its
     # checkout is.
     assert css =~ ~r|@source "[^"]*/alternera_plugin_editor/lib/\*\*/\*\.ex";|
+
+    # The colocated output is this build's, the proxy's own included: a
+    # `_build/*` glob makes Tailwind walk the whole project.
+    build = Path.basename(Mix.Project.build_path())
+    assert css =~ ~s|@source "../../_build/#{build}/phoenix-colocated/alternera/*/";|
+    assert css =~ ~s|@source "../../_build/#{build}/phoenix-colocated/alternera_plugin_map/*/";|
+    refute css =~ ~s|@source "../../_build/*|
   end
 
   test "the registry names the package applications" do
