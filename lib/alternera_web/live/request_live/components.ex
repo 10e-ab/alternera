@@ -1149,12 +1149,14 @@ defmodule AlterneraWeb.RequestLive.Components do
       <span :if={@all}>{@all_words}:</span>
       <%= for {system, at} <- Enum.with_index(@systems) do %>
         <span :if={at > 0}>, </span>
+        <%!-- A system deleted since has no page to open. --%>
+        <% linked? = @href && not removed_system?(system) %>
         <.link
-          :if={@href}
+          :if={linked?}
           navigate={@href.("/systems/#{system.id}")}
           class="alternera-row-link"
         >{system.name}</.link>
-        <span :if={!@href}>{system.name}</span>
+        <span :if={!linked?}>{system.name}</span>
       <% end %>
     </span>
     """
