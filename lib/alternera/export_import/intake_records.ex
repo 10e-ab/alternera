@@ -213,6 +213,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
       "review" => empty_map(intake.review),
       "estimate" => empty_map(intake.estimate),
       "decisions" => intake.decisions,
+      # The hand-over message not sent yet: sent, it is in the conversation.
+      "handover_draft" => intake.handover_draft,
       "yeses" =>
         empty_map(
           for {id, yes} <- intake.yeses || %{}, key = Map.get(keys, id), into: %{}, do: {key, yes}
@@ -762,6 +764,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
                  review: doc["review"] || %{},
                  estimate: doc["estimate"] || %{},
                  decisions: doc["decisions"],
+                 handover_draft: prose(doc["handover_draft"]),
                  yeses: request_yeses(doc["yeses"], tenant_id),
                  yes_waived: doc["yes_waived"],
                  checks: request_checks(doc["checks"], tenant_id),
@@ -1177,6 +1180,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
         %{}
     end
   end
+
+  # A file's prose as text, or nothing when it holds something else.
+  defp prose(text) when is_binary(text), do: text
+  defp prose(_other), do: nil
 
   defp empty_map(map) when map == %{}, do: nil
   defp empty_map(map), do: map

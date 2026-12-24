@@ -112,6 +112,15 @@
             <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> <span>Export all</span>
           </a>
           <a
+            id="tenant-export-all-work"
+            href={"/export/all?tenant_id=#{@tenant.id}&work=true"}
+            title="The same ZIP archive, with the requests, their tasks, conversations and documents, and the alerts"
+            class="alternera-menu-item"
+          >
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" />
+            <span>Export all with work</span>
+          </a>
+          <a
             id="tenant-export-settings"
             href={"/export/settings?tenant_id=#{@tenant.id}"}
             class="alternera-menu-item"

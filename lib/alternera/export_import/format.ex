@@ -146,7 +146,8 @@ defmodule Alternera.ExportImport.Format do
     * 24 — with the requests, an archive carries the task list under
       `work_tasks/`, each task with the time people recorded on it, and
       each request carries the builder's plan (review, estimate,
-      decisions, owners' yeses by system key)
+      decisions, the hand-over message not sent yet, owners' yeses by
+      system key)
       (`ExportImport.WorkRecords`, plan 072 phase 5). A version 23
       document has none: nothing to convert.
     * 25 — an archive carries the tenant's settings of the watched rules

@@ -292,6 +292,7 @@ profiles are not exported.
 | `/export/tests`                         | no button                       | `tests-export.zip`: every test, no settings  |
 | `/export/pipelines`                     | no button                       | `pipelines-export.zip`: every pipeline, no settings |
 | [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: everything the table at the top of this page lists |
+| Tenant page, **Actions** menu           | **Export all with work** (`/export/all?tenant_id=<id>&work=true`) | The same ZIP with the [requests](requests.md), their [tasks](work.md), conversations and documents, and the [alerts](alerts.md) |
 | Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
@@ -327,12 +328,12 @@ systems/<key>.yaml             Export all only
 dismissed_hosts/<host>.yaml    Export all only
 people/<name>.yaml             Export all only
 intake_types/<key>.yaml        Export all only, with every version
-intakes/<id>.yaml              Export all with intakes=true only
-conversation_messages/<id>.yaml  Export all with intakes=true only
-conversation_files/<id>.yaml   Export all with intakes=true only; a file's bytes as base64
-work_tasks/<id>.yaml           Export all with intakes=true only; a task with its recorded minutes
-alerts/<id>.yaml               Export all with intakes=true only; an alert with its timeline
-alert_entries/<id>.yaml        Export all with intakes=true only; a Solved before entry
+intakes/<id>.yaml              Export all with work only
+conversation_messages/<id>.yaml  Export all with work only
+conversation_files/<id>.yaml   Export all with work only; a file's bytes as base64
+work_tasks/<id>.yaml           Export all with work only; a task with its recorded minutes
+alerts/<id>.yaml               Export all with work only; an alert with its timeline
+alert_entries/<id>.yaml        Export all with work only; a Solved before entry
 alert_rules/<rule>.yaml        Export all only; a watched rule's setting
 resources/<package>.<resource>.json  Export all only, one per resource, JSON
 bodies/<sha256>.bin
@@ -1001,9 +1002,10 @@ is brought up to date as it is read, one version at a time:
   `work_tasks/`, each with where it comes from (a request, or a system by
   key), who does it (a user by email, a person by name, or the
   assistant) and the minutes people recorded; and each request carries
-  the builder's review, estimate, what was decided and the owners' yeses
-  by system key. The assistant's time is not carried: it is read from
-  its conversation, which an export does not hold. A file of an older
+  the builder's review, estimate, what was decided, a hand-over message
+  written but not sent yet, and the owners' yeses by system key. The
+  assistant's time is not carried: it is read from its conversation,
+  which an export does not hold. A file of an older
   version carries none and needs no change.
 - Version 25 adds the settings of the watched rules under
   `alert_rules/` (whether each is on and its threshold) and, with the

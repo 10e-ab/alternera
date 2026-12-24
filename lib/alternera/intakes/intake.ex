@@ -129,6 +129,7 @@ defmodule Alternera.Intakes.Intake do
         :review,
         :estimate,
         :decisions,
+        :handover_draft,
         :yeses,
         :yes_waived,
         :checks,

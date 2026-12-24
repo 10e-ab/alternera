@@ -1302,7 +1302,7 @@ session must stick to one node.
   changes nothing. Format version 22 adds `ExportImport.IntakeRecords`:
   `intake_types/<key>.yaml`, each type with every version, in every
   Export All, and `intakes/<id>.yaml` only when the export passes
-  `intakes: true` (`intakes=true` on `/export/all`, `include_intakes` on
+  `intakes: true` (`work=true` on `/export/all`, `include_intakes` on
   the MCP `export_all`), users by email. The importer writes them last,
   as the system actor, after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
@@ -1318,8 +1318,9 @@ session must stick to one node.
   changes nothing. Format version 24 adds `ExportImport.WorkRecords`,
   written with the intakes: `work_tasks/<id>.yaml`, each task with its
   time entries, imported after the conversations, and the intake
-  documents gain `review`, `estimate`, `decisions`, `yeses` (by system
-  key) and `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
+  documents gain `review`, `estimate`, `decisions`, `handover_draft`
+  (the hand-over message not sent yet), `yeses` (by system key) and
+  `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
   nothing. Format version 25 adds `ExportImport.AlertRecords`:
   `alert_rules/<rule>.yaml` with every Export all (a watched rule's
   settings, who is told, urgency, quiet hours and its systems that differ

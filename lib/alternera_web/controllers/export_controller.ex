@@ -146,7 +146,7 @@ defmodule AlterneraWeb.ExportController do
   and the resource packages' records, read with the system actor, none
   without the resources licence (`ExportImport.ResourceRecords`). The
   intake types travel with every version of their fields, and the intakes,
-  with their answers, history and links, only with `intakes=true`
+  with their answers, history and links, only with `work=true`
   (`ExportImport.IntakeRecords`).
   """
   def export_all(conn, %{"tenant_id" => tenant_id} = params) do
@@ -162,7 +162,7 @@ defmodule AlterneraWeb.ExportController do
          {:ok, resources} <-
            TenantResources.export(tenant_id, clients: reads_clients?(actor, tenant_id)),
          {:ok, records} <- ResourceRecords.export(tenant_id),
-         with_requests = params["intakes"] in ["true", true],
+         with_requests = params["work"] in ["true", true],
          {:ok, intake_records} <- IntakeRecords.export(tenant_id, intakes: with_requests),
          {:ok, conversations} <- conversations(tenant_id, with_requests),
          # The rules' settings always, the alerts with the requests (format 24).

@@ -38,6 +38,7 @@ defmodule Alternera.ExportImport.WorkImportTest do
         review: %{"request" => %{"state" => "checked", "by" => "Admin"}},
         estimate: %{"agent" => 240, "until" => "5 working days"},
         decisions: "Orders wait while the ERP is down.",
+        handover_draft: "Orders now reach the ERP.",
         yeses: %{erp.id => %{"by" => "Admin", "note" => "On the phone"}}
       })
 
@@ -106,6 +107,8 @@ defmodule Alternera.ExportImport.WorkImportTest do
     {:ok, erp} = Systems.get(ctx.target.id, ctx.target_admin, "erp")
     assert request.estimate["agent"] == 240
     assert request.decisions =~ "ERP is down"
+    # The hand-over message not sent yet travels as it was written.
+    assert request.handover_draft == "Orders now reach the ERP."
     assert %{"note" => "On the phone"} = request.yeses[erp.id]
     assert request.review["request"]["state"] == "checked"
 
