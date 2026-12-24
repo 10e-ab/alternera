@@ -259,15 +259,21 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   """
   @spec valid_host_field?(term) :: boolean
   def valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
-    not String.contains?(host, Enum.map(@invalid_host_chars, &<<&1>>)) and
-      not control_or_non_ascii?(host) and valid_authority_port?(host)
+    host_bytes?(host) and valid_authority_port?(host)
   end
 
   def valid_host_field?(_), do: false
 
-  defp control_or_non_ascii?(<<>>), do: false
-  defp control_or_non_ascii?(<<c, _rest::binary>>) when c < 0x20 or c >= 0x7F, do: true
-  defp control_or_non_ascii?(<<_c, rest::binary>>), do: control_or_non_ascii?(rest)
+  # One pass over the bytes rather than a search for the eight characters
+  # and a second scan: `String.contains?/2` given a list builds its search
+  # structure on every call, and this runs for every request at every door.
+  defp host_bytes?(<<>>), do: true
+
+  defp host_bytes?(<<c, _rest::binary>>)
+       when c < 0x20 or c >= 0x7F or c in @invalid_host_chars,
+       do: false
+
+  defp host_bytes?(<<_c, rest::binary>>), do: host_bytes?(rest)
 
   @doc """
   True when the port of an authority (`host`, `host:8080`, `[::1]:8080`) is
@@ -290,12 +296,13 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
     end
   end
 
-  def valid_authority_port?(authority) when is_binary(authority) do
-    case :binary.split(authority, ":") do
-      [_host] -> true
-      [_host, port] -> port?(port)
-    end
-  end
+  def valid_authority_port?(authority) when is_binary(authority), do: port_after_colon?(authority)
+
+  # The text after the first colon, found byte by byte: `:binary.split/2`
+  # given `":"` compiles a search pattern on every call.
+  defp port_after_colon?(<<>>), do: true
+  defp port_after_colon?(<<?:, port::binary>>), do: port?(port)
+  defp port_after_colon?(<<_c, rest::binary>>), do: port_after_colon?(rest)
 
   defp port?(""), do: true
 

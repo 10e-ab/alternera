@@ -43,14 +43,18 @@ defmodule Alternera.Proxy.Streaming.Bridge.TrailerTranslator do
     # Also drop any pair with CR/LF/NUL in name or value: serialize/1 emits
     # these verbatim as `[k, ": ", v, "\r\n"]`, so an upstream value containing
     # `\r\n` would inject an extra line into the H1 chunked trailer block.
-    |> Enum.reject(fn {k, v} ->
-      lower = String.downcase(k)
+    # An upstream's HTTP/2 trailers enter here as its HPACK block spelled
+    # them (a client's passed `HeaderTranslator.validate_trailers/1`): each
+    # name is lower-cased once, for the checks and for the pair that leaves.
+    |> Enum.flat_map(fn {k, v} ->
+      lower = Alternera.HeaderUtils.entering_name(k)
 
-      String.starts_with?(lower, ":") or lower in hop_set or
-        lower in @forbidden_trailer_fields or
-        HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v)
+      if String.starts_with?(lower, ":") or lower in hop_set or
+           lower in @forbidden_trailer_fields or
+           HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v),
+         do: [],
+         else: [{lower, v}]
     end)
-    |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end
 
   @doc """
@@ -64,13 +68,12 @@ defmodule Alternera.Proxy.Streaming.Bridge.TrailerTranslator do
     # Also reject CR/LF/NUL before the values reach HPACK on the H2 side
     # (RFC 9113 §8.2.1); a strict upstream would GOAWAY(PROTOCOL_ERROR) the
     # shared holder.
+    # The names are `H1ChunkedDecoder`'s, lower-cased where the trailer
+    # section was parsed: taken as they are.
     |> Enum.reject(fn {k, v} ->
-      lower = String.downcase(k)
-
-      String.starts_with?(lower, ":") or lower in hop_set or
-        lower in @forbidden_trailer_fields or
+      String.starts_with?(k, ":") or k in hop_set or
+        k in @forbidden_trailer_fields or
         HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v)
     end)
-    |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end
 end

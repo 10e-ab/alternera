@@ -146,7 +146,7 @@ defmodule Alternera.Proxy.Streaming.ResponsePipelineTransforms do
     triples =
       Enum.map(h1_headers, fn {k, v} ->
         name = to_string(k)
-        lower = if lower?, do: name, else: HeaderUtils.downcase(name)
+        lower = if lower?, do: name, else: HeaderUtils.entering_name(name)
         {name, lower, header_value_to_string(v)}
       end)
 
@@ -277,7 +277,7 @@ defmodule Alternera.Proxy.Streaming.ResponsePipelineTransforms do
 
   defp written_lower(name, orig_map, _known) when is_map_key(orig_map, name), do: name
   defp written_lower(name, _orig_map, known) when is_map_key(known, name), do: known[name]
-  defp written_lower(name, _orig_map, _known), do: HeaderUtils.downcase(name)
+  defp written_lower(name, _orig_map, _known), do: HeaderUtils.entering_name(name)
 
   # The body is relayed with the framing the upstream's head announced. A
   # step that changed, removed or added `Content-Length` or

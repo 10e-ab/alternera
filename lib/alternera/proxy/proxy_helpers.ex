@@ -364,7 +364,7 @@ defmodule Alternera.Proxy.ProxyHelpers do
   def should_ignore_host?(_, _), do: false
 
   def get_header_value(headers, header_name) do
-    header_name_lower = String.downcase(header_name)
+    header_name_lower = HeaderUtils.entering_name(header_name)
 
     case Enum.find(headers, fn {key, _value} ->
            HeaderUtils.lower?(key, header_name_lower)

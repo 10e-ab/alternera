@@ -1806,7 +1806,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     headers =
       answer.headers
-      |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+      |> Enum.map(fn {k, v} -> {HeaderUtils.entering_name(to_string(k)), to_string(v)} end)
       |> Enum.reject(fn {k, _v} -> k in ["content-length", "transfer-encoding", "connection"] end)
 
     # The spy the request carries is scored on the answer, not on the
@@ -2843,7 +2843,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp event_stream?(h1_headers) do
     Enum.any?(h1_headers, fn {k, v} ->
       HeaderUtils.lower?(to_string(k), "content-type") and
-        v |> to_string() |> String.downcase() |> String.starts_with?("text/event-stream")
+        v |> to_string() |> HeaderUtils.lower_value() |> String.starts_with?("text/event-stream")
     end)
   end
 
@@ -3027,9 +3027,10 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     filtered =
       Enum.reject(h1_headers, fn {k, _} ->
-        dk = String.downcase(to_string(k))
+        k = to_string(k)
 
-        dk == "content-length" or dk in hop_set or String.starts_with?(dk, ":")
+        HeaderUtils.lower?(k, "content-length") or HeaderUtils.lower_in?(k, hop_set) or
+          String.starts_with?(k, ":")
       end)
 
     # `serialize/1` already returns iodata; let the single outer

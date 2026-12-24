@@ -305,6 +305,49 @@ lower-case content-type values.
 `test/alternera/proxy/header_name_case_test.exs` reads the proxy's
 sources and fails on a comparison of a lower-casing.
 
+An HTTP/2 head is not lower-cased at all. The door refuses a request
+with a field name that is not lower case
+(`HeaderTranslator.validate_request/1`, `:uppercase_field_name`) before
+anything reads it, so a decoded list past that check is the lower-cased
+form and the spelling at once: `H2HolderCodec.build_pipeline_request/2`
+keys the pipelines' header map by its names as they are. A step's names
+are lower-cased where the step's result becomes a decoded list again
+(`order_pipeline_headers/2`), and that list is validated a second time
+before an upstream stream opens. `scrub_h2_request_headers/1`, which
+runs after that, compares each name with `HeaderUtils.lower?/2` and
+lower-cases none. Before, the door lower-cased every name of a request
+three more times after refusing the ones that were not lower case,
+about 50 `String.downcase/1` calls a request: the test above looks only
+for a lower-casing compared on the same line, and `lower =
+String.downcase(k)` with the comparison a line below passed it. A Credo
+check of the project's own, `Alternera.Credo.Check.ProxyLowerCasing`
+(`credo/checks/proxy_lower_casing.ex`, loaded through `requires` in
+`.credo.exs`), now flags every `String.downcase`, `HeaderUtils.downcase`
+and `HeaderUtils.downcase_ascii` call and capture in the sources that
+handle a head; `mix precommit` and CI run it. `H1Grammar` is left out
+because its boundary may not reference `HeaderUtils`, and so are the
+modules that handle no head (search filters, a site's or a token's host
+names). What is lower-cased in those sources says which of two things it
+is. `HeaderUtils.lower_value/1` lower-cases a value: a host, a scheme, a
+media type, a `Connection` token. `HeaderUtils.entering_name/1`
+lower-cases a header name where it enters in a spelling nobody has
+settled: a line of a raw head (`Http1Head`, `H1ChunkedDecoder`), a head
+a step, a mock or an answer wrote, an upstream's HTTP/2 response head
+and trailers, a recorded head. `HeaderUtils.lower_case?/1` answers
+whether a name is lower case and lower-cases nothing. All three are
+`HeaderUtils.downcase/1` underneath; the names exist so that a
+lower-casing of a name is visible as one.
+
+The bridge takes its lists as lower case too.
+`HeaderTranslator.h1_to_h2/4` reads the HTTP/1.1 door's list
+(`parsed.headers`, which the forwarder keeps lower case through every
+step and token renewal), `h2_to_h1/2` a list that passed
+`validate_request_pseudo/1`, `response_h1_to_h2/2` an HTTP/1.1
+upstream's parsed head, and `TrailerTranslator.chunked_trailers_to_h2/1`
+the trailers `H1ChunkedDecoder` parsed: none of the four lower-cases a
+name. A caller that hands one of them a name with a capital gets it
+back unmatched: `Host` would not be dropped and `TE` not be read.
+
 The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets
 `streaming_bridge_h1_to_h2` to `:force_on`, when its

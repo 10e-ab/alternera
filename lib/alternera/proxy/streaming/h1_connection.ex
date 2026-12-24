@@ -1562,7 +1562,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
           case HeaderUtils.lower_among(HeaderUtils.trim(name), @body_mode_headers) do
             "transfer-encoding" ->
               # chunked wins over any Content-Length (RFC 7230 §3.3.3)
-              if String.contains?(HeaderUtils.downcase(value), "chunked"),
+              if String.contains?(HeaderUtils.lower_value(value), "chunked"),
                 do: {:halt, :chunked},
                 else: {:cont, acc}
 
@@ -1679,7 +1679,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
       headers
       |> Enum.filter(fn {k, _} -> k == "connection" end)
       |> Enum.flat_map(fn {_, v} -> :binary.split(v, HeaderUtils.comma(), [:global]) end)
-      |> Enum.map(fn t -> t |> HeaderUtils.trim() |> HeaderUtils.downcase() end)
+      |> Enum.map(fn t -> t |> HeaderUtils.trim() |> HeaderUtils.lower_value() end)
 
     cond do
       "close" in tokens -> false

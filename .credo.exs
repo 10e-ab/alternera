@@ -19,7 +19,7 @@
         excluded: [~r"/_build/", ~r"/deps/", ~r"/node_modules/"]
       },
       plugins: [],
-      requires: [],
+      requires: ["credo/checks/**/*.ex"],
       strict: true,
       parse_timeout: 5000,
       color: true,
@@ -107,7 +107,10 @@
           {Credo.Check.Warning.UnusedRegexOperation, []},
           {Credo.Check.Warning.UnusedStringOperation, []},
           {Credo.Check.Warning.UnusedTupleOperation, []},
-          {Credo.Check.Warning.UnsafeExec, []}
+          {Credo.Check.Warning.UnsafeExec, []},
+
+          # The project's own (credo/checks/)
+          {Alternera.Credo.Check.ProxyLowerCasing, []}
         ],
         disabled: [
           {Credo.Check.Refactor.MapInto, []},

@@ -148,13 +148,13 @@ defmodule Alternera.HttpUtils do
   """
   def normalize_headers(headers) when is_map(headers) do
     headers
-    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
+    |> Enum.map(fn {k, v} -> {HeaderUtils.entering_name(to_string(k)), v} end)
     |> Map.new()
   end
 
   def normalize_headers(headers) when is_list(headers) do
     headers
-    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
+    |> Enum.map(fn {k, v} -> {HeaderUtils.entering_name(to_string(k)), v} end)
     |> Map.new()
   end
 

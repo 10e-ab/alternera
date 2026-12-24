@@ -49,6 +49,7 @@ defmodule Alternera.CallCounts do
 
   require Logger
 
+  alias Alternera.HeaderUtils
   alias Alternera.HostPattern.Index
   alias Alternera.Matching
 
@@ -336,9 +337,9 @@ defmodule Alternera.CallCounts do
 
   def host_port(target) when is_binary(target) do
     {scheme, rest} =
-      case :binary.match(target, "://") do
+      case :binary.match(target, HeaderUtils.pattern(:scheme_end, "://")) do
         {at, 3} ->
-          {String.downcase(binary_part(target, 0, at)),
+          {HeaderUtils.lower_value(binary_part(target, 0, at)),
            binary_part(target, at + 3, byte_size(target) - at - 3)}
 
         :nomatch ->
@@ -346,13 +347,13 @@ defmodule Alternera.CallCounts do
       end
 
     authority =
-      case :binary.match(rest, ["/", "?", "#"]) do
+      case :binary.match(rest, HeaderUtils.pattern(:authority_end, ["/", "?", "#"])) do
         {at, _} -> binary_part(rest, 0, at)
         :nomatch -> rest
       end
 
     authority =
-      case :binary.split(authority, "@") do
+      case :binary.split(authority, HeaderUtils.at_sign()) do
         [_user, host] -> host
         [host] -> host
       end
@@ -374,16 +375,16 @@ defmodule Alternera.CallCounts do
   # An IPv6 literal without its brackets, as `HostPattern` keeps it.
   defp split_port("[" <> rest) do
     case :binary.split(rest, "]") do
-      [host, ":" <> port] -> {String.downcase(host), to_port(port)}
-      [host, _] -> {String.downcase(host), nil}
+      [host, ":" <> port] -> {HeaderUtils.lower_value(host), to_port(port)}
+      [host, _] -> {HeaderUtils.lower_value(host), nil}
       [_unclosed] -> {nil, nil}
     end
   end
 
   defp split_port(authority) do
-    case :binary.split(authority, ":") do
-      [host, port] -> {String.downcase(host), to_port(port)}
-      [host] -> {String.downcase(host), nil}
+    case :binary.split(authority, HeaderUtils.colon()) do
+      [host, port] -> {HeaderUtils.lower_value(host), to_port(port)}
+      [host] -> {HeaderUtils.lower_value(host), nil}
     end
   end
 

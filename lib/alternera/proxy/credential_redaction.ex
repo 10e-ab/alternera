@@ -158,7 +158,7 @@ defmodule Alternera.Proxy.CredentialRedaction do
   defp media_type(nil), do: nil
 
   defp media_type(ct) do
-    ct |> String.split(";") |> hd() |> HeaderUtils.trim() |> HeaderUtils.downcase()
+    ct |> String.split(";") |> hd() |> HeaderUtils.trim() |> HeaderUtils.lower_value()
   end
 
   defp header(headers, name) do

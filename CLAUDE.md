@@ -190,7 +190,20 @@ DO NOT:
   `String.downcase(name) == "host"` or `String.downcase(name) in names` in a
   loop over a head: that lower-cases every header to find one, and a request
   was lower-cased about 300 times that way.
-  `test/alternera/proxy/header_name_case_test.exs` fails on it.
+  `test/alternera/proxy/header_name_case_test.exs` fails on it, and
+  Credo (`Alternera.Credo.Check.ProxyLowerCasing`, in `credo/checks/`)
+  flags every `String.downcase` and `HeaderUtils.downcase` in the sources
+  that handle a head. What has to be lower-cased there says which it is:
+  `HeaderUtils.lower_value/1` for a value (a host, a media type,
+  `keep-alive`), `HeaderUtils.entering_name/1` for a name where it enters
+  in a spelling nobody has settled (a raw head line, a head a step, a mock
+  or an answer wrote, an upstream's HTTP/2 head); whether a name is lower
+  case is `HeaderUtils.lower_case?/1`. A new `entering_name` is a claim
+  that no earlier code lower-cased that name: check it. **Never**
+  lower-case a header name of a parsed or decoded list: an
+  HTTP/2 list that passed `HeaderTranslator.validate_request/1` is lower
+  case already (the door refuses any other), exactly as `parsed.headers`
+  is.
 * A step's header names are lower-cased **once, when the step is
   prepared**: a header location from `Plugin.Location.parse/1` or
   `Plugin.Location.header/2` carries `:lower`, and the runner keeps an

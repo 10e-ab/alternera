@@ -102,6 +102,7 @@ defmodule Alternera.Pipelines.WireSecrets do
   # that names the marks: a reloaded module with other marks compiles its
   # own instead of using a stale one.
   @marks_key {__MODULE__, :marks, :erlang.phash2(@marks)}
+  @raw_mark_key {__MODULE__, :raw_mark, :erlang.phash2(@raw_mark)}
 
   @type token :: String.t() | nil
   @type scope :: TenantVars.scope() | nil
@@ -221,6 +222,20 @@ defmodule Alternera.Pipelines.WireSecrets do
     end
   end
 
+  # The raw mark alone, compiled once like `marks/0`: `references?/1` runs
+  # for every header value of every request.
+  defp raw_mark do
+    case :persistent_term.get(@raw_mark_key, nil) do
+      nil ->
+        pattern = :binary.compile_pattern(@raw_mark)
+        :persistent_term.put(@raw_mark_key, pattern)
+        pattern
+
+      pattern ->
+        pattern
+    end
+  end
+
   defp marked?(text) when is_binary(text), do: :binary.match(text, marks()) != :nomatch
   defp marked?([head | tail]), do: marked?(head) or marked?(tail)
   defp marked?(%_{} = struct), do: struct |> Map.from_struct() |> marked?()
@@ -285,13 +300,13 @@ defmodule Alternera.Pipelines.WireSecrets do
 
   @doc "Whether `text` holds a secret reference as written."
   @spec references?(term()) :: boolean()
-  def references?(text) when is_binary(text), do: :binary.match(text, @raw_mark) != :nomatch
+  def references?(text) when is_binary(text), do: :binary.match(text, raw_mark()) != :nomatch
   def references?(_text), do: false
 
   @doc "Whether `text` holds a secret reference as written or percent-encoded."
   @spec references_target?(term()) :: boolean()
   def references_target?(text) when is_binary(text),
-    do: references?(text) or :binary.match(text, @encoded_marks) != :nomatch
+    do: marked?(text)
 
   def references_target?(_text), do: false
 

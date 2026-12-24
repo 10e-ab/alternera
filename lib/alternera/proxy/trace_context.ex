@@ -128,7 +128,10 @@ defmodule Alternera.Proxy.TraceContext do
   @doc "A trace id (or any dashed UUID) as 32 lowercase hex."
   @spec to_hex(trace_id()) :: String.t()
   def to_hex(uuid) when is_binary(uuid),
-    do: uuid |> String.replace("-", "") |> Alternera.HeaderUtils.downcase()
+    do:
+      uuid
+      |> :binary.replace(Alternera.HeaderUtils.pattern(:dash, "-"), "", [:global])
+      |> Alternera.HeaderUtils.lower_value()
 
   @doc """
   A trace id typed or pasted by a person, as a dashed UUID: 32 hex digits
@@ -141,7 +144,7 @@ defmodule Alternera.Proxy.TraceContext do
 
     case parse_traceparent([{@field, text}]) do
       {:ok, %{trace_id: trace_id}} -> {:ok, trace_id}
-      _ -> from_id(Alternera.HeaderUtils.downcase(text))
+      _ -> from_id(Alternera.HeaderUtils.lower_value(text))
     end
   end
 
@@ -174,7 +177,7 @@ defmodule Alternera.Proxy.TraceContext do
         flags =
           flags
           |> Integer.to_string(16)
-          |> Alternera.HeaderUtils.downcase()
+          |> Alternera.HeaderUtils.lower_value()
           |> String.pad_leading(2, "0")
 
         {:ok, "00-" <> to_hex(trace_id) <> "-" <> parent <> "-" <> flags}

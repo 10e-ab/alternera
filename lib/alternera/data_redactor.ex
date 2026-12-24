@@ -275,12 +275,12 @@ defmodule Alternera.DataRedactor do
 
   defp redact_map_values(data_map, redact_keys) when is_map(data_map) and is_list(redact_keys) do
     # Normalize redact keys to lowercase for case-insensitive comparison
-    normalized_redact_keys = Enum.map(redact_keys, &String.downcase/1)
+    normalized_redact_keys = Enum.map(redact_keys, &HeaderUtils.lower_value/1)
     # Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
 
     Enum.reduce(data_map, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
-      normalized_key = String.downcase(key_str)
+      normalized_key = HeaderUtils.lower_value(key_str)
 
       # Logger.debug(
       #   "Checking key '#{key_str}' (normalized: '#{normalized_key}') against redact list"

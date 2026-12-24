@@ -10,6 +10,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.TrailerTranslatorTest do
   use ExUnit.Case, async: true
 
   alias Alternera.Proxy.Streaming.Bridge.TrailerTranslator
+  alias Alternera.Proxy.Streaming.H1ChunkedDecoder
 
   describe "h2_trailers_to_chunked/1" do
     test "passes through verbatim trailer fields" do
@@ -75,8 +76,14 @@ defmodule Alternera.Proxy.Streaming.Bridge.TrailerTranslatorTest do
       assert out == [{"x-keep", "yes"}]
     end
 
-    test "lowercases trailer field names for HPACK encoding (H2 requires lowercase)" do
-      h1_trailers = [{"X-Mixed-Case", "value"}, {"Grpc-Status", "0"}]
+    test "a trailer section's names reach HPACK lower case (H2 requires lowercase)" do
+      # The names are lower-cased once, where the section is parsed
+      # (`H1ChunkedDecoder`), and the translator takes them as they are.
+      wire = "0\r\nX-Mixed-Case: value\r\nGrpc-Status: 0\r\n\r\n"
+
+      assert {:done, _consumed, _leftover, h1_trailers} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), wire)
+
       out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
       assert {"x-mixed-case", "value"} in out
       assert {"grpc-status", "0"} in out

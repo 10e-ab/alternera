@@ -57,7 +57,7 @@ defmodule Alternera.Proxy.Streaming.H2cUpgrade do
     not is_nil(upgrade_value) and
       HeaderUtils.lower?(upgrade_value, "h2c") and
       not is_nil(connection_value) and
-      String.contains?(HeaderUtils.downcase(connection_value), "upgrade")
+      String.contains?(HeaderUtils.lower_value(connection_value), "upgrade")
   end
 
   defp has_http2_settings?(headers) do

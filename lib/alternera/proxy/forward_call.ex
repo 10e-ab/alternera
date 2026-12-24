@@ -354,7 +354,7 @@ defmodule Alternera.Proxy.ForwardCall do
 
   defp upstream_headers(headers) when is_list(headers) do
     if Enum.all?(headers, &match?({name, value} when is_binary(name) and is_binary(value), &1)) do
-      {:ok, Enum.map(headers, fn {name, value} -> {String.downcase(name), value} end)}
+      {:ok, Enum.map(headers, fn {name, value} -> {HeaderUtils.entering_name(name), value} end)}
     else
       upstream_headers(:malformed)
     end
@@ -1219,7 +1219,7 @@ defmodule Alternera.Proxy.ForwardCall do
     headers
     |> Enum.filter(fn {name, _value} -> HeaderUtils.lower?(name, "transfer-encoding") end)
     |> Enum.flat_map(fn {_name, value} -> String.split(value, ",") end)
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.map(&(&1 |> String.trim() |> HeaderUtils.lower_value()))
     |> Enum.reject(&(&1 == ""))
     |> List.last()
     |> Kernel.==("chunked")

@@ -219,7 +219,7 @@ defmodule Alternera.Proxy.RecordedBody do
   defp encoded?(headers) when is_map(headers) do
     Enum.any?(headers, fn {name, value} ->
       HeaderUtils.lower?(to_string(name), "content-encoding") and
-        String.downcase(String.trim(header_value(value))) not in ["", "identity"]
+        HeaderUtils.lower_value(String.trim(header_value(value))) not in ["", "identity"]
     end)
   end
 

@@ -82,12 +82,15 @@ defmodule Alternera.Proxy.ForwardedTarget do
 
   defp target(url) do
     uri = URI.parse(url)
-    scheme = uri.scheme && HeaderUtils.downcase(uri.scheme)
+    scheme = uri.scheme && HeaderUtils.lower_value(uri.scheme)
 
     {scheme,
      uri.host &&
-       uri.host |> HeaderUtils.downcase() |> String.trim_leading("[") |> String.trim_trailing("]"),
-     uri.port || (scheme && URI.default_port(scheme)), path(uri.path), uri.query || ""}
+       uri.host
+       |> HeaderUtils.lower_value()
+       |> String.trim_leading("[")
+       |> String.trim_trailing("]"), uri.port || (scheme && URI.default_port(scheme)),
+     path(uri.path), uri.query || ""}
   end
 
   defp path(nil), do: "/"
@@ -110,7 +113,7 @@ defmodule Alternera.Proxy.ForwardedTarget do
   defp same_host?(_host, _other), do: false
 
   defp split_host(host) do
-    host = HeaderUtils.downcase(host)
+    host = HeaderUtils.lower_value(host)
 
     case Regex.run(~r/^(\[[^\]]*\]|[^:]*)(?::(\d+))?$/, host) do
       [_, name] -> {name, nil}

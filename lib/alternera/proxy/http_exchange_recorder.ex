@@ -498,13 +498,13 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   defp text_content_type?(headers) when is_map(headers) do
     case HeaderUtils.get_header_case_insensitive(headers, "content-type") do
       ct when is_binary(ct) ->
-        ct = HeaderUtils.downcase(ct)
+        ct = HeaderUtils.lower_value(ct)
 
         String.starts_with?(ct, "text/") or
-          String.contains?(ct, "json") or
-          String.contains?(ct, "xml") or
-          String.contains?(ct, "javascript") or
-          String.contains?(ct, "urlencoded")
+          :binary.match(
+            ct,
+            HeaderUtils.pattern(:text_media_words, ["json", "xml", "javascript", "urlencoded"])
+          ) != :nomatch
 
       _ ->
         # Assume text when no content-type — auto-mock creation cases
@@ -1790,7 +1790,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
           nil
 
         same_size ->
-          lower = HeaderUtils.downcase(name)
+          lower = HeaderUtils.entering_name(name)
           Enum.find(same_size, &HeaderUtils.lower?(&1, lower))
       end
     end

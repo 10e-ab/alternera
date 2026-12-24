@@ -359,7 +359,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # every reader of it expects, and the block keeps the client's spelling.
   defp renewed_parsed(parsed, headers, block, directive) do
     lower =
-      Enum.map(headers, fn {name, value} -> {HeaderUtils.downcase(to_string(name)), value} end)
+      Enum.map(headers, fn {name, value} ->
+        {HeaderUtils.entering_name(to_string(name)), value}
+      end)
 
     parsed
     |> Map.merge(%{headers: lower, headers_block: block})
@@ -772,7 +774,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   defp validate_ws_connection_header(headers) do
     connection = find_header(headers, "connection")
 
-    if is_nil(connection) or not String.contains?(HeaderUtils.downcase(connection), "upgrade") do
+    if is_nil(connection) or not String.contains?(HeaderUtils.lower_value(connection), "upgrade") do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -1824,7 +1826,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
   defp chunked?(response_headers) do
     case header_value_ci(response_headers, "transfer-encoding") do
-      value when is_binary(value) -> String.contains?(HeaderUtils.downcase(value), "chunked")
+      value when is_binary(value) -> String.contains?(HeaderUtils.lower_value(value), "chunked")
       _ -> false
     end
   end
@@ -1864,7 +1866,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
                 # Preserve original key casing (first-seen casing wins),
                 # matching `headers_list_to_map/1` on the request side.
                 key = HeaderUtils.trim(k)
-                stored_key = ci_existing_key(acc, HeaderUtils.downcase(key)) || key
+                stored_key = ci_existing_key(acc, HeaderUtils.entering_name(key)) || key
                 {put_response_header(acc, stored_key, HeaderUtils.trim(v)), stored_key}
 
               _ ->
@@ -1912,22 +1914,20 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
   defp response_pmd_negotiated?(headers_map) do
     case header_value_ci(headers_map, "sec-websocket-extensions") do
-      v when is_binary(v) -> String.contains?(HeaderUtils.downcase(v), "permessage-deflate")
+      v when is_binary(v) -> String.contains?(HeaderUtils.lower_value(v), "permessage-deflate")
       _ -> false
     end
   end
 
-  # Builds the stored header map preserving ORIGINAL header-name casing
-  # (first-seen casing wins for case-insensitive duplicates). Readers compare
-  # case-insensitively; the casing is preserved for faithful display/replay.
+  # The stored request header map, keyed by the names of `parsed.headers`
+  # as they are (lower case already); a repeated name's values are joined.
   defp headers_list_to_map(headers) do
     Enum.reduce(headers, %{}, fn {k, v}, acc ->
       k = to_string(k)
-      lower = HeaderUtils.downcase(k)
 
-      case ci_existing_key(acc, lower) do
-        nil -> Map.put(acc, k, v)
-        existing -> Map.update!(acc, existing, &HeaderFold.join(lower, &1, v))
+      case acc do
+        %{^k => existing} -> Map.put(acc, k, HeaderFold.join(k, existing, v))
+        _ -> Map.put(acc, k, v)
       end
     end)
   end

@@ -746,7 +746,7 @@ defmodule Alternera.BodyStorage do
   def held_file?(path), do: Regex.match?(@held_file, Path.basename(path))
 
   defp binary_content_type?(content_type) when is_binary(content_type) do
-    content_type = HeaderUtils.downcase(content_type)
+    content_type = HeaderUtils.lower_value(content_type)
 
     Enum.any?(
       [
@@ -774,7 +774,7 @@ defmodule Alternera.BodyStorage do
     # Check first 8KB for null bytes (common in binary files)
     check_size = min(byte_size(content), 8192)
     check_content = binary_part(content, 0, check_size)
-    String.contains?(check_content, <<0>>)
+    :binary.match(check_content, HeaderUtils.pattern(:nul, <<0>>)) != :nomatch
   end
 
   defp create_hex_dump(content, bytes_per_line \\ 16) when is_binary(content) do
@@ -806,7 +806,7 @@ defmodule Alternera.BodyStorage do
       |> String.split(";")
       |> List.first()
       |> HeaderUtils.trim()
-      |> HeaderUtils.downcase()
+      |> HeaderUtils.lower_value()
 
     Map.get(@content_type_extensions, main_type, ".dat")
   end
@@ -988,7 +988,7 @@ defmodule Alternera.BodyStorage do
     Enum.find_value(headers, fn {key, value} ->
       if is_binary(key) and HeaderUtils.lower?(key, "content-encoding") and
            is_binary(value) and value != "" do
-        HeaderUtils.downcase(value)
+        HeaderUtils.lower_value(value)
       end
     end)
   end
