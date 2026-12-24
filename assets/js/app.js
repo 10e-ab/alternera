@@ -1899,6 +1899,18 @@ const ModalFocus = {
   focusFirst() {
     const panel = document.getElementById(`${this.el.id}-panel`) || this.el;
 
+    // A dialog that is opened to type into names its field
+    // (`data-modal-autofocus`): focus goes there, not to the close button
+    // that comes first in the panel.
+    const wanted = panel.querySelector(
+      "[data-modal-autofocus]:not([data-modal-autofocus='false']):not([disabled])"
+    );
+
+    if (wanted && wanted.getClientRects().length > 0) {
+      wanted.focus();
+      return;
+    }
+
     for (const candidate of panel.querySelectorAll(FOCUSABLE_SELECTOR)) {
       // focus_wrap's sentinels are tabbable but aria-hidden; landing on one
       // bounces focus straight back out of the dialog.

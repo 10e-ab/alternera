@@ -138,19 +138,21 @@ this": untick what you want to leave out or keep as it is.
   rights: one your role or the tenant's licence does not allow fails,
   and **Results** says so.
 - **Request types**, **Requests and tasks**, **Alerts and Solved
-  before** and **Alert rules** each have a checkbox
-  under **Include:** when the file carries any; all four are in
+  before**, **Alert rules** and **Specs** each have a checkbox
+  under **Include:** when the file carries any; all five are in
   every **Export all** ZIP. **Requests and tasks** covers the
   [requests](requests.md) with their
   [conversations and documents](conversation.md) and their
   [tasks](work.md); **Alerts and Solved before** the
   [alerts](alerts.md) with their timelines and the Solved
   before entries, which you can take without the requests; **Alert
-  rules** the watched rules' settings and your own rules. Untick one to
-  leave it out whole. The **Requests, tasks and alerts** table of the
+  rules** the watched rules' settings and your own rules; **Specs** the
+  [specs](specs.md) with their scenarios, their links and the tests that
+  prove them (see [Specs](#specs) below). Untick one to
+  leave it out whole. The **Requests, tasks, alerts and specs** table of the
   preview counts each kind (request types,
   requests, tasks, conversation messages, documents, alerts, Solved
-  before entries, alert rules) as new, changed or skipped, the tiles
+  before entries, alert rules, specs) as new, changed or skipped, the tiles
   count them too,
   and **Changes** lists each one the import creates or changes. Under
   **Create only** a request, task, message, document, alert, Solved
@@ -335,6 +337,13 @@ it with every pipeline or every test ticked; the tenant page's
   **Everything else**. A person who has a part in a system you did not tick is
   exported as they are, and the page says so: the import refuses that
   person unless the target has a system of that key.
+- **Specs** are ticked one by one as well. A ticked [spec](specs.md)
+  brings its summary, its headings, its scenarios, its links and the
+  tests that prove its scenarios, each by name. What it links to does
+  not come along: tick the systems, pipelines and API definitions
+  yourself. The page names each one a ticked spec links to that is not
+  exported, since the import leaves that link out unless the target has
+  a system, pipeline or API definition of that key or name.
 - **Everything else** holds what is exported by group, whole:
   **Environments**, **Variables** (a secret without its value),
   **Usage plans**, **Trusted issuers** (shown to a tenant admin),
@@ -405,6 +414,7 @@ work_tasks/<id>.yaml           Export all, or those of the requests and systems 
 alerts/<id>.yaml               Export all, or the Alerts and Solved before group ticked; an alert with its timeline
 alert_entries/<id>.yaml        Export all, or the Alerts and Solved before group ticked; a Solved before entry
 alert_rules/<rule>.yaml        Export all, or the Alert rules group ticked; a watched rule's setting
+specs/<name>.yaml              Export all, or the specs you ticked; a spec with its scenarios, links and proving tests
 resources/<package>.<resource>.json  Export all, or the Resource records group ticked; one per resource, JSON
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
@@ -828,6 +838,68 @@ its fields, is added, and the file's requests use it. **Create only**
 otherwise leaves a type the target has alone; the update modes also set
 its name, description and current version from the file.
 
+#### Specs
+
+A [spec](specs.md) is matched by its name, whatever its case, and a
+scenario by its text within its spec; no id travels. The file names
+what a spec links to as the target knows it: a system by its key, a
+pipeline and an API definition by name, and each test that proves a
+scenario by its pipeline's name and its own. A spec's landscape travels
+as a request's does: a flow names its systems by key and the pipeline
+that runs it by name, and a data row is carried as written. The specs are written last,
+so a system, pipeline, test or API definition the same file brings is
+found.
+
+- **Create only** creates the specs the target lacks and leaves one it
+  has as it is.
+- **Update existing** also brings a spec the target has up to the file:
+  the spelling of its name, its summary, its version, each scenario of
+  the file (its heading, its place, Given, When, Then, question) and a
+  linked system's role. A value the file does not have is cleared, so a
+  question answered on the source is cleared on the target. Scenarios,
+  links and tests of the file that the target lacks are added. A flow
+  of the file replaces the target's flow of that name and a data row
+  the target's row of the same "what"; the others are added last. Nothing
+  is removed: a heading, scenario, link or test only the target has
+  stays, the target's own headings after the file's and its own
+  scenarios after the file's under each heading.
+- **Overwrite all** makes the spec the file: it also removes the
+  headings, scenarios, links, flows and data rows the file does not
+  list, and takes the tests the file does not list off its scenarios.
+
+A [request that changes a spec](requests.md#a-request-that-changes-a-spec)
+names the spec by name in its file, with the systems, flows and data rows
+it started from. The import names the spec on the request once the specs
+are written, and matches the request's flows and data rows to the spec's
+rows on the target by name, so that building the request there changes
+the same rows. When the target has no spec of that name (the spec was
+left out of the import), the request is imported as one that changes no
+spec, and the import's result says so for that request.
+
+A link whose system, pipeline or API definition is neither on the target
+nor in the file is left out, and so is a test whose pipeline is not
+there, is not linked by the spec, or has no test of that name. A flow
+that names a system the spec does not link once it is imported is left
+out as well, and a flow whose pipeline is not there is imported as
+planned. The spec
+is still imported, and the preview names each one as a warning ("spec
+"Sales quotations": its link to the system "erp" is left out: the system
+is neither here nor in the file"); **Results** repeats them on the
+**Specs** card. A spec that is the same as the file counts as
+unchanged, so importing a file twice changes nothing the second time.
+
+Writing a spec needs the tenant admin or the test admin role, as on the
+[Specs](app:/specs) page. For anyone else the specs are skipped: the
+preview says "the specs are left out: writing them needs the tenant
+admin or test admin role" and counts them as skipped. Each change is
+kept in the spec's history under your name.
+
+An import that updates a pipeline replaces its tests. The scenarios
+those tests prove keep their proof: the tests of the same names are
+linked again, whether or not the file carries the spec. A test the
+import removes, or one renamed in the file, no longer proves its
+scenario.
+
 A recipe is matched by its **slug** alone. Create only skips one the
 target has; both update modes replace it whole with the file's, since a
 recipe is one piece. Either way the recipe's test runs again on the
@@ -921,6 +993,7 @@ Both routes take the options that leave parts of the file out:
 | `include_environments`, `include_variables`, `include_usage_plans`, `include_trusted_issuers`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts`, `include_people` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
 | `include_resources` | Every resource record, as unticking **Resources** does | `import_validate` and `import_apply` |
 | `include_alerts`, `include_alert_rules` | The alerts with the Solved before entries, and the alert rules, as unticking **Alerts and Solved before** and **Alert rules** does | `import_apply` |
+| `include_specs` | The specs, as unticking **Specs** does | `import_validate` and `import_apply` |
 | `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
 
 - An `include_*` option is `true` or `false`, and `true` when omitted;
@@ -1067,6 +1140,10 @@ conversations. `include_alerts` leaves out the alerts and the Solved
 before entries (`alerts` and `alert_entries` in the summary), and
 `include_alert_rules` the alert rules (`alert_rules`), which are written
 only for a tenant admin's key and counted as `skipped` for another.
+`include_specs` leaves out the specs (`specs` in the summary and the
+results, the results with their `warnings`), which are written only for
+a tenant admin's or a test admin's key and counted as `skipped` for
+another.
 
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
@@ -1122,9 +1199,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 28`. A file without the field is read as
+A file carries `format_version: 29`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 28. Please upgrade." An older file
+N. This system supports up to version 29. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -1272,6 +1349,10 @@ is brought up to date as it is read, one version at a time:
   carries none: the target's plans, issuers and subjects stay as they
   are, and a site or client naming a plan or issuer the target lacks
   arrives without it.
+- Version 29 adds the tenant's [specs](specs.md) under `specs/`, each
+  with its scenarios, its links and the tests that prove its scenarios,
+  by name. A file of an older version carries none: the target's specs
+  stay as they are.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

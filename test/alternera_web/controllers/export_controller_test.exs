@@ -242,6 +242,39 @@ defmodule AlterneraWeb.ExportControllerTest do
                ["On Sam", "On the CRM", "On the ERP", "On the orders", "On the stock"]
     end
 
+    test "the specs travel with Export all, and one by one when ticked", ctx do
+      alias Alternera.Specs.Library
+
+      {:ok, quotations} = Library.create(ctx.tenant.id, ctx.admin, %{name: "Sales quotations"})
+      {:ok, _orders} = Library.create(ctx.tenant.id, ctx.admin, %{name: "Orders"})
+      {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, quotations.id, :system, ctx.erp.id)
+
+      conn =
+        build_conn()
+        |> log_in_user(ctx.admin)
+        |> get("/export/all", %{"tenant_id" => ctx.tenant.id})
+
+      {:ok, contents} = Archive.extract_archive(response(conn, 200))
+
+      assert Enum.map(contents.specs, & &1["name"]) |> Enum.sort() == [
+               "Orders",
+               "Sales quotations"
+             ]
+
+      contents = select(ctx.admin, ctx.tenant, %{"specs" => [quotations.id]})
+
+      assert [%{"name" => "Sales quotations", "links" => [%{"kind" => "system", "key" => "erp"}]}] =
+               contents.specs
+
+      # An id of another tenant, or no id at all, names no spec.
+      other = create_tenant()
+      stranger = MaskingFixtures.member(other, "tenant_admin")
+      {:ok, theirs} = Library.create(other.id, stranger, %{name: "Theirs"})
+
+      contents = select(ctx.admin, ctx.tenant, %{"specs" => [theirs.id, "nonsense"]})
+      assert contents.specs == []
+    end
+
     test "a ticked request imports into a tenant without its type", ctx do
       zip =
         build_conn()

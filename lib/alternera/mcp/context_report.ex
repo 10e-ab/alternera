@@ -13,7 +13,13 @@ defmodule Alternera.Mcp.ContextReport do
     * **when read**: the pipeline guide's core, each of its topics, the
       recipes topic, the migration guides and the conventions line of
       `get_pipeline_text`'s note reach the model only when it calls for
-      them.
+      them. The specs a pipeline serves (`Assistant.SpecContext`) are the
+      last row there: they come as `specs` in `get_pipeline_text`'s answer
+      and, once per conversation, before the first message from the
+      pipeline's page. The row is the largest such block among the
+      tenant's pipelines that serve a spec (the first 25 by the order
+      of the specs' names), named in its label; there is no row while no
+      pipeline serves a spec the viewer may read. It has no switch.
 
   A migration guide (`migration_guides`) is a row per guide in the
   tenant (`Assistant.MigrationGuides.entries/1`): its text measured
@@ -65,6 +71,7 @@ defmodule Alternera.Mcp.ContextReport do
   alias Alternera.Assistant.ConversationKey
   alias Alternera.Assistant.MigrationGuides
   alias Alternera.Assistant.PageContext
+  alias Alternera.Assistant.SpecContext
   alias Alternera.Assistant.ToolScope
   alias Alternera.Assistant.Turn.Api
   alias Alternera.Assistant.Turn.ToolProfile
@@ -72,6 +79,7 @@ defmodule Alternera.Mcp.ContextReport do
   alias Alternera.Pipelines.Conventions
   alias Alternera.Pipelines.RecipeIndex
   alias Alternera.Pipelines.StepKinds
+  alias Alternera.Specs.Library
 
   @typedoc """
   A part: `text` is what the model reads in the tenant (the system prompt
@@ -120,6 +128,7 @@ defmodule Alternera.Mcp.ContextReport do
     tests: "Tests",
     pipelines: "Pipelines",
     review: "A review item",
+    specs: "Specs",
     reverse_sites: "Reverse sites",
     certificates: "Certificates",
     authorization: "Authorization",
@@ -127,6 +136,9 @@ defmodule Alternera.Mcp.ContextReport do
     members: "Members",
     tenant_settings: "Tenant settings"
   ]
+
+  # How many pipelines the specs row measures at most.
+  @spec_pipelines 25
 
   @doc """
   The report for `tenant_id` as `actor` would get it. `opts`:
@@ -197,7 +209,7 @@ defmodule Alternera.Mcp.ContextReport do
       if notes != "",
         do: part("notes", "Notes", byte_size(notes), nil, String.trim_leading(notes))
 
-    guide = guide_parts(tenant_id)
+    guide = guide_parts(tenant_id) ++ spec_parts(tenant_id, actor)
     recipes = recipe_report(tenant_id)
     every_bytes = Enum.sum(Enum.map(every_request, & &1.bytes)) + byte_size(notes)
 
@@ -390,6 +402,38 @@ defmodule Alternera.Mcp.ContextReport do
         end)
     ] ++
       conventions
+  end
+
+  # The specs block of the pipeline that is handed the most
+  # (`SpecContext.for_pipeline/3`), read as the viewer. `Specs.Library`
+  # logs a read that fails; the report then has no row.
+  defp spec_parts(tenant_id, actor) do
+    with {:ok, specs} <- Library.list(tenant_id, actor),
+         [_ | _] = blocks <- spec_blocks(tenant_id, actor, specs) do
+      {name, block} = Enum.max_by(blocks, fn {_name, block} -> byte_size(block.full) end)
+
+      [
+        part(
+          "specs",
+          "Specs a pipeline serves (get_pipeline_text's specs; largest: #{name})",
+          byte_size(block.full),
+          nil,
+          block.full
+        )
+      ]
+    else
+      _none -> []
+    end
+  end
+
+  defp spec_blocks(tenant_id, actor, specs) do
+    for %{id: id, name: name, exists?: true} <-
+          specs
+          |> Enum.flat_map(& &1.pipelines)
+          |> Enum.uniq_by(& &1.id)
+          |> Enum.take(@spec_pipelines),
+        block = SpecContext.for_pipeline(tenant_id, actor, id),
+        do: {name, block}
   end
 
   # The recipes topic, read whole, and how many recipes each source holds;

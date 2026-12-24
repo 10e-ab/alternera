@@ -104,6 +104,7 @@ defmodule Alternera.MultitenancyInvariantTest do
     Alternera.Assistant,
     Alternera.Landscape,
     Alternera.Intakes,
+    Alternera.Specs,
     Alternera.Conversations,
     Alternera.Work,
     Alternera.Alerts

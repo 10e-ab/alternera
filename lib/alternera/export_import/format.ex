@@ -178,11 +178,18 @@ defmodule Alternera.ExportImport.Format do
       (`ExportImport.TenantResources`). A version 27 document has none:
       the groups are empty and a client's subjects stay as they are,
       nothing to convert.
+    * 29 — an archive carries the tenant's specs under `specs/`, each
+      with its headings, scenarios, links, the tests that prove its
+      scenarios and its flows and data rows, all by name
+      (`ExportImport.SpecRecords`), and a request names the spec it
+      changes under `spec` with `spec_base`, the landscape it last met the
+      spec at (`ExportImport.RequestSpecs`). A version 28
+      document has none: nothing to convert.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 28
+  @current_version 29
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -309,6 +316,10 @@ defmodule Alternera.ExportImport.Format do
   # clients no `jwt_subjects`: `TenantResources` leaves all three as they
   # are.
   def migrate(data, 27), do: migrate(data, 28)
+
+  # A version 28 archive has no specs: nothing to convert (see the
+  # moduledoc).
+  def migrate(data, 28), do: migrate(data, 29)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

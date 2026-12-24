@@ -424,9 +424,58 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       # Drawn by the shared alerts view, whose summary carries the link.
       "../alerts_here.ex"
     ),
+    page.(:specs, AlterneraWeb.SpecsLive, "/specs", :specs, "specs_live.ex"),
+    page.(
+      :spec_page,
+      AlterneraWeb.SpecsLive.Show,
+      "/specs/:id",
+      :spec_page,
+      "specs_live/show.html.heex"
+    ),
+    # The three sections of a spec's side menu; Landscape is the landing one.
+    tab.(
+      :spec_landscape,
+      "specs_live/show.html.heex",
+      "landscape",
+      "/specs/:id",
+      :spec_landscape,
+      "specs_live/show.html.heex"
+    ),
+    tab.(
+      :spec_does,
+      "specs_live/show.html.heex",
+      "does",
+      "/specs/:id?section=does",
+      :spec_page,
+      "specs_live/show.html.heex"
+    ),
+    tab.(
+      :spec_history,
+      "specs_live/show.html.heex",
+      "history",
+      "/specs/:id?section=history",
+      :spec_history,
+      "specs_live/show.html.heex"
+    ),
+    # The section's one tab bar, drawn on /specs and on /work.
+    tab.(:specs_specs, "specs_live/components.ex", "specs", "/specs", :specs, "specs_live.ex"),
     page.(:work, AlterneraWeb.WorkLive, "/work", :requests, "work_live.ex"),
-    tab.(:work_requests, "work_live.ex", "requests", "/work", :requests, "work_live.ex"),
-    tab.(:work_tasks, "work_live.ex", "tasks", "/work?list=tasks", :tasks, "work_live.ex"),
+    tab.(
+      :work_requests,
+      "specs_live/components.ex",
+      "requests",
+      "/work",
+      :requests,
+      "work_live.ex"
+    ),
+    tab.(
+      :work_tasks,
+      "specs_live/components.ex",
+      "tasks",
+      "/work?list=tasks",
+      :tasks,
+      "work_live.ex"
+    ),
     page.(
       :request_new,
       AlterneraWeb.RequestLive.New,

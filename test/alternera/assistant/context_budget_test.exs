@@ -280,6 +280,7 @@ defmodule Alternera.Assistant.ContextBudgetTest do
       [page: :pipelines],
       [page: :pipelines, review_item: "item-1"],
       [page: :pipelines, tab: "apis"],
+      [page: :specs, path: "/specs"],
       [page: :tenant_admin, tab: "reverse_sites"],
       [page: :tenant_admin, tab: "certificates"],
       [page: :tenant_admin, tab: "authorization"],

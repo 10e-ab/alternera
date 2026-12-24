@@ -8,7 +8,10 @@ defmodule AlterneraWeb.Components.SideNav do
   Each entry is a `<:tab id=… label=… group=… count=…>`, as in
   `<.alternera_tabs>`, so the user guide's coverage registry finds the ids
   in the template the same way (`AlterneraWeb.UserDocs.Coverage`).
-  Consecutive entries with the same `group` share a heading; `count`, when
+  Consecutive entries with the same `group` share a heading (none for the
+  group `""`, a short list that needs no heading); an `<:under for=…>` is
+  drawn under its entry while that entry is the current one (a spec's
+  topics under "What it does"); `count`, when
   not nil, shows beside the label. A pick sends `on_select` (default
   `switch_tab`) with the entry's id as `tab`, from the list
   (`phx-value-tab`) and from the select (its `name`), so the page decides
@@ -45,6 +48,12 @@ defmodule AlterneraWeb.Components.SideNav do
         "a dot before the label, as in `<.alternera_tabs>`: `:done` or `:missing`; nil shows none"
   end
 
+  slot :under,
+    doc:
+      "content under the entry named by `for`, shown while that entry is the current one: links into its section" do
+    attr :for, :string, required: true
+  end
+
   def side_nav(assigns) do
     assigns = assign(assigns, :groups, chunk_groups(assigns.tab))
 
@@ -69,7 +78,10 @@ defmodule AlterneraWeb.Components.SideNav do
       <%!-- The group names its entries in the command palette when two
            share a label (Settings under Configuration and Assistant). --%>
       <div :for={{group, tabs} <- @groups} class="mb-5 last:mb-0" data-palette-scope={group}>
-        <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+        <h2
+          :if={group != ""}
+          class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400"
+        >
           {group}
         </h2>
         <ul class="space-y-0.5">
@@ -104,6 +116,11 @@ defmodule AlterneraWeb.Components.SideNav do
                 {tab.count}
               </span>
             </button>
+            <%= for under <- @under, under.for == tab.id and tab.id == @active do %>
+              <div class="mt-0.5 mb-1" id={@id <> "-" <> tab.id <> "-under"}>
+                {render_slot(under)}
+              </div>
+            <% end %>
           </li>
         </ul>
       </div>

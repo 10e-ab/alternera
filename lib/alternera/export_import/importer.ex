@@ -25,6 +25,7 @@ defmodule Alternera.ExportImport.Importer do
     IntakeRecords,
     ReleaseDirectory,
     ResourceRecords,
+    SpecRecords,
     TenantResources,
     WorkRecords
   }
@@ -1403,6 +1404,15 @@ defmodule Alternera.ExportImport.Importer do
   (default `true`) leave them out, and the rules are written only for an
   actor who is a tenant admin (no actor is the proxy's own import).
 
+  The specs (format version 29) are written last, after the systems, API
+  definitions, pipelines and pipeline tests they name, into
+  `results.specs` (`SpecRecords.apply/4`); `:include_specs` (default
+  `true`) leaves them out, and they are written only for an actor who is
+  a tenant admin or a test admin. Around the pipelines' import the tests
+  that prove the tenant's scenarios are noted and linked again
+  (`SpecRecords.proofs/1`, `restore_proofs/2`), since a written
+  pipeline's tests are replaced.
+
   `:git` (`%{branch: …, commit: …}`) is where a release read from a git
   branch came from: its release keeps it in `imported_from["git"]`.
   `:release_only` (default `false`) refuses, before anything is written,
@@ -1529,6 +1539,11 @@ defmodule Alternera.ExportImport.Importer do
       results =
         if include_tests, do: import_tests(parsed, tenant_id, mode, actor, results), else: results
 
+      # A written pipeline's tests are replaced, and a scenario's link to
+      # a test goes with the test: which test proves which scenario is
+      # read first and linked again by name afterwards.
+      proofs = proofs_at_stake(parsed, tenant_id, include_pipelines)
+
       results =
         if include_pipelines,
           do:
@@ -1537,6 +1552,8 @@ defmodule Alternera.ExportImport.Importer do
             |> then(&land_release(parsed, tenant_id, actor, &1, opts[:git]))
             |> variables_left(parsed, tenant_id),
           else: results
+
+      SpecRecords.restore_proofs(proofs, tenant_id)
 
       results =
         if include_settings, do: import_settings(parsed, tenant_id, actor, results), else: results
@@ -1616,6 +1633,24 @@ defmodule Alternera.ExportImport.Importer do
       # alerts: a task names the alert it is about.
       results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id, work_opts)
 
+      # Specs (format 29) last: a spec names systems, API definitions,
+      # pipelines and their tests.
+      results =
+        SpecRecords.apply(results, included(parsed, :specs, opts), tenant_id,
+          mode: mode,
+          actor: actor
+        )
+
+      # The specs are written: a request that changes one names it here.
+      results =
+        IntakeRecords.link_specs(
+          results,
+          work(parsed, :requests, opts),
+          work_opts[:requests],
+          tenant_id,
+          written_requests
+        )
+
       Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
 
       {:ok, results}
@@ -1662,14 +1697,44 @@ defmodule Alternera.ExportImport.Importer do
     [mode: mode, actor: opts[:actor], file_rules: Map.get(parsed, :alert_rules, [])]
   end
 
-  # The file's request types, none when `:include_request_types` is false.
+  # The tests that prove the tenant's scenarios, read only when the
+  # import writes pipelines.
+  defp proofs_at_stake(parsed, tenant_id, true) do
+    if Map.get(parsed, :pipelines, []) == [], do: [], else: SpecRecords.proofs(tenant_id)
+  end
+
+  defp proofs_at_stake(_parsed, _tenant_id, false), do: []
+
+  # What the import writes before the specs that a spec may name: the
+  # systems and the pipelines by their documents (a pipeline's carry its
+  # tests), the API definitions by name, each only when it is written.
+  # A release, and Update existing, keep a pipeline's tests the file does
+  # not list (`import_pipeline_tests/7`).
+  defp spec_file(parsed, written_resources, mode, opts) do
+    on? = fn include -> Keyword.get(opts, include, true) end
+
+    %{
+      systems: Map.get(written_resources, :systems, []),
+      pipelines: if(on?.(:include_pipelines), do: Map.get(parsed, :pipelines, []), else: []),
+      api_definitions:
+        if(on?.(:include_api_definitions),
+          do: for(%{"name" => name} <- Map.get(parsed, :api_definitions, []), do: name),
+          else: []
+        ),
+      keep_tests: Map.has_key?(parsed, :release) or mode == :update_existing
+    }
+  end
+
+  # The file's request types, none when `:include_request_types` is
+  # false; its specs, none when `:include_specs` is.
   defp included(parsed, group, opts) do
     if Keyword.get(opts, :"include_#{group}", true), do: Map.get(parsed, group, []), else: []
   end
 
   # The groups `:include_request_types`, `:include_work`,
-  # `:include_alerts` and `:include_alert_rules` govern.
+  # `:include_alerts`, `:include_alert_rules` and `:include_specs` govern.
   @work_groups [
+    :specs,
     :request_types,
     :requests,
     :conversation_messages,
@@ -2251,6 +2316,8 @@ defmodule Alternera.ExportImport.Importer do
     {alert_entries, alert_entry_errors} =
       archive |> Map.get(:alert_entries, []) |> Enum.reverse() |> documents("alert entry")
 
+    {specs, spec_errors} = archive |> Map.get(:specs, []) |> Enum.reverse() |> documents("spec")
+
     record_errors =
       Enum.map(unreadable, fn {:unreadable, file, message} ->
         "#{file} is not valid JSON (#{message}); its records were not imported"
@@ -2296,6 +2363,7 @@ defmodule Alternera.ExportImport.Importer do
       alerts: alerts,
       alert_rules: alert_rules,
       alert_entries: alert_entries,
+      specs: specs,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
@@ -2315,6 +2383,7 @@ defmodule Alternera.ExportImport.Importer do
           alert_errors ++
           alert_rule_errors ++
           alert_entry_errors ++
+          spec_errors ++
           not_document_errors ++
           settings_errors
     }
@@ -2847,6 +2916,17 @@ defmodule Alternera.ExportImport.Importer do
         alert_opts(parsed, mode, opts)
       )
 
+    # Specs (format 29): a link or a test that cannot be placed is a
+    # warning, likewise, and the spec is written without it.
+    {spec_summary, spec_changes, spec_warnings} =
+      SpecRecords.preview(
+        included(parsed, :specs, opts),
+        tenant_id,
+        spec_file(parsed, written_resources, mode, opts),
+        mode: mode,
+        actor: opts[:actor]
+      )
+
     # What the page left out is still listed, marked `left_out: true`, so
     # that it can be ticked back in; it is not counted and none of its
     # errors stand in the way.
@@ -2879,7 +2959,9 @@ defmodule Alternera.ExportImport.Importer do
         definition_changes ++
         test_changes ++
         pipeline_changes ++
-        recipe_changes ++ intake_changes ++ conversation_changes ++ task_changes ++ alert_changes
+        recipe_changes ++
+        intake_changes ++
+        conversation_changes ++ task_changes ++ alert_changes ++ spec_changes
 
     warnings =
       warnings ++
@@ -2906,6 +2988,7 @@ defmodule Alternera.ExportImport.Importer do
         conversation_warnings ++
         task_warnings ++
         alert_warnings ++
+        spec_warnings ++
         switch_warnings(parsed.settings)
 
     preview = %{
@@ -2920,6 +3003,7 @@ defmodule Alternera.ExportImport.Importer do
         |> Map.merge(conversation_summary)
         |> Map.merge(task_summary)
         |> Map.merge(alert_summary)
+        |> Map.merge(spec_summary)
         |> Map.merge(%{
           tests: test_summary,
           pipelines: pipeline_summary,

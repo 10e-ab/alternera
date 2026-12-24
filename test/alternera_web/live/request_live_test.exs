@@ -299,7 +299,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-brief-text-code", "## Unanswered")
 
     # Each answer is on the tab its section names: Requesting team on The
-    # request, Direction on Systems and data, Format and protocol on
+    # request, Direction on Landscape, Format and protocol on
     # Technical details, and Error handling, a long one, written there too.
     for {tab, form} <- [
           {"request", "#request-answers-request"},
@@ -675,11 +675,11 @@ defmodule AlterneraWeb.RequestLiveTest do
     request = reload(ctx, request!(ctx))
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
 
-    # Direction is a required Systems and data question.
+    # Direction is a required Landscape question.
     assert has_element?(
              view,
              "#request-missing li button[phx-value-tab=systems]",
-             "Systems and data"
+             "Landscape"
            )
 
     refute has_element?(view, "#request-missing li button[phx-value-tab=systems]", "Technical")
@@ -717,7 +717,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     # A long answer under Technical details is prose there, below its rows.
     assert has_element?(view, "#request-answers #request-field-breaking")
     assert has_element?(view, "#request-technical #request-prose-breaking_details")
-    # The pipeline is a Systems and data question; it is missing, so is the tab.
+    # The pipeline is a Landscape question; it is missing, so is the tab.
     assert has_element?(
              view,
              "#request-tabs button[phx-value-tab=systems] .alternera-tab-mark[data-mark=missing]"

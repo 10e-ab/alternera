@@ -6,6 +6,12 @@ defmodule Alternera.Assistant.PageContext do
   what the assistant reads, and it reads a selected exchange through a
   tool like anything else.
 
+  One thing is handed over with the place rather than fetched: the spec
+  of what the user is on (`spec_subject/1`, `Assistant.SpecContext`), the
+  briefs of the specs a pipeline serves or the spec of a spec's page. It
+  is not part of this struct: the conversation's server reads it as the
+  user and passes it to `api_message/3` as `:specs`.
+
   LiveViews with a selection assign `:assistant_page_context`;
   `AlterneraWeb.LiveUserAuth` assigns a default (tenant and page)
   for every other page. The open viewer modal (spec 066), `modal` and the
@@ -365,8 +371,9 @@ defmodule Alternera.Assistant.PageContext do
   @spec api_system_prompt(keyword()) :: String.t()
   def api_system_prompt(opts \\ []) do
     guidance(opts) <>
-      "\nA user message may start with a line in square brackets saying where the user " <>
-      "was in the web UI when they sent it; the proxy adds that line, not the user." <>
+      "\nA user message may start with text in square brackets saying where the user " <>
+      "was in the web UI when they sent it, and the specs of what they were on; the proxy " <>
+      "adds it, not the user." <>
       notes_block(opts[:notes])
   end
 
@@ -437,6 +444,8 @@ defmodule Alternera.Assistant.PageContext do
   `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, and with
   `opts[:migration_guides]` (`[{slug, platform}]`), the migration guides
   whose platform the message names (`Assistant.MigrationGuides.hint/2`),
+  and with `opts[:specs]` (text, `Assistant.SpecContext`) the specs of
+  what the user is on, after a blank line and still inside the brackets,
   or `text` alone when there is nothing to say. The history keeps the message as
   sent, so a resumed session still knows where each one came from.
   """
@@ -447,11 +456,41 @@ defmodule Alternera.Assistant.PageContext do
       |> Enum.reject(&(&1 == ""))
       |> Enum.join(" ")
 
-    case line do
-      "" -> text
-      line -> "[" <> line <> "]\n\n" <> text
+    case Enum.reject([line, opts[:specs]], &(&1 in [nil, ""])) do
+      [] -> text
+      parts -> "[" <> Enum.join(parts, "\n\n") <> "]\n\n" <> text
     end
   end
+
+  @doc """
+  What the user is on that a spec can say something about: the pipeline of
+  the Workbench tab in focus, else the page's pipeline, else the spec of a
+  spec's page (`/specs/<id>`); nil for anything else. A Workbench tab in
+  front covers the page, and a pipeline not saved yet (`new:`) serves no
+  spec.
+  """
+  @spec spec_subject(t() | nil) :: {:pipeline | :spec, String.t()} | nil
+  def spec_subject(%__MODULE__{workbench_tab: key}) when is_binary(key) do
+    case workbench_tab(key) do
+      {_type, _line, {:pipeline, "new:" <> _}} -> nil
+      {_type, _line, {:pipeline, id}} -> {:pipeline, id}
+      _other -> nil
+    end
+  end
+
+  def spec_subject(%__MODULE__{pipeline_id: id}) when is_binary(id), do: {:pipeline, id}
+  def spec_subject(%__MODULE__{path: path}), do: spec_page(path)
+  def spec_subject(_context), do: nil
+
+  # The spec's page (`AlterneraWeb.Router`: `/specs/:id`).
+  defp spec_page("/specs/" <> rest) do
+    case rest |> String.split("/") |> hd() |> Ecto.UUID.cast() do
+      {:ok, id} -> {:spec, id}
+      :error -> nil
+    end
+  end
+
+  defp spec_page(_path), do: nil
 
   # The recipes that fit the message (`Pipelines.RecipeIndex.hint/1`), as
   # `{slug, title}`: a model that knew of the recipes only from the guide's
@@ -552,10 +591,19 @@ defmodule Alternera.Assistant.PageContext do
           "to the intake's Result."
 
     (pipeline || "") <>
+      spec_hint(context) <>
       (intake || "") <>
       (review || "") <>
       (exchange_hint(context, opts[:data_access]) || "") <>
       (modal_hint(context, opts[:data_access]) || "")
+  end
+
+  # A spec's page (`spec_page/1`): how to read the spec with its ids.
+  defp spec_hint(context) do
+    case spec_page(context.path) do
+      {:spec, id} -> " Read that spec with get_spec (spec = #{id}, format json for its ids)."
+      nil -> ""
+    end
   end
 
   # Where the user last was (`t:place/0`), as the UI labels it: quoted, as
@@ -969,6 +1017,14 @@ defmodule Alternera.Assistant.PageContext do
         "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
         "the user says to save in a message; the sidebar then asks them to confirm once more.",
+      "A spec says what happens today for one thing that flows between systems: topics " <>
+        "(the tools' heading; say topic to people), under each its scenarios, each one plain " <>
+        "sentence with its Given, When and Then, proven by linked pipeline tests. Read a " <>
+        "pipeline's specs before you change it; why something is as it is may be in " <>
+        "get_spec_history. Do not build a scenario that has a question until it is answered; " <>
+        "where one has a gap, ask with ask_about_spec_scenario, never guess. Link the tests that " <>
+        "prove a scenario. Never weaken or delete a scenario, or unlink its test, to make a " <>
+        "test pass.",
       Private.prompt_line(),
       data_access,
       links(opts[:data_access]),

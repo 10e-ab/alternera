@@ -738,7 +738,8 @@ kind ran. A worker process runs the loop:
   model offered both took the one without the test), test executions on
   the tests page, a pipeline's tests, executions and releases on the
   pipelines page (the review tools with a review item open; the API
-  definitions, their examples and the schemas on its `apis` tab), and on the
+  definitions, their examples and the schemas on its `apis` tab), the spec
+  tools on the specs pages (a path under `/specs`), and on the
   tenant page the tools of the page it shows (reverse sites, certificates,
   authorization with Client sign-in and Usage plans, variables and stores,
   members, and settings on every settings page). They stand
@@ -763,7 +764,7 @@ kind ran. A worker process runs the loop:
   the log. The list stays
   the same at every step, so the prefix cache keeps serving it: at the
   masked level `ContextBudget` holds the core to 23,000 bytes and the core
-  with a page's area to 34,300, against 204,850 for every tool.
+  with a page's area to 34,300, against 251,400 for every tool.
   With `tools: "deferred"` (the Anthropic API backend only, or `mix
   assistant.eval --tools deferred`) the same core and area tools go
   first, loaded, and every other tool the key may use follows, sorted by
@@ -799,6 +800,27 @@ kind ran. A worker process runs the loop:
   instead, as one bracketed line before the text they typed
   (`PageContext.api_message/3`), and the history keeps the message as
   sent, so a resumed session still knows where each message came from.
+  Inside the same brackets, after a blank line, come the specs of what
+  the user is on (`PageContext.spec_subject/1`: the pipeline of the
+  Workbench tab in focus, else the page's pipeline, else the spec of
+  `/specs/<id>`), built by `Assistant.SpecContext` and read as the user
+  under the specs' policies: one line saying that this is what the
+  pipeline must keep doing and that a change that breaks a scenario
+  needs the scenario changed first, by a person, then the brief of each
+  spec the pipeline serves (`Specs.Library.brief/1`) under `Spec <id>:`.
+  The briefs are capped at 6,000 bytes together (`SpecContext.max_bytes/0`),
+  taken in the order of the specs' names while they fit; a spec whose
+  brief does not fit is named with its id, to read with `get_spec`.
+  `ConversationServer` keeps the key of the block it last sent
+  (`specs_sent`): the next message from the same place carries one line
+  naming the specs instead, and the block is sent in full again when it
+  changed, after a compaction, after Clear context and after a tenant
+  switch. A CLI turn with a working folder carries no specs, as it
+  carries no notes. `get_pipeline_text` returns the same block as `specs`
+  (`Mcp.PipelineTextTools`), for every MCP client. The block and the
+  spec tools say topic where the code and the tools' arguments say
+  heading, as the Specs pages do; `Mcp.SpecTools` rewords the sentences
+  of `Specs.Library` it returns.
   The same line names at most two recipes that fit the message
   (`Pipelines.RecipeIndex.hint/2`, the tenant's own recipes first on a
   tie (<<pipeline-recipes>>): a score of 12 or more on the titles,
@@ -816,7 +838,7 @@ kind ran. A worker process runs the loop:
   then byte-identical from turn to turn whichever page the user sends
   from, and Ollama, or a provider that caches the prompt prefix, reads
   only the new messages after the first turn rather than the whole prompt
-  again: some 45,000 tokens at the Configuration only level and 55,000 at
+  again: some 52,000 tokens at the Configuration only level and 62,000 at
   the traffic levels, the tool definitions nearly all of it
   (`ContextBudgetTest` holds it to a budget), which a local
   model on a cold cache reads for a minute or more. The budgets are
@@ -827,7 +849,10 @@ kind ran. A worker process runs the loop:
   `Mcp.ContextReport` measures the same parts for the tenant page's
   Context page without a request: the system prompt, the compact core,
   each area's list, the full list, the guide's core and topics, each
-  recipe, and the conventions line of `get_pipeline_text`'s note, each in
+  recipe, the conventions line of `get_pipeline_text`'s note, and the
+  specs block a pipeline is handed (`Assistant.SpecContext`: the largest
+  among the first 25 pipelines that serve a spec, read as the viewing
+  user; no row while none does, and no switch), each in
   bytes beside its budget, with tokens estimated at four bytes. It builds
   the tool definitions as the MCP endpoint's `tools/list` does
   (`AshAi.exposed_tools/1` over the application's domains, then

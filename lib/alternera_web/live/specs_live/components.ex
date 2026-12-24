@@ -1,0 +1,215 @@
+defmodule AlterneraWeb.SpecsLive.Components do
+  @moduledoc """
+  What the pages of the Specs section share: the tab bar that makes
+  **Specs** (`/specs`), **Requests** (`/work`) and **Tasks**
+  (`/work?list=tasks`) one section, the counts it shows, who may edit a
+  spec, and how a scenario's proof (`Alternera.Specs.Proof`) is said and
+  coloured.
+
+  A proof is always said in words; the colour beside it is safe for
+  red-green colour blindness (`ObservatoryLive.StatusColours`: sky for
+  proven, orange for failing).
+  """
+
+  use AlterneraWeb, :html
+
+  require Logger
+
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Specs.Library
+  alias Alternera.Work.Tasks
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.TestWriteAccess
+  alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
+
+  @doc """
+  Whether `user` may edit the tenant's specs: a tenant admin or a test
+  admin, as for pipeline tests (`TestWriteAccess`; the resources' policies
+  decide in the end). `memberships` is a mount's `:mount_memberships`.
+  """
+  @spec can_edit?(map() | nil, String.t() | nil, list() | nil) :: boolean()
+  def can_edit?(user, tenant_id, memberships \\ nil),
+    do: TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
+
+  @doc """
+  The section's tab bar. `active` is `"specs"`, `"requests"` or `"tasks"`;
+  the page handles `list_tab` (`tab_path/2` gives where a tab leads).
+  """
+  attr :active, :string, required: true
+  attr :specs, :any, default: nil, doc: "how many specs, or nil for no count"
+  attr :requests, :any, default: nil, doc: "how many open requests"
+  attr :tasks, :any, default: nil, doc: "how many open tasks"
+
+  def section_tabs(assigns) do
+    ~H"""
+    <div
+      data-palette-section="Navigation"
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+    >
+      <.alternera_tabs
+        id="work-tabs"
+        active={@active}
+        on_change="list_tab"
+        nav_label="Specs, requests and tasks"
+        class="border-none mb-0"
+      >
+        <:tab id="specs" label="Specs" count={@specs} />
+        <:tab id="requests" label="Requests" count={@requests} />
+        <:tab id="tasks" label="Tasks" count={@tasks} />
+      </.alternera_tabs>
+    </div>
+    """
+  end
+
+  @doc "Where a tab of the section leads, with the tenant query kept."
+  @spec tab_path(map(), String.t()) :: String.t()
+  def tab_path(tenant_query, "requests"), do: SystemsComponents.href(tenant_query, "/work")
+
+  def tab_path(tenant_query, "tasks"),
+    do: SystemsComponents.href(tenant_query, "/work", %{"list" => "tasks"})
+
+  def tab_path(tenant_query, _specs), do: SystemsComponents.href(tenant_query, "/specs")
+
+  @doc """
+  The counts the Requests and Tasks tabs show before a filter is set (the
+  user's own open requests and open tasks, as Work counts them), for the
+  Specs page. A failed read is logged and shows no count.
+  """
+  @spec work_counts(String.t(), map(), boolean()) :: %{
+          requests: integer() | nil,
+          tasks: integer() | nil
+        }
+  def work_counts(tenant_id, user, can_admin) do
+    filters = WorkFilter.empty()
+    ctx = %{user: user, can_admin: can_admin, today: Date.utc_today()}
+    whose = filters |> WorkFilter.request_filters(ctx, true) |> Map.put(:status, "open")
+
+    %{
+      requests: open_requests(tenant_id, user, whose),
+      tasks: open_tasks(tenant_id, user, filters)
+    }
+  end
+
+  defp open_requests(tenant_id, user, whose) do
+    case Submissions.count(tenant_id, user, whose) do
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.error("Specs: failed to count the requests of #{tenant_id}: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp open_tasks(tenant_id, user, filters) do
+    case Tasks.list(tenant_id, user, %{}) do
+      {:ok, tasks} ->
+        tasks |> WorkFilter.whose_tasks(filters, user) |> Enum.count(&(&1.state != :done))
+
+      {:error, error} ->
+        Logger.error("Specs: failed to read the tasks of #{tenant_id}: #{inspect(error)}")
+        nil
+    end
+  end
+
+  @doc "How many specs the tenant has, for the tab; nil (no count) when the read failed."
+  @spec spec_count(String.t() | nil, map() | nil) :: integer() | nil
+  def spec_count(nil, _user), do: nil
+
+  def spec_count(tenant_id, user) do
+    case Library.count(tenant_id, user) do
+      {:ok, count} -> count
+      {:error, _logged} -> nil
+    end
+  end
+
+  @doc "A scenario's proof in words, as its pill says it."
+  @spec proof_words(atom(), [map()]) :: String.t()
+  def proof_words(:proven, tests) do
+    case Enum.count(tests, & &1.enabled) do
+      1 -> "Proven by 1 test"
+      count -> "Proven by #{count} tests"
+    end
+  end
+
+  def proof_words(:failing, _tests), do: "Failing"
+  def proof_words(:not_run, _tests), do: "Not run"
+  def proof_words(:no_test, _tests), do: "No test yet"
+  def proof_words(:question, _tests), do: "Has a question"
+
+  @doc "The pill colour of a proof state."
+  @spec proof_color(atom()) :: String.t()
+  def proof_color(:proven), do: "sky"
+  def proof_color(:failing), do: "orange"
+  def proof_color(:question), do: "amber"
+  def proof_color(_not_run_or_no_test), do: "gray"
+
+  @doc "A linked test's latest outcome in words and its pill colour."
+  @spec outcome(map()) :: {String.t(), String.t()}
+  def outcome(%{enabled: false}), do: {"Disabled", "gray"}
+  def outcome(%{outcome: :passed}), do: {"Passed", "sky"}
+  def outcome(%{outcome: :failed}), do: {"Failed", "orange"}
+  def outcome(%{outcome: nil}), do: {"Not run", "gray"}
+  def outcome(%{outcome: other}), do: {Phoenix.Naming.humanize(other), "fuchsia"}
+
+  @doc "How many scenarios `counts` holds in all, and how many are not proven."
+  @spec totals(map()) :: %{total: integer(), proven: integer(), not_proven: integer()}
+  def totals(counts) do
+    total = counts |> Map.values() |> Enum.sum()
+    %{total: total, proven: counts.proven, not_proven: total - counts.proven}
+  end
+
+  @doc "What stands behind \"not proven\": each state that has scenarios, in words."
+  @spec not_proven_detail(map()) :: String.t()
+  def not_proven_detail(counts) do
+    [
+      failing: "failing",
+      not_run: "not run",
+      no_test: "without a test",
+      question: "with a question"
+    ]
+    |> Enum.filter(fn {state, _words} -> Map.get(counts, state, 0) > 0 end)
+    |> Enum.map_join(", ", fn {state, words} -> "#{counts[state]} #{words}" end)
+  end
+
+  @doc "`1 scenario`, `2 scenarios`."
+  @spec plural(integer(), String.t()) :: String.t()
+  def plural(1, word), do: "1 #{word}"
+  def plural(count, word), do: "#{count} #{word}s"
+
+  @doc "The proof counts of a spec as pills: proven, and not proven when there are any."
+  attr :counts, :map, required: true
+  attr :id, :string, default: nil
+
+  def proof_counts(assigns) do
+    assigns = assign(assigns, :totals, totals(assigns.counts))
+
+    ~H"""
+    <span id={@id} class="inline-flex flex-wrap items-center gap-1.5">
+      <.alternera_badge :if={@totals.proven > 0} color="sky">
+        {@totals.proven} proven
+      </.alternera_badge>
+      <.alternera_badge
+        :if={@totals.not_proven > 0}
+        color="orange"
+        title={not_proven_detail(@counts)}
+      >
+        {@totals.not_proven} not proven
+      </.alternera_badge>
+    </span>
+    """
+  end
+
+  @doc """
+  A refusal as the Specs pages say it: the Library's sentence, with its
+  "heading" said as the pages' "topic" (the code and the tools keep
+  heading).
+  """
+  @spec page_message(term()) :: String.t()
+  def page_message(error) do
+    error
+    |> Library.error_message()
+    |> String.replace(~r/\bheading(s?)\b/, "topic\\1")
+    |> String.replace(~r/\bHeading(s?)\b/, "Topic\\1")
+  end
+end

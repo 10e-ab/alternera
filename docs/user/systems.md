@@ -278,7 +278,7 @@ to do about the system: the tasks set on the system itself (**This
 system**) and the tasks of the requests that name it, each with the request
 it **comes from**, with **Who** has each task and
 **Remind**, which leaves a reminder in the conversation of a person a task
-is given to; **See all tasks under Work** opens every task. See
+is given to; **See all tasks under Specs** opens every task. See
 [Building a request and tasks](work.md). **Alerts** lists the system's
 alerts of the last 90 days; see [Alerts](alerts.md).
 

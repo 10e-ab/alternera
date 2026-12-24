@@ -46,6 +46,7 @@ defmodule AlterneraWeb do
         Review,
         SSL,
         Search,
+        Specs,
         Telemetry,
         Work,
         Testing,

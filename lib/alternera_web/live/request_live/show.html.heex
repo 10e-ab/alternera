@@ -8,7 +8,7 @@
   static_changed?={@static_changed?}
   alerts_count={assigns[:alerts_count]}
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
-  active_section={:work}
+  active_section={:specs}
 >
   <div :if={@request} class="alternera-page" id="request-page">
     <% editable = can_edit?(@request, @current_user, @can_admin) %>
@@ -40,7 +40,7 @@
     <% builder = Builder.builder?(@request, @current_user, @can_admin) %>
     <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
     <.page_crumbs items={[
-      {"Work", href.("/work")},
+      {"Specs", href.("/specs")},
       {"Requests", href.("/work")},
       {@request.title, nil}
     ]} />
@@ -206,7 +206,7 @@
           />
           <:tab
             id="systems"
-            label="Systems and data"
+            label="Landscape"
             group="The request"
             mark={tab_mark(@request, "systems")}
           />
@@ -956,13 +956,47 @@
                   phx-click="tab"
                   phx-value-tab="systems"
                 >
-                  Next: Systems and data
+                  Next: Landscape
                 </button>
               </div>
             </section>
 
             <%!-- SYSTEMS AND DATA --%>
             <section :if={@tab == "systems"} id="request-systems">
+              <%!-- A request that names a spec: what it changes there, on
+                   top of the spec as it is now. --%>
+              <div :if={@spec_marks.spec} class="mb-4" id="request-spec-change">
+                <p class="text-sm text-gray-900 dark:text-gray-100" id="request-spec-summary">
+                  {SpecMarks.summary(@spec_marks)}
+                  <.link
+                    class="alternera-row-link"
+                    navigate={href.("/specs/#{@spec_marks.spec.id}")}
+                  >
+                    Open the spec
+                  </.link>
+                </p>
+                <div
+                  :if={SpecMarks.removed(@spec_marks) != []}
+                  class="mt-2"
+                  id="request-spec-removed"
+                >
+                  <p class="alternera-page-note">Removed from the spec by this request</p>
+                  <ul class="list-disc pl-5 text-sm text-gray-900 dark:text-gray-100">
+                    <li :for={{word, name} <- SpecMarks.removed(@spec_marks)}>
+                      The {word} {name}
+                    </li>
+                  </ul>
+                </div>
+                <.callout
+                  :if={SpecMarks.kept(@spec_marks) != []}
+                  kind={:info}
+                  id="request-spec-kept"
+                  class="mt-3"
+                >
+                  <:title>The spec keeps what it has</:title>
+                  <p :for={sentence <- SpecMarks.kept(@spec_marks)}>{sentence}</p>
+                </.callout>
+              </div>
               <% picture =
                 picture(
                   systems,
@@ -1026,6 +1060,10 @@
                         {system.name}
                       </.link>
                       <span :if={is_nil(system.system)}>{system.name}</span>
+                      <SpecMarks.change_badge
+                        change={SpecMarks.marks(@spec_marks, :systems)[system.id]}
+                        id={"request-system-#{system.id}-spec-change"}
+                      />
                     </div>
                     <%!-- Edit and remove at the card's top right. Remove takes
                          the system off this request only. --%>
@@ -1133,6 +1171,7 @@
                 flows={@view.flows}
                 systems={systems}
                 pipelines={@pipelines}
+                marks={SpecMarks.marks(@spec_marks, :flows)}
                 editable={editable}
                 remove_event="remove_flow"
                 href={href}
@@ -1173,57 +1212,12 @@
                 asks={@asks}
                 editable={editable}
               />
-              <div class="alternera-card" style="overflow:hidden">
-                <table class="alternera-table" id="request-data">
-                  <thead>
-                    <tr>
-                      <th>What</th><th>From</th><th>To</th><th>Sensitivity</th><th>Note</th><th :if={
-                        editable
-                      }>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr :if={@view.data_rows == []}>
-                      <td colspan="6" class="alternera-page-note">Nothing listed yet.</td>
-                    </tr>
-                    <tr
-                      :for={{row, index} <- Enum.with_index(@view.data_rows)}
-                      id={"request-data-#{index}"}
-                    >
-                      <td><strong>{row["what"]}</strong></td>
-                      <td>{row["from"]}</td>
-                      <td>{row["to"]}</td>
-                      <td>{row["sensitivity"]}</td>
-                      <td>{row["note"]}</td>
-                      <td :if={editable} class="text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          id={"request-data-#{index}-edit"}
-                          class="alternera-icon-btn"
-                          aria-label={"Edit the row #{row["what"]}"}
-                          phx-click="open_edit"
-                          phx-value-kind="data"
-                          phx-value-at={index}
-                        >
-                          <.icon name="hero-pencil-square" class="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          class="alternera-icon-btn"
-                          aria-label={"Remove the row #{row["what"]}"}
-                          title="Remove"
-                          phx-click="remove_data"
-                          phx-value-index={index}
-                          data-confirm={"Remove the row #{row["what"]}?"}
-                        >
-                          <.icon name="hero-trash" class="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <.data_table
+                id="request-data"
+                rows={@view.data_rows}
+                marks={SpecMarks.marks(@spec_marks, :data_rows)}
+                editable={editable}
+              />
               <%!-- The answers' heading under it is small: the gap a section
                    heading has above it keeps the two apart. --%>
               <div :if={editable} class="alternera-page-add alternera-page-add-end">
@@ -1654,6 +1648,13 @@
                 <dt :if={answer_text(@request, "environments")}>Environment</dt>
                 <dd :if={answer_text(@request, "environments")}>
                   {answer_text(@request, "environments")}
+                </dd>
+                <dt :if={@spec_marks.spec}>Changes the spec</dt>
+                <dd :if={@spec_marks.spec} id="request-rail-spec">
+                  <.link
+                    class="alternera-row-link"
+                    navigate={href.("/specs/#{@spec_marks.spec.id}")}
+                  >{@spec_marks.spec.name}</.link>
                 </dd>
                 <dt>Started</dt><dd>{day(@request.inserted_at)}</dd>
                 <dt>Submitted</dt><dd>{day(@request.submitted_at) || "Not yet"}</dd>

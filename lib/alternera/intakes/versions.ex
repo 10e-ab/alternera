@@ -153,10 +153,21 @@ defmodule Alternera.Intakes.Versions do
     do:
       for(
         {key, value} <- values,
-        not same?(value(intake, key), value),
+        not same_rows?(key, value(intake, key), value),
         into: %{},
         do: {key, value}
       )
+
+  # Flows and data rows carry an id each (`Changes.NormalizeRows`); rows
+  # that come without theirs (a form, a tool) are the same when all else
+  # is, and keep the ids they have when they are written.
+  defp same_rows?(key, held, rows) when key in ["_flows", "_data_rows"] and is_list(rows) do
+    if Enum.any?(rows, &(is_map(&1) and (is_map_key(&1, "id") or is_map_key(&1, :id)))),
+      do: same?(held, rows),
+      else: same?(for(row <- List.wrap(held), do: Map.delete(row, "id")), rows)
+  end
+
+  defp same_rows?(_key, held, value), do: same?(held, value)
 
   # Makes `values` the request's next version through `:apply_version`.
   defp apply_values(intake, actor, values, marks, opts) do

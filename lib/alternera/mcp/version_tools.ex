@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.VersionTools do
     Importer,
     IntakeRecords,
     ResourceRecords,
+    SpecRecords,
     StepFiles,
     TenantResources,
     VersionCompare,
@@ -303,7 +304,7 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), usage plans, trusted issuers and clients' JWT subjects (only for a tenant_admin key), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types, requests with their tasks, conversations and documents, alerts and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), usage plans, trusted issuers and clients' JWT subjects (only for a tenant_admin key), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types, requests with their tasks, conversations and documents, alerts, specs (with their scenarios, links and proving tests) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -329,12 +330,14 @@ defmodule Alternera.Mcp.VersionTools do
              {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
              {:ok, conversations} <- ConversationRecords.export(tenant_id),
              {:ok, tasks} <- WorkRecords.export(tenant_id),
-             {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true) do
+             {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true),
+             {:ok, specs} <- SpecRecords.export(tenant_id) do
           intake_records =
             intake_records
             |> Map.merge(conversations)
             |> Map.merge(tasks)
             |> Map.merge(alerts)
+            |> Map.merge(specs)
 
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
@@ -441,6 +444,12 @@ defmodule Alternera.Mcp.VersionTools do
         description "Preview the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
       end
 
+      argument :include_specs, :boolean do
+        default true
+
+        description "Preview the file's specs with their scenarios, links and proving tests (default true). They are written only for a tenant admin or a test admin; for anyone else they are skipped with a warning"
+      end
+
       argument :leave_out_schemas, {:array, :string} do
         default []
         description @leave_out_schemas
@@ -534,6 +543,12 @@ defmodule Alternera.Mcp.VersionTools do
         description "Apply the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
       end
 
+      argument :include_specs, :boolean do
+        default true
+
+        description "Apply the file's specs with their scenarios, links and proving tests (default true). They are written only for a tenant admin or a test admin; for anyone else they are skipped with a warning"
+      end
+
       argument :leave_out_schemas, {:array, :string} do
         default []
         description @leave_out_schemas
@@ -612,7 +627,7 @@ defmodule Alternera.Mcp.VersionTools do
   # another import.
   @import_choices ~w(include_tests include_pipelines include_settings include_recipes
                      include_schemas include_api_definitions include_resources include_alerts
-                     include_alert_rules leave_out_schemas leave_out_api_definitions)a
+                     include_alert_rules include_specs leave_out_schemas leave_out_api_definitions)a
 
   defp import_choices(arguments), do: Enum.map(@import_choices, &{&1, Map.get(arguments, &1)})
 

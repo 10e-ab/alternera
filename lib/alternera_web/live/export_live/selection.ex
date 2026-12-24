@@ -13,7 +13,9 @@ defmodule AlterneraWeb.ExportLive.Selection do
   A ticked request brings the pipelines it links to or its flows name
   (`request.pipeline_ids`) the same way, marked with the request
   (`linked_from/2`), and its request type (`request_types/1`). Requests,
-  systems and people are ticked one by one; what else the tenant holds is
+  systems, people and specs are ticked one by one (a spec: `%{id:, name:,
+  links: [%{kind:, id:, name:}]}`, what it points at, which a tick does
+  not bring: `missing_links/2`); what else the tenant holds is
   ticked by group (`groups`: `%{name:, label:, hint:}`, the names
   `ExportController.export_selection/2` reads).
 
@@ -81,6 +83,8 @@ defmodule AlterneraWeb.ExportLive.Selection do
       systems_picked: MapSet.new(),
       people: Map.get(records, :people, []),
       people_picked: MapSet.new(),
+      specs: Map.get(records, :specs, []),
+      specs_picked: MapSet.new(),
       groups: Map.get(records, :groups, []),
       groups_picked: MapSet.new(),
       variable_values: true
@@ -106,6 +110,7 @@ defmodule AlterneraWeb.ExportLive.Selection do
         requests_picked: MapSet.new(state.requests, &id/1),
         systems_picked: MapSet.new(state.systems, &id/1),
         people_picked: MapSet.new(state.people, &id/1),
+        specs_picked: MapSet.new(state.specs, &id/1),
         groups_picked: MapSet.new(state.groups, & &1.name)
     }
   end
@@ -173,6 +178,30 @@ defmodule AlterneraWeb.ExportLive.Selection do
         system <- person.systems,
         to_string(system.id) not in state.systems_picked,
         do: {person.name, system.name}
+  end
+
+  @doc """
+  `{spec, kind, name}` of each thing a ticked spec points at that is not
+  exported (`included`: the exported pipelines): a system, a pipeline or
+  an API definition (`kind` in words). The import leaves such a link out
+  unless the target has the thing.
+  """
+  @spec missing_links(t(), MapSet.t()) :: [{String.t(), String.t(), String.t()}]
+  def missing_links(state, included \\ nil) do
+    included = included || included(state)
+
+    exported = %{
+      system: {"system", state.systems_picked},
+      pipeline: {"pipeline", included},
+      api_definition: {"API definition", state.api_definitions_picked}
+    }
+
+    for spec <- state.specs,
+        id(spec) in state.specs_picked,
+        link <- spec.links,
+        {word, picked} = Map.fetch!(exported, link.kind),
+        to_string(link.id) not in picked,
+        do: {spec.name, word, link.name}
   end
 
   defp reach([], _state, seen), do: seen
@@ -482,6 +511,17 @@ defmodule AlterneraWeb.ExportLive.Selection do
          | people_picked: PickTree.flip_group(state.people_picked, Enum.map(state.people, &id/1))
        }}
 
+  def handle("pick_spec", %{"id" => id}, state),
+    do: {:ok, %{state | specs_picked: RecordPick.flip(state.specs_picked, id)}}
+
+  def handle("pick_specs_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | specs_picked: PickTree.flip_group(state.specs_picked, Enum.map(state.specs, &id/1))
+       }}
+
   def handle("pick_group", %{"group" => group}, state),
     do: {:ok, %{state | groups_picked: RecordPick.flip(state.groups_picked, group)}}
 
@@ -513,19 +553,21 @@ defmodule AlterneraWeb.ExportLive.Selection do
          requests_picked: MapSet.new(),
          systems_picked: MapSet.new(),
          people_picked: MapSet.new(),
+         specs_picked: MapSet.new(),
          groups_picked: MapSet.new()
      }}
   end
 
   def handle(_event, _params, _state), do: :error
 
+  # Every set of ticks.
+  @pick_sets ~w(picked tests_picked recipes_picked schemas_picked api_definitions_picked
+                sections_picked requests_picked systems_picked people_picked specs_picked
+                groups_picked)a
+
   @doc "Whether anything is ticked to export."
   @spec empty?(t()) :: boolean()
   def empty?(state) do
-    MapSet.size(state.picked) == 0 and MapSet.size(state.tests_picked) == 0 and
-      MapSet.size(state.recipes_picked) == 0 and MapSet.size(state.schemas_picked) == 0 and
-      MapSet.size(state.api_definitions_picked) == 0 and MapSet.size(state.sections_picked) == 0 and
-      MapSet.size(state.requests_picked) == 0 and MapSet.size(state.systems_picked) == 0 and
-      MapSet.size(state.people_picked) == 0 and MapSet.size(state.groups_picked) == 0
+    Enum.all?(@pick_sets, &(MapSet.size(Map.fetch!(state, &1)) == 0))
   end
 end

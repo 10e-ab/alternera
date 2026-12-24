@@ -13,10 +13,12 @@ none of them; they see the status, the conversation and, at the end, the
 message they were handed. The one exception is **Tasks**: once a request
 has a task, everyone who opens it sees **Tasks**, a draft's included.
 
-## The Work page
+## The Requests and Tasks tabs
 
-[**Work**](app:/work) has two tabs, **Requests** and **Tasks**, each with
-the count of what is still open, and a filter panel above the list.
+[**Specs**](app:/specs) in the top navigation has three tabs.
+[**Requests**](app:/work) and [**Tasks**](app:/work?list=tasks) are two
+of them, each with the count of what is still open and a filter panel
+above the list; the first, **Specs**, is described in [Specs](specs.md).
 
 **Requests** groups the requests by who each is waiting for: **Waiting
 for you**, **Waiting for someone else**, **Being built**, and **Built or
@@ -52,7 +54,7 @@ the other tab does not have.
 ## Review
 
 **Review** shows the request in four sections: the request itself,
-**Systems and data**, **Technical details**, and **Documents and examples**.
+**Landscape**, **Technical details**, and **Documents and examples**.
 Beside each, what Alternera already knows: whether each system is in the
 registry and who owns it, which questions are unanswered, which answers
 came from a mail, which files are attached. A tick is a fact that holds,
@@ -68,7 +70,7 @@ check it.
 **Scope** turns what was asked into what will be built: the picture, the
 flows (one row per thing Alternera does: what starts it, its name, its
 path from system to system, what it calls and the pipeline that runs it,
-as on [the request's Systems and data](requests.md)), and the estimate: agent time, your own time, and how long
+as on [the request's Landscape](requests.md)), and the estimate: agent time, your own time, and how long
 until it runs in production, each typed as a length (**4 hours**,
 **1 week**, **2 months**; the usual ones are offered as you type) and
 saved on Enter or when you leave the field. Lengths count working time:
@@ -247,7 +249,7 @@ had got when each check was made (the version, or the day of the change),
 marked when the request changed since. When a built request
 [changes](requests.md#when-a-request-changes), the change says **Not
 built yet**, and the builder gets one task, **Bring … up to date**, in
-**Waiting for you** on Work. A request with no builder gives the task to
+**Waiting for you** on the Requests tab. A request with no builder gives the task to
 whoever handed it over. **What was built** on **Result and
 history** lists each linked object with how far the request had got
 when it was built; **It is up to date** marks one caught up, and the

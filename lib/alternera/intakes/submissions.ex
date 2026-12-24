@@ -228,7 +228,8 @@ defmodule Alternera.Intakes.Submissions do
   end
 
   @doc """
-  One intake with its type, version, requester, assignee, history and links;
+  One intake with its type, version, requester, assignee, the spec it
+  changes (nil when it names none), history and links;
   `{:ok, nil}` when there is none.
   """
   @spec get(String.t(), term(), String.t()) :: {:ok, Intake.t() | nil} | {:error, term()}
@@ -242,6 +243,7 @@ defmodule Alternera.Intakes.Submissions do
           :intake_type_version,
           :requester,
           :assignee,
+          :spec,
           events: [:actor],
           links: [:created_by]
         ])
@@ -252,15 +254,23 @@ defmodule Alternera.Intakes.Submissions do
     end
   end
 
-  @doc "Starts a draft of type `intake_type_id` as `actor`, with optional first answers."
-  @spec start(String.t(), term(), String.t(), String.t(), map()) ::
+  @doc """
+  Starts a draft of type `intake_type_id` as `actor`, with optional first
+  answers. `spec_id: id` names the spec the request changes: it then
+  starts with that spec's systems, flows and data rows
+  (`Changes.CopyFromSpec`). `source_text:` keeps the text it starts from.
+  """
+  @spec start(String.t(), term(), String.t(), String.t(), map(), keyword()) ::
           {:ok, Intake.t()} | {:error, term()}
-  def start(tenant_id, actor, intake_type_id, title, answers \\ %{}) do
-    Ash.create(Intake, %{intake_type_id: intake_type_id, title: title, answers: answers},
-      action: :start,
-      actor: actor,
-      tenant: tenant_id
-    )
+  def start(tenant_id, actor, intake_type_id, title, answers \\ %{}, opts \\ []) do
+    attrs =
+      opts
+      |> Keyword.take([:spec_id, :source_text])
+      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+      |> Map.new()
+      |> Map.merge(%{intake_type_id: intake_type_id, title: title, answers: answers})
+
+    Ash.create(Intake, attrs, action: :start, actor: actor, tenant: tenant_id)
   end
 
   @doc """

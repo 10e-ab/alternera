@@ -53,6 +53,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
                   "change) names whole pipelines with passing tests to copy."
 
   alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.SpecContext
   alias Alternera.Editing.Document
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.ErrorLog
@@ -129,7 +130,8 @@ defmodule Alternera.Mcp.PipelineTextTools do
              cut_hint(drawn)
        }
        |> with_script_starters(drawn.draft, context.tenant)
-       |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))}
+       |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))
+       |> with_specs(pipeline.id, context)}
     end
   end
 
@@ -143,7 +145,11 @@ defmodule Alternera.Mcp.PipelineTextTools do
           {:ok, drawn}
 
         nil ->
-          {:ok, pipeline |> stored_text(tests, context) |> with_rules(context.tenant, :stored)}
+          {:ok,
+           pipeline
+           |> stored_text(tests, context)
+           |> with_rules(context.tenant, :stored)
+           |> with_specs(pipeline.id, context)}
       end
     end
   end
@@ -288,6 +294,27 @@ defmodule Alternera.Mcp.PipelineTextTools do
            Conventions.hint(tenant_id, kinds) do
       hint when is_binary(hint) -> Map.update!(result, :note, &(&1 <> " " <> hint))
       _none -> result
+    end
+  end
+
+  # The specs the pipeline serves (`Assistant.SpecContext`, capped there),
+  # as `specs`, read as the caller: what the pipeline must keep doing is in
+  # the answer the model reads before it changes the pipeline. Nothing for
+  # a pipeline that serves none, or one not saved yet.
+  defp with_specs(result, nil, _context), do: result
+
+  defp with_specs(result, pipeline_id, context) do
+    case SpecContext.for_pipeline(context.tenant, Map.get(context, :actor), pipeline_id) do
+      nil ->
+        result
+
+      %{full: specs} ->
+        result
+        |> Map.put(:specs, specs)
+        |> Map.update!(
+          :note,
+          &(&1 <> " specs is what this pipeline must keep doing: read it first.")
+        )
     end
   end
 

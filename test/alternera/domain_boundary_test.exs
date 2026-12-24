@@ -12,6 +12,7 @@ defmodule Alternera.DomainBoundaryTest do
     Alternera.Proxy,
     Alternera.SSL,
     Alternera.Search,
+    Alternera.Specs,
     Alternera.Telemetry,
     Alternera.Testing
   ]

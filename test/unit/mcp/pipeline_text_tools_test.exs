@@ -11,6 +11,7 @@ defmodule Alternera.Mcp.PipelineTextToolsTest do
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.Specs.Library
   alias Alternera.TestHelpers
 
   @orders """
@@ -59,6 +60,40 @@ defmodule Alternera.Mcp.PipelineTextToolsTest do
     after_save = stored(ctx, id)
     assert after_save.implementation == before.implementation
     assert after_save.host_pattern == before.host_pattern
+  end
+
+  test "the text of a pipeline that serves a spec comes with the spec; any other without", ctx do
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @orders})
+
+    assert {:ok, plain} = run(ctx, :get_pipeline_text, %{pipeline_id: id})
+    refute Map.has_key?(plain, :specs)
+    refute plain.note =~ "specs"
+
+    {:ok, %{spec: spec}} =
+      Library.write_document(ctx.tenant.id, ctx.actor, %{
+        name: "Orders",
+        summary: "An order reaches the warehouse.",
+        headings: [
+          %{name: "Sending", scenarios: [%{text: "A paid order is sent", question: "How fast?"}]}
+        ]
+      })
+
+    {:ok, _} = Library.link(ctx.tenant.id, ctx.actor, spec.id, :pipeline, id)
+
+    assert {:ok, %{specs: specs, note: note, text: text}} =
+             run(ctx, :get_pipeline_text, %{pipeline_id: id})
+
+    assert text == plain.text
+    assert note =~ "specs is what this pipeline must keep doing: read it first."
+    assert specs =~ "The spec the pipeline serves. This is what the pipeline must keep doing."
+    assert specs =~ "needs the scenario changed first, by a person"
+    assert specs =~ "Spec #{spec.id}:\n# Orders"
+    assert specs =~ "- A paid order is sent [question]\n  Question: How fast?"
+
+    # Another tenant's key reads neither the pipeline nor, with it, the spec.
+    other = TestHelpers.create_tenant()
+    outsider = %{tenant: other, actor: TestHelpers.member_with_key(other, :tenant_admin)}
+    assert {:error, _} = run(outsider, :get_pipeline_text, %{pipeline_id: id})
   end
 
   test "an edited text changes the pipeline", ctx do

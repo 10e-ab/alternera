@@ -124,7 +124,10 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     # is left out (every sender), an empty one kept (Alternera itself).
     {:ok, %{flows: flows}} = run(:get_request, %{request: id}, ctx.tenant, ctx.admin)
 
-    assert flows == [
+    # Each flow has an id of its own.
+    assert flows |> Enum.map(& &1["id"]) |> Enum.uniq() |> length() == 3
+
+    assert Enum.map(flows, &Map.delete(&1, "id")) == [
              %{
                "name" => "Order batch",
                "from" => [shop.id],
@@ -297,5 +300,86 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     {:ok, %{request_types: active}} = run(:list_request_types, %{}, ctx.tenant, ctx.admin)
     refute Enum.any?(active, &(&1.key == "request"))
+  end
+
+  test "a request names the spec it changes, by name; reads and the spec's history say so", ctx do
+    alias Alternera.Intakes.Submissions
+    alias Alternera.Mcp.SpecTools
+    alias Alternera.Specs.Library
+
+    {:ok, erp} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [])
+    {:ok, spec} = Library.create(ctx.tenant.id, ctx.admin, %{name: "Sales quotations"})
+    {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, spec.id, :system, erp.id, role: "receives")
+    {:ok, flow} = Library.put_flow(ctx.tenant.id, ctx.admin, spec.id, %{name: "Create"})
+
+    assert {:error, error} =
+             run(
+               :start_request,
+               %{type: "request", title: "X", spec: "No such spec"},
+               ctx.tenant,
+               ctx.admin
+             )
+
+    assert Exception.message(error) =~ "No such spec"
+
+    assert {:ok, %{id: id, spec: %{id: spec_id, name: "Sales quotations"}}} =
+             run(
+               :start_request,
+               %{
+                 type: "request",
+                 title: "Quotations, reworked",
+                 spec: "sales quotations",
+                 answers: %{"purpose" => "Rework", "trigger" => "Event"}
+               },
+               ctx.tenant,
+               ctx.admin
+             )
+
+    assert spec_id == spec.id
+
+    {:ok, read} = run(:get_request, %{request: id}, ctx.tenant, ctx.admin)
+    assert read.spec == %{id: spec.id, name: "Sales quotations"}
+    assert read.flows == [flow]
+    assert read.systems == [%{"id" => erp.id, "role" => "receives"}]
+
+    {:ok, %{markdown: brief}} =
+      run(:get_request, %{request: id, format: "brief"}, ctx.tenant, ctx.admin)
+
+    assert brief =~ "- **Changes the spec:** Sales quotations (the systems, flows and data below"
+
+    # A flow sent back without its id is the same flow; one more is added.
+    assert {:ok, _} =
+             run(
+               :update_request,
+               %{request: id, flows: [%{"name" => "Create"}, %{"name" => "Approve"}]},
+               ctx.tenant,
+               ctx.admin
+             )
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, id)
+    assert hd(request.flows)["id"] == flow["id"]
+    {:ok, request} = Submissions.submit(request, ctx.admin, %{})
+    {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
+    {:ok, _built} = Submissions.transition(request, ctx.admin, :built)
+
+    {:ok, %{entries: entries}} =
+      SpecTools
+      |> Ash.ActionInput.for_action(:get_spec_history, %{spec: spec.id},
+        actor: ctx.admin,
+        tenant: ctx.tenant.id
+      )
+      |> Ash.run_action()
+
+    assert %{reason: reason, changes: [%{what: "Added the flow", after: "Approve"}]} =
+             Enum.find(entries, &Map.has_key?(&1, :reason))
+
+    assert reason == %{
+             request_id: id,
+             request: "Quotations, reworked",
+             says: "from the request Quotations, reworked"
+           }
+
+    # An entry made by hand names no reason.
+    assert Enum.any?(entries, &(not Map.has_key?(&1, :reason)))
   end
 end

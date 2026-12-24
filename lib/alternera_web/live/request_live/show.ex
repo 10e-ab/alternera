@@ -5,10 +5,10 @@ defmodule AlterneraWeb.RequestLive.Show do
   place, a property strip, tabs and a right rail.
 
     * **The request**: the answers whose section is The request.
-    * **Systems and data**: the picture drawn from the request's systems,
+    * **Landscape**: the picture drawn from the request's systems,
       the systems from the registry with the role each plays (sends,
       receives, sends and receives, looked up), what happens flow by flow, the data that
-      moves, and the answers whose section is Systems and data.
+      moves, and the answers whose section is Landscape.
     * **Technical details**: the answers whose section is Technical
       details.
 
@@ -64,14 +64,16 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.Picture
+  alias AlterneraWeb.LandscapeRows
   alias AlterneraWeb.RequestLive.Builder
+  alias AlterneraWeb.RequestLive.SpecMarks
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @tabs ~w(request systems technical conversation documents changes result pipelines brief review scope work handover)
   @builder_tabs ~w(review scope work handover)
-  # A request opens on Systems and data, for everyone and in every state:
+  # A request opens on Landscape (the tab `systems`), for everyone and in every state:
   # the picture of what it connects is the quickest way into it.
   @default_tab "systems"
   @builder_events ~w(review_mark review_ask estimate plan_add_flow plan_remove_flow
@@ -131,6 +133,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:error, nil)
      |> assign(:submit_errors, %{})
      |> assign(:view, nil)
+     |> assign(:spec_marks, %{spec: nil, changes: nil})
      |> assign(:versions, %{saved: [], coming: []})
      |> assign(:marks, %{})
      |> assign(:changes_filter, "all")
@@ -195,7 +198,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp builder_here?(_socket), do: false
 
-  # The tab asked for, if this user may see it; else Systems and data. An
+  # The tab asked for, if this user may see it; else Landscape. An
   # address from before Files was named Documents (`?tab=files`) opens
   # Documents.
   defp shown_tab(socket, "files"), do: shown_tab(socket, "documents")
@@ -214,7 +217,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp tasks_here?(_socket, _tab), do: false
 
   # Someone who is not the builder sees Tasks only while there are tasks:
-  # when the last one goes, they go back to Systems and data.
+  # when the last one goes, they go back to Landscape.
   defp leave_empty_tasks(%{assigns: %{tab: "work"}} = socket) do
     if builder_here?(socket) or tasks_here?(socket, "work") do
       socket
@@ -516,9 +519,13 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
 
   defp write_event("add_flow", %{"flow" => flow} = params, socket) do
-    case added_flow(flow, socket.assigns.pipelines) do
+    case LandscapeRows.added_flow(flow, socket.assigns.pipelines) do
       {:ok, %{"name" => _} = flow} ->
-        save(socket, %{flows: put_row(socket.assigns.view.flows, flow, params)}, "flows")
+        save(
+          socket,
+          %{flows: LandscapeRows.put_row(socket.assigns.view.flows, flow, params)},
+          "flows"
+        )
 
       {:ok, _nameless} ->
         {:noreply, assign(socket, :error, "Give the flow a name.")}
@@ -542,7 +549,7 @@ defmodule AlterneraWeb.RequestLive.Show do
       else:
         save(
           socket,
-          %{data_rows: put_row(socket.assigns.view.data_rows, row, params)},
+          %{data_rows: LandscapeRows.put_row(socket.assigns.view.data_rows, row, params)},
           "data_rows"
         )
   end
@@ -734,14 +741,14 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   defp builder_event("plan_add_flow", %{"flow" => flow} = params, socket) do
-    case added_flow(flow, socket.assigns.pipelines) do
+    case LandscapeRows.added_flow(flow, socket.assigns.pipelines) do
       {:ok, flow} ->
         if String.trim(flow["name"] || "") == "",
           do: {:noreply, assign(socket, :error, "Give the flow a name.")},
           else:
             plan_or_save(
               socket,
-              %{flows: put_row(socket.assigns.view.flows, flow, params)},
+              %{flows: LandscapeRows.put_row(socket.assigns.view.flows, flow, params)},
               "flows"
             )
 
@@ -890,6 +897,8 @@ defmodule AlterneraWeb.RequestLive.Show do
          {:ok, _} <-
            Threads.add_message(tenant_id, user, {:intake, request.id}, %{kind: :note, body: text}),
          {:ok, built} <- Submissions.transition(request, user, :built, text) do
+      socket = landed(socket, built)
+
       # Sent: the draft is the message now.
       case Submissions.plan(built, user, %{handover_draft: nil}) do
         {:ok, _} ->
@@ -943,8 +952,8 @@ defmodule AlterneraWeb.RequestLive.Show do
     request = socket.assigns.request
 
     case Submissions.transition(request, socket.assigns.current_user, to, note) do
-      {:ok, _} ->
-        {:noreply, socket |> assign(:error, nil) |> reload() |> saved()}
+      {:ok, moved} ->
+        {:noreply, socket |> assign(:error, nil) |> landed(moved) |> reload() |> saved()}
 
       {:error, error} ->
         Logger.error("Requests: failed to move #{request.id} to #{to}: #{inspect(error)}")
@@ -972,6 +981,18 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp plan_or_save(socket, attrs, what), do: save(socket, attrs, what)
 
+  # After a move to built: what it wrote into the spec the request names
+  # (`Intakes.Changes.LandInSpec`), said in the page's notice. A write that
+  # fails fails the move, whose sentence the move's own error shows.
+  defp landed(socket, moved) do
+    spec = socket.assigns.spec_marks.spec
+
+    case SpecMarks.landed(moved, spec && spec.name) do
+      nil -> socket
+      words -> put_flash(socket, :info, words)
+    end
+  end
+
   defp stamp(socket, map) do
     Map.merge(map, %{
       "by" => Submissions.user_name(socket.assigns.current_user),
@@ -984,8 +1005,8 @@ defmodule AlterneraWeb.RequestLive.Show do
     note = blank(params["note"])
 
     with to when not is_nil(to) <- Flow.parse(to),
-         {:ok, _} <- Submissions.transition(request, socket.assigns.current_user, to, note) do
-      {:noreply, socket |> reload() |> saved()}
+         {:ok, moved} <- Submissions.transition(request, socket.assigns.current_user, to, note) do
+      {:noreply, socket |> landed(moved) |> reload() |> saved()}
     else
       nil ->
         {:noreply, refused(socket, "status", to)}
@@ -1150,6 +1171,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         |> assign(:page_title, request.title)
         |> load_versions(request)
         |> assign(:links, Submissions.resolve_links(request))
+        |> assign(:spec_marks, SpecMarks.read(request))
         |> load_conversation(request)
         |> load_registry()
         |> load_work(request)
@@ -1345,79 +1367,6 @@ defmodule AlterneraWeb.RequestLive.Show do
       {:error, error} ->
         Logger.error("Requests: failed to list the pipelines of #{tenant_id}: #{inspect(error)}")
         []
-    end
-  end
-
-  # A flow from a form: its own keys, trimmed, blanks left out; `from` and
-  # `to` hold one system each from the form, as a list of one, or "none"
-  # (Alternera itself), an empty list. A `from` of "unknown" (no known
-  # caller) is the flow's `no_caller` mark.
-  defp flow_params(flow) do
-    for key <- ~w(starts_when name does from comes_through goes_through to pipeline_id),
-        value = String.trim(flow[key] || ""),
-        value != "",
-        reduce: %{} do
-      acc -> put_flow_value(acc, key, value)
-    end
-  end
-
-  # `from` "unknown" marks the flow as having no known caller; any other
-  # start takes the mark off.
-  defp put_flow_value(flow, "from", "unknown"),
-    do: flow |> Map.put("from", []) |> Map.put("no_caller", "true")
-
-  defp put_flow_value(flow, "from", value),
-    do: flow |> Map.delete("no_caller") |> Map.put("from", flow_value("from", value))
-
-  defp put_flow_value(flow, key, value), do: Map.put(flow, key, flow_value(key, value))
-
-  defp flow_value(key, "none") when key in ~w(from to), do: []
-  defp flow_value(key, value) when key in ~w(from to), do: String.split(value, ",", trim: true)
-  defp flow_value(_key, value), do: value
-
-  # A row from a modal: added at the end, or, when the form says which
-  # (`index`), put in that row's place. An edited flow keeps the keys the
-  # form does not show; the ones it shows are as the form has them, a
-  # field left empty taking its key out.
-  @flow_form_keys ~w(starts_when name does from comes_through goes_through to pipeline_id no_caller)
-
-  defp put_row(rows, row, %{"index" => index}) do
-    with {at, ""} <- Integer.parse(index), %{} = old <- Enum.at(rows, at) do
-      kept = if Map.has_key?(row, "name"), do: Map.drop(old, @flow_form_keys), else: %{}
-      List.replace_at(rows, at, Map.merge(kept, row))
-    else
-      _ ->
-        Logger.warning("Requests: an edit named no row: #{inspect(index)}")
-        rows ++ [row]
-    end
-  end
-
-  defp put_row(rows, row, _params), do: rows ++ [row]
-
-  # A new flow's fields, its pipeline name turned into the pipeline's id.
-  defp added_flow(flow, pipelines) do
-    case pipeline_id(flow["pipeline_id"] || "", pipelines) do
-      {:ok, id} ->
-        {:ok, flow_params(Map.put(flow, "pipeline_id", id))}
-
-      :unknown ->
-        {:error, "No pipeline is named #{String.trim(flow["pipeline_id"])}."}
-    end
-  end
-
-  # A pipeline by its name (or its id): "" for none.
-  defp pipeline_id(value, pipelines) do
-    value = String.trim(value)
-
-    cond do
-      value == "" ->
-        {:ok, ""}
-
-      found = Enum.find(pipelines, fn {id, name} -> name == value or id == value end) ->
-        {:ok, elem(found, 0)}
-
-      true ->
-        :unknown
     end
   end
 

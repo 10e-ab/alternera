@@ -314,11 +314,12 @@ defmodule AlterneraWeb.RequestLive.Types do
       static_changed?={@static_changed?}
       alerts_count={assigns[:alerts_count]}
       current_uri={SystemsComponents.href(@tenant_query, "/requests/types")}
-      active_section={:work}
+      active_section={:specs}
     >
       <div class="alternera-page" id="request-types-page">
         <.page_crumbs items={[
-          {"Work", SystemsComponents.href(@tenant_query, "/work")},
+          {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
+          {"Requests", SystemsComponents.href(@tenant_query, "/work")},
           {"Request types", nil}
         ]} />
         <div class="alternera-request-types">

@@ -15,7 +15,8 @@ defmodule AlterneraWeb.Components.Picture do
   `mermaid/1` writes the same facts as Mermaid flowchart text.
 
   Planned things (from an open request) are drawn dashed and blue, with
-  the word "planned" in their label, so the difference never rests on
+  the word "planned" in their label (a chip's `:planned_word` says it
+  another way: a spec's flow without a pipeline is "not built"), so the difference never rests on
   colour alone.
 
   A system is drawn with its picture (`:picture`, `Landscape.Avatar.of/1`;
@@ -696,7 +697,7 @@ defmodule AlterneraWeb.Components.Picture do
 
   defp chip_text(chip) do
     if chip[:planned],
-      do: clip(chip[:short] || chip.name, 11) <> " · planned",
+      do: clip(chip[:short] || chip.name, 11) <> " · " <> (chip[:planned_word] || "planned"),
       else: clip(chip[:short] || chip.name, 20)
   end
 
@@ -1254,7 +1255,11 @@ defmodule AlterneraWeb.Components.Picture do
       flows
       |> Enum.with_index()
       |> Enum.map(fn {flow, index} ->
-        label = if flow[:planned], do: "#{flow.name} · planned", else: flow.name
+        label =
+          if flow[:planned],
+            do: "#{flow.name} · #{flow[:planned_word] || "planned"}",
+            else: flow.name
+
         "    f#{index + 1}([\"#{escape(label)}\"])"
       end)
 

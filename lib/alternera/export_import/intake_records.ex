@@ -56,7 +56,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
   A request carries its history and coming changes (format 26, each with
   who by email, when, source, an optional why and what it changed;
   systems in a change by key), its revision numbers and build number, and
-  each link the revision it is built against; a type version carries what changes the decision.
+  each link the revision it is built against, and the spec it changes by
+  name with the landscape it last met the spec at (`spec`, `spec_base`:
+  `ExportImport.RequestSpecs`, linked after the specs are written by
+  `link_specs/5`); a type version carries what changes the decision.
   A document from before format 26 names the old statuses "needs
   information" and "done": they import as submitted and built.
   One whose type or version is neither in the tenant nor in the file is
@@ -104,6 +107,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.ErrorMessage
+  alias Alternera.ExportImport.FlowDocs
+  alias Alternera.ExportImport.RequestSpecs
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Intake
@@ -162,12 +167,20 @@ defmodule Alternera.ExportImport.IntakeRecords do
         |> Map.put(:pipelines, flow_pipelines(tenant_id, requests))
 
       tests = checked_tests(tenant_id, requests)
+      # The spec a request changes travels by name.
+      specs = if requests == [], do: %{}, else: RequestSpecs.names(tenant_id)
 
       {:ok,
        %{
          request_types: types |> Enum.map(&type_doc(&1, emails)) |> Enum.sort_by(& &1["key"]),
          requests:
-           requests |> Enum.map(&intake_doc(&1, emails, keys, tests)) |> Enum.sort_by(& &1["id"])
+           requests
+           |> Enum.map(
+             &(&1
+               |> intake_doc(emails, keys, tests)
+               |> Map.merge(RequestSpecs.doc(&1, specs, keys)))
+           )
+           |> Enum.sort_by(& &1["id"])
        }}
     end
   end
@@ -391,16 +404,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
         do: %{"system" => key, "role" => system["role"]}
   end
 
-  defp keyed_value("_flows", flows, keys) when is_list(flows) do
-    names = Map.get(keys, :pipelines, %{})
-
-    for flow <- flows, is_map(flow) do
-      flow
-      |> Map.delete("pipeline_id")
-      |> put_present("pipeline", Map.get(names, flow["pipeline_id"]))
-      |> map_flow_systems(keys)
-    end
-  end
+  defp keyed_value("_flows", flows, keys) when is_list(flows), do: FlowDocs.keyed(flows, keys)
 
   defp keyed_value(_key, value, _keys), do: value
 
@@ -446,29 +450,6 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp version_flows(_request), do: []
-
-  # A flow's `from`, `to` (lists) and `comes_through`, `goes_through`
-  # (one each) system, through `keys` (an id to its key on export, a key to
-  # its id on import). A system not in `keys` is kept as it was rather than
-  # dropped: an empty `from`/`to` means Alternera itself and a missing
-  # `comes_through` means a direct flow, so dropping would change what the
-  # flow says. Kept, it names no system of the request, and the request
-  # page says so ("starts at 1 system no longer in this request").
-  defp map_flow_systems(flow, keys) do
-    flow =
-      Enum.reduce(~w(from to), flow, fn side, flow ->
-        if is_list(flow[side]),
-          do: Map.put(flow, side, Enum.map(flow[side], &Map.get(keys, &1, &1))),
-          else: flow
-      end)
-
-    Enum.reduce(~w(comes_through goes_through), flow, fn key, flow ->
-      case flow[key] do
-        nil -> flow
-        ref -> Map.put(flow, key, Map.get(keys, ref, ref))
-      end
-    end)
-  end
 
   defp event_doc(event, emails) do
     details =
@@ -664,6 +645,27 @@ defmodule Alternera.ExportImport.IntakeRecords do
     else
       _none_or_unread -> results
     end
+  end
+
+  @doc """
+  Names the spec each request of the file changes, once the specs are
+  written (`ExportImport.RequestSpecs.link/6`): only on a request this
+  import created or updated (`written`).
+  """
+  @spec link_specs(map(), [map()], %{String.t() => String.t()}, String.t(), MapSet.t(String.t())) ::
+          map()
+  def link_specs(results, requests, request_ids, tenant_id, written) do
+    if Enum.any?(requests, &is_binary(&1["spec"])),
+      do:
+        RequestSpecs.link(
+          results,
+          requests,
+          request_ids,
+          tenant_id,
+          written,
+          system_ids(tenant_id)
+        ),
+      else: results
   end
 
   # Whether a request here names no message, or one that is not a message
@@ -1004,7 +1006,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
     Enum.reduce_while(versions, {:ok, []}, fn
       %{"number" => number, "fields" => fields} = version, {:ok, acc}
       when is_integer(number) and number > 0 ->
-        case Form.normalize(fields) do
+        case fields |> renamed_sections() |> Form.normalize() do
           {:ok, cleaned} ->
             {:cont,
              {:ok,
@@ -1032,6 +1034,23 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp file_versions(_doc), do: {:refused, "it has no key or no versions"}
+
+  # The Landscape section was "Systems and data" in files written before
+  # the tab was renamed: such a field is read under the new name, so it is
+  # on its tab and a version the tenant has compares equal.
+  @renamed_sections %{"Systems and data" => "Landscape"}
+
+  defp renamed_sections(fields) when is_list(fields) do
+    Enum.map(fields, fn
+      %{"section" => section} = field when is_map_key(@renamed_sections, section) ->
+        %{field | "section" => Map.fetch!(@renamed_sections, section)}
+
+      field ->
+        field
+    end)
+  end
+
+  defp renamed_sections(fields), do: fields
 
   # Each version of the file with the tenant's version that holds the same
   # (`{:here, version}`), or the number it is added under (`{:new,
@@ -1382,7 +1401,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
     with {:ok, version} <- Ash.get(IntakeTypeVersion, version_id, opts),
          {:ok, attrs} <- intake_attrs(doc, version, tenant_id, users),
          attrs = Map.merge(attrs, drafted(doc)),
-         true <- Enum.all?(attrs, fn {key, value} -> same?(Map.get(stored, key), value) end),
+         true <- Enum.all?(attrs, fn {key, value} -> same_field?(key, stored, value) end),
+         true <- RequestSpecs.same?(stored, doc, tenant_id),
          {:ok, events} <- events_attrs(stored, doc["events"] || [], users),
          true <- same_rows?(stored.events, events, &{norm(&1.inserted_at), norm(&1.kind)}),
          versions =
@@ -1418,6 +1438,16 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp same?(stored, wanted), do: norm(stored) == norm(wanted)
+
+  # A flow's or a data row's id is the tenant's own once the request is
+  # matched to its spec (`RequestSpecs.link/6`): the rows are compared
+  # without it.
+  defp same_field?(key, stored, wanted) when key in [:flows, :data_rows],
+    do: same?(without_ids(Map.get(stored, key)), without_ids(wanted))
+
+  defp same_field?(key, stored, wanted), do: same?(Map.get(stored, key), wanted)
+
+  defp without_ids(rows), do: for(row <- List.wrap(rows), do: without_id(row))
 
   # A revision without the message it came from: the import writes it
   # without one, and `link_messages/6` names the message here afterwards.
@@ -1775,23 +1805,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
         do: %{"id" => id, "role" => system["role"]}
   end
 
-  defp local_value("_flows", flows, ids) when is_list(flows),
-    do: for(flow <- flows, is_map(flow), do: flow |> local_pipeline(ids) |> map_flow_systems(ids))
+  defp local_value("_flows", flows, ids) when is_list(flows), do: FlowDocs.local(flows, ids)
 
   defp local_value(_key, value, _ids), do: value
-
-  # A flow's pipeline by name is the tenant's pipeline of that name; one the
-  # tenant has not got leaves the flow not built.
-  defp local_pipeline(flow, ids) do
-    {name, flow} = Map.pop(flow, "pipeline")
-
-    flow
-    |> Map.delete("pipeline_id")
-    |> put_present(
-      "pipeline_id",
-      (is_binary(name) && Map.get(ids[:pipelines] || %{}, name)) || nil
-    )
-  end
 
   defp parse_date(text) when is_binary(text) do
     case Date.from_iso8601(text) do

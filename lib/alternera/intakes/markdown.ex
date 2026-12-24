@@ -20,14 +20,16 @@ defmodule Alternera.Intakes.Markdown do
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Owners
+  alias Alternera.Intakes.SpecChange
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Versions
   alias Alternera.SystemActor
 
   @doc """
   The document, which is also the brief an agent reads (plan 072): a
-  header of facts, the answers under the tab of the request's page they
-  are on (`Form.tab/1`: The request, Systems and data, Technical
+  header of facts (with the spec the request changes, when it names
+  one), the answers under the tab of the request's page they
+  are on (`Form.tab/1`: The request, Landscape, Technical
   details), each tab's short answers as key and value and its long ones
   as Markdown, the `unanswered` list (the agent must ask, not guess), the
   systems with their role, the flows and the
@@ -286,6 +288,7 @@ defmodule Alternera.Intakes.Markdown do
          true ->
            "#{intake.build_number}"
        end},
+      {"Changes the spec", spec_fact(intake)},
       {"Requester", Submissions.user_name(intake.requester)},
       {"Assigned to",
        if(intake.assignee, do: Submissions.user_name(intake.assignee), else: "Nobody")},
@@ -293,7 +296,23 @@ defmodule Alternera.Intakes.Markdown do
       {"Submitted", if(intake.submitted_at, do: date(intake.submitted_at), else: "Not yet")}
     ]
 
-    Enum.map_join(rows, "", fn {label, value} -> "- **#{label}:** #{escape(value)}\n" end)
+    rows
+    |> Enum.reject(fn {_label, value} -> is_nil(value) end)
+    |> Enum.map_join("", fn {label, value} -> "- **#{label}:** #{escape(value)}\n" end)
+  end
+
+  # The spec the request changes: its systems, flows and data started as
+  # the spec's, and its changes to them are written to the spec when it
+  # is built.
+  defp spec_fact(intake) do
+    case SpecChange.spec(intake) do
+      nil ->
+        nil
+
+      %{name: name} ->
+        "#{name} (the systems, flows and data below started as the spec's; " <>
+          "the changes to them are written to the spec when the request is built)"
+    end
   end
 
   defp answer_text(_field, nil, _removed), do: "_Not answered_\n"

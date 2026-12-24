@@ -422,6 +422,26 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_system_endpoint,
     :dismiss_hosts,
     :restore_hosts,
+    # Specs: what the tenant's integrations do today, read and written at
+    # the user's role. The assistant asks a scenario's question, links
+    # tests and links what a spec points at on its own; what changes or
+    # removes what a spec says asks first (the card groups below).
+    :list_specs,
+    :get_spec,
+    :save_spec,
+    :save_spec_scenario,
+    :remove_spec_scenario,
+    :ask_about_spec_scenario,
+    :get_spec_history,
+    :undo_spec_change,
+    :link_spec,
+    :unlink_spec,
+    :save_spec_flow,
+    :remove_spec_flow,
+    :save_spec_data,
+    :remove_spec_data,
+    :link_scenario_test,
+    :unlink_scenario_test,
     # People and their parts in systems (plan 072 phase 2).
     :list_people,
     :get_person,
@@ -612,7 +632,18 @@ defmodule Alternera.Assistant.ToolScope do
       :ignore_pipeline_test_update_field,
       :dismiss_pipeline_test_update,
       :set_pipeline_test_schedule,
-      :update_pipeline_test_schedule
+      :update_pipeline_test_schedule,
+      # A spec says what a pipeline must keep doing: a person sees a
+      # change to what it says before it is kept, and a test taken off a
+      # scenario (or a pipeline off a spec, its tests with it) takes proof
+      # away.
+      :save_spec,
+      :save_spec_scenario,
+      :save_spec_flow,
+      :save_spec_data,
+      :undo_spec_change,
+      :unlink_spec,
+      :unlink_scenario_test
     ],
     # Deletes: none can be taken back.
     deletes: [
@@ -620,6 +651,9 @@ defmodule Alternera.Assistant.ToolScope do
       :delete_pipeline,
       :delete_test,
       :delete_scenario,
+      :remove_spec_scenario,
+      :remove_spec_flow,
+      :remove_spec_data,
       :delete_variable,
       :delete_resource_record,
       :delete_auth_profile,

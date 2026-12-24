@@ -291,7 +291,10 @@ defmodule AlterneraWeb.Router do
       live "/people", PeopleLive, :index
       live "/quantum-readiness", QuantumReadinessLive, :index
       live "/people/:id", PeopleLive.Show, :show
-      # Work: requests (plan 072 phase 3), their types, one request
+      # Specs: what everything does today. Requests and tasks (`/work`,
+      # plan 072 phase 3) are the section's other two tabs.
+      live "/specs", SpecsLive, :index
+      live "/specs/:id", SpecsLive.Show, :show
       live "/work", WorkLive, :index
       live "/requests/new", RequestLive.New, :new
       live "/requests/types", RequestLive.Types, :index
@@ -520,6 +523,22 @@ defmodule AlterneraWeb.Router do
         :delete_system_endpoint,
         :dismiss_hosts,
         :restore_hosts,
+        :list_specs,
+        :get_spec,
+        :save_spec,
+        :save_spec_scenario,
+        :remove_spec_scenario,
+        :ask_about_spec_scenario,
+        :get_spec_history,
+        :undo_spec_change,
+        :link_spec,
+        :unlink_spec,
+        :save_spec_flow,
+        :remove_spec_flow,
+        :save_spec_data,
+        :remove_spec_data,
+        :link_scenario_test,
+        :unlink_scenario_test,
         :list_people,
         :get_person,
         :create_person,

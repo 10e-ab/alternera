@@ -16,10 +16,19 @@ defmodule AlterneraWeb.RequestLive.New do
   `?system=<id or key>` (a system page's "New request about the …") names
   that system on the request it starts.
 
+  **Changes the spec** (shown when the tenant has specs; `?spec=<id>`
+  fills it in) names the spec the request changes, picked by name: the
+  request then starts with that spec's systems, flows and data rows, and
+  its changes to them are written to the spec when it is built
+  (`Alternera.Intakes.Changes.CopyFromSpec`, `LandInSpec`). Left empty,
+  the request changes no spec. A name that is no spec's is refused.
+
   Any member of the tenant starts their own requests.
   """
 
   use AlterneraWeb, :live_view
+
+  import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   require Logger
 
@@ -28,6 +37,7 @@ defmodule AlterneraWeb.RequestLive.New do
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.Systems
+  alias Alternera.Specs.Library, as: Specs
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -46,6 +56,7 @@ defmodule AlterneraWeb.RequestLive.New do
       if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
 
     types = list_types(tenant_id, user)
+    specs = list_specs(tenant_id, user)
 
     {:ok,
      socket
@@ -56,6 +67,8 @@ defmodule AlterneraWeb.RequestLive.New do
      |> assign(:types, types)
      |> assign(:type_id, types |> List.first() |> then(&(&1 && &1.id)))
      |> assign(:text, "")
+     |> assign(:specs, specs)
+     |> assign(:spec_name, spec_named(specs, params["spec"]))
      |> assign(:system, named_system(tenant_id, user, params["system"]))
      |> assign(:error, nil)}
   end
@@ -82,8 +95,14 @@ defmodule AlterneraWeb.RequestLive.New do
   # The system the page was opened from, named on the new request.
   defp name_system(request, _user, nil), do: request
 
+  # A request that starts from a spec has that spec's systems already.
   defp name_system(request, user, system) do
-    case Submissions.save(request, user, %{systems: [%{"id" => system.id, "role" => "other"}]}) do
+    systems =
+      if Enum.any?(request.systems, &(&1["id"] == system.id)),
+        do: request.systems,
+        else: request.systems ++ [%{"id" => system.id, "role" => "other"}]
+
+    case Submissions.save(request, user, %{systems: systems}) do
       {:ok, request} ->
         request
 
@@ -93,6 +112,44 @@ defmodule AlterneraWeb.RequestLive.New do
         )
 
         request
+    end
+  end
+
+  # The tenant's specs a request may change, as `{id, name}` by name.
+  defp list_specs(nil, _user), do: []
+
+  defp list_specs(tenant_id, user) do
+    case Specs.list(tenant_id, user) do
+      {:ok, specs} ->
+        Enum.map(specs, &{&1.spec.id, &1.spec.name})
+
+      {:error, error} ->
+        Logger.error("Requests: failed to list the specs of #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  # The name of the spec `?spec=` names by id, to start the picker with.
+  defp spec_named(specs, id) when is_binary(id),
+    do: Enum.find_value(specs, "", fn {spec_id, name} -> spec_id == id && name end)
+
+  defp spec_named(_specs, _id), do: ""
+
+  # The spec the picker names: none when it is empty, else the one of
+  # that name, whatever its case.
+  defp picked_spec(specs, name) do
+    wanted = name |> to_string() |> String.trim() |> String.downcase()
+
+    cond do
+      wanted == "" ->
+        {:ok, nil}
+
+      found = Enum.find(specs, fn {_id, name} -> String.downcase(name) == wanted end) ->
+        {:ok, elem(found, 0)}
+
+      true ->
+        {:error,
+         "There is no spec named #{String.trim(name)}. Pick one of the list, or leave it empty."}
     end
   end
 
@@ -121,8 +178,10 @@ defmodule AlterneraWeb.RequestLive.New do
   @impl true
   def handle_event("type", %{"type" => id}, socket), do: {:noreply, assign(socket, :type_id, id)}
 
-  def handle_event("change", %{"text" => text}, socket),
-    do: {:noreply, assign(socket, :text, text)}
+  def handle_event("change", %{"text" => text} = params, socket),
+    do:
+      {:noreply,
+       assign(socket, text: text, spec_name: Map.get(params, "spec", socket.assigns.spec_name))}
 
   # The editor keeps its own text (phx-update="ignore"): the example is
   # put into it with "prose-reset".
@@ -135,8 +194,9 @@ defmodule AlterneraWeb.RequestLive.New do
      |> push_event("prose-reset", %{id: "request-text", value: text})}
   end
 
-  def handle_event("draft", %{"text" => text}, socket) do
+  def handle_event("draft", %{"text" => text} = params, socket) do
     text = String.trim(text)
+    socket = assign(socket, :spec_name, Map.get(params, "spec", socket.assigns.spec_name))
 
     if text == "" do
       {:noreply, assign(socket, text: text, error: "Write what you need, or paste the mail.")}
@@ -153,15 +213,19 @@ defmodule AlterneraWeb.RequestLive.New do
        assign(socket, :error, "There is no request type to start from. A tenant admin adds one.")}
 
   defp start(socket, title, text) do
+    case picked_spec(socket.assigns.specs, socket.assigns.spec_name) do
+      {:ok, spec_id} -> start(socket, title, text, spec_id)
+      {:error, sentence} -> {:noreply, assign(socket, :error, sentence)}
+    end
+  end
+
+  defp start(socket, title, text, spec_id) do
     %{tenant_id: tenant_id, current_user: user, type_id: type_id} = socket.assigns
 
     result =
-      Ash.create(
-        Alternera.Intakes.Intake,
-        %{intake_type_id: type_id, title: title, source_text: text},
-        action: :start,
-        actor: user,
-        tenant: tenant_id
+      Submissions.start(tenant_id, user, type_id, title, %{},
+        source_text: text,
+        spec_id: spec_id
       )
 
     case result do
@@ -222,7 +286,7 @@ defmodule AlterneraWeb.RequestLive.New do
       static_changed?={@static_changed?}
       alerts_count={assigns[:alerts_count]}
       current_uri={SystemsComponents.href(@tenant_query, "/requests/new")}
-      active_section={:work}
+      active_section={:specs}
     >
       <div class="alternera-page alternera-request-start" id="request-start">
         <div class="flex items-center gap-2">
@@ -276,6 +340,24 @@ defmodule AlterneraWeb.RequestLive.New do
             <button type="button" id="request-example" class="alternera-link-btn" phx-click="example">
               Paste an example mail
             </button>
+          </div>
+
+          <div :if={@specs != []} class="mt-4 max-w-md" id="request-spec">
+            <label for="request-spec-name" class="block text-sm font-semibold leading-6">
+              Changes the spec
+            </label>
+            <.suggest_input
+              id="request-spec-name"
+              name="spec"
+              value={@spec_name}
+              suggestions={Enum.map(@specs, &elem(&1, 1))}
+              placeholder="None: type part of a spec's name to pick one"
+              class="alternera-input w-full"
+              wrapper_class="mt-1"
+            />
+            <p class="alternera-page-note mt-1">
+              The request starts with that spec's systems, flows and data. What you change there is written to the spec when the request is built.
+            </p>
           </div>
 
           <div class="flex gap-2 mt-4">

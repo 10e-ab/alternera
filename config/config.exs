@@ -137,7 +137,8 @@ config :alternera,
     Alternera.Intakes,
     Alternera.Conversations,
     Alternera.Work,
-    Alternera.Alerts
+    Alternera.Alerts,
+    Alternera.Specs
   ],
   # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
   # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding
