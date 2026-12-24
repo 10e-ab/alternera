@@ -436,16 +436,23 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#spec-data")
       assert has_element?(view, "#spec-nav button[phx-value-tab=landscape]", "2")
 
-      # Two tables under it, with no controls when reading.
+      # The systems as a request's cards, with no controls when reading;
+      # then Built with, last.
+      assert has_element?(view, "#spec-landscape h2", "Systems in this spec")
+
       assert has_element?(
                view,
-               "#spec-takes-part table.alternera-table #spec-system-#{crm.id} a[href='/systems/#{crm.id}']",
+               "#spec-system-cards.alternera-system-cards #spec-system-#{crm.id}.alternera-system-card a[href='/systems/#{crm.id}']",
                "CRM"
              )
 
-      assert has_element?(view, "#spec-system-#{crm.id}", "Sends")
+      assert has_element?(view, "#spec-role-#{crm.id}", "Sends")
+      assert has_element?(view, "#spec-system-#{crm.id}", "Owner not set")
       refute has_element?(view, "#spec-system-#{erp.id} a")
-      assert has_element?(view, "#spec-system-#{erp.id}", "(removed)")
+      assert has_element?(view, "#spec-system-#{erp.id}-removed", "(removed)")
+      refute has_element?(view, "#spec-landscape [phx-click=open_edit]")
+      refute has_element?(view, "#spec-landscape [phx-click=remove_system]")
+      assert has_element?(view, "#spec-system-cards ~ #spec-built-with")
 
       assert has_element?(
                view,
@@ -477,12 +484,22 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
         refute has_element?(view, "#spec-rail button:not([role=switch])")
       end
 
-      # Edit mode puts the controls in the tables, not in the rail.
+      # Edit mode puts the controls on the cards and the tables, not in the
+      # rail; Add a system is under the cards.
       view = landscape_edit(ctx)
-      assert has_element?(view, "#spec-landscape #spec-add-system", "Link a system")
+
+      assert has_element?(
+               view,
+               "#spec-system-cards + .alternera-page-add #spec-add-system",
+               "Add a system"
+             )
+
       assert has_element?(view, "#spec-landscape #spec-add-pipeline", "Link a pipeline")
       assert has_element?(view, "#spec-add-api_definition", "Link an API definition")
-      assert has_element?(view, "#spec-system-#{crm.id} [data-action=role]")
+      assert has_element?(view, "#spec-system-#{crm.id} #edit-system-#{crm.id}")
+      # A system that is gone can only be taken off.
+      refute has_element?(view, "#edit-system-#{erp.id}")
+      assert has_element?(view, "#remove-system-#{erp.id}:not([data-confirm])")
       assert has_element?(view, "#spec-pipeline-#{pipeline.id} [data-action=unlink]")
       refute has_element?(view, "#spec-rail [data-action=unlink]")
     end
@@ -518,7 +535,8 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-flow-0 .alternera-pill", "Not built")
       assert picture =~ "not built"
       refute picture =~ "· planned"
-      assert has_element?(view, "#spec-picture-not-built", "Not built")
+      assert has_element?(view, "#spec-picture", "Not built")
+      assert has_element?(view, "#spec-landscape h2", "What happens, flow by flow")
       # Reading has no controls on them.
       refute has_element?(view, "#spec-flows [phx-click=open_edit]")
       refute has_element?(view, "#spec-data [phx-click=open_edit]")
@@ -526,7 +544,14 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#spec-flow-modal")
       view = landscape_edit(ctx)
 
-      view |> element("#spec-system-#{crm.id} [data-action=unlink]") |> render_click()
+      assert has_element?(
+               view,
+               "#spec-landscape .alternera-page-add #spec-add-flow",
+               "Add a flow"
+             )
+
+      assert has_element?(view, "#spec-landscape .alternera-page-add #spec-add-data", "Add a row")
+      view |> element("#remove-system-#{crm.id}") |> render_click()
 
       assert has_element?(
                view,
@@ -643,7 +668,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
     test "a data row is added, edited and, after a question, removed", ctx do
       view = landscape_edit(ctx)
       assert has_element?(view, "#spec-data", "Nothing listed yet.")
-      view |> element("#spec-add-data", "Add data") |> render_click()
+      view |> element("#spec-add-data", "Add a row") |> render_click()
       assert has_element?(view, "#spec-data-modal", "Add data that moves")
 
       view |> form("#spec-data-modal-form", %{"data" => %{"what" => " "}}) |> render_submit()
@@ -686,7 +711,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
     test "a spec with no systems and nothing built says so", ctx do
       view = landscape(ctx)
       assert has_element?(view, "#spec-picture", "No systems yet")
-      assert has_element?(view, "#spec-takes-part", "No system yet.")
+      assert has_element?(view, "#spec-no-systems", "No systems yet.")
       assert has_element?(view, "#spec-built-none", "Not built yet.")
       assert has_element?(view, "#spec-rail-takes-part", "No system yet.")
       assert has_element?(view, "#spec-rail-built-with", "Not built yet.")
@@ -1130,56 +1155,79 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   end
 
   describe "linking" do
-    test "a system is picked by its name with a role, its role changed, and unlinked", ctx do
+    test "a system is added in a request's dialog with its part, its part changed, and unlinked",
+         ctx do
       tenant = ctx.tenant.id
       {:ok, crm} = Systems.create(tenant, ctx.admin, %{key: "crm", name: "CRM"})
       {:ok, _erp} = Systems.create(tenant, ctx.admin, %{key: "erp", name: "ERP"})
       view = landscape_edit(ctx)
 
       view |> element("#spec-add-system") |> render_click()
-      # The system is typed and picked; only its role is a list.
-      refute has_element?(view, "#spec-link-form select[name='f[target]']")
-      assert has_element?(view, "#spec-link-form select[name='f[role]'] option", "Not said")
-      assert suggested(view, "#spec-link-target") == ["CRM", "ERP"]
-      assert has_element?(view, "#spec-link-target[data-modal-autofocus]")
+      assert has_element?(view, "#spec-system-modal", "Add a system")
+      # The system is typed by name, with suggestions: no select.
+      assert has_element?(view, "input#spec-system-modal-system[name='system[name]']")
+      refute has_element?(view, "#spec-system-modal-form select")
+      assert has_element?(view, "#spec-system-modal-form input[type=radio][value=sends][checked]")
+      # The parts are a request's, said for a spec.
+      assert has_element?(view, "#spec-system-modal-form", "in the spec some other way")
+      refute has_element?(view, "#spec-system-modal-form", "in the request")
 
-      # Nothing typed, or a name that is none: the dialog says so and stays.
-      view |> form("#spec-link-form", %{"f" => %{"target" => " "}}) |> render_submit()
-      assert has_element?(view, "#spec-link-error", "Pick a system")
-      view |> form("#spec-link-form", %{"f" => %{"target" => "Billing"}}) |> render_submit()
+      # Nothing picked: the dialog says so and stays.
+      view
+      |> form("#spec-system-modal-form", %{"system" => %{"name" => "", "role" => "sends"}})
+      |> render_submit()
+
+      assert has_element?(view, "#spec-system-modal-error", "Pick a system")
+
+      # A name no system has: the dialog says so and stays.
+      view
+      |> form("#spec-system-modal-form", %{"system" => %{"name" => "Nowhere", "role" => "sends"}})
+      |> render_submit()
 
       assert has_element?(
                view,
-               "#spec-link-error",
-               "No system that can be linked is named Billing."
+               "#spec-system-modal-error",
+               "No system that can be added is named Nowhere."
              )
 
-      assert has_element?(view, "#spec-link-target[value=Billing]")
+      assert view!(ctx).participants == []
 
-      # The name as typed, in any case.
+      # The name is matched whole, in any case and trimmed.
       view
-      |> form("#spec-link-form", %{"f" => %{"target" => "crm", "role" => "sends"}})
+      |> form("#spec-system-modal-form", %{"system" => %{"name" => " crm ", "role" => "sends"}})
       |> render_submit()
 
       assert [%{id: id, role: "sends"}] = view!(ctx).participants
       assert id == crm.id
-      assert has_element?(view, "#spec-system-#{crm.id}", "Sends")
+      assert has_element?(view, "#spec-role-#{crm.id}", "Sends")
 
-      # What is linked is not suggested again.
+      # What the spec has is not offered again.
       view |> element("#spec-add-system") |> render_click()
-      assert suggested(view, "#spec-link-target") == ["ERP"]
-      view |> element("#spec-link-modal button", "Cancel") |> render_click()
 
-      view |> element("#spec-system-#{crm.id} [data-action=role]") |> render_click()
-      assert has_element?(view, "#spec-link-modal", "Change the system's role")
-      refute has_element?(view, "#spec-link-target")
-      assert has_element?(view, "#spec-link-form select option[value=sends][selected]")
-      assert has_element?(view, "#spec-link-form select option[value=looked_up]", "Looked up")
-      view |> form("#spec-link-form", %{"f" => %{"role" => "receives"}}) |> render_submit()
+      view
+      |> form("#spec-system-modal-form", %{"system" => %{"name" => "CRM", "role" => "sends"}})
+      |> render_submit()
+
+      assert has_element?(view, "#spec-system-modal-error", "No system that can be added")
+      assert [%{id: ^id}] = view!(ctx).participants
+      view |> element("#spec-system-modal button", "Cancel") |> render_click()
+
+      view |> element("#edit-system-#{crm.id}") |> render_click()
+      assert has_element?(view, "#spec-system-modal", "Edit CRM")
+      refute has_element?(view, "#spec-system-modal-system")
+      assert has_element?(view, "#spec-system-modal-form input[type=radio][value=sends][checked]")
+      assert has_element?(view, "#spec-system-modal-form", "Looked up")
+
+      view
+      |> form("#spec-system-modal-form", %{"system" => %{"role" => "receives"}})
+      |> render_submit()
+
       assert [%{role: "receives"}] = view!(ctx).participants
-      assert has_element?(view, "#spec-system-#{crm.id}", "Receives")
+      assert has_element?(view, "#spec-role-#{crm.id}", "Receives")
 
-      unlink = "#spec-system-#{crm.id} [data-action=unlink]"
+      # The bin asks in the page's own dialog, not the browser's.
+      unlink = "#remove-system-#{crm.id}"
+      assert has_element?(view, unlink <> ":not([data-confirm])")
       view |> element(unlink) |> render_click()
       assert has_element?(view, "#spec-confirm-modal", "Unlink CRM from this spec?")
       assert has_element?(view, "#spec-confirm-lead", "The system itself is not changed.")
@@ -1194,6 +1242,128 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       confirm(view)
       assert view!(ctx).participants == []
       refute has_element?(view, "#spec-system-#{crm.id}")
+    end
+
+    test "an add_system event without a part keeps the dialog open and says so", ctx do
+      {:ok, _crm} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "crm", name: "CRM"})
+      view = landscape_edit(ctx)
+      view |> element("#spec-add-system") |> render_click()
+
+      # The dialog always sends a part; a hand-made event may not.
+      for params <- [%{"system" => %{"name" => "CRM"}}, %{}] do
+        render_hook(view, "add_system", params)
+        assert has_element?(view, "#spec-system-modal-error", "Pick the part it plays.")
+        assert has_element?(view, "#spec-system-modal-form")
+      end
+
+      assert view!(ctx).participants == []
+    end
+
+    test "a system linked without a part says Takes part on its card and in the rail", ctx do
+      tenant = ctx.tenant.id
+      {:ok, crm} = Systems.create(tenant, ctx.admin, %{key: "crm", name: "CRM"})
+      {:ok, _} = Library.link(tenant, ctx.admin, ctx.spec.id, :system, crm.id)
+
+      view = landscape(ctx)
+      assert has_element?(view, "#spec-role-#{crm.id}", "Takes part")
+      assert has_element?(view, "#spec-rail-system-#{crm.id}-role", "Takes part")
+    end
+
+    test "a click on the picture selects a system or a flow, shown first in the rail", ctx do
+      tenant = ctx.tenant.id
+      {:ok, crm} = Systems.create(tenant, ctx.admin, %{key: "crm", name: "CRM"})
+      {:ok, erp} = Systems.create(tenant, ctx.admin, %{key: "erp", name: "ERP"})
+      {:ok, _} = Library.link(tenant, ctx.admin, ctx.spec.id, :system, crm.id, role: "sends")
+      {:ok, _} = Library.link(tenant, ctx.admin, ctx.spec.id, :system, erp.id, role: "receives")
+
+      {:ok, _} =
+        Library.set_flows(tenant, ctx.admin, ctx.spec.id, [
+          %{"name" => "Quotation to order", "from" => [crm.id], "to" => [erp.id]}
+        ])
+
+      view = landscape(ctx)
+      box = "#spec-picture [phx-click=select_on_picture][phx-value-id='#{crm.id}']"
+
+      # A box selects; it is no link to the system's page.
+      assert has_element?(view, box <> "[role=button][aria-pressed=false]")
+      refute has_element?(view, "#spec-picture a[href='/systems/#{crm.id}']")
+      refute has_element?(view, "#spec-picture-selection")
+
+      view |> element(box) |> render_click()
+      assert has_element?(view, box <> "[aria-pressed=true]")
+      assert has_element?(view, "#spec-rail > #spec-picture-selection:first-child", "CRM")
+      assert has_element?(view, "#spec-picture-selection", "System · Sends")
+
+      assert has_element?(
+               view,
+               "#spec-picture-selection-sends-flow-0",
+               "Quotation to order"
+             )
+
+      assert has_element?(
+               view,
+               "#spec-picture-selection-open[href='/systems/#{crm.id}']",
+               "Open CRM"
+             )
+
+      # A second click lets go; so do the close button and Escape.
+      view |> element(box) |> render_click()
+      refute has_element?(view, "#spec-picture-selection")
+
+      view |> element(box) |> render_click()
+      view |> element("#spec-picture-selection-close") |> render_click()
+      refute has_element?(view, "#spec-picture-selection")
+
+      view |> element(box) |> render_click()
+      render_keydown(view, "clear_picture_selection", %{"key" => "Escape"})
+      refute has_element?(view, "#spec-picture-selection")
+
+      # A flow: not built here, never planned.
+      chip = "#spec-picture [phx-click=select_on_picture][phx-value-id=flow-0]"
+      view |> element(chip) |> render_click()
+      assert has_element?(view, "#spec-picture-selection", "Flow · Not built")
+      assert has_element?(view, "#spec-picture-selection", "Quotation to order")
+      refute has_element?(view, "#spec-picture-selection", "Planned")
+
+      # The selection is the landscape's: no other section shows it.
+      refute has_element?(open(ctx), "#spec-picture-selection")
+    end
+
+    test "without flows a system and a linked pipeline are selected too", ctx do
+      tenant = ctx.tenant.id
+      {:ok, crm} = Systems.create(tenant, ctx.admin, %{key: "crm", name: "CRM"})
+      {:ok, erp} = Systems.create(tenant, ctx.admin, %{key: "erp", name: "ERP"})
+      {:ok, _} = Library.link(tenant, ctx.admin, ctx.spec.id, :system, crm.id, role: "sends")
+      {:ok, _} = Library.link(tenant, ctx.admin, ctx.spec.id, :system, erp.id, role: "receives")
+      pipeline = proving_pipeline!(ctx)
+      :ok = Systems.delete(erp, ctx.admin)
+
+      view = landscape(ctx)
+      pick = fn id -> "#spec-picture [phx-click=select_on_picture][phx-value-id='#{id}']" end
+
+      view |> element(pick.(crm.id)) |> render_click()
+      assert has_element?(view, "#spec-picture-selection", "No flow of this spec names it yet.")
+      assert has_element?(view, "#spec-picture-selection-open[href='/systems/#{crm.id}']")
+
+      # A system that is gone has no page to open.
+      view |> element(pick.(erp.id)) |> render_click()
+      assert has_element?(view, "#spec-picture-selection", "ERP")
+      refute has_element?(view, "#spec-picture-selection-open")
+      assert has_element?(view, "#spec-picture-selection-removed")
+
+      view |> element(pick.("pipeline-#{pipeline.id}")) |> render_click()
+      assert has_element?(view, "#spec-picture-selection", "Pipeline · Built")
+      assert has_element?(view, "#spec-picture-selection", "quotations-to-erp")
+      assert has_element?(view, "#spec-picture-selection-pipeline-note", "Linked to this spec.")
+
+      assert has_element?(
+               view,
+               "#spec-picture-selection-open[href='/pipelines/#{pipeline.id}/flow']",
+               "Open quotations-to-erp"
+             )
+
+      view |> element(pick.("pipeline-#{pipeline.id}")) |> render_click()
+      refute has_element?(view, "#spec-picture-selection")
     end
 
     test "a pipeline and an API definition are picked by name, and unlinked after a question",

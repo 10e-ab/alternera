@@ -187,17 +187,48 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     view |> element("#request-tabs button[phx-value-tab=systems]") |> render_click()
 
+    # A system is picked by its name, typed with suggestions: a name no
+    # system has is refused in the open dialog.
+    view |> element("#add-system") |> render_click()
+    assert has_element?(view, "input#request-add-system-system[name='system[name]']")
+    refute has_element?(view, "#request-add-system-form select")
+
+    view
+    |> form("#request-add-system-form", system: %{name: "Nowhere", role: "sends"})
+    |> render_submit()
+
+    assert has_element?(
+             view,
+             "#request-add-system-error",
+             "No system that can be added is named Nowhere."
+           )
+
+    assert reload(ctx, request).systems == []
+
+    view
+    |> form("#request-add-system-form", system: %{name: ctx.shop.name, role: "sends"})
+    |> render_submit()
+
+    refute has_element?(view, "#request-add-system-form")
+
+    # The name is matched whole, in any case and trimmed.
     view |> element("#add-system") |> render_click()
 
     view
-    |> form("#request-add-system-form", system: %{id: ctx.shop.id, role: "sends"})
+    |> form("#request-add-system-form",
+      system: %{name: "  #{String.upcase(ctx.erp.name)} ", role: "receives"}
+    )
     |> render_submit()
 
+    # What the request has is not offered again.
     view |> element("#add-system") |> render_click()
 
     view
-    |> form("#request-add-system-form", system: %{id: ctx.erp.id, role: "receives"})
+    |> form("#request-add-system-form", system: %{name: ctx.erp.name, role: "sends"})
     |> render_submit()
+
+    assert has_element?(view, "#request-add-system-error", "No system that can be added")
+    view |> element("#request-add-system button", "Cancel") |> render_click()
 
     assert has_element?(view, "#request-system-#{ctx.erp.id}", "Receives")
     assert has_element?(view, "#request-picture svg")
@@ -369,6 +400,48 @@ defmodule AlterneraWeb.RequestLiveTest do
     refute has_element?(view, "#change-version-2 .alternera-change-side")
     view |> element("#changes-view-side") |> render_click()
     assert has_element?(view, "#change-version-2 .alternera-change-side")
+  end
+
+  test "an add_system event without a part keeps the dialog open and says so", ctx do
+    request = request!(ctx)
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
+    view |> element("#add-system") |> render_click()
+
+    # The dialog always sends a part; a hand-made event may not.
+    for params <- [%{"system" => %{"name" => ctx.shop.name}}, %{}] do
+      render_hook(view, "add_system", params)
+      assert has_element?(view, "#request-add-system-error", "Pick the part it plays.")
+      assert has_element?(view, "#request-add-system-form")
+    end
+
+    assert reload(ctx, request).systems == []
+  end
+
+  test "a system removed since it was added has no page to open from the picture", ctx do
+    {:ok, request} =
+      Submissions.save(request!(ctx), ctx.admin, %{
+        systems: [
+          %{"id" => ctx.shop.id, "role" => "sends"},
+          %{"id" => ctx.erp.id, "role" => "receives"}
+        ]
+      })
+
+    :ok = Systems.delete(ctx.erp, ctx.admin)
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
+
+    view |> element(~s(#request-picture [aria-label="Select #{ctx.shop.name}"])) |> render_click()
+    assert has_element?(view, "#request-picture-selection-open[href='/systems/#{ctx.shop.id}']")
+    refute has_element?(view, "#request-picture-selection-removed")
+
+    view |> element(~s(#request-picture [aria-label="Select Removed system"])) |> render_click()
+    assert has_element?(view, "#request-picture-selection", "Removed system")
+    refute has_element?(view, "#request-picture-selection-open")
+
+    assert has_element?(
+             view,
+             "#request-picture-selection-removed",
+             "The system has been removed since it was linked."
+           )
   end
 
   test "a flow names where it starts and goes, passes a system in between, and is built once linked",

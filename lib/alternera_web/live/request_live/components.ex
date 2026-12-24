@@ -21,6 +21,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   import AlterneraWeb.AlterneraCoreComponents,
     only: [alternera_modal: 1, alternera_detail_list: 1]
 
+  import AlterneraWeb.Components.Avatar, only: [alternera_avatar: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraWeb.Components.InputField, only: [input: 1]
@@ -39,6 +40,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.RequestLive.SpecMarks
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias Phoenix.LiveView.JS
 
   @role_labels [
@@ -53,6 +55,14 @@ defmodule AlterneraWeb.RequestLive.Components do
   @doc "The roles a system can play in a request: `{value, label, hint}`."
   def role_options, do: @role_labels
 
+  @doc "The same roles, the last one's hint naming what holds the systems (a spec)."
+  def role_options(owner) do
+    Enum.map(@role_labels, fn
+      {"other", label, _hint} -> {"other", label, "in the #{owner} some other way"}
+      role -> role
+    end)
+  end
+
   @doc "A role's label."
   def role_label(role) do
     case List.keyfind(@role_labels, role, 0) do
@@ -60,6 +70,17 @@ defmodule AlterneraWeb.RequestLive.Components do
       nil -> "Takes part"
     end
   end
+
+  @doc """
+  Whether a page's system (`RequestLive.Show.request_systems/3`, or a
+  spec's) has been deleted since it was put there. A spec's link says so
+  itself (`:exists?`), and that is believed whatever the registry holds:
+  its record is also missing when the registry could not be read. A
+  request's system has no such word, so a missing record (`:system`) says
+  it.
+  """
+  def removed_system?(%{exists?: exists?}), do: not exists?
+  def removed_system?(system), do: is_nil(system[:system])
 
   @doc "The fields shown now, in the version's order."
   def shown(intake), do: Enum.filter(fields(intake), &Form.visible?(&1, intake.answers))
@@ -711,12 +732,24 @@ defmodule AlterneraWeb.RequestLive.Components do
   flows in the request, with a link to the system; a flow's path, when it
   starts and the pipeline that runs it. Its close button and Escape send
   `clear_event`; a second click on the selected box lets go too.
+
+  A spec's page shows the same card: `owner` is the word its sentences
+  say ("spec"), `planned` what a flow without a pipeline is called there.
+  A system that is gone (`removed_system?/1`: a spec's link whose
+  `:exists?` is false, or a system without its registry record, as a
+  request's "Removed system") gets no button to open it and a line that
+  says so. A spec without flows draws its
+  linked pipelines as chips, and one of those is a third kind of
+  selection, `%{kind: :pipeline, pipeline: %{name:}, href:}` (`href` nil
+  for a pipeline that no longer exists).
   """
   attr :id, :string, required: true
   attr :selection, :map, required: true
   attr :systems, :list, required: true
   attr :pipelines, :list, default: []
   attr :href, :any, required: true, doc: "a system id to the system's page"
+  attr :owner, :string, default: "request", doc: "what holds the picture, as a sentence says it"
+  attr :planned, :string, default: "Planned", doc: "what a flow without a pipeline is called"
 
   attr :link, :any,
     default: nil,
@@ -738,9 +771,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       <div class="flex items-start gap-2 mb-2">
         <div class="min-w-0 flex-1">
           <p class="text-xs text-gray-500 dark:text-gray-400">
-            {if @selection.kind == :system,
-              do: "System · " <> role_label(@selection.system.role),
-              else: "Flow · " <> if(built?(@selection.flow), do: "Built", else: "Planned")}
+            {selection_kind(@selection, @planned)}
           </p>
           <h3 class="font-semibold text-gray-900 dark:text-gray-100 break-words">
             {selection_name(@selection)}
@@ -758,7 +789,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       </div>
       <%= if @selection.kind == :system do %>
         <p :if={@selection.flows == []} class="text-xs text-gray-500 dark:text-gray-300">
-          No flow of this request names it yet.
+          No flow of this {@owner} names it yet.
         </p>
         <%!-- What it sends and what it receives apart, each under its own
              head, so a system that does both says which is which. --%>
@@ -780,7 +811,7 @@ defmodule AlterneraWeb.RequestLive.Components do
             </li>
           </ul>
         </section>
-        <div class="mt-4">
+        <div :if={!removed_system?(@selection.system)} class="mt-4">
           <.link
             id={"#{@id}-open"}
             navigate={@href.(@selection.system.id)}
@@ -789,7 +820,36 @@ defmodule AlterneraWeb.RequestLive.Components do
             Open {@selection.system.name}
           </.link>
         </div>
-      <% else %>
+        <p
+          :if={removed_system?(@selection.system)}
+          class="mt-3 text-xs text-gray-500 dark:text-gray-300"
+          id={"#{@id}-removed"}
+        >
+          The system has been removed since it was linked.
+        </p>
+      <% end %>
+      <%= if @selection.kind == :pipeline do %>
+        <p class="text-xs text-gray-500 dark:text-gray-300" id={"#{@id}-pipeline-note"}>
+          Linked to this {@owner}. No flow says which systems it connects yet.
+        </p>
+        <div :if={@selection.href} class="mt-4">
+          <.link
+            id={"#{@id}-open"}
+            navigate={@selection.href}
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
+          >
+            Open {@selection.pipeline.name}
+          </.link>
+        </div>
+        <p
+          :if={is_nil(@selection.href)}
+          class="mt-3 text-xs text-gray-500 dark:text-gray-300"
+          id={"#{@id}-removed"}
+        >
+          The pipeline has been removed since it was linked.
+        </p>
+      <% end %>
+      <%= if @selection.kind == :flow do %>
         <.alternera_detail_list layout="rows" size="xs">
           <:item :if={@selection.flow["starts_when"]} label="Starts when">
             {@selection.flow["starts_when"]}
@@ -820,16 +880,27 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   defp selection_name(%{kind: :system, system: system}), do: system.name
   defp selection_name(%{kind: :flow, flow: flow}), do: flow["name"]
+  defp selection_name(%{kind: :pipeline, pipeline: pipeline}), do: pipeline.name
+
+  defp selection_kind(%{kind: :system, system: system}, _planned),
+    do: "System · " <> role_label(system.role)
+
+  defp selection_kind(%{kind: :flow, flow: flow}, planned),
+    do: "Flow · " <> if(built?(flow), do: "Built", else: planned)
+
+  defp selection_kind(%{kind: :pipeline}, _planned), do: "Pipeline · Built"
 
   @doc """
   The key of a request's picture: Planned while any flow (or the "To be
   built" chip) waits for its pipeline, Built once any flow has one.
+  `planned` is the word for a flow that waits: a spec says "Not built".
   """
   attr :picture, :map, required: true
+  attr :planned, :string, default: "Planned"
 
   def picture_legend(assigns) do
     ~H"""
-    <span :if={@picture.planned > 0 or @picture.built == 0}><i data-planned></i>Planned</span>
+    <span :if={@picture.planned > 0 or @picture.built == 0}><i data-planned></i>{@planned}</span>
     <span :if={@picture.built > 0}><i></i>Built: runs in a pipeline</span>
     """
   end
@@ -1404,6 +1475,181 @@ defmodule AlterneraWeb.RequestLive.Components do
   end
 
   @doc """
+  The systems of a request (or of a spec) as cards, one per system: its
+  picture and name (a link to its page when `href` is given and the
+  system's record is there), the part it plays, its kind and lifecycle,
+  the hosts it is reached at and who decides about it; with no system,
+  `empty`.
+
+  `systems` are `%{id:, name:, role:, system:, owner:}`: `system` the
+  registry's record or nil, `owner` the person who decides or nil. The
+  `mark` slot is drawn beside a system's name and gets the system (a
+  request's change to its spec; a spec's "(removed)").
+
+  `editable` puts two buttons at each card's top right: a pencil that
+  sends `open_edit` with kind `system` and `at` (the system's id), which
+  opens `add_system_modal/1` with the system in it, and a bin that sends
+  `remove_event` with `id`. The bin asks first with the browser's own
+  question unless `confirm` is false (the page then asks in a dialog of
+  its own). A system whose `:exists?` is false has no pencil.
+  """
+  attr :id, :string, required: true
+  attr :row_id, :string, required: true, doc: "each card's id, before the system's id"
+  attr :role_id, :string, required: true, doc: "each part's id, before the system's id"
+  attr :systems, :list, required: true
+  attr :href, :any, default: nil, doc: "a system id to the system's page; nil draws no link"
+  attr :editable, :boolean, default: false
+  attr :remove_event, :string, default: "remove_system"
+  attr :confirm, :boolean, default: true
+  attr :owner, :string, default: "request", doc: "what holds the systems, as a sentence says it"
+  attr :empty, :string, default: "No systems yet. Add the ones the data comes from and goes to."
+  attr :empty_id, :string, default: nil
+  slot :mark, doc: "beside a system's name; gets the system"
+
+  def system_cards(assigns) do
+    ~H"""
+    <div class="alternera-system-cards" id={@id}>
+      <div
+        :for={system <- @systems}
+        class="alternera-card alternera-system-card"
+        id={"#{@row_id}-#{system.id}"}
+      >
+        <%!-- The name beside the avatar; every other line below them,
+             from the card's left edge. --%>
+        <div class="flex items-center gap-2 mb-2">
+          <.alternera_avatar for={system.system} shape={:square} size="sm" />
+          <div class="min-w-0 grow">
+            <.link
+              :if={system.system && @href}
+              class="alternera-row-link"
+              navigate={@href.(system.id)}
+            >
+              {system.name}
+            </.link>
+            <span :if={is_nil(system.system) or is_nil(@href)}>{system.name}</span>
+            {render_slot(@mark, system)}
+          </div>
+          <%!-- Edit and remove at the card's top right. Remove takes
+               the system off this request only. --%>
+          <div :if={@editable} class="alternera-system-card-actions">
+            <button
+              :if={system[:exists?] != false}
+              type="button"
+              class="alternera-icon-btn"
+              aria-label={"Edit #{system.name}"}
+              title="Edit"
+              phx-click="open_edit"
+              phx-value-kind="system"
+              phx-value-at={system.id}
+              id={"edit-system-#{system.id}"}
+            >
+              <.icon name="hero-pencil-square" class="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              class="alternera-icon-btn"
+              aria-label={"Remove #{system.name} from this #{@owner}"}
+              title={"Remove from this #{@owner}"}
+              phx-click={@remove_event}
+              phx-value-id={system.id}
+              data-confirm={@confirm && "Remove #{system.name} from this #{@owner}?"}
+              id={"remove-system-#{system.id}"}
+            >
+              <.icon name="hero-trash" class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div class="min-w-0">
+          <%!-- The part is changed in the system's Edit modal. --%>
+          <span id={"#{@role_id}-#{system.id}"} class="block text-sm text-gray-700 dark:text-gray-200">
+            {role_label(system.role)}
+          </span>
+          <small :if={system.system} class="block alternera-page-note">
+            {SystemsComponents.kind_label(system.system.kind)} · {SystemsComponents.lifecycle_label(
+              system.system.lifecycle
+            )}
+          </small>
+          <div class="mt-2">
+            <p :if={system.system && system.system.endpoints != []} class="alternera-page-note">
+              Reached at <code>{reached_at(system.system.endpoints)}</code>{more_hosts(
+                system.system.endpoints
+              )}
+            </p>
+            <p class="alternera-page-note">
+              Owner {if system.owner, do: system.owner.name, else: "not set"}
+            </p>
+          </div>
+        </div>
+      </div>
+      <p :if={@systems == []} class="alternera-page-note" id={@empty_id}>
+        {@empty}
+      </p>
+    </div>
+    """
+  end
+
+  # The first two hosts a system is reached at, and how many more it has.
+  defp reached_at(endpoints),
+    do: endpoints |> Enum.take(2) |> Enum.map_join(", ", & &1.host_pattern)
+
+  defp more_hosts(endpoints) when length(endpoints) > 2,
+    do: " and #{length(endpoints) - 2} more"
+
+  defp more_hosts(_endpoints), do: nil
+
+  @doc """
+  The button under a list of the Landscape that adds to it: it sends
+  `open_add` with `kind` (`system`, `flow` or `data`). `last` ends the
+  section with the gap a heading has above it.
+  """
+  attr :id, :string, required: true
+  attr :kind, :string, required: true
+  attr :last, :boolean, default: false
+  slot :inner_block, required: true
+
+  def page_add(assigns) do
+    ~H"""
+    <div class={["alternera-page-add", @last && "alternera-page-add-end"]}>
+      <.alternera_button
+        id={@id}
+        variant="secondary"
+        size="sm"
+        phx-click="open_add"
+        phx-value-kind={@kind}
+      >
+        <.icon name="hero-plus" class="h-4 w-4" /> {render_slot(@inner_block)}
+      </.alternera_button>
+    </div>
+    """
+  end
+
+  @doc """
+  The id of the system typed in `add_system_modal/1`'s picker: the one of
+  `free` (the systems not there yet, `%{id:, name:}`) with that name. The
+  name is matched whole, trimmed, in any case, and one system spelled just
+  as typed wins over others that differ in case; no match, or more than
+  one (two spelled as typed, or several in other cases and none as typed),
+  is an error the dialog shows.
+  """
+  @spec picked_system([%{id: term(), name: String.t()}], String.t() | nil) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def picked_system(free, typed) do
+    typed = String.trim(typed || "")
+    folded = String.downcase(typed)
+
+    exact = for %{name: ^typed, id: id} <- free, do: to_string(id)
+    loose = for %{name: name, id: id} <- free, String.downcase(name) == folded, do: to_string(id)
+
+    case {typed, exact, loose} do
+      {"", _exact, _loose} -> {:error, "Pick a system: type part of its name and choose it."}
+      {_typed, [id], _loose} -> {:ok, id}
+      {_typed, [], [id]} -> {:ok, id}
+      {_typed, [], []} -> {:error, "No system that can be added is named #{typed}."}
+      {_typed, _exact, _several} -> {:error, "More than one system is named #{typed}."}
+    end
+  end
+
+  @doc """
   The modal that adds a system to a request: one of the tenant's systems
   not in it yet (`free`, the registry's `%{id:, name:}`), and the part it
   plays, each part with what it means. A system that is not in the
@@ -1412,6 +1658,12 @@ defmodule AlterneraWeb.RequestLive.Components do
   Given a `system` of the request (`%{id:, name:, role:}`), it edits that
   system's part instead: the system is named, not picked, and the form
   sends its id as `index`.
+
+  A spec's page adds its systems in the same modal, with `owner` "spec".
+
+  The system is picked by its name, typed with suggestions: the form sends
+  `system[name]`, and `picked_system/2` gives the id of the free system of
+  that name.
   """
   attr :id, :string, required: true
   attr :show, :boolean, required: true
@@ -1420,6 +1672,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :error, :string, default: nil
   attr :on_cancel, :string, default: "close_add"
   attr :system, :map, default: nil, doc: "the system whose part is edited, or nil to add one"
+  attr :owner, :string, default: "request", doc: "what holds the systems, as a sentence says it"
 
   def add_system_modal(assigns) do
     assigns =
@@ -1444,15 +1697,19 @@ defmodule AlterneraWeb.RequestLive.Components do
             <input type="hidden" name="system[id]" value={@system.id} />
           <% else %>
             <div>
-              <.input
+              <label for={"#{@id}-system"} class="block text-sm font-semibold leading-6">
+                System
+              </label>
+              <.suggest_input
                 id={"#{@id}-system"}
-                name="system[id]"
+                name="system[name]"
                 value=""
-                type="select"
-                label="System"
-                prompt="Pick a system…"
-                options={Enum.map(@free, &{&1.name, &1.id})}
+                suggestions={Enum.map(@free, & &1.name)}
+                placeholder="Type part of its name"
+                class="alternera-input w-full"
+                wrapper_class="mt-2"
                 aria-describedby={"#{@id}-system-hint"}
+                data-modal-autofocus
               />
               <.hint id={"#{@id}-system-hint"}>
                 One of the systems you already have. A system that is not there yet is added on <.link
@@ -1469,7 +1726,7 @@ defmodule AlterneraWeb.RequestLive.Components do
             </p>
             <div class="mt-2 space-y-2" aria-describedby={"#{@id}-role-hint"}>
               <label
-                :for={{value, label, hint} <- role_options()}
+                :for={{value, label, hint} <- role_options(@owner)}
                 class="flex items-start gap-2 text-sm"
               >
                 <input

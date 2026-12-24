@@ -17,6 +17,9 @@
     data-mode={if @edit, do: "edit", else: "read"}
     data-section={@section}
   >
+    <% systems = systems(@view, @registry, @deciders) %>
+    <% selection =
+      @section == "landscape" && selection(@picture_selected, @view, systems, @tenant_query) %>
     <%!-- Built as a request's page is: the title row, the page's sections
          down the left, the section in the middle and a rail of facts. --%>
     <.page_crumbs items={[{"Specs", href(@tenant_query, "/specs")}, {@view.spec.name, nil}]} />
@@ -438,16 +441,19 @@
             </div>
           </section>
 
-          <%!-- LANDSCAPE, where the page opens: drawn only from what a spec
-               holds, its systems and its pipelines. It does not say which
-               system a pipeline reaches, so no lines are drawn. --%>
+          <%!-- LANDSCAPE, where the page opens: a request's Landscape, from
+               the same components (the picture with its selection, the
+               system cards, the flow and data tables and their dialogs),
+               then what a spec alone has, Built with. Without flows
+               nothing says which system a pipeline reaches, so the
+               picture draws no lines. --%>
           <section :if={@section == "landscape"} id="spec-landscape">
-            <% picture = picture(@view, @tenant_query) %>
+            <% picture = picture(@view, systems, @tenant_query) %>
             <Picture.picture_card
               id="spec-picture"
               name={@view.spec.name}
               title="The picture"
-              sub="Drawn from the systems, flows and pipelines of this spec; nobody draws it by hand."
+              sub="Drawn from the systems and flows on this page. Change them and it follows; nobody draws it by hand."
               mermaid={picture.lines? && RequestComponents.picture_mermaid(picture)}
             >
               <Picture.landscape
@@ -458,70 +464,90 @@
                 flows={picture.flows}
                 label={picture.label}
                 empty="No systems yet"
+                select_event="select_on_picture"
+                selected={if(selection, do: @picture_selected)}
               />
               <:actions><.help_link topic={:spec_landscape} /></:actions>
               <:legend>
-                <%= if picture.lines? do %>
-                  <span :if={picture.planned > 0} id="spec-picture-not-built">
-                    <i data-planned></i>Not built
-                  </span>
-                  <span :if={picture.built > 0}><i></i>Built: runs in a pipeline</span>
-                <% end %>
+                <RequestComponents.picture_legend
+                  :if={picture.lines?}
+                  picture={picture}
+                  planned="Not built"
+                />
                 <span :if={!picture.lines?} id="spec-picture-note">
                   This spec has no flows yet, so nothing says which systems a pipeline connects and no lines are drawn.
                 </span>
               </:legend>
             </Picture.picture_card>
 
-            <h2 class="alternera-page-h2 flex items-center gap-3">
-              <span>Takes part</span>
-              <span class="grow"></span>
-              <button
-                :if={@edit}
-                type="button"
-                id="spec-add-system"
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                phx-click="open_link"
-                phx-value-kind="system"
-              >
-                <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Link a system
-              </button>
+            <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+              Systems in this spec
+              <.info_note text="Pick from the systems you already have. The part each one plays decides where it sits in the picture." />
             </h2>
-            <div class="alternera-card" id="spec-takes-part">
-              <p :if={@view.participants == []} class="alternera-page-note p-4">No system yet.</p>
-              <table :if={@view.participants != []} class="alternera-table text-sm">
-                <thead>
-                  <tr>
-                    <th>System</th>
-                    <th>Its role here</th>
-                    <th :if={@edit}><span class="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr :for={system <- @view.participants} id={"spec-system-#{system.id}"}>
-                    <td><.linked_name link={system} tenant_query={@tenant_query} /></td>
-                    <td>{role_words(system.role)}</td>
-                    <td :if={@edit} class="text-right whitespace-nowrap">
-                      <button
-                        :if={system.exists?}
-                        type="button"
-                        class="alternera-icon-btn"
-                        aria-label={"Change the role of #{system.name}"}
-                        title="Change the role"
-                        phx-click="open_link"
-                        phx-value-kind="system"
-                        phx-value-id={system.id}
-                        data-action="role"
-                      >
-                        <.icon name="hero-pencil" class="w-4 h-4" />
-                      </button>
-                      <.unlink_button kind={:system} link={system} />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <RequestComponents.system_cards
+              id="spec-system-cards"
+              row_id="spec-system"
+              role_id="spec-role"
+              empty_id="spec-no-systems"
+              systems={systems}
+              href={&href(@tenant_query, "/systems/#{&1}")}
+              editable={@edit}
+              confirm={false}
+              owner="spec"
+            >
+              <:mark :let={system}>
+                <span
+                  :if={!system.exists?}
+                  class="alternera-page-note"
+                  id={"spec-system-#{system.id}-removed"}
+                >
+                  (removed)
+                </span>
+              </:mark>
+            </RequestComponents.system_cards>
+            <RequestComponents.page_add :if={@edit} id="spec-add-system" kind="system">
+              Add a system
+            </RequestComponents.page_add>
 
+            <%!-- The flows and the data. Reading shows them when the spec
+                 holds any; Edit mode always, with their buttons. --%>
+            <%= if @edit or @view.flows != [] do %>
+              <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+                What happens, flow by flow
+                <.info_note text="One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows." />
+              </h2>
+              <RequestComponents.flow_table
+                id="spec-flows"
+                row_id="spec-flow"
+                flows={@view.flows}
+                systems={systems}
+                pipelines={@pipelines}
+                editable={@edit}
+                remove_event="remove_flow"
+                confirm={false}
+                owner="spec"
+                unbuilt="Not built"
+                href={&href(@tenant_query, &1)}
+              />
+              <RequestComponents.page_add :if={@edit} id="spec-add-flow" kind="flow">
+                Add a flow
+              </RequestComponents.page_add>
+            <% end %>
+            <%= if @edit or @view.data_rows != [] do %>
+              <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">Data that moves</h2>
+              <RequestComponents.data_table
+                id="spec-data"
+                rows={@view.data_rows}
+                editable={@edit}
+                confirm={false}
+              />
+              <RequestComponents.page_add :if={@edit} id="spec-add-data" kind="data">
+                Add a row
+              </RequestComponents.page_add>
+            <% end %>
+
+            <%!-- What a spec has and a request does not: what it is built
+                 with, last. --%>
             <h2 class="alternera-page-h2 flex items-center gap-3">
               <span>Built with</span>
               <span class="grow"></span>
@@ -571,62 +597,6 @@
                 </tbody>
               </table>
             </div>
-
-            <%!-- The flows and the data: the tables and the dialogs a
-                 request has for the same rows. Reading shows them when the
-                 spec holds any; Edit mode always, with their buttons. --%>
-            <%= if @edit or @view.flows != [] do %>
-              <h2 class="alternera-page-h2 flex items-center gap-3">
-                <span>Flows</span>
-                <span class="grow"></span>
-                <button
-                  :if={@edit}
-                  type="button"
-                  id="spec-add-flow"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  phx-click="open_add"
-                  phx-value-kind="flow"
-                >
-                  <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add a flow
-                </button>
-              </h2>
-              <RequestComponents.flow_table
-                id="spec-flows"
-                row_id="spec-flow"
-                flows={@view.flows}
-                systems={@view.systems}
-                pipelines={@pipelines}
-                editable={@edit}
-                remove_event="remove_flow"
-                confirm={false}
-                owner="spec"
-                unbuilt="Not built"
-                empty="No flows yet. Add one for each thing that moves between the systems."
-                href={&href(@tenant_query, &1)}
-              />
-            <% end %>
-            <%= if @edit or @view.data_rows != [] do %>
-              <h2 class="alternera-page-h2 flex items-center gap-3">
-                <span>Data that moves</span>
-                <span class="grow"></span>
-                <button
-                  :if={@edit}
-                  type="button"
-                  id="spec-add-data"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  phx-click="open_add"
-                  phx-value-kind="data"
-                >
-                  <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add data
-                </button>
-              </h2>
-              <RequestComponents.data_table
-                id="spec-data"
-                rows={@view.data_rows}
-                editable={@edit}
-                confirm={false}
-              />
-            <% end %>
           </section>
 
           <%!-- THE CHANGES. As a request's Changes: who, when, and what was
@@ -707,6 +677,20 @@
 
         <%!-- Facts about the spec, the same in every section and read only. --%>
         <aside class="alternera-rail" id="spec-rail" aria-label="About this spec">
+          <%!-- What a click on the picture selected, first in the rail so it
+               is seen beside the picture, as on a request. --%>
+          <RequestComponents.picture_selection
+            :if={selection}
+            id="spec-picture-selection"
+            selection={selection}
+            systems={systems}
+            pipelines={@pipelines}
+            href={&href(@tenant_query, "/systems/#{&1}")}
+            link={&href(@tenant_query, &1)}
+            clear_event="clear_picture_selection"
+            owner="spec"
+            planned="Not built"
+          />
           <.rail_card title="Proof" id="spec-proof">
             <p class="text-base font-semibold text-gray-900 dark:text-white" id="spec-counts">
               {totals.proven} of {plural(totals.total, "scenario")} proven
@@ -764,7 +748,9 @@
             <ul class="space-y-2 text-sm">
               <li :for={system <- @view.participants} id={"spec-rail-system-#{system.id}"}>
                 <.linked_name link={system} tenant_query={@tenant_query} />
-                <span :if={system.role} class="block alternera-page-note">
+                <%!-- A system without a part says "Takes part", as its card
+                     and the picture do. --%>
+                <span id={"spec-rail-system-#{system.id}-role"} class="block alternera-page-note">
                   {role_words(system.role)}
                 </span>
               </li>
@@ -798,7 +784,7 @@
     </div>
   </div>
 
-  <%!-- A flow and a data row are written in a request's own dialogs. --%>
+  <%!-- A system, a flow and a data row are written in a request's own dialogs. --%>
   <RequestComponents.add_flow_modal
     :if={@view && @edit}
     id="spec-flow-modal"
@@ -810,6 +796,21 @@
     pipelines={@pipelines}
     flow={if(@modal == {:row, "flow"}, do: row_edited(@view.flows, @editing))}
     index={if(@modal == {:row, "flow"}, do: @editing)}
+    owner="spec"
+  />
+  <RequestComponents.add_system_modal
+    :if={@view && @edit}
+    id="spec-system-modal"
+    show={@modal == {:row, "system"}}
+    on_cancel="close_modal"
+    free={free_systems(@view, @registry)}
+    systems_href={href(@tenant_query, "/systems")}
+    error={@form_error}
+    system={
+      if(@modal == {:row, "system"} && @editing,
+        do: Enum.find(@view.systems, &(&1.id == @editing))
+      )
+    }
     owner="spec"
   />
   <RequestComponents.add_data_modal
@@ -1020,7 +1021,7 @@
     :if={@view}
     id="spec-link-modal"
     show={link_kind(@modal) != nil}
-    title={link_title(@modal, @editing)}
+    title={link_title(@modal)}
     on_cancel="close_modal"
   >
     <:body>
@@ -1028,11 +1029,11 @@
         <.callout :if={@form_error} id="spec-link-error" kind={:error} class="mb-4">
           {@form_error}
         </.callout>
-        <% kind = link_kind(@modal) || :system %>
+        <% kind = link_kind(@modal) || :pipeline %>
         <p :if={@choices == [] and is_nil(@form_error)} class="alternera-page-note mb-3">
           Every {kind_words(kind)} of the tenant is linked already, or there is none.
         </p>
-        <div :if={is_nil(@editing)}>
+        <div>
           <label for="spec-link-target" class="block text-sm font-semibold leading-6">
             {Phoenix.Naming.humanize(kind_words(kind))}
           </label>
@@ -1047,21 +1048,12 @@
             data-modal-autofocus
           />
         </div>
-        <.input
-          :if={kind == :system}
-          type="select"
-          field={@form[:role]}
-          label="Its role here"
-          prompt="Not said"
-          options={role_choices()}
-          data-modal-autofocus={@editing != nil}
-        />
       </.form>
     </:body>
     <:actions>
       <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
       <.alternera_button id="save-spec-link" type="submit" variant="primary" form="spec-link-form">
-        {if @editing, do: "Save", else: "Link"}
+        Link
       </.alternera_button>
     </:actions>
   </.alternera_modal>
