@@ -79,9 +79,9 @@ defmodule AlterneraWeb.SpecsLive.Components do
           requests: integer() | nil,
           tasks: integer() | nil
         }
-  def work_counts(tenant_id, user, can_admin) do
+  def work_counts(tenant_id, user, can_build) do
     filters = WorkFilter.empty()
-    ctx = %{user: user, can_admin: can_admin, today: Date.utc_today()}
+    ctx = %{user: user, can_build: can_build, today: Date.utc_today()}
     whose = filters |> WorkFilter.request_filters(ctx, true) |> Map.put(:status, "open")
 
     %{

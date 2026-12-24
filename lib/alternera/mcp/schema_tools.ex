@@ -186,7 +186,7 @@ defmodule Alternera.Mcp.SchemaTools do
     end
 
     policy action([:save_schema, :delete_schema]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

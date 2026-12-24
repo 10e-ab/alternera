@@ -79,19 +79,20 @@ defmodule Alternera.Intakes.IntakeLink do
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action(:built_against) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
       forbid_if Alternera.Intakes.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
 
@@ -102,12 +103,13 @@ defmodule Alternera.Intakes.IntakeLink do
     end
 
     policy action_type(:destroy) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

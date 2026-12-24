@@ -471,28 +471,26 @@ defmodule Alternera.SystemTest.ApiKeyRolesTest do
       resp = mcp_tool_call("get_current_tenant", %{}, key)
       assert mcp_allowed?(resp), "developer should be able to call get_current_tenant"
     end
-  end
 
-  describe "developer via MCP — denied actions" do
-    test "cannot create a pipeline", %{developer_key: key} do
+    test "is not auth-denied from create_pipeline", %{developer_key: key} do
       resp =
         mcp_tool_call(
           "create_pipeline",
           %{
             input: %{
-              name: "Developer Forbidden Pipeline #{:rand.uniform(100_000)}",
-              host_pattern: "ta-forbidden.example.com",
+              name: "Developer Pipeline #{:rand.uniform(100_000)}",
+              host_pattern: "developer-mcp.example.com",
               enabled: false
             }
           },
           key
         )
 
-      assert mcp_forbidden?(resp),
-             "developer should NOT be able to call create_pipeline; got: #{inspect(resp)}"
+      refute mcp_forbidden?(resp),
+             "developer should not be auth-denied from create_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot update a pipeline", %{developer_key: key} do
+    test "is not auth-denied from update_pipeline", %{developer_key: key} do
       resp =
         mcp_tool_call(
           "update_pipeline",
@@ -500,11 +498,11 @@ defmodule Alternera.SystemTest.ApiKeyRolesTest do
           key
         )
 
-      assert mcp_forbidden?(resp),
-             "developer should NOT be able to call update_pipeline; got: #{inspect(resp)}"
+      refute mcp_forbidden?(resp),
+             "developer should not be auth-denied from update_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot delete a pipeline", %{developer_key: key} do
+    test "is not auth-denied from delete_pipeline", %{developer_key: key} do
       resp =
         mcp_tool_call(
           "delete_pipeline",
@@ -512,10 +510,12 @@ defmodule Alternera.SystemTest.ApiKeyRolesTest do
           key
         )
 
-      assert mcp_forbidden?(resp),
-             "developer should NOT be able to call delete_pipeline; got: #{inspect(resp)}"
+      refute mcp_forbidden?(resp),
+             "developer should not be auth-denied from delete_pipeline; got: #{inspect(resp)}"
     end
+  end
 
+  describe "developer via MCP — denied actions" do
     test "cannot switch tenant", %{tenant: tenant, developer_key: key} do
       resp = mcp_tool_call("switch_tenant", %{input: %{tenant_id: tenant.id}}, key)
 
@@ -540,39 +540,42 @@ defmodule Alternera.SystemTest.ApiKeyRolesTest do
       end
     end
 
-    test "cannot create a pipeline", %{tenant: tenant, developer_key: key} do
-      case api_create_pipeline(tenant.id, key, "Developer-Forbidden") do
+    test "can create and delete a pipeline", %{tenant: tenant, developer_key: key} do
+      case api_create_pipeline(tenant.id, key, "Developer") do
         {:ok, resp} ->
-          assert resp.status == 403,
-                 "developer should NOT be able to create pipeline, got #{resp.status}"
+          assert resp.status in [200, 201],
+                 "developer should be able to create pipeline, got #{resp.status}: #{inspect(resp.body)}"
+
+          pipeline_id = get_in(resp.body, ["data", "id"])
+          if pipeline_id, do: api_delete_pipeline(tenant.id, pipeline_id, key)
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot update a pipeline", context do
+    test "can update a pipeline", context do
       {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, developer_key: key} = context
 
       case api_update_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
-          assert resp.status == 403,
-                 "developer should NOT be able to update pipeline, got #{resp.status}"
+          assert resp.status == 200,
+                 "developer should be able to update pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot delete a pipeline", context do
+    test "can delete a pipeline", context do
       {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, developer_key: key} = context
 
       case api_delete_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
-          assert resp.status == 403,
-                 "developer should NOT be able to delete pipeline, got #{resp.status}"
+          assert resp.status in [200, 204],
+                 "developer should be able to delete pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")

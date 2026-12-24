@@ -21,9 +21,9 @@ defmodule AlterneraWeb.TestController do
      key's role and its user's role there) must be high enough. Test mode is
      always on here, so a tenant-bound key may reach another tenant where its
      user holds that role through an enabled membership. Required roles: `tenant_admin` for anything that
-     changes tenant settings, compiles pipelines, pauses rate limiting or seeds
+     changes tenant settings, pauses rate limiting or seeds
      the IP cache with a tenant (the same bar the resources' own policies
-     set); `developer` to mint test identities or read the tenant CA; any
+     set); `developer` to compile pipelines, mint test identities or read the tenant CA; any
      role to read exchanges, pipeline executions, compilation state and
      rate-limit stats. The installation-wide endpoints (the metrics report,
      engine stats, the client cache, passthrough flush) name no tenant and
@@ -120,12 +120,12 @@ defmodule AlterneraWeb.TestController do
 
   plug AuthorizeApiTenant,
        [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
-       when action in [
-              :compile_and_activate,
-              :deactivate_compiled,
-              :pause_rate_limiting,
-              :resume_rate_limiting
-            ]
+       when action in [:pause_rate_limiting, :resume_rate_limiting]
+
+  # Compiling pipelines is a pipeline write, a developer's as a tenant admin's.
+  plug AuthorizeApiTenant,
+       [role: :developer, param: "tenant_id", envelope: @envelope]
+       when action in [:compile_and_activate, :deactivate_compiled]
 
   # force-refresh-ip-cache takes a tenant only to seed one entry. The reset
   # itself is installation-wide whether or not one is named, so a request that

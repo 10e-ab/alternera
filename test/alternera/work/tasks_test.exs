@@ -151,6 +151,18 @@ defmodule Alternera.Work.TasksTest do
     assert {:ok, %{state: :working}} = Tasks.set_state(theirs, member, :working)
   end
 
+  test "a developer changes and deletes a task that is not theirs", ctx do
+    developer = create_user()
+    create_membership(developer, ctx.tenant, :developer)
+
+    {:ok, admins} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Admin's", assignee_user_id: ctx.admin.id})
+
+    assert {:ok, %{title: "Renamed"}} = Tasks.edit(admins, developer, %{title: "Renamed"})
+    assert {:ok, %{state: :working} = task} = Tasks.set_state(admins, developer, :working)
+    assert :ok = Tasks.delete(task, developer)
+  end
+
   test "a request whose system has someone who decides waits for their yes, or a reason", ctx do
     {:ok, sam} = People.create(ctx.tenant.id, ctx.admin, %{name: "Sam Cole"})
     {:ok, _} = People.set_part(sam, ctx.erp, ctx.admin, :decides)

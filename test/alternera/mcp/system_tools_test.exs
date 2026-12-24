@@ -164,7 +164,29 @@ defmodule Alternera.Mcp.SystemToolsTest do
     assert {:ok, %{count: 1}} = run(:list_unassigned_hosts, %{}, ctx)
   end
 
-  for role <- [:log_viewer, :developer] do
+  test "a developer key writes as a tenant admin's does", ctx do
+    developer = TestHelpers.member_with_key(ctx.tenant, :developer)
+
+    assert {:ok, %{key: "erp"}} =
+             run(:create_system, %{name: "ERP", endpoints: ["api.erp.example"]}, ctx, developer)
+
+    assert {:ok, %{name: "ERP 2"}} =
+             run(:update_system, %{system: "erp", name: "ERP 2"}, ctx, developer)
+
+    assert {:ok, _} =
+             run(
+               :add_system_endpoint,
+               %{system: "erp", host_pattern: "b.erp.example"},
+               ctx,
+               developer
+             )
+
+    assert {:ok, %{dismissed: 1}} = run(:dismiss_hosts, %{hosts: ["x.example"]}, ctx, developer)
+    assert {:ok, %{restored: 1}} = run(:restore_hosts, %{hosts: ["x.example"]}, ctx, developer)
+    assert {:ok, _} = run(:delete_system, %{system: "erp"}, ctx, developer)
+  end
+
+  for role <- [:log_viewer] do
     test "a #{role} key reads and cannot write", ctx do
       {:ok, _} = run(:create_system, %{name: "ERP", endpoints: ["api.erp.example"]}, ctx)
       reader = TestHelpers.member_with_key(ctx.tenant, unquote(role))

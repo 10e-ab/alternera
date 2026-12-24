@@ -48,6 +48,8 @@ defmodule AlterneraWeb.SpecsLive do
      |> assign(:tenant_query, tenant_query)
      |> assign(:can_edit, can_edit?(user, tenant_id, memberships))
      |> assign(:can_admin, SystemsComponents.can_admin?(user, tenant_id, memberships))
+     # Who works anyone's requests and tasks, for the Work counts.
+     |> assign(:can_build, SystemsComponents.can_build?(user, tenant_id, memberships))
      |> assign(:q, "")
      |> assign(:filters_collapsed, false)
      |> assign(:specs, [])
@@ -163,8 +165,8 @@ defmodule AlterneraWeb.SpecsLive do
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: socket
 
   defp load(socket) do
-    %{tenant_id: tenant_id, current_user: user, can_admin: can_admin} = socket.assigns
-    socket = assign(socket, :work_counts, work_counts(tenant_id, user, can_admin))
+    %{tenant_id: tenant_id, current_user: user, can_build: can_build} = socket.assigns
+    socket = assign(socket, :work_counts, work_counts(tenant_id, user, can_build))
 
     # The Library logs a failed read.
     with {:ok, specs} <- Library.list(tenant_id, user),

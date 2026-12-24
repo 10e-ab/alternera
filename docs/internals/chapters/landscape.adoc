@@ -31,7 +31,7 @@ back to them.
 All three are tenant-scoped (`multitenancy :attribute`) and keep
 AshPaperTrail snapshot versions with the acting user. Their policies are
 the pipelines': `log_viewer`, `developer` and `tenant_admin` read (by API
-key role or by membership), `tenant_admin` writes. Destroying a system
+key role or by membership), `developer` and `tenant_admin` write. Destroying a system
 runs `Changes.DestroyEndpoints` before the action, a streamed bulk destroy
 of its endpoints so each writes its version; the foreign key's cascade
 would remove them without one. `Landscape.Systems` is the facade the web
@@ -605,8 +605,10 @@ texts in Markdown>>), which push `inline_save` on blur and shows `SavedMark` on 
 `record-saved` event) and `AlterneraWeb.Components.Picture` (the SVG
 landscape and near-picture drawn from the calls, with the `PictureExport`
 hook for SVG and PNG and a Mermaid text). Every write event is checked
-against the tenant admin role in the LiveView before the facade's
-policies run, and a refusal is logged. The tools' policies are the
+in the LiveView (`Components.can_build?/3`: a tenant admin, a developer
+or the licensed super admin) before the facade's policies run, and a
+refusal is logged. A new person in **Add a person** is a write to People
+and takes `can_admin?/3`, a tenant admin. The tools' policies are the
 resources': reads for the three tenant roles, writes for `tenant_admin`.
 `Systems.add_hosts/3` and `dismiss/3` run in one transaction, so a
 selection of hosts is added or dismissed whole or not at all.

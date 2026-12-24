@@ -125,4 +125,15 @@ defmodule Alternera.Mcp.SchemaToolsTest do
     viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
     assert {:ok, %{text: ^formatted}} = run(:format_yaml, %{text: text}, %{ctx | actor: viewer})
   end
+
+  test "a developer saves and deletes a schema; a log viewer may not", ctx do
+    developer = %{ctx | actor: TestHelpers.member_with_key(ctx.tenant, :developer)}
+    viewer = %{ctx | actor: TestHelpers.member_with_key(ctx.tenant, :log_viewer)}
+    args = %{name: "orders/Order", source: "type: object\n"}
+
+    assert {:error, %Ash.Error.Forbidden{}} = run(:save_schema, args, viewer)
+    assert {:ok, %{created: true}} = run(:save_schema, args, developer)
+    assert {:error, %Ash.Error.Forbidden{}} = run(:delete_schema, %{name: "orders/Order"}, viewer)
+    assert {:ok, %{deleted: true}} = run(:delete_schema, %{name: "orders/Order"}, developer)
+  end
 end

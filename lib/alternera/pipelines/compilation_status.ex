@@ -164,14 +164,15 @@ defmodule Alternera.Pipelines.CompilationStatus do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # Only tenant admins can manage compilation
+    # Tenant admins and developers can manage compilation
     policy action_type([:create, :update]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

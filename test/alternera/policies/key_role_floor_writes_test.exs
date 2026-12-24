@@ -25,15 +25,16 @@ defmodule Alternera.Policies.KeyRoleFloorWritesTest do
   alias Alternera.Pipelines.StoreConfig
   alias Alternera.Testing.AuthProfile
 
-  @tenant_admin_writes [
+  @developer_writes [
     ApiDefinition,
     ApiExample,
     Convention,
     Recipe,
     Schema,
-    StoreConfig,
-    AuthProfile
+    StoreConfig
   ]
+
+  @tenant_admin_writes [AuthProfile]
 
   setup do
     tenant = create_tenant(%{})
@@ -48,7 +49,8 @@ defmodule Alternera.Policies.KeyRoleFloorWritesTest do
   end
 
   test "a log_viewer key of a tenant admin does not update or destroy", ctx do
-    for resource <- @tenant_admin_writes ++ [ProxyIpAddress], action <- [:update, :destroy] do
+    for resource <- @developer_writes ++ @tenant_admin_writes ++ [ProxyIpAddress],
+        action <- [:update, :destroy] do
       assert may?(resource, action, with_api_key(ctx.admin, :tenant_admin), ctx.tenant),
              "#{inspect(resource)} #{action}: a tenant_admin key may"
 
@@ -58,9 +60,16 @@ defmodule Alternera.Policies.KeyRoleFloorWritesTest do
   end
 
   test "a developer key of a tenant admin does not write tenant-admin resources", ctx do
-    for resource <- @tenant_admin_writes do
+    for resource <- @tenant_admin_writes ++ [ProxyIpAddress] do
       refute may?(resource, :update, with_api_key(ctx.admin, :developer), ctx.tenant),
              "#{inspect(resource)}: a developer key may not update"
+    end
+  end
+
+  test "a developer key of a tenant admin writes what a developer writes", ctx do
+    for resource <- @developer_writes do
+      assert may?(resource, :update, with_api_key(ctx.admin, :developer), ctx.tenant),
+             "#{inspect(resource)}: a developer key may update"
     end
   end
 end

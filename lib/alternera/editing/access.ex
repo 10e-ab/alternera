@@ -21,9 +21,9 @@ defmodule Alternera.Editing.Access do
   @type t :: :granted | :denied | :unknown
 
   @editors %{
-    pipeline: [:tenant_admin],
+    pipeline: [:tenant_admin, :developer],
     test: [:tenant_admin, :developer],
-    api_definition: [:tenant_admin]
+    api_definition: [:tenant_admin, :developer]
   }
 
   @doc "Whether `actor` may edit a document of `kind` in the tenant."

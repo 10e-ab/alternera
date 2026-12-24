@@ -209,26 +209,44 @@ defmodule Alternera.Landscape.SystemsTest do
   end
 
   describe "access by role" do
-    for role <- ["log_viewer", "developer"] do
-      test "a #{role} reads and cannot write", ctx do
-        erp = system!(ctx, "erp", ["api.erp.example"])
-        reader = member(ctx.tenant, unquote(role))
+    test "a log_viewer reads and cannot write", ctx do
+      erp = system!(ctx, "erp", ["api.erp.example"])
+      reader = member(ctx.tenant, "log_viewer")
 
-        assert {:ok, [%{key: "erp", endpoints: [_]}]} = Systems.list(ctx.tenant.id, reader)
+      assert {:ok, [%{key: "erp", endpoints: [_]}]} = Systems.list(ctx.tenant.id, reader)
 
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 Systems.create(ctx.tenant.id, reader, %{key: "x", name: "X"})
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Systems.create(ctx.tenant.id, reader, %{key: "x", name: "X"})
 
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 Systems.update(erp, reader, %{name: "Renamed"})
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Systems.update(erp, reader, %{name: "Renamed"})
 
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 Systems.add_endpoint(erp, reader, %{host_pattern: "b.erp.example"})
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Systems.add_endpoint(erp, reader, %{host_pattern: "b.erp.example"})
 
-        assert {:error, %Ash.Error.Forbidden{}} = Systems.delete(erp, reader)
+      assert {:error, %Ash.Error.Forbidden{}} = Systems.delete(erp, reader)
 
-        assert {:error, _forbidden} = Systems.dismiss(ctx.tenant.id, reader, ["x.example"])
-      end
+      assert {:error, _forbidden} = Systems.dismiss(ctx.tenant.id, reader, ["x.example"])
+    end
+
+    test "a developer writes systems, their hosts and the ignored hosts", ctx do
+      erp = system!(ctx, "erp", ["api.erp.example"])
+      developer = member(ctx.tenant, "developer")
+
+      assert {:ok, %{key: "crm"}} =
+               Systems.create(ctx.tenant.id, developer, %{key: "crm", name: "CRM"})
+
+      assert {:ok, %{name: "Renamed"}} = Systems.update(erp, developer, %{name: "Renamed"})
+
+      assert {:ok, _endpoint} =
+               Systems.add_endpoint(erp, developer, %{host_pattern: "b.erp.example"})
+
+      assert {:ok, _} = Systems.dismiss(ctx.tenant.id, developer, ["x.example"])
+      assert {:ok, _} = Systems.restore(ctx.tenant.id, developer, ["x.example"])
+
+      {:ok, erp} = Systems.get(ctx.tenant.id, developer, "erp")
+      assert :ok = Systems.delete(erp, developer)
+      assert {:ok, nil} = Systems.get(ctx.tenant.id, developer, "erp")
     end
 
     test "a member of another tenant sees nothing", ctx do

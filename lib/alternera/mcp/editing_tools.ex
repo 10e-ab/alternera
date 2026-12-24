@@ -313,7 +313,7 @@ defmodule Alternera.Mcp.EditingTools do
     end
 
     # Reading and watching are for any member; editing is refused by the
-    # session itself for a key below tenant_admin (`:denied`).
+    # session itself for a key below developer (`:denied`).
     policy action([
              :list_editing_sessions,
              :join_editing_session,
@@ -951,9 +951,9 @@ defmodule Alternera.Mcp.EditingTools do
     with {:ok, kind} <- check_kind(kind), do: {:ok, [kind]}
   end
 
-  defp editor_roles(:pipeline), do: "it needs the tenant_admin role"
+  defp editor_roles(:pipeline), do: "it needs the tenant_admin or developer role"
   defp editor_roles(:test), do: "it needs the tenant_admin or developer role"
-  defp editor_roles(:api_definition), do: "it needs the tenant_admin role"
+  defp editor_roles(:api_definition), do: "it needs the tenant_admin or developer role"
 
   # A test's body over 64 KiB is left out of results (the draft keeps it).
   defp cut_bodies(%{document: %{} = document} = result, :test),

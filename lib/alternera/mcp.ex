@@ -894,7 +894,7 @@ defmodule Alternera.Mcp do
                   does the same for a test (editing a test needs tenant_admin or
                   developer). Pass the pipeline's document_id (its id), or omit it to
                   start a draft of a new pipeline. watch: true only reads (any role);
-                  editing a pipeline needs tenant_admin. Returns a token for the other editing tools and the
+                  editing a pipeline needs tenant_admin or developer. Returns a token for the other editing tools and the
                   draft: document, rev, errors, changes (what the draft changes against
                   the saved pipeline, with who), activity, participants, diverged.
                   Nothing is locked: if you and someone else change the same field the
@@ -1636,11 +1636,11 @@ defmodule Alternera.Mcp do
     end
 
     tool :link_pipeline_change, Alternera.Mcp.WorkTools, :link_pipeline_change do
-      description "Link pipeline revisions to the task they were made for, when a save missed it. Tenant admin."
+      description "Link pipeline revisions to the task they were made for, when a save missed it. Tenant admin or developer."
     end
 
     tool :unlink_pipeline_change, Alternera.Mcp.WorkTools, :unlink_pipeline_change do
-      description "Take pipeline revisions away from a task they were not made for. Tenant admin."
+      description "Take pipeline revisions away from a task they were not made for. Tenant admin or developer."
     end
 
     tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do

@@ -583,25 +583,27 @@ member of any role, or a super admin with the `super_admin_bypass` gate;
 anyone else is sent to the Tests page with "You do not have access to
 this tenant". The writes need the roles the resources demand:
 
-- Pipelines need the Administrator role. For anyone else the
+- Pipelines need Developer or Administrator. For a Log Viewer the
   **Pipelines** checkbox of the **Include:** row is unticked and
-  disabled, marked "(needs the tenant admin role)", and the rest of the
+  disabled, marked "(needs the developer role)", and the rest of the
   file imports without them. The Pipelines page shows its **Import**
   button only to those who may write pipelines.
 - Tests need Developer or Administrator. For a Log Viewer the **Tests**
   checkbox is unticked and disabled, marked "(needs the developer
   role)".
-- Recipes, schemas, API definitions and resource records need the
-  Administrator role, as pipelines do: for anyone else the **Recipes**,
-  **Schemas**, **API definitions** and **Resources** checkboxes are
-  unticked and disabled.
+- Recipes, schemas and API definitions need Developer or Administrator,
+  as pipelines do: for a Log Viewer the **Recipes**, **Schemas** and
+  **API definitions** checkboxes are unticked and disabled.
+- Resource records need the Administrator role: for anyone else the
+  **Resources** checkbox is unticked and disabled, marked "(needs the
+  tenant admin role)".
 
 Over the API an import by a key without the test role counts each test
-as failed; MCP's `import_apply` needs the Administrator role. Below
+as failed; MCP's `import_apply` needs Developer or Administrator. Below
 Developer, the preview leaves the file's clients out (with a warning), the
-values of secret variables cannot be supplied (`secrets` is refused with
-403). Without the Administrator role an import stores none of the module
-files the pipelines carry, since it may not write the pipelines.
+values of secret variables cannot be supplied (`secrets` is refused
+with 403), and an import stores none of the module files the pipelines
+carry, since it may not write the pipelines.
 
 ### The file
 
@@ -1076,8 +1078,8 @@ same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
 `include_usage_plans`, `include_trusted_issuers`,
 `include_reverse_sites` and `include_clients` leave a group out. Each
-is written with your own rights: usage plans, trusted issuers and
-reverse sites take a tenant admin.
+is written with your own rights: environments, usage plans, trusted
+issuers and reverse sites take a tenant admin.
 
 A [system](systems.md) is matched by its key and a dismissed host by
 the host, the same way. A system's endpoints travel inside it, each with

@@ -702,7 +702,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
              :make_api_definition_version_active,
              :delete_api_definition
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

@@ -5,7 +5,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
 
   @me %{id: "me"}
   @today ~D[2026-12-21]
-  @ctx %{user: @me, can_admin: false, today: @today}
+  @ctx %{user: @me, can_build: false, today: @today}
 
   defp request(attrs) do
     Map.merge(
@@ -72,7 +72,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
   end
 
   test "request_filters become the database filters of the list" do
-    ctx = %{@ctx | can_admin: true}
+    ctx = %{@ctx | can_build: true}
 
     assert Filter.request_filters(Filter.empty(), ctx) == %{
              whose: {:mine, "me", true},

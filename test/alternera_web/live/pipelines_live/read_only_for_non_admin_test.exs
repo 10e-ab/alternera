@@ -1,9 +1,9 @@
 defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   @moduledoc """
-  Writing a pipeline needs the tenant admin role; reading one does not.
-  A `log_viewer` and a `developer` see the pipelines list and can open a pipeline,
-  get no write controls, and have every write event refused when it is
-  pushed by hand. A tenant admin is unaffected.
+  Writing a pipeline needs the tenant admin or the developer role; reading
+  one does not. A `log_viewer` sees the pipelines list and can open a
+  pipeline, gets no write controls, and has every write event refused when
+  it is pushed by hand. A tenant admin and a developer are unaffected.
 
   The refusals asserted here come from the pages' own checks, so the tests
   hold whether or not the resource policy refuses the write as well.
@@ -21,7 +21,8 @@ defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   alias Alternera.Pipelines.Pipeline
 
   @notify_timeout 5_000
-  @non_admin_roles ["log_viewer", "developer"]
+  @non_admin_roles ["log_viewer"]
+  @writer_roles ["tenant_admin", "developer"]
 
   @write_controls [
     "#new-pipeline-link",
@@ -375,110 +376,112 @@ defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     end
   end
 
-  describe "a tenant admin" do
-    setup %{conn: conn, tenant: tenant} do
-      {:ok, conn: sign_in(conn, tenant, "tenant_admin")}
-    end
-
-    test "gets every write control in the tree view", %{conn: conn} = ctx do
-      {:ok, view, _html} = live(conn, "/pipelines?pipelines_expanded=0")
-
-      for selector <- @write_controls do
-        assert has_element?(view, selector), "#{selector} is missing for a tenant admin"
+  for role <- @writer_roles do
+    describe "a #{role}, who writes pipelines," do
+      setup %{conn: conn, tenant: tenant} do
+        {:ok, conn: sign_in(conn, tenant, unquote(role))}
       end
 
-      assert has_element?(view, "#pipeline-tree-pipeline-#{ctx.enabled_pipeline.id}")
-    end
+      test "gets every write control in the tree view", %{conn: conn} = ctx do
+        {:ok, view, _html} = live(conn, "/pipelines?pipelines_expanded=0")
 
-    test "gets every write control in the table view", %{conn: conn} = ctx do
-      id = ctx.enabled_pipeline.id
+        for selector <- @write_controls do
+          assert has_element?(view, selector), "#{selector} is missing for a tenant admin"
+        end
 
-      {:ok, view, _html} =
-        live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{id}")
+        assert has_element?(view, "#pipeline-tree-pipeline-#{ctx.enabled_pipeline.id}")
+      end
 
-      assert has_element?(view, "#new-pipeline-link")
-      assert has_element?(view, "#pipelines-import-link")
-      assert has_element?(view, "#pipeline-status-toggle-#{id}[aria-checked='true']")
-      assert has_element?(view, "#pipeline-details-flow-#{id}", "Edit")
-      assert has_element?(view, "#pipeline-details-delete-#{id}")
-      refute has_element?(view, "#pipeline-status-#{id}")
-    end
+      test "gets every write control in the table view", %{conn: conn} = ctx do
+        id = ctx.enabled_pipeline.id
 
-    test "toggles and deletes a pipeline", %{conn: conn, tenant: tenant} = ctx do
-      {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+        {:ok, view, _html} =
+          live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{id}")
 
-      view |> element("#pipeline-status-toggle-#{ctx.enabled_pipeline.id}") |> render_click()
+        assert has_element?(view, "#new-pipeline-link")
+        assert has_element?(view, "#pipelines-import-link")
+        assert has_element?(view, "#pipeline-status-toggle-#{id}[aria-checked='true']")
+        assert has_element?(view, "#pipeline-details-flow-#{id}", "Edit")
+        assert has_element?(view, "#pipeline-details-delete-#{id}")
+        refute has_element?(view, "#pipeline-status-#{id}")
+      end
 
-      assert %{enabled: false} =
-               Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
+      test "toggles and deletes a pipeline", %{conn: conn, tenant: tenant} = ctx do
+        {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      render_click(view, "delete", %{"id" => ctx.disabled_pipeline.id})
-      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
-      assert msg == "Pipeline deleted successfully"
+        view |> element("#pipeline-status-toggle-#{ctx.enabled_pipeline.id}") |> render_click()
 
-      assert [%{name: "Readable A"}] = pipelines(tenant)
-    end
+        assert %{enabled: false} =
+                 Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
 
-    test "runs a node bulk action", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/pipelines")
+        render_click(view, "delete", %{"id" => ctx.disabled_pipeline.id})
+        assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
+        assert msg == "Pipeline deleted successfully"
 
-      view
-      |> element("#pipelines-tree-node-enabled-0[phx-click='node_enable_pipelines']")
-      |> render_click()
+        assert [%{name: "Readable A"}] = pipelines(tenant)
+      end
 
-      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
-      assert msg == "Enabled 2 pipelines"
-      assert Enum.all?(pipelines(tenant), & &1.enabled)
-    end
+      test "runs a node bulk action", %{conn: conn, tenant: tenant} do
+        {:ok, view, _html} = live(conn, "/pipelines")
 
-    test "edits a pipeline", %{conn: conn, tenant: tenant} = ctx do
-      {:ok, view, _html} =
-        live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
+        view
+        |> element("#pipelines-tree-node-enabled-0[phx-click='node_enable_pipelines']")
+        |> render_click()
 
-      refute has_element?(view, "#pipeline-editor-read-only-note")
-      refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
+        assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
+        assert msg == "Enabled 2 pipelines"
+        assert Enum.all?(pipelines(tenant), & &1.enabled)
+      end
 
-      view
-      |> element("#pipeline-editor-form")
-      |> render_submit(valid_pipeline_params("Renamed"))
+      test "edits a pipeline", %{conn: conn, tenant: tenant} = ctx do
+        {:ok, view, _html} =
+          live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
 
-      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
-      assert msg == "Pipeline updated successfully"
+        refute has_element?(view, "#pipeline-editor-read-only-note")
+        refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
 
-      assert %{name: "Renamed", host_pattern: "written.example.com", priority: 5} =
-               Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
-    end
+        view
+        |> element("#pipeline-editor-form")
+        |> render_submit(valid_pipeline_params("Renamed"))
 
-    test "creates a pipeline from /pipelines/new/flow", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
+        assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
+        assert msg == "Pipeline updated successfully"
 
-      refute has_element?(view, "#pipeline-editor-read-only-note")
+        assert %{name: "Renamed", host_pattern: "written.example.com", priority: 5} =
+                 Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
+      end
 
-      view
-      |> element("#pipeline-add-step-implementation")
-      |> render_change(%{
-        "_target" => ["add_step", "implementation"],
-        "add_step" => %{"implementation" => "upstream"}
-      })
+      test "creates a pipeline from /pipelines/new/flow", %{conn: conn, tenant: tenant} do
+        {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
-      view
-      |> element("#pipeline-editor-form")
-      |> render_submit(valid_pipeline_params("Brand New"))
+        refute has_element?(view, "#pipeline-editor-read-only-note")
 
-      assert [%{name: "Brand New"} = created] =
-               Enum.filter(pipelines(tenant), &(&1.name == "Brand New"))
+        view
+        |> element("#pipeline-add-step-implementation")
+        |> render_change(%{
+          "_target" => ["add_step", "implementation"],
+          "add_step" => %{"implementation" => "upstream"}
+        })
 
-      assert_redirect(view, "/pipelines/#{created.id}/flow?pipeline_layout=parallel")
-    end
+        view
+        |> element("#pipeline-editor-form")
+        |> render_submit(valid_pipeline_params("Brand New"))
 
-    test "is offered Restore in the version history", %{conn: conn, tenant: tenant} = ctx do
-      second_version(ctx.enabled_pipeline, tenant)
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{ctx.enabled_pipeline}/flow")
+        assert [%{name: "Brand New"} = created] =
+                 Enum.filter(pipelines(tenant), &(&1.name == "Brand New"))
 
-      view |> element("#pipeline-flow-mode-history") |> render_click()
-      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+        assert_redirect(view, "/pipelines/#{created.id}/flow?pipeline_layout=parallel")
+      end
 
-      assert has_element?(view, "#pipeline-flow-history-restore")
+      test "is offered Restore in the version history", %{conn: conn, tenant: tenant} = ctx do
+        second_version(ctx.enabled_pipeline, tenant)
+        {:ok, view, _html} = live(conn, ~p"/pipelines/#{ctx.enabled_pipeline}/flow")
+
+        view |> element("#pipeline-flow-mode-history") |> render_click()
+        view |> element("#pipeline-flow-history-pick-1") |> render_click()
+
+        assert has_element?(view, "#pipeline-flow-history-restore")
+      end
     end
   end
 

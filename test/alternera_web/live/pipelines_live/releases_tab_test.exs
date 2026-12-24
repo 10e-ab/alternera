@@ -962,4 +962,18 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
     definitions
   end
+
+  test "release control is a tenant admin's: a developer's switch is off and refused", ctx do
+    developer = Alternera.MaskingFixtures.member(ctx.tenant, "developer")
+    view = open(log_in_user(build_conn(), developer))
+
+    assert has_element?(view, "#pipelines-releases-control[disabled]")
+
+    # Pushed by hand, past the disabled switch.
+    render_hook(with_target(view, "#pipelines-releases-tab"), "toggle_control", %{"on" => "true"})
+
+    assert has_element?(view, "#pipelines-releases-control-refusal")
+    assert has_element?(view, "#pipelines-releases-control[aria-checked=false]")
+    assert {:ok, []} = Releases.list(ctx.tenant.id, ctx.user)
+  end
 end

@@ -12,7 +12,8 @@ defmodule AlterneraWeb.WorkLive.Filter do
     * `q`, words in a request's title or answers (its `search_text`), or in a task's title, its
       request's title or its system's name;
     * `whose`, `"mine"` (the default: what you asked for or build, and the
-      submitted requests nobody builds yet when you are a tenant admin; the
+      submitted requests nobody builds yet when you are a tenant admin or a
+      developer; the
       tasks given to you and the assistant's tasks you added),
       `"everyone"`, or `"waiting"` (requests waiting for you, as
       `waiting/2` groups them; on the Tasks tab it is `"mine"`);
@@ -97,10 +98,11 @@ defmodule AlterneraWeb.WorkLive.Filter do
 
   @doc """
   Who a request waits for, for the user looking: `:you`, `:others`,
-  `:building` or `:closed`. `ctx` carries `user` and `can_admin`.
+  `:building` or `:closed`. `ctx` carries `user` and `can_build`
+  (a tenant admin or a developer, who may take a request nobody builds).
   """
-  def waiting(request, %{user: user, can_admin: can_admin}) do
-    builder? = request.assignee_id == user.id or (can_admin and is_nil(request.assignee_id))
+  def waiting(request, %{user: user, can_build: can_build}) do
+    builder? = request.assignee_id == user.id or (can_build and is_nil(request.assignee_id))
     requester? = request.requester_id == user.id
 
     if request.status == :built and not_built?(request),
@@ -123,15 +125,15 @@ defmodule AlterneraWeb.WorkLive.Filter do
 
   @doc """
   The `Submissions.list/3` filters of the page's filters. `ctx` carries
-  `user`, `can_admin` and `today`; with `whose_only`, only the
+  `user`, `can_build` and `today`; with `whose_only`, only the
   Whose choice (the tab's count and the "of M").
   """
   def request_filters(filters, ctx, whose_only \\ false) do
     whose =
       case filters["whose"] do
         "everyone" -> nil
-        "waiting" -> {:waiting, ctx.user.id, ctx.can_admin}
-        _mine -> {:mine, ctx.user.id, ctx.can_admin}
+        "waiting" -> {:waiting, ctx.user.id, ctx.can_build}
+        _mine -> {:mine, ctx.user.id, ctx.can_build}
       end
 
     if whose_only do

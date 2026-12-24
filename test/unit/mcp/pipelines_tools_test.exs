@@ -456,20 +456,23 @@ defmodule Alternera.Mcp.PipelinesToolsTest do
       assert inspect(error) =~ "Exchange not found"
     end
 
-    test "a developer may not create pipelines" do
+    test "a developer creates pipelines, a log viewer may not" do
       tenant = TestHelpers.create_tenant()
       exchange = exchange!(tenant)
-      actor = TestHelpers.member_with_key(tenant, :developer)
 
-      assert {:error, _} =
-               PipelinesTools
-               |> Ash.ActionInput.for_action(
-                 :create_pipeline_from_exchange,
-                 %{exchange_id: exchange.id},
-                 actor: actor,
-                 tenant: tenant.id
-               )
-               |> Ash.run_action()
+      create = fn role ->
+        PipelinesTools
+        |> Ash.ActionInput.for_action(
+          :create_pipeline_from_exchange,
+          %{exchange_id: exchange.id},
+          actor: TestHelpers.member_with_key(tenant, role),
+          tenant: tenant.id
+        )
+        |> Ash.run_action()
+      end
+
+      assert {:error, %Ash.Error.Forbidden{}} = create.(:log_viewer)
+      assert {:ok, _} = create.(:developer)
     end
   end
 end

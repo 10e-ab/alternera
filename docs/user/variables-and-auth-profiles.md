@@ -130,8 +130,8 @@ an optional **Description**, a **Color**, **Runs**, the
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables and stores of
 this environment will be deleted." and means it; the triggers that ran
-in it stop running there. Tenant admins and
-developers create, edit, reorder and delete environments.
+in it stop running there. Only tenant admins
+create, edit, reorder and delete environments.
 
 [Saved](#saved-and-live) heads the list with a **built-in** badge. It
 has no **Delete**, its move buttons are disabled, and nothing moves

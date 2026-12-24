@@ -189,7 +189,8 @@ For a CI job or another unattended client:
 1. Decide whose key it is. A key dies with the account that created it,
    so a job that must outlive a person's employment needs an account of
    its own, added to the tenant with the smallest role that does the
-   job — **Log Viewer** to read traffic, **Developer** to write tests.
+   job — **Log Viewer** to read traffic, **Developer** to write tests and
+   pipelines.
 2. Signed in as that user, **Generate API Key** with the tenant, that
    role and an **Expires In** the job's owner will remember. Copy the
    key at once.
@@ -327,22 +328,23 @@ edit the pipeline.
 
 `/tenants/:tenant_id/pipeline-releases` is the
 [Releases tab](pipelines.md#releases) for a program, in the same plain
-JSON. Members read and tenant admins write:
+JSON. Members read; tenant admins and developers write, and a tenant
+admin alone switches release control, which is a setting of the tenant:
 
 | Route | What it does | Who, and what it needs |
 |-------|--------------|------------------------|
 | `GET …/pipeline-releases` | The list | A member |
-| `POST …/pipeline-releases` | Creates a ready release from `pipeline_ids`, `version`, `name` and `note`: every pipeline without `pipeline_ids`, the next minor version without `version` | A tenant admin |
+| `POST …/pipeline-releases` | Creates a ready release from `pipeline_ids`, `version`, `name` and `note`: every pipeline without `pipeline_ids`, the next minor version without `version` | A tenant admin or a developer |
 | `GET …/:id` | One release, with its `variables` and `may_read_other_variables` (below) | A member |
-| `POST …/:id/activate` | Makes the release live in the default environment | A tenant admin; release control on; no variable missing or of the other kind |
-| `POST …/:id/activate` with an `environment_id` | Makes any release live in that [environment](variables-and-auth-profiles.md#environments) alone, and answers the release with `environment_id`, `environment_items` (what the environment now runs) and `environment_activated_at` | A tenant admin; no release control needed; the `environments` gate |
-| `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin; release control for the default environment |
-| `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin; the `environments` gate |
-| `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin; release control on |
+| `POST …/:id/activate` | Makes the release live in the default environment | A tenant admin or a developer; release control on; no variable missing or of the other kind |
+| `POST …/:id/activate` with an `environment_id` | Makes any release live in that [environment](variables-and-auth-profiles.md#environments) alone, and answers the release with `environment_id`, `environment_items` (what the environment now runs) and `environment_activated_at` | A tenant admin or a developer; no release control needed; the `environments` gate |
+| `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin or a developer; release control for the default environment |
+| `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin or a developer; the `environments` gate |
+| `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin or a developer; release control on |
 | `GET …/:id/export` | The file as YAML, masked for the caller | A member |
-| `DELETE …/:id` | Deletes a ready release | A tenant admin |
+| `DELETE …/:id` | Deletes a ready release | A tenant admin or a developer |
 | `GET …/environments` | The environments in the order promotion follows, with what each runs (below) | A member |
-| `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin |
+| `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin: the switch is a tenant setting |
 
 Activating or rolling back in the default environment answers an error
 while the tenant's release control is off. The two `environments` gates

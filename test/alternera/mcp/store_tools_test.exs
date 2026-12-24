@@ -2,7 +2,7 @@ defmodule Alternera.Mcp.StoreToolsTest do
   @moduledoc """
   The MCP pipeline-store tools (spec 062, T022): list, read, delete and
   clear entries on this instance, set a store's settings, and never return
-  a secret store's values; writes need a tenant admin's key.
+  a secret store's values; writes need a tenant admin's or a developer's key.
   """
   use Alternera.DataCase, async: true
 
@@ -136,14 +136,25 @@ defmodule Alternera.Mcp.StoreToolsTest do
     assert Enum.map(rest, & &1.key) == ["k4", "k5"]
   end
 
-  test "delete and clear need a tenant admin", %{admin: admin, viewer: viewer, tenant: t} do
+  test "delete and clear need a tenant admin or a developer", %{
+    admin: admin,
+    viewer: viewer,
+    tenant: t
+  } do
     assert {:error, _forbidden} =
              run(:delete_store_entry, %{store: "counters", key: "hits"}, viewer, t)
+
+    assert {:error, _forbidden} = run(:clear_store, %{store: "tokens"}, viewer, t)
 
     assert {:ok, %{deleted: true}} =
              run(:delete_store_entry, %{store: "counters", key: "hits"}, admin, t)
 
-    assert {:ok, %{deleted: 1}} = run(:clear_store, %{store: "tokens"}, admin, t)
+    developer = member_with_key(t, :developer)
+    assert {:ok, %{deleted: 1}} = run(:clear_store, %{store: "tokens"}, developer, t)
+
+    assert {:ok, %{config: %{max_entries: 7}}} =
+             run(:update_store_config, %{store: "s", max_entries: 7}, developer, t)
+
     assert :miss = Store.get(t.id, {:named, "tokens"}, "partner")
   end
 

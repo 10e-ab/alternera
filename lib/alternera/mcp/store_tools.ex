@@ -144,7 +144,7 @@ defmodule Alternera.Mcp.StoreTools do
     end
 
     policy action([:delete_store_entry, :clear_store, :update_store_config]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

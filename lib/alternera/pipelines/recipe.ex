@@ -21,7 +21,7 @@ defmodule Alternera.Pipelines.Recipe do
   (`Workers.RecipeStalenessChecker`) re-runs the check nightly and writes
   its outcome through `:record_check`, which keeps no version.
 
-  Every member reads the recipes; tenant admins write them, the
+  Every member reads the recipes; tenant admins and developers write them, the
   assistant's conversation key of one included (the sidebar asks before
   the tool runs). At most #{200} recipes a tenant. A write drops the
   tenant's cached recipes (`Recipes.refresh/1`) after its transaction, and
@@ -185,20 +185,21 @@ defmodule Alternera.Pipelines.Recipe do
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
       # A key acts with the lower of its role and its owner's: a
       # log_viewer key of a tenant admin must not pass on the owner's
       # membership (`ApiKeyRole` only fails to authorize, it never forbids).
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

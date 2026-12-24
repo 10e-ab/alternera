@@ -3288,7 +3288,7 @@ column, and **Delete** in the expanded row. A disabled pipeline's row
 is dimmed in both views. Many pipelines: the switch
 and **Delete all** that pointing at a tree group shows, the last after
 a confirmation. Creating, changing and deleting pipelines needs the
-`tenant_admin` role, in the application, over the JSON:API and through
+`developer` or `tenant_admin` role, in the application, over the JSON:API and through
 the MCP tools. Other members read: they see the list and the
 executions, **Match tester** and **Export** work, the expanded row's
 **Edit** reads **View pipeline** and opens the pipeline read only, the
@@ -3594,7 +3594,7 @@ why. The values come from the request as
 the client sent it, before any pipeline changed its host, path or
 method, since that is what pipelines match on. An exchange without a
 response is as good a start as a finished one. The item is offered only
-to members with the `tenant_admin` role.
+to members with the `developer` or `tenant_admin` role.
 
 The JSON:API (`POST /tenants/:tenant_id/pipelines/from-exchange`) and
 the MCP tool `create_pipeline_from_exchange` build the same pipeline
@@ -4807,7 +4807,7 @@ linked by itself to the task it was made for: an assistant's to the task
 it started in that conversation, a person's to their one working task
 (with several, to the one whose request's flow runs this pipeline;
 otherwise to none). When a save was missed or linked wrongly, a tenant
-admin fixes it here: **Link to a task** picks one (the tasks of the
+admin or a developer fixes it here: **Link to a task** picks one (the tasks of the
 requests that run the pipeline first; **Cancel** closes the picker), and **×** beside a task takes the
 link away. A link made by hand says who made it. See
 [Pipeline changes](work.md#pipeline-changes) for the task's side.
@@ -5267,8 +5267,9 @@ yet and the list marks the pipeline **Not released**. A release can
 also go live in one [environment](variables-and-auth-profiles.md#environments)
 alone, whether release control is on or not; the rest of this section
 is about the requests that run in none. Members who may
-write pipelines (tenant admins) make the changes on this tab; others see
-it read-only.
+write pipelines (tenant admins and developers) make the changes on this
+tab; others see it read-only. The switch itself changes a setting of the
+tenant, which takes a tenant admin.
 
 **Not released** lists each pipeline whose saved revision differs from
 the released one (**New** if never released); the box in its header
@@ -5502,8 +5503,8 @@ runs interpreted, from the cache, which a call fills when it is empty.
 
 ## Compilation status [pro]
 
-With the `compiled_pipelines` feature licensed, a tenant admin or super
-admin sees a compilation bar above the
+With the `compiled_pipelines` feature licensed, a tenant admin, a
+developer or a super admin sees a compilation bar above the
 [list](app:/pipelines?pipelines_tab=pipelines); other members do not.
 **Compile Pipelines** is disabled while a compile runs or while the
 tenant has no enabled pipeline. It opens **Compilation Options**:

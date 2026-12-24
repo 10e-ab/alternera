@@ -140,6 +140,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
       |> assign(:can_write, PipelineWriteAccess.granted?(assigns.write_access))
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_environment_id, Map.get(assigns, :current_environment_id))
+      |> assign_can_control(tenant_changed?)
 
     {:ok, if(tenant_changed?, do: load(socket), else: socket)}
   end
@@ -174,7 +175,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             id="pipelines-releases-control"
             aria-labelledby="pipelines-releases-control-label"
             checked={@tenant.release_control}
-            disabled={!@can_write}
+            disabled={!@can_control}
             phx-click="toggle_control"
             phx-value-on={to_string(!@tenant.release_control)}
             phx-target={@myself}
@@ -1074,6 +1075,17 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     """
   end
 
+  # Release control is a setting of the tenant, a tenant admin's: read once
+  # for a tenant, not on every update of the tab.
+  defp assign_can_control(socket, tenant_changed?) do
+    if tenant_changed? or not is_map_key(socket.assigns, :can_control) do
+      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      assign(socket, :can_control, SystemsComponents.can_admin?(user, tenant_id, nil))
+    else
+      socket
+    end
+  end
+
   @impl true
   # A switch sends the state it asks for (`on`), and the handler reads the
   # tenant afresh: the API or an agent may have switched it since the tab
@@ -1083,8 +1095,11 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
       %{tenant_id: tenant_id, current_user: user} = socket.assigns
       on = wanted(params, !socket.assigns.tenant.release_control)
 
+      # A tenant setting: the role is read again, as the switch may have
+      # been drawn for a member who was an admin then.
       result =
-        case read_tenant(tenant_id, user) do
+        case SystemsComponents.can_admin?(user, tenant_id, nil) && read_tenant(tenant_id, user) do
+          false -> {:error, "release control is switched by a tenant admin"}
           nil -> {:error, "the tenant could not be read"}
           %{release_control: ^on} = tenant -> {:ok, tenant}
           tenant when on -> Releases.turn_on(tenant, user)

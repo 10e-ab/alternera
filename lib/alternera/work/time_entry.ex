@@ -5,8 +5,8 @@ defmodule Alternera.Work.TimeEntry do
   assistant's time is not recorded here: it is read from its conversation
   (`Work.Tasks.agent_minutes/2`).
 
-  Every member reads them; the member who recorded one, or a tenant admin,
-  deletes it.
+  Every member reads them; the member who recorded one, a tenant admin or a
+  developer deletes it.
   """
 
   use Ash.Resource,
@@ -73,7 +73,7 @@ defmodule Alternera.Work.TimeEntry do
 
     policy action(:delete) do
       authorize_if expr(user_id == ^actor(:id))
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
   end
 

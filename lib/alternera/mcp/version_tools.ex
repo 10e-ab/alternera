@@ -614,9 +614,13 @@ defmodule Alternera.Mcp.VersionTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
-    # The only write: applying an import.
+    # The only write: applying an import. The importer writes each record
+    # as the caller, under the record's own policy, so a developer's import
+    # writes what a developer may (pipelines, schemas, API definitions,
+    # systems, tests, variables) and reports the rest (settings,
+    # environments, reverse sites, people, resource records) as refused.
     policy action([:import_apply]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

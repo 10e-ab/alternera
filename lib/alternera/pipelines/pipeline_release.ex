@@ -285,16 +285,22 @@ defmodule Alternera.Pipelines.PipelineRelease do
              :api_activate,
              :api_promote,
              :api_roll_back,
-             :api_discard,
-             :api_set_control
+             :api_discard
            ]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
+    end
+
+    # Release control is a setting of the tenant (`Tenant`'s update policy
+    # asks the same), so switching it stays with the tenant admin.
+    policy action(:api_set_control) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
     policy action_type([:create, :update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
   end
 

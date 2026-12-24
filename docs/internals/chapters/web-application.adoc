@@ -1962,7 +1962,7 @@ transaction of their own, once it committed) sends
 `ApiDefinitions.change_topic/1`, beside the id-less
 `{:api_definitions_changed, tenant_id}` the lists read; a destroy drops
 the draft (`DiscardEditingDraft`, `kind: :api_definition`). Only tenant
-admins edit (`Editing.Access`). `Session.saved_info/5` names the saved
+admins and developers edit (`Editing.Access`). `Session.saved_info/5` names the saved
 document by the kind (`api_definition_id`), so a kind's noun is free for
 messages ("API definition").
 

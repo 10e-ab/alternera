@@ -299,12 +299,13 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   @doc """
   Whether `user` may change the request's answers: its requester, its
-  builder or a tenant admin, in any status (the answers are never locked;
+  builder, a tenant admin or a developer (`can_build`), in any status (the
+  answers are never locked;
   after the first submit each change is written at once and kept in its
   history).
   """
-  def can_edit?(intake, user, can_admin),
-    do: can_admin or requester?(intake, user) or builder_of?(intake, user)
+  def can_edit?(intake, user, can_build),
+    do: can_build or requester?(intake, user) or builder_of?(intake, user)
 
   @doc "Whether `user` is the request's builder."
   def builder_of?(%{assignee_id: id}, %{id: id}) when is_binary(id), do: true

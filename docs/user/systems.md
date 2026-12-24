@@ -67,7 +67,8 @@ to [**People**](people.md), who has a say about the systems, and to
 classical key exchange; the **Systems** and **People** tabs say how many
 there are. **Export** and **Import** beside the title open the
 [export and import](import-export.md) pages for the tenant, where systems
-and people travel with the rest; **Import** is offered to a tenant admin.
+and people travel with the rest; **Import** is offered to a tenant admin
+or a developer.
 
 One filter above the views narrows all three:
 
@@ -87,8 +88,8 @@ One filter above the views narrows all three:
 It says how many systems it shows of all of them; **Clear** empties it,
 **Refresh** reads the figures again, and it folds on its header (the
 address keeps it folded, as it keeps the hosts below folded). For a
-tenant admin, **New system** beside **Refresh** opens the form for a new
-one: name, key, kind, stage, importance, a description and its endpoints,
+tenant admin or a developer, **New system** beside **Refresh** opens the
+form for a new one: name, key, kind, stage, importance, a description and its endpoints,
 one per line. When the name or key you type is one a system already has,
 the form says so and offers to add the endpoints to that system instead of
 making a second one; the endpoints it already has are left out. Change the
@@ -210,7 +211,9 @@ for** and **Good to know**, each written in Markdown and edited in place
 connected** is a picture of the clients and pipelines that called the
 system in the last 7 days; **See everything that touches it** under it
 opens **Connections**. **Who to talk to** lists the people with a part in
-the system and the tenant admins, and **Add a person** names another.
+the system and the tenant admins, and **Add a person** names another:
+someone who is in People already, or, for a tenant admin, **A new
+person…**.
 **Open in assistant** asks the assistant about the
 system, for instance to draft these texts. **New request about the …**
 opens [a new request](work.md) with the system already named on it.
@@ -313,8 +316,9 @@ picking one another system has says which.
 
 Every member who can read the tenant's pipelines can read its systems.
 Creating, changing and deleting systems and endpoints, and dismissing and
-restoring hosts, and choosing a system's picture, needs the `tenant_admin`
-role; other members see the pages without the controls that change them. The same rules hold over
+restoring hosts, giving a person a part in a system, and choosing a
+system's picture, needs the `developer` or `tenant_admin` role; other
+members see the pages without the controls that change them. The same rules hold over
 [MCP](mcp.md), whose system tools do what this page does. Systems, their
 endpoints, their pictures (an uploaded image inside the file) and the
 dismissed hosts are part of a tenant's

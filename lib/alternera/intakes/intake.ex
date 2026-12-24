@@ -15,7 +15,7 @@ defmodule Alternera.Intakes.Intake do
 
   Every member of the tenant (tenant admin, developer, log viewer) reads
   every intake, starts one (`:start`, as its requester), and edits and
-  submits their own (`:edit`, `:submit`). A tenant admin also edits
+  submits their own (`:edit`, `:submit`). A tenant admin or a developer also edits
   anyone's, moves an intake along the flow (`:transition`), assigns a
   builder (`:assign`) and deletes. A requester may delete their own draft.
 
@@ -25,7 +25,7 @@ defmodule Alternera.Intakes.Intake do
   draft written directly (`:edit`). After it, every change is written at
   once and kept in the request's history (`:apply_version`, through
   `Intakes.Versions.write/4`), whoever makes it: the requester, the
-  builder, a tenant admin or the assistant for one of them, in any
+  builder, a tenant admin, a developer or the assistant for one of them, in any
   status. `version` is the newest revision's number (1 is the first
   submit), `decision_version` the newest revision that changed something
   the deciders decided about (a yes counts only from it on,
@@ -43,7 +43,7 @@ defmodule Alternera.Intakes.Intake do
   `Alternera.Specs.Library.apply_change/6`). A request without a spec is
   untouched by both. The spec deleted, the request stays with no spec.
 
-  An API key is held to its own role: a key below tenant admin acts as its
+  An API key is held to its own role: a key below developer acts as its
   holder only for their own intakes, even when the holder is a tenant admin
   (`Checks.ViaApiKey` stops the session-membership path for keys).
 
@@ -239,7 +239,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :apply_version do
-      description "Write a change of a submitted request and keep it in its history: an edit, an accepted suggestion or a coming change on its day (`Intakes.Versions.write/4`). The requester, the builder, a tenant admin or the assistant for one of them, in any status after the first submit."
+      description "Write a change of a submitted request and keep it in its history: an edit, an accepted suggestion or a coming change on its day (`Intakes.Versions.write/4`). The requester, the builder, a tenant admin, a developer or the assistant for one of them, in any status after the first submit."
       accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
       require_atomic? false
 
@@ -256,7 +256,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :transition do
-      description "Move an intake along the flow (a tenant admin), with an optional note."
+      description "Move an intake along the flow (a tenant admin or a developer), with an optional note."
       accept []
       require_atomic? false
       validate Alternera.Intakes.Validations.NotByAssistant
@@ -296,7 +296,7 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :assign do
-      description "Assign the builder (a tenant admin); nil unassigns."
+      description "Assign the builder (a tenant admin or a developer); nil unassigns."
       accept [:assignee_id]
       require_atomic? false
       validate Alternera.Intakes.Validations.NotByAssistant
@@ -338,7 +338,8 @@ defmodule Alternera.Intakes.Intake do
       forbid_if always()
     end
 
-    # Their own, any member; anyone's, a tenant admin; the builder theirs.
+    # Their own, any member; anyone's, a tenant admin or a developer; the
+    # builder theirs.
     policy action([:edit, :submit, :apply_version]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
                  roles: [:tenant_admin, :developer, :log_viewer]}
@@ -348,13 +349,14 @@ defmodule Alternera.Intakes.Intake do
                        exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
                    )
 
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
       forbid_if Alternera.Intakes.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
 
@@ -365,7 +367,8 @@ defmodule Alternera.Intakes.Intake do
                    )
     end
 
-    # A requester deletes their own draft; a tenant admin any intake.
+    # A requester deletes their own draft; a tenant admin or a developer any
+    # intake.
     policy action_type(:destroy) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
                  roles: [:tenant_admin, :developer, :log_viewer]}
@@ -375,37 +378,40 @@ defmodule Alternera.Intakes.Intake do
                        exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
                    )
 
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
       forbid_if Alternera.Intakes.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end
 
     policy action(:plan) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
       forbid_if Alternera.Intakes.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end
 
     policy action([:transition, :assign]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

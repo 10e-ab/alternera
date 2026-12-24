@@ -74,7 +74,8 @@ the row's end: both open it in the Workbench. **Delete** is in the
 opened row too, and so is **History** where licensing covers version
 history. Below the list, **Schemas not in a
 definition** lists any schema saved without a namespace before every
-schema needed one. Tenant admins add a definition in one of five ways:
+schema needed one. Tenant admins and developers add a definition in one
+of five ways:
 
 - **New** → **API** makes a definition with an empty document, titled
   with its name, for you to write in.
@@ -228,13 +229,13 @@ pill's tooltip), or **Out of date**. A wide window adds the summary and
 the revision; on a narrow one the summary is in the name's tooltip. A
 count of the parts **Try** has to leave for you to
 fill in follows. A click on the name opens the example in the Workbench;
-tenant admins pick an operation and press **New example**, or **Delete**
-an example. The [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts
+tenant admins and developers pick an operation and press **New
+example**, or **Delete** an example. The [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts
 each definition's examples.
 
 An operation's examples are listed in an order you set: for tenant
-admins, each row of an operation with more than one example has an up
-and a down arrow, here and in the operation's rows on the **Drift** tab,
+admins and developers, each row of an operation with more than one
+example has an up and a down arrow, here and in the operation's rows on the **Drift** tab,
 and a press moves the example at once. A new example lands last, however
 it was made. The order is the one the APIs tab shows an operation's
 examples in, the first being the one it opens on, the one an export and
@@ -243,8 +244,8 @@ definition step write an operation's named examples in, in YAML and in
 JSON. An imported file's examples come in by name, not in the file's
 order. Moving an example takes no new revision.
 
-**Generate examples**, for tenant admins, makes an example from the
-schemas for every operation that has none, under the name `generated`. It
+**Generate examples**, for tenant admins and developers, makes an
+example from the schemas for every operation that has none, under the name `generated`. It
 first lists the operations it will make one for and how many already
 have examples, which it leaves alone; **Generate** makes them, and an
 operation it could not make one for is named above the list. Rename or
@@ -252,8 +253,8 @@ rewrite them as you would any example.
 
 The example's tab shows its operation, a link to the definition, the
 name, and the saved summary and description, then the scenario as YAML.
-For tenant admins the name is a field: type another and **Save** renames
-the example, which takes a new revision as a change to its text does. A
+For tenant admins and developers the name is a field: type another and
+**Save** renames the example, which takes a new revision as a change to its text does. A
 name another example of the same operation has is refused. A release
 made before the rename keeps the name the example had then, and a file
 or export that still has the old name brings it back as a second example
@@ -352,8 +353,8 @@ tab with unsaved text is not overwritten.
 
 ### From traffic
 
-**From traffic**, on the **Examples** tab for tenant admins, makes
-examples from many recorded requests at once: one for each operation
+**From traffic**, on the **Examples** tab for tenant admins and
+developers, makes examples from many recorded requests at once: one for each operation
 and response status the traffic shows, named `traffic-` and the status
 (`traffic-200`, `traffic-404`). It reads the requests the
 [**Drift**](#recorded-traffic) tab's traffic check reads, over the time range that
@@ -402,8 +403,8 @@ How it is handled:
   other condition).
 - **Covered**: the pipeline that answers matches more than this
   operation; the reasons are listed under it.
-- **Not implemented**: no pipeline answers it. Tenant admins get
-  **Create pipeline**, which opens a new pipeline for the operation: the
+- **Not implemented**: no pipeline answers it. Tenant admins and
+  developers get **Create pipeline**, which opens a new pipeline for the operation: the
   definition's first host, the operation's method and its path, after the
   base path, as a template, named after its `operationId`. Nothing is saved until you
   press **Create**, which is offered at once.
@@ -472,8 +473,8 @@ document leaves out, or a pipeline that matches any host or a pattern
 wider than the API (a health check, a catch-all "not found"). Press a
 name to open it.
 
-Tenant admins get **Add to the definition** beside a pipeline whose
-operations the document can take. A pipeline that cannot be added says
+Tenant admins and developers get **Add to the definition** beside a
+pipeline whose operations the document can take. A pipeline that cannot be added says
 why instead: it has no path template, exact path or method condition, or
 the document already has all its operations.
 
@@ -575,8 +576,8 @@ does not describe: it serves the document.
 
 ### Fixing drift
 
-Tenant admins get **Fix drifts** above the list when facts can be fixed,
-with how many. It walks through the drifting operations one at a time
+Tenant admins and developers get **Fix drifts** above the list when
+facts can be fixed, with how many. It walks through the drifting operations one at a time
 and, for each fact that differs, asks how to fix it: change the
 definition, change the pipeline, or leave it. Each answer says what it
 would do, and the suggested one, marked **suggested**, is already
@@ -915,8 +916,8 @@ every schema its document reached then.
 row in the list, a Workbench tab of its own), lists its saves, newest first, each with who made it and what it
 changed. Tick two and press **Compare Selected** to see what differs,
 the document's text line by line.
-Tenant admins can **Restore** a save: its document becomes the
-definition's again, as a save of its own; the name, settings and hosts
+Tenant admins and developers can **Restore** a save: its document
+becomes the definition's again, as a save of its own; the name, settings and hosts
 stay. Above the button, an opened save lists the schemas whose body
 differs today from the one it referred to, or that were deleted since,
 each with a **Restore** of its own that saves that schema's text again as

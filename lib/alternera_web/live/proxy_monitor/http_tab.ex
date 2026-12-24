@@ -496,6 +496,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:can_create_test, assigns[:can_create_test] == true)
     # Read by the page at mount and on a tenant change (PipelineWriteAccess).
     |> assign(:can_create_pipeline, assigns[:can_create_pipeline] == true)
+    |> assign(:is_tenant_admin, assigns[:is_tenant_admin] == true)
     |> sync_parent_masking_assigns(assigns)
   end
 

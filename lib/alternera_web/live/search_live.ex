@@ -44,6 +44,7 @@ defmodule AlterneraWeb.SearchLive do
   alias AlterneraWeb.Search.TableLayouts
   alias AlterneraWeb.Search.Targets
   alias AlterneraWeb.Search.TimeRangeFilters
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReplayItem
@@ -3718,6 +3719,8 @@ defmodule AlterneraWeb.SearchLive do
       :can_create_pipeline,
       PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
     )
+    # The replay modal's link to the auth profiles, on the tenant page.
+    |> assign(:is_tenant_admin, SystemsComponents.can_admin?(user, tenant_id, memberships))
   end
 
   defp load_and_filter_data(socket, opts \\ []) do

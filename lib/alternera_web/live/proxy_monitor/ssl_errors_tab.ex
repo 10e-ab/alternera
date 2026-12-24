@@ -11,8 +11,10 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   require Ash.Query
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Accounts.TenantRole
   alias Alternera.HostPattern
   alias Alternera.Partition.UUIDv7
+  alias Alternera.Policies.SuperAdminCheck
   alias Alternera.Proxy.CertificateError
   alias Alternera.Search.QueryBuilder
   alias Alternera.Settings
@@ -193,11 +195,11 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
     if socket.assigns[:extract_access_key] == key do
       socket
     else
-      access = PipelineWriteAccess.check(assigns.current_user, assigns.tenant_id)
+      access = extract_access(assigns.current_user, assigns.tenant_id)
 
       socket
       |> assign(:extract_access_key, key)
-      |> assign(:can_extract_certificate, PipelineWriteAccess.granted?(access))
+      |> assign(:can_extract_certificate, access == :granted)
     end
   end
 
@@ -1042,7 +1044,16 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
 
   defp notify_extract_cert_error(socket, {:refused, access}, _host, _port) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    PipelineWriteAccess.log_refusal("SSLErrorsTab extract_certificate", user, tenant_id, access)
+
+    reason =
+      if access == :denied,
+        do: "user is not a tenant admin",
+        else: "the user's role could not be determined"
+
+    Logger.warning(
+      "SSLErrorsTab extract_certificate refused for user #{inspect(user && user.id)} in tenant " <>
+        "#{inspect(tenant_id)}: #{reason}"
+    )
 
     notify_error(
       socket,
@@ -1101,14 +1112,30 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
 
   # Extracting opens a connection from the proxy host to the row's host and
   # port, and what it finds is saved as an upstream CA certificate, so it
-  # needs the role that save needs, settled before anything is dialled. The
-  # role is read again rather than taken from the assigns: leaving the menu
-  # item out stops nobody from pushing its event, and a role can change
-  # while the page is open.
+  # needs the role that save needs, the tenant admin's, settled before
+  # anything is dialled. The role is read again rather than taken from the
+  # assigns: leaving the menu item out stops nobody from pushing its event,
+  # and a role can change while the page is open.
   defp authorize_extract(user, tenant_id) do
-    case PipelineWriteAccess.check(user, tenant_id) do
+    case extract_access(user, tenant_id) do
       :granted -> :ok
       access -> {:error, {:refused, access}}
+    end
+  end
+
+  # `:unknown` when the membership could not be read (logged by TenantRole).
+  defp extract_access(nil, _tenant_id), do: :denied
+  defp extract_access(_user, nil), do: :denied
+
+  defp extract_access(user, tenant_id) do
+    if SuperAdminCheck.user?(user) do
+      :granted
+    else
+      case TenantRole.tenant_admin(user, tenant_id) do
+        {:ok, true} -> :granted
+        {:ok, false} -> :denied
+        {:error, _error} -> :unknown
+      end
     end
   end
 

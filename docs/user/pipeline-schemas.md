@@ -30,8 +30,8 @@ definition's schemas, and lists apart, under **Schemas not in a
 definition**, any schema saved without a namespace before every schema
 needed one.
 
-Tenant admins add a schema with **New schema** on a definition's
-**Schemas** tab, which puts it under that definition's namespace (you type
+Tenant admins and developers add a schema with **New schema** on a
+definition's **Schemas** tab, which puts it under that definition's namespace (you type
 the short name after it), and change one in its tab; everyone else sees
 it read-only. The schema's tab sits beside whatever else is open in the
 Workbench, and the JSON Schema editor takes the height the fields above
@@ -199,8 +199,8 @@ kept, with who made it.
 schema's row in the list, a Workbench tab of its own), lists the
 schema's saves, newest first, each with who made it and what it changed since the save
 before. Tick two saves and press **Compare Selected** to see what differs
-between them, the text line by line. Tenant admins can **Restore** a
-save: its text, description and labels become the schema's again, as a
+between them, the text line by line. Tenant admins and developers can
+**Restore** a save: its text, description and labels become the schema's again, as a
 save of their own, so the restore is in the history too and a changed
 text takes the next revision.
 The name stays. Everyone else sees the history without Restore. History

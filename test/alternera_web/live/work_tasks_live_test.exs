@@ -647,4 +647,59 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
              "Map the orders"
            )
   end
+
+  test "a developer changes, links and deletes a task that is not theirs", ctx do
+    pipeline =
+      Alternera.PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "orders-to-erp"
+      })
+
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{
+        title: "Map the orders",
+        intake_id: ctx.request.id,
+        assignee_user_id: ctx.admin.id
+      })
+
+    developer = member!(ctx, "developer")
+    viewer = member!(ctx, "log_viewer")
+
+    # A member who only reads gets the task as text, with nothing to link
+    # or delete.
+    conn = log_in_user(build_conn(), viewer)
+    {:ok, view, _html} = live(conn, "/work?list=tasks&whose=everyone&task=#{task.id}")
+    assert has_element?(view, "#work-tasks-task-title", "Map the orders")
+    refute has_element?(view, "#work-tasks-task-delete")
+    refute has_element?(view, "#work-tasks-task-pipelines-add")
+
+    conn = log_in_user(build_conn(), developer)
+    {:ok, view, _html} = live(conn, "/work?list=tasks&whose=everyone&task=#{task.id}")
+    assert has_element?(view, "#work-tasks-task-delete")
+
+    view |> element("#work-tasks-task-pipelines-add") |> render_click()
+
+    view
+    |> form("#work-tasks-task-pipelines-form", %{
+      "pipeline_id" => pipeline.id,
+      "from" => "1",
+      "to" => "1"
+    })
+    |> render_submit()
+
+    assert has_element?(view, "#work-tasks-task-pipeline-#{pipeline.id}", "Linked by hand")
+
+    view |> element("#work-tasks-task-delete") |> render_click()
+    assert {:ok, []} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: ctx.request.id})
+  end
+
+  defp member!(ctx, role) do
+    user = create_user()
+    create_membership(user, ctx.tenant, role)
+
+    Ash.update!(user, %{current_tenant_id: ctx.tenant.id},
+      action: :set_current_tenant,
+      authorize?: false
+    )
+  end
 end

@@ -1,9 +1,10 @@
 defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
   @moduledoc """
-  Importing a pipeline is a pipeline write, which needs the tenant admin
-  role. For any other member the import page leaves the file's pipelines out:
-  the Include row shows Pipelines unticked and disabled, ticking it by hand is
-  refused, and Apply writes no pipeline. A tenant admin is unaffected.
+  Importing a pipeline is a pipeline write, which needs the tenant admin or
+  developer role. For a log viewer the import page leaves the file's
+  pipelines out: the Include row shows Pipelines unticked and disabled,
+  ticking it by hand is refused, and Apply writes no pipeline. A tenant
+  admin and a developer are unaffected.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -56,7 +57,7 @@ defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
     |> Enum.map(& &1.name)
   end
 
-  for role <- ["log_viewer", "developer"] do
+  for role <- ["log_viewer"] do
     describe "a #{role}" do
       test "gets the file's pipelines unticked and disabled", %{conn: conn, tenant: tenant} do
         view = preview(conn, tenant, unquote(role))
@@ -91,9 +92,9 @@ defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
     end
   end
 
-  describe "a tenant admin" do
-    test "imports the file's pipelines", %{conn: conn, tenant: tenant} do
-      view = preview(conn, tenant, "tenant_admin")
+  for role <- ["tenant_admin", "developer"] do
+    test "a #{role} imports the file's pipelines", %{conn: conn, tenant: tenant} do
+      view = preview(conn, tenant, unquote(role))
 
       assert has_element?(view, "#import-include-pipelines[checked]")
       refute has_element?(view, "#import-include-pipelines[disabled]")
@@ -104,7 +105,9 @@ defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
       assert html =~ "Import Complete"
       assert pipeline_names(tenant) == ["Imported Pipeline"]
     end
+  end
 
+  describe "a tenant admin" do
     test "is refused at Apply once demoted, and no pipeline is written", %{
       conn: conn,
       tenant: tenant

@@ -80,9 +80,12 @@ defmodule AlterneraWeb.RequestLive.Builder do
   defp positive(minutes) when minutes > 0, do: {:ok, minutes}
   defp positive(_minutes), do: :error
 
-  @doc "Whether `user` builds `request`: its builder, or a tenant admin."
-  def builder?(%{status: :draft}, _user, _can_admin), do: false
-  def builder?(request, user, can_admin), do: can_admin or request.assignee_id == user.id
+  @doc """
+  Whether `user` builds `request`: its builder, or with `can_build` (a
+  tenant admin or a developer, `SystemsLive.Components.can_build?/3`) anyone's.
+  """
+  def builder?(%{status: :draft}, _user, _can_build), do: false
+  def builder?(request, user, can_build), do: can_build or request.assignee_id == user.id
 
   @doc "A section's review: `%{\"state\" => …}` or nil."
   def review(request, key), do: Map.get(request.review || %{}, key)

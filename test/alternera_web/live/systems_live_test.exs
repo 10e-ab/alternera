@@ -1252,6 +1252,62 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert {:ok, %{name: "ERP"}} = Systems.get(ctx.tenant.id, viewer, "erp")
   end
 
+  test "a developer writes systems, and leaves new people to the tenant admin", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    create_outbound_connection(ctx.tenant, %{host: "cdn.example"})
+    {:ok, sam} = People.create(ctx.tenant.id, ctx.admin, %{name: "Sam Cole"})
+
+    developer = create_user()
+    create_membership(developer, ctx.tenant, "developer")
+
+    developer =
+      Ash.update!(developer, %{current_tenant_id: ctx.tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+    conn = log_in_user(build_conn(), developer)
+
+    view = open(conn, "/systems")
+    assert has_element?(view, "#system-row-#{erp.id}")
+    assert has_element?(view, "#new-system")
+    assert has_element?(view, "#systems-import-link")
+    assert has_element?(view, "#unnamed-cdn\\.example button")
+
+    render_click(view, "ignore_host", %{"host" => "cdn.example"})
+    refute has_element?(view, "#unnamed-cdn\\.example")
+
+    view = open(conn, "/systems/erp")
+    assert has_element?(view, "#system-actions")
+    assert has_element?(view, "#system-open-rename")
+    assert has_element?(view, "#system-picture-setting")
+
+    render_hook(view, "inline_save", %{"field" => "what_it_is", "value" => "Runs the books."})
+    assert {:ok, %{what_it_is: "Runs the books."}} = Systems.get(ctx.tenant.id, developer, "erp")
+
+    # A part goes to someone who is in People; a new person is not offered,
+    # and a forged one is refused.
+    view = open(conn, "/systems/erp?tab=people")
+    view |> element("#system-add-person") |> render_click()
+    assert has_element?(view, "#system-person-form option[value='#{sam.id}']")
+    refute has_element?(view, "#system-person-form option[value=new]")
+    assert has_element?(view, "#system-person-admin-note")
+
+    render_submit(view, "add_person", %{
+      "who" => %{"person" => "new", "name" => "Kim Lind", "part" => "decides"}
+    })
+
+    assert has_element?(view, "#system-person-error", "Only a tenant admin adds a new person")
+    {:ok, people} = People.list(ctx.tenant.id, ctx.admin)
+    refute Enum.any?(people, &(&1.name == "Kim Lind"))
+
+    view
+    |> form("#system-person-form", %{"who" => %{"person" => sam.id, "part" => "decides"}})
+    |> render_submit()
+
+    assert has_element?(view, "#system-person-#{sam.id}", "Sam Cole")
+  end
+
   # The failed read itself is not injected (`Traffic.read/3` has no seam);
   # the callout both pages show for it is.
   test "the traffic error callout says the traffic could not be read" do

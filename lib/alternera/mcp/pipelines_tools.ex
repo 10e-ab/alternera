@@ -1952,14 +1952,13 @@ defmodule Alternera.Mcp.PipelinesTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
-    # Write operations: tenant_admin only
+    # Write operations: tenant_admin or developer
     policy action([
              :create_pipeline_release,
              :activate_pipeline_release,
              :promote_pipeline_release,
              :roll_back_pipeline_release,
              :discard_pipeline_release,
-             :set_pipeline_release_control,
              :create_pipeline,
              :create_pipeline_from_exchange,
              :update_pipeline,
@@ -1974,6 +1973,12 @@ defmodule Alternera.Mcp.PipelinesTools do
              :forget_pipeline_step_output,
              :use_recorded_pipeline_call
            ]) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
+    end
+
+    # Release control is a tenant setting (`Accounts.Tenant`), a tenant
+    # admin's as the other settings are.
+    policy action(:set_pipeline_release_control) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 

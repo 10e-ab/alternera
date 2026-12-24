@@ -27,8 +27,8 @@ are three, each including the one before it:
 | Role           | Label             | In short                                                        |
 |----------------|-------------------|-----------------------------------------------------------------|
 | `log_viewer`   | **Log Viewer**    | Reads recorded traffic, pipelines, tests and the lists          |
-| `developer`   | **Developer**    | Also creates and edits tests and variables                      |
-| `tenant_admin` | **Administrator** | Also pipelines and the tenant page: settings, members, clients, certificates |
+| `developer`   | **Developer**    | Also writes tests, variables, pipelines and what belongs to them (releases, API definitions, schemas, triggers, stores), systems, and anyone's requests and tasks |
+| `tenant_admin` | **Administrator** | Also the tenant page: settings, environments, members, clients, certificates; and people |
 
 A role is held in two places. A **membership** gives a user account its
 role in a tenant, and an **API key** carries a role of its own, which
@@ -54,12 +54,19 @@ roles; a dash means the surface does not offer it.
 | See [masked](recording.md#masking) values as recorded | `tenant_admin`, or **May see masked values** | the same | the same |
 | Replay an exchange                           | `developer`    | —              | —              |
 | Read pipelines                               | Any             | Any            | Any            |
-| Create, edit and delete pipelines            | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| Compile pipelines, choose the active version | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Create, edit and delete pipelines            | `developer`    | `developer`   | `developer`   |
+| Compile pipelines, choose the active version | `developer`    | `developer`   | `developer`   |
+| Create, activate and delete pipeline releases | `developer`   | `developer`   | `developer`   |
+| Switch release control                       | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Create, edit and delete API definitions      | `developer`    | `developer`   | `developer`   |
+| Write schemas, triggers and stores           | `developer`    | —              | `developer`   |
+| Create, edit and delete systems              | `developer`    | —              | `developer`   |
+| Change anyone's request or task, plan, assign | `developer`   | —              | `developer`   |
 | Read tests and their executions              | Any             | Any            | Any            |
 | Create, edit and delete tests                | `developer`    | `developer`   | `developer`   |
 | Read variables                               | `tenant_admin`  | Any            | Any            |
 | Create, edit and delete variables            | `tenant_admin`  | `developer`   | `developer`   |
+| Create, edit, reorder and delete environments | `tenant_admin` | `tenant_admin` | —              |
 | Read auth profiles                           | `tenant_admin`  | —              | Any            |
 | Create, edit and delete auth profiles        | `tenant_admin`  | —              | `tenant_admin` |
 | List clients                             | `tenant_admin`  | `developer`   | Any            |
@@ -71,7 +78,7 @@ roles; a dash means the surface does not offer it.
 | Add members, change a role, remove           | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Create, activate and delete certificates     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Export pipelines, tests and settings         | Any             | Any            | Any            |
-| Apply an import                              | What each imported resource demands | What each imported resource demands | `tenant_admin` |
+| Apply an import                              | What each imported resource demands | What each imported resource demands | `developer`, then what each imported resource demands |
 | Acknowledge a notification                   | Any             | Any            | `tenant_admin` |
 | Trigger a data cleanup                       | `tenant_admin`  | —              | `tenant_admin` |
 
@@ -515,8 +522,8 @@ address is already in use or is invalid. Each IP can only be assigned
 once."). Adding one therefore claims it: every connection from it that
 presents no credential is served as this client. So only a super admin
 adds an address, unless the installation has a single tenant and no
-`multi_tenant` licence; there the tenant's `tenant_admin` and
-`developer` members add addresses themselves. Otherwise a tenant's own
+`multi_tenant` licence; there the tenant's `tenant_admin`
+members add addresses themselves. Otherwise a tenant's own
 admins see the list, switch an address off and on and delete it, and
 read "Only a super admin can add an IP address on an installation with
 more than one tenant." where the input would be.

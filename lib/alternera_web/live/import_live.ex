@@ -3,6 +3,7 @@ defmodule AlterneraWeb.ImportLive do
 
   require Logger
 
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.ExportImport.Importer
   alias Alternera.Pipelines.VariableManifest
   alias AlterneraWeb.Components.VariableManifestForm
@@ -98,6 +99,7 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_schemas, true)
       |> assign(:include_api_definitions, true)
       |> assign(:include_resources, true)
+      |> assign(:can_import_resources, true)
       |> assign(:include_environments, true)
       |> assign(:include_variables, true)
       |> assign(:include_usage_plans, true)
@@ -167,20 +169,23 @@ defmodule AlterneraWeb.ImportLive do
          |> assign(:import_tenant_id, tenant.id)
          |> assign(:import_tenant_name, tenant.name)
          |> assign_pipeline_import_access(user, tenant.id, memberships)
-         |> assign_test_import_access(user, tenant.id, memberships)}
+         |> assign_test_import_access(user, tenant.id, memberships)
+         |> assign_resource_import_access(user, tenant.id, memberships)}
 
       {:error, reason} ->
         {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
     end
   end
 
-  # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
-  # anyone else the pipelines in a file are left out: the Include row shows them
-  # unticked and disabled, and Apply never hands them to the importer. A
-  # recipe's write needs the same role, and so does a registry schema's and
-  # a resource package's record's, so their ticks follow the pipelines'.
-  # The file's tests are gated the same way (`assign_test_import_access/4`);
-  # its settings are governed by their own policies.
+  # Importing a pipeline is a pipeline write, which needs the tenant admin or
+  # developer role. For anyone else the pipelines in a file are left out: the
+  # Include row shows them unticked and disabled, and Apply never hands them
+  # to the importer. A recipe's write needs the same role, and so does a
+  # registry schema's and an API definition's, so their ticks follow the
+  # pipelines'. The file's tests are gated the same way
+  # (`assign_test_import_access/4`), and a resource package's records by
+  # the tenant admin role (`assign_resource_import_access/4`); its settings
+  # are governed by their own policies.
   defp assign_pipeline_import_access(socket, user, tenant_id, memberships) do
     can_import_pipelines =
       PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
@@ -194,7 +199,40 @@ defmodule AlterneraWeb.ImportLive do
       :include_api_definitions,
       can_import_pipelines and socket.assigns.include_api_definitions
     )
-    |> assign(:include_resources, can_import_pipelines and socket.assigns.include_resources)
+  end
+
+  # A resource package's record is the tenant admin's to write
+  # (`ResourcePolicy`), a super admin's with the licensed bypass. For anyone
+  # else the file's records are left out, as its pipelines are for a member
+  # below developer.
+  defp assign_resource_import_access(socket, user, tenant_id, memberships) do
+    can_import_resources = resource_writer?(user, tenant_id, memberships)
+
+    socket
+    |> assign(:can_import_resources, can_import_resources)
+    |> assign(:include_resources, can_import_resources and socket.assigns.include_resources)
+  end
+
+  # A failed read is logged by `EffectiveRole` and answers no.
+  defp resource_writer?(user, tenant_id, memberships \\ nil) do
+    match?(
+      {:ok, role} when role in [:super_admin, :tenant_admin],
+      EffectiveRole.fetch(user, tenant_id, memberships)
+    )
+  end
+
+  defp refuse_resource_import(socket, event) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    Logger.warning(
+      "ImportLive #{event} refused: user #{user.id} is no tenant admin of tenant " <>
+        "#{tenant_id} and may not import resource records"
+    )
+
+    socket
+    |> assign(:can_import_resources, false)
+    |> assign(:include_resources, false)
+    |> assign(:error, "You don't have permission to import resource records")
   end
 
   defp refuse_pipeline_import(socket, event, access) do
@@ -207,13 +245,12 @@ defmodule AlterneraWeb.ImportLive do
     |> assign(:include_recipes, false)
     |> assign(:include_schemas, false)
     |> assign(:include_api_definitions, false)
-    |> assign(:include_resources, false)
     |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
   # Importing a test is a test write, which needs the tenant admin or
   # developer role. For anyone else the tests in a file are left out, as its
-  # pipelines are for anyone but a tenant admin.
+  # pipelines are.
   defp assign_test_import_access(socket, user, tenant_id, memberships) do
     can_import_tests =
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
@@ -654,7 +691,7 @@ defmodule AlterneraWeb.ImportLive do
                   title={
                     if(@can_import_pipelines,
                       do: nil,
-                      else: "Importing pipelines needs the tenant admin role"
+                      else: "Importing pipelines needs the developer role"
                     )
                   }
                 >
@@ -673,7 +710,7 @@ defmodule AlterneraWeb.ImportLive do
                     id="import-pipelines-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
-                    (needs the tenant admin role)
+                    (needs the developer role)
                   </span>
                 </label>
                 <label :if={has_settings} class="inline-flex items-center gap-1.5 cursor-pointer">
@@ -686,7 +723,7 @@ defmodule AlterneraWeb.ImportLive do
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
                 </label>
-                <%!-- A recipe's write needs the tenant admin role, as a
+                <%!-- A recipe's write needs the developer role, as a
                      pipeline's does. --%>
                 <label
                   :if={has_recipes}
@@ -700,7 +737,7 @@ defmodule AlterneraWeb.ImportLive do
                   title={
                     if(@can_import_pipelines,
                       do: nil,
-                      else: "Importing recipes needs the tenant admin role"
+                      else: "Importing recipes needs the developer role"
                     )
                   }
                 >
@@ -719,10 +756,10 @@ defmodule AlterneraWeb.ImportLive do
                     id="import-recipes-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
-                    (needs the tenant admin role)
+                    (needs the developer role)
                   </span>
                 </label>
-                <%!-- A schema's write needs the tenant admin role too. The
+                <%!-- A schema's write needs the developer role too. The
                      schemas are written before the pipelines that refer to
                      them. --%>
                 <label
@@ -737,7 +774,7 @@ defmodule AlterneraWeb.ImportLive do
                   title={
                     if(@can_import_pipelines,
                       do: nil,
-                      else: "Importing schemas needs the tenant admin role"
+                      else: "Importing schemas needs the developer role"
                     )
                   }
                 >
@@ -756,7 +793,7 @@ defmodule AlterneraWeb.ImportLive do
                     id="import-schemas-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
-                    (needs the tenant admin role)
+                    (needs the developer role)
                   </span>
                 </label>
                 <%!-- Written after the schemas their documents refer to. --%>
@@ -772,7 +809,7 @@ defmodule AlterneraWeb.ImportLive do
                   title={
                     if(@can_import_pipelines,
                       do: nil,
-                      else: "Importing API definitions needs the tenant admin role"
+                      else: "Importing API definitions needs the developer role"
                     )
                   }
                 >
@@ -788,18 +825,18 @@ defmodule AlterneraWeb.ImportLive do
                   <span class="text-sm text-gray-700 dark:text-gray-300">API definitions</span>
                 </label>
                 <%!-- The resource packages' records: a record's write needs
-                     the tenant admin role, as a pipeline's does. --%>
+                     the tenant admin role. --%>
                 <label
                   :if={has_resources}
                   class={[
                     "inline-flex items-center gap-1.5",
-                    if(@can_import_pipelines,
+                    if(@can_import_resources,
                       do: "cursor-pointer",
                       else: "cursor-not-allowed opacity-60"
                     )
                   ]}
                   title={
-                    if(@can_import_pipelines,
+                    if(@can_import_resources,
                       do: nil,
                       else: "Importing resource records needs the tenant admin role"
                     )
@@ -809,14 +846,14 @@ defmodule AlterneraWeb.ImportLive do
                     id="import-include-resources"
                     type="checkbox"
                     checked={@include_resources}
-                    disabled={not @can_import_pipelines}
+                    disabled={not @can_import_resources}
                     phx-click="toggle_include"
                     phx-value-group="resources"
                     class="alternera-check"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Resources</span>
                   <span
-                    :if={not @can_import_pipelines}
+                    :if={not @can_import_resources}
                     id="import-resources-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
@@ -1711,12 +1748,10 @@ defmodule AlterneraWeb.ImportLive do
   def handle_event("toggle_include", %{"group" => "resources"}, socket) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
-    case PipelineWriteAccess.check(user, tenant_id) do
-      :granted ->
-        {:noreply, assign(socket, :include_resources, !socket.assigns.include_resources)}
-
-      access ->
-        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
+    if resource_writer?(user, tenant_id) do
+      {:noreply, assign(socket, :include_resources, !socket.assigns.include_resources)}
+    else
+      {:noreply, refuse_resource_import(socket, "toggle_include")}
     end
   end
 
@@ -1866,8 +1901,10 @@ defmodule AlterneraWeb.ImportLive do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
     # Read again: the roles can have changed since the page resolved them. A
-    # refusal unticks Pipelines (and Recipes, the same role) or Tests, so
-    # applying once more imports the rest.
+    # refusal unticks Pipelines (and Recipes, the same role), Tests or
+    # Resources, so applying once more imports the rest.
+    resources_refused? = resources_refused?(socket.assigns, user, tenant_id)
+
     pipeline_access =
       if pipeline_role_needed?(socket.assigns), do: PipelineWriteAccess.check(user, tenant_id)
 
@@ -1891,15 +1928,31 @@ defmodule AlterneraWeb.ImportLive do
       tests_refused? ->
         {:noreply, refuse_test_import(socket, "apply_import", test_access)}
 
+      resources_refused? ->
+        {:noreply, refuse_resource_import(socket, "apply_import")}
+
       true ->
         apply_import(socket, variables)
     end
   end
 
-  # The groups whose write needs the pipelines' tenant admin role.
+  defp resources_refused?(assigns, user, tenant_id) do
+    assigns.include_resources and file_has_resources?(assigns.preview) and
+      not resource_writer?(user, tenant_id)
+  end
+
+  # Whether the previewed file carries resource records: the Resources tick
+  # starts ticked whatever the file holds.
+  defp file_has_resources?(%{summary: summary}),
+    do: Map.get(summary, :resources, %{}) != %{}
+
+  defp file_has_resources?(_preview), do: false
+
+  # The groups whose write needs the pipelines' role (tenant admin or
+  # developer).
   defp pipeline_role_needed?(assigns) do
     assigns.include_pipelines or assigns.include_recipes or assigns.include_schemas or
-      assigns.include_api_definitions or assigns.include_resources
+      assigns.include_api_definitions
   end
 
   defp apply_import(socket, variables) do

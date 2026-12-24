@@ -11,11 +11,11 @@
   active_section={:specs}
 >
   <div :if={@request} class="alternera-page" id="request-page">
-    <% editable = can_edit?(@request, @current_user, @can_admin) %>
+    <% editable = can_edit?(@request, @current_user, @can_build) %>
     <% missing = missing(@view) %>
     <% submittable =
       Alternera.Intakes.Flow.submittable?(@request.status) and
-        (@can_admin or requester?(@request, @current_user)) %>
+        (@can_build or requester?(@request, @current_user)) %>
     <% systems = request_systems(@view, @registry, @deciders) %>
     <% names = system_names(@registry) %>
     <% all_fields = fields(@request) %>
@@ -37,7 +37,7 @@
     } %>
     <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
-    <% builder = Builder.builder?(@request, @current_user, @can_admin) %>
+    <% builder = Builder.builder?(@request, @current_user, @can_build) %>
     <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
     <.page_crumbs items={[
       {"Specs", href.("/specs")},
@@ -57,7 +57,7 @@
       <:help><.help_link topic={:request_page} /></:help>
       <:actions>
         <button
-          :if={builder and @can_admin and @request.status == :submitted}
+          :if={builder and @can_build and @request.status == :submitted}
           type="button"
           id="request-decline"
           class="alternera-btn alternera-btn-danger-outline"
@@ -68,7 +68,7 @@
           Decline
         </button>
         <button
-          :if={builder and @can_admin and @request.status == :submitted}
+          :if={builder and @can_build and @request.status == :submitted}
           type="button"
           id="request-approve"
           class="alternera-btn alternera-btn-primary"
@@ -85,7 +85,7 @@
           Approve
         </button>
         <button
-          :if={builder and @can_admin and @request.status == :approved}
+          :if={builder and @can_build and @request.status == :approved}
           type="button"
           id="request-start-building"
           class="alternera-btn alternera-btn-primary"
@@ -114,7 +114,7 @@
               Download as Markdown
             </a>
           </:group>
-          <:group :if={@can_admin and Alternera.Intakes.Flow.next(@request.status) != []}>
+          <:group :if={@can_build and Alternera.Intakes.Flow.next(@request.status) != []}>
             <button
               :for={
                 to <-
@@ -129,7 +129,7 @@
               Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
             </button>
           </:group>
-          <:group :if={@can_admin}>
+          <:group :if={@can_build}>
             <button
               type="button"
               id="delete-request"
@@ -168,7 +168,7 @@
       </span>
       <span class="inline-flex items-center gap-1.5" id="request-builder">
         Builder
-        <%= if @can_admin do %>
+        <%= if @can_build do %>
           <.inline_pick
             id="request-assignee"
             field="assignee"
@@ -469,7 +469,7 @@
                 tenant_id={@tenant_id}
                 tenant_query={@tenant_query}
                 current_user={@current_user}
-                can_admin={@can_admin}
+                can_admin={@can_build}
               />
             </section>
 
@@ -923,7 +923,7 @@
                       id="handover-send"
                       class="alternera-btn alternera-btn-primary alternera-btn-sm"
                       disabled={
-                        not @can_admin or @request.status not in [:approved, :in_progress]
+                        not @can_build or @request.status not in [:approved, :in_progress]
                       }
                     >
                       Hand over and mark as built
@@ -1148,6 +1148,7 @@
                 tenant_query={@tenant_query}
                 current_user={@current_user}
                 can_admin={@can_admin}
+                can_build={@can_build}
                 request={@request}
                 label="this request"
               />
@@ -1398,7 +1399,7 @@
                   </form>
                 </div>
               </div>
-              <%= if @can_admin and missing_yes != [] and not Enum.any?(missing_yes, & &1.required) do %>
+              <%= if @can_build and missing_yes != [] and not Enum.any?(missing_yes, & &1.required) do %>
                 <div class="alternera-card-foot" style="display:block">
                   <button
                     :if={not @waiving}

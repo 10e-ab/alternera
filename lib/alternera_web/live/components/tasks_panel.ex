@@ -31,6 +31,12 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
   step in the browser's history, and the panel follows `open_task` as it
   changes: Back closes a task, or opens the one before it. Without a
   `uri` it opens and closes in place.
+
+  `can_admin` is whether the reader may change, link and delete a task
+  that is not theirs. `Work.Task` and `Work.PipelineChange` allow that to a
+  tenant admin and a developer, so the hosts that know the developer pass
+  `SystemsLive.Components.can_build?/3`; a host that passes only its admin
+  gate shows a developer less than the policy allows, never more.
   """
 
   use AlterneraWeb, :live_component

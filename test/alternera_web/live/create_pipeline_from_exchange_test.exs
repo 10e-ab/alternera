@@ -2,7 +2,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
   @moduledoc """
   "Create Pipeline" on a recorded exchange opens a new pipeline's flow on a
   pipeline seeded from that exchange, and writes nothing. Writing a pipeline
-  needs the tenant admin role: in the monitor's HTTP tab and on the Search
+  needs the tenant admin or the developer role: in the monitor's HTTP tab and on the Search
   page anyone else gets a row menu without the item, and the event is
   refused when it is pushed by hand. A pipeline acts on the request, so the
   item is offered for an exchange without a response too.
@@ -122,7 +122,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
     end
   end
 
-  for role <- ["log_viewer", "developer"] do
+  for role <- ["log_viewer"] do
     describe "a #{role}" do
       setup %{conn: conn, tenant: tenant} do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}

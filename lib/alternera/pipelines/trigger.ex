@@ -19,7 +19,7 @@ defmodule Alternera.Pipelines.Trigger do
   lease, the counters, the last runs) is its `Pipelines.TriggerState`, so
   that a run never writes the row a release, an export or a compare reads.
 
-  Writing one takes `tenant_admin`, as a pipeline does.
+  Writing one takes `tenant_admin` or `developer`, as a pipeline does.
   """
 
   use Ash.Resource,
@@ -161,17 +161,18 @@ defmodule Alternera.Pipelines.Trigger do
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role == :tenant_admin and disabled == false
+                       user_id == ^actor(:id) and role in [:tenant_admin, :developer] and
+                         disabled == false
                      )
                    )
     end

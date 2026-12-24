@@ -2079,7 +2079,8 @@ this tenant** that fills the editor from the entry. Three MCP tools work on the 
 `Mcp.RecipeTools`: `list_recipes` (the tenant's, stale ones marked,
 then the shipped), `save_recipe` (texts, or `pipeline_id` for a stored
 pipeline's text and stored tests, through `RecipeCheck`) and
-`delete_recipe`; reads for any role, writes for `tenant_admin`. Of the
+`delete_recipe`; reads for any role, writes for `tenant_admin` and
+`developer`. Of the
 three the assistant is offered only `save_recipe`, and its call waits
 for the user's card (`ToolScope.needs_card/0`): it finds recipes
 through `get_pipeline_guide`, and a delete is left to a person.
@@ -7527,7 +7528,8 @@ History draws on the canvas.
 
 `Pipelines.ReleaseApi` is the same operations for the JSON:API
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
-and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin. It refuses Activate
+and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin or a
+developer (the `api_*` actions' policy). It refuses Activate
 without release control. `ReleaseApi.set_control/2`
 (`POST …/control`, `set_pipeline_release_control`) switches release control as
 the tab's switch does, only when given and different. Each release it answers
@@ -9035,7 +9037,8 @@ new key must pass `ApiExample.valid_new_key?/1`, the example tab's rule,
 while a stored one keeps the name an imported document gave it; an
 `expected_updated_at` makes it a locked save, refused when the example
 was saved since) and `delete_api_example`, readable by `tenant_admin`,
-`developer` and `log_viewer` keys and writable by `tenant_admin`;
+`developer` and `log_viewer` keys and writable by `tenant_admin` and
+`developer`;
 `get_api_definition` adds the keys by operation. Saves and deletes ask
 first in the assistant (`Assistant.ToolScope`).
 
@@ -9510,7 +9513,7 @@ wizard and three MCP tools of `Mcp.ApiDefinitionTools` call it:
 `edit`), `check_api_definition_drift_fixes` (`check/3`) and
 `apply_api_definition_drift_fixes` (`save/4` with `allow_failing_tests`
 and `force`, no `updated_at`s: the plan is made from what is stored when
-the tool runs). The apply is a tenant admin's and asks first in the
+the tool runs). The apply is a tenant admin's or a developer's and asks first in the
 assistant (`Assistant.ToolScope`'s writes); the other two are read-only.
 
 [[body-transformations]]
@@ -12393,8 +12396,8 @@ Its store access is narrower than a Script step's: `MockScript` hands
 `secret_stores?: false`, so `store.put`, `store.update` and
 `store.delete` fail the script with `store_refused`, and so do
 `store.get` and `store.list` on a store the tenant marked secret
-(`Plugin.Provisional.Store.secret?/2`). A developer writes the script;
-the stores belong to the tenant admin's pipelines, and what the script
+(`Plugin.Provisional.Store.secret?/2`). A test's script is not a pipeline:
+the stores belong to the tenant's pipelines, and what the script
 reads becomes a response its author is shown, recorded as any response
 is. A run that still reports a secret read (`{:secret_read, _}`) is
 answered as a failed script, never served.

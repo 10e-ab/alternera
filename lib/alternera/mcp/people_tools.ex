@@ -6,7 +6,8 @@ defmodule Alternera.Mcp.PeopleTools do
 
   Each tool runs as the key's user under the records' own policies
   (`Landscape.Person`, `SystemRole`), through `Landscape.People` as the
-  People pages do: every role reads, a tenant admin writes.
+  People pages do: every role reads, a tenant admin writes a person, and a
+  tenant admin or a developer a person's part in a system.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -230,8 +231,14 @@ defmodule Alternera.Mcp.PeopleTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
-    policy action([:create_person, :update_person, :delete_person, :set_person_part]) do
+    policy action([:create_person, :update_person, :delete_person]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
+    # A person's part in a system is the system's record (`SystemRole`),
+    # which a developer writes as the rest of a system.
+    policy action(:set_person_part) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

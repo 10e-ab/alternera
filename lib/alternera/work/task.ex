@@ -15,7 +15,7 @@ defmodule Alternera.Work.Task do
   the tasks it waits on (`waits_on_ids`, in its own tenant; the tasks it blocks are those that wait on it). Its
   comments and what happened to it are `Work.TaskEntry` rows.
 
-  Every member of the tenant reads the tasks and adds one; a tenant admin,
+  Every member of the tenant reads the tasks and adds one; a tenant admin, a developer,
   the task's user or the task's creator changes or deletes it. A key is
   held to its own role.
   """
@@ -165,7 +165,7 @@ defmodule Alternera.Work.Task do
                        exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
                    )
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
   end
 

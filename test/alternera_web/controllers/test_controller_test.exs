@@ -507,7 +507,7 @@ defmodule AlterneraWeb.TestControllerTest do
       assert response.status == 200, response.resp_body
     end
 
-    test "a developer key mints identities but cannot change tenant settings", %{
+    test "a developer key mints identities and compiles but cannot change tenant settings", %{
       conn: conn,
       tenant: tenant
     } do
@@ -516,7 +516,17 @@ defmodule AlterneraWeb.TestControllerTest do
       settings = post(conn, "/api/test/tenants/#{tenant.id}/passthrough/clear", %{})
       mint = post(conn, "/api/test/tenants/#{tenant.id}/test-identities", %{})
 
+      compiled =
+        post(conn, "/api/test/pipelines/deactivate-compiled", %{"tenant_id" => tenant.id})
+
+      pause =
+        post(conn, "/api/test/rate-limiting/pause", %{
+          "tenant_id" => tenant.id,
+          "traffic_type" => "http"
+        })
+
       assert {settings.status, mint.status} == {403, 200}
+      assert {compiled.status, pause.status} == {200, 403}
       assert Jason.decode!(settings.resp_body)["error"] == "Insufficient role"
     end
 
@@ -613,7 +623,7 @@ defmodule AlterneraWeb.TestControllerTest do
       user = create_user()
       membership = create_membership(user, tenant, :tenant_admin)
       key = create_api_key(user, tenant, %{role: :tenant_admin})
-      Ash.update!(membership, %{role: :developer}, authorize?: false)
+      Ash.update!(membership, %{role: :log_viewer}, authorize?: false)
 
       response =
         conn

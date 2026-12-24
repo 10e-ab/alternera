@@ -831,11 +831,11 @@ defmodule Alternera.LicensingEnforcementTest do
       end)
     end
 
-    test "destroying an environment stays allowed for developer when disabled", %{
+    test "destroying an environment stays allowed for a tenant admin when disabled", %{
       tenant: tenant
     } do
       user = TestHelpers.create_user()
-      TestHelpers.create_membership(user, tenant, "developer")
+      TestHelpers.create_membership(user, tenant, "tenant_admin")
 
       {:ok, env} =
         Environment

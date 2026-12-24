@@ -289,7 +289,7 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
     end
 
     policy action(:save_pipeline_changes) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     policy action(:create_pipeline_tests_from_traffic) do

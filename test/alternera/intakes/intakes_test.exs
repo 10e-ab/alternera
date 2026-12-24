@@ -209,18 +209,24 @@ defmodule Alternera.Intakes.IntakesTest do
       assert length(version.fields) == length(@fields)
     end
 
-    for role <- ["log_viewer", "developer"] do
-      test "a #{role} reads types and cannot change them", ctx do
-        type = type!(ctx)
-        reader = member(ctx.tenant, unquote(role))
-        assert {:ok, [_ | _]} = Types.list(ctx.tenant.id, reader)
+    test "a log_viewer reads types and cannot change them", ctx do
+      type = type!(ctx)
+      reader = member(ctx.tenant, "log_viewer")
+      assert {:ok, [_ | _]} = Types.list(ctx.tenant.id, reader)
 
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 Types.save(type, reader, %{name: "X"}, nil)
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Types.save(type, reader, %{name: "X"}, nil)
 
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 Types.create(ctx.tenant.id, reader, %{key: "x", name: "X"}, @fields)
-      end
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Types.create(ctx.tenant.id, reader, %{key: "x", name: "X"}, @fields)
+    end
+
+    test "a developer changes a type and makes one", ctx do
+      type = type!(ctx)
+      developer = member(ctx.tenant, "developer")
+
+      assert {:ok, %{name: "X"}, _version} = Types.save(type, developer, %{name: "X"}, nil)
+      assert {:ok, _} = Types.create(ctx.tenant.id, developer, %{key: "x", name: "X"}, @fields)
     end
   end
 
@@ -297,15 +303,31 @@ defmodule Alternera.Intakes.IntakesTest do
       assert {:ok, [_]} = Submissions.list(ctx.tenant.id, viewer)
     end
 
-    for role <- ["log_viewer", "developer"] do
-      test "a #{role} cannot move, assign or decline even their own intake", ctx do
-        type = type!(ctx)
-        user = member(ctx.tenant, unquote(role))
-        intake = submitted!(ctx, user, type)
+    test "a log_viewer cannot move, assign or decline even their own intake", ctx do
+      type = type!(ctx)
+      user = member(ctx.tenant, "log_viewer")
+      intake = submitted!(ctx, user, type)
 
-        assert {:error, %Ash.Error.Forbidden{}} = Submissions.transition(intake, user, :approved)
-        assert {:error, %Ash.Error.Forbidden{}} = Submissions.assign(intake, user, user.id)
-      end
+      assert {:error, %Ash.Error.Forbidden{}} = Submissions.transition(intake, user, :approved)
+      assert {:error, %Ash.Error.Forbidden{}} = Submissions.assign(intake, user, user.id)
+    end
+
+    test "a developer edits, assigns, moves and deletes someone else's intake", ctx do
+      type = type!(ctx)
+      developer = member(ctx.tenant, "developer")
+      intake = submitted!(ctx, ctx.admin, type)
+
+      assert {:ok, intake} = Submissions.assign(intake, developer, developer.id)
+      assert {:ok, intake} = Submissions.transition(intake, developer, :approved)
+      assert intake.status == :approved
+      assert :ok = Submissions.delete(intake, developer)
+    end
+
+    test "a developer edits another user's draft", ctx do
+      type = type!(ctx)
+      developer = member(ctx.tenant, "developer")
+      intake = start!(ctx, ctx.admin, type)
+      assert {:ok, _} = Submissions.save(intake, developer, %{title: "Clearer title"})
     end
 
     test "a tenant admin edits another user's draft", ctx do

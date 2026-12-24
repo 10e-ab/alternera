@@ -11,8 +11,8 @@ defmodule Alternera.Work.PipelineChange do
   no task or the wrong one. The pipeline's versions are its history and
   are never edited: the link is kept apart from them.
 
-  Every member reads them; a tenant admin, who edits pipelines, links and
-  unlinks.
+  Every member reads them; a tenant admin or a developer, who edit
+  pipelines, links and unlinks.
   """
 
   use Ash.Resource,
@@ -80,8 +80,8 @@ defmodule Alternera.Work.PipelineChange do
     end
 
     policy action([:link, :unlink]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action(:record_save) do

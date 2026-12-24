@@ -4215,8 +4215,9 @@ defmodule Alternera.ExportImport.Importer do
   defp lend_schemas(parsed, _tenant_id, _mode), do: parsed
 
   # The preview's lend: with the pipelines left out (`include_pipelines:
-  # false`, a developer's import) the schemas left out are lent too, since
-  # a pipeline that is not written cannot miss one; only what is written is
+  # false`, the import of a member below developer) the schemas left out
+  # are lent too, since a pipeline that is not written cannot miss one;
+  # only what is written is
   # checked against what the import leaves out.
   defp lend_schemas_previewed(parsed, left_out, tenant_id, mode, opts) do
     if Keyword.get(opts, :include_pipelines, true) or left_out.schemas == [] do

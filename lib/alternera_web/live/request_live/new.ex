@@ -210,7 +210,11 @@ defmodule AlterneraWeb.RequestLive.New do
   defp start(%{assigns: %{type_id: nil}} = socket, _title, _text),
     do:
       {:noreply,
-       assign(socket, :error, "There is no request type to start from. A tenant admin adds one.")}
+       assign(
+         socket,
+         :error,
+         "There is no request type to start from. A tenant admin or a developer adds one."
+       )}
 
   defp start(socket, title, text) do
     case picked_spec(socket.assigns.specs, socket.assigns.spec_name) do

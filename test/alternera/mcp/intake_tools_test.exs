@@ -213,6 +213,48 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     end
   end
 
+  test "a developer edits another's intake, moves, assigns, links and writes a form", ctx do
+    developer = TestHelpers.member_with_key(ctx.tenant, :developer)
+
+    {:ok, %{id: id}} =
+      run(
+        :start_request,
+        %{
+          type: "request",
+          title: "Admin's",
+          answers: %{"purpose" => "Sync", "trigger" => "Event"}
+        },
+        ctx.tenant,
+        ctx.admin
+      )
+
+    assert {:ok, %{title: "Ours"}} =
+             run(:update_request, %{request: id, title: "Ours"}, ctx.tenant, developer)
+
+    {:ok, _} = run(:submit_request, %{request: id}, ctx.tenant, ctx.admin)
+
+    assert {:ok, %{status: :approved}} =
+             run(:change_request_status, %{request: id, to: :approved}, ctx.tenant, developer)
+
+    assert {:ok, %{assignee_id: assignee}} =
+             run(:assign_request, %{request: id, assignee: "me"}, ctx.tenant, developer)
+
+    assert assignee == developer.id
+
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
+
+    assert {:ok, _} =
+             run(
+               :link_request,
+               %{request: id, kind: :pipeline, target: pipeline.id},
+               ctx.tenant,
+               developer
+             )
+
+    assert {:ok, _} =
+             run(:save_request_type, %{name: "Mine", fields: @fields}, ctx.tenant, developer)
+  end
+
   test "a tenant admin moves, assigns and links; the Markdown names it all", ctx do
     {:ok, %{id: id}} =
       run(
