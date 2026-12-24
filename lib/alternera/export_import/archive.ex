@@ -80,7 +80,7 @@ defmodule Alternera.ExportImport.Archive do
   environments, variables, reverse sites and clients, and its systems
   and dismissed hosts (format version 19), each written to
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
-  them.
+  them, the Export page the ticked groups, systems and people.
 
   `intake_records:` (default none) is `%{request_types: [document],
   requests: [document]}` from `IntakeRecords.export/2` (format version 22),
@@ -95,6 +95,8 @@ defmodule Alternera.ExportImport.Archive do
   `alerts/<id>.yaml`, and with them `alert_entries:`, the Solved before
   entries, written to `alert_entries/<id>.yaml`. Export All passes
   `alert_rules:` from it in any case, written to `alert_rules/<rule>.yaml`.
+  The Export page passes of all these what is ticked: the requests,
+  systems and people with what belongs to them, and the groups.
 
   `resource_records:` (default none) are the documents
   `ResourceRecords.export/1` writes (format version 18), one per hosted

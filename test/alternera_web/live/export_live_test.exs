@@ -176,4 +176,116 @@ defmodule AlterneraWeb.ExportLiveTest do
     assert contents.settings == nil
     assert [%{"value" => "https://dev.example"}] = contents.meta["requires"]["variables"]
   end
+
+  describe "requests, systems, people and the other groups" do
+    alias Alternera.Intakes.Submissions
+    alias Alternera.Intakes.Types
+    alias Alternera.Landscape.People
+    alias Alternera.Landscape.Systems
+
+    setup ctx do
+      fields = [%{"key" => "purpose", "label" => "Purpose", "type" => "long_text"}]
+
+      {:ok, type} =
+        Types.create(ctx.tenant.id, ctx.admin, %{key: "request", name: "Request"}, fields)
+
+      {:ok, request} = Submissions.start(ctx.tenant.id, ctx.admin, type.id, "Orders to ERP", %{})
+      {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, ctx.two.id)
+      {:ok, erp} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"})
+      {:ok, sam} = People.create(ctx.tenant.id, ctx.admin, %{name: "Sam Cole"})
+      {:ok, _role} = People.set_part(sam, erp, ctx.admin, :decides)
+
+      %{request: request, erp: erp, sam: sam}
+    end
+
+    test "a ticked request is posted, names its type and brings its pipeline",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
+
+      refute has_element?(view, "input[name='requests[]']")
+      # A list, so that the pipelines' rows show whatever group they are in.
+      render_click(view, "pipeline_view", %{"view" => "list"})
+      view |> element("#export-request-#{ctx.request.id}-pick") |> render_click()
+
+      assert has_element?(view, "input[name='requests[]'][value='#{ctx.request.id}']")
+      assert has_element?(view, "#export-requests-types", "Request")
+      assert has_element?(view, "input[name='pipelines[]'][value='#{ctx.two.id}']")
+      assert has_element?(view, "#export-pipeline-#{ctx.two.id}-linked", "Orders to ERP")
+      refute has_element?(view, "#export-pipeline-#{ctx.two.id}-called")
+      refute has_element?(view, "#export-download[disabled]")
+
+      # The linked pipeline can be unticked, as a called one can.
+      view |> element("#export-pipeline-#{ctx.two.id}-pick") |> render_click()
+      refute has_element?(view, "input[name='pipelines[]']")
+
+      view |> element("#export-requests-all") |> render_click()
+      refute has_element?(view, "input[name='requests[]']")
+    end
+
+    test "systems and people are ticked one by one, a part in an unticked system named",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
+
+      view |> element("#export-person-#{ctx.sam.id}-pick") |> render_click()
+      assert has_element?(view, "input[name='people[]'][value='#{ctx.sam.id}']")
+      assert has_element?(view, "#export-missing-systems", "ERP")
+      refute has_element?(view, "#export-download[disabled]")
+
+      view |> element("#export-systems-all") |> render_click()
+      assert has_element?(view, "input[name='systems[]'][value='#{ctx.erp.id}']")
+      refute has_element?(view, "#export-missing-systems")
+
+      view |> element("#export-system-#{ctx.erp.id}-pick") |> render_click()
+      refute has_element?(view, "input[name='systems[]']")
+
+      view |> element("#export-people-all") |> render_click()
+      refute has_element?(view, "input[name='people[]']")
+      assert has_element?(view, "#export-download[disabled]")
+    end
+
+    test "the other groups are ticked one by one or all, and alone enable Download",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
+
+      for group <- ~w(environments variables reverse_sites clients dismissed_hosts
+                      request_types alerts alert_rules) do
+        assert has_element?(view, "#export-group-#{group}-pick")
+      end
+
+      refute has_element?(view, "#export-group-systems-pick")
+      refute has_element?(view, "input[name='groups[]']")
+
+      view |> element("#export-group-alerts-pick") |> render_click()
+      assert has_element?(view, "input[name='groups[]'][value='alerts']")
+      refute has_element?(view, "input[name='groups[]'][value='alert_rules']")
+      refute has_element?(view, "#export-download[disabled]")
+
+      view |> element("#export-groups-all") |> render_click()
+      assert has_element?(view, "input[name='groups[]'][value='environments']")
+      assert has_element?(view, "input[name='groups[]'][value='request_types']")
+
+      view |> element("#export-groups-all") |> render_click()
+      refute has_element?(view, "input[name='groups[]']")
+      assert has_element?(view, "#export-download[disabled]")
+    end
+
+    test "?select=everything ticks them all", %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export?select=everything")
+
+      assert has_element?(view, "input[name='requests[]'][value='#{ctx.request.id}']")
+      assert has_element?(view, "input[name='systems[]'][value='#{ctx.erp.id}']")
+      assert has_element?(view, "input[name='people[]'][value='#{ctx.sam.id}']")
+      assert has_element?(view, "input[name='groups[]'][value='alert_rules']")
+      assert has_element?(view, "input[name='groups[]'][value='clients']")
+    end
+
+    test "the Clients group is not offered to a member who may not read clients",
+         %{conn: conn} = ctx do
+      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
+      {:ok, view, _html} = conn |> log_in_user(viewer) |> live("/export")
+
+      assert has_element?(view, "#export-group-environments-pick")
+      refute has_element?(view, "#export-group-clients-pick")
+    end
+  end
 end

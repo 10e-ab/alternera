@@ -23,8 +23,8 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
-| Environments, variables, reverse sites, clients | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only, and the clients only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a client's credentials |
-| [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all** only, and only with the resources licence | The records' history |
+| Environments, variables, reverse sites, clients | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all**, or the groups ticked on the Export page, and the clients only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a client's credentials |
+| [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all**, or **Resource records** ticked on the Export page, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no auth profiles,
@@ -294,6 +294,34 @@ it with every pipeline or every test ticked; the tenant page's
   are ticked one by one, the settings by section. A section left out is one the import leaves as
   it is on the target; with none ticked the ZIP holds no
   `settings.yaml`.
+- **Requests** are ticked one by one. A ticked [request](requests.md)
+  brings its conversation, its documents, its [tasks](work.md) with
+  their comments and recorded time, and its request type (the import
+  refuses a request whose type the target lacks); the section names the
+  types that come along. A pipeline the request links to, or one of its
+  flows names, is ticked with it, marked **linked from** the request,
+  and can be unticked.
+- **Systems** and **People** are ticked one by one too. A ticked system
+  brings its conversation, its documents and the tasks set on the
+  system itself; a ticked person brings their conversation and
+  documents. A task of a request travels with its request, not with the
+  system the request names or the person it is given to, and a task on
+  neither a request nor a system travels only with **Export all with
+  work**. A person who has a part in a system you did not tick is
+  exported as they are, and the page says so: the import refuses that
+  person unless the target has a system of that key.
+- **Everything else** holds what is exported by group, whole:
+  **Environments**, **Variables** (a secret without its value),
+  **Reverse sites**, **Clients** (without their credentials; shown to a
+  tenant admin or test admin), **Dismissed hosts**, **Resource
+  records** (shown when the build hosts resources and the licence
+  allows), **Request types** (every type, with every version),
+  **Alerts and Solved before** and **Alert rules**. A group left out is
+  one the import leaves as it is on the target.
+
+**Tick everything** ticks all of the above, which exports what
+**Export all with work** does, but for the tasks on neither a request
+nor a system.
 
 Clients travel by name only (a Request, Anypoint MQ or Amazon SQS
 step's client, an access block's users): the import matches them by name on the target. Auth
@@ -303,7 +331,7 @@ profiles are not exported.
 
 | Where                                   | Button / URL                    | Produces                                     |
 |-----------------------------------------|---------------------------------|----------------------------------------------|
-| [Export page](app:/export)              | **Download ZIP** (a form post to `/export/selection`) | `export-<tenant>.zip`: what you ticked |
+| [Export page](app:/export)              | **Download ZIP** (a form post to `/export/selection`) | `export-<tenant>.zip`: what you ticked, of everything the rows below can carry |
 | `/export/tests`                         | no button                       | `tests-export.zip`: every test, no settings  |
 | `/export/pipelines`                     | no button                       | `pipelines-export.zip`: every pipeline, no settings |
 | [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: everything the table at the top of this page lists |
@@ -335,22 +363,22 @@ recipes/<slug>.yaml    Export all, or the recipes you ticked
 schemas/<name>.yaml    Export all, or the schemas you ticked
 api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
-environments/<name>.yaml       Export all only
-variables/<environment>__<key>.yaml  Export all only; global__<key> for a global one
-reverse_sites/<name>.yaml      Export all only
-clients/<name>.yaml            Export all only
-systems/<key>.yaml             Export all only
-dismissed_hosts/<host>.yaml    Export all only
-people/<name>.yaml             Export all only
-request_types/<key>.yaml       Export all only, with every version
-requests/<id>.yaml             Export all with work only
-conversation_messages/<id>.yaml  Export all with work only
-conversation_files/<id>.yaml   Export all with work only; a file's bytes as base64
-work_tasks/<id>.yaml           Export all with work only; a task with its recorded minutes
-alerts/<id>.yaml               Export all with work only; an alert with its timeline
-alert_entries/<id>.yaml        Export all with work only; a Solved before entry
-alert_rules/<rule>.yaml        Export all only; a watched rule's setting
-resources/<package>.<resource>.json  Export all only, one per resource, JSON
+environments/<name>.yaml       Export all, or the Environments group ticked
+variables/<environment>__<key>.yaml  Export all, or the Variables group ticked; global__<key> for a global one
+reverse_sites/<name>.yaml      Export all, or the Reverse sites group ticked
+clients/<name>.yaml            Export all, or the Clients group ticked
+systems/<key>.yaml             Export all, or the systems you ticked
+dismissed_hosts/<host>.yaml    Export all, or the Dismissed hosts group ticked
+people/<name>.yaml             Export all, or the people you ticked
+request_types/<key>.yaml       Export all, the Request types group ticked, or the types of the requests you ticked; with every version
+requests/<id>.yaml             Export all with work, or the requests you ticked
+conversation_messages/<id>.yaml  Export all with work, or those of the requests, systems and people you ticked
+conversation_files/<id>.yaml   Export all with work, or those of the requests, systems and people you ticked; a file's bytes as base64
+work_tasks/<id>.yaml           Export all with work, or those of the requests and systems you ticked; a task with its recorded minutes
+alerts/<id>.yaml               Export all with work, or the Alerts and Solved before group ticked; an alert with its timeline
+alert_entries/<id>.yaml        Export all with work, or the Alerts and Solved before group ticked; a Solved before entry
+alert_rules/<rule>.yaml        Export all, or the Alert rules group ticked; a watched rule's setting
+resources/<package>.<resource>.json  Export all, or the Resource records group ticked; one per resource, JSON
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
 ```
@@ -1005,8 +1033,8 @@ is brought up to date as it is read, one version at a time:
 - Version 22 adds the [request](requests.md) types, with every version, to
   the **Export all** ZIP under `intake_types/`, and the requests under
   `intakes/` (both renamed in version 27) when the export asks for them, with their description, the
-  text they were started from, their systems by key, their flows and the
-  data that moves. A file of an older version
+  text they were started from, their systems by key, their flows (each with the pipeline that runs it,
+  by name) and the data that moves. A file of an older version
   carries none and needs no change.
 - Version 23 adds, with the requests, the
   [conversation and documents](conversation.md) of requests, systems and

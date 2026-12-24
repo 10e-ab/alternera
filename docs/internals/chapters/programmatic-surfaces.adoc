@@ -1010,7 +1010,24 @@ session must stick to one node.
   ticked to `ExportController.export_selection/2`, which reads each as
   the user may read it and builds one archive; the page has already added
   every pipeline a ticked one calls (`CallTargets.called_ids/1`, at any
-  depth) unless the user unticked it. `create_archive/4` takes
+  depth) or a ticked request links to (its pipeline links and its flows'
+  `pipeline_id`) unless the user unticked it. The requests, systems and
+  people travel by id (`requests[]`, `systems[]`, `people[]`), read as
+  the user may read them, each with what belongs to it:
+  `IntakeRecords.export/2` takes `only:` (the request ids),
+  `ConversationRecords.export/2` and `WorkRecords.export/2` take
+  `only: %{requests:, systems:, people:}` and keep a request's messages,
+  files and tasks, a system's own (on no request) and a person's own
+  messages and files (on neither); a task on neither a request nor a
+  system is not part of a selection. The request types written are the
+  ticked requests' own, or every type with the `request_types` group.
+  The systems and people are `TenantResources.export/2`'s documents
+  filtered by key and by name. `groups[]` names what is written whole,
+  gathered as `export_all/2` gathers it: `environments`, `variables`,
+  `reverse_sites`, `clients` (only for a tenant admin or test admin),
+  `dismissed_hosts`, `resources`, `request_types`, `alerts` (with the
+  Solved before entries) and `alert_rules`; another name is ignored.
+  `create_archive/4` takes
   `settings_sections:` (the `settings.yaml` keys to write; none ticked
   writes no file) and `variable_values: false` (the plain variables'
   values left out of `meta.yaml`'s `requires`); `ExportImport.Format` versions
@@ -1307,8 +1324,10 @@ session must stick to one node.
   as the system actor, after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
   the target's system of that key, or are left out, and so do the
-  systems its flows name (`from`, `to`, `comes_through`, `goes_through`; a flow's `pipeline_id`
-  does not travel); a link it recreates passes
+  systems its flows name (`from`, `to`, `comes_through`, `goes_through`).
+  A flow's `pipeline_id` travels as `pipeline`, the pipeline's name, and
+  becomes the id of the target's pipeline of that name; with none of that
+  name the flow is left without one and reads as planned. A link it recreates passes
   `context: %{import: true}`, which `Changes.RecordLinkEvent` honours by
   recording no history entry, since the file brings the history it had.
   `Format.migrate/2` from 21 changes nothing. Format version 23 adds

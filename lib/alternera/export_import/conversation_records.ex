@@ -52,14 +52,20 @@ defmodule Alternera.ExportImport.ConversationRecords do
   @doc """
   `{:ok, %{conversation_messages: [doc], conversation_files: [doc]}}` of the tenant, read as the
   system actor, or `{:error, message}` (logged).
+
+  `only: %{requests: ids, systems: ids, people: ids}` (the Export page's
+  ticked records) keeps the messages and files on those: a request's, a
+  system's own (on no request) and a person's own (on neither).
   """
-  @spec export(String.t()) :: {:ok, map()} | {:error, String.t()}
-  def export(tenant_id) do
-    with {:ok, messages} <- read(Message, tenant_id, false),
+  @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def export(tenant_id, opts \\ []) do
+    only = Keyword.get(opts, :only)
+
+    with {:ok, messages} <- read(Message, tenant_id, false, only),
          # A comment on a task travels with its task (`WorkRecords`), which
          # the import writes after the conversations.
          messages = Enum.filter(messages, &is_nil(&1.task_id)),
-         {:ok, documents} <- read(Document, tenant_id, true),
+         {:ok, documents} <- read(Document, tenant_id, true, only),
          {:ok, subjects} <- subjects(tenant_id) do
       emails =
         emails(
@@ -77,7 +83,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
   end
 
   # `with_data`: every attribute, the file bytes too (not selected by default).
-  defp read(resource, tenant_id, with_data) do
+  defp read(resource, tenant_id, with_data, only) do
     query =
       if with_data,
         do:
@@ -88,6 +94,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
         else: Ash.Query.new(resource)
 
     query
+    |> only(only)
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, records} ->
@@ -100,6 +107,23 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
         {:error, "the conversations could not be read"}
     end
+  end
+
+  # What is on one of the picked records: a request's, a system's own and
+  # a person's own, as `on_doc/2` reads what a message or file is on.
+  defp only(query, nil), do: query
+
+  defp only(query, only) do
+    requests = Map.get(only, :requests, [])
+    systems = Map.get(only, :systems, [])
+    people = Map.get(only, :people, [])
+
+    Ash.Query.filter(
+      query,
+      intake_id in ^requests or
+        (is_nil(intake_id) and system_id in ^systems) or
+        (is_nil(intake_id) and is_nil(system_id) and person_id in ^people)
+    )
   end
 
   defp subjects(tenant_id) do
@@ -433,7 +457,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
     with {:ok, requests} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
          {:ok, systems} <- read_subjects(ExternalSystem, tenant_id, []),
          {:ok, people} <- read_subjects(Person, tenant_id, []),
-         {:ok, messages} <- read(Message, tenant_id, false),
+         {:ok, messages} <- read(Message, tenant_id, false, nil),
          {:ok, documents} <- read_existing_documents(tenant_id) do
       {:ok,
        %{

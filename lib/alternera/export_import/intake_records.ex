@@ -65,6 +65,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Intakes.IntakeType
   alias Alternera.Intakes.IntakeTypeVersion
   alias Alternera.Intakes.Links
+  alias Alternera.Pipelines.Pipeline
   alias Alternera.Repo
   alias Alternera.Testing.PipelineTest
 
@@ -95,15 +96,24 @@ defmodule Alternera.ExportImport.IntakeRecords do
   @doc """
   `{:ok, %{request_types: [doc], requests: [doc]}}` of the tenant, read as
   the system actor (every member reads intake), or `{:error, message}`
-  (logged). The requests only with `requests: true`.
+  (logged). The requests only with `requests: true`, and with `only: ids`
+  only the requests of those ids (the Export page's ticked ones); the
+  types are every one either way.
   """
   @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def export(tenant_id, opts \\ []) do
     with {:ok, types} <- read(IntakeType, tenant_id, load: [:versions]),
-         {:ok, requests} <- read_intakes(tenant_id, Keyword.get(opts, :requests, false)),
+         {:ok, requests} <-
+           read_intakes(tenant_id, Keyword.get(opts, :requests, false), Keyword.get(opts, :only)),
          {:ok, systems} <- read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
       emails = emails(types, requests)
-      keys = Map.new(systems, &{&1.id, &1.key})
+      # A system's id to its key and, under `:pipelines`, a pipeline's id to
+      # its name: what a flow names travels by those.
+      keys =
+        systems
+        |> Map.new(&{&1.id, &1.key})
+        |> Map.put(:pipelines, flow_pipelines(tenant_id, requests))
+
       tests = checked_tests(tenant_id, requests)
 
       {:ok,
@@ -115,13 +125,14 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  defp read_intakes(_tenant_id, false), do: {:ok, []}
+  defp read_intakes(_tenant_id, false, _only), do: {:ok, []}
+  defp read_intakes(_tenant_id, true, []), do: {:ok, []}
 
-  defp read_intakes(tenant_id, true),
-    do:
-      read(Intake, tenant_id,
-        load: [:intake_type, :intake_type_version, :events, :links, :versions]
-      )
+  defp read_intakes(tenant_id, true, only) do
+    query = if is_list(only), do: Ash.Query.filter(Intake, id in ^only), else: Intake
+
+    read(query, tenant_id, load: [:intake_type, :intake_type_version, :events, :links, :versions])
+  end
 
   defp read(resource, tenant_id, opts) do
     resource
@@ -193,8 +204,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
     })
   end
 
-  # A request's systems travel by key, its flows without their pipeline id
-  # and with the systems they name by key too.
+  # A request's systems travel by key, its flows with the pipeline that
+  # runs them by name and the systems they name by key too.
   defp intake_doc(intake, emails, keys, tests) do
     compact(%{
       "id" => intake.id,
@@ -311,14 +322,60 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp keyed_value("_flows", flows, keys) when is_list(flows) do
+    names = Map.get(keys, :pipelines, %{})
+
     for flow <- flows, is_map(flow) do
       flow
       |> Map.delete("pipeline_id")
+      |> put_present("pipeline", Map.get(names, flow["pipeline_id"]))
       |> map_flow_systems(keys)
     end
   end
 
   defp keyed_value(_key, value, _keys), do: value
+
+  defp put_present(map, _key, nil), do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
+  # The pipelines the flows of the requests name, id to name. The versions'
+  # flows are read too: a flow since removed still names its pipeline there.
+  defp flow_pipelines(tenant_id, requests) do
+    ids =
+      for request <- requests,
+          flows <- [request.flows | version_flows(request)],
+          %{"pipeline_id" => id} when is_binary(id) and id != "" <- List.wrap(flows),
+          uniq: true,
+          do: id
+
+    valid = Enum.filter(ids, &match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
+
+    if valid == [] do
+      %{}
+    else
+      Pipeline
+      |> Ash.Query.filter(id in ^valid)
+      |> Ash.Query.select([:id, :name])
+      |> Ash.read(tenant: tenant_id, authorize?: false)
+      |> case do
+        {:ok, pipelines} ->
+          Map.new(pipelines, &{to_string(&1.id), &1.name})
+
+        {:error, error} ->
+          Logger.error(
+            "Export: failed to read the pipelines of the flows of #{tenant_id}: " <>
+              inspect(error)
+          )
+
+          %{}
+      end
+    end
+  end
+
+  defp version_flows(%{versions: versions}) when is_list(versions) do
+    for %{changes: %{"_flows" => change}} <- versions, side <- ["from", "to"], do: change[side]
+  end
+
+  defp version_flows(_request), do: []
 
   # A flow's `from`, `to` (lists) and `comes_through`, `goes_through`
   # (one each) system, through `keys` (an id to its key on export, a key to
@@ -912,9 +969,27 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp system_ids(tenant_id) do
-    case read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
-      {:ok, records} -> Map.new(records, &{&1.key, &1.id})
-      {:error, _message} -> %{}
+    systems =
+      case read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
+        {:ok, records} -> Map.new(records, &{&1.key, &1.id})
+        {:error, _message} -> %{}
+      end
+
+    Map.put(systems, :pipelines, pipeline_ids(tenant_id))
+  end
+
+  # The tenant's pipelines, name to id: a flow names its pipeline by name.
+  defp pipeline_ids(tenant_id) do
+    Pipeline
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, pipelines} ->
+        Map.new(pipelines, &{&1.name, to_string(&1.id)})
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the pipelines of #{tenant_id}: #{inspect(error)}")
+        %{}
     end
   end
 
@@ -925,9 +1000,22 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   defp local_value("_flows", flows, ids) when is_list(flows),
-    do: for(flow <- flows, is_map(flow), do: map_flow_systems(flow, ids))
+    do: for(flow <- flows, is_map(flow), do: flow |> local_pipeline(ids) |> map_flow_systems(ids))
 
   defp local_value(_key, value, _ids), do: value
+
+  # A flow's pipeline by name is the tenant's pipeline of that name; one the
+  # tenant has not got leaves the flow not built.
+  defp local_pipeline(flow, ids) do
+    {name, flow} = Map.pop(flow, "pipeline")
+
+    flow
+    |> Map.delete("pipeline_id")
+    |> put_present(
+      "pipeline_id",
+      (is_binary(name) && Map.get(ids[:pipelines] || %{}, name)) || nil
+    )
+  end
 
   defp parse_date(text) when is_binary(text) do
     case Date.from_iso8601(text) do

@@ -19,6 +19,9 @@ defmodule AlterneraWeb.ExportController do
     WorkRecords
   }
 
+  alias Alternera.Intakes.Intake
+  alias Alternera.Landscape.ExternalSystem
+  alias Alternera.Landscape.Person
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Pipeline
@@ -188,6 +191,20 @@ defmodule AlterneraWeb.ExportController do
     end
   end
 
+  # The groups the Export page ticks as a whole (`groups[]`), by the name
+  # it posts: `TenantResources`' groups, the resource packages' records,
+  # every request type, the alerts with their Solved before entries, and
+  # the alert rules' settings.
+  @resource_groups %{
+    "environments" => :environments,
+    "variables" => :tenant_variables,
+    "reverse_sites" => :reverse_sites,
+    "clients" => :clients,
+    "dismissed_hosts" => :dismissed_hosts
+  }
+  @selection_groups Map.keys(@resource_groups) ++
+                      ~w(resources request_types alerts alert_rules)
+
   @doc """
   Export what the Export page (`ExportLive`) ticked as ZIP: the pipelines,
   tests, recipes, registry schemas and API definitions by id
@@ -199,10 +216,27 @@ defmodule AlterneraWeb.ExportController do
   it: an id the actor cannot read, or that is not this tenant's, is not
   exported. The tests are masked as Export all masks them. The page
   already added the pipelines the ticked ones call; nothing is added here.
+
+  The requests, systems and people travel by id too (`requests[]`,
+  `systems[]`, `people[]`), each with what belongs to it and nothing
+  else: a request with its conversation, documents, tasks and its request
+  type (`IntakeRecords.export/2`, `ConversationRecords.export/2` and
+  `WorkRecords.export/2` with `only:`), a system with its conversation,
+  documents and the tasks set on the system itself, a person with their
+  conversation and documents. A task, message or document on a record
+  that is not ticked is not exported.
+
+  `groups[]` names the groups exported whole, gathered as Export all
+  gathers them: `environments`, `variables`, `reverse_sites`, `clients`
+  (only for an actor who may read them), `dismissed_hosts`, `resources`
+  (the resource packages' records), `request_types` (every type),
+  `alerts` (the alerts and Solved before entries) and `alert_rules`. A
+  name that is none of these is ignored.
   """
   def export_selection(conn, %{"tenant_id" => tenant_id} = params) do
     actor = get_actor(conn)
     ids = fn key -> params |> Map.get(key, []) |> List.wrap() |> Enum.filter(&is_binary/1) end
+    groups = Enum.filter(ids.("groups"), &(&1 in @selection_groups))
 
     with {:ok, tenant} <- Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: actor),
          {:ok, pipelines} <- read_ids(Pipeline, ids.("pipelines"), actor, tenant_id),
@@ -210,7 +244,23 @@ defmodule AlterneraWeb.ExportController do
          {:ok, recipes} <- selected_recipes(tenant_id, ids.("recipes")),
          {:ok, schemas} <- read_ids(Schema, ids.("schemas"), actor, tenant_id),
          {:ok, definitions} <-
-           read_ids(ApiDefinition, ids.("api_definitions"), actor, tenant_id) do
+           read_ids(ApiDefinition, ids.("api_definitions"), actor, tenant_id),
+         {:ok, requests} <-
+           read_ids(Ash.Query.select(Intake, [:id]), ids.("requests"), actor, tenant_id),
+         {:ok, systems} <-
+           read_ids(
+             Ash.Query.select(ExternalSystem, [:id, :key]),
+             ids.("systems"),
+             actor,
+             tenant_id
+           ),
+         {:ok, people} <-
+           read_ids(Ash.Query.select(Person, [:id, :name]), ids.("people"), actor, tenant_id),
+         {:ok, resources} <- selected_resources(tenant_id, groups, systems, people, actor),
+         {:ok, records} <- selected_records(tenant_id, groups),
+         {:ok, intake_records} <- selected_requests(tenant_id, groups, requests),
+         {:ok, conversations} <- selected_conversations(tenant_id, requests, systems, people),
+         {:ok, alerts} <- selected_alerts(tenant_id, groups) do
       sections = ids.("settings")
       scope = MaskingAccess.scope(actor, tenant_id)
 
@@ -221,7 +271,10 @@ defmodule AlterneraWeb.ExportController do
         api_definitions: definitions,
         include_settings: sections != [],
         settings_sections: sections,
-        variable_values: params["variable_values"] != "false"
+        variable_values: params["variable_values"] != "false",
+        tenant_resources: resources,
+        resource_records: records,
+        intake_records: intake_records |> Map.merge(conversations) |> Map.merge(alerts)
       ]
 
       tests |> Archive.create_archive(pipelines, tenant, opts) |> send_archive(conn, tenant)
@@ -232,9 +285,92 @@ defmodule AlterneraWeb.ExportController do
     end
   end
 
+  # The ticked groups of `TenantResources`, with the ticked systems (by
+  # key) and people (by name, each unique in a tenant). The export reads
+  # without policies, so the clients go in only for an actor who may read
+  # them, and the systems and people are the ones read as the actor.
+  defp selected_resources(tenant_id, groups, systems, people, actor) do
+    picked = for name <- groups, group = @resource_groups[name], do: group
+
+    if picked == [] and systems == [] and people == [] do
+      {:ok, %{}}
+    else
+      clients = :clients in picked and reads_clients?(actor, tenant_id)
+      keys = MapSet.new(systems, & &1.key)
+      names = MapSet.new(people, & &1.name)
+
+      with {:ok, resources} <- TenantResources.export(tenant_id, clients: clients) do
+        {:ok,
+         resources
+         |> Map.take(picked)
+         |> Map.put(:systems, Enum.filter(resources.systems, &(&1["key"] in keys)))
+         |> Map.put(:people, Enum.filter(resources.people, &(&1["name"] in names)))}
+      end
+    end
+  end
+
+  defp selected_records(tenant_id, groups) do
+    if "resources" in groups, do: ResourceRecords.export(tenant_id), else: {:ok, []}
+  end
+
+  # The ticked requests, and their request types: every type when the
+  # group is ticked, else the types of the ticked requests, since the
+  # import refuses a request whose type the target lacks.
+  defp selected_requests(tenant_id, groups, requests) do
+    all_types = "request_types" in groups
+
+    if requests == [] and not all_types do
+      {:ok, %{}}
+    else
+      only = Enum.map(requests, & &1.id)
+
+      with {:ok, records} <- IntakeRecords.export(tenant_id, requests: true, only: only) do
+        used = MapSet.new(records.requests, & &1["type"])
+
+        {:ok,
+         if(all_types,
+           do: records,
+           else:
+             Map.update!(records, :request_types, &Enum.filter(&1, fn t -> t["key"] in used end))
+         )}
+      end
+    end
+  end
+
+  # What belongs to the ticked requests, systems and people: their
+  # conversations and documents, and the tasks of the requests and of the
+  # systems themselves.
+  defp selected_conversations(_tenant_id, [], [], []), do: {:ok, %{}}
+
+  defp selected_conversations(tenant_id, requests, systems, people) do
+    ids = fn records -> Enum.map(records, & &1.id) end
+    only = %{requests: ids.(requests), systems: ids.(systems), people: ids.(people)}
+
+    with {:ok, conversations} <- ConversationRecords.export(tenant_id, only: only),
+         {:ok, tasks} <- WorkRecords.export(tenant_id, only: only) do
+      {:ok, Map.merge(conversations, tasks)}
+    end
+  end
+
+  # The alerts with their Solved before entries, and the rules' settings,
+  # each only when ticked.
+  defp selected_alerts(tenant_id, groups) do
+    alerts? = "alerts" in groups
+    rules? = "alert_rules" in groups
+
+    if alerts? or rules? do
+      with {:ok, records} <- AlertRecords.export(tenant_id, alerts: alerts?) do
+        {:ok, if(rules?, do: records, else: Map.delete(records, :alert_rules))}
+      end
+    else
+      {:ok, %{}}
+    end
+  end
+
   defp read_ids(_resource, [], _actor, _tenant_id), do: {:ok, []}
 
   defp read_ids(resource, ids, actor, tenant_id) do
+    # A text that is no UUID names no record.
     valid = Enum.filter(ids, &match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
 
     resource

@@ -59,10 +59,19 @@ defmodule Alternera.ExportImport.WorkRecords do
 
   # ---- Export ------------------------------------------------------------------
 
-  @doc "`{:ok, %{work_tasks: [doc]}}` of the tenant, read as the system actor, or `{:error, message}` (logged)."
-  @spec export(String.t()) :: {:ok, map()} | {:error, String.t()}
-  def export(tenant_id) do
-    with {:ok, tasks} <- read(Ash.Query.load(Task, [:time_entries, :entries]), tenant_id, "tasks"),
+  @doc """
+  `{:ok, %{work_tasks: [doc]}}` of the tenant, read as the system actor, or
+  `{:error, message}` (logged).
+
+  `only: %{requests: ids, systems: ids}` (the Export page's ticked
+  records) keeps the tasks of those requests and the tasks set on those
+  systems themselves (on no request); a task on neither is left out.
+  """
+  @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def export(tenant_id, opts \\ []) do
+    query = Task |> Ash.Query.load([:time_entries, :entries]) |> only(Keyword.get(opts, :only))
+
+    with {:ok, tasks} <- read(query, tenant_id, "tasks"),
          {:ok, comments} <- comments(tenant_id),
          {:ok, names} <- names(tenant_id) do
       users =
@@ -83,6 +92,18 @@ defmodule Alternera.ExportImport.WorkRecords do
       {:ok,
        %{work_tasks: tasks |> Enum.map(&task_doc(&1, names, users)) |> Enum.sort_by(& &1["id"])}}
     end
+  end
+
+  defp only(query, nil), do: query
+
+  defp only(query, only) do
+    requests = Map.get(only, :requests, [])
+    systems = Map.get(only, :systems, [])
+
+    Ash.Query.filter(
+      query,
+      intake_id in ^requests or (is_nil(intake_id) and system_id in ^systems)
+    )
   end
 
   defp read(query, tenant_id, what) do

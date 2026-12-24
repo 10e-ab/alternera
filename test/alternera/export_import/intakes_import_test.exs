@@ -239,13 +239,14 @@ defmodule Alternera.ExportImport.IntakesImportTest do
 
     # A system no longer in the registry keeps its id, so a flow that only
     # named it does not turn into one that starts in Alternera (`[]`); the
-    # ids of known systems and the pipeline do not travel.
+    # ids of known systems do not travel, and the pipeline travels by name.
     assert [
              %{
                "name" => "Order batch",
                "from" => ["shop", ^gone],
                "comes_through" => "queue",
-               "to" => ["erp"]
+               "to" => ["erp"],
+               "pipeline" => "Orders"
              } = batch,
              %{"name" => "Report", "from" => [], "goes_through" => "queue", "to" => ["shop"]},
              %{"name" => "Lost", "from" => [^gone], "to" => ["erp"]},
@@ -263,13 +264,19 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
 
     assert [
-             %{"from" => [shop, ^gone], "comes_through" => queue, "to" => [erp]},
-             %{"from" => [], "goes_through" => queue_out, "to" => [shop_out]},
+             %{"from" => [shop, ^gone], "comes_through" => queue, "to" => [erp]} = built,
+             %{"from" => [], "goes_through" => queue_out, "to" => [shop_out]} = planned,
              %{"name" => "Lost", "from" => [^gone], "to" => [erp_lost]},
              %{"name" => "Old flow"}
            ] = imported.flows
 
     assert {shop, queue, erp} == {target["shop"], target["queue"], target["erp"]}
+
+    # The flow is built by the target's pipeline of that name; the file's
+    # name is not kept beside it.
+    assert built["pipeline_id"] == to_string(ctx.target_pipeline.id)
+    refute Map.has_key?(built, "pipeline")
+    refute Map.has_key?(planned, "pipeline_id")
     assert {queue_out, shop_out, erp_lost} == {target["queue"], target["shop"], target["erp"]}
   end
 

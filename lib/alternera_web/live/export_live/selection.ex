@@ -10,6 +10,13 @@ defmodule AlterneraWeb.ExportLive.Selection do
   brings. It can be unticked (`dropped`): the call then finds a pipeline
   of that name on the target, or nothing, which the page says.
 
+  A ticked request brings the pipelines it links to or its flows name
+  (`request.pipeline_ids`) the same way, marked with the request
+  (`linked_from/2`), and its request type (`request_types/1`). Requests,
+  systems and people are ticked one by one; what else the tenant holds is
+  ticked by group (`groups`: `%{name:, label:, hint:}`, the names
+  `ExportController.export_selection/2` reads).
+
   Pure: the page reads the records and keeps the state. The state keeps
   of each pipeline only what the page shows, its calls and its
   `VariableManifest`, read once in `new/2`, not the whole record.
@@ -28,8 +35,11 @@ defmodule AlterneraWeb.ExportLive.Selection do
 
   @doc """
   The state for the tenant's `pipelines`, `tests`, `recipes`, registry
-  `schemas` and `api_definitions` (each optional, none by default) and
-  settings `sections`, nothing
+  `schemas` and `api_definitions` (each optional, none by default),
+  settings `sections`, and its `requests` (`%{id:, title:, type:, status:,
+  pipeline_ids:}`), `systems`, `people` (`%{id:, name:, systems: [%{id:,
+  name:}]}`, the systems they have a part in) and `groups` (optional
+  too), nothing
   ticked; `opts`: `:pipeline_keys` and `:test_keys`,
   the tenant's default grouping keys for each tree.
   """
@@ -65,6 +75,14 @@ defmodule AlterneraWeb.ExportLive.Selection do
       api_definitions_picked: MapSet.new(),
       sections: sections,
       sections_picked: MapSet.new(),
+      requests: Map.get(records, :requests, []),
+      requests_picked: MapSet.new(),
+      systems: Map.get(records, :systems, []),
+      systems_picked: MapSet.new(),
+      people: Map.get(records, :people, []),
+      people_picked: MapSet.new(),
+      groups: Map.get(records, :groups, []),
+      groups_picked: MapSet.new(),
       variable_values: true
     }
   end
@@ -84,7 +102,11 @@ defmodule AlterneraWeb.ExportLive.Selection do
       | recipes_picked: MapSet.new(state.recipes, &id/1),
         schemas_picked: MapSet.new(state.schemas, &id/1),
         api_definitions_picked: MapSet.new(state.api_definitions, &id/1),
-        sections_picked: MapSet.new(state.sections)
+        sections_picked: MapSet.new(state.sections),
+        requests_picked: MapSet.new(state.requests, &id/1),
+        systems_picked: MapSet.new(state.systems, &id/1),
+        people_picked: MapSet.new(state.people, &id/1),
+        groups_picked: MapSet.new(state.groups, & &1.name)
     }
   end
 
@@ -95,11 +117,63 @@ defmodule AlterneraWeb.ExportLive.Selection do
   # ---- Pipelines -------------------------------------------------------------
 
   @doc """
-  The ids of the pipelines exported: the ticked ones and every pipeline
-  they call, at any depth, but the ones unticked.
+  The ids of the pipelines exported: the ticked ones, the ones a ticked
+  request links to, and every pipeline they call, at any depth, but the
+  ones unticked.
   """
   @spec included(t()) :: MapSet.t()
-  def included(state), do: reach(MapSet.to_list(state.picked), state, MapSet.new())
+  def included(state),
+    do: reach(MapSet.to_list(state.picked) ++ requested(state), state, MapSet.new())
+
+  # The tenant's pipelines the ticked requests link to.
+  defp requested(state) do
+    known = Map.keys(state.calls)
+
+    for request <- picked_requests(state),
+        id <- request.pipeline_ids,
+        id in known,
+        uniq: true,
+        do: id
+  end
+
+  defp picked_requests(state),
+    do: Enum.filter(state.requests, &(id(&1) in state.requests_picked))
+
+  @doc """
+  Each pipeline exported though it is not ticked, with the titles of the
+  ticked requests that link to it.
+  """
+  @spec linked_from(t(), MapSet.t()) :: %{String.t() => [String.t()]}
+  def linked_from(state, included \\ nil) do
+    included = included || included(state)
+
+    for request <- picked_requests(state),
+        id <- request.pipeline_ids,
+        id in included,
+        not MapSet.member?(state.picked, id),
+        reduce: %{} do
+      acc -> Map.update(acc, id, [request.title], &Enum.sort([request.title | &1]))
+    end
+  end
+
+  @doc "The names of the request types the ticked requests bring, in order."
+  @spec request_types(t()) :: [String.t()]
+  def request_types(state),
+    do: state |> picked_requests() |> Enum.map(& &1.type) |> Enum.uniq() |> Enum.sort()
+
+  @doc """
+  `{person, system}` names of each part a ticked person has in a system
+  that is not ticked: the import refuses that person unless the target
+  has the system.
+  """
+  @spec missing_systems(t()) :: [{String.t(), String.t()}]
+  def missing_systems(state) do
+    for person <- state.people,
+        id(person) in state.people_picked,
+        system <- person.systems,
+        to_string(system.id) not in state.systems_picked,
+        do: {person.name, system.name}
+  end
 
   defp reach([], _state, seen), do: seen
 
@@ -111,11 +185,13 @@ defmodule AlterneraWeb.ExportLive.Selection do
 
   @doc """
   What the page draws from the ticks, worked out once per change:
-  `included/1`, `called_by/2`, `missing_calls/2` and `manifest/2`.
+  `included/1`, `called_by/2`, `linked_from/2`, `missing_calls/2` and
+  `manifest/2`.
   """
   @spec derive(t()) :: %{
           included: MapSet.t(),
           called_by: %{String.t() => [String.t()]},
+          linked_from: %{String.t() => [String.t()]},
           missing_calls: [{String.t(), String.t()}],
           manifest: VariableManifest.t()
         }
@@ -125,6 +201,7 @@ defmodule AlterneraWeb.ExportLive.Selection do
     %{
       included: included,
       called_by: called_by(state, included),
+      linked_from: linked_from(state, included),
       missing_calls: missing_calls(state, included),
       manifest: manifest(state, included)
     }
@@ -137,10 +214,12 @@ defmodule AlterneraWeb.ExportLive.Selection do
     names = names(state)
     callers = callers(state, included)
 
+    # One no pipeline calls is here for a request (`linked_from/2`).
     for id <- included,
         not MapSet.member?(state.picked, id),
+        Map.has_key?(callers, id),
         into: %{},
-        do: {id, callers |> Map.get(id, []) |> Enum.map(&names[&1]) |> Enum.sort()}
+        do: {id, callers |> Map.fetch!(id) |> Enum.map(&names[&1]) |> Enum.sort()}
   end
 
   # Each included pipeline's included callers, in one pass over the calls.
@@ -368,6 +447,53 @@ defmodule AlterneraWeb.ExportLive.Selection do
       {:ok,
        %{state | sections_picked: PickTree.flip_group(state.sections_picked, state.sections)}}
 
+  def handle("pick_request", %{"id" => id}, state),
+    do: {:ok, %{state | requests_picked: RecordPick.flip(state.requests_picked, id)}}
+
+  def handle("pick_requests_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | requests_picked:
+             PickTree.flip_group(state.requests_picked, Enum.map(state.requests, &id/1))
+       }}
+
+  def handle("pick_system", %{"id" => id}, state),
+    do: {:ok, %{state | systems_picked: RecordPick.flip(state.systems_picked, id)}}
+
+  def handle("pick_systems_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | systems_picked:
+             PickTree.flip_group(state.systems_picked, Enum.map(state.systems, &id/1))
+       }}
+
+  def handle("pick_person", %{"id" => id}, state),
+    do: {:ok, %{state | people_picked: RecordPick.flip(state.people_picked, id)}}
+
+  def handle("pick_people_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | people_picked: PickTree.flip_group(state.people_picked, Enum.map(state.people, &id/1))
+       }}
+
+  def handle("pick_group", %{"group" => group}, state),
+    do: {:ok, %{state | groups_picked: RecordPick.flip(state.groups_picked, group)}}
+
+  def handle("pick_groups_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | groups_picked:
+             PickTree.flip_group(state.groups_picked, Enum.map(state.groups, & &1.name))
+       }}
+
   def handle("variable_values", _params, state),
     do: {:ok, %{state | variable_values: not state.variable_values}}
 
@@ -383,7 +509,11 @@ defmodule AlterneraWeb.ExportLive.Selection do
          recipes_picked: MapSet.new(),
          schemas_picked: MapSet.new(),
          api_definitions_picked: MapSet.new(),
-         sections_picked: MapSet.new()
+         sections_picked: MapSet.new(),
+         requests_picked: MapSet.new(),
+         systems_picked: MapSet.new(),
+         people_picked: MapSet.new(),
+         groups_picked: MapSet.new()
      }}
   end
 
@@ -394,6 +524,8 @@ defmodule AlterneraWeb.ExportLive.Selection do
   def empty?(state) do
     MapSet.size(state.picked) == 0 and MapSet.size(state.tests_picked) == 0 and
       MapSet.size(state.recipes_picked) == 0 and MapSet.size(state.schemas_picked) == 0 and
-      MapSet.size(state.api_definitions_picked) == 0 and MapSet.size(state.sections_picked) == 0
+      MapSet.size(state.api_definitions_picked) == 0 and MapSet.size(state.sections_picked) == 0 and
+      MapSet.size(state.requests_picked) == 0 and MapSet.size(state.systems_picked) == 0 and
+      MapSet.size(state.people_picked) == 0 and MapSet.size(state.groups_picked) == 0
   end
 end

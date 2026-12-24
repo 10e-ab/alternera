@@ -72,6 +72,14 @@ defmodule Alternera.ExportImport.ResourceRecords do
   # ---- Export ------------------------------------------------------------------
 
   @doc """
+  Whether an export can carry resource records: the build hosts a
+  resource, the licence is on and the resource database runs. The Export
+  page offers the tick only then.
+  """
+  @spec exportable?() :: boolean()
+  def exportable?, do: available?() == :ok and Registry.all() != []
+
+  @doc """
   `{:ok, [document]}`, one per hosted resource in registry order, or
   `{:error, message}` (logged). None without the licence.
   """

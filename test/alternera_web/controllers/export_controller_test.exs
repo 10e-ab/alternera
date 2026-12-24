@@ -7,6 +7,7 @@ defmodule AlterneraWeb.ExportControllerTest do
   import Alternera.TestHelpers
 
   alias Alternera.ExportImport.Archive
+  alias Alternera.ExportImport.Importer
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Recipe
   alias Alternera.Pipelines.Schema
@@ -148,5 +149,149 @@ defmodule AlterneraWeb.ExportControllerTest do
                "api_definitions" => 0,
                "settings" => 0
              }
+  end
+
+  describe "the Export page's selection (POST /export/selection)" do
+    alias Alternera.Conversations.Threads
+    alias Alternera.Intakes.Submissions
+    alias Alternera.Intakes.Types
+    alias Alternera.Landscape.People
+    alias Alternera.Landscape.Systems
+    alias Alternera.MaskingFixtures
+    alias Alternera.Work.Tasks
+
+    setup %{tenant: tenant} do
+      admin = MaskingFixtures.member(tenant, "tenant_admin")
+      fields = [%{"key" => "purpose", "label" => "Purpose", "type" => "long_text"}]
+
+      {:ok, used} = Types.create(tenant.id, admin, %{key: "request", name: "Request"}, fields)
+      {:ok, _unused} = Types.create(tenant.id, admin, %{key: "change", name: "Change"}, fields)
+
+      {:ok, orders} = Submissions.start(tenant.id, admin, used.id, "Orders to ERP", %{})
+      {:ok, stock} = Submissions.start(tenant.id, admin, used.id, "Stock levels", %{})
+      {:ok, erp} = Systems.create(tenant.id, admin, %{key: "erp", name: "ERP"})
+      {:ok, crm} = Systems.create(tenant.id, admin, %{key: "crm", name: "CRM"})
+      {:ok, sam} = People.create(tenant.id, admin, %{name: "Sam Cole"})
+      {:ok, _kim} = People.create(tenant.id, admin, %{name: "Kim Lee"})
+
+      task = fn title, on ->
+        {:ok, task} = Tasks.add(tenant.id, admin, Map.put(on, :title, title))
+        task
+      end
+
+      task.("Map the fields", %{intake_id: orders.id})
+      task.("Count the stock", %{intake_id: stock.id})
+      task.("Renew the certificate", %{system_id: erp.id})
+      task.("Move the CRM", %{system_id: crm.id})
+
+      say = fn subject, body ->
+        {:ok, _} = Threads.add_message(tenant.id, admin, subject, %{kind: :note, body: body})
+      end
+
+      say.({:intake, orders.id}, "On the orders")
+      say.({:intake, stock.id}, "On the stock")
+      say.({:system, erp.id}, "On the ERP")
+      say.({:system, crm.id}, "On the CRM")
+      say.({:person, sam.id}, "On Sam")
+
+      create_client(tenant, %{display_name: "erp-client"})
+
+      %{admin: admin, orders: orders, stock: stock, erp: erp, crm: crm, sam: sam}
+    end
+
+    defp select(user, tenant, params) do
+      conn =
+        build_conn()
+        |> log_in_user(user)
+        |> post("/export/selection", Map.put(params, "tenant_id", tenant.id))
+
+      {:ok, contents} = Archive.extract_archive(response(conn, 200))
+      contents
+    end
+
+    defp titles(docs), do: docs |> Enum.map(& &1["title"]) |> Enum.sort()
+    defp bodies(docs), do: docs |> Enum.map(& &1["body"]) |> Enum.sort()
+
+    test "a ticked request travels with its tasks, conversation and type only", ctx do
+      contents = select(ctx.admin, ctx.tenant, %{"requests" => [ctx.orders.id]})
+
+      assert titles(contents.requests) == ["Orders to ERP"]
+      assert titles(contents.work_tasks) == ["Map the fields"]
+      assert bodies(contents.conversation_messages) == ["On the orders"]
+      assert Enum.map(contents.request_types, & &1["key"]) == ["request"]
+      assert contents.alert_rules == []
+      assert (contents.tenant_resources[:systems] || []) == []
+    end
+
+    test "a ticked request imports into a tenant without its type", ctx do
+      zip =
+        build_conn()
+        |> log_in_user(ctx.admin)
+        |> post("/export/selection", %{
+          "tenant_id" => ctx.tenant.id,
+          "requests" => [ctx.orders.id]
+        })
+        |> response(200)
+
+      target = create_tenant()
+      {:ok, preview} = Importer.validate(zip, target.id, mode: :create_only)
+      assert preview.valid, inspect(preview.errors)
+
+      {:ok, results} = Importer.apply_import(zip, target.id, :create_only)
+      assert results.requests.created == 1, inspect(results.requests)
+      assert results.request_types.created == 1
+      assert results.work_tasks.created == 1, inspect(results.work_tasks)
+      assert results.conversation_messages.created == 1
+    end
+
+    test "nothing of the requests ticked writes none of them", ctx do
+      contents = select(ctx.admin, ctx.tenant, %{"groups" => ["environments"]})
+
+      assert contents.requests == []
+      assert contents.work_tasks == []
+      assert contents.conversation_messages == []
+      assert contents.request_types == []
+      assert [_saved] = contents.tenant_resources.environments
+    end
+
+    test "a ticked system travels alone, with the task and conversation on it", ctx do
+      contents = select(ctx.admin, ctx.tenant, %{"systems" => [ctx.erp.id]})
+
+      assert Enum.map(contents.tenant_resources.systems, & &1["key"]) == ["erp"]
+      assert titles(contents.work_tasks) == ["Renew the certificate"]
+      assert bodies(contents.conversation_messages) == ["On the ERP"]
+      assert contents.requests == []
+      assert (contents.tenant_resources[:people] || []) == []
+    end
+
+    test "a ticked person travels alone, with their conversation", ctx do
+      contents = select(ctx.admin, ctx.tenant, %{"people" => [ctx.sam.id]})
+
+      assert Enum.map(contents.tenant_resources.people, & &1["name"]) == ["Sam Cole"]
+      assert bodies(contents.conversation_messages) == ["On Sam"]
+      assert contents.work_tasks == []
+    end
+
+    test "the groups are written whole, an unknown one ignored", ctx do
+      contents =
+        select(ctx.admin, ctx.tenant, %{
+          "groups" => ["request_types", "alert_rules", "clients", "no_such_group"]
+        })
+
+      assert contents.request_types |> Enum.map(& &1["key"]) |> Enum.sort() ==
+               ["change", "request"]
+
+      assert Enum.map(contents.tenant_resources.clients, & &1["display_name"]) == ["erp-client"]
+      assert contents.requests == []
+      refute Map.has_key?(contents.tenant_resources, :environments)
+    end
+
+    test "the clients are left out for an actor who may not read them", ctx do
+      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
+      contents = select(viewer, ctx.tenant, %{"groups" => ["clients", "environments"]})
+
+      assert (contents.tenant_resources[:clients] || []) == []
+      assert [_saved] = contents.tenant_resources.environments
+    end
   end
 end

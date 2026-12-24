@@ -1,8 +1,11 @@
 defmodule AlterneraWeb.ExportLive do
   @moduledoc """
-  The Export page: tick the pipelines, tests, recipes and settings
-  sections of a tenant to export, and download them as one ZIP that the
-  Import page reads.
+  The Export page: tick what of a tenant to export, and download it as
+  one ZIP that the Import page reads. Everything Export all carries can
+  be ticked: the pipelines, tests, recipes, schemas, API definitions,
+  requests, systems and people one by one, the settings by section, and
+  the rest by group (environments, variables, reverse sites, clients,
+  dismissed hosts, resource records, request types, alerts, alert rules).
 
   The pipelines and tests stand in trees grouped as the Pipelines and
   Tests trees are by default (`Components.PickTree`); a pipeline a ticked
@@ -10,6 +13,13 @@ defmodule AlterneraWeb.ExportLive do
   pipelines need from the environment, the tenant variables, and offers
   to leave the plain ones' values out. Secrets never leave, clients
   travel by name only, and auth profiles are not exported.
+
+  A ticked request brings its conversation, documents, tasks and request
+  type, and ticks the pipelines it links to; a ticked system its
+  conversation, documents and the tasks set on it; a ticked person their
+  conversation and documents. The Clients group is offered to an actor
+  who may read clients, the Resource records group when the build can
+  export them (`ResourceRecords.exportable?/0`).
 
   Download posts the ids to `ExportController.export_selection/2`, which
   reads each as the user may read it and masks the tests as Export all
@@ -21,8 +31,14 @@ defmodule AlterneraWeb.ExportLive do
 
   require Logger
 
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.Tenant
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.ResourceRecords
+  alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.Intake
+  alias Alternera.Landscape.ExternalSystem
+  alias Alternera.Landscape.Person
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Recipes
@@ -41,7 +57,9 @@ defmodule AlterneraWeb.ExportLive do
              pipeline_group_toggle pipeline_groups_open pick_test pick_test_group pick_tests_all
              test_view test_group_toggle test_groups_open pick_recipe pick_recipes_all
              pick_schema pick_schemas_all pick_api_definition pick_api_definitions_all
-             pick_section pick_sections_all variable_values select_everything select_nothing)
+             pick_section pick_sections_all pick_request pick_requests_all pick_system
+             pick_systems_all pick_person pick_people_all pick_group pick_groups_all
+             variable_values select_everything select_nothing)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -54,7 +72,8 @@ defmodule AlterneraWeb.ExportLive do
      |> assign(:export_tenant_id, nil)
      |> assign(:export_tenant_name, nil)
      |> assign(:selection, nil)
-     |> assign(included: nil, called_by: %{}, missing_calls: [], manifest: nil, summary: nil)
+     |> assign(included: nil, called_by: %{}, linked_from: %{}, missing_calls: [])
+     |> assign(manifest: nil, summary: nil)
      |> assign(:error, nil)}
   end
 
@@ -99,7 +118,10 @@ defmodule AlterneraWeb.ExportLive do
          {:ok, recipes} <- Recipes.list(tenant.id),
          {:ok, schemas} <- Schema.list_for_tenant(tenant.id, actor: user, tenant: tenant.id),
          {:ok, definitions} <-
-           ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
+           ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id),
+         {:ok, requests} <- read_requests(user, tenant.id),
+         {:ok, systems} <- read_systems(user, tenant.id),
+         {:ok, people} <- read_people(user, tenant.id) do
       # Each pipeline with its triggers' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
       # reads no client, so their names are not read (`%{}`).
@@ -115,7 +137,11 @@ defmodule AlterneraWeb.ExportLive do
           recipes: Enum.sort_by(recipes, & &1.title),
           schemas: schemas,
           api_definitions: definitions,
-          sections: settings_sections(tenant)
+          sections: settings_sections(tenant),
+          requests: Enum.sort_by(requests, &String.downcase(&1.title)),
+          systems: Enum.sort_by(systems, &String.downcase(&1.name)),
+          people: Enum.sort_by(people, &String.downcase(&1.name)),
+          groups: groups(user, tenant.id)
         }
         |> Selection.new(
           pipeline_keys: Settings.get_default_pipeline_organize_by(tenant.id),
@@ -130,7 +156,7 @@ defmodule AlterneraWeb.ExportLive do
 
         assign(socket,
           selection: nil,
-          error: "The tenant's pipelines and tests could not be read."
+          error: "The tenant's records could not be read."
         )
     end
   end
@@ -144,6 +170,7 @@ defmodule AlterneraWeb.ExportLive do
       selection: selection,
       included: derived.included,
       called_by: derived.called_by,
+      linked_from: derived.linked_from,
       missing_calls: derived.missing_calls,
       manifest: derived.manifest,
       summary: summary(selection, derived.included)
@@ -156,6 +183,91 @@ defmodule AlterneraWeb.ExportLive do
     TestResource
     |> Ash.Query.select([:id, :name, :type, :host_pattern, :labels])
     |> Ash.read(actor: user, tenant: tenant_id)
+  end
+
+  # A request with what the page shows of it and the pipelines it links
+  # to or its flows name, which a tick brings along.
+  defp read_requests(user, tenant_id) do
+    Intake
+    |> Ash.Query.select([:id, :title, :status, :build_number, :flows])
+    |> Ash.Query.load([:links, intake_type: [:name]])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, requests} ->
+        {:ok,
+         Enum.map(requests, fn request ->
+           linked = for %{kind: :pipeline, target_id: id} <- request.links, do: to_string(id)
+           named = for %{"pipeline_id" => id} <- request.flows || [], is_binary(id), do: id
+
+           %{
+             id: request.id,
+             title: request.title,
+             type: request.intake_type.name,
+             status: Flow.label(request.status, request.build_number),
+             pipeline_ids: Enum.uniq(linked ++ named)
+           }
+         end)}
+
+      error ->
+        error
+    end
+  end
+
+  defp read_systems(user, tenant_id) do
+    ExternalSystem
+    |> Ash.Query.select([:id, :name, :key])
+    |> Ash.read(actor: user, tenant: tenant_id)
+  end
+
+  # A person with the systems they have a part in: the import refuses a
+  # person whose part names a system it does not find.
+  defp read_people(user, tenant_id) do
+    Person
+    |> Ash.Query.select([:id, :name])
+    |> Ash.Query.load(roles: [:external_system])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, people} ->
+        {:ok,
+         Enum.map(people, fn person ->
+           systems =
+             person.roles
+             |> Enum.map(&%{id: &1.external_system.id, name: &1.external_system.name})
+             |> Enum.uniq()
+
+           %{id: person.id, name: person.name, systems: systems}
+         end)}
+
+      error ->
+        error
+    end
+  end
+
+  # What else Export all carries, by group, under the names
+  # `ExportController.export_selection/2` reads. The clients are offered
+  # to an actor their read policy admits (the controller's
+  # `reads_clients?/2`), the resource records when the build can export
+  # them.
+  defp groups(user, tenant_id) do
+    clients? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin, :test_admin])
+
+    [
+      {"environments", "Environments", "The environments and their settings", true},
+      {"variables", "Variables", "The tenant's variables; a secret travels without its value",
+       true},
+      {"reverse_sites", "Reverse sites", "The reverse sites with their hostnames", true},
+      {"clients", "Clients", "The clients, without their credentials", clients?},
+      {"dismissed_hosts", "Dismissed hosts", "The hosts dismissed as no system", true},
+      {"resources", "Resource records", "The records of the resource packages",
+       ResourceRecords.exportable?()},
+      {"request_types", "Request types",
+       "Every request type, with every version. A ticked request brings its own type without this.",
+       true},
+      {"alerts", "Alerts and Solved before", "The alerts and the Solved before entries", true},
+      {"alert_rules", "Alert rules", "The alert rules' settings", true}
+    ]
+    |> Enum.filter(&elem(&1, 3))
+    |> Enum.map(fn {name, label, hint, _shown} -> %{name: name, label: label, hint: hint} end)
   end
 
   defp settings_sections(tenant) do
@@ -253,6 +365,7 @@ defmodule AlterneraWeb.ExportLive do
             selection={@selection}
             included={@included}
             called_by={@called_by}
+            linked_from={@linked_from}
             missing_calls={@missing_calls}
           />
           <.variables_section selection={@selection} manifest={@manifest} />
@@ -260,7 +373,11 @@ defmodule AlterneraWeb.ExportLive do
           <.recipes_section selection={@selection} />
           <.schemas_section selection={@selection} />
           <.api_definitions_section selection={@selection} />
+          <.requests_section selection={@selection} />
+          <.systems_section selection={@selection} />
+          <.people_section selection={@selection} />
           <.settings_section selection={@selection} />
+          <.groups_section selection={@selection} />
         </div>
 
         <div
@@ -311,6 +428,30 @@ defmodule AlterneraWeb.ExportLive do
               name="settings[]"
               value={section}
             />
+            <input
+              :for={id <- Enum.sort(@selection.requests_picked)}
+              type="hidden"
+              name="requests[]"
+              value={id}
+            />
+            <input
+              :for={id <- Enum.sort(@selection.systems_picked)}
+              type="hidden"
+              name="systems[]"
+              value={id}
+            />
+            <input
+              :for={id <- Enum.sort(@selection.people_picked)}
+              type="hidden"
+              name="people[]"
+              value={id}
+            />
+            <input
+              :for={group <- Enum.sort(@selection.groups_picked)}
+              type="hidden"
+              name="groups[]"
+              value={group}
+            />
             <button
               type="submit"
               id="export-download"
@@ -334,7 +475,11 @@ defmodule AlterneraWeb.ExportLive do
         {MapSet.size(selection.recipes_picked), "recipe(s)"},
         {MapSet.size(selection.schemas_picked), "schema(s)"},
         {MapSet.size(selection.api_definitions_picked), "API definition(s)"},
-        {MapSet.size(selection.sections_picked), "settings section(s)"}
+        {MapSet.size(selection.requests_picked), "request(s)"},
+        {MapSet.size(selection.systems_picked), "system(s)"},
+        {MapSet.size(selection.people_picked), "person(s)"},
+        {MapSet.size(selection.sections_picked), "settings section(s)"},
+        {MapSet.size(selection.groups_picked), "other group(s)"}
       ]
       |> Enum.reject(fn {count, _noun} -> count == 0 end)
       |> Enum.map(fn {count, noun} -> "#{count} #{noun}" end)
@@ -347,6 +492,7 @@ defmodule AlterneraWeb.ExportLive do
   attr :selection, :map, required: true
   attr :included, :any, required: true
   attr :called_by, :map, required: true
+  attr :linked_from, :map, required: true
   attr :missing_calls, :list, required: true
 
   defp pipelines_section(assigns) do
@@ -380,7 +526,8 @@ defmodule AlterneraWeb.ExportLive do
                 checked={@all?}
                 phx-click="pick_pipelines_all"
                 class="alternera-check"
-              /> Tick the pipelines to export. A pipeline a ticked one calls comes along.
+              /> Tick the pipelines to export. A pipeline a ticked one calls comes along,
+              and one a ticked request links to.
             </label>
             <span class="flex-1"></span>
             <span id="export-pipelines-count" class="text-xs text-gray-500 dark:text-gray-400">
@@ -401,6 +548,7 @@ defmodule AlterneraWeb.ExportLive do
               selection={@selection}
               included={@included}
               called_by={@called_by}
+              linked_from={@linked_from}
             />
           </div>
         </div>
@@ -426,6 +574,7 @@ defmodule AlterneraWeb.ExportLive do
   attr :selection, :map, required: true
   attr :included, :any, required: true
   attr :called_by, :map, required: true
+  attr :linked_from, :map, required: true
 
   defp pipeline_nodes(assigns) do
     ~H"""
@@ -436,6 +585,7 @@ defmodule AlterneraWeb.ExportLive do
             pipeline={pipeline}
             ticked={MapSet.member?(@included, Selection.id(pipeline))}
             callers={Map.get(@called_by, Selection.id(pipeline))}
+            requests={Map.get(@linked_from, Selection.id(pipeline))}
           />
         <% {:group, group} -> %>
           <% ids = Enum.map(group.items, &Selection.id/1) %>
@@ -455,6 +605,7 @@ defmodule AlterneraWeb.ExportLive do
               selection={@selection}
               included={@included}
               called_by={@called_by}
+              linked_from={@linked_from}
             />
           </PickTree.group_row>
       <% end %>
@@ -465,6 +616,7 @@ defmodule AlterneraWeb.ExportLive do
   attr :pipeline, :map, required: true
   attr :ticked, :boolean, required: true
   attr :callers, :list, default: nil
+  attr :requests, :list, default: nil
 
   defp pipeline_row(assigns) do
     ~H"""
@@ -491,6 +643,14 @@ defmodule AlterneraWeb.ExportLive do
         title="Exported because a ticked pipeline calls it"
       >
         called by {Enum.join(@callers, ", ")}
+      </.alternera_badge>
+      <.alternera_badge
+        :if={@requests}
+        id={"export-pipeline-#{@pipeline.id}-linked"}
+        color="sky"
+        title="Exported because a ticked request links to it"
+      >
+        linked from {Enum.join(@requests, ", ")}
       </.alternera_badge>
     </label>
     """
@@ -792,6 +952,157 @@ defmodule AlterneraWeb.ExportLive do
     """
   end
 
+  # ---- Requests, systems and people ------------------------------------------
+
+  attr :selection, :map, required: true
+
+  defp requests_section(assigns) do
+    assigns = assign(assigns, :types, Selection.request_types(assigns.selection))
+
+    ~H"""
+    <div :if={@selection.requests != []} id="export-requests">
+      <.alternera_section
+        title="Requests"
+        description="A ticked request brings its conversation, its documents, its tasks with their comments and time, and its request type, and ticks the pipelines it links to."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-requests-all"
+            checked={MapSet.size(@selection.requests_picked) == length(@selection.requests)}
+            phx-click="pick_requests_all"
+            class="alternera-check"
+          /> Tick the requests to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={request <- @selection.requests}
+            id={"export-request-#{request.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-request-#{request.id}-pick"}
+              checked={MapSet.member?(@selection.requests_picked, Selection.id(request))}
+              phx-click="pick_request"
+              phx-value-id={request.id}
+              class="alternera-check"
+            />
+            <span class="font-medium text-gray-900 dark:text-gray-100">{request.title}</span>
+            <span class="text-gray-500 dark:text-gray-400">{request.type}</span>
+            <.alternera_badge color="gray">{request.status}</.alternera_badge>
+          </label>
+        </div>
+        <p
+          :if={@types != []}
+          id="export-requests-types"
+          class="mt-2 text-xs text-gray-500 dark:text-gray-400"
+        >
+          Request types exported with them: {Enum.join(@types, ", ")}.
+        </p>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+
+  defp systems_section(assigns) do
+    ~H"""
+    <div :if={@selection.systems != []} id="export-systems">
+      <.alternera_section
+        title="Systems"
+        description="A ticked system brings its conversation, its documents and the tasks set on the system itself. A task of a request travels with its request."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-systems-all"
+            checked={MapSet.size(@selection.systems_picked) == length(@selection.systems)}
+            phx-click="pick_systems_all"
+            class="alternera-check"
+          /> Tick the systems to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={system <- @selection.systems}
+            id={"export-system-#{system.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-system-#{system.id}-pick"}
+              checked={MapSet.member?(@selection.systems_picked, Selection.id(system))}
+              phx-click="pick_system"
+              phx-value-id={system.id}
+              class="alternera-check"
+            />
+            <span class="font-medium text-gray-900 dark:text-gray-100">{system.name}</span>
+            <span class="font-mono text-xs text-gray-500 dark:text-gray-400">{system.key}</span>
+          </label>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+
+  defp people_section(assigns) do
+    assigns = assign(assigns, :missing, Selection.missing_systems(assigns.selection))
+
+    ~H"""
+    <div :if={@selection.people != []} id="export-people">
+      <.alternera_section
+        title="People"
+        description="A ticked person brings their conversation and their documents."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-people-all"
+            checked={MapSet.size(@selection.people_picked) == length(@selection.people)}
+            phx-click="pick_people_all"
+            class="alternera-check"
+          /> Tick the people to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={person <- @selection.people}
+            id={"export-person-#{person.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-person-#{person.id}-pick"}
+              checked={MapSet.member?(@selection.people_picked, Selection.id(person))}
+              phx-click="pick_person"
+              phx-value-id={person.id}
+              class="alternera-check"
+            />
+            <span class="font-medium text-gray-900 dark:text-gray-100">{person.name}</span>
+            <span :if={person.systems != []} class="text-gray-500 dark:text-gray-400">
+              {Enum.map_join(person.systems, ", ", & &1.name)}
+            </span>
+          </label>
+        </div>
+        <.callout :if={@missing != []} id="export-missing-systems" kind={:warning} class="mt-3">
+          <ul class="list-disc pl-5 space-y-1">
+            <li :for={{person, system} <- @missing}>
+              {person} has a part in {system}, which is not exported: the import refuses {person} unless the target has that system.
+            </li>
+          </ul>
+        </.callout>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  # ---- Settings and the other groups -------------------------------------------
+
   attr :selection, :map, required: true
 
   defp settings_section(assigns) do
@@ -826,6 +1137,48 @@ defmodule AlterneraWeb.ExportLive do
               class="alternera-check"
             />
             {RecordPick.section_title(section)}
+          </label>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+
+  defp groups_section(assigns) do
+    ~H"""
+    <div :if={@selection.groups != []} id="export-groups">
+      <.alternera_section
+        title="Everything else"
+        description="What the tenant holds besides the above. A group left out is one the import leaves as it is on the target."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-groups-all"
+            checked={MapSet.size(@selection.groups_picked) == length(@selection.groups)}
+            phx-click="pick_groups_all"
+            class="alternera-check"
+          /> Tick the groups to export.
+        </label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4">
+          <label
+            :for={group <- @selection.groups}
+            id={"export-group-#{group.name}"}
+            title={group.hint}
+            class="flex items-center gap-2 py-1.5 text-sm cursor-pointer text-gray-700 dark:text-gray-200"
+          >
+            <input
+              type="checkbox"
+              id={"export-group-#{group.name}-pick"}
+              checked={MapSet.member?(@selection.groups_picked, group.name)}
+              phx-click="pick_group"
+              phx-value-group={group.name}
+              class="alternera-check"
+            />
+            {group.label}
           </label>
         </div>
       </.alternera_section>
