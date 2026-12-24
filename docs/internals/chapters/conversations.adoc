@@ -205,9 +205,12 @@ and `conversation_files/` (`ExportImport.ConversationRecords`), less the
 comments on tasks, which travel with their task: a subject
 travels as a request's id, type, title and submission time, a system's key
 or a person's name, a file's bytes as base64. The import runs after the
-requests, finds an imported request by type, title and submission time,
-leaves a record it already has, and refuses one whose subject is nowhere,
-as a warning. A copy's `copy_sent_at` within the last hour is moved back
+requests, finds a request through the id map the request import gives
+(`IntakeRecords.request_ids/3`), else by type, title and submission time,
+and refuses a record whose subject is nowhere, as a warning. A record the
+tenant has is left under Create only and rewritten from the file under
+the other modes when it differs (<<programmatic-surfaces>>); a message's
+author who is a user is named again when a member here has that email. A copy's `copy_sent_at` within the last hour is moved back
 to just over an hour ago: the copy limits count it across every tenant,
 and a copy an import brings was not mailed from here.
 

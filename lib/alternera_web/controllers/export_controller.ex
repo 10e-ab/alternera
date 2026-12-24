@@ -148,11 +148,12 @@ defmodule AlterneraWeb.ExportController do
   (`ExportImport.TenantResources`),
   and the resource packages' records, read with the system actor, none
   without the resources licence (`ExportImport.ResourceRecords`). The
-  intake types travel with every version of their fields, and the requests,
-  with their answers, history and links, only with `work=true`
-  (`ExportImport.IntakeRecords`).
+  request types travel with every version of their fields, and the requests
+  with their answers, history and links (`ExportImport.IntakeRecords`),
+  their conversations, documents and tasks, and the alerts with them.
+  Export all leaves nothing out to ask for.
   """
-  def export_all(conn, %{"tenant_id" => tenant_id} = params) do
+  def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
@@ -165,11 +166,10 @@ defmodule AlterneraWeb.ExportController do
          {:ok, resources} <-
            TenantResources.export(tenant_id, clients: reads_clients?(actor, tenant_id)),
          {:ok, records} <- ResourceRecords.export(tenant_id),
-         with_requests = params["work"] in ["true", true],
-         {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: with_requests),
-         {:ok, conversations} <- conversations(tenant_id, with_requests),
+         {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
+         {:ok, conversations} <- conversations(tenant_id),
          # The rules' settings always, the alerts with the requests (format 24).
-         {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: with_requests) do
+         {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true) do
       intake_records = intake_records |> Map.merge(conversations) |> Map.merge(alerts)
       scope = MaskingAccess.scope(actor, tenant_id)
 
@@ -433,9 +433,7 @@ defmodule AlterneraWeb.ExportController do
   end
 
   # A request's conversation and documents go with the requests (format 22).
-  defp conversations(_tenant_id, false), do: {:ok, %{}}
-
-  defp conversations(tenant_id, true) do
+  defp conversations(tenant_id) do
     # Tasks (format 23) go with them too.
     with {:ok, conversations} <- ConversationRecords.export(tenant_id),
          {:ok, tasks} <- WorkRecords.export(tenant_id) do

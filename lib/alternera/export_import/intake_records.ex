@@ -15,16 +15,30 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   A type is matched by its `key`, then by its `default_key` (a tenant that
   already has its copy of a shipped type gets that copy updated, whatever
-  its key there). Created when the tenant has neither, skipped under
-  Create only when it has one, Unchanged when it holds every version the
-  file lists and the same name, description, current version and archived
-  state; updated otherwise. Versions are never changed: each one the type
-  lacks is created with the file's number, and one whose number the type
-  holds with other fields refuses the type ("version 2 differs"). The
-  file's current version and archived state are then set. Every write
-  runs as the system actor through the resources' actions
-  (`IntakeTypeVersion`'s create, `IntakeType`'s `:set_current_version`,
-  `:archive`, `:restore`), so a version's author is not kept.
+  its key there; the file's requests of that type land on the copy).
+  Created when the tenant has neither.
+
+  A stored version is never changed: requests are pinned to its fields.
+  Each version of the file is matched to a version of the tenant's type
+  by what it holds (its fields as `Form.normalize/1` leaves them and its
+  decision keys), whatever its number. One no version of the type matches
+  is added, in every mode, Create only included: under the file's number
+  when the type has no version of that number, else under the next number
+  after the type's highest, with the note "Imported: version N in the
+  file" before the file's own. So two tenants whose version 1 differs
+  both keep theirs, and a second import of the same file adds nothing.
+  The file's requests are pinned through the same matching, in the
+  preview and the apply alike.
+
+  Under Create only a type the tenant has keeps its name, description,
+  current version and archived state (skipped when it gains no version,
+  updated when it does). Under the other modes they are set from the
+  file, the current version being the tenant's version the file's current
+  one was matched to; a type that holds every version and the same of
+  those is Unchanged. Every write runs as the system actor through the
+  resources' actions (`IntakeTypeVersion`'s create, `IntakeType`'s
+  `:set_current_version`, `:archive`, `:restore`), so a version's author
+  is not kept.
 
   ## Intakes
 
@@ -45,10 +59,23 @@ defmodule Alternera.ExportImport.IntakeRecords do
   each link the revision it is built against; a type version carries what changes the decision.
   A document from before format 26 names the old statuses "needs
   information" and "done": they import as submitted and built.
-  An intake the tenant already has (the same id, or the same type, title
-  and submission time) is left as it is: an intake is a record of what
-  happened, so an import never changes one. One whose type or version is
-  neither in the tenant nor in the file is refused with that reason.
+  One whose type or version is neither in the tenant nor in the file is
+  refused with that reason.
+
+  A request the tenant already has is found by its id, else by its type,
+  title and submission time, else by its type and submission time alone
+  when exactly one request of the tenant has them (a request retitled
+  since it was imported: an imported request gets a new id, and its
+  submission time is kept to the microsecond). Under Create only it is
+  left as it is. Under the other two modes it is rewritten from the file
+  when it differs from what the import would write: every field the
+  create writes, and its history entries, revisions and links, which are
+  deleted and written again from the file in the same transaction (the
+  file carries the whole history). What was changed in the tenant since
+  is overwritten; `answer_sources` and `drafted_fields`, which do not
+  travel, are kept. `request_ids/2` gives the other groups of the file
+  (`ConversationRecords`, `WorkRecords`) the tenant's request for each
+  request of the file.
   """
 
   require Ash.Query
@@ -439,7 +466,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
       type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode)})
       known = known_versions(stored_types, types)
-      intake_plan = Enum.map(requests, &{&1, plan_intake(&1, known, stored_intakes)})
+      stored_intakes = Map.put(stored_intakes, :type_keys, type_keys(stored_types, types))
+      intake_plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode)
 
       summary = %{
         request_types: count(type_plan),
@@ -456,11 +484,11 @@ defmodule Alternera.ExportImport.IntakeRecords do
             errors: []
           }
         end ++
-          for {doc, {:create, _}} <- intake_plan do
+          for {doc, {action, _}} <- intake_plan, action in [:create, :update] do
             %{
               resource_type: "request",
               name: to_string(doc["title"]),
-              action: :create,
+              action: action,
               diff: %{},
               errors: []
             }
@@ -470,7 +498,16 @@ defmodule Alternera.ExportImport.IntakeRecords do
         for({doc, {:refused, reason}} <- type_plan, do: "request type #{doc["key"]}: #{reason}") ++
           for {doc, {:refused, reason}} <- intake_plan, do: "request #{doc["title"]}: #{reason}"
 
-      {summary, changes, errors, []}
+      # A version the tenant's type gains under another number than the file's.
+      warnings =
+        for {_doc, {:update, {type, mapping, _attrs?}}} <- type_plan,
+            {version, {:new, number}} <- mapping,
+            number != version.number do
+          "request type #{type.key}: version #{version.number} of the file differs from " <>
+            "version #{version.number} here and is added as version #{number}"
+        end
+
+      {summary, changes, errors, warnings}
     else
       {:error, message} -> {%{}, [], [message], []}
     end
@@ -497,7 +534,32 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
     results
     |> apply_types(types, tenant_id, mode)
-    |> apply_intakes(requests, tenant_id)
+    |> apply_intakes(requests, types, tenant_id, mode)
+  end
+
+  @doc """
+  The tenant's request for each request of the file, by the id it has in
+  the file: `%{file id => id here}`, found as the import finds it (see
+  the module documentation). Read after `apply/5`, it holds the requests
+  the import created too. A message, file or task of the file names its
+  request by the file's id, and lands on this one.
+  """
+  @spec request_ids([map()], [map()], String.t()) :: %{String.t() => String.t()}
+  def request_ids([], _types, _tenant_id), do: %{}
+
+  def request_ids(requests, types, tenant_id) do
+    with {:ok, stored_types} <- stored_types(tenant_id),
+         {:ok, stored} <- stored_intakes(tenant_id) do
+      stored = Map.put(stored, :type_keys, type_keys(stored_types, types))
+
+      for %{"id" => id} = doc <- requests,
+          is_binary(id),
+          here = match(doc, stored),
+          into: %{},
+          do: {id, here}
+    else
+      {:error, _message} -> %{}
+    end
   end
 
   defp apply_types(results, [], _tenant_id, _mode), do: results
@@ -512,8 +574,14 @@ defmodule Alternera.ExportImport.IntakeRecords do
             {:create, _} ->
               written(acc, :request_types, :created, name, create_type(doc, tenant_id))
 
-            {:update, type} ->
-              written(acc, :request_types, :updated, name, update_type(type, doc))
+            {:update, {type, mapping, attrs?}} ->
+              written(
+                acc,
+                :request_types,
+                :updated,
+                name,
+                update_type(type, doc, mapping, attrs?)
+              )
 
             {:unchanged, _} ->
               bump(acc, :request_types, :unchanged)
@@ -531,43 +599,74 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  defp apply_intakes(results, [], _tenant_id), do: results
+  defp apply_intakes(results, [], _types, _tenant_id, _mode), do: results
 
-  defp apply_intakes(results, requests, tenant_id) do
+  defp apply_intakes(results, requests, types, tenant_id, mode) do
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
-      known = known_versions(stored_types, [])
+      # The types are written: each version of the file is one of the
+      # tenant's now, found by what it holds.
+      known = stored_types |> known_versions(types) |> Map.reject(&(elem(&1, 1) == :in_file))
+      stored_intakes = Map.put(stored_intakes, :type_keys, type_keys(stored_types, types))
       users = member_ids(tenant_id)
+      plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode)
 
+      # The new requests first: a link to another request of the file
+      # follows it to the id it was given here.
       {results, made} =
-        Enum.reduce(requests, {results, %{}}, fn doc, {acc, made} ->
-          name = to_string(doc["title"])
+        Enum.reduce(plan, {results, %{}}, fn
+          {doc, {:create, version_id}}, {acc, made} ->
+            case create_intake(doc, version_id, tenant_id, users) do
+              {:ok, intake} ->
+                {bump(acc, :requests, :created), Map.put(made, doc["id"], {intake, doc})}
 
-          case plan_intake(doc, known, stored_intakes) do
-            {:create, version_id} ->
-              case create_intake(doc, version_id, tenant_id, users) do
-                {:ok, intake} ->
-                  {bump(acc, :requests, :created), Map.put(made, doc["id"], {intake, doc})}
+              {:error, error} ->
+                name = to_string(doc["title"])
+                {written(acc, :requests, :created, name, {:error, error}), made}
+            end
 
-                {:error, error} ->
-                  {written(acc, :requests, :created, name, {:error, error}), made}
-              end
+          {_doc, {:unchanged, _}}, {acc, made} ->
+            {bump(acc, :requests, :unchanged), made}
 
-            {:unchanged, _} ->
-              {bump(acc, :requests, :unchanged), made}
+          {doc, {:refused, reason}}, {acc, made} ->
+            {refused(acc, :requests, to_string(doc["title"]), reason), made}
 
-            {:refused, reason} ->
-              {refused(acc, :requests, name, reason), made}
+          {_doc, {:update, _}}, {acc, made} ->
+            {acc, made}
+        end)
+
+      ids =
+        for {doc, {action, %Intake{id: id}}} <- plan,
+            action in [:update, :unchanged],
+            into: Map.new(made, fn {source_id, {intake, _doc}} -> {source_id, intake.id} end),
+            do: {doc["id"], id}
+
+      results =
+        Enum.reduce(made, results, fn {_source_id, {intake, doc}}, acc ->
+          case create_links(intake, doc["links"] || [], ids, tenant_id) do
+            :ok ->
+              acc
+
+            {:error, error} ->
+              refused(acc, :requests, intake.title, "its links: #{message(error)}")
           end
         end)
 
-      ids = Map.new(made, fn {source_id, {intake, _doc}} -> {source_id, intake.id} end)
+      Enum.reduce(plan, results, fn
+        {doc, {:update, stored}}, acc ->
+          name = to_string(doc["title"])
+          version_id = Map.fetch!(known, {doc["type"], doc["version"]})
 
-      Enum.reduce(made, results, fn {_source_id, {intake, doc}}, acc ->
-        case create_links(intake, doc["links"] || [], ids, tenant_id) do
-          :ok -> acc
-          {:error, error} -> refused(acc, :requests, intake.title, "its links: #{message(error)}")
-        end
+          written(
+            acc,
+            :requests,
+            :updated,
+            name,
+            update_intake(stored, doc, version_id, tenant_id, users, ids)
+          )
+
+        _other, acc ->
+          acc
       end)
     else
       {:error, message} -> failed_all(results, :requests, requests, message)
@@ -612,15 +711,32 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
+  # `{:create, versions}`, `{:update, {type, mapping, attrs?}}` (it gains
+  # a version, or, `attrs?`, its name, description, current version or
+  # archived state are set from the file), `{:unchanged, type}`,
+  # `{:skip, nil}` or `{:refused, reason}`.
   defp plan_type(doc, stored, mode) do
     with {:ok, versions} <- file_versions(doc) do
-      case Map.get(stored.by_key, doc["key"]) || Map.get(stored.by_default, doc["default_key"]) do
-        nil -> {:create, versions}
-        _type when mode == :create_only -> {:skip, nil}
-        type -> compare_type(type, doc, versions)
+      case stored_type(doc, stored) do
+        nil ->
+          {:create, versions}
+
+        type ->
+          mapping = map_versions(type, versions)
+          gains? = Enum.any?(mapping, &match?({_version, {:new, _number}}, &1))
+
+          cond do
+            mode == :create_only and gains? -> {:update, {type, mapping, false}}
+            mode == :create_only -> {:skip, nil}
+            not gains? and same_type?(type, doc, versions, mapping) -> {:unchanged, type}
+            true -> {:update, {type, mapping, true}}
+          end
       end
     end
   end
+
+  defp stored_type(doc, stored),
+    do: Map.get(stored.by_key, doc["key"]) || Map.get(stored.by_default, doc["default_key"])
 
   defp file_versions(%{"key" => key, "versions" => [_ | _] = versions}) when is_binary(key) do
     Enum.reduce_while(versions, {:ok, []}, fn
@@ -655,27 +771,57 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp file_versions(_doc), do: {:refused, "it has no key or no versions"}
 
-  defp compare_type(type, doc, versions) do
-    have = Map.new(type.versions, &{&1.number, &1.fields})
+  # Each version of the file with the tenant's version that holds the same
+  # (`{:here, version}`), or the number it is added under (`{:new,
+  # number}`): the file's own when the type has none of that number, else
+  # the next after the highest.
+  defp map_versions(type, versions) do
+    {mapping, _taken} =
+      Enum.reduce(versions, {[], MapSet.new(type.versions, & &1.number)}, fn version,
+                                                                             {acc, taken} ->
+        case Enum.find(type.versions, &same_version?(&1, version)) do
+          nil ->
+            number =
+              if MapSet.member?(taken, version.number),
+                do: Enum.max(taken) + 1,
+                else: version.number
 
-    case Enum.find(versions, &(Map.has_key?(have, &1.number) and have[&1.number] != &1.fields)) do
-      %{number: number} ->
-        {:refused, "version #{number} differs from the tenant's, and a version is never changed"}
+            {acc ++ [{version, {:new, number}}], MapSet.put(taken, number)}
 
-      nil ->
-        missing = Enum.reject(versions, &Map.has_key?(have, &1.number))
+          here ->
+            {acc ++ [{version, {:here, here}}], taken}
+        end
+      end)
 
-        same? =
-          missing == [] and type.name == doc["name"] and type.description == doc["description"] and
-            type.current_version == current_version(doc, versions) and
-            not is_nil(type.archived_at) == (doc["archived"] == true)
+    mapping
+  end
 
-        if same?, do: {:unchanged, type}, else: {:update, type}
-    end
+  defp same_version?(stored, version) do
+    stored.fields == version.fields and
+      Enum.sort(stored.decision_keys || []) == Enum.sort(version.decision_keys)
+  end
+
+  defp mapped_number({:here, version}), do: version.number
+  defp mapped_number({:new, number}), do: number
+
+  defp same_type?(type, doc, versions, mapping) do
+    type.name == doc["name"] and type.description == doc["description"] and
+      type.current_version == mapped_current(doc, versions, mapping) and
+      not is_nil(type.archived_at) == (doc["archived"] == true)
   end
 
   defp current_version(doc, versions),
     do: doc["current_version"] || versions |> Enum.map(& &1.number) |> Enum.max()
+
+  # The tenant's number of the file's current version.
+  defp mapped_current(doc, versions, mapping) do
+    current = current_version(doc, versions)
+
+    case Enum.find(mapping, fn {version, _to} -> version.number == current end) do
+      {_version, to} -> mapped_number(to)
+      nil -> current
+    end
+  end
 
   defp create_type(doc, tenant_id) do
     {:ok, versions} = file_versions(doc)
@@ -688,48 +834,70 @@ defmodule Alternera.ExportImport.IntakeRecords do
       default_key: doc["default_key"]
     }
 
+    mapping = Enum.map(versions, &{&1, {:new, &1.number}})
+
     transaction(fn ->
       with {:ok, type} <- Ash.create(IntakeType, attrs, opts),
-           {:ok, type} <- finish_type(type, doc, versions, %{}) do
+           :ok <- add_versions(type, mapping),
+           {:ok, type} <- set_type_state(type, doc, versions, mapping) do
         type
       end
     end)
   end
 
-  defp update_type(type, doc) do
+  # The versions the type gains; with `attrs?` its name, description,
+  # current version and archived state too (not under Create only).
+  defp update_type(type, doc, mapping, attrs?) do
     {:ok, versions} = file_versions(doc)
-    have = Map.new(type.versions, &{&1.number, &1})
     attrs = %{name: doc["name"], description: doc["description"]}
 
     transaction(fn ->
-      with {:ok, updated} <- Ash.update(type, attrs, system(type.tenant_id)),
-           {:ok, updated} <- finish_type(updated, doc, versions, have) do
-        updated
+      with :ok <- add_versions(type, mapping),
+           {:ok, type} <-
+             if(attrs?, do: Ash.update(type, attrs, system(type.tenant_id)), else: {:ok, type}),
+           {:ok, type} <-
+             if(attrs?, do: set_type_state(type, doc, versions, mapping), else: {:ok, type}) do
+        type
       end
     end)
   end
 
-  # The versions the type lacks, then its current version and archived state.
-  defp finish_type(type, doc, versions, have) do
+  defp add_versions(type, mapping) do
     opts = system(type.tenant_id)
 
-    created =
-      versions
-      |> Enum.reject(&Map.has_key?(have, &1.number))
-      |> Enum.reduce_while(:ok, fn version, :ok ->
-        attrs = Map.put(version, :intake_type_id, type.id)
+    Enum.reduce_while(mapping, :ok, fn
+      {version, {:new, number}}, :ok ->
+        attrs =
+          version
+          |> Map.merge(%{intake_type_id: type.id, number: number})
+          |> Map.put(:note, imported_note(version, number))
 
         case Ash.create(IntakeTypeVersion, attrs, opts) do
           {:ok, _version} -> {:cont, :ok}
           {:error, error} -> {:halt, {:error, error}}
         end
-      end)
 
-    with :ok <- created,
-         {:ok, type} <-
+      {_version, {:here, _stored}}, :ok ->
+        {:cont, :ok}
+    end)
+  end
+
+  # A version added under another number says which one it was.
+  defp imported_note(%{number: number, note: note}, number), do: note
+
+  defp imported_note(%{number: number, note: note}, _other) do
+    said = "Imported: version #{number} in the file"
+    if is_binary(note) and note != "", do: "#{said}. #{note}", else: said
+  end
+
+  # The type's current version and archived state, from the file.
+  defp set_type_state(type, doc, versions, mapping) do
+    opts = system(type.tenant_id)
+
+    with {:ok, type} <-
            Ash.update(
              type,
-             %{current_version: current_version(doc, versions)},
+             %{current_version: mapped_current(doc, versions, mapping)},
              Keyword.put(opts, :action, :set_current_version)
            ) do
       cond do
@@ -745,8 +913,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  # `{type key, version number}` to the version's id, `:in_file` for one the
-  # file brings.
+  # `{type key in the file, version number in the file}` to the id of the
+  # tenant's version that holds the same, `:in_file` for one the import
+  # adds. A type the file does not carry is read by its key and numbers.
   defp known_versions(stored, file_types) do
     stored_versions =
       for type <- Map.values(stored.by_key), version <- type.versions, into: %{} do
@@ -754,13 +923,30 @@ defmodule Alternera.ExportImport.IntakeRecords do
       end
 
     in_file =
-      for %{"key" => key, "versions" => versions} <- file_types,
-          is_list(versions),
-          %{"number" => number} <- versions,
-          into: %{},
-          do: {{key, number}, :in_file}
+      for %{"key" => key} = doc <- file_types,
+          {:ok, versions} <- [file_versions(doc)],
+          {version, to} <-
+            (case stored_type(doc, stored) do
+               nil -> Enum.map(versions, &{&1, {:new, &1.number}})
+               type -> map_versions(type, versions)
+             end),
+          into: %{} do
+        case to do
+          {:here, here} -> {{key, version.number}, here.id}
+          {:new, _number} -> {{key, version.number}, :in_file}
+        end
+      end
 
-    Map.merge(in_file, stored_versions)
+    Map.merge(stored_versions, in_file)
+  end
+
+  # A type's key in the file to its key here: they differ for the
+  # tenant's copy of a shipped type found by its `default_key`.
+  defp type_keys(stored, file_types) do
+    for %{"key" => key} = doc <- file_types,
+        type = stored_type(doc, stored),
+        into: %{},
+        do: {key, type.key}
   end
 
   # ---- Intakes -----------------------------------------------------------------
@@ -775,7 +961,13 @@ defmodule Alternera.ExportImport.IntakeRecords do
         {:ok,
          %{
            ids: MapSet.new(requests, & &1.id),
-           keys: MapSet.new(requests, &{&1.intake_type.key, &1.title, time(&1.submitted_at)})
+           keys:
+             Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
+           # By type and submission time alone: a request retitled since.
+           times:
+             requests
+             |> Enum.filter(& &1.submitted_at)
+             |> Enum.group_by(&{&1.intake_type.key, time(&1.submitted_at)}, & &1.id)
          }}
 
       {:error, error} ->
@@ -784,12 +976,181 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
+  # The tenant's request a document of the file is: its id here, or nil.
+  defp match(doc, stored) do
+    type = Map.get(stored[:type_keys] || %{}, doc["type"], doc["type"])
+    at = same_time(doc["submitted_at"])
+
+    cond do
+      MapSet.member?(stored.ids, doc["id"]) ->
+        doc["id"]
+
+      id = Map.get(stored.keys, {type, doc["title"], at}) ->
+        id
+
+      true ->
+        case at && Map.get(stored.times, {type, at}) do
+          [id] -> id
+          _none_or_many -> nil
+        end
+    end
+  end
+
+  # A time of the file as `time/1` writes one read from the database.
+  defp same_time(text) when is_binary(text) do
+    case parse_time(text) do
+      nil -> text
+      at -> time(at)
+    end
+  end
+
+  defp same_time(_other), do: nil
+
+  # Each document with what the import does with it: `{:create, version
+  # id}`, `{:update, the stored request}` (it differs from what the
+  # import would write), `{:unchanged, the stored request or nil}` or
+  # `{:refused, reason}`. Under Create only a request the tenant has is
+  # unchanged whatever the file says.
+  defp plan_intakes(requests, known, stored, tenant_id, mode) do
+    plan = Enum.map(requests, &{&1, plan_intake(&1, known, stored)})
+
+    if mode == :create_only do
+      Enum.map(plan, fn
+        {doc, {:matched, _id}} -> {doc, {:unchanged, nil}}
+        other -> other
+      end)
+    else
+      matched = for {_doc, {:matched, id}} <- plan, do: id
+      records = stored_records(matched, tenant_id)
+      users = member_ids(tenant_id)
+
+      ids =
+        for {doc, {:matched, id}} <- plan, into: %{}, do: {doc["id"], id}
+
+      Enum.map(plan, fn
+        {doc, {:matched, id}} ->
+          {doc, compare_intake(doc, Map.get(records, id), known, users, ids, tenant_id)}
+
+        other ->
+          other
+      end)
+    end
+  end
+
+  defp stored_records([], _tenant_id), do: %{}
+
+  defp stored_records(ids, tenant_id) do
+    Intake
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.load([:events, :links, :versions])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, requests} ->
+        Map.new(requests, &{&1.id, &1})
+
+      {:error, error} ->
+        Logger.error(
+          "Import: failed to read the requests of #{tenant_id} the file matches: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp compare_intake(_doc, nil, _known, _users, _ids, _tenant_id),
+    do: {:refused, "the request here could not be read"}
+
+  defp compare_intake(doc, stored, known, users, ids, tenant_id) do
+    case Map.get(known, {doc["type"], doc["version"]}) do
+      nil ->
+        {:refused,
+         "request type #{doc["type"]} version #{doc["version"]} is neither here nor in the file"}
+
+      # Its version comes with the file: the request moves to it.
+      :in_file ->
+        {:update, stored}
+
+      version_id ->
+        if same_intake?(stored, doc, version_id, users, ids, tenant_id),
+          do: {:unchanged, stored},
+          else: {:update, stored}
+    end
+  end
+
+  # Whether the import would write what the tenant holds: the request's
+  # fields, its history entries, its revisions and its links.
+  defp same_intake?(stored, doc, version_id, users, ids, tenant_id) do
+    opts = system(tenant_id)
+    system_ids = system_ids(tenant_id)
+
+    with {:ok, version} <- Ash.get(IntakeTypeVersion, version_id, opts),
+         {:ok, attrs} <- intake_attrs(doc, version, tenant_id, users),
+         true <- Enum.all?(attrs, fn {key, value} -> same?(Map.get(stored, key), value) end),
+         {:ok, events} <- events_attrs(stored, doc["events"] || [], users),
+         true <- same_rows?(stored.events, events, &{norm(&1.inserted_at), norm(&1.kind)}),
+         versions =
+           stored
+           |> Map.put(:version, attrs.version)
+           |> version_rows(doc)
+           |> Enum.map(&version_attrs(stored, &1, users, system_ids)),
+         true <-
+           same_rows?(stored.versions, versions, &{&1.number || 0, norm(&1.inserted_at)}),
+         {:ok, links} <- links_attrs(stored, doc["links"] || [], ids, tenant_id) do
+      same_rows?(stored.links, links, &{norm(&1.kind), &1.target_id})
+    else
+      _differs_or_unreadable -> false
+    end
+  end
+
+  # The stored rows and the rows the import would write, each in the
+  # same order, hold the same in every field the import writes.
+  defp same_rows?(stored, wanted, order) do
+    stored = Enum.sort_by(stored, order)
+    wanted = Enum.sort_by(wanted, order)
+
+    length(stored) == length(wanted) and
+      stored
+      |> Enum.zip(wanted)
+      |> Enum.all?(fn {row, attrs} ->
+        Enum.all?(attrs, fn {key, value} -> same?(Map.get(row, key), value) end)
+      end)
+  end
+
+  defp same?(stored, wanted), do: norm(stored) == norm(wanted)
+
+  # A value as it compares: a time by its instant, an atom by its name,
+  # and nothing, an empty text, list and map all as nothing.
+  defp norm(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+  defp norm(%Date{} = date), do: Date.to_iso8601(date)
+  defp norm(value) when is_boolean(value), do: value
+  defp norm(nil), do: nil
+  defp norm(""), do: nil
+  defp norm(value) when is_atom(value), do: Atom.to_string(value)
+
+  defp norm(list) when is_list(list) do
+    case Enum.map(list, &norm/1) do
+      [] -> nil
+      list -> list
+    end
+  end
+
+  defp norm(map) when is_map(map) and not is_struct(map) do
+    map =
+      for {key, value} <- map, value = norm(value), value != nil, into: %{} do
+        {to_string(key), value}
+      end
+
+    if map == %{}, do: nil, else: map
+  end
+
+  defp norm(value), do: value
+
   defp plan_intake(%{"title" => title, "type" => type, "version" => number} = doc, known, stored)
        when is_binary(title) and is_binary(type) and is_integer(number) do
     cond do
-      MapSet.member?(stored.ids, doc["id"]) or
-          MapSet.member?(stored.keys, {type, title, doc["submitted_at"]}) ->
-        {:unchanged, nil}
+      id = match(doc, stored) ->
+        {:matched, id}
 
       not Map.has_key?(known, {type, number}) ->
         {:refused, "request type #{type} version #{number} is neither here nor in the file"}
@@ -807,46 +1168,80 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
     transaction(fn ->
       with {:ok, version} <- Ash.get(IntakeTypeVersion, version_id, opts),
-           {:ok, status} <- status(doc["status"]),
-           {:ok, intake} <-
-             Ash.create(
-               Intake,
-               %{
-                 title: doc["title"],
-                 description: doc["description"],
-                 source_text: doc["source_text"],
-                 systems: request_systems(doc["systems"], tenant_id),
-                 flows: local_value("_flows", List.wrap(doc["flows"]), system_ids(tenant_id)),
-                 data_rows: List.wrap(doc["data_rows"]),
-                 review: doc["review"] || %{},
-                 estimate: doc["estimate"] || %{},
-                 decisions: doc["decisions"],
-                 handover_draft: prose(doc["handover_draft"]),
-                 yeses: request_yeses(doc["yeses"], tenant_id),
-                 yes_waived: doc["yes_waived"],
-                 checks: request_checks(doc["checks"], tenant_id),
-                 intake_type_id: version.intake_type_id,
-                 intake_type_version_id: version.id,
-                 answers: answers(version.fields, doc["answers"] || %{}, tenant_id),
-                 status: status,
-                 requester_id: Map.get(users, email(doc["requester"])),
-                 assignee_id: Map.get(users, email(doc["assignee"])),
-                 submitted_at: parse_time(doc["submitted_at"]),
-                 version: request_version(doc, status),
-                 decision_version: doc["decision_version"] || request_version(doc, status),
-                 decision_changed_at:
-                   parse_time(doc["decision_changed_at"]) || parse_time(doc["submitted_at"]),
-                 built_version: doc["built_version"] || if(status == :built, do: 1),
-                 build_number: build_number(doc, status)
-               },
-               Keyword.put(opts, :action, :import)
-             ),
+           {:ok, attrs} <- intake_attrs(doc, version, tenant_id, users),
+           {:ok, intake} <- Ash.create(Intake, attrs, Keyword.put(opts, :action, :import)),
            :ok <- create_events(intake, doc["events"] || [], users, opts),
            :ok <- create_versions(intake, doc, users, tenant_id, opts) do
         warn_draft(intake, doc["draft_change"])
         intake
       end
     end)
+  end
+
+  # A request the tenant has, rewritten from the file: its fields, then
+  # its history entries, revisions and links, the tenant's deleted and
+  # the file's written, all in one transaction.
+  defp update_intake(stored, doc, version_id, tenant_id, users, ids) do
+    opts = system(tenant_id)
+
+    transaction(fn ->
+      with {:ok, version} <- Ash.get(IntakeTypeVersion, version_id, opts),
+           {:ok, attrs} <- intake_attrs(doc, version, tenant_id, users),
+           {:ok, intake} <- Ash.update(stored, attrs, Keyword.put(opts, :action, :import_update)),
+           :ok <- delete_all(stored.events, opts),
+           :ok <- delete_all(stored.versions, opts),
+           :ok <- delete_all(stored.links, Keyword.put(opts, :context, %{import: true})),
+           :ok <- create_events(intake, doc["events"] || [], users, opts),
+           :ok <- create_versions(intake, doc, users, tenant_id, opts),
+           :ok <- create_links(intake, doc["links"] || [], ids, tenant_id) do
+        warn_draft(intake, doc["draft_change"])
+        intake
+      end
+    end)
+  end
+
+  defp delete_all(records, opts) do
+    Enum.reduce_while(records, :ok, fn record, :ok ->
+      case Ash.destroy(record, opts) do
+        :ok -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  # What the import writes on a request, new or already here.
+  defp intake_attrs(doc, version, tenant_id, users) do
+    with {:ok, status} <- status(doc["status"]) do
+      {:ok,
+       %{
+         title: doc["title"],
+         description: doc["description"],
+         source_text: doc["source_text"],
+         systems: request_systems(doc["systems"], tenant_id),
+         flows: local_value("_flows", List.wrap(doc["flows"]), system_ids(tenant_id)),
+         data_rows: List.wrap(doc["data_rows"]),
+         review: doc["review"] || %{},
+         estimate: doc["estimate"] || %{},
+         decisions: doc["decisions"],
+         handover_draft: prose(doc["handover_draft"]),
+         yeses: request_yeses(doc["yeses"], tenant_id),
+         yes_waived: doc["yes_waived"],
+         checks: request_checks(doc["checks"], tenant_id),
+         intake_type_id: version.intake_type_id,
+         intake_type_version_id: version.id,
+         answers: answers(version.fields, doc["answers"] || %{}, tenant_id),
+         status: status,
+         requester_id: Map.get(users, email(doc["requester"])),
+         assignee_id: Map.get(users, email(doc["assignee"])),
+         submitted_at: parse_time(doc["submitted_at"]),
+         version: request_version(doc, status),
+         decision_version: doc["decision_version"] || request_version(doc, status),
+         decision_changed_at:
+           parse_time(doc["decision_changed_at"]) || parse_time(doc["submitted_at"]),
+         built_version: doc["built_version"] || if(status == :built, do: 1),
+         build_number: build_number(doc, status)
+       }}
+    end
   end
 
   # A file from before build numbers: a request built once is version 1.
@@ -1027,22 +1422,36 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp parse_date(_other), do: nil
 
   defp create_events(intake, events, users, opts) do
-    Enum.reduce_while(events, :ok, fn event, :ok ->
-      with {:ok, kind} <- one_of(event["kind"], IntakeEvent.kinds()),
-           attrs = %{
-             intake_id: intake.id,
-             kind: kind,
-             from_status: old_status(event["from_status"]),
-             to_status: old_status(event["to_status"]),
-             note: event["note"],
-             details: event_details(event["details"], users),
-             actor_id: Map.get(users, email(event["actor"])),
-             inserted_at: parse_time(event["at"]) || DateTime.utc_now()
-           },
-           {:ok, _event} <- Ash.create(IntakeEvent, attrs, opts) do
-        {:cont, :ok}
-      else
-        {:error, error} -> {:halt, {:error, error}}
+    with {:ok, rows} <- events_attrs(intake, events, users) do
+      Enum.reduce_while(rows, :ok, fn attrs, :ok ->
+        case Ash.create(IntakeEvent, attrs, opts) do
+          {:ok, _event} -> {:cont, :ok}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
+    end
+  end
+
+  # The history entries the import writes, in the file's order.
+  defp events_attrs(intake, events, users) do
+    Enum.reduce_while(events, {:ok, []}, fn event, {:ok, rows} ->
+      case one_of(event["kind"], IntakeEvent.kinds()) do
+        {:ok, kind} ->
+          attrs = %{
+            intake_id: intake.id,
+            kind: kind,
+            from_status: old_status(event["from_status"]),
+            to_status: old_status(event["to_status"]),
+            note: event["note"],
+            details: event_details(event["details"], users),
+            actor_id: Map.get(users, email(event["actor"])),
+            inserted_at: parse_time(event["at"]) || DateTime.utc_now()
+          }
+
+          {:cont, {:ok, rows ++ [attrs]}}
+
+        {:error, error} ->
+          {:halt, {:error, error}}
       end
     end)
   end
@@ -1063,23 +1472,31 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp create_links(intake, links, ids, tenant_id) do
     opts = system(tenant_id) |> Keyword.put(:context, %{import: true})
 
-    Enum.reduce_while(links, :ok, fn link, :ok ->
+    with {:ok, rows} <- links_attrs(intake, links, ids, tenant_id) do
+      Enum.reduce_while(rows, :ok, fn attrs, :ok ->
+        case Ash.create(IntakeLink, attrs, opts) do
+          {:ok, _link} -> {:cont, :ok}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
+    end
+  end
+
+  # The links the import writes, each to the tenant's record.
+  defp links_attrs(intake, links, ids, tenant_id) do
+    Enum.reduce_while(links, {:ok, []}, fn link, {:ok, rows} ->
       with {:ok, kind} <- one_of(link["kind"], IntakeLink.kinds()),
-           target_id when is_binary(target_id) <- link_target(kind, link, ids, tenant_id),
-           {:ok, _link} <-
-             Ash.create(
-               IntakeLink,
-               %{
-                 intake_id: intake.id,
-                 kind: kind,
-                 target_id: target_id,
-                 target_name: link["name"] || target_id,
-                 via: if(link["via"] == "assistant", do: :assistant, else: :manual),
-                 built_version: if(is_integer(link["built_version"]), do: link["built_version"])
-               },
-               opts
-             ) do
-        {:cont, :ok}
+           target_id when is_binary(target_id) <- link_target(kind, link, ids, tenant_id) do
+        attrs = %{
+          intake_id: intake.id,
+          kind: kind,
+          target_id: target_id,
+          target_name: link["name"] || target_id,
+          via: if(link["via"] == "assistant", do: :assistant, else: :manual),
+          built_version: if(is_integer(link["built_version"]), do: link["built_version"])
+        }
+
+        {:cont, {:ok, rows ++ [attrs]}}
       else
         nil -> {:halt, {:error, "a link has no target"}}
         {:error, error} -> {:halt, {:error, error}}

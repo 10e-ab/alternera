@@ -223,6 +223,23 @@ defmodule AlterneraWeb.ExportControllerTest do
       assert (contents.tenant_resources[:systems] || []) == []
     end
 
+    test "Export all carries the requests, tasks and conversations without being asked", ctx do
+      conn =
+        build_conn()
+        |> log_in_user(ctx.admin)
+        |> get("/export/all", %{"tenant_id" => ctx.tenant.id})
+
+      {:ok, contents} = Archive.extract_archive(response(conn, 200))
+
+      assert titles(contents.requests) == ["Orders to ERP", "Stock levels"]
+
+      assert titles(contents.work_tasks) ==
+               ["Count the stock", "Map the fields", "Move the CRM", "Renew the certificate"]
+
+      assert bodies(contents.conversation_messages) ==
+               ["On Sam", "On the CRM", "On the ERP", "On the orders", "On the stock"]
+    end
+
     test "a ticked request imports into a tenant without its type", ctx do
       zip =
         build_conn()

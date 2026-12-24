@@ -2053,13 +2053,15 @@ defmodule AlterneraWeb.ImportLive do
   defp import_mode_help("update_existing"),
     do:
       "Adds new tests and pipelines and merges the file into matching ones: " <>
-        "only the fields the file states are written, everything else keeps its current value."
+        "only the fields the file states are written, everything else keeps its current value. " <>
+        "A request, task, message or document the file changed is brought up to the file."
 
   defp import_mode_help("overwrite_all"),
     do:
       "Adds new tests and pipelines and replaces matching ones with the file's version: " <>
         "a field the file does not state is reset to its default or cleared, bodies included. " <>
-        "Environments, variables, sites and clients keep a field the file leaves out."
+        "Environments, variables, sites and clients keep a field the file leaves out. " <>
+        "A request, task, message or document the file changed is brought up to the file."
 
   defp import_mode_help(_mode), do: ""
 

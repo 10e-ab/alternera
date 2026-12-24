@@ -144,6 +144,76 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
     assert again.conversation_files.unchanged == 2, inspect(again.conversation_files)
   end
 
+  test "an update rewrites a file the tenant has and keeps what was written here", ctx do
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+    {:ok, [request]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+
+    {:ok, _} =
+      Threads.add_message(ctx.target.id, ctx.target_admin, {:intake, request.id}, %{
+        body: "Said here."
+      })
+
+    # The source moves on: its page is renamed and rewritten, one more message.
+    {:ok, source_erp} = Systems.get(ctx.source.id, ctx.source_admin, "erp")
+
+    {:ok, [runbook]} =
+      Threads.documents(ctx.source.id, ctx.source_admin, {:system, source_erp.id})
+
+    {:ok, _} =
+      Threads.edit_page(runbook, ctx.source_admin, %{
+        name: "ERP runbook",
+        body: "Restart it twice."
+      })
+
+    {:ok, _} =
+      Threads.add_message(ctx.source.id, ctx.source_admin, {:system, source_erp.id}, %{
+        body: "Moved to the new host."
+      })
+
+    zip = export!(ctx.source)
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :create_only)
+    assert preview.summary.conversation_files == %{create: 0, update: 0, skip: 2}
+    assert preview.summary.conversation_messages == %{create: 1, update: 0, skip: 3}
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.conversation_files == %{create: 0, update: 1, skip: 1}
+    assert preview.summary.conversation_messages == %{create: 1, update: 0, skip: 3}
+
+    assert [%{action: :update, name: "file ERP runbook"}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "file"))
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+
+    assert %{created: 0, updated: 1, unchanged: 1, failed: 0} = results.conversation_files,
+           inspect(results.conversation_files)
+
+    assert %{created: 1, updated: 0, unchanged: 3} = results.conversation_messages,
+           inspect(results.conversation_messages)
+
+    # The same page, renamed and rewritten; the file's bytes as they were.
+    {:ok, erp} = Systems.get(ctx.target.id, ctx.target_admin, "erp")
+
+    assert {:ok, [%{name: "ERP runbook", body: "Restart it twice."}]} =
+             Threads.documents(ctx.target.id, ctx.target_admin, {:system, erp.id})
+
+    {:ok, [csv]} = Threads.documents(ctx.target.id, ctx.target_admin, {:intake, request.id})
+    {:ok, %{data: data}} = Threads.get_document_data(ctx.target.id, ctx.target_admin, csv.id)
+    assert data == <<0, 1, 2, "a,b">>
+
+    # What was said in the tenant is still there.
+    {:ok, on_request} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+
+    assert on_request |> Enum.map(& &1.body) |> Enum.sort() ==
+             ["Said here.", "The ERP is down on Sundays."]
+
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :overwrite_all)
+    assert %{created: 0, updated: 0, unchanged: 2} = again.conversation_files
+    assert %{created: 0, updated: 0, unchanged: 4} = again.conversation_messages
+  end
+
   test "an imported copy is older than an hour, so it uses up no one's copies", ctx do
     {:ok, %{conversation_messages: messages}} = ConversationRecords.export(ctx.source.id)
     now = DateTime.utc_now()

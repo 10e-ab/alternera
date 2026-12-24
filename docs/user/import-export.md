@@ -138,8 +138,8 @@ this": untick what you want to leave out or keep as it is.
   and **Results** says so.
 - **Request types** and **Requests and tasks** each have a checkbox
   under **Include:** when the file carries any. **Request types** are in
-  every **Export all** ZIP; **Requests and tasks** only in an **Export
-  all with work** one, and that one tick covers the
+  every **Export all** ZIP, and so are **Requests and tasks**; that one
+  tick covers the
   [requests](requests.md) with their
   [conversations and documents](conversation.md), their
   [tasks](work.md), and the [alerts](alerts.md) with their Solved
@@ -147,10 +147,18 @@ this": untick what you want to leave out or keep as it is.
   tasks** table of the preview counts each kind (request types,
   requests, tasks, conversation messages, documents, alerts, Solved
   before entries) as new, changed or skipped, the tiles count them too,
-  and **Changes** lists each one the import creates. The alert rules'
+  and **Changes** lists each one the import creates or changes. Under
+  **Create only** a request, task, message or document the target
+  already has is skipped. Under the other two modes it is compared with
+  the file: one the file would change counts as changed and is brought
+  up to the file, and what was changed on the target since is
+  overwritten (see
+  [Choosing an import mode](#choosing-an-import-mode)); one that is the
+  same counts as unchanged. The alert rules'
   settings travel whatever is ticked. Anyone who can open the page can
   import these: no role is asked for. **Results** has a card for each
-  kind with what was created, left unchanged or refused, and why.
+  kind with what was created, updated, left unchanged or refused, and
+  why.
 
 The preview checks what is left: if a pipeline would be refused on save
 after your ticks, the page says why. An import over the API takes the
@@ -306,8 +314,7 @@ it with every pipeline or every test ticked; the tenant page's
   system itself; a ticked person brings their conversation and
   documents. A task of a request travels with its request, not with the
   system the request names or the person it is given to, and a task on
-  neither a request nor a system travels only with **Export all with
-  work**. A person who has a part in a system you did not tick is
+  neither a request nor a system travels only with **Export all**. A person who has a part in a system you did not tick is
   exported as they are, and the page says so: the import refuses that
   person unless the target has a system of that key.
 - **Everything else** holds what is exported by group, whole:
@@ -320,8 +327,8 @@ it with every pipeline or every test ticked; the tenant page's
   one the import leaves as it is on the target.
 
 **Tick everything** ticks all of the above, which exports what
-**Export all with work** does, but for the tasks on neither a request
-nor a system.
+**Export all** does, but for the tasks on neither a request nor a
+system.
 
 Clients travel by name only (a Request, Anypoint MQ or Amazon SQS
 step's client, an access block's users): the import matches them by name on the target. Auth
@@ -335,7 +342,6 @@ profiles are not exported.
 | `/export/tests`                         | no button                       | `tests-export.zip`: every test, no settings  |
 | `/export/pipelines`                     | no button                       | `pipelines-export.zip`: every pipeline, no settings |
 | [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: everything the table at the top of this page lists |
-| Tenant page, **Actions** menu           | **Export all with work** (`/export/all?tenant_id=<id>&work=true`) | The same ZIP with the [requests](requests.md), their [tasks](work.md), conversations and documents, and the [alerts](alerts.md) |
 | Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
@@ -371,12 +377,12 @@ systems/<key>.yaml             Export all, or the systems you ticked
 dismissed_hosts/<host>.yaml    Export all, or the Dismissed hosts group ticked
 people/<name>.yaml             Export all, or the people you ticked
 request_types/<key>.yaml       Export all, the Request types group ticked, or the types of the requests you ticked; with every version
-requests/<id>.yaml             Export all with work, or the requests you ticked
-conversation_messages/<id>.yaml  Export all with work, or those of the requests, systems and people you ticked
-conversation_files/<id>.yaml   Export all with work, or those of the requests, systems and people you ticked; a file's bytes as base64
-work_tasks/<id>.yaml           Export all with work, or those of the requests and systems you ticked; a task with its recorded minutes
-alerts/<id>.yaml               Export all with work, or the Alerts and Solved before group ticked; an alert with its timeline
-alert_entries/<id>.yaml        Export all with work, or the Alerts and Solved before group ticked; a Solved before entry
+requests/<id>.yaml             Export all, or the requests you ticked
+conversation_messages/<id>.yaml  Export all, or those of the requests, systems and people you ticked
+conversation_files/<id>.yaml   Export all, or those of the requests, systems and people you ticked; a file's bytes as base64
+work_tasks/<id>.yaml           Export all, or those of the requests and systems you ticked; a task with its recorded minutes
+alerts/<id>.yaml               Export all, or the Alerts and Solved before group ticked; an alert with its timeline
+alert_entries/<id>.yaml        Export all, or the Alerts and Solved before group ticked; a Solved before entry
 alert_rules/<rule>.yaml        Export all, or the Alert rules group ticked; a watched rule's setting
 resources/<package>.<resource>.json  Export all, or the Resource records group ticked; one per resource, JSON
 bodies/<sha256>.bin
@@ -721,6 +727,33 @@ cleared body is reclaimed. Environments, variables, reverse sites and
 clients are the exception: under either mode a field the file leaves
 out keeps its value (see the API section below).
 
+A [request](requests.md) with its tasks, conversation and documents is
+a record of work, and the file carries all of it, so both update modes
+treat it alike: one the target already has is brought up to the file.
+The request's fields, answers, flows, plan and status are written from
+the file, and its history, revisions and links are replaced by the
+file's, so a change made on the target since the last import is
+overwritten. The preview counts such a request under **Changed**; look
+there before you import over work that went on in both places. A task
+takes the file's fields and state, and gains the recorded time, activity
+and comments of the file it lacks; a message or document takes the
+file's text, name and bytes. Nothing written on the target is deleted: a
+task, message, document, comment or recorded time only the target has
+stays. One that is the same as the file counts as unchanged. An imported
+record gets a new id, so the next import finds it by what it is: a
+request by its type, title and submission time, or by its type and
+submission time when it was retitled since; a task by its title, what it
+is on and when it was added; a message or document by what it is on, who
+wrote it, when and its text or name. A draft that was never submitted
+has no submission time and is found by its type and title alone, so
+retitle one and the next import creates it again.
+
+A request type is matched by its key. Its versions are never changed,
+in any mode: a version of the file the target's type has not got, by
+its fields, is added, and the file's requests use it. **Create only**
+otherwise leaves a type the target has alone; the update modes also set
+its name, description and current version from the file.
+
 A recipe is matched by its **slug** alone. Create only skips one the
 target has; both update modes replace it whole with the file's, since a
 recipe is one piece. Either way the recipe's test runs again on the
@@ -881,18 +914,38 @@ those of the file. The summary counts them as `people`;
 
 A [request](requests.md) type is matched by its key, then by the shipped
 form it is a copy of, so a target that already has its own copy of a
-shipped form gets that copy updated whatever its key there. Every version
-the file lists keeps its number: one the target lacks is added, and one
-the target holds with other fields refuses the type, since a version is
-never changed. The type then takes the file's current version and
-archived state. A request keeps the version number it was filled in
-against, its answers, status, submission time and history; its requester,
+shipped form gets that copy updated whatever its key there, and the
+file's requests of that type land on it. A version is never changed,
+since requests are pinned to its fields. Each version the file lists is
+matched to a version of the target's type by its fields and by which of
+them change the decision, whatever its number. One the target's type has
+not got is added, in every mode, `create_only` included: under the
+file's number when the type has no version of that number, else under
+the next number after its highest, with the note "Imported: version N in
+the file"; the preview's warnings say so ("request type request: version
+1 of the file differs from version 1 here and is added as version 2").
+Two tenants whose version 1 differs therefore both keep theirs, and
+importing the same file again adds nothing. Under `create_only` a type
+the target has keeps its name, description, current version and archived
+state; under the other modes it takes the file's, its current version
+being the target's version the file's current one was matched to. A
+request is pinned to the target's version that holds the fields it was
+filled in against, and keeps its answers, status, submission time and
+history; its requester,
 assignee and the people in its history are named by email, and one who
 is not a member of the target is left out. An answer or a link that names
 a pipeline, API definition, system, environment, site or client names
 the target's record of that name, or keeps its name and shows as
-removed. A request the target already has (the same id, or the same
-type, title and submission time) is left as it is. The summary counts
+removed. A request the target already has (the same id, else the same
+type, title and submission time, else the same type and submission time
+when exactly one request has them) is left as it is under `create_only`.
+Under `update_existing` and `overwrite_all` it is rewritten from the
+file when it differs: its fields, and its history, revisions and links,
+which are replaced by the file's. Its tasks, messages and documents
+follow the same modes: one the target has takes the file's fields (a
+task also gains the recorded time, activity and comments it lacks), and
+one only the target has is left alone. The summary counts what is
+rewritten as `update`, the results as `updated`. The summary counts
 them as `request_types` and `requests`; `include_request_types` leaves
 the types out, and `include_work` the requests with their tasks,
 conversations and alerts.

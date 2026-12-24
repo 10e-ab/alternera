@@ -106,19 +106,10 @@
           <a
             id="tenant-export-all"
             href={"/export/all?tenant_id=#{@tenant.id}"}
-            title="Tests, pipelines and settings as a ZIP archive"
+            title="Everything the tenant holds as a ZIP archive: pipelines, tests, settings, systems, people, requests with their tasks and conversations, and alerts"
             class="alternera-menu-item"
           >
             <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> <span>Export all</span>
-          </a>
-          <a
-            id="tenant-export-all-work"
-            href={"/export/all?tenant_id=#{@tenant.id}&work=true"}
-            title="The same ZIP archive, with the requests, their tasks, conversations and documents, and the alerts"
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" />
-            <span>Export all with work</span>
           </a>
           <a
             id="tenant-export-settings"

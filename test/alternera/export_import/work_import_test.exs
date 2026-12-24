@@ -69,7 +69,14 @@ defmodule Alternera.ExportImport.WorkImportTest do
         for_assistant: true
       })
 
-    %{source: source, target: target, target_admin: target_admin, sam_login: sam_login}
+    %{
+      source: source,
+      target: target,
+      source_admin: source_admin,
+      target_admin: target_admin,
+      sam_login: sam_login,
+      source_request: request
+    }
   end
 
   defp admin(tenant) do
@@ -147,6 +154,112 @@ defmodule Alternera.ExportImport.WorkImportTest do
 
     {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
     assert again.work_tasks.unchanged == 3, inspect(again.work_tasks)
+  end
+
+  test "an update brings the tasks the tenant has up to the file and keeps its own", ctx do
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+    {:ok, [request]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, tasks} = Tasks.list(ctx.target.id, ctx.target_admin, %{intake_id: request.id})
+    key = Enum.find(tasks, &(&1.title == "Get a key"))
+
+    # Written on the target: a task and a comment of its own.
+    {:ok, own} =
+      Tasks.add(ctx.target.id, ctx.target_admin, %{title: "Tell support", intake_id: request.id})
+
+    {:ok, _} = Tasks.comment(key, ctx.target_admin, "Noted here.")
+
+    # The source moves on: a task done with its time, a comment, a task
+    # retitled, a new task that waits on one, and the request's plan.
+    source_id = ctx.source_request.id
+    {:ok, source_tasks} = Tasks.list(ctx.source.id, ctx.source_admin, %{intake_id: source_id})
+    source_key = Enum.find(source_tasks, &(&1.title == "Get a key"))
+    source_mapped = Enum.find(source_tasks, &(&1.title == "Map the fields"))
+    {:ok, _} = Tasks.comment(source_key, ctx.source_admin, "The key arrived.")
+    {:ok, _} = Tasks.finish(source_key, ctx.source_admin, 30)
+    {:ok, _} = Tasks.edit(source_mapped, ctx.source_admin, %{title: "Map all the fields"})
+
+    {:ok, _} =
+      Tasks.add(ctx.source.id, ctx.source_admin, %{
+        title: "Call the owner",
+        intake_id: source_id,
+        waits_on_ids: [source_key.id]
+      })
+
+    {:ok, source_request} = Submissions.get(ctx.source.id, ctx.source_admin, source_id)
+
+    {:ok, _} =
+      Submissions.plan(source_request, ctx.source_admin, %{decisions: "Orders are retried."})
+
+    zip = export!(ctx.source)
+
+    # Create only adds the new task and leaves the rest.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :create_only)
+
+    assert preview.summary.work_tasks == %{create: 1, update: 0, skip: 3},
+           inspect(Enum.filter(preview.changes, &(&1.resource_type == "task")))
+
+    assert preview.summary.requests == %{create: 0, update: 0, skip: 1}
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+    assert preview.valid, inspect(preview.errors)
+
+    assert preview.summary.work_tasks == %{create: 1, update: 2, skip: 1},
+           inspect(preview.warnings)
+
+    assert preview.summary.requests == %{create: 0, update: 1, skip: 0}
+
+    assert preview.changes
+           |> Enum.filter(&(&1.resource_type == "task"))
+           |> Enum.map(&{&1.action, &1.name})
+           |> Enum.sort() == [
+             {:create, ~s(task "Call the owner")},
+             {:update, ~s(task "Get a key")},
+             {:update, ~s(task "Map all the fields")}
+           ]
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.requests.updated == 1, inspect(results.requests)
+
+    assert %{created: 1, updated: 2, unchanged: 1, failed: 0} = results.work_tasks,
+           inspect(results.work_tasks)
+
+    {:ok, [%{id: request_id}]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    assert request_id == request.id
+    {:ok, request} = Submissions.get(ctx.target.id, ctx.target_admin, request.id)
+    assert request.decisions == "Orders are retried."
+
+    {:ok, tasks} = Tasks.list(ctx.target.id, ctx.target_admin, %{intake_id: request.id})
+
+    assert tasks |> Enum.map(& &1.title) |> Enum.sort() ==
+             ["Call the owner", "Get a key", "Map all the fields", "Tell support"]
+
+    # The same tasks, brought up; the target's own task is still there.
+    updated = Enum.find(tasks, &(&1.title == "Get a key"))
+    assert updated.id == key.id
+    assert updated.state == :done
+    assert Tasks.person_minutes(updated) == 30
+    assert Enum.find(tasks, &(&1.title == "Tell support")).id == own.id
+    assert Enum.find(tasks, &(&1.title == "Call the owner")).waits_on_ids == [key.id]
+
+    # The file's comments once each, and the one written here.
+    {:ok, messages} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+
+    assert messages |> Enum.filter(&(&1.task_id == key.id)) |> Enum.map(& &1.body) |> Enum.sort() ==
+             ["Ask for the test tenant first.", "It is ready.", "Noted here.", "The key arrived."]
+
+    {:ok, %{thread: entries}} = Tasks.details(ctx.target.id, ctx.target_admin, key.id)
+    comments = for %{kind: :comment, text: text} <- entries, do: text
+    assert Enum.sort(comments) == Enum.sort(Enum.uniq(comments))
+    assert "The key arrived." in comments
+    assert "Noted here." in comments
+
+    # Brought up: the same file changes nothing more.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+    assert preview.summary.work_tasks == %{create: 0, update: 0, skip: 4}
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert %{created: 0, updated: 0, unchanged: 4} = again.work_tasks, inspect(again.work_tasks)
+    assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
   test "a task whose request is nowhere is refused", ctx do

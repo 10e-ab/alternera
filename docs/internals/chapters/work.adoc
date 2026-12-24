@@ -289,6 +289,8 @@ its `activity` (each entry with its id and the comment a reply answers);
 a task's comments in its conversation travel with it (`comments`, not
 under `conversation_messages/`) and are written into its request's or
 system's conversation once the task is; an imported task gets a new id,
-so `WorkRecords.apply/3` sets what each
-new task waits on once all are written, through the ids they were given
-or matched to, and a reply finds its comment the same way.
+so `WorkRecords.apply/4` sets what each
+new or updated task waits on once all are written, through the ids they
+were given or matched to, and a reply finds its comment the same way. A
+task the tenant has is left under Create only and brought up to the file
+under the other modes (<<programmatic-surfaces>>).

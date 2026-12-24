@@ -56,6 +56,12 @@ defmodule Alternera.Intakes.IntakeEvent do
         :inserted_at
       ]
     end
+
+    destroy :destroy do
+      primary? true
+
+      description "Remove an entry (the system actor only): an import that brings a request up to date replaces its history with the file's."
+    end
   end
 
   policies do
@@ -73,7 +79,7 @@ defmodule Alternera.Intakes.IntakeEvent do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    policy action_type(:create) do
+    policy action_type([:create, :destroy]) do
       forbid_if always()
     end
   end

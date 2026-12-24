@@ -149,6 +149,28 @@ defmodule Alternera.Conversations.Message do
       validate Validations.OneSubject
     end
 
+    update :import_update do
+      description "Bring a message the tenant already has up to the one in an export (the system actor only)."
+
+      accept [
+        :kind,
+        :author_name,
+        :author_person_id,
+        :subject,
+        :body,
+        :said_at,
+        :forwarded_by,
+        :recorded_by,
+        :copy_sent_to,
+        :copy_sent_at,
+        :suggestions,
+        :author_user_id
+      ]
+
+      require_atomic? false
+      change Changes.NormalizeSuggestions
+    end
+
     update :suggest do
       description "Attach the assistant's suggested answers to a message on a request."
       require_atomic? false
@@ -205,7 +227,7 @@ defmodule Alternera.Conversations.Message do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
-    policy action(:import) do
+    policy action([:import, :import_update]) do
       forbid_if always()
     end
 

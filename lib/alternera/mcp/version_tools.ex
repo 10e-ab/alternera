@@ -8,14 +8,17 @@ defmodule Alternera.Mcp.VersionTools do
   alias Alternera.Accounts.EffectiveRole
 
   alias Alternera.ExportImport.{
+    AlertRecords,
     Archive,
+    ConversationRecords,
     Exporter,
     Importer,
     IntakeRecords,
     ResourceRecords,
     StepFiles,
     TenantResources,
-    VersionCompare
+    VersionCompare,
+    WorkRecords
   }
 
   alias Alternera.MaskingAccess
@@ -300,14 +303,9 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types (requests with include_work) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types, requests with their tasks, conversations and documents, alerts and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
-      argument :include_work, :boolean do
-        default false
-        description "Also the requests, with their answers, history and links."
-      end
-
-      run fn input, context ->
+      run fn _input, context ->
         tenant_id = context.tenant
 
         with {:ok, tenant} <-
@@ -327,8 +325,16 @@ defmodule Alternera.Mcp.VersionTools do
                  clients: reads_clients?(Map.get(context, :actor), tenant_id)
                ),
              {:ok, records} <- ResourceRecords.export(tenant_id),
-             {:ok, intake_records} <-
-               IntakeRecords.export(tenant_id, requests: input.arguments.include_work) do
+             {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
+             {:ok, conversations} <- ConversationRecords.export(tenant_id),
+             {:ok, tasks} <- WorkRecords.export(tenant_id),
+             {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true) do
+          intake_records =
+            intake_records
+            |> Map.merge(conversations)
+            |> Map.merge(tasks)
+            |> Map.merge(alerts)
+
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant,

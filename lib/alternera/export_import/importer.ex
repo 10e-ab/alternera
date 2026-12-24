@@ -1550,16 +1550,29 @@ defmodule Alternera.ExportImport.Importer do
         )
 
       # Last: a conversation is on a request, a system or a person.
+      # A message, file or task names its request by the file's id: the
+      # request it is here, created or matched.
+      work_opts = [
+        mode: mode,
+        requests:
+          IntakeRecords.request_ids(
+            work(parsed, :requests, opts),
+            included(parsed, :request_types, opts),
+            tenant_id
+          )
+      ]
+
       results =
         ConversationRecords.apply(
           results,
           work(parsed, :conversation_messages, opts),
           work(parsed, :conversation_files, opts),
-          tenant_id
+          tenant_id,
+          work_opts
         )
 
       # Tasks (format 24) come from a request or a system.
-      results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id)
+      results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id, work_opts)
 
       # Alerts (format 25) are on a system; the rules' settings stand alone;
       # the Solved before entries, which travel with the alerts, come after
@@ -2650,6 +2663,18 @@ defmodule Alternera.ExportImport.Importer do
         mode
       )
 
+    # The requests of the file the tenant already has, by the file's id:
+    # what is on them is compared with what the tenant holds.
+    work_opts = [
+      mode: mode,
+      requests:
+        IntakeRecords.request_ids(
+          work(parsed, :requests, opts),
+          included(parsed, :request_types, opts),
+          tenant_id
+        )
+    ]
+
     # Conversations (format 22): a message or file that cannot be placed
     # is a warning, since the rest of the import stands without it.
     {conversation_summary, conversation_changes, conversation_warnings} =
@@ -2661,7 +2686,8 @@ defmodule Alternera.ExportImport.Importer do
           requests: work(parsed, :requests, opts),
           systems: get_in(parsed, [:tenant_resources, :systems]) || [],
           people: get_in(parsed, [:tenant_resources, :people]) || []
-        }
+        },
+        work_opts
       )
 
     # Tasks (format 23): one that cannot be placed is a warning, likewise.
@@ -2672,7 +2698,8 @@ defmodule Alternera.ExportImport.Importer do
         %{
           requests: work(parsed, :requests, opts),
           systems: get_in(parsed, [:tenant_resources, :systems]) || []
-        }
+        },
+        work_opts
       )
 
     # Alerts, the rules' settings and the Solved before entries (format

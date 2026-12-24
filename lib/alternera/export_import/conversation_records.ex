@@ -8,26 +8,38 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
   What a message or file is on travels by name: a request by its id with
   its type key, title and submission time, a system by its key, a person
-  by their name; a message's sender in People by name, a user by email.
+  by their name; a message's sender in People by name, a user by email
+  (named again only when a member of the target tenant has that email).
   An uploaded file's bytes travel as base64.
 
   The import runs after the requests, systems and people. It finds the
   request by its id, or else by its type, title and submission time (what
   an imported request keeps), the system by key and the person by name; a
   message or file whose subject is in neither the tenant nor the file is
-  refused with that reason. One the tenant already has (the same id, or
-  the same subject, author, time and text) is left as it is: an import
-  never changes one. A comment on a task is not here: it travels with
-  its task (`ExportImport.WorkRecords`). Every write runs as the system actor through the
-  resources' `:import` actions. A message's answer sources on its request
-  are not rewritten: they keep pointing at the message by its old id when
-  the message got a new one.
+  refused with that reason. A comment on a task is not here: it travels
+  with its task (`ExportImport.WorkRecords`). Every write runs as the
+  system actor through the resources' `:import` and `:import_update`
+  actions. A message's answer sources on its request are not rewritten:
+  they keep pointing at the message by its old id when the message got a
+  new one.
+
+  A message or file the tenant already has is found by its id, else by
+  its subject, author, creation time and text (a file: its name), else by
+  its subject and creation time alone when exactly one has them (one
+  whose text or name changed since it was imported). Under Create only it
+  is left as it is. Under the other two modes it is rewritten from the
+  file when it differs: a message's kind, author, subject, text, times,
+  copy and suggestions; a file's kind, name, media type, bytes, text,
+  author and the message it is attached to. One only the tenant has is
+  left alone in every mode.
   """
 
   require Ash.Query
   require Logger
 
   alias Alternera.Accounts.User
+  alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Conversations.Changes.NormalizeSuggestions
   alias Alternera.Conversations.Document
   alias Alternera.Conversations.Message
   alias Alternera.ErrorMessage
@@ -245,23 +257,37 @@ defmodule Alternera.ExportImport.ConversationRecords do
   skip}, conversation_files: …}`.
   A subject the import is about to create (a request, system or person in
   the same file) counts as found.
-  """
-  @spec preview([map()], [map()], String.t(), map()) :: {map(), [map()], [String.t()]}
-  def preview([], [], _tenant_id, _file), do: {%{}, [], []}
 
-  def preview(messages, files, tenant_id, file) do
-    case targets(tenant_id) do
+  `opts`: `:mode` (default `:create_only`) and `:requests`, the tenant's
+  request for each request of the file (`IntakeRecords.request_ids/2`).
+  """
+  @spec preview([map()], [map()], String.t(), map(), keyword()) ::
+          {map(), [map()], [String.t()]}
+  def preview(messages, files, tenant_id, file, opts \\ [])
+  def preview([], [], _tenant_id, _file, _opts), do: {%{}, [], []}
+
+  def preview(messages, files, tenant_id, file, opts) do
+    mode = Keyword.get(opts, :mode, :create_only)
+
+    case targets(tenant_id, Keyword.get(opts, :requests, %{})) do
       {:ok, targets} ->
         targets = add_file_subjects(targets, file)
-        message_plan = Enum.map(messages, &{&1, plan(&1, targets, Message)})
-        file_plan = Enum.map(files, &{&1, plan(&1, targets, Document)})
+        message_plan = Enum.map(messages, &{&1, plan(&1, targets, Message, mode, %{})})
+
+        # A file attached to a message the tenant has names it by its id here.
+        ids =
+          for {doc, plan} <- message_plan, id = planned_id(plan), into: %{}, do: {doc["id"], id}
+
+        file_plan = Enum.map(files, &{&1, plan(&1, targets, Document, mode, ids)})
 
         changes =
-          for {doc, {:create, _}} <- message_plan ++ file_plan do
+          for {doc, plan} <- message_plan ++ file_plan,
+              action = elem(plan, 0),
+              action in [:create, :update] do
             %{
               resource_type: if(Map.has_key?(doc, "name"), do: "file", else: "message"),
               name: name(doc),
-              action: :create,
+              action: action,
               diff: %{},
               errors: []
             }
@@ -279,10 +305,14 @@ defmodule Alternera.ExportImport.ConversationRecords do
     end
   end
 
+  defp planned_id({:unchanged, id}), do: id
+  defp planned_id({:update, record, _subject}), do: record.id
+  defp planned_id(_plan), do: nil
+
   defp count(plan) do
     %{
       create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
-      update: 0,
+      update: Enum.count(plan, &match?({_, {:update, _, _}}, &1)),
       skip: Enum.count(plan, &match?({_, {action, _}} when action in [:unchanged, :refused], &1))
     }
   end
@@ -291,25 +321,25 @@ defmodule Alternera.ExportImport.ConversationRecords do
   defp name(doc), do: "message from #{doc["author"] || "someone"} (#{doc["said_at"]})"
 
   # Subjects the same file brings: they will exist when the import reaches
-  # the conversations.
+  # the conversations. One the tenant already has keeps its id.
   defp add_file_subjects(targets, file) do
     %{
       targets
       | request_keys:
           Enum.reduce(Map.get(file, :requests, []), targets.request_keys, fn doc, acc ->
-            Map.put(acc, {doc["type"], doc["title"], doc["submitted_at"]}, :in_file)
+            Map.put_new(acc, {doc["type"], doc["title"], doc["submitted_at"]}, :in_file)
           end),
         systems:
           Enum.reduce(
             Map.get(file, :systems, []),
             targets.systems,
-            &Map.put(&2, &1["key"], :in_file)
+            &Map.put_new(&2, &1["key"], :in_file)
           ),
         people:
           Enum.reduce(
             Map.get(file, :people, []),
             targets.people,
-            &Map.put(&2, &1["name"], :in_file)
+            &Map.put_new(&2, &1["name"], :in_file)
           )
     }
   end
@@ -318,20 +348,25 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
   @doc """
   Writes the file's messages, then its files, into `tenant_id`, counting
-  into `results` under `:conversation_messages` and `:conversation_files`. Runs as the system actor.
+  into `results` under `:conversation_messages` and `:conversation_files`.
+  Runs as the system actor. `opts` as `preview/5`.
   """
-  @spec apply(map(), [map()], [map()], String.t()) :: map()
-  def apply(results, [], [], _tenant_id), do: results
+  @spec apply(map(), [map()], [map()], String.t(), keyword()) :: map()
+  def apply(results, messages, files, tenant_id, opts \\ [])
+  def apply(results, [], [], _tenant_id, _opts), do: results
 
-  def apply(results, messages, files, tenant_id) do
+  def apply(results, messages, files, tenant_id, opts) do
     results = Map.merge(Map.new(@groups, &{&1, @empty_group}), results)
+    mode = Keyword.get(opts, :mode, :create_only)
 
-    case targets(tenant_id) do
+    case targets(tenant_id, Keyword.get(opts, :requests, %{})) do
       {:ok, targets} ->
         {results, ids} =
-          write_all(results, :conversation_messages, messages, targets, %{}, tenant_id)
+          write_all(results, :conversation_messages, messages, targets, %{}, tenant_id, mode)
 
-        {results, _ids} = write_all(results, :conversation_files, files, targets, ids, tenant_id)
+        {results, _ids} =
+          write_all(results, :conversation_files, files, targets, ids, tenant_id, mode)
+
         results
 
       {:error, message} ->
@@ -341,11 +376,11 @@ defmodule Alternera.ExportImport.ConversationRecords do
     end
   end
 
-  defp write_all(results, group, docs, targets, ids, tenant_id) do
+  defp write_all(results, group, docs, targets, ids, tenant_id, mode) do
     resource = if group == :conversation_messages, do: Message, else: Document
 
     Enum.reduce(docs, {results, ids}, fn doc, {acc, ids} ->
-      case plan(doc, targets, resource) do
+      case plan(doc, targets, resource, mode, ids) do
         {:create, subject} ->
           case create(resource, doc, subject, targets, ids, tenant_id) do
             {:ok, record} ->
@@ -353,6 +388,18 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
             {:error, error} ->
               Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
+              {refuse(acc, group, name(doc), ErrorMessage.human(error)), ids}
+          end
+
+        {:update, stored, _subject} ->
+          ids = Map.put(ids, doc["id"], stored.id)
+
+          case update(resource, stored, doc, targets, ids, tenant_id) do
+            {:ok, _record} ->
+              {update_in(acc, [group, :updated], &(&1 + 1)), ids}
+
+            {:error, error} ->
+              Logger.error("Import: could not update #{name(doc)}: #{inspect(error)}")
               {refuse(acc, group, name(doc), ErrorMessage.human(error)), ids}
           end
 
@@ -383,20 +430,8 @@ defmodule Alternera.ExportImport.ConversationRecords do
     Ash.create(
       Message,
       subject_attrs(subject)
-      |> Map.merge(%{
-        kind: doc["kind"],
-        author_name: doc["author"] || "Someone",
-        author_person_id: person_id(targets, doc["author_person"]),
-        subject: doc["subject"],
-        body: doc["body"],
-        said_at: parse_time(doc["said_at"]),
-        forwarded_by: doc["forwarded_by"],
-        recorded_by: doc["recorded_by"],
-        copy_sent_to: doc["copy_sent_to"],
-        copy_sent_at: past_copy(parse_time(doc["copy_sent_at"])),
-        suggestions: List.wrap(doc["suggestions"]),
-        inserted_at: parse_time(doc["added"])
-      })
+      |> Map.merge(message_attrs(doc, targets))
+      |> Map.put(:inserted_at, parse_time(doc["added"]))
       |> Map.reject(fn {_k, v} -> is_nil(v) end),
       action: :import,
       actor: Alternera.SystemActor.new(),
@@ -404,23 +439,13 @@ defmodule Alternera.ExportImport.ConversationRecords do
     )
   end
 
-  defp create(Document, doc, subject, _targets, ids, tenant_id) do
-    with {:ok, data} <- decode(doc["data"]) do
+  defp create(Document, doc, subject, targets, ids, tenant_id) do
+    with {:ok, attrs} <- file_attrs(doc, targets, ids) do
       Ash.create(
         Document,
         subject_attrs(subject)
-        |> Map.merge(%{
-          kind: doc["kind"],
-          name: doc["name"],
-          media_type: doc["media_type"],
-          data: data,
-          body: doc["body"],
-          generated_from: doc["generated_from"],
-          author_name: doc["author"],
-          drafted: doc["drafted"] == true,
-          message_id: Map.get(ids, doc["message"]),
-          inserted_at: parse_time(doc["added"])
-        })
+        |> Map.merge(attrs)
+        |> Map.put(:inserted_at, parse_time(doc["added"]))
         |> Map.reject(fn {_k, v} -> is_nil(v) end),
         action: :import,
         actor: Alternera.SystemActor.new(),
@@ -428,6 +453,116 @@ defmodule Alternera.ExportImport.ConversationRecords do
       )
     end
   end
+
+  # A message or file the tenant has, rewritten from the file: a field the
+  # file leaves out is cleared, as on the one it was exported from.
+  defp update(Message, stored, doc, targets, _ids, tenant_id) do
+    Ash.update(stored, message_attrs(doc, targets),
+      action: :import_update,
+      actor: Alternera.SystemActor.new(),
+      tenant: tenant_id
+    )
+  end
+
+  defp update(Document, stored, doc, targets, ids, tenant_id) do
+    with {:ok, attrs} <- file_attrs(doc, targets, ids) do
+      Ash.update(stored, attrs,
+        action: :import_update,
+        actor: Alternera.SystemActor.new(),
+        tenant: tenant_id
+      )
+    end
+  end
+
+  # What the import writes on a message, besides what it is on and when
+  # it was added.
+  defp message_attrs(doc, targets) do
+    %{
+      kind: doc["kind"],
+      author_name: doc["author"] || "Someone",
+      author_person_id: person_id(targets, doc["author_person"]),
+      author_user_id: member_id(targets, doc["author_user"]),
+      subject: doc["subject"],
+      body: doc["body"],
+      said_at: parse_time(doc["said_at"]),
+      forwarded_by: doc["forwarded_by"],
+      recorded_by: doc["recorded_by"],
+      copy_sent_to: doc["copy_sent_to"],
+      copy_sent_at: past_copy(parse_time(doc["copy_sent_at"])),
+      suggestions:
+        doc["suggestions"]
+        |> List.wrap()
+        |> Enum.filter(&is_map/1)
+        |> NormalizeSuggestions.normalize()
+    }
+  end
+
+  defp file_attrs(doc, targets, ids) do
+    with {:ok, data} <- decode(doc["data"]) do
+      {:ok,
+       %{
+         kind: doc["kind"],
+         name: doc["name"],
+         media_type: doc["media_type"],
+         data: data,
+         body: doc["body"],
+         generated_from: doc["generated_from"],
+         author_name: doc["author"],
+         author_user_id: member_id(targets, doc["author_user"]),
+         drafted: doc["drafted"] == true,
+         message_id: Map.get(ids, doc["message"])
+       }}
+    end
+  end
+
+  # Whether the tenant's message or file holds what the import would
+  # write. A file's bytes are read only when everything else is the same.
+  defp same?(Message, stored, doc, targets, _ids, _tenant_id),
+    do: same_fields?(stored, message_attrs(doc, targets))
+
+  defp same?(Document, stored, doc, targets, ids, tenant_id) do
+    case file_attrs(doc, targets, ids) do
+      {:ok, attrs} ->
+        {data, attrs} = Map.pop(attrs, :data)
+
+        same_fields?(stored, attrs) and (stored.size || 0) == byte_size(data || "") and
+          (data in [nil, ""] or stored_data(stored, tenant_id) == data)
+
+      # Not base64: the update refuses it with that reason.
+      {:error, _reason} ->
+        false
+    end
+  end
+
+  defp same_fields?(stored, attrs),
+    do: Enum.all?(attrs, fn {key, value} -> norm(Map.get(stored, key)) == norm(value) end)
+
+  defp stored_data(document, tenant_id) do
+    Document
+    |> Ash.Query.filter(id == ^document.id)
+    |> Ash.Query.select([:id, :data])
+    |> Ash.read_one(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, %{data: data}} ->
+        data
+
+      other ->
+        Logger.error(
+          "Import: failed to read the bytes of file #{document.id} of #{tenant_id}: " <>
+            inspect(other)
+        )
+
+        nil
+    end
+  end
+
+  defp norm(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+  defp norm(value) when is_boolean(value), do: value
+  defp norm(nil), do: nil
+  defp norm(""), do: nil
+  defp norm([]), do: nil
+  defp norm(value) when is_atom(value), do: Atom.to_string(value)
+  defp norm(value), do: value
 
   defp decode(nil), do: {:ok, nil}
 
@@ -442,6 +577,30 @@ defmodule Alternera.ExportImport.ConversationRecords do
   defp subject_attrs({:system, id}), do: %{system_id: id}
   defp subject_attrs({:person, id}), do: %{person_id: id}
 
+  # The tenant's members by lower-cased email: an author who is a user
+  # is named only when a member here has that email.
+  defp members(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.load(:user)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        for %{user: %{id: id, email: email}} <- memberships,
+            into: %{},
+            do: {email |> to_string() |> String.downcase(), id}
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the members of #{tenant_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp member_id(targets, email) when is_binary(email),
+    do: Map.get(targets.members, email |> String.trim() |> String.downcase())
+
+  defp member_id(_targets, _email), do: nil
+
   defp person_id(_targets, nil), do: nil
 
   defp person_id(targets, name) do
@@ -453,7 +612,8 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
   # ---- Plans -------------------------------------------------------------------
 
-  defp targets(tenant_id) do
+  # `file_requests`: the tenant's request for each request of the file.
+  defp targets(tenant_id, file_requests) do
     with {:ok, requests} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
          {:ok, systems} <- read_subjects(ExternalSystem, tenant_id, []),
          {:ok, people} <- read_subjects(Person, tenant_id, []),
@@ -461,14 +621,22 @@ defmodule Alternera.ExportImport.ConversationRecords do
          {:ok, documents} <- read_existing_documents(tenant_id) do
       {:ok,
        %{
+         file_requests: file_requests,
          request_ids: MapSet.new(requests, & &1.id),
          request_keys:
            Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
          systems: Map.new(systems, &{&1.key, &1.id}),
          people: Map.new(people, &{&1.name, &1.id}),
+         members: members(tenant_id),
          existing: %{
            Message => existing(messages, & &1.body),
            Document => existing(documents, & &1.name)
+         },
+         # By subject and creation time alone: one whose text or name
+         # changed since. A comment on a task travels with its task.
+         existing_at: %{
+           Message => messages |> Enum.filter(&is_nil(&1.task_id)) |> existing_at(),
+           Document => existing_at(documents)
          }
        }}
     end
@@ -487,32 +655,64 @@ defmodule Alternera.ExportImport.ConversationRecords do
     end
   end
 
-  # By id, and by subject, author, time and text, each to the record's id.
+  # By id, and by subject, author, time and text, each to the record.
   defp existing(records, text) do
     Enum.reduce(records, %{}, fn record, acc ->
       acc
-      |> Map.put(record.id, record.id)
+      |> Map.put(record.id, record)
       |> Map.put(
         {subject_of(record), record.author_name, time(record.inserted_at), text.(record)},
-        record.id
+        record
       )
     end)
   end
 
+  defp existing_at(records),
+    do: Enum.group_by(records, &{subject_of(&1), DateTime.to_unix(&1.inserted_at, :microsecond)})
+
   defp subject_of(record), do: record.intake_id || record.system_id || record.person_id
 
-  defp plan(doc, targets, resource) do
+  # `{:create, subject}`, `{:update, the stored record, subject}` (it
+  # differs from what the import would write), `{:unchanged, id}` or
+  # `{:refused, reason}`. Under Create only one the tenant has is
+  # unchanged whatever the file says.
+  defp plan(doc, targets, resource, mode, ids) do
     with {:ok, subject} <- resolve(doc["on"], targets) do
-      existing = Map.fetch!(targets.existing, resource)
-      text = if resource == Message, do: doc["body"], else: doc["name"]
-      key = {elem(subject, 1), doc["author"], doc["added"], text}
+      case find(doc, subject, targets, resource) do
+        nil ->
+          {:create, subject}
 
-      case Map.get(existing, doc["id"]) || Map.get(existing, key) do
-        nil -> {:create, subject}
-        id -> {:unchanged, id}
+        stored when mode == :create_only ->
+          {:unchanged, stored.id}
+
+        stored ->
+          if same?(resource, stored, doc, targets, ids, stored.tenant_id),
+            do: {:unchanged, stored.id},
+            else: {:update, stored, subject}
       end
     end
   end
+
+  defp find(doc, subject, targets, resource) do
+    existing = Map.fetch!(targets.existing, resource)
+    text = if resource == Message, do: doc["body"], else: doc["name"]
+    on = elem(subject, 1)
+
+    Map.get(existing, doc["id"]) || Map.get(existing, {on, doc["author"], doc["added"], text}) ||
+      with %DateTime{} = at <- parse_time(doc["added"]),
+           [stored] <-
+             targets.existing_at
+             |> Map.fetch!(resource)
+             |> Map.get({on, DateTime.to_unix(at, :microsecond)}) do
+        stored
+      else
+        _none_or_many -> nil
+      end
+  end
+
+  defp resolve(%{"request" => %{"id" => id}}, %{file_requests: here})
+       when is_map_key(here, id),
+       do: {:ok, {:intake, Map.fetch!(here, id)}}
 
   defp resolve(%{"request" => %{} = request}, targets) do
     cond do

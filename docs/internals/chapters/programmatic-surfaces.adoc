@@ -1318,9 +1318,10 @@ session must stick to one node.
   `TenantResources` (<<landscape-people>>); `Format.migrate/2` from 20
   changes nothing. Format version 22 adds `ExportImport.IntakeRecords`:
   `intake_types/<key>.yaml`, each type with every version, in every
-  Export All, and `intakes/<id>.yaml` only when the export passes
-  `requests: true` (`work=true` on `/export/all`, `include_work` on
-  the MCP `export_all`), users by email. The importer writes them last,
+  Export All, and `intakes/<id>.yaml` when the export passes
+  `requests: true`, as `/export/all` and the MCP `export_all` always do
+  (the Export page passes it with `only:` for the requests ticked), users
+  by email. The importer writes them last,
   as the system actor, after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
   the target's system of that key, or are left out, and so do the
@@ -1344,6 +1345,47 @@ session must stick to one node.
   `alert_rules/<rule>.yaml` with every Export all (a watched rule's
   settings, who is told, urgency, quiet hours and its systems that differ
   by key; an own rule as `own:<id>`, its system by key and the
+  A request the tenant has (`IntakeRecords.match/2`: the same id, else
+  the same type, title and submission time, else the same type and
+  submission time when exactly one request has them) is left as it is
+  under `:create_only`. Under the other two modes `compare_intake/6`
+  builds what the import would write (`intake_attrs/4`, the history
+  entries, the revisions and the links, each resolved against the
+  tenant) and compares it with the stored request: the same is
+  `unchanged`, anything else `updated`, written by `update_intake/6` in
+  one transaction through `Intake`'s `:import_update` action, the
+  request's `IntakeEvent`, `IntakeVersion` and `IntakeLink` rows
+  destroyed and created again from the file. `answer_sources` and
+  `drafted_fields`, which do not travel, are kept; a task's
+  `request_change_id` that named a destroyed coming change names none
+  afterwards. The preview runs the same plan (`plan_intakes/5`), so its
+  Changed count is what the apply updates; a request whose type version
+  the same file adds cannot be compared there and counts as changed.
+  `IntakeRecords.request_ids/3` maps each request of the file to the
+  tenant's request, and `ConversationRecords` and `WorkRecords` take the
+  map with the mode (`requests:`, `mode:`) in `preview` and `apply`: a
+  message, file or task that names its request by the file's id lands
+  on that one. They follow the same modes. A task (`Task`'s
+  `:import_update`) takes the file's fields, state, result and what it
+  waits on, and gains each time entry, activity entry and comment of the
+  file it lacks, told apart by their time and content, since none has an
+  id that holds in another tenant; none is deleted. A message or
+  document (`Message`'s and `Document`'s `:import_update`) is rewritten
+  when a field differs, a document's bytes being read for the comparison
+  only when the rest and the size are the same. A task, message or
+  document found by neither id nor its full key is found by what it is
+  on and its creation time when exactly one has them. A request type's
+  versions are matched by content, not number (`map_versions/2`:
+  normalized fields and decision keys): a version of the file no version
+  of the tenant's type matches is created in every mode, under the
+  file's number when free, else the next after the highest, noted
+  "Imported: version N in the file", and `known_versions/2` pins the
+  file's requests through that mapping in the preview and the apply
+  alike. `:create_only` leaves an existing type's name, description,
+  current version and archived state; the other modes set them, the
+  current version through the mapping. A type found by its `default_key`
+  under another key takes the file's requests of that key
+  (`type_keys/2`). No difference between versions refuses a file.
   environment it watches by name (none for Live; an unknown one is an
   error on import), matched on import to the tenant's rule of that id or
   else that name in the same environment, and created under a new id

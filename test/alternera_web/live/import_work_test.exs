@@ -12,7 +12,15 @@ defmodule AlterneraWeb.ImportWorkTest do
   import Alternera.TestHelpers
 
   alias Alternera.Conversations.Threads
-  alias Alternera.ExportImport.{Archive, ConversationRecords, IntakeRecords, WorkRecords}
+
+  alias Alternera.ExportImport.{
+    Archive,
+    ConversationRecords,
+    Importer,
+    IntakeRecords,
+    WorkRecords
+  }
+
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.MaskingFixtures
@@ -34,7 +42,10 @@ defmodule AlterneraWeb.ImportWorkTest do
     {:ok, _task} = Tasks.add(source.id, admin, %{title: "Map the fields", intake_id: request.id})
 
     {:ok,
-     source: source, target: target, target_admin: MaskingFixtures.member(target, "tenant_admin")}
+     source: source,
+     source_admin: admin,
+     target: target,
+     target_admin: MaskingFixtures.member(target, "tenant_admin")}
   end
 
   defp archive(tenant, opts) do
@@ -67,6 +78,11 @@ defmodule AlterneraWeb.ImportWorkTest do
     view
   end
 
+  defp source_requests(ctx) do
+    {:ok, requests} = Submissions.list(ctx.source.id, ctx.source_admin, %{})
+    requests
+  end
+
   defp requests(ctx) do
     {:ok, requests} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
     requests
@@ -96,6 +112,50 @@ defmodule AlterneraWeb.ImportWorkTest do
 
     assert [%{title: "Orders to ERP"} = request] = requests(ctx)
     assert {:ok, [_task]} = Tasks.list(ctx.target.id, ctx.target_admin, %{intake_id: request.id})
+  end
+
+  test "an update counts what the tenant has and the file changed under Changed",
+       %{conn: conn} = ctx do
+    {:ok, _} =
+      Importer.apply_import(archive(ctx.source, requests: true), ctx.target.id, :create_only)
+
+    # The source moves on: its plan, its task and one more message.
+    [request] = source_requests(ctx)
+    {:ok, _} = Submissions.plan(request, ctx.source_admin, %{decisions: "Orders are retried."})
+    {:ok, [task]} = Tasks.list(ctx.source.id, ctx.source_admin, %{intake_id: request.id})
+    {:ok, _} = Tasks.set_state(task, ctx.source_admin, :working)
+
+    {:ok, _} =
+      Threads.add_message(ctx.source.id, ctx.source_admin, {:intake, request.id}, %{
+        body: "All of them."
+      })
+
+    view = preview(conn, ctx.target_admin, archive(ctx.source, requests: true))
+
+    # Create only: what the tenant has is skipped, whatever the file says.
+    assert has_element?(view, "#import-work-requests td[data-count='update']", "0")
+    assert has_element?(view, "#import-work-requests td[data-count='skip']", "1")
+    assert has_element?(view, "#import-work-work_tasks td[data-count='skip']", "1")
+    assert has_element?(view, "#import-work-conversation_messages td[data-count='create']", "1")
+
+    view |> form("#import-mode-form", %{"mode" => "update_existing"}) |> render_change()
+
+    assert has_element?(view, "#import-work-requests td[data-count='update']", "1")
+    assert has_element?(view, "#import-work-requests td[data-count='skip']", "0")
+    assert has_element?(view, "#import-work-work_tasks td[data-count='update']", "1")
+    assert has_element?(view, "#import-work-conversation_messages td[data-count='create']", "1")
+    assert has_element?(view, "#import-work-conversation_messages td[data-count='skip']", "1")
+
+    view |> element("button[phx-click='apply_import']") |> render_click()
+
+    assert has_element?(view, "#import-results-requests", "Updated: 1")
+    assert has_element?(view, "#import-results-work_tasks", "Updated: 1")
+    assert has_element?(view, "#import-results-conversation_messages", "Created: 1")
+
+    assert [%{decisions: "Orders are retried."} = request] = requests(ctx)
+
+    assert {:ok, [%{state: :working}]} =
+             Tasks.list(ctx.target.id, ctx.target_admin, %{intake_id: request.id})
   end
 
   test "unticking Requests and tasks leaves them out of the preview and the import",

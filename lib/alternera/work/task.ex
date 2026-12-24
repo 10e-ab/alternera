@@ -88,6 +88,17 @@ defmodule Alternera.Work.Task do
       change Alternera.Work.Changes.TidyDetails
     end
 
+    update :import_update do
+      description "Bring a task the tenant already has up to the one in an export (the system actor only)."
+
+      accept (@fields -- [:intake_id, :system_id, :alert_id, :waits_on_ids]) ++
+               [:state, :result, :started_at, :done_at]
+
+      require_atomic? false
+      change Alternera.Work.Changes.OneAssignee
+      change Alternera.Work.Changes.TidyDetails
+    end
+
     update :edit do
       primary? true
 
@@ -140,7 +151,7 @@ defmodule Alternera.Work.Task do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
-    policy action(:import) do
+    policy action([:import, :import_update]) do
       forbid_if always()
     end
 

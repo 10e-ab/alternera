@@ -100,11 +100,33 @@ defmodule Alternera.Conversations.Document do
         :generated_from,
         :author_name,
         :drafted,
+        :author_user_id,
+        :message_id,
         :inserted_at
       ]
 
       change Changes.MeasureData
       validate Validations.OneSubject
+    end
+
+    update :import_update do
+      description "Bring a document the tenant already has up to the one in an export (the system actor only)."
+
+      accept [
+        :kind,
+        :name,
+        :media_type,
+        :data,
+        :body,
+        :generated_from,
+        :author_name,
+        :drafted,
+        :author_user_id,
+        :message_id
+      ]
+
+      require_atomic? false
+      change Changes.MeasureData
     end
 
     update :edit_page do
@@ -140,7 +162,7 @@ defmodule Alternera.Conversations.Document do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
-    policy action(:import) do
+    policy action([:import, :import_update]) do
       forbid_if always()
     end
 

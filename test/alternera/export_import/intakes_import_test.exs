@@ -12,6 +12,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
   alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
@@ -146,6 +147,92 @@ defmodule Alternera.ExportImport.IntakesImportTest do
 
     {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
     assert again.request_types.unchanged == 1, inspect(again.request_types)
+    assert again.requests.unchanged == 1, inspect(again.requests)
+  end
+
+  test "an update brings a request the tenant has up to the file; create only leaves it", ctx do
+    {:ok, _} =
+      Importer.apply_import(export!(ctx.source, requests: true), ctx.target.id, :create_only)
+
+    {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    {:ok, before} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
+
+    # The target moves on by itself: overwritten by an update.
+    {:ok, _} = Versions.write(before, ctx.target_admin, %{"purpose" => "Changed here"})
+
+    # The source moves on: a new revision that also retitles it, a flow
+    # built by a pipeline, another builder.
+    {:ok, [listed]} = Submissions.list(ctx.source.id, ctx.source_admin, %{})
+    {:ok, intake} = Submissions.get(ctx.source.id, ctx.source_admin, listed.id)
+
+    {:ok, %{intake: intake}} =
+      Versions.write(intake, ctx.source_admin, %{
+        "purpose" => "Sync every hour",
+        "_title" => "Orders to the ERP"
+      })
+
+    {:ok, intake} =
+      Submissions.plan(intake, ctx.source_admin, %{
+        flows: [%{"name" => "Order batch", "pipeline_id" => pipeline_id(ctx.source, "Orders")}]
+      })
+
+    {:ok, _} = Submissions.assign(intake, ctx.source_admin, ctx.requester.id)
+
+    zip = export!(ctx.source, requests: true)
+    {:ok, %{requests: [doc]}} = IntakeRecords.export(ctx.source.id, requests: true)
+
+    # Create only: counted as skipped, and nothing is written.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :create_only)
+    assert preview.summary.requests == %{create: 0, update: 0, skip: 1}
+    refute Enum.any?(preview.changes, &(&1.resource_type == "request"))
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+    assert results.requests.unchanged == 1, inspect(results.requests)
+    assert results.requests.updated == 0
+    {:ok, kept} = Submissions.get(ctx.target.id, ctx.target_admin, before.id)
+    assert kept.title == "Orders to ERP"
+    assert kept.answers["purpose"] == "Changed here"
+
+    # Update: counted as changed, found though its title changed.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.requests == %{create: 0, update: 1, skip: 0}
+
+    assert [%{action: :update, name: "Orders to the ERP"}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "request"))
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.requests.updated == 1, inspect(results.requests)
+    assert results.requests.created == 0
+
+    # The same request, with the file's fields, history, revisions and links.
+    {:ok, [%{id: id}]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+    assert id == before.id
+    {:ok, updated} = Submissions.get(ctx.target.id, ctx.target_admin, id)
+    assert updated.title == "Orders to the ERP"
+    assert updated.answers["purpose"] == "Sync every hour"
+    assert updated.answers["flow"]["id"] == ctx.target_pipeline.id
+    assert updated.version == intake.version
+    assert updated.assignee_id == ctx.requester.id
+
+    assert [%{"name" => "Order batch", "pipeline_id" => built_by}] = updated.flows
+    assert built_by == to_string(ctx.target_pipeline.id)
+
+    assert Enum.map(updated.events, &to_string(&1.kind)) == Enum.map(doc["events"], & &1["kind"])
+    assert [%{kind: :pipeline, target_id: target_id}] = updated.links
+    assert target_id == ctx.target_pipeline.id
+
+    {:ok, versions} = Versions.list(updated, ctx.target_admin)
+
+    assert versions.saved |> Enum.map(& &1.number) |> Enum.sort() ==
+             doc["versions"] |> Enum.map(& &1["number"]) |> Enum.sort()
+
+    refute Enum.any?(versions.saved, &(get_in(&1.changes, ["purpose", "to"]) == "Changed here"))
+
+    # Nothing left to bring up: unchanged, in the preview too.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :overwrite_all)
+    assert preview.summary.requests == %{create: 0, update: 0, skip: 1}
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :overwrite_all)
     assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
@@ -307,7 +394,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert {:ok, []} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
   end
 
-  test "a shipped type updates the target's copy of it; a changed version refuses", ctx do
+  test "a shipped type updates the target's copy of it; a version that differs is added", ctx do
     {:ok, source_types} = Types.list(ctx.source.id, ctx.source_admin)
     change = Enum.find(source_types, &(&1.default_key == "flow_change"))
     {:ok, current} = Types.current_version(change, ctx.source_admin)
@@ -319,15 +406,14 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     {:ok, target_types} = Types.list(ctx.target.id, ctx.target_admin)
     copy = Enum.find(target_types, &(&1.default_key == "flow_change"))
 
-    {:ok, _} =
+    {:ok, own} =
       Types.create(ctx.target.id, ctx.target_admin, %{key: "request", name: "Request"}, [
         %{"key" => "other", "label" => "Other", "type" => "short_text"}
       ])
 
     {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
-    assert results.request_types.updated == 1, inspect(results.request_types)
-    assert [error] = results.request_types.errors
-    assert error =~ "request: version 1 differs"
+    assert results.request_types.updated == 2, inspect(results.request_types)
+    assert results.request_types.errors == []
 
     {:ok, updated} = Types.get(ctx.target.id, ctx.target_admin, copy.id)
     assert updated.current_version == 2
@@ -335,5 +421,91 @@ defmodule Alternera.ExportImport.IntakesImportTest do
 
     {:ok, target_types} = Types.list(ctx.target.id, ctx.target_admin)
     assert Enum.count(target_types, &(&1.default_key == "flow_change")) == 1
+
+    # The target's version 1 is as it was; the file's two follow it.
+    {:ok, own} = Types.get(ctx.target.id, ctx.target_admin, own.id)
+    assert own.current_version == 3
+    {:ok, versions} = Types.versions(own, ctx.target_admin)
+
+    assert versions |> Enum.sort_by(& &1.number) |> Enum.map(&{&1.number, length(&1.fields)}) ==
+             [{1, 1}, {2, 3}, {3, 4}]
+
+    assert Enum.find(versions, &(&1.number == 2)).note == "Imported: version 1 in the file"
+  end
+
+  describe "a type whose version 1 differs between the tenants" do
+    setup ctx do
+      # The target's own `request` type, and a request on its version 1.
+      {:ok, own} =
+        Types.create(ctx.target.id, ctx.target_admin, %{key: "request", name: "Own name"}, [
+          %{"key" => "other", "label" => "Other", "type" => "short_text"}
+        ])
+
+      {:ok, kept} =
+        Submissions.start(ctx.target.id, ctx.target_admin, own.id, "Kept", %{"other" => "Mine"})
+
+      %{own: own, kept: kept, zip: export!(ctx.source, requests: true)}
+    end
+
+    @type_after %{create_only: {"Own name", 1}, update_existing: {"Request", 3}}
+
+    for mode <- [:create_only, :update_existing] do
+      test "#{mode}: the file's versions are added and its request is pinned to its own", ctx do
+        mode = unquote(mode)
+
+        {:ok, preview} = Importer.validate(ctx.zip, ctx.target.id, mode: mode)
+        assert preview.valid, inspect(preview.errors)
+        assert preview.summary.request_types.update == 1
+        assert preview.summary.requests.create == 1
+
+        assert Enum.any?(
+                 preview.warnings,
+                 &(&1 ==
+                     "request type request: version 1 of the file differs from version 1 here " <>
+                       "and is added as version 2")
+               )
+
+        {:ok, results} = Importer.apply_import(ctx.zip, ctx.target.id, mode)
+        assert results.request_types.updated == 1, inspect(results.request_types)
+        assert results.request_types.errors == []
+        assert results.requests.created == 1, inspect(results.requests)
+
+        {:ok, type} = Types.get(ctx.target.id, ctx.target_admin, ctx.own.id)
+        {:ok, versions} = Types.versions(type, ctx.target_admin)
+
+        assert versions |> Enum.sort_by(& &1.number) |> Enum.map(&{&1.number, length(&1.fields)}) ==
+                 [{1, 1}, {2, 3}, {3, 4}]
+
+        # Create only leaves the type's name and current version alone.
+        assert {type.name, type.current_version} == Map.fetch!(@type_after, mode)
+
+        # The file's request shows its answers against the fields it was
+        # filled in with; the target's own request is as it was.
+        {:ok, requests} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+        imported = Enum.find(requests, &(&1.title == "Orders to ERP"))
+        {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, imported.id)
+        assert imported.intake_type_version.number == 2
+
+        assert Enum.map(imported.intake_type_version.fields, & &1["key"]) ==
+                 ~w(purpose flow urgent)
+
+        assert imported.answers["purpose"] == "Sync"
+
+        {:ok, kept} = Submissions.get(ctx.target.id, ctx.target_admin, ctx.kept.id)
+        assert kept.intake_type_version.number == 1
+        assert kept.answers == %{"other" => "Mine"}
+
+        # The same file again: no further version, no second request.
+        {:ok, preview} = Importer.validate(ctx.zip, ctx.target.id, mode: mode)
+        assert preview.summary.request_types.update == 0
+        assert preview.summary.requests == %{create: 0, update: 0, skip: 1}
+        {:ok, again} = Importer.apply_import(ctx.zip, ctx.target.id, mode)
+        assert again.request_types.updated == 0, inspect(again.request_types)
+        assert again.requests.created == 0, inspect(again.requests)
+        {:ok, versions} = Types.versions(type, ctx.target_admin)
+        assert length(versions) == 3
+        assert {:ok, [_, _]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
+      end
+    end
   end
 end

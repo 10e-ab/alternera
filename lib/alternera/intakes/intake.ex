@@ -144,6 +144,42 @@ defmodule Alternera.Intakes.Intake do
       change Changes.DeriveAnswers
     end
 
+    update :import_update do
+      description "Bring a request the tenant already has up to the one in an export (the system actor only): every field the `:import` create writes."
+
+      accept [
+        :title,
+        :description,
+        :source_text,
+        :systems,
+        :flows,
+        :data_rows,
+        :intake_type_id,
+        :intake_type_version_id,
+        :answers,
+        :status,
+        :requester_id,
+        :assignee_id,
+        :submitted_at,
+        :review,
+        :estimate,
+        :decisions,
+        :handover_draft,
+        :yeses,
+        :yes_waived,
+        :checks,
+        :version,
+        :decision_version,
+        :decision_changed_at,
+        :built_version,
+        :build_number
+      ]
+
+      require_atomic? false
+      validate Validations.ChecksShape
+      change Changes.DeriveAnswers
+    end
+
     update :edit do
       description "Change the title and answers of a draft, before its first submit. After it, a change is written through `:apply_version` and kept in the history."
       accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
@@ -281,7 +317,7 @@ defmodule Alternera.Intakes.Intake do
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
-    policy action([:import, :ask]) do
+    policy action([:import, :import_update, :ask]) do
       forbid_if always()
     end
 
