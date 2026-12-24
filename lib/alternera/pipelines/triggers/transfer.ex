@@ -21,6 +21,15 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   created trigger takes them, each name that is an environment here (and
   none without the `environments` licence); one that exists keeps its own,
   as it keeps `enabled`: where a trigger runs is the machine's choice.
+
+  Nothing here removes a trigger but `remove_unlisted/4`, which an import
+  under Overwrite all calls for a pipeline whose document lists its
+  triggers: the pipeline's triggers the list does not name are deleted.
+  A name is a trigger's in the whole tenant, so `write/4` moves a trigger
+  that another pipeline has to the pipeline it is written for; the
+  importer therefore hands `remove_unlisted/4` and `unlisted/3` the
+  triggers of every pipeline of the file, and one named anywhere in it is
+  kept.
   """
 
   require Ash.Query
@@ -44,7 +53,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   @type document :: %{String.t() => term()}
 
   @type outcome ::
-          {:created | :updated | :unchanged, String.t()}
+          {:created | :updated | :unchanged | :removed, String.t()}
           | {:failed, String.t(), String.t()}
 
   @doc """
@@ -60,6 +69,25 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   def documents([], _tenant_id, _users), do: %{}
 
   def documents(pipeline_ids, tenant_id, users) when is_binary(tenant_id) do
+    case read_documents(pipeline_ids, tenant_id, users) do
+      {:ok, documents} -> documents
+      :error -> %{}
+    end
+  end
+
+  @doc """
+  `documents/3` that tells no triggers (`{:ok, %{}}`) from a failed read
+  (`:error`, logged): an export writes an empty `triggers` list for a
+  pipeline without triggers, which an Overwrite all import reads as "this
+  pipeline has none", and must not write it when they could not be read.
+  """
+  @spec read_documents([String.t()], String.t(), %{String.t() => String.t()} | nil) ::
+          {:ok, %{String.t() => [document()]}} | :error
+  def read_documents(pipeline_ids, tenant_id, users \\ nil)
+
+  def read_documents([], _tenant_id, _users), do: {:ok, %{}}
+
+  def read_documents(pipeline_ids, tenant_id, users) when is_binary(tenant_id) do
     ids = Enum.map(pipeline_ids, &to_string/1)
 
     Trigger
@@ -68,19 +96,20 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
     |> Ash.read(authorize?: false, tenant: tenant_id)
     |> case do
       {:ok, []} ->
-        %{}
+        {:ok, %{}}
 
       {:ok, triggers} ->
         users = users || user_names(tenant_id)
         names = environment_names(tenant_id)
 
-        triggers
-        |> Enum.group_by(&to_string(&1.pipeline_id))
-        |> Map.new(fn {id, list} -> {id, Enum.map(list, &document(&1, users, names))} end)
+        {:ok,
+         triggers
+         |> Enum.group_by(&to_string(&1.pipeline_id))
+         |> Map.new(fn {id, list} -> {id, Enum.map(list, &document(&1, users, names))} end)}
 
       {:error, error} ->
         Logger.error("Failed to read the triggers of tenant #{tenant_id}: #{inspect(error)}")
-        %{}
+        :error
     end
   end
 
@@ -142,6 +171,58 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
         trigger -> update(trigger, pipeline_id, doc, tenant_id, users, actor)
       end
     end
+  end
+
+  @doc """
+  The names of `pipeline_id`'s triggers in `tenant_id` that `documents`
+  do not list, sorted: what `remove_unlisted/4` would delete. A failed
+  read is logged and gives none.
+  """
+  @spec unlisted(String.t(), [document()], String.t()) :: [String.t()]
+  def unlisted(pipeline_id, documents, tenant_id) when is_list(documents),
+    do: pipeline_id |> unlisted_triggers(documents, tenant_id) |> Enum.map(& &1.name)
+
+  @doc """
+  Deletes the triggers of `pipeline_id` in `tenant_id` that `documents` do
+  not list, by name, as `actor`: `{:removed, name}` for each, or
+  `{:failed, name, message}` (logged) for one that could not be deleted.
+  A trigger of another pipeline is never touched.
+  """
+  @spec remove_unlisted(String.t(), [document()], String.t(), term()) :: [outcome()]
+  def remove_unlisted(pipeline_id, documents, tenant_id, actor) when is_list(documents) do
+    for trigger <- unlisted_triggers(pipeline_id, documents, tenant_id) do
+      case Ash.destroy(trigger, actor: actor, tenant: tenant_id) do
+        :ok ->
+          Logger.info(
+            "Import: removed trigger '#{trigger.name}' of pipeline #{pipeline_id} in tenant " <>
+              "#{tenant_id}: the file does not list it"
+          )
+
+          {:removed, trigger.name}
+
+        {:error, error} ->
+          message = message(error)
+
+          Logger.error(
+            "Failed to remove trigger '#{trigger.name}' of tenant #{tenant_id}: #{message}"
+          )
+
+          {:failed, trigger.name, message}
+      end
+    end
+  end
+
+  defp unlisted_triggers(pipeline_id, documents, tenant_id) do
+    listed = for %{"name" => name} <- documents, into: MapSet.new(), do: name
+    pipeline_id = to_string(pipeline_id)
+
+    tenant_id
+    |> existing()
+    |> Map.values()
+    |> Enum.filter(
+      &(to_string(&1.pipeline_id) == pipeline_id and not MapSet.member?(listed, &1.name))
+    )
+    |> Enum.sort_by(& &1.name)
   end
 
   defp create(pipeline_id, doc, tenant_id, users, actor) do

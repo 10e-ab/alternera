@@ -11,6 +11,7 @@ defmodule Alternera.Testing.PipelineTestsTest do
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
 
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.Importer
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.TestHelpers
@@ -683,6 +684,98 @@ defmodule Alternera.Testing.PipelineTestsTest do
     assert imported.expectations == saved.expectations
   end
 
+  describe "a test the file does not list" do
+    setup %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+      {:ok, first} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+      {:ok, second} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+      second =
+        second
+        |> Ash.Changeset.for_update(:update, %{name: "The second"})
+        |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+      # The file as it was while the pipeline had both, and with the first only.
+      both = Exporter.export_pipeline(pipeline)
+      one = Map.update!(both, "tests", &Enum.filter(&1, fn t -> t["name"] == first.name end))
+      %{pipeline: pipeline, first: first, second: second, one: one}
+    end
+
+    defp test_names(pipeline, tenant) do
+      {:ok, tests} =
+        PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+      tests |> Enum.map(& &1.name) |> Enum.sort()
+    end
+
+    test "an export writes an empty list for a pipeline without tests", %{tenant: tenant} do
+      bare = add_pipeline(tenant, %{priority: 300})
+      assert Exporter.export_pipeline(bare)["tests"] == []
+    end
+
+    test "is kept under Update existing", ctx do
+      yaml = Exporter.to_yaml(ctx.one)
+
+      assert {:ok, _results} =
+               Importer.apply_import(yaml, ctx.tenant.id, :update_existing, actor: ctx.admin)
+
+      assert test_names(ctx.pipeline, ctx.tenant) == Enum.sort([ctx.first.name, ctx.second.name])
+
+      # An empty list changes nothing either.
+      yaml = ctx.one |> Map.put("tests", []) |> Exporter.to_yaml()
+
+      assert {:ok, _results} =
+               Importer.apply_import(yaml, ctx.tenant.id, :update_existing, actor: ctx.admin)
+
+      assert test_names(ctx.pipeline, ctx.tenant) == Enum.sort([ctx.first.name, ctx.second.name])
+    end
+
+    test "is removed under Overwrite all, and the preview says so first", ctx do
+      yaml = Exporter.to_yaml(ctx.one)
+
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.tenant.id, mode: :overwrite_all, actor: ctx.admin)
+
+      assert [warning] = Enum.filter(preview.warnings, &(&1 =~ "Overwrite all removes its test"))
+      assert warning =~ ctx.second.name
+
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.tenant.id, mode: :update_existing, actor: ctx.admin)
+
+      refute Enum.any?(preview.warnings, &(&1 =~ "removes its test"))
+
+      # Nor when the import leaves the pipelines out.
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.tenant.id,
+          mode: :overwrite_all,
+          actor: ctx.admin,
+          include_pipelines: false
+        )
+
+      refute Enum.any?(preview.warnings, &(&1 =~ "removes its test"))
+
+      assert {:ok, _results} =
+               Importer.apply_import(yaml, ctx.tenant.id, :overwrite_all, actor: ctx.admin)
+
+      assert test_names(ctx.pipeline, ctx.tenant) == [ctx.first.name]
+
+      # An empty list removes the last one; a file without the key none.
+      without = ctx.one |> Map.delete("tests") |> Exporter.to_yaml()
+
+      assert {:ok, _results} =
+               Importer.apply_import(without, ctx.tenant.id, :overwrite_all, actor: ctx.admin)
+
+      assert test_names(ctx.pipeline, ctx.tenant) == [ctx.first.name]
+
+      empty = ctx.one |> Map.put("tests", []) |> Exporter.to_yaml()
+
+      assert {:ok, _results} =
+               Importer.apply_import(empty, ctx.tenant.id, :overwrite_all, actor: ctx.admin)
+
+      assert test_names(ctx.pipeline, ctx.tenant) == []
+    end
+  end
+
   test "an export carries the staleness setting, the owner as owner, and an import keeps it",
        %{tenant: tenant, admin: admin} do
     pipeline = add_pipeline(tenant, %{})
@@ -764,13 +857,68 @@ defmodule Alternera.Testing.PipelineTestsTest do
     bad = [good, %{"name" => "bad", "input" => %{}, "stubs" => [%{"kind" => "nonsense"}]}]
 
     ExUnit.CaptureLog.capture_log(fn ->
-      assert :ok = PipelineTests.import_tests(pipeline, bad, admin, tenant.id)
+      assert {:error, ["1 of 2 tests could not be imported, so none were"]} =
+               PipelineTests.import_tests(pipeline, bad, admin, tenant.id)
     end)
 
     assert {:ok, [%{id: id}]} =
              PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
 
     assert id == kept.id
+  end
+
+  test "a file whose tests hold something that is no document fails them, not the import", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+    yaml = pipeline |> Exporter.export_pipeline() |> Map.put("tests", ["x"]) |> Exporter.to_yaml()
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      for mode <- [:update_existing, :overwrite_all] do
+        assert {:ok, results} = Importer.apply_import(yaml, tenant.id, mode, actor: admin)
+        assert results.pipelines.failed == 1, inspect(results.pipelines)
+        assert [error] = results.pipelines.errors
+        assert error =~ "its tests were not imported"
+        assert error =~ "test 1 is not a document"
+      end
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+  end
+
+  test "a test without a name is refused in a merge, which would add a copy each time", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+    [good] = Exporter.export_pipeline(pipeline)["tests"]
+    nameless = Map.delete(good, "name")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, [reason]} =
+               PipelineTests.import_tests(pipeline, [nameless], admin, tenant.id, %{},
+                 keep_unlisted: true
+               )
+
+      assert reason =~ "test 1 has no name"
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+
+    # Replacing the list needs no name to match by.
+    assert :ok = PipelineTests.import_tests(pipeline, [nameless], admin, tenant.id)
+
+    assert {:ok, [%{name: "Imported test"}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
   end
 
   test "an import with a stub body that is not base64 keeps the pipeline's tests", %{
@@ -788,7 +936,8 @@ defmodule Alternera.Testing.PipelineTestsTest do
       end)
 
     ExUnit.CaptureLog.capture_log(fn ->
-      assert :ok = PipelineTests.import_tests(pipeline, [good, bad], admin, tenant.id)
+      assert {:error, [_reason]} =
+               PipelineTests.import_tests(pipeline, [good, bad], admin, tenant.id)
     end)
 
     assert {:ok, [%{id: id}]} =

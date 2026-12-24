@@ -86,7 +86,9 @@ defmodule Alternera.ExportImport.SystemsImportTest do
              }
            ] = docs.systems
 
-    refute Map.has_key?(crm, "endpoints")
+    # Every field is stated, an empty list and a null included: an update
+    # then clears them in the target too.
+    assert %{"endpoints" => [], "callers" => [], "description" => nil} = crm
     refute Map.has_key?(every, "environment")
     assert docs.dismissed_hosts == [%{"host" => "telemetry.example"}]
   end
@@ -173,6 +175,30 @@ defmodule Alternera.ExportImport.SystemsImportTest do
 
     {:ok, crm} = Systems.get(ctx.target.id, ctx.target_admin, "crm")
     assert crm.callers == ["client:#{here.id}"]
+  end
+
+  test "a system's last endpoint and caller removed are removed by an update", ctx do
+    client = TestHelpers.create_client(ctx.source, %{display_name: "Shop backend"})
+    source_admin = admin(ctx.source)
+    {:ok, erp} = Systems.get(ctx.source.id, source_admin, "erp")
+    {:ok, _erp} = Systems.set_callers(erp, source_admin, ["client:#{client.id}"])
+
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+    {:ok, here} = Systems.get(ctx.target.id, ctx.target_admin, "erp")
+    assert length(here.endpoints) == 2 and length(here.callers) == 1
+
+    {:ok, erp} = Systems.get(ctx.source.id, source_admin, "erp")
+    for endpoint <- erp.endpoints, do: :ok = Systems.delete_endpoint(endpoint, source_admin)
+    {:ok, _erp} = Systems.set_callers(erp, source_admin, [])
+    {:ok, _erp} = Systems.update(erp, source_admin, %{run_by: nil})
+
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+    assert results.systems.updated == 1, inspect(results.systems)
+
+    {:ok, here} = Systems.get(ctx.target.id, ctx.target_admin, "erp")
+    assert here.endpoints == []
+    assert here.callers == []
+    assert here.run_by == nil
   end
 
   test "a client the target has not got is left out of the system's", ctx do

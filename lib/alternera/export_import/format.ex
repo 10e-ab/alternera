@@ -171,11 +171,18 @@ defmodule Alternera.ExportImport.Format do
     * 27 — an archive names its requests `requests/` and their types
       `request_types/`, `intakes/` and `intake_types/` before. `Archive`
       reads both, so a version 26 document needs no change.
+    * 28 — an archive carries the tenant's usage plans under
+      `usage_plans/` and its trusted issuers under `trusted_issuers/`, an
+      issuer's auth profile and usage plan by name, and a client carries
+      its `jwt_subjects`, each an `issuer` and a `subject`
+      (`ExportImport.TenantResources`). A version 27 document has none:
+      the groups are empty and a client's subjects stay as they are,
+      nothing to convert.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 27
+  @current_version 28
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -297,6 +304,11 @@ defmodule Alternera.ExportImport.Format do
   # types `intake_types/`; `Archive` reads both names, so the document is
   # the same.
   def migrate(data, 26), do: migrate(data, 27)
+
+  # A version 27 archive has no usage plans or trusted issuers, and its
+  # clients no `jwt_subjects`: `TenantResources` leaves all three as they
+  # are.
+  def migrate(data, 27), do: migrate(data, 28)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

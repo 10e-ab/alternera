@@ -10,7 +10,7 @@ defmodule Alternera.ExportImport.RecipeImportTest do
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.ExportImport.{Archive, Importer}
+  alias Alternera.ExportImport.{Archive, Exporter, Importer}
   alias Alternera.Mcp.RecipeCheck
   alias Alternera.Pipelines.Recipe
   alias Alternera.Pipelines.Recipes
@@ -149,6 +149,19 @@ defmodule Alternera.ExportImport.RecipeImportTest do
     assert recipe_here(ctx).description == "Now with a reason."
     assert recipe_here(ctx).id == landed.id
     assert {:ok, [_]} = Recipes.list(ctx.target.id)
+  end
+
+  test "one recipe's file, taken out of an archive, imports on its own", ctx do
+    {:ok, original} = RecipeCheck.create(@attrs, ctx.source.id, ctx.source_admin)
+    {:ok, doc} = Exporter.export_recipe(original)
+    yaml = Exporter.to_yaml(doc)
+
+    {:ok, preview} = Importer.validate(yaml, ctx.target.id, actor: ctx.target_admin)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.recipes == %{create: 1, replace: 0, skip: 0}
+
+    assert %{created: 1, failed: 0, errors: []} = import!(yaml, ctx, :create_only)
+    assert recipe_here(ctx).pipeline_text == @pipeline
   end
 
   test "a recipe whose test fails where it lands is kept stale with the reason", ctx do

@@ -19,9 +19,10 @@ defmodule Alternera.ExportImport.ConversationRecords do
   refused with that reason. A comment on a task is not here: it travels
   with its task (`ExportImport.WorkRecords`). Every write runs as the
   system actor through the resources' `:import` and `:import_update`
-  actions. A message's answer sources on its request are not rewritten:
-  they keep pointing at the message by its old id when the message got a
-  new one.
+  actions. An imported message gets a new id: `message_ids/3` gives the
+  tenant's message for each message of the file, with which the requests'
+  answer sources and their revisions' sources are pointed at the messages
+  here (`IntakeRecords.link_messages/6`).
 
   A message or file the tenant already has is found by its id, else by
   its subject, author, creation time and text (a file: its name), else by
@@ -373,6 +374,32 @@ defmodule Alternera.ExportImport.ConversationRecords do
         results
         |> fail_all(:conversation_messages, messages, message)
         |> fail_all(:conversation_files, files, message)
+    end
+  end
+
+  @doc """
+  The tenant's message for each message of the file, by the id it has in
+  the file: `%{file id => id here}`, found as the import finds it (see
+  the module documentation). Read after `apply/5`, it holds the messages
+  the import created too. `opts` as `preview/5`. Empty when the tenant
+  could not be read (logged).
+  """
+  @spec message_ids([map()], String.t(), keyword()) :: %{String.t() => String.t()}
+  def message_ids(messages, tenant_id, opts \\ [])
+  def message_ids([], _tenant_id, _opts), do: %{}
+
+  def message_ids(messages, tenant_id, opts) do
+    case targets(tenant_id, Keyword.get(opts, :requests, %{})) do
+      {:ok, targets} ->
+        for %{"id" => id} = doc <- messages,
+            is_binary(id),
+            {:ok, subject} <- [resolve(doc["on"], targets)],
+            stored = find(doc, subject, targets, Message),
+            into: %{},
+            do: {id, stored.id}
+
+      {:error, _logged} ->
+        %{}
     end
   end
 

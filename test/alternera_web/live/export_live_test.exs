@@ -247,8 +247,8 @@ defmodule AlterneraWeb.ExportLiveTest do
          %{conn: conn} = ctx do
       {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
 
-      for group <- ~w(environments variables reverse_sites clients dismissed_hosts
-                      request_types alerts alert_rules) do
+      for group <- ~w(environments variables usage_plans trusted_issuers reverse_sites clients
+                      dismissed_hosts request_types other_tasks alerts alert_rules) do
         assert has_element?(view, "#export-group-#{group}-pick")
       end
 
@@ -286,6 +286,15 @@ defmodule AlterneraWeb.ExportLiveTest do
 
       assert has_element?(view, "#export-group-environments-pick")
       refute has_element?(view, "#export-group-clients-pick")
+    end
+
+    test "the Trusted issuers group is offered to a tenant admin alone", %{conn: conn} = ctx do
+      tester = MaskingFixtures.member(ctx.tenant, "test_admin")
+      {:ok, view, _html} = conn |> log_in_user(tester) |> live("/export")
+
+      assert has_element?(view, "#export-group-usage_plans-pick")
+      assert has_element?(view, "#export-group-clients-pick")
+      refute has_element?(view, "#export-group-trusted_issuers-pick")
     end
   end
 end

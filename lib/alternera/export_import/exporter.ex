@@ -117,7 +117,10 @@ defmodule Alternera.ExportImport.Exporter do
   which masks the recorded values of the pipeline's tests
   (`Testing.PipelineTests.export_tests/3`); `:triggers`, `:read` to write
   the pipeline's triggers (`Pipelines.Triggers.Transfer`) or the
-  documents to write, none by default.
+  documents to write, none by default. A stored pipeline's document always
+  has `tests`, and `triggers` when they are asked for, each an empty list
+  when the pipeline has none; a release's pipeline (`:tests` a list) has
+  `tests` only when the release froze some for it.
   """
   def export_pipeline(%{} = rule, names \\ nil, users \\ nil, opts \\ []) do
     names = export_names(rule, names, users)
@@ -159,36 +162,45 @@ defmodule Alternera.ExportImport.Exporter do
   defp body_index(%{} = map, key), do: Map.get(map, key) || "auto"
 
   # The pipeline's triggers (`Pipelines.Triggers.Transfer`), only when
-  # asked for (`triggers: :read`, or the documents a release froze) and
-  # only when it has any: a version, a diff and the text view have none.
+  # asked for (`triggers: :read`, or the documents a release froze): a
+  # version, a diff and the text view have none. Asked for, the key is
+  # always written, an empty list for a pipeline without triggers: that
+  # is what tells an Overwrite all import that the pipeline has none
+  # (`Importer`), where a file without the key says nothing about them.
+  # Triggers that could not be read (logged) leave the key out.
   defp with_triggers(exported, _rule, _users, nil), do: exported
-  defp with_triggers(exported, _rule, _users, []), do: exported
 
-  defp with_triggers(exported, _rule, _users, [_ | _] = frozen),
+  defp with_triggers(exported, _rule, _users, frozen) when is_list(frozen),
     do: Map.put(exported, "triggers", frozen)
 
   defp with_triggers(exported, %{id: id, tenant_id: tenant_id}, users, :read)
        when not is_nil(id) do
-    case Transfer.documents([to_string(id)], tenant_id, users) do
-      %{} = none when map_size(none) == 0 -> exported
-      %{} = docs -> Map.put(exported, "triggers", docs |> Map.values() |> hd())
+    case Transfer.read_documents([to_string(id)], tenant_id, users) do
+      {:ok, docs} -> Map.put(exported, "triggers", Map.get(docs, to_string(id), []))
+      :error -> exported
     end
   end
 
   defp with_triggers(exported, _rule, _users, :read), do: exported
 
-  # The pipeline's tests (spec 067, format 7), only when it has any, so a
-  # pipeline without tests exports as before. They hold recorded values, so
-  # they are masked under `scope` as a mock's export is.
+  # The pipeline's tests (spec 067, format 7), an empty list for a stored
+  # pipeline without tests, as its triggers are written: an import
+  # replaces the pipeline's tests with the list, and a file without the
+  # key leaves them alone. Tests that could not be read (logged) leave the
+  # key out. They hold recorded values, so they are masked under `scope`
+  # as a mock's export is. A release's pipeline with no frozen tests
+  # (`frozen_tests/3`) keeps the key out: a release froze what its tests
+  # were, and its import must not read "none frozen" as "remove the tests
+  # the target saved".
   defp with_tests(exported, _rule, _scope, []), do: exported
 
   defp with_tests(exported, _rule, _scope, [_ | _] = frozen),
     do: Map.put(exported, "tests", frozen)
 
   defp with_tests(exported, %{id: id, tenant_id: tenant_id}, scope, nil) when not is_nil(id) do
-    case PipelineTests.export_tests(id, tenant_id, scope) do
-      [] -> exported
-      tests -> Map.put(exported, "tests", tests)
+    case PipelineTests.read_export_tests(id, tenant_id, scope) do
+      {:ok, tests} -> Map.put(exported, "tests", tests)
+      :error -> exported
     end
   end
 
@@ -1349,8 +1361,40 @@ defmodule Alternera.ExportImport.Exporter do
     # Off is a deliberate bad-auth probe; it must not come back on.
     probe = Map.put(probe, "use_host_auth", test.use_host_auth != false)
 
+    # The environment whose variables it runs with, by name: an id means
+    # nothing in another tenant.
+    probe =
+      case environment_name(test) do
+        nil -> probe
+        name -> Map.put(probe, "environment", name)
+      end
+
     if map_size(probe) > 0, do: Map.put(map, "probe", probe), else: map
   end
 
   defp maybe_add_probe_fields(map, _test), do: map
+
+  defp environment_name(%{environment_id: id} = test) when is_binary(id) do
+    case Ash.get(Alternera.Testing.Environment, id,
+           tenant: Map.get(test, :tenant_id),
+           authorize?: false,
+           not_found_error?: false
+         ) do
+      {:ok, %{name: name}} ->
+        name
+
+      {:ok, nil} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Export: could not read the environment #{id} of test #{inspect(test.name)}: " <>
+            inspect(error)
+        )
+
+        nil
+    end
+  end
+
+  defp environment_name(_test), do: nil
 end

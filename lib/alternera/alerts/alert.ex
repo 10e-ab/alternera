@@ -98,6 +98,27 @@ defmodule Alternera.Alerts.Alert do
       ]
     end
 
+    update :import_update do
+      description "Bring an alert the tenant already has up to the one in an export (the system actor only)."
+
+      accept [
+        :title,
+        :summary,
+        :closes_when,
+        :told,
+        :data,
+        :urgency,
+        :state,
+        :last_seen_at,
+        :ended_at,
+        :ended_how,
+        :quiet_until,
+        :holder_id
+      ]
+
+      require_atomic? false
+    end
+
     update :seen_again do
       description "The same alert was raised again while open; it may be about more things now."
       accept [:summary, :data, :about, :about_refs]
@@ -154,7 +175,7 @@ defmodule Alternera.Alerts.Alert do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
-    policy action(:import) do
+    policy action([:import, :import_update]) do
       forbid_if always()
     end
 

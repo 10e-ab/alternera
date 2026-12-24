@@ -54,7 +54,28 @@ defmodule Alternera.ExportImport.ImportMalformedYamlTest do
 
     assert {:ok, preview} = Importer.validate(archive, tenant.id)
     refute preview.valid
-    assert Enum.any?(preview.errors, &(&1 =~ "Malformed test entry"))
+    assert "tests/a.yaml: it is not a document" in preview.errors
+  end
+
+  test "an entry of any group that is not a document is named by its file", %{tenant: tenant} do
+    archive =
+      zip([
+        {"meta.yaml", "format_version: 28\n"},
+        {"pipelines/a.yaml", "- a list\n"},
+        {"clients/b.yaml", "42\n"},
+        {"requests/c.yaml", "a string\n"},
+        {"resources/d.json", "[1, 2]"}
+      ])
+
+    assert {:ok, preview} = Importer.validate(archive, tenant.id)
+    refute preview.valid
+
+    for file <- ~w(pipelines/a.yaml clients/b.yaml requests/c.yaml resources/d.json) do
+      assert "#{file}: it is not a document" in preview.errors, inspect(preview.errors)
+    end
+
+    assert {:error, errors} = Importer.apply_import(archive, tenant.id, :update_existing)
+    assert "clients/b.yaml: it is not a document" in errors
   end
 
   test "a non-string test type is an error, not a crash", %{tenant: tenant} do

@@ -303,7 +303,7 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types, requests with their tasks, conversations and documents, alerts and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), usage plans, trusted issuers and clients' JWT subjects (only for a tenant_admin key), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types, requests with their tasks, conversations and documents, alerts and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -322,7 +322,8 @@ defmodule Alternera.Mcp.VersionTools do
                ),
              {:ok, resources} <-
                TenantResources.export(tenant_id,
-                 clients: reads_clients?(Map.get(context, :actor), tenant_id)
+                 clients: reads_clients?(Map.get(context, :actor), tenant_id),
+                 trusted_issuers: reads_trusted_issuers?(Map.get(context, :actor), tenant_id)
                ),
              {:ok, records} <- ResourceRecords.export(tenant_id),
              {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
@@ -342,6 +343,7 @@ defmodule Alternera.Mcp.VersionTools do
                  recipes: recipes,
                  schemas: schemas,
                  api_definitions: definitions,
+                 clients: reads_clients?(Map.get(context, :actor), tenant_id),
                  tenant_resources: resources,
                  resource_records: records,
                  intake_records: intake_records
@@ -389,6 +391,56 @@ defmodule Alternera.Mcp.VersionTools do
         default "create_only"
       end
 
+      # The same choices as `import_apply`, so the preview is of that import.
+      # Absent means yes.
+      argument :include_tests, :boolean do
+        default true
+        description "Preview the tests the file contains (default true)"
+      end
+
+      argument :include_pipelines, :boolean do
+        default true
+        description "Preview the pipelines the file contains (default true)"
+      end
+
+      argument :include_settings, :boolean do
+        default true
+        description "Preview the tenant settings the file contains (default true)"
+      end
+
+      argument :include_recipes, :boolean do
+        default true
+        description "Preview the pipeline recipes the file contains (default true)"
+      end
+
+      argument :include_schemas, :boolean do
+        default true
+
+        description "Preview the registry schemas the file contains (default true); they are written before the pipelines that refer to them"
+      end
+
+      argument :include_api_definitions, :boolean do
+        default true
+
+        description "Preview the file's API definitions (default true)"
+      end
+
+      argument :include_resources, :boolean do
+        default true
+        description "Preview the file's resource records (default true)"
+      end
+
+      argument :include_alerts, :boolean do
+        default true
+        description "Preview the file's alerts and Solved before entries (default true)"
+      end
+
+      argument :include_alert_rules, :boolean do
+        default true
+
+        description "Preview the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
+      end
+
       argument :leave_out_schemas, {:array, :string} do
         default []
         description @leave_out_schemas
@@ -404,11 +456,11 @@ defmodule Alternera.Mcp.VersionTools do
 
         case Base.decode64(input.arguments.data) do
           {:ok, data} ->
-            Importer.validate(data, tenant_id,
-              mode: import_mode(input.arguments.mode),
-              actor: Map.get(context, :actor),
-              leave_out_schemas: input.arguments.leave_out_schemas,
-              leave_out_api_definitions: input.arguments.leave_out_api_definitions
+            Importer.validate(
+              data,
+              tenant_id,
+              [mode: import_mode(input.arguments.mode), actor: Map.get(context, :actor)] ++
+                import_choices(input.arguments)
             )
 
           :error ->
@@ -471,6 +523,17 @@ defmodule Alternera.Mcp.VersionTools do
         description "Apply the file's resource records (default true)"
       end
 
+      argument :include_alerts, :boolean do
+        default true
+        description "Apply the file's alerts and Solved before entries (default true)"
+      end
+
+      argument :include_alert_rules, :boolean do
+        default true
+
+        description "Apply the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
+      end
+
       argument :leave_out_schemas, {:array, :string} do
         default []
         description @leave_out_schemas
@@ -495,18 +558,12 @@ defmodule Alternera.Mcp.VersionTools do
 
         case Base.decode64(input.arguments.data) do
           {:ok, data} ->
-            Importer.apply_import(data, tenant_id, mode,
-              actor: actor,
-              include_tests: input.arguments.include_tests,
-              include_pipelines: input.arguments.include_pipelines,
-              include_settings: input.arguments.include_settings,
-              include_recipes: input.arguments.include_recipes,
-              include_schemas: input.arguments.include_schemas,
-              include_api_definitions: input.arguments.include_api_definitions,
-              include_resources: input.arguments.include_resources,
-              leave_out_schemas: input.arguments.leave_out_schemas,
-              leave_out_api_definitions: input.arguments.leave_out_api_definitions,
-              variables: input.arguments[:variables]
+            Importer.apply_import(
+              data,
+              tenant_id,
+              mode,
+              [actor: actor, variables: input.arguments[:variables]] ++
+                import_choices(input.arguments)
             )
 
           :error ->
@@ -550,6 +607,15 @@ defmodule Alternera.Mcp.VersionTools do
 
   # Helpers
 
+  # What of the file an import takes, the same for `import_validate` and
+  # `import_apply`: a preview made with other choices than the apply is of
+  # another import.
+  @import_choices ~w(include_tests include_pipelines include_settings include_recipes
+                     include_schemas include_api_definitions include_resources include_alerts
+                     include_alert_rules leave_out_schemas leave_out_api_definitions)a
+
+  defp import_choices(arguments), do: Enum.map(@import_choices, &{&1, Map.get(arguments, &1)})
+
   # Clients go into an export only for an actor their own read policy
   # admits (`Accounts.Client`: tenant_admin or test_admin), since
   # `TenantResources.export/2` reads without policies. The system actor
@@ -558,6 +624,13 @@ defmodule Alternera.Mcp.VersionTools do
 
   defp reads_clients?(actor, tenant_id),
     do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
+
+  # The trusted issuers and the clients' JWT subjects likewise, for a
+  # tenant admin alone (`Accounts.TrustedIssuer`).
+  defp reads_trusted_issuers?(%{system: true}, _tenant_id), do: true
+
+  defp reads_trusted_issuers?(actor, tenant_id),
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin])
 
   defp mask_test(test, :unmasked), do: test
   defp mask_test(test, scope), do: TestMasking.mask(test, scope)

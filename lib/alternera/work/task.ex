@@ -83,7 +83,7 @@ defmodule Alternera.Work.Task do
 
     create :import do
       description "Recreate a task from an export, as it was."
-      accept @fields ++ [:state, :result, :started_at, :done_at, :inserted_at]
+      accept @fields ++ [:state, :result, :started_at, :done_at, :inserted_at, :created_by_id]
       change Alternera.Work.Changes.OneAssignee
       change Alternera.Work.Changes.TidyDetails
     end
@@ -91,8 +91,8 @@ defmodule Alternera.Work.Task do
     update :import_update do
       description "Bring a task the tenant already has up to the one in an export (the system actor only)."
 
-      accept (@fields -- [:intake_id, :system_id, :alert_id, :waits_on_ids]) ++
-               [:state, :result, :started_at, :done_at]
+      accept (@fields -- [:intake_id, :system_id, :waits_on_ids]) ++
+               [:state, :result, :started_at, :done_at, :created_by_id]
 
       require_atomic? false
       change Alternera.Work.Changes.OneAssignee

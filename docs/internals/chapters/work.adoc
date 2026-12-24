@@ -276,7 +276,9 @@ given replaces the one before), `update_task` a `comment`, and its answer
 carries the task's activity and what it blocks. `list_pipeline_changes`
 takes a task (its ranges) or a pipeline by id or name (each revision's
 tasks); `link_pipeline_change` and `unlink_pipeline_change` take a task,
-a pipeline and a revision range. Pipeline links are not exported.
+a pipeline and a revision range. Pipeline links are not exported: a
+revision number counts the saves of a pipeline in its own tenant, and an
+imported pipeline starts its own count.
 Format version 24
 (`ExportImport.WorkRecords`) writes `work_tasks/<id>.yaml` with the
 intakes, a task's origin by request id and title or system key, who does
@@ -293,4 +295,12 @@ so `WorkRecords.apply/4` sets what each
 new or updated task waits on once all are written, through the ids they
 were given or matched to, and a reply finds its comment the same way. A
 task the tenant has is left under Create only and brought up to the file
-under the other modes (<<programmatic-surfaces>>).
+under the other modes (<<programmatic-surfaces>>). A task also carries
+`created_by` (an email; written as `created_by_id` when a member of the
+target has it, `WorkRecords.creator/2`), `request_version`,
+`request_change` (the request's revision by number, or a coming change
+by its day and creation time) and `alert` (by key and opening time, as
+`AlertRecords` matches one): `WorkRecords.relations/4` names the
+target's rows, which is why tasks are written after the alerts, and an
+update keeps the stored pointer when the file names nothing the target
+has.

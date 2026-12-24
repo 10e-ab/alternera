@@ -82,6 +82,25 @@ defmodule Alternera.Alerts.Entry do
                ]
     end
 
+    update :import_update do
+      description "Bring an entry the tenant already has up to the one in an export (the system actor only)."
+
+      accept @fields ++
+               [
+                 :state,
+                 :drafted,
+                 :from_alert_id,
+                 :additions,
+                 :history,
+                 :uses,
+                 :checked_at,
+                 :checked_by_id,
+                 :written_by_id
+               ]
+
+      require_atomic? false
+    end
+
     update :edit do
       primary? true
       description "Change an entry's words, system or where it shows."
@@ -129,7 +148,7 @@ defmodule Alternera.Alerts.Entry do
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: @members}
     end
 
-    policy action(:import) do
+    policy action([:import, :import_update]) do
       forbid_if always()
     end
 

@@ -474,6 +474,312 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     end
   end
 
+  describe "what a record no longer has" do
+    setup ctx do
+      {:ok, _} =
+        Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+          secrets: %{"TOKEN" => "x"}
+        )
+
+      :ok
+    end
+
+    test "an export states every field, null and empty included", ctx do
+      {:ok, docs} = TenantResources.export(ctx.source.id)
+      [site] = docs.reverse_sites
+
+      # A server certificate never travels: absent when the site has none.
+      refute Map.has_key?(site, "server_certificate")
+
+      assert %{
+               "default_usage_plan" => nil,
+               "anonymous_usage_plan" => nil,
+               "environment" => nil,
+               "trusted_issuers" => [],
+               "client_ca_pem" => nil
+             } = site
+
+      [client] = docs.clients
+      assert %{"usage_plan" => nil, "environment" => nil} = client
+      for field <- ~w(groups allowed_networks reverse_sites), do: assert(is_list(client[field]))
+
+      # Absent, not null: a secret's value, a global variable's environment,
+      # `builtin` on an ordinary environment.
+      token = Enum.find(docs.tenant_variables, &(&1["key"] == "TOKEN"))
+      refute Map.has_key?(token, "value")
+      refute Map.has_key?(token, "environment")
+      assert Map.has_key?(token, "description")
+      refute docs.environments |> Enum.find(&(&1["name"] == "staging")) |> Map.has_key?("builtin")
+    end
+
+    test "a client's emptied groups and sites, and a site's removed plan, are so here too", ctx do
+      plan = usage_plan!(ctx.source, "gold")
+      usage_plan!(ctx.target, "gold")
+      [site] = read_all(ReverseSite, ctx.source)
+      [client] = read_all(Client, ctx.source)
+
+      update!(site, ctx.source, %{default_usage_plan_id: plan.id})
+      update!(client, ctx.source, %{usage_plan_id: plan.id})
+
+      {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+      assert results.clients.updated == 1, inspect(results.clients)
+      assert [%{default_usage_plan_id: plan_here}] = read_all(ReverseSite, ctx.target)
+      assert is_binary(plan_here)
+      assert [%{usage_plan_id: ^plan_here, groups: ["finance"]}] = read_all(Client, ctx.target)
+
+      [site] = read_all(ReverseSite, ctx.source)
+      [client] = read_all(Client, ctx.source)
+      update!(site, ctx.source, %{default_usage_plan_id: nil})
+      update!(client, ctx.source, %{usage_plan_id: nil, groups: [], reverse_site_ids: []})
+
+      {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+      assert results.clients.updated == 1, inspect(results.clients)
+
+      assert [%{default_usage_plan_id: nil}] = read_all(ReverseSite, ctx.target)
+
+      assert [%{usage_plan_id: nil, groups: [], reverse_site_ids: []}] =
+               read_all(Client, ctx.target, load: [:reverse_site_ids])
+    end
+
+    test "a stated null clears a site's field, and is no change applied twice", ctx do
+      [site] = read_all(ReverseSite, ctx.target)
+      update!(site, ctx.target, %{api_key_header: "x-api-key"})
+
+      docs = %{reverse_sites: [%{"name" => "shop", "api_key_header" => nil}]}
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+      assert [%{api_key_header: nil, upstream_port: 8443}] = read_all(ReverseSite, ctx.target)
+
+      {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert again.reverse_sites.unchanged == 1, inspect(again.reverse_sites)
+    end
+
+    test "a name the target has not got leaves what the record has here", ctx do
+      plan = usage_plan!(ctx.target, "local plan")
+      [site] = read_all(ReverseSite, ctx.target)
+      [client] = read_all(Client, ctx.target)
+      {certificate, _fixture} = ReverseProxyTestHelpers.create_server_certificate!(ctx.target)
+
+      update!(site, ctx.target, %{
+        default_usage_plan_id: plan.id,
+        server_certificate_id: certificate.id
+      })
+
+      update!(client, ctx.target, %{usage_plan_id: plan.id})
+
+      docs = %{
+        reverse_sites: [
+          %{
+            "name" => "shop",
+            "default_usage_plan" => "plan of elsewhere",
+            "server_certificate" => "certificate of elsewhere",
+            "trusted_issuers" => ["issuer of elsewhere"]
+          }
+        ],
+        clients: [
+          %{
+            "display_name" => "billing",
+            "usage_plan" => "plan of elsewhere",
+            "reverse_sites" => ["shop", "site of elsewhere"]
+          }
+        ]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+      assert preview.valid, inspect(preview.errors)
+      assert preview.summary.reverse_sites.update == 0
+      assert preview.summary.clients.update == 0
+
+      for warning <- [
+            "reverse_site shop: its usage plan \"plan of elsewhere\" is not here: kept as it is",
+            "reverse_site shop: its server certificate \"certificate of elsewhere\" is not here: kept as it is",
+            "reverse_site shop: its trusted issuer \"issuer of elsewhere\" is not here: its trusted issuers are kept as they are",
+            "client billing: its usage plan \"plan of elsewhere\" is not here: kept as it is",
+            "client billing: its reverse site \"site of elsewhere\" is not here: its reverse sites are kept as they are"
+          ] do
+        assert warning in preview.warnings, inspect(preview.warnings)
+      end
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.reverse_sites.unchanged == 1, inspect(results.reverse_sites)
+      assert length(results.reverse_sites.warnings) == 3
+      plan_id = plan.id
+      certificate_id = certificate.id
+
+      assert [%{default_usage_plan_id: ^plan_id, server_certificate_id: ^certificate_id}] =
+               read_all(ReverseSite, ctx.target)
+
+      assert [%{usage_plan_id: ^plan_id}] = read_all(Client, ctx.target)
+
+      # With something else to write, the update still leaves them alone;
+      # a null clears.
+      docs = %{
+        reverse_sites: [
+          %{
+            "name" => "shop",
+            "upstream_port" => 9000,
+            "default_usage_plan" => "plan of elsewhere",
+            "server_certificate" => "certificate of elsewhere"
+          }
+        ],
+        clients: [%{"display_name" => "billing", "usage_plan" => nil}]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+
+      assert [
+               %{
+                 default_usage_plan_id: ^plan_id,
+                 server_certificate_id: ^certificate_id,
+                 upstream_port: 9000
+               }
+             ] = read_all(ReverseSite, ctx.target)
+
+      assert [%{usage_plan_id: nil}] = read_all(Client, ctx.target)
+    end
+
+    test "what belongs to the installation says nothing when empty; a usage plan still clears",
+         ctx do
+      gold = usage_plan!(ctx.target, "gold")
+      [site] = read_all(ReverseSite, ctx.target)
+      {certificate, _fixture} = ReverseProxyTestHelpers.create_server_certificate!(ctx.target)
+      certificate_id = certificate.id
+
+      update!(site, ctx.target, %{
+        default_usage_plan_id: gold.id,
+        server_certificate_id: certificate_id
+      })
+
+      [staging] = read_all(Environment, ctx.target)
+      update!(staging, ctx.target, %{git_branch: "release/prod"})
+
+      # Dev's site has no certificate and no plan, its environment no
+      # branch: the first two keys are absent, the plan is a null.
+      {:ok, docs} = TenantResources.export(ctx.source.id)
+      [doc] = docs.reverse_sites
+      refute Map.has_key?(doc, "server_certificate")
+      assert %{"default_usage_plan" => nil} = doc
+
+      refute docs.environments
+             |> Enum.find(&(&1["name"] == "staging"))
+             |> Map.has_key?("git_branch")
+
+      {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+
+      assert [%{default_usage_plan_id: nil, server_certificate_id: ^certificate_id}] =
+               read_all(ReverseSite, ctx.target)
+
+      assert [%{git_branch: "release/prod"}] = read_all(Environment, ctx.target)
+
+      # A file that states the null (one written before the keys were left
+      # out, or by hand) keeps them too, and is no change.
+      docs = %{
+        environments: [%{"name" => "staging", "git_branch" => nil}],
+        reverse_sites: [%{"name" => "shop", "server_certificate" => nil}]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :overwrite_all)
+      assert preview.summary.reverse_sites.update == 0, inspect(preview.changes)
+      assert preview.summary.environments.update == 0, inspect(preview.changes)
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :overwrite_all)
+      assert results.reverse_sites.unchanged == 1, inspect(results.reverse_sites)
+      assert results.environments.unchanged == 1, inspect(results.environments)
+      assert [%{server_certificate_id: ^certificate_id}] = read_all(ReverseSite, ctx.target)
+      assert [%{git_branch: "release/prod"}] = read_all(Environment, ctx.target)
+    end
+
+    test "a new record whose reference is not here is created without it", ctx do
+      docs = %{
+        clients: [
+          %{
+            "display_name" => "reports",
+            "usage_plan" => "plan of elsewhere",
+            "reverse_sites" => ["shop", "site of elsewhere"]
+          }
+        ]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+      assert results.clients.created == 1, inspect(results.clients)
+
+      assert "reports: its usage plan \"plan of elsewhere\" is not here: left unset" in results.clients.warnings
+
+      assert "reports: its reverse site \"site of elsewhere\" is not here: left out" in results.clients.warnings
+
+      [site] = read_all(ReverseSite, ctx.target)
+
+      assert %{usage_plan_id: nil, reverse_site_ids: [site_id]} =
+               ctx.target
+               |> then(&read_all(Client, &1, load: [:reverse_site_ids]))
+               |> Enum.find(&(&1.display_name == "reports"))
+
+      assert site_id == site.id
+    end
+
+    test "an update without hostnames keeps the site's; a new site needs them", ctx do
+      [%{hostnames: held}] = read_all(ReverseSite, ctx.target, load: [:hostnames])
+
+      docs = %{
+        reverse_sites: [
+          %{"name" => "shop", "upstream_port" => 9001},
+          %{"name" => "cart", "upstream_host" => "cart.example.test", "upstream_port" => 9002}
+        ]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+      assert results.reverse_sites.failed == 1
+      assert results.reverse_sites.errors == ["cart: it has no hostnames"]
+
+      assert [%{hostnames: ^held, upstream_port: 9001}] =
+               read_all(ReverseSite, ctx.target, load: [:hostnames])
+    end
+
+    test "a sign-in method that is not known is left out, and the preview says so", ctx do
+      docs = %{
+        reverse_sites: [%{"name" => "shop", "sign_in_methods" => ["jwt", "smoke_signal_x1"]}]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.target, tenant_resources: docs)
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+
+      assert "reverse_site shop: its sign_in_methods \"smoke_signal_x1\" is not known: left out" in preview.warnings
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.reverse_sites.updated == 1, inspect(results.reverse_sites)
+      assert [%{sign_in_methods: [:jwt]}] = read_all(ReverseSite, ctx.target)
+    end
+  end
+
+  defp usage_plan!(tenant, name) do
+    Alternera.Accounts.UsagePlan
+    |> Ash.Changeset.for_create(
+      :create,
+      %{tenant_id: tenant.id, name: name, rate_requests: 100, rate_per_seconds: 60},
+      tenant: tenant.id
+    )
+    |> Ash.create!(authorize?: false)
+  end
+
+  defp update!(record, tenant, attrs) do
+    record
+    |> Ash.Changeset.for_update(:update, attrs, tenant: tenant.id)
+    |> Ash.update!(authorize?: false)
+  end
+
   test "the preview refuses a site whose hostname another tenant claims", ctx do
     {:ok, resources} = TenantResources.export(ctx.source.id)
     {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: resources)
@@ -599,6 +905,26 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
 
       {:ok, admin_view} = Importer.validate(zip, ctx.source.id, mode: :update_existing)
       assert inspect(admin_view.changes) =~ "finance"
+    end
+
+    test "is answered nothing about a client by an apply either", ctx do
+      # "billing" is here and "nobody" is not: the counts would say which.
+      answer = fn name ->
+        docs = %{clients: [%{"display_name" => name, "groups" => ["finance"]}]}
+        {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+        {:ok, results} =
+          Importer.apply_import(zip, ctx.source.id, :update_existing, actor: ctx.viewer)
+
+        results.clients
+      end
+
+      assert answer.("billing") == answer.("nobody")
+
+      assert %{created: 0, updated: 0, unchanged: 0, failed: 0, warnings: [warning]} =
+               answer.("billing")
+
+      assert warning =~ "clients are left out of the import"
     end
   end
 end

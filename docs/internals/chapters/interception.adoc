@@ -4961,9 +4961,21 @@ under the exporting viewer's scope (`MaskingAccess.scope/2`, from the
 controller, the archive and the MCP `export_pipeline` tool), and a masked
 test says `masked: true`. Imported, a masked test checks for the mask
 token where a value was masked, until its owner replaces those values or
-saves it again. An import replaces the written pipeline's tests with the
-document's, and a document without the key leaves them alone
-(`PipelineTests.export_tests/2`, `import_tests/5`). A callee's call stub
+saves it again. The export always writes the key, `[]` for a pipeline
+without tests (left out when they could not be read,
+`PipelineTests.read_export_tests/3`, and for a release's pipeline it
+froze no test of). An import under `:overwrite_all`
+(and into a new pipeline) replaces the written pipeline's tests with the
+document's, an empty list removing them all, and the preview warns of
+each test it removes; under `:update_existing`, and for a release
+whatever its mode, it replaces only the
+tests the document names and keeps the others (`keep_unlisted: true`);
+a document without the key leaves them alone
+(`PipelineTests.export_tests/2`, `import_tests/6`). `import_tests/6`
+answers `{:error, reasons}` when it imports none (an entry that is not
+a map, a test without a `name` under `keep_unlisted`, a test that could
+not be created), and the importer counts that as a failure of the
+pipelines' results that names the pipeline. A callee's call stub
 is re-pointed where that callee landed in the same import, as Call steps
 are; a stub body that is not valid base64 fails its test, and so the
 whole import of that pipeline's tests.

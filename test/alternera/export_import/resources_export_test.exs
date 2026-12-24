@@ -91,7 +91,7 @@ defmodule Alternera.ExportImport.ResourcesExportTest do
     end
 
     currency = Jason.decode!(files["resources/finance.currency.json"])
-    assert currency["format_version"] == 27
+    assert currency["format_version"] == 28
     assert currency["resource_type"] == "resource_records"
     assert currency["resource"] == "finance.currency"
     assert currency["records"] |> Enum.map(& &1["code"]) |> Enum.sort() == ~w(JPY SEK)
@@ -103,7 +103,7 @@ defmodule Alternera.ExportImport.ResourcesExportTest do
     assert is_binary(vat["rate"])
 
     meta = YamlElixir.read_from_string!(files["meta.yaml"])
-    assert meta["format_version"] == 27
+    assert meta["format_version"] == 28
     assert meta["resource_counts"]["resource_records"] == 5
   end
 
@@ -210,6 +210,35 @@ defmodule Alternera.ExportImport.ResourcesExportTest do
     assert [error] = group.errors
     assert error =~ "KG"
     assert error =~ "base_unit_id"
+  end
+
+  test "Create only skips a record the tenant has, whatever its reference resolves to", %{
+    target: target
+  } do
+    doc = fn base ->
+      %{
+        "format_version" => 18,
+        "resource_type" => "resource_records",
+        "resource" => "finance.unit_of_measure",
+        "records" => [
+          Map.merge(%{"id" => Ecto.UUID.generate(), "code" => "KG", "name" => "Kilogram"}, base)
+        ]
+      }
+    end
+
+    {:ok, results} = Importer.apply_import(archive([doc.(%{})], 18), target.id, :create_only)
+    assert %{created: 1} = results.resources["finance.unit_of_measure"]
+
+    # The tenant has KG: Create only leaves it, so a reference of the
+    # file's that resolves to nothing is not a failure.
+    dangling = doc.(%{"base_unit_id" => Ecto.UUID.generate()})
+    {:ok, results} = Importer.apply_import(archive([dangling], 18), target.id, :create_only)
+    group = results.resources["finance.unit_of_measure"]
+    assert %{skipped: 1, failed: 0, errors: []} = group
+
+    # Under the other modes the record would be written, so it still fails.
+    {:ok, results} = Importer.apply_import(archive([dangling], 18), target.id, :update_existing)
+    assert %{failed: 1} = results.resources["finance.unit_of_measure"]
   end
 
   test "a file of a package not in this build is skipped with the refusal", %{target: target} do

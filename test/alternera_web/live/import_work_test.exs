@@ -2,7 +2,8 @@ defmodule AlterneraWeb.ImportWorkTest do
   @moduledoc """
   The import page with an Export all with work archive: an Include tick
   for the request types and one for the requests with their
-  conversations, tasks and alerts, their counts in the preview, and a
+  conversations and tasks (the alerts have their own:
+  `ImportAlertsTest`), their counts in the preview, and a
   Results card per group. Unticking Requests and tasks leaves the whole
   group out of the preview and of the import.
   """

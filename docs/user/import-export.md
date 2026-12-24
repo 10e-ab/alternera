@@ -23,7 +23,7 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
-| Environments, variables, reverse sites, clients | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all**, or the groups ticked on the Export page, and the clients only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a client's credentials |
+| Environments, variables, usage plans, trusted issuers, reverse sites, clients | Each by name (a trusted issuer by its issuer), naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all**, or the groups ticked on the Export page, the clients only for a tenant admin or test admin and the trusted issuers and the clients' JWT subjects only for a tenant admin, the roles that may read them | Ids, a secret variable's value, a client's credentials, the auth profile an introspection issuer signs in with (named, not carried) |
 | [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all**, or **Resource records** ticked on the Export page, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
@@ -32,8 +32,8 @@ no members, no secret variable's value or client's credentials, and
 no recorded traffic. Ids survive the trip, so a later import updates
 the same tests and pipelines instead of creating twins. A recipe
 travels without its id: it is matched by its slug, and a schema, an API
-definition, an environment, a reverse site or a client by its
-name.
+definition, an environment, a usage plan, a reverse site or a client by
+its name, and a trusted issuer by its issuer.
 
 ## Walkthrough: copy tests and pipelines to another tenant
 
@@ -127,7 +127,8 @@ this": untick what you want to leave out or keep as it is.
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
   change nothing is not written: **Results** count it as **Unchanged**.
-- **Environments, variables, reverse sites and clients**, which only
+- **Environments, variables, usage plans, trusted issuers, reverse
+  sites and clients**, which only
   an **Export all** ZIP carries, each have a checkbox under **Include:**
   when the file carries any; untick one to leave that group out whole.
   There is no tick per entry: a group is imported whole, under the mode
@@ -136,29 +137,45 @@ this": untick what you want to leave out or keep as it is.
   changes, and counted in the tiles. Each is written with your own
   rights: one your role or the tenant's licence does not allow fails,
   and **Results** says so.
-- **Request types** and **Requests and tasks** each have a checkbox
-  under **Include:** when the file carries any. **Request types** are in
-  every **Export all** ZIP, and so are **Requests and tasks**; that one
-  tick covers the
+- **Request types**, **Requests and tasks**, **Alerts and Solved
+  before** and **Alert rules** each have a checkbox
+  under **Include:** when the file carries any; all four are in
+  every **Export all** ZIP. **Requests and tasks** covers the
   [requests](requests.md) with their
-  [conversations and documents](conversation.md), their
-  [tasks](work.md), and the [alerts](alerts.md) with their Solved
-  before entries. Untick one to leave it out whole. The **Requests and
-  tasks** table of the preview counts each kind (request types,
+  [conversations and documents](conversation.md) and their
+  [tasks](work.md); **Alerts and Solved before** the
+  [alerts](alerts.md) with their timelines and the Solved
+  before entries, which you can take without the requests; **Alert
+  rules** the watched rules' settings and your own rules. Untick one to
+  leave it out whole. The **Requests, tasks and alerts** table of the
+  preview counts each kind (request types,
   requests, tasks, conversation messages, documents, alerts, Solved
-  before entries) as new, changed or skipped, the tiles count them too,
+  before entries, alert rules) as new, changed or skipped, the tiles
+  count them too,
   and **Changes** lists each one the import creates or changes. Under
-  **Create only** a request, task, message or document the target
+  **Create only** a request, task, message, document, alert, Solved
+  before entry, rule setting or own rule the target
   already has is skipped. Under the other two modes it is compared with
   the file: one the file would change counts as changed and is brought
   up to the file, and what was changed on the target since is
   overwritten (see
   [Choosing an import mode](#choosing-an-import-mode)); one that is the
-  same counts as unchanged. The alert rules'
-  settings travel whatever is ticked. Anyone who can open the page can
-  import these: no role is asked for. **Results** has a card for each
-  kind with what was created, updated, left unchanged or refused, and
-  why.
+  same counts as unchanged. Of an alert or a Solved before entry the
+  newer of the two wins; an ended alert is never reopened, and a checked
+  entry does not go back to a draft. An alert takes the file's state,
+  urgency, summary and who has it unless the target's ended or was last
+  seen later, and an entry the file's sections and state unless the
+  target's was checked or written later. Either way the alert gains the
+  events of the file's timeline it lacks and the entry its uses,
+  additions and history, and an event, use or addition written only on
+  the target stays. An entry keeps its system when the file names none
+  or one the target lacks. A watched rule's systems that differ become
+  the file's: one the file does not list is removed. Anyone who can open the page can
+  import these, but for the alert rules, which only a tenant admin
+  changes: for anyone else the preview warns that they are left out and
+  counts them as skipped. **Results** has a card for each
+  kind with what was created, updated, left unchanged, skipped or
+  refused, and why, and lists what came in without something it named.
 
 The preview checks what is left: if a pipeline would be refused on save
 after your ticks, the page says why. An import over the API takes the
@@ -314,21 +331,23 @@ it with every pipeline or every test ticked; the tenant page's
   system itself; a ticked person brings their conversation and
   documents. A task of a request travels with its request, not with the
   system the request names or the person it is given to, and a task on
-  neither a request nor a system travels only with **Export all**. A person who has a part in a system you did not tick is
+  neither a request nor a system travels with **Other tasks** under
+  **Everything else**. A person who has a part in a system you did not tick is
   exported as they are, and the page says so: the import refuses that
   person unless the target has a system of that key.
 - **Everything else** holds what is exported by group, whole:
   **Environments**, **Variables** (a secret without its value),
+  **Usage plans**, **Trusted issuers** (shown to a tenant admin),
   **Reverse sites**, **Clients** (without their credentials; shown to a
   tenant admin or test admin), **Dismissed hosts**, **Resource
   records** (shown when the build hosts resources and the licence
-  allows), **Request types** (every type, with every version),
+  allows), **Request types** (every type, with every version), **Other tasks**
+  (the tasks on neither a request nor a system),
   **Alerts and Solved before** and **Alert rules**. A group left out is
   one the import leaves as it is on the target.
 
 **Tick everything** ticks all of the above, which exports what
-**Export all** does, but for the tasks on neither a request nor a
-system.
+**Export all** does.
 
 Clients travel by name only (a Request, Anypoint MQ or Amazon SQS
 step's client, an access block's users): the import matches them by name on the target. Auth
@@ -371,6 +390,8 @@ api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
 environments/<name>.yaml       Export all, or the Environments group ticked
 variables/<environment>__<key>.yaml  Export all, or the Variables group ticked; global__<key> for a global one
+usage_plans/<name>.yaml        Export all, or the Usage plans group ticked
+trusted_issuers/<name>.yaml    Export all, or the Trusted issuers group ticked
 reverse_sites/<name>.yaml      Export all, or the Reverse sites group ticked
 clients/<name>.yaml            Export all, or the Clients group ticked
 systems/<key>.yaml             Export all, or the systems you ticked
@@ -459,10 +480,19 @@ and `value` for a plain one the source tenant defines) and
 while they run. A disabled pipeline needs nothing and adds nothing.
 
 The **Export all** ZIP also carries the tenant's environments,
-variables, reverse sites and clients, each naming what it refers to
-by name, never by id. A variable names its environment; a reverse site
+variables, usage plans, trusted issuers, reverse sites and clients, each
+naming what it refers to by name, never by id. A variable names its
+environment; a reverse site
 its hostnames, server certificate, usage plans, trusted issuers and
-environment; a client its usage plan, reverse sites and environment. A **secret variable
+environment; a client its usage plan, reverse sites and environment, and
+carries its JWT subjects (`jwt_subjects`, each the `issuer` of a trusted
+issuer and a `subject`). A [usage plan](reverse-proxy.md) carries its
+description, rate and quota. A trusted issuer carries its issuer, name,
+kind, key set or introspection address, audiences and claims, and names
+the usage plan of its unmapped clients and, for introspection, its auth
+profile. **The auth profile itself does not travel**: it holds the
+client secret the proxy signs in to the provider with, so the target
+needs one of that name. A **secret variable
 travels without its value**, and a **client without its
 credentials**: no username, password, API key or client certificate.
 An environment carries its place in the source tenant's order: the
@@ -603,7 +633,9 @@ without a `name`, a mock whose status is not a final one (200 to 599)
 where the import would write it, a pipeline whose save would be refused
 (a step that reads a variable no step of that pipeline writes, say), a
 single-file export whose `resource_type` is not `test`, `pipeline`,
-`pipeline_release`, `resource_records` or `tenant_settings`, or a
+`recipe`, `schema`, `api_definition`, `pipeline_release`,
+`resource_records` or `tenant_settings` (one file taken out of a ZIP
+imports on its own, as it would inside it), or a
 document that is not a mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
 **Settings**, **Recipes**, **Schemas**, **API definitions**,
 **Resources**, **Environments**, **Variables in the file**, **Reverse
@@ -646,6 +678,13 @@ The preview also warns about what the target cannot satisfy:
   With none or several of that name, the block keeps the exported id,
   which lets no client in, and the preview says so (`Pipeline "<name>"
   lets in client "<user>", who is not found here`).
+- An [API definition](api-definitions.md)'s access (which groups and
+  clients hold each scope) names its clients the same way: the file
+  carries each one's name beside its id, and the import writes the
+  target's client of that name. One the target has none of, or several,
+  is left out of the scope's holders, and the preview says so (`API
+  definition <name>: the client "<user>" that holds the scope "<scope>"
+  is not found here and is left out`). Groups travel as their names.
 - A pipeline from an older format that the import converted is named
   with the row it took ([format versions](#format-versions)).
 - New recipes that would take the target past the 200 recipes a tenant
@@ -727,6 +766,30 @@ cleared body is reclaimed. Environments, variables, reverse sites and
 clients are the exception: under either mode a field the file leaves
 out keeps its value (see the API section below).
 
+A pipeline's file lists its [pipeline tests](pipeline-tests.md) and its
+[triggers](pipeline-triggers.md#import-export-and-releases), with an
+empty list when it has none, and the two modes differ on one the target's
+pipeline has that the file does not list. **Update existing** keeps it:
+the tests and triggers the file names are written, the others stay.
+**Overwrite all** removes it, so that the pipeline has the file's tests
+and triggers and no others; an empty list removes them all. The preview
+names each one first, as a warning ("Pipeline "Orders": Overwrite all
+removes its trigger "nightly", which the file does not list"), and
+nothing is removed from a pipeline the import does not write or whose
+file has no `tests` or `triggers` list (one written before the lists
+were always there, or a pipeline's text copied from the editor). A
+trigger of another pipeline is never removed, and one the file lists
+under another of its pipelines moves there: every trigger is written
+before any is removed, and one the file names anywhere stays. A
+release's import removes none of this: the tests it froze replace the
+target's of the same names and the others stay (a pipeline it froze no
+test of has no `tests` list), and its triggers are written when it is
+activated. A `tests` list that cannot be read (an entry that is not a
+test, or under **Update existing** a test without a name, which would
+match nothing and add a copy each time) is not imported at all: the
+pipeline keeps the tests it had and the results list it as failed with
+the reason.
+
 A [request](requests.md) with its tasks, conversation and documents is
 a record of work, and the file carries all of it, so both update modes
 treat it alike: one the target already has is brought up to the file.
@@ -737,7 +800,18 @@ overwritten. The preview counts such a request under **Changed**; look
 there before you import over work that went on in both places. A task
 takes the file's fields and state, and gains the recorded time, activity
 and comments of the file it lacks; a message or document takes the
-file's text, name and bytes. Nothing written on the target is deleted: a
+file's text, name and bytes. A task also carries who added it (a member
+of the target with that email, else nobody), the version of its request
+it brings what was built up to, the coming change of its request it gets
+ready for and the [alert](alerts.md) it is about; each names the
+target's record when the target or the file has it, and a task the
+target has keeps its own otherwise. The pipeline change a task was made
+for does not travel: a revision's number counts the saves in the tenant
+it was made in. A request carries which answers the assistant drafted,
+when it was started, the saves folded into each of its changes, who made
+each link, and the message an answer or a change was taken from, which
+names the target's copy of that message once the conversation is
+written. Nothing written on the target is deleted: a
 task, message, document, comment or recorded time only the target has
 stays. One that is the same as the file counts as unchanged. An imported
 record gets a new id, so the next import finds it by what it is: a
@@ -790,7 +864,8 @@ and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 schemas, for API definitions, for each resource whose records the
 file carries (each shown when the file carries any; a resource this
 build does not host with its records skipped and the reason) and for
-the environments, variables, reverse sites, clients, systems and
+the environments, variables, usage plans, trusted issuers, reverse
+sites, clients, systems and
 dismissed hosts of an **Export all** ZIP (each shown when the import touched any, in orange
 when any of its writes failed), and
 **Updated**,
@@ -842,9 +917,10 @@ Both routes take the options that leave parts of the file out:
 
 | Option | What it leaves out | Also taken by MCP's |
 |--------|--------------------|---------------------|
-| `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_apply` (the same six) |
-| `include_environments`, `include_variables`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
-| `include_resources` | Every resource record, as unticking **Resources** does | `import_apply` |
+| `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_validate` and `import_apply` (the same six) |
+| `include_environments`, `include_variables`, `include_usage_plans`, `include_trusted_issuers`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts`, `include_people` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
+| `include_resources` | Every resource record, as unticking **Resources** does | `import_validate` and `import_apply` |
+| `include_alerts`, `include_alert_rules` | The alerts with the Solved before entries, and the alert rules, as unticking **Alerts and Solved before** and **Alert rules** does | `import_apply` |
 | `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
 
 - An `include_*` option is `true` or `false`, and `true` when omitted;
@@ -869,14 +945,48 @@ for a differing plain one, an empty `value` leaving the item; MCP's
 `variables` (`created`, `updated`, `failed`) and what is still missing
 under `variables_left`.
 
-The environments, variables, reverse sites and clients of an
+The environments, variables, usage plans, trusted issuers, reverse
+sites and clients of an
 **Export all** ZIP are matched by name (a variable by its environment
-and key, a client by its display name): created when the tenant has
+and key, a client by its display name, a trusted issuer by its
+`issuer`): created when the tenant has
 none, skipped under `create_only` when it has one, **Unchanged** when it
 holds what the file says and written otherwise. Only the fields a file
 states are compared and written, so a field it leaves out keeps its
-value; an export states every field, so `update_existing` and
-`overwrite_all` write the same here. Records the file does not name are
+value, and one it states as `null` (or as an empty list) is cleared. An
+export states every field, the cleared ones as `null` or `[]`, so a
+group you emptied or a usage plan you took off a site is emptied or
+taken off in the target too, and `update_existing` and `overwrite_all`
+write the same here. Three fields belong to the installation and say
+nothing when empty: a site's `server_certificate`, a trusted issuer's
+`introspection_auth_profile` and an environment's `git_branch` are left
+out of the export when the record has none, and a `null` for one of
+them in a file keeps the target's value, so a site without a
+certificate in Dev does not take Prod's away. A server certificate, usage plan, trusted issuer,
+auth profile, reverse site or environment that a record names and the
+target has not got (the file's own plans, issuers, sites and
+environments count as there) is never written, with a warning in the preview and in apply's
+`warnings` for the group: an update keeps what the target's record has
+(a list with a name missing is kept whole), and a new record is created
+without it. Certificates and auth profiles do not travel,
+so set them in the target once; later imports leave them. A trusted
+issuer checked by introspection cannot exist without its auth profile:
+one the import would create in a target with no auth profile of that
+name is left out, with a warning in the preview and a failure in the
+results, and the sites that name it arrive without it. Add the auth
+profile and import again. A client's `jwt_subjects` are written as its
+other lists are: an update makes the target client's subjects those of
+the file, and a file that leaves the key out leaves them alone. A
+subject that moves from one client of the file to another moves; one
+whose issuer the target has not got, or that belongs in the target to
+another client whose document does not give it up (it lists the subject
+still, leaves `jwt_subjects` out, or is skipped under `create_only`), is
+not taken, with a warning (an update then keeps the client's subjects
+as they are, a new client gets the others). The subjects of the file's
+clients are written together or not at all. A site
+document without `hostnames` updates a site and keeps its hostnames; a
+new site needs them. A sign-in method the build does not know is left
+out with a warning. Records the file does not name are
 left alone. A variable that leaves out `secret` stays what it is; one
 stored as a secret and made plain (`"secret": false`) needs its plain
 `value`, or the preview refuses it. Hostnames belong to one site in the
@@ -886,11 +996,15 @@ is in the same file and gives the hostname up. The import then writes
 the site giving it up first. Two sites swapping hostnames have no such
 order and are refused; move them in two imports, through a temporary
 hostname. The preview's summary
-counts them as `environments`, `tenant_variables`, `reverse_sites` and
+counts them as `environments`, `tenant_variables`, `usage_plans`,
+`trusted_issuers`, `reverse_sites` and
 `clients` (`create`, `update`, `skip`), and apply's results the
 same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
-`include_reverse_sites` and `include_clients` leave a group out.
+`include_usage_plans`, `include_trusted_issuers`,
+`include_reverse_sites` and `include_clients` leave a group out. Each
+is written with your own rights: usage plans, trusted issuers and
+reverse sites take a tenant admin.
 
 A [system](systems.md) is matched by its key and a dismissed host by
 the host, the same way. A system's endpoints travel inside it, each with
@@ -907,8 +1021,9 @@ a group out.
 
 A [person](people.md) is matched by name. The part they play in a
 system names the system by its key, and one the target does not have
-is left out; who stands in for them names another person, in the file
-or already in the target. An update makes the target person's parts
+is left out with a warning; who stands in for them names another person,
+in the file or already in the target, and one who is in neither leaves
+the target person's stand-in as it is, with a warning. An update makes the target person's parts
 those of the file. The summary counts them as `people`;
 `include_people` leaves them out.
 
@@ -947,8 +1062,11 @@ task also gains the recorded time, activity and comments it lacks), and
 one only the target has is left alone. The summary counts what is
 rewritten as `update`, the results as `updated`. The summary counts
 them as `request_types` and `requests`; `include_request_types` leaves
-the types out, and `include_work` the requests with their tasks,
-conversations and alerts.
+the types out, and `include_work` the requests with their tasks and
+conversations. `include_alerts` leaves out the alerts and the Solved
+before entries (`alerts` and `alert_entries` in the summary), and
+`include_alert_rules` the alert rules (`alert_rules`), which are written
+only for a tenant admin's key and counted as `skipped` for another.
 
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
@@ -995,17 +1113,18 @@ equals the stored one; a Log Viewer's is answered `403`. The preview's `secrets`
 file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the
-results. A reverse site or client naming a certificate, usage plan,
-issuer, site or environment the tenant lacks is written without it, and the preview
+results. A reverse site, client or trusted issuer naming a certificate,
+usage plan, issuer, auth profile, site or environment the tenant lacks
+and the file does not bring is written without it, and the preview
 says so. A client created by an import gets a new username and,
 for password sign-in, a new password; read them on the
 [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
 
 ## Format versions
 
-A file carries `format_version: 27`. A file without the field is read as
+A file carries `format_version: 28`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 27. Please upgrade." An older file
+N. This system supports up to version 28. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -1107,20 +1226,36 @@ is brought up to date as it is read, one version at a time:
 - Version 25 adds the settings of the watched rules under
   `alert_rules/` (whether each is on and its threshold) and, with the
   requests, the [alerts](alerts.md) under `alerts/`, each with its timeline, its
-  system by key and who has it (a user by email). An alert keeps its
+  urgency, its system by key and who has it (a user by email). A system
+  a watched rule is switched off for stays switched off. An alert keeps its
   number unless the tenant already has one with it; then it takes the
   next. One whose system is in neither the tenant nor the file is left
   out with a warning. With the alerts come the Solved before entries
   under `alert_entries/`, each with its sections, state, uses and
   history, its system by key and the alert it was drafted from. An entry
   keeps its number unless taken, as an alert does; one the tenant
-  already has (the same system and title) is left as it is, and one
+  already has (the same system and title) follows the import mode, and one
   whose system is nowhere comes in with no system and a warning. A file
   of an older version carries none and needs no change. Your own alert
   rules come under `alert_rules/` too, each with the environment it
   watches by name (none for Live): one whose environment the tenant does
   not have is refused, and a rule of the same name is the same rule only
-  when it watches the same environment.
+  when it watches the same environment; a rule on a system the tenant
+  does not have is refused too, and the preview says so. What a rule or an alert names
+  that is not a system goes by name as well: the pipeline, API or client
+  an own rule's calls go to or come from, the pipeline whose calls alone
+  it counts, the pipeline, API or client an alert is about, and the
+  people a rule also tells. The target's of that name takes its place.
+  An own rule on a pipeline, API or client the target lacks is refused,
+  since it would count nothing; a pipeline whose calls it counts that is
+  missing is left out, so that the rule counts every pipeline's; an
+  alert keeps the name of a missing one and links to nothing; a person
+  the target lacks is left out. Each is said in a warning. A file that
+  does not list the people a rule also tells (one written before this)
+  leaves the target's list alone. An alert raised by one of your own
+  rules names the target's rule of that name. Who has an alert, and who
+  wrote or checked an entry, is a member of the target with that email,
+  or nobody, with a warning.
 - Version 26 adds a request's [changes](requests.md#when-a-request-changes):
   every change and coming change (who, when, where it came from, each
   answer before and after), the version its latest build stamped, how
@@ -1131,6 +1266,12 @@ is brought up to date as it is read, one version at a time:
 - Version 27 names the requests' folder `requests/` and their types'
   `request_types/`, `intakes/` and `intake_types/` before. A file of an
   older version is read under its old names and needs no change.
+- Version 28 adds the tenant's usage plans and trusted issuers to the
+  **Export all** ZIP, under `usage_plans/` and `trusted_issuers/`, and a
+  client's JWT subjects to its document. A file of an older version
+  carries none: the target's plans, issuers and subjects stay as they
+  are, and a site or client naming a plan or issuer the target lacks
+  arrives without it.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

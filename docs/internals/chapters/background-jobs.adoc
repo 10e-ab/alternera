@@ -556,7 +556,22 @@ give or take a flush. A consumer's entry in the last runs also carries
 
 `Triggers.Transfer` writes a pipeline's triggers as documents, the
 client by id and display name, under the pipeline in an export
-(`triggers: :read`). An import writes them after the pipelines land,
+(`triggers: :read`): the `triggers` key is always written, `[]` for a
+pipeline without any, and left out only when they could not be read
+(`Transfer.read_documents/3`), so that a failed read is not taken for
+"none". Under `:overwrite_all` an import then destroys each trigger of
+the written pipeline whose name no pipeline of the file lists
+(`Transfer.remove_unlisted/4`, counted as `removed` in the results'
+`triggers`; only that pipeline's own, on or off), and the preview warns
+of each first (`Importer.removal_warnings/4` through
+`Transfer.unlisted/3`). A name is a trigger's in the whole tenant, so
+`Transfer.write/4` moves a trigger listed under another pipeline than
+it has: `Importer.import_triggers/5` writes every pipeline's triggers
+before it removes any, and hands both functions the triggers of the
+whole file (`file_triggers/1`), so a moved trigger is neither removed
+nor warned of; under `:update_existing` they stay, and a
+document without the key removes nothing. A release's import and
+activation remove none. An import writes them after the pipelines land,
 matched by name: a new one is created disabled, one that exists takes the
 settings and keeps its `enabled`, and one whose client the tenant does
 not have (by id, or a single granted user of that name) fails and is

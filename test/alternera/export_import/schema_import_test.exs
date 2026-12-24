@@ -114,7 +114,21 @@ defmodule Alternera.ExportImport.SchemaImportTest do
              source: "{}"
            })[
              "format_version"
-           ] == 27
+           ] == 28
+  end
+
+  test "one schema's file, taken out of an archive, imports on its own", ctx do
+    create!(ctx.source, "orders/Line", @line, %{description: "A line"})
+    {:ok, contents} = ctx.source |> export!() |> Archive.extract_archive()
+    yaml = contents.schemas |> hd() |> Exporter.to_yaml()
+
+    {:ok, preview} = Importer.validate(yaml, ctx.target.id)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.schemas == %{create: 1, update: 0, skip: 0}
+
+    assert %{created: 1, failed: 0} = import!(yaml, ctx, :create_only).schemas
+    assert %{"orders/Line" => %{description: "A line", body: @line}} = schemas(ctx.target)
+    assert %{unchanged: 1} = import!(yaml, ctx, :update_existing).schemas
   end
 
   test "an uploaded YAML file whose aliases expand past the limit is refused", ctx do

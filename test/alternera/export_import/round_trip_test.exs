@@ -283,6 +283,65 @@ defmodule Alternera.ExportImport.RoundTripTest do
       assert imported.assertions == %{"status_code" => 204}
     end
 
+    test "a probe's environment travels by its name; one the target lacks is left unset", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      set_feature_flag(:probes_enabled, true)
+
+      environment = fn tenant ->
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{tenant_id: tenant.id, name: "Staging"})
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+      end
+
+      staging = environment.(source)
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Staging Probe",
+          type: :probe,
+          target_url: "https://api.example.com/health",
+          environment_id: staging.id
+        })
+
+      exported = Exporter.export_test(original)
+      assert exported["probe"]["environment"] == "Staging"
+      yaml = Exporter.to_yaml(exported)
+
+      probe = fn ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Staging Probe"))
+      end
+
+      # The target has no environment of that name: said first, left unset.
+      assert {:ok, preview} = Importer.validate(yaml, target.id)
+      assert [warning] = Enum.filter(preview.warnings, &(&1 =~ "environment"))
+      assert warning =~ "Staging Probe"
+      assert warning =~ "Staging"
+
+      assert {:ok, %{tests: %{created: 1, failed: 0}}} =
+               Importer.apply_import(yaml, target.id, :create_only)
+
+      assert is_nil(probe.().environment_id)
+
+      # With one, an update names the target's own.
+      here = environment.(target)
+      assert {:ok, preview} = Importer.validate(yaml, target.id, mode: :update_existing)
+      refute Enum.any?(preview.warnings, &(&1 =~ "environment"))
+      assert preview.summary.tests.update == 1
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(yaml, target.id, :update_existing)
+
+      assert probe.().environment_id == here.id
+
+      assert {:ok, preview} = Importer.validate(yaml, target.id, mode: :update_existing)
+      assert preview.summary.tests.update == 0
+    end
+
     test "a probe target change shows in the preview and lands on merge", %{
       source: source,
       user: user

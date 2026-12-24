@@ -142,7 +142,9 @@ defmodule AlterneraWeb.ExportController do
   (`Pipelines.Recipes.list/1`, which every member may read), and so are the
   registry schemas (`Pipelines.Schema`) and API definitions
   (`Pipelines.ApiDefinition`), read as the actor, and the environments,
-  variables (secrets without their values), reverse sites and clients
+  variables (secrets without their values), usage plans, trusted issuers
+  (with the clients' JWT subjects only for a tenant admin, whom their
+  read policy admits), reverse sites and clients
   (without their credentials; only for a tenant admin or test admin, whom
   the clients' own read policy admits), by name
   (`ExportImport.TenantResources`),
@@ -164,7 +166,10 @@ defmodule AlterneraWeb.ExportController do
          {:ok, definitions} <-
            ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
          {:ok, resources} <-
-           TenantResources.export(tenant_id, clients: reads_clients?(actor, tenant_id)),
+           TenantResources.export(tenant_id,
+             clients: reads_clients?(actor, tenant_id),
+             trusted_issuers: reads_trusted_issuers?(actor, tenant_id)
+           ),
          {:ok, records} <- ResourceRecords.export(tenant_id),
          {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
          {:ok, conversations} <- conversations(tenant_id),
@@ -179,6 +184,7 @@ defmodule AlterneraWeb.ExportController do
         recipes: recipes,
         schemas: schemas,
         api_definitions: definitions,
+        clients: reads_clients?(actor, tenant_id),
         tenant_resources: resources,
         resource_records: records,
         intake_records: intake_records
@@ -198,12 +204,14 @@ defmodule AlterneraWeb.ExportController do
   @resource_groups %{
     "environments" => :environments,
     "variables" => :tenant_variables,
+    "usage_plans" => :usage_plans,
+    "trusted_issuers" => :trusted_issuers,
     "reverse_sites" => :reverse_sites,
     "clients" => :clients,
     "dismissed_hosts" => :dismissed_hosts
   }
   @selection_groups Map.keys(@resource_groups) ++
-                      ~w(resources request_types alerts alert_rules)
+                      ~w(resources request_types other_tasks alerts alert_rules)
 
   @doc """
   Export what the Export page (`ExportLive`) ticked as ZIP: the pipelines,
@@ -227,9 +235,12 @@ defmodule AlterneraWeb.ExportController do
   that is not ticked is not exported.
 
   `groups[]` names the groups exported whole, gathered as Export all
-  gathers them: `environments`, `variables`, `reverse_sites`, `clients`
+  gathers them: `environments`, `variables`, `usage_plans`,
+  `trusted_issuers` (only for a tenant admin, as the clients' JWT
+  subjects), `reverse_sites`, `clients`
   (only for an actor who may read them), `dismissed_hosts`, `resources`
   (the resource packages' records), `request_types` (every type),
+  `other_tasks` (the tasks on neither a request nor a system),
   `alerts` (the alerts and Solved before entries) and `alert_rules`. A
   name that is none of these is ignored.
   """
@@ -259,7 +270,8 @@ defmodule AlterneraWeb.ExportController do
          {:ok, resources} <- selected_resources(tenant_id, groups, systems, people, actor),
          {:ok, records} <- selected_records(tenant_id, groups),
          {:ok, intake_records} <- selected_requests(tenant_id, groups, requests),
-         {:ok, conversations} <- selected_conversations(tenant_id, requests, systems, people),
+         {:ok, conversations} <-
+           selected_conversations(tenant_id, requests, systems, people, groups),
          {:ok, alerts} <- selected_alerts(tenant_id, groups) do
       sections = ids.("settings")
       scope = MaskingAccess.scope(actor, tenant_id)
@@ -269,6 +281,7 @@ defmodule AlterneraWeb.ExportController do
         recipes: recipes,
         schemas: schemas,
         api_definitions: definitions,
+        clients: reads_clients?(actor, tenant_id),
         include_settings: sections != [],
         settings_sections: sections,
         variable_values: params["variable_values"] != "false",
@@ -299,7 +312,11 @@ defmodule AlterneraWeb.ExportController do
       keys = MapSet.new(systems, & &1.key)
       names = MapSet.new(people, & &1.name)
 
-      with {:ok, resources} <- TenantResources.export(tenant_id, clients: clients) do
+      with {:ok, resources} <-
+             TenantResources.export(tenant_id,
+               clients: clients,
+               trusted_issuers: reads_trusted_issuers?(actor, tenant_id)
+             ) do
         {:ok,
          resources
          |> Map.take(picked)
@@ -340,11 +357,26 @@ defmodule AlterneraWeb.ExportController do
   # What belongs to the ticked requests, systems and people: their
   # conversations and documents, and the tasks of the requests and of the
   # systems themselves.
-  defp selected_conversations(_tenant_id, [], [], []), do: {:ok, %{}}
+  # The tasks on neither travel with the Other tasks group.
+  defp selected_conversations(tenant_id, requests, systems, people, groups) do
+    other? = "other_tasks" in groups
 
-  defp selected_conversations(tenant_id, requests, systems, people) do
+    if requests == [] and systems == [] and people == [] and not other? do
+      {:ok, %{}}
+    else
+      selected_conversations(tenant_id, requests, systems, people, other?, :read)
+    end
+  end
+
+  defp selected_conversations(tenant_id, requests, systems, people, other?, :read) do
     ids = fn records -> Enum.map(records, & &1.id) end
-    only = %{requests: ids.(requests), systems: ids.(systems), people: ids.(people)}
+
+    only = %{
+      requests: ids.(requests),
+      systems: ids.(systems),
+      people: ids.(people),
+      other: other?
+    }
 
     with {:ok, conversations} <- ConversationRecords.export(tenant_id, only: only),
          {:ok, tasks} <- WorkRecords.export(tenant_id, only: only) do
@@ -469,4 +501,9 @@ defmodule AlterneraWeb.ExportController do
   # (`Accounts.Client`: tenant_admin or test_admin).
   defp reads_clients?(actor, tenant_id),
     do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
+
+  # The trusted issuers and the clients' JWT subjects likewise, for a
+  # tenant admin alone (`Accounts.TrustedIssuer`, `Accounts.ClientJwtSubject`).
+  defp reads_trusted_issuers?(actor, tenant_id),
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin])
 end

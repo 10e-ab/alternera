@@ -9,7 +9,19 @@ defmodule Alternera.ExportImport.WorkRecords do
 
   What a task comes from travels by name: a request by its id with its type
   key, title and submission time, a system by its key; who does it as a
-  user's email, a person's name or `assistant`. The assistant's time is not
+  user's email, a person's name or `assistant`; who added it as their
+  email (`created_by`), named again when a member of the target tenant has
+  that email. What else it belongs to travels by what tells it apart in
+  another tenant: the version of its request it brings what was built up
+  to as its number (`request_version`), the change of its request it gets
+  ready for as that revision's id, number, day and creation time
+  (`request_change`: the import recreates a request's revisions at their
+  times, so the one made at that instant is it), and the alert it is
+  about as the alert's id, key and opening time (`alert`), which is what
+  an alert is matched on (`AlertRecords`). The pipeline revisions made for
+  a task (`Work.PipelineChange`) do not travel: a revision number counts
+  the saves of a pipeline in its own tenant, and an imported pipeline
+  starts its own count, with none of the earlier revisions. The assistant's time is not
   carried: it is read from its conversation, which an export does not
   hold, so an imported task keeps its result but counts no agent time.
 
@@ -25,7 +37,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   it waits on are set once every task of the file is written, each read
   through the id it was given or matched to.
 
-  The import runs after the requests, systems and people. A task whose
+  The import runs after the requests, systems, people and alerts. A task whose
   request or system is in neither the tenant nor the file is refused with
   that reason. Writes run as the system actor through the resources'
   `:import` and `:import_update` actions.
@@ -35,9 +47,11 @@ defmodule Alternera.ExportImport.WorkRecords do
   when exactly one task has them (a task retitled since it was imported).
   Under Create only it is left as it is. Under the other two modes it is
   brought up to the file when it differs: its fields, state, result and
-  what it waits on are written from the file (the request change it
-  belongs to and its assistant conversation, which do not travel, are
-  kept), and each recorded time, activity entry and comment of the file
+  what it waits on are written from the file; its request version, the
+  request change it belongs to and its alert are set to the file's when
+  the file names one that is found here, and kept otherwise; who added
+  it is set only when the task here names nobody; its assistant
+  conversation, which does not travel, is kept; and each recorded time, activity entry and comment of the file
   that the task lacks is added. Nothing is deleted: a time, entry or
   comment written in the tenant stays, and so does a task only the
   tenant has.
@@ -47,9 +61,12 @@ defmodule Alternera.ExportImport.WorkRecords do
   require Logger
 
   alias Alternera.Accounts.User
+  alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Alerts.Alert
   alias Alternera.Conversations.Message
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Intake
+  alias Alternera.Intakes.IntakeVersion
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Person
   alias Alternera.Work.Task
@@ -77,7 +94,9 @@ defmodule Alternera.ExportImport.WorkRecords do
 
   `only: %{requests: ids, systems: ids}` (the Export page's ticked
   records) keeps the tasks of those requests and the tasks set on those
-  systems themselves (on no request); a task on neither is left out.
+  systems themselves (on no request); a task on neither is left out,
+  unless `other: true` asks for those too (the tasks that come from no
+  request and no system).
   """
   @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def export(tenant_id, opts \\ []) do
@@ -85,7 +104,11 @@ defmodule Alternera.ExportImport.WorkRecords do
 
     with {:ok, tasks} <- read(query, tenant_id, "tasks"),
          {:ok, comments} <- comments(tenant_id),
-         {:ok, names} <- names(tenant_id) do
+         {:ok, names} <- names(tenant_id),
+         {:ok, changes} <- request_changes(tasks, tenant_id),
+         {:ok, alerts} <- alerts(tasks, tenant_id) do
+      names = Map.merge(names, %{changes: changes, alerts: alerts})
+
       users =
         tasks
         |> Enum.flat_map(
@@ -112,10 +135,59 @@ defmodule Alternera.ExportImport.WorkRecords do
     requests = Map.get(only, :requests, [])
     systems = Map.get(only, :systems, [])
 
+    other = Map.get(only, :other, false) == true
+
     Ash.Query.filter(
       query,
-      intake_id in ^requests or (is_nil(intake_id) and system_id in ^systems)
+      intake_id in ^requests or (is_nil(intake_id) and system_id in ^systems) or
+        (^other and is_nil(intake_id) and is_nil(system_id))
     )
+  end
+
+  # The request changes the tasks get ready for, by id: what tells each
+  # from the other revisions of its request in another tenant.
+  defp request_changes(tasks, tenant_id) do
+    case tasks |> Enum.map(& &1.request_change_id) |> Enum.filter(&is_binary/1) |> Enum.uniq() do
+      [] ->
+        {:ok, %{}}
+
+      ids ->
+        with {:ok, versions} <-
+               read(Ash.Query.filter(IntakeVersion, id in ^ids), tenant_id, "request changes") do
+          {:ok,
+           Map.new(versions, fn version ->
+             {version.id,
+              compact(%{
+                "id" => version.id,
+                "number" => version.number,
+                "starts_on" => version.starts_on && Date.to_iso8601(version.starts_on),
+                "created_at" => time(version.inserted_at)
+              })}
+           end)}
+        end
+    end
+  end
+
+  # The alerts the tasks are about, by id: what an alert is matched on.
+  defp alerts(tasks, tenant_id) do
+    case tasks |> Enum.map(& &1.alert_id) |> Enum.filter(&is_binary/1) |> Enum.uniq() do
+      [] ->
+        {:ok, %{}}
+
+      ids ->
+        with {:ok, alerts} <- read(Ash.Query.filter(Alert, id in ^ids), tenant_id, "alerts") do
+          {:ok,
+           Map.new(alerts, fn alert ->
+             {alert.id,
+              compact(%{
+                "id" => alert.id,
+                "key" => alert.key,
+                "title" => alert.title,
+                "opened_at" => time(alert.opened_at)
+              })}
+           end)}
+        end
+    end
   end
 
   defp read(query, tenant_id, what) do
@@ -183,6 +255,9 @@ defmodule Alternera.ExportImport.WorkRecords do
       "notes" => task.notes,
       "request" => Map.get(names.requests, task.intake_id),
       "system" => Map.get(names.systems, task.system_id),
+      "alert" => Map.get(names.alerts, task.alert_id),
+      "request_version" => task.request_version,
+      "request_change" => Map.get(names.changes, task.request_change_id),
       "assignee" => assignee_doc(task, names, users),
       "state" => to_string(task.state),
       "due_on" => task.due_on && Date.to_iso8601(task.due_on),
@@ -253,8 +328,11 @@ defmodule Alternera.ExportImport.WorkRecords do
   # ---- Preview -----------------------------------------------------------------
 
   @doc """
-  What importing `tasks` would do: `{summary, changes, errors}`. A request
-  or system the import is about to create counts as found.
+  What importing `tasks` would do: `{summary, changes, errors}`. A
+  request, system or alert the import is about to create (`file`:
+  `:requests`, `:systems`, `:alerts`, each the file's documents) counts as
+  found: a task here that names an alert of the file the tenant has not
+  got yet is an update, as apply, which writes the alerts first, makes it.
 
   `opts`: `:mode` (default `:create_only`) and `:requests`, the tenant's
   request for each request of the file (`IntakeRecords.request_ids/2`).
@@ -319,9 +397,81 @@ defmodule Alternera.ExportImport.WorkRecords do
             Map.get(file, :systems, []),
             targets.systems,
             &Map.put_new(&2, &1["key"], :in_file)
-          )
+          ),
+        alerts:
+          for %{} = doc <- Map.get(file, :alerts, []), reduce: targets.alerts do
+            acc ->
+              Map.put_new(
+                acc,
+                {doc["key"] || doc["title"], instant(doc["opened_at"])},
+                [:in_file]
+              )
+          end
     }
   end
+
+  # ---- What a task belongs to --------------------------------------------------
+
+  # The task's request version, request change and alert as the import
+  # writes them: the file's when it names one that is found here, else
+  # what the task here has (`stored`, nil for a new task).
+  defp relations(doc, intake_id, stored, targets) do
+    %{
+      request_version:
+        if(is_integer(doc["request_version"]),
+          do: doc["request_version"],
+          else: stored && stored.request_version
+        ),
+      request_change_id:
+        request_change(doc["request_change"], intake_id, targets) ||
+          (stored && stored.request_change_id),
+      alert_id: alert(doc["alert"], targets) || (stored && stored.alert_id)
+    }
+  end
+
+  # The revision of the task's request the file means: the one of that id,
+  # else the one made at that instant (an import keeps a revision's
+  # creation time), else the one of that number.
+  defp request_change(%{} = change, intake_id, targets) when is_binary(intake_id) do
+    versions = Map.get(targets.versions, intake_id, [])
+    at = instant(change["created_at"])
+
+    by = fn match ->
+      case Enum.filter(versions, match) do
+        [version] -> version.id
+        _none_or_many -> nil
+      end
+    end
+
+    by.(&(&1.id == change["id"])) ||
+      (at && by.(&(instant(&1.inserted_at) == at))) ||
+      (is_integer(change["number"]) && by.(&(&1.number == change["number"]))) || nil
+  end
+
+  defp request_change(_change, _intake_id, _targets), do: nil
+
+  # The alert the file means: the one of that id, else the one alert of
+  # that key opened at that instant.
+  defp alert(%{} = alert, targets) do
+    key = {alert["key"] || alert["title"], instant(alert["opened_at"])}
+
+    if MapSet.member?(targets.alert_ids, alert["id"]) do
+      alert["id"]
+    else
+      case Map.get(targets.alerts, key) do
+        [id] -> id
+        _none_or_many -> nil
+      end
+    end
+  end
+
+  defp alert(_alert, _targets), do: nil
+
+  # Who added the task: the member of the target tenant with that email.
+  defp creator(%{"created_by" => email}, targets) when is_binary(email),
+    do: Map.get(targets.members, email |> String.trim() |> String.downcase())
+
+  defp creator(_doc, _targets), do: nil
 
   # ---- Apply -------------------------------------------------------------------
 
@@ -486,8 +636,10 @@ defmodule Alternera.ExportImport.WorkRecords do
         result: doc["result"],
         started_at: parse_time(doc["started_at"]),
         done_at: parse_time(doc["done_at"]),
-        inserted_at: parse_time(doc["added"])
+        inserted_at: parse_time(doc["added"]),
+        created_by_id: creator(doc, targets)
       })
+      |> Map.merge(relations(doc, from[:intake_id], nil, targets))
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
     Alternera.Repo.transaction(fn ->
@@ -512,7 +664,7 @@ defmodule Alternera.ExportImport.WorkRecords do
       with {:ok, task} <-
              Ash.update(
                stored,
-               update_attrs(doc, targets, users),
+               update_attrs(stored, doc, targets, users),
                Keyword.put(opts, :action, :import_update)
              ),
            :ok <- time_entries(task, doc["time"], users, import_opts, time_keys(stored)),
@@ -527,11 +679,14 @@ defmodule Alternera.ExportImport.WorkRecords do
   end
 
   # What an update writes on a task: a field the file leaves out is
-  # cleared or back at its default, as on the task it was exported from.
-  defp update_attrs(doc, targets, users) do
+  # cleared or back at its default, as on the task it was exported from;
+  # what it belongs to as `relations/4` says, and who added it only when
+  # the task names nobody.
+  defp update_attrs(stored, doc, targets, users) do
     assignee = doc["assignee"] || %{}
 
-    %{
+    Map.merge(relations(doc, stored.intake_id, stored, targets), %{
+      created_by_id: stored.created_by_id || creator(doc, targets),
       title: doc["title"],
       notes: doc["notes"],
       priority: doc["priority"] || "normal",
@@ -545,7 +700,7 @@ defmodule Alternera.ExportImport.WorkRecords do
       result: doc["result"],
       started_at: parse_time(doc["started_at"]),
       done_at: parse_time(doc["done_at"])
-    }
+    })
   end
 
   # Whether the task holds what the file says: its fields, and every
@@ -555,7 +710,7 @@ defmodule Alternera.ExportImport.WorkRecords do
     have_entries = entry_keys(stored)
     have_comments = comment_keys(stored, targets)
 
-    Enum.all?(update_attrs(doc, targets, users), fn {key, value} ->
+    Enum.all?(update_attrs(stored, doc, targets, users), fn {key, value} ->
       norm(Map.get(stored, key)) == norm(value)
     end) and
       Enum.all?(List.wrap(doc["time"]), &MapSet.member?(have_time, time_key(&1))) and
@@ -744,9 +899,16 @@ defmodule Alternera.ExportImport.WorkRecords do
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
          {:ok, people} <- read(Person, tenant_id, "people"),
          {:ok, tasks} <- read(Ash.Query.load(Task, [:time_entries, :entries]), tenant_id, "tasks"),
+         {:ok, versions} <- read(IntakeVersion, tenant_id, "request changes"),
+         {:ok, alerts} <- read(Alert, tenant_id, "alerts"),
+         {:ok, members} <- members(tenant_id),
          {:ok, comments} <- if(mode == :create_only, do: {:ok, []}, else: comments(tenant_id)) do
       {:ok,
        %{
+         versions: Enum.group_by(versions, & &1.intake_id),
+         alert_ids: MapSet.new(alerts, & &1.id),
+         alerts: Enum.group_by(alerts, &{&1.key, instant(&1.opened_at)}, & &1.id),
+         members: members,
          file_requests: file_requests,
          request_ids: MapSet.new(requests, & &1.id),
          request_keys:
@@ -767,6 +929,27 @@ defmodule Alternera.ExportImport.WorkRecords do
          existing_at:
            Enum.group_by(tasks, &{&1.intake_id || &1.system_id, instant(&1.inserted_at)})
        }}
+    end
+  end
+
+  # The tenant's members by lower-cased email.
+  defp members(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.load(:user)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        members =
+          for %{user: %{id: id, email: email}} <- memberships,
+              into: %{},
+              do: {email |> to_string() |> String.downcase(), id}
+
+        {:ok, members}
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the members of #{tenant_id}: #{inspect(error)}")
+        {:error, "the tenant's members could not be read"}
     end
   end
 

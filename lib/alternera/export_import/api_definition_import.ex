@@ -38,10 +38,19 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   a file's that differs from it is reported (a release never changes). A
   definition skipped (Create only) or refused brings none. The preview
   says how many are new for each definition.
+
+  Who may call what travels too: `access_check`, and `scope_holders` with
+  the display names of the clients it names beside their ids
+  (`scope_holder_client_names`). An import keeps a client id this tenant
+  has, re-points one it has not at the one client here of that name, and
+  leaves out one neither finds, with a warning in the preview; groups
+  travel as their names.
   """
 
+  require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.Client
   alias Alternera.ExportImport.Format
   alias Alternera.ExportImport.Refusals
   alias Alternera.Pipelines.ApiDefinition
@@ -66,9 +75,15 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   def empty_results, do: @empty_results
 
   # Who may call what (`ApiDefinitions.Access`): written only when set. A
-  # client is named by its id, which another tenant does not have:
-  # imported there it shows as an unknown client to remove.
-  defp put_access(base, definition) do
+  # client is named by its id, which another tenant does not have, so the
+  # display names of the clients the scopes name go beside them
+  # (`scope_holder_client_names`, id to name, as a pipeline's
+  # `access_client_names`): an import finds the client of that name
+  # (`local_clients/3`). The names are those of the definition's own
+  # tenant's clients (`Client` is not a tenant's resource, so the read
+  # says which tenant), and are left out with `clients: false`, for an
+  # actor who may not read clients: the ids alone say nothing of who.
+  defp put_access(base, definition, names?) do
     base =
       if Map.get(definition, :access_check) == true,
         do: Map.put(base, "access_check", true),
@@ -76,19 +91,59 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
 
     case Map.get(definition, :scope_holders) do
       holders when is_map(holders) and map_size(holders) > 0 ->
-        Map.put(base, "scope_holders", holders)
+        base = Map.put(base, "scope_holders", holders)
+        if names?, do: put_client_names(base, holders, definition.tenant_id), else: base
 
       _none ->
         base
     end
   end
 
+  # Only the names found: a client deleted since keeps just its id.
+  defp put_client_names(base, holders, tenant_id) do
+    ids =
+      for {_scope, %{"clients" => clients}} <- holders,
+          is_list(clients),
+          id <- clients,
+          match?({:ok, _uuid}, Ecto.UUID.cast(id)),
+          uniq: true,
+          do: id
+
+    case client_names(ids, tenant_id) do
+      names when map_size(names) == 0 -> base
+      names -> Map.put(base, "scope_holder_client_names", names)
+    end
+  end
+
+  defp client_names([], _tenant_id), do: %{}
+
+  defp client_names(ids, tenant_id) do
+    Client
+    |> Ash.Query.filter(tenant_id == ^tenant_id and id in ^ids)
+    |> Ash.Query.select([:id, :display_name])
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, clients} ->
+        Map.new(clients, &{to_string(&1.id), &1.display_name})
+
+      {:error, error} ->
+        Logger.error(
+          "Export: could not read the names of the clients an API definition's scopes " <>
+            "name (#{inspect(ids)}): #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
   @doc """
   The export document of `definition`; `site_names` is `%{site id =>
-  name}` of its tenant (`site_names/1`).
+  name}` of its tenant (`site_names/1`). `clients: false` (in `opts`)
+  leaves out the names of the clients its scopes name, for an actor who
+  may not read clients.
   """
-  @spec document(map(), %{String.t() => String.t()}, [map()], [map()]) :: map()
-  def document(definition, site_names, releases \\ [], examples \\ []) do
+  @spec document(map(), %{String.t() => String.t()}, [map()], [map()], keyword()) :: map()
+  def document(definition, site_names, releases \\ [], examples \\ [], opts \\ []) do
     base = %{
       "format_version" => Format.current_version(),
       "resource_type" => "api_definition",
@@ -102,7 +157,7 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
     base =
       if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
 
-    base = put_access(base, definition)
+    base = put_access(base, definition, Keyword.get(opts, :clients, true))
 
     base = if examples == [], do: base, else: Map.put(base, "examples", examples)
 
@@ -187,14 +242,26 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   The preview of the file's `definitions` under `mode`: `{summary,
   changes, errors, warnings}` as the importer's other groups give them.
   `file_schemas` are the names of the schemas the file carries, which an
-  import writes first.
+  import writes first. `opts`: `file_clients`, the display names of the
+  clients the same import writes before the definitions (a scope holder
+  of that name is kept, as apply keeps it once the client is here), and
+  `reads_clients: false` for an actor who may not read clients, who is
+  told how the holders are matched and not which of them are found.
   """
-  @spec preview([map()], [String.t()], String.t(), atom()) ::
+  @spec preview([map()], [String.t()], String.t(), atom(), keyword()) ::
           {map(), [map()], [String.t()], [String.t()]}
-  def preview([], _file_schemas, _tenant_id, _mode),
+  def preview(definitions, file_schemas, tenant_id, mode, opts \\ [])
+
+  def preview([], _file_schemas, _tenant_id, _mode, _opts),
     do: {%{create: 0, update: 0, skip: 0}, [], [], []}
 
-  def preview(definitions, file_schemas, tenant_id, mode) do
+  def preview(definitions, file_schemas, tenant_id, mode, opts) do
+    in_file = MapSet.new(Keyword.get(opts, :file_clients, []))
+    reads_clients? = Keyword.get(opts, :reads_clients, true)
+    as_written = definitions
+    {definitions, client_lines} = local_clients(definitions, tenant_id, in_file)
+    client_lines = if reads_clients?, do: client_lines, else: unconfirmed_lines(as_written)
+
     with {:ok, by_name} <- stored(tenant_id),
          {:ok, sites} <- sites_by_name(tenant_id),
          {:ok, here} <- stored_examples(tenant_id),
@@ -226,6 +293,7 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
             }
         end)
         |> Refusals.attach(errors, "api_definition")
+        |> then(&if(reads_clients?, do: &1, else: holders_as_written(&1, as_written)))
 
       summary = %{
         create: Enum.count(written, &match?({_, _, nil}, &1)),
@@ -238,7 +306,7 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
       active_lines = active_warnings(definitions, by_name, refused, mode, tenant_id)
 
       {summary, changes, Enum.map(errors, &refusal_line/1),
-       duplicate_warnings(definitions) ++ release_lines ++ active_lines}
+       duplicate_warnings(definitions) ++ client_lines ++ release_lines ++ active_lines}
     else
       {:error, message} -> {%{create: 0, update: 0, skip: 0}, [], [message], []}
     end
@@ -252,6 +320,11 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
   def apply(results, [], _tenant_id, _mode, _actor), do: results
 
   def apply(results, definitions, tenant_id, mode, actor) do
+    {definitions, client_lines} = local_clients(definitions, tenant_id, MapSet.new())
+
+    if client_lines != [],
+      do: Logger.warning("Import: API definitions: #{Enum.join(client_lines, "; ")}")
+
     with {:ok, by_name} <- stored(tenant_id),
          {:ok, sites} <- sites_by_name(tenant_id),
          {:ok, here} <- stored_examples(tenant_id) do
@@ -295,6 +368,133 @@ defmodule Alternera.ExportImport.ApiDefinitionImport do
     else
       {:error, message} ->
         Enum.reduce(definitions, results, &failure(&2, &1["name"], message))
+    end
+  end
+
+  # ---- Who holds a scope --------------------------------------------------------
+
+  # Each definition with the clients its scopes name (`scope_holders`) as
+  # this tenant's: an id the tenant has is kept; one it has not is the one
+  # client here with the name the export gave it
+  # (`scope_holder_client_names`); one neither finds is dropped, with a
+  # line for the preview's warnings, since here it would name nobody.
+  # `{definitions, lines}`. The clients are read only when a definition
+  # names one. `in_file` (a preview's) are the names of the clients the
+  # import writes first: a holder of such a name that is not here yet
+  # keeps the file's id, with no line, since apply finds it.
+  defp local_clients(definitions, tenant_id, in_file) do
+    with true <- Enum.any?(definitions, &(holder_clients(&1) != [])),
+         # Unread (logged): the definitions keep the clients the file names.
+         {:ok, clients} <- tenant_clients(tenant_id) do
+      known = MapSet.new(clients, &to_string(&1.id))
+      named = Enum.group_by(clients, & &1.display_name, &to_string(&1.id))
+
+      {definitions, lines} =
+        Enum.map_reduce(definitions, [], fn data, lines ->
+          {data, dropped} = local_holders(data, known, named, in_file)
+          {data, lines ++ Enum.map(dropped, &dropped_line(data, &1))}
+        end)
+
+      {definitions, Enum.uniq(lines)}
+    else
+      _none_or_unread -> {definitions, []}
+    end
+  end
+
+  defp holder_clients(%{"scope_holders" => %{} = holders}) do
+    for {_scope, %{"clients" => clients}} <- holders, is_list(clients), id <- clients, do: id
+  end
+
+  defp holder_clients(_data), do: []
+
+  # `{data, [{scope, id, name | nil}]}`, the second the clients dropped.
+  defp local_holders(%{"scope_holders" => %{} = holders} = data, known, named, in_file) do
+    names =
+      case data["scope_holder_client_names"] do
+        %{} = names -> names
+        _none -> %{}
+      end
+
+    {holders, dropped} =
+      Enum.reduce(holders, {%{}, []}, fn
+        {scope, %{"clients" => clients} = entry}, {acc, dropped} when is_list(clients) ->
+          {kept, gone} =
+            Enum.reduce(clients, {[], []}, fn id, {kept, gone} ->
+              case local_client(id, Map.get(names, id), {known, named, in_file}) do
+                nil -> {kept, [{scope, id, Map.get(names, id)} | gone]}
+                here -> {[here | kept], gone}
+              end
+            end)
+
+          entry = Map.put(entry, "clients", kept |> Enum.reverse() |> Enum.uniq())
+          {Map.put(acc, scope, entry), dropped ++ Enum.reverse(gone)}
+
+        {scope, entry}, {acc, dropped} ->
+          {Map.put(acc, scope, entry), dropped}
+      end)
+
+    {data |> Map.put("scope_holders", holders) |> Map.delete("scope_holder_client_names"),
+     dropped}
+  end
+
+  defp local_holders(data, _known, _named, _in_file), do: {data, []}
+
+  defp local_client(id, name, {known, named, in_file}) do
+    cond do
+      MapSet.member?(known, id) -> id
+      match?([_one], Map.get(named, name)) -> hd(Map.fetch!(named, name))
+      not is_map_key(named, name) and MapSet.member?(in_file, name) -> id
+      true -> nil
+    end
+  end
+
+  # For an actor who may not read clients: one line for each definition
+  # whose scopes name a client, whichever of them are found, so that
+  # neither a line nor its absence says which clients the tenant has.
+  # And each change's `scope_holders` as the file states them, not as
+  # they were found here.
+  defp holders_as_written(changes, definitions) do
+    written = Map.new(definitions, &{&1["name"], &1["scope_holders"]})
+
+    Enum.map(changes, fn
+      %{diff: %{"scope_holders" => %{} = holders} = diff, name: name} = change ->
+        holders = %{holders | to: Map.get(written, name)}
+        %{change | diff: Map.put(diff, "scope_holders", holders)}
+
+      change ->
+        change
+    end)
+  end
+
+  defp unconfirmed_lines(definitions) do
+    for %{"scope_holders" => %{}} = data <- definitions,
+        holder_clients(data) != [],
+        uniq: true do
+      "API definition #{data["name"]}: the clients that hold its scopes are matched by id " <>
+        "and name here, and one that is not found is left out"
+    end
+  end
+
+  defp dropped_line(data, {scope, id, name}) do
+    "API definition #{data["name"]}: the client #{inspect(name || id)} that holds the scope " <>
+      "#{scope} is not found here and is left out"
+  end
+
+  defp tenant_clients(tenant_id) do
+    Client
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id, :display_name])
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, clients} ->
+        {:ok, clients}
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the clients of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        :error
     end
   end
 

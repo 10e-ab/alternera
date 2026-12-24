@@ -176,13 +176,19 @@ defmodule Alternera.Alerts.Rules do
     end
   end
 
-  defp cast_field(key, :choice, value, opts, acc) do
+  # A value that is no text, number or atom (a map or a list of a file
+  # edited by hand) is no choice, and `to_string/1` would raise on it.
+  defp cast_field(key, :choice, value, opts, acc)
+       when is_binary(value) or is_atom(value) or is_number(value) do
     value = to_string(value)
 
     if Enum.any?(opts[:options], fn {option, _} -> option == value end),
       do: {:cont, {:ok, Map.put(acc, key, value)}},
       else: {:halt, {:error, "#{label(key)} is not one of the choices"}}
   end
+
+  defp cast_field(key, :choice, _value, _opts, _acc),
+    do: {:halt, {:error, "#{label(key)} is not one of the choices"}}
 
   defp to_int(n) when is_integer(n), do: {:ok, n}
 

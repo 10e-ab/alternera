@@ -75,6 +75,49 @@ defmodule AlterneraWeb.ImportTenantResourcesTest do
     assert environments(tenant) == ["qa"]
   end
 
+  test "usage plans and trusted issuers have a tick and a Results card each", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    docs = %{
+      usage_plans: [%{"name" => "gold", "rate_requests" => 100, "rate_per_seconds" => 60}],
+      trusted_issuers: [
+        %{
+          "name" => "idp",
+          "issuer" => "https://idp.example.com/",
+          "jwks_url" => "https://idp.example.com/jwks.json",
+          "audiences" => ["orders-api"],
+          "unmapped_usage_plan" => "gold"
+        }
+      ]
+    }
+
+    {:ok, zip} = Archive.create_archive([], [], tenant, tenant_resources: docs)
+    view = preview(conn, tenant, zip)
+
+    assert has_element?(view, "#import-include-usage_plans[checked]")
+    assert has_element?(view, "#import-include-trusted_issuers[checked]")
+    refute has_element?(view, "#import-include-reverse_sites")
+
+    view |> element("#import-include-trusted_issuers") |> render_click()
+    refute has_element?(view, "#import-include-trusted_issuers[checked]")
+    view |> element("#import-include-trusted_issuers") |> render_click()
+    assert has_element?(view, "#import-include-trusted_issuers[checked]")
+
+    view |> element("button[phx-click='apply_import']") |> render_click()
+
+    assert has_element?(view, "#import-results-usage_plans", "Created: 1")
+    assert has_element?(view, "#import-results-trusted_issuers", "Created: 1")
+    refute has_element?(view, "#import-results-trusted_issuers[data-failed]")
+
+    assert [%{name: "idp", unmapped_usage_plan_id: plan_id}] =
+             Alternera.Accounts.TrustedIssuer
+             |> Ash.Query.filter(tenant_id == ^tenant.id)
+             |> Ash.read!(tenant: tenant.id, authorize?: false)
+
+    assert is_binary(plan_id)
+  end
+
   test "a write the licence refuses shows as failed with its reason", %{
     conn: conn,
     tenant: tenant

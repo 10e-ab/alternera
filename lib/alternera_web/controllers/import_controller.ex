@@ -118,8 +118,12 @@ defmodule AlterneraWeb.ImportController do
   `include_clients` (format 17) do the same for those groups,
   `include_resources` (format 18) for the resource packages' records, and
   `include_systems` and `include_dismissed_hosts` (format 19) for the
-  systems and the dismissed hosts, and `include_request_types` and
+  systems and the dismissed hosts, `include_usage_plans` and
+  `include_trusted_issuers` (format 28) for those, and `include_request_types` and
   `include_work` (format 20) for the intake types and requests.
+  `include_alerts` (format 25) does it for the alerts and the Solved
+  before entries, and `include_alert_rules` for the alert rules, which
+  are written only when the caller is a tenant admin.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
@@ -231,6 +235,8 @@ defmodule AlterneraWeb.ImportController do
     {"include_api_definitions", :include_api_definitions},
     {"include_environments", :include_environments},
     {"include_variables", :include_variables},
+    {"include_usage_plans", :include_usage_plans},
+    {"include_trusted_issuers", :include_trusted_issuers},
     {"include_reverse_sites", :include_reverse_sites},
     {"include_clients", :include_clients},
     {"include_systems", :include_systems},
@@ -238,6 +244,8 @@ defmodule AlterneraWeb.ImportController do
     {"include_people", :include_people},
     {"include_request_types", :include_request_types},
     {"include_work", :include_work},
+    {"include_alerts", :include_alerts},
+    {"include_alert_rules", :include_alert_rules},
     {"include_resources", :include_resources}
   ]
 

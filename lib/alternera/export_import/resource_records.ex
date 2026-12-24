@@ -291,31 +291,43 @@ defmodule Alternera.ExportImport.ResourceRecords do
     existing = existing(entry, state.index, record)
 
     case resolve(entry, record, state) do
+      # Create only leaves a record the tenant has as it is, whatever the
+      # file's says: one of its references resolving to nothing changes
+      # nothing here, so it is skipped, not failed.
+      {:error, _reason} when not is_nil(existing) and ctx.mode == :create_only ->
+        state |> count(:skipped) |> map_id(file_id, existing, entry)
+
       {:error, reason} ->
         fail(state, label(entry, record), reason)
 
       {:ok, record} ->
-        cond do
-          existing && ctx.mode == :create_only ->
-            state |> count(:skipped) |> map_id(file_id, existing, entry)
+        import_resolved(state, entry, record, file_id, existing, ctx)
+    end
+  end
 
-          existing && unchanged?(entry, existing, writable(entry, :update, record)) ->
-            state |> count(:unchanged) |> map_id(file_id, existing, entry)
+  # A record whose references resolved: skipped, left as it is, updated
+  # or created.
+  defp import_resolved(state, entry, record, file_id, existing, ctx) do
+    cond do
+      existing && ctx.mode == :create_only ->
+        state |> count(:skipped) |> map_id(file_id, existing, entry)
 
-          existing ->
-            write(state, entry, record, file_id, :updated, fn ->
-              existing
-              |> Ash.Changeset.for_update(
-                action(entry, :update),
-                writable(entry, :update, record),
-                ash_opts(ctx)
-              )
-              |> Ash.update()
-            end)
+      existing && unchanged?(entry, existing, writable(entry, :update, record)) ->
+        state |> count(:unchanged) |> map_id(file_id, existing, entry)
 
-          true ->
-            create(state, entry, record, file_id, ctx)
-        end
+      existing ->
+        write(state, entry, record, file_id, :updated, fn ->
+          existing
+          |> Ash.Changeset.for_update(
+            action(entry, :update),
+            writable(entry, :update, record),
+            ash_opts(ctx)
+          )
+          |> Ash.update()
+        end)
+
+      true ->
+        create(state, entry, record, file_id, ctx)
     end
   end
 

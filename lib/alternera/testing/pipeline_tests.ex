@@ -592,16 +592,30 @@ defmodule Alternera.Testing.PipelineTests do
   """
   @spec export_tests(String.t(), String.t(), DataMasker.scope()) :: [map()]
   def export_tests(pipeline_id, tenant_id, scope \\ :unmasked) do
+    case read_export_tests(pipeline_id, tenant_id, scope) do
+      {:ok, tests} -> tests
+      :error -> []
+    end
+  end
+
+  @doc """
+  `export_tests/3` that tells a pipeline without tests (`{:ok, []}`) from
+  one whose tests could not be read (`:error`, logged): an export writes
+  an empty `tests` list for the first, which an Overwrite all import reads
+  as "this pipeline has no tests", and must not write it for the second.
+  """
+  @spec read_export_tests(String.t(), String.t(), DataMasker.scope()) :: {:ok, [map()]} | :error
+  def read_export_tests(pipeline_id, tenant_id, scope \\ :unmasked) do
     case PipelineTest.list_for_pipeline(pipeline_id, tenant: tenant_id, authorize?: false) do
       {:ok, tests} ->
-        Enum.map(tests, &shown_test(&1, tenant_id, scope))
+        {:ok, Enum.map(tests, &shown_test(&1, tenant_id, scope))}
 
       {:error, error} ->
         Logger.error(
           "Export: could not read the tests of pipeline #{pipeline_id}: #{inspect(error)}"
         )
 
-        []
+        :error
     end
   end
 
@@ -865,10 +879,64 @@ defmodule Alternera.Testing.PipelineTests do
   body that is not valid base64 fails its test. All or nothing: when a test cannot be imported
   (logged), none are, and the pipeline keeps the tests it had. The
   document's list replaces the pipeline's: an empty `tests` list removes
-  them (a document without the key leaves them alone, `Importer`).
+  them (a document without the key leaves them alone, `Importer`). With
+  `keep_unlisted: true` (an import under Update existing, and a release's)
+  a test of the pipeline that the document does not list, by name, is
+  kept: only the tests the document names are replaced, and an empty list
+  changes nothing.
+
+  `:ok`, or `{:error, reasons}` (logged) when none were imported: an entry
+  that is not a document (a file edited by hand), a test without a `name`
+  under `keep_unlisted` (it would match nothing and add a copy on every
+  import), a test that could not be created, or tests that could not be
+  read.
   """
-  @spec import_tests(map(), [map()], term(), String.t(), %{String.t() => String.t()}) :: :ok
-  def import_tests(pipeline, tests, actor, tenant_id, callee_ids \\ %{}) do
+  @spec import_tests(map(), [map()], term(), String.t(), %{String.t() => String.t()}, keyword()) ::
+          :ok | {:error, [String.t()]}
+  def import_tests(pipeline, tests, actor, tenant_id, callee_ids \\ %{}, import_opts \\ []) do
+    keep_unlisted? = Keyword.get(import_opts, :keep_unlisted, false)
+
+    case refused_entries(tests, keep_unlisted?) do
+      [] ->
+        replace_tests(pipeline, tests, actor, tenant_id, callee_ids, keep_unlisted?)
+
+      reasons ->
+        Logger.error(
+          "Import: the tests of pipeline #{pipeline.id} were not imported: " <>
+            Enum.join(reasons, "; ")
+        )
+
+        {:error, reasons}
+    end
+  end
+
+  # What stops a document's `tests` before anything is written.
+  defp refused_entries(tests, keep_unlisted?) do
+    tests
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn
+      {%{"name" => name}, _index} when is_binary(name) and name != "" ->
+        []
+
+      {%{}, index} when keep_unlisted? ->
+        ["test #{index} has no name, and an update matches a test by its name"]
+
+      {%{}, _index} ->
+        []
+
+      {_other, index} ->
+        ["test #{index} is not a document"]
+    end)
+  end
+
+  defp replace_tests(pipeline, tests, actor, tenant_id, callee_ids, keep_unlisted?) do
+    listed = for %{"name" => name} <- tests, into: MapSet.new(), do: name
+
+    replaced? =
+      if keep_unlisted?,
+        do: &MapSet.member?(listed, &1.name),
+        else: fn _test -> true end
+
     # The import's context: a test name that breaks one of the tenant's
     # conventions does not stop the import (`Pipelines.Validations.Convention`).
     opts = [actor: actor, tenant: tenant_id, context: %{pipeline_import: true}]
@@ -885,22 +953,24 @@ defmodule Alternera.Testing.PipelineTests do
         # removed again and the pipeline keeps exactly what it had, so a
         # re-import never piles up copies.
         if length(imported) == length(tests) do
-          Enum.each(existing, &destroy_test(&1, opts))
+          existing |> Enum.filter(replaced?) |> Enum.each(&destroy_test(&1, opts))
         else
           Enum.each(imported, &destroy_test(&1, opts))
+          left_out = length(tests) - length(imported)
 
           Logger.error(
-            "Import: #{length(tests) - length(imported)} of #{length(tests)} tests of pipeline " <>
+            "Import: #{left_out} of #{length(tests)} tests of pipeline " <>
               "#{pipeline.id} could not be imported, so none were; its " <>
               "#{length(existing)} earlier tests are kept"
           )
+
+          {:error, ["#{left_out} of #{length(tests)} tests could not be imported, so none were"]}
         end
 
       {:error, error} ->
         Logger.error("Import: could not read the tests of #{pipeline.id}: #{inspect(error)}")
+        {:error, ["the tests the pipeline has could not be read"]}
     end
-
-    :ok
   end
 
   defp destroy_test(test, opts) do

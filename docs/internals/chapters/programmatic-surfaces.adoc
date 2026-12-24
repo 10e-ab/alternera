@@ -1019,7 +1019,8 @@ session must stick to one node.
   `only: %{requests:, systems:, people:}` and keep a request's messages,
   files and tasks, a system's own (on no request) and a person's own
   messages and files (on neither); a task on neither a request nor a
-  system is not part of a selection. The request types written are the
+  system is part of a selection only with `other: true`
+  (`WorkRecords.export/2`). The request types written are the
   ticked requests' own, or every type with the `request_types` group.
   The systems and people are `TenantResources.export/2`'s documents
   filtered by key and by name. `groups[]` names what is written whole,
@@ -1150,7 +1151,21 @@ session must stick to one node.
   one; and `releases`, each
   `Pipelines.ApiDefinitionRelease` whole (version, revision, base path,
   document, `schemas` with bodies, `dependencies`, notes), lowest version
-  first. After the definitions are written, a file release whose version
+  first. Its per-API access travels as `access_check` and
+  `scope_holders`, with `scope_holder_client_names` (client id to
+  display name) beside them: the import names the target's one client of
+  each name (`ApiDefinitionImport.local_clients/3`; an id the tenant has
+  is kept when the file has no names), and leaves out of a scope's
+  holders a client it does not find, with a warning in the preview and a
+  log line on apply. The names are read among the definition's own
+  tenant's clients, and `document/5` leaves them out with
+  `clients: false`, which the export controller and MCP `export_all`
+  pass for an actor who may not read clients. The preview takes the
+  names of the clients the same import writes first (`file_clients`), so
+  a holder among them is kept as apply keeps it, and for an actor who
+  may not read clients (`reads_clients: false`) one line per definition
+  says how holders are matched instead of which were found, the diff
+  showing `scope_holders` as the file states them. After the definitions are written, a file release whose version
   the stored definition lacks is created with `imported: true`; one it has
   is kept, and a failure line says when the file's document or schema
   bodies differ. Releases of a definition skipped (Create only) or refused
@@ -1166,9 +1181,10 @@ session must stick to one node.
   refuses a `registry:` reference the tenant does not have; they are
   matched by name as schemas are, and a `reverse_site` is looked up by
   name in the target, refused when it has none or two. The preview
-  (`ApiDefinitionImport.preview/4`) checks every reference against the
+  (`ApiDefinitionImport.preview/5`) checks every reference against the
   stored schema names and the file's. `include_api_definitions` (API,
-  MCP `import_apply`, the page's API definitions tick) leaves them out;
+  MCP `import_validate` and `import_apply`, which take the same
+  `include_*` arguments, the page's API definitions tick) leaves them out;
   `leave_out_schemas` and `leave_out_api_definitions` (the page's pick
   lists, the API's validate and apply as a list of names, that list as
   JSON text or one name as text, MCP `import_validate` and
@@ -1177,6 +1193,15 @@ session must stick to one node.
   the import writes that names a definition left out, by name or with the
   group, needs one of that name in the target, else the import is refused
   (`Importer.refuse_missing_definitions/4`).
+  A single YAML document whose `resource_type` is `recipe`, `schema`
+  or `api_definition` (one file taken out of an archive) is read as an
+  archive holding that one document (`Importer.normalize_single/1`), so
+  it takes the same code as inside a ZIP. A test's `probe` block names
+  its environment by `environment`, the name
+  (`Exporter.environment_name/1`); the importer finds the tenant's
+  environment of that name (`Importer.local_environments/2`) and leaves
+  the probe without one, with a warning in the preview, when neither the
+  tenant nor the file's environments have it.
   A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. Format version 16 carries the files a
@@ -1249,7 +1274,10 @@ session must stick to one node.
   `ImportController` refuses them with 403 on both routes. The preview's
   diff shows each stored value it compares, read without policies, so
   for the same actors it leaves the file's clients out, with a warning,
-  as the exports do. A variable that leaves
+  as the exports do; `apply/6` runs the same two filters
+  (`readable_groups/4`, `admin_groups/4`) before it plans, with the line
+  under the group's `warnings`, since its counts and refusals would
+  answer what the preview withholds. A variable that leaves
   out `secret` keeps the stored flag; a stored secret made plain without
   a `value` is refused. Hostnames are claimed
   across the installation, so the preview asks `ReverseSite`'s generic
@@ -1259,10 +1287,31 @@ session must stick to one node.
   of the same file gives up go in its `released` argument and do not
   count; `check_hostnames/3` then orders the site writes so that a site
   giving a name up is written before one claiming it, and refuses the
-  sites of a cycle (a swap), which no order can write. A name the tenant lacks is left unset
-  with a warning. Writes run as the actor when there is one.
+  sites of a cycle (a swap), which no order can write. An export's
+  documents state every field, a null or `[]` for a cleared one, so an
+  update clears it; absent rather than null are only a secret
+  variable's `value`, a global variable's `environment`, `builtin` on
+  an ordinary environment, and what belongs to the installation
+  (`@local_fields`: an environment's `git_branch`, a site's
+  `server_certificate`, a trusted issuer's `introspection_auth_profile`),
+  absent when the record has none; a null for one of those in a file is
+  dropped before planning (`keep_local/2`), so the target keeps its
+  value. A reference by name that the tenant lacks
+  (`references/5`: a site's server certificate, usage plans, trusted
+  issuers and environment, a client's usage plan, sites and environment,
+  a trusted issuer's usage plan and auth profile,
+  a person's stand-in) is not written: an update keeps the record's
+  value (a list with a name missing is kept whole), a create leaves it
+  unset or takes the names that are here, and the field is left out of
+  the comparison (`without_missing/3`), so a record that differs in
+  nothing else is Unchanged. Each is a warning, as is an unknown
+  `sign_in_methods` or `auth_methods` value, which is left out; the
+  warnings are in the preview and, after an apply, under `warnings` in
+  the group's results. A site document without `hostnames` is an update
+  that keeps them. Writes run as the actor when there is one.
   `include_environments`, `include_variables`, `include_reverse_sites`
-  and `include_clients` leave a group out; the preview's
+  and `include_clients` (and `include_usage_plans` and
+  `include_trusted_issuers`, format version 28) leave a group out; the preview's
   `tenant_resource_groups` names the groups the file carries, whatever
   is left out, for the import page's Include boxes. Format version 18 adds
   the records of the resource packages (`ExportImport.ResourceRecords`):
@@ -1331,20 +1380,6 @@ session must stick to one node.
   name the flow is left without one and reads as planned. A link it recreates passes
   `context: %{import: true}`, which `Changes.RecordLinkEvent` honours by
   recording no history entry, since the file brings the history it had.
-  `Format.migrate/2` from 21 changes nothing. Format version 23 adds
-  `ExportImport.ConversationRecords`, written with the intakes:
-  `conversation_messages/<id>.yaml` and `conversation_files/<id>.yaml`,
-  imported after them (<<conversations>>); `Format.migrate/2` from 22
-  changes nothing. Format version 24 adds `ExportImport.WorkRecords`,
-  written with the intakes: `work_tasks/<id>.yaml`, each task with its
-  time entries, imported after the conversations, and the intake
-  documents gain `review`, `estimate`, `decisions`, `handover_draft`
-  (the hand-over message not sent yet), `yeses` (by system key) and
-  `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
-  nothing. Format version 25 adds `ExportImport.AlertRecords`:
-  `alert_rules/<rule>.yaml` with every Export all (a watched rule's
-  settings, who is told, urgency, quiet hours and its systems that differ
-  by key; an own rule as `own:<id>`, its system by key and the
   A request the tenant has (`IntakeRecords.match/2`: the same id, else
   the same type, title and submission time, else the same type and
   submission time when exactly one request has them) is left as it is
@@ -1355,17 +1390,36 @@ session must stick to one node.
   `unchanged`, anything else `updated`, written by `update_intake/6` in
   one transaction through `Intake`'s `:import_update` action, the
   request's `IntakeEvent`, `IntakeVersion` and `IntakeLink` rows
-  destroyed and created again from the file. `answer_sources` and
-  `drafted_fields`, which do not travel, are kept; a task's
+  destroyed and created again from the file. `drafted_fields`, a
+  revision's `steps`, a link's `created_by` (an email) and `created_at`
+  (written as `inserted_at` on a create) travel and are written;
+  `answer_sources` and a revision's `source.message_id` travel as the
+  file's message ids, which mean nothing until the conversation is
+  written, so the request is created without them (an update keeps the
+  stored source of each answer the file leaves as it is) and
+  `IntakeRecords.link_messages/6` fills them after
+  `ConversationRecords.apply/4`, through
+  `ConversationRecords.message_ids/3` (file id to the id here), in one
+  transaction per request and only on the requests the import created
+  or updated (`apply_written/6` answers their ids), so Create only
+  writes on no request the tenant had. The comparison leaves the message
+  ids out but asks whether the link would write (`links?/3`: the file
+  names a message of the file or the tenant where the request names
+  none of the tenant's), which makes the request an update; a second
+  import is Unchanged. A task's
   `request_change_id` that named a destroyed coming change names none
-  afterwards. The preview runs the same plan (`plan_intakes/5`), so its
+  afterwards, unless the file carries the task: `WorkRecords` then names
+  the change as written again. The preview runs the same plan (`plan_intakes/6`), so its
   Changed count is what the apply updates; a request whose type version
   the same file adds cannot be compared there and counts as changed.
   `IntakeRecords.request_ids/3` maps each request of the file to the
   tenant's request, and `ConversationRecords` and `WorkRecords` take the
   map with the mode (`requests:`, `mode:`) in `preview` and `apply`: a
   message, file or task that names its request by the file's id lands
-  on that one. They follow the same modes. A task (`Task`'s
+  on that one. `WorkRecords.preview/4` also takes the file's alerts
+  (`file.alerts`): a task here that names an alert the import is about
+  to create is an update, as apply, which writes the alerts first,
+  makes it. They follow the same modes. A task (`Task`'s
   `:import_update`) takes the file's fields, state, result and what it
   waits on, and gains each time entry, activity entry and comment of the
   file it lacks, told apart by their time and content, since none has an
@@ -1386,19 +1440,85 @@ session must stick to one node.
   current version through the mapping. A type found by its `default_key`
   under another key takes the file's requests of that key
   (`type_keys/2`). No difference between versions refuses a file.
+  `Format.migrate/2` from 21 changes nothing. Format version 23 adds
+  `ExportImport.ConversationRecords`, written with the intakes:
+  `conversation_messages/<id>.yaml` and `conversation_files/<id>.yaml`,
+  imported after them (<<conversations>>); `Format.migrate/2` from 22
+  changes nothing. Format version 24 adds `ExportImport.WorkRecords`,
+  written with the intakes: `work_tasks/<id>.yaml`, each task with its
+  time entries, imported after the conversations and the alerts (a task
+  names the alert it is about), and the intake
+  documents gain `review`, `estimate`, `decisions`, `handover_draft`
+  (the hand-over message not sent yet), `yeses` (by system key) and
+  `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
+  nothing. Format version 25 adds `ExportImport.AlertRecords`:
+  `alert_rules/<rule>.yaml` with every Export all (a watched rule's
+  settings, who is told, urgency, quiet hours and its systems that differ
+  by key; an own rule as `own:<id>`, its system by key and the
   environment it watches by name (none for Live; an unknown one is an
   error on import), matched on import to the tenant's rule of that id or
   else that name in the same environment, and created under a new id
-  otherwise) and, written with the
-  intakes, `alerts/<id>.yaml`, each alert with its events, imported after
-  the tasks; an alert keeps its number unless the tenant has it, then
+  otherwise; a system the rule is switched off for carries
+  `watched: false`, and one without the key is watched) and, written with the
+  intakes, `alerts/<id>.yaml`, each alert with its urgency and its events, imported after
+  the rules; an alert keeps its number unless the tenant has it, then
   takes the next under the lock `Alerts.Book` numbers with (<<alerts>>);
   with the alerts, `alert_entries/<id>.yaml`, the Solved before entries
   (`Alerts.Entry`), imported last so that `from_alert` and the uses'
   alert ids map to the alerts as imported (an alert is not imported
   under its own id), numbered under the `kb:` lock `SolvedBefore` takes,
   and brought in with no system when theirs is nowhere;
-  `Format.migrate/2` from 24 changes nothing. Format version 26 adds a
+  `Format.migrate/2` from 24 changes nothing. Ids of the source tenant
+  travel with a name beside them, and `AlertRecords` resolves each
+  against the target (the same id, else the name): an own rule's `ref`
+  for the scopes pipeline, API and client (`ref_current_name`, else
+  `ref_name`; none found refuses the rule, which `OwnRule.Validate`
+  would refuse without a ref) and its `made_by` (`made_by_name`; none
+  found leaves it nil with a warning), a pipeline, API or client an
+  alert is about (`current_name`, else `name`; none found keeps the
+  file's ref with a warning), an alert's `rule: own:<id>` (the target's
+  own rule the file's rule matched or became, also when the rules are
+  left out; none leaves it nil with a warning) and the people a rule
+  also tells (`tell.also`, names; one the target lacks is left out with
+  a warning, and a `tell` without `also` keeps the target's list, while
+  `also: []` clears it). A file without the names still imports where
+  its ids are the tenant's. Who has an alert and who wrote or checked
+  an entry are looked up among the target's enabled memberships by
+  email; another email is nobody, with a warning. `AlertRecords.preview/6`
+  and `apply/6` take the mode: under `:create_only` an alert, entry,
+  rule setting or own rule the tenant has is left; under the other two
+  the newer of the two wins and an ended alert is never reopened. An
+  alert is updated through `Alert`'s `:import_update` (title,
+  summary, state, urgency, holder, told, data and its times; what it is
+  about, its key and its rule stay) unless the tenant's is over and the
+  file's is not, or the later of its `ended_at` and `last_seen_at` is
+  after the file's; then only `told` is added to. Either way it gains
+  the file's events it lacks (matched on kind, text, detail and time;
+  one without a time that parses is left out with a warning). An entry
+  is updated through `Entry`'s `:import_update` unless the tenant's is
+  published and the file's is not, or its `checked_at` or latest
+  history line is after the file's; either way its additions, uses (one
+  per alert; one of an alert that is not in the tenant is left out with
+  a warning) and history are added to. An entry the tenant has keeps
+  its system when the file names none or one the tenant lacks, and its
+  `shows_on` when the file does not state it. Both actions are
+  forbidden to all but the system actor. An own rule's document states
+  every key, and an update writes the keys a file states and keeps the
+  rest; a watched rule and its `systems` are written in one
+  transaction, the per-system rows the file does not list removed when
+  it states `systems` and left when it does not. The plan refuses, in
+  the preview as in the import, a document that is not a map, `settings`
+  that are not a map, `systems` that are not a list of maps, a scope
+  `OwnRule` does not have, and a system or an environment the tenant
+  lacks (`preview/6` knows the environments the file creates only when
+  its `file` argument carries `:environments`; without it, it refuses no
+  environment and the import does). The rules are written only when the importing actor is a
+  tenant admin (`EffectiveRole.one_of?/3`, the role `WatchRule`,
+  `WatchRuleSystem` and `OwnRule` ask of a writer; no actor, the
+  proxy's own import, passes): otherwise each counts as `skipped` and
+  the preview and `results.alert_rules.warnings` say so. The three
+  result groups each carry `warnings`, and a group with nothing to write
+  is absent from the results. Format version 26 adds a
   request's versions to the intake documents (`ExportImport.IntakeRecords`):
   `request_version`, `decision_version` and `built_version`, `versions`
   (each saved version and coming change with its number, state, why,
@@ -1411,15 +1531,54 @@ session must stick to one node.
   row, and `Format.migrate/2` from 25 changes nothing. Format version
   27 renames the two folders to `request_types/` and `requests/`, and
   with them the groups in the importer's summary and results and its
-  options `include_request_types` and `include_work`; the preview's
+  options `include_request_types` and `include_work`; `include_alerts`
+  governs the alerts and the Solved before entries and
+  `include_alert_rules` the alert rules (all four also on the import
+  API; the last two on MCP's `import_apply`); the preview's
   `work_groups` names those of `request_types`, `requests`,
-  `conversation_messages`, `conversation_files`, `work_tasks`, `alerts`
-  and `alert_entries` the file carries, whatever is left out, for the
-  import page's Request types and Requests and tasks boxes (`ImportLive`
-  passes both options to `validate/3` and `apply_import/4`, asks for no
-  role, and shows a count row and a Results card per group);
+  `conversation_messages`, `conversation_files`, `work_tasks`,
+  `alert_rules`, `alerts` and `alert_entries` the file carries, whatever
+  is left out, for the import page's Request types, Requests and tasks,
+  Alerts and Solved before and Alert rules boxes (`ImportLive`
+  passes the four options to `validate/3` and `apply_import/4`, asks for
+  no role itself, and shows a count row and a Results card per group);
   `ExportImport.Archive` reads the old folder names into the same
-  groups, so `Format.migrate/2` from 26 changes nothing. The exporter covers
+  groups, so `Format.migrate/2` from 26 changes nothing.
+  Format version 28 adds the groups `:usage_plans` and
+  `:trusted_issuers` to `TenantResources`, written after the variables
+  and before the reverse sites, and `jwt_subjects` to a client's
+  document; `Format.migrate/2` from 27 changes nothing. A plan is
+  matched by its name and carries its description and limits. A trusted
+  issuer is matched by its `issuer` and carries its fields, with
+  `unmapped_usage_plan` and `introspection_auth_profile` by name: it
+  holds no secret itself, and the auth profile, which holds the client
+  secret, never travels. A new issuer of kind `:introspection` whose
+  auth profile the tenant has not got cannot be created
+  (`Validations.IssuerKind`), so its plan entry is refused with
+  `{:left_out, reason}`: a preview warning and an apply failure, as a
+  new secret without a value is, and the file's later groups no longer
+  count it as present (`without_refused/4`). A client's `jwt_subjects`
+  are pairs of `issuer` and `subject` (`ClientJwtSubject`), made the
+  file's once every client of the group is written
+  (`sync_jwt_subjects/4`: every removal before any addition, so a
+  subject moves between two clients of the file; a client with an
+  addition that cannot be made is left out whole, `settle_subjects/3`,
+  and the rest is one transaction). A subject whose issuer
+  is neither here nor in the file, or that belongs here to another
+  client whose write does not give it up (`blocked_subjects/2`,
+  `gives_up?/4`: a client the file does not name, one whose document
+  still lists the subject or leaves `jwt_subjects` out, any under Create
+  only), is treated as a missing
+  name in a list is: an update keeps the client's subjects, a create
+  takes the others, with a warning. `TenantResources.export/2` takes
+  `trusted_issuers: false`, which empties the group and leaves
+  `jwt_subjects` out of the clients' documents; every caller passes it
+  unless its actor is a tenant admin, the role `TrustedIssuer`'s and
+  `ClientJwtSubject`'s read policies admit, and the preview leaves both
+  out for the same actors, with a warning. `include_usage_plans` and
+  `include_trusted_issuers` leave a group out, and the Export page's
+  groups are `usage_plans` and `trusted_issuers`.
+  The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
@@ -1427,7 +1586,10 @@ session must stick to one node.
   itself with `:zlib.safeInflate/2` and the entry's declared size as the
   ceiling, because `:zip.unzip/2` inflates whatever the data expands to.
   An entry that is encrypted, uses a method other than stored or deflate,
-  or fails its CRC-32 refuses the whole archive. The YAML parser holds
+  or fails its CRC-32 refuses the whole archive. A listed entry that
+  parses to a scalar or a list (a file edited by hand) is kept out of
+  every group and noted under `not_documents`; the importer refuses the
+  file with "<entry>: it is not a document". The YAML parser holds
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,

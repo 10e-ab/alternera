@@ -144,6 +144,263 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
     assert again.conversation_files.unchanged == 2, inspect(again.conversation_files)
   end
 
+  describe "what a request remembers of how it was written" do
+    alias Alternera.Intakes.{Intake, IntakeLink, IntakeVersion, Versions}
+
+    # The request: an answer the assistant drafted, a draft answer taken
+    # from the mail, then submitted, a change taken from the mail (a
+    # revision whose source is the message), two more saves and a link.
+    setup ctx do
+      TestHelpers.create_membership(ctx.source_admin, ctx.target, "log_viewer")
+      {:ok, [%{id: id}]} = Submissions.list(ctx.source.id, ctx.source_admin, %{})
+      {:ok, request} = Submissions.get(ctx.source.id, ctx.source_admin, id)
+
+      {:ok, mail} =
+        Threads.suggest(ctx.mail, ctx.source_admin, [
+          %{answer: "purpose", value: "Sync orders", reason: "Sam's mail"}
+        ])
+
+      [%{"id" => first}] = mail.suggestions
+      {:ok, mail} = Threads.apply_suggestion(mail, ctx.source_admin, first)
+      {:ok, request} = Submissions.get(ctx.source.id, ctx.source_admin, request.id)
+      assert request.answer_sources == %{"purpose" => mail.id}
+
+      {:ok, request} = Submissions.submit(request, ctx.source_admin, %{})
+
+      # From another message: the same one naming an answer twice loses
+      # its place as the source (`Intakes.Changes.KeepSources`).
+      {:ok, later} =
+        Threads.add_message(ctx.source.id, ctx.source_admin, {:intake, request.id}, %{
+          kind: :mail,
+          author_name: "Sam Cole",
+          subject: "Re: Re: Orders",
+          body: "Not on Sundays."
+        })
+
+      {:ok, later} =
+        Threads.suggest(later, ctx.source_admin, [
+          %{answer: "purpose", value: "Sync orders, not on Sundays", reason: "Sam's mail"}
+        ])
+
+      [%{"id" => second}] = later.suggestions
+      {:ok, later} = Threads.apply_suggestion(later, ctx.source_admin, second)
+      {:ok, request} = Submissions.get(ctx.source.id, ctx.source_admin, request.id)
+      {:ok, %{intake: request}} = Versions.write(request, ctx.source_admin, %{"decisions" => "A"})
+      {:ok, %{intake: request}} = Versions.write(request, ctx.source_admin, %{"decisions" => "B"})
+
+      request =
+        request
+        |> Ash.Changeset.for_update(:import_update, %{},
+          actor: Alternera.SystemActor.new(),
+          tenant: ctx.source.id
+        )
+        |> Ash.Changeset.force_change_attribute(:drafted_fields, ["purpose"])
+        |> Ash.update!()
+
+      {:ok, other} =
+        Submissions.start(ctx.source.id, ctx.source_admin, request.intake_type_id, "Other", %{})
+
+      {:ok, _link} = Submissions.link(request, ctx.source_admin, :intake, other.id)
+      %{request: request, later: later}
+    end
+
+    defp revisions(tenant, intake_id) do
+      IntakeVersion
+      |> Ash.read!(tenant: tenant.id, authorize?: false)
+      |> Enum.filter(&(&1.intake_id == intake_id and &1.number != nil))
+      |> Enum.sort_by(& &1.number)
+    end
+
+    defp landed(ctx) do
+      Intake
+      |> Ash.read!(tenant: ctx.target.id, authorize?: false)
+      |> Enum.find(&(&1.title == "Orders to ERP"))
+    end
+
+    test "the export carries it", ctx do
+      {:ok, %{requests: requests}} = IntakeRecords.export(ctx.source.id, requests: true)
+      doc = Enum.find(requests, &(&1["title"] == "Orders to ERP"))
+
+      assert doc["drafted_fields"] == ["purpose"]
+      assert map_size(doc["answer_sources"]) == 1
+      assert [%{"created_by" => by}] = doc["links"]
+      assert by == String.downcase(to_string(ctx.source_admin.email))
+      assert Enum.any?(doc["versions"], &match?(%{"source" => %{"message_id" => _}}, &1))
+      assert Enum.any?(doc["versions"], &match?(%{"steps" => [_ | _]}, &1))
+    end
+
+    test "it lands: drafted answers, when it was started, steps, who linked, sources", ctx do
+      zip = export!(ctx.source)
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+      assert results.requests.failed == 0, inspect(results.requests)
+      assert results.conversation_messages.failed == 0, inspect(results.conversation_messages)
+
+      request = landed(ctx)
+      assert request.drafted_fields == ["purpose"]
+      assert DateTime.compare(request.inserted_at, ctx.request.inserted_at) == :eq
+
+      # The message that an answer and a revision came from is the
+      # target's copy of it, written after the request.
+      {:ok, messages} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+      mail = Enum.find(messages, &(&1.subject == "Re: Re: Orders"))
+      assert mail.id != ctx.later.id
+      assert request.answer_sources == %{"purpose" => mail.id}
+
+      there = revisions(ctx.source, ctx.request.id)
+      here = revisions(ctx.target, request.id)
+      assert Enum.map(here, & &1.steps) == Enum.map(there, & &1.steps)
+      assert Enum.any?(here, &(length(&1.steps) > 1))
+
+      assert [%{"kind" => "message", "message_id" => id}] =
+               here |> Enum.map(& &1.source) |> Enum.filter(&(&1["kind"] == "message"))
+
+      assert id == mail.id
+
+      [link] =
+        IntakeLink
+        |> Ash.read!(tenant: ctx.target.id, authorize?: false)
+        |> Enum.filter(&(&1.intake_id == request.id))
+
+      assert link.created_by_id == ctx.source_admin.id
+
+      # Nothing of it reads as a difference the second time.
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+      assert preview.summary.requests.update == 0, inspect(preview.changes)
+      {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert again.requests.updated == 0, inspect(again.requests)
+      assert landed(ctx).answer_sources == %{"purpose" => mail.id}
+    end
+
+    # The request here as one whose messages were never named: no source
+    # on its answers, no message on its revisions.
+    defp unlink!(ctx) do
+      opts = [actor: Alternera.SystemActor.new(), tenant: ctx.target.id]
+      request = landed(ctx)
+
+      request
+      |> Ash.Changeset.for_update(:import_update, %{}, opts)
+      |> Ash.Changeset.force_change_attribute(:answer_sources, %{})
+      |> Ash.update!()
+
+      for %{source: %{"message_id" => _}} = version <- revisions(ctx.target, request.id) do
+        version
+        |> Ash.Changeset.for_update(:update, %{}, opts)
+        |> Ash.Changeset.force_change_attribute(
+          :source,
+          Map.delete(version.source, "message_id")
+        )
+        |> Ash.update!()
+      end
+
+      :ok
+    end
+
+    defp named_messages(ctx) do
+      ctx.target
+      |> revisions(landed(ctx).id)
+      |> Enum.flat_map(&List.wrap((&1.source || %{})["message_id"]))
+    end
+
+    test "Create only writes nothing on a request the tenant has", ctx do
+      zip = export!(ctx.source)
+      {:ok, _} = Importer.apply_import(zip, ctx.target.id, :create_only)
+      unlink!(ctx)
+      before = landed(ctx)
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
+      assert results.requests.created == 0, inspect(results.requests)
+      assert results.requests.updated == 0, inspect(results.requests)
+
+      request = landed(ctx)
+      assert request.answer_sources == %{}
+      assert named_messages(ctx) == []
+      assert DateTime.compare(request.updated_at, before.updated_at) == :eq
+    end
+
+    test "an update that only names the messages is counted as one", ctx do
+      zip = export!(ctx.source)
+      {:ok, _} = Importer.apply_import(zip, ctx.target.id, :create_only)
+      unlink!(ctx)
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+      assert preview.summary.requests.update == 1, inspect(preview.changes)
+
+      {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert results.requests.updated == 1, inspect(results.requests)
+      assert results.requests.errors == []
+
+      request = landed(ctx)
+      {:ok, messages} = Threads.messages(ctx.target.id, ctx.target_admin, {:intake, request.id})
+      mail = Enum.find(messages, &(&1.subject == "Re: Re: Orders"))
+      assert request.answer_sources == %{"purpose" => mail.id}
+      assert named_messages(ctx) == [mail.id]
+
+      {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+      assert again.requests.updated == 0, inspect(again.requests)
+    end
+
+    test "sources and answers edited into another shape do not stop the import", ctx do
+      {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+      {:ok, %{requests: requests} = records} =
+        IntakeRecords.export(ctx.source.id, requests: true)
+
+      {:ok, conversations} = ConversationRecords.export(ctx.source.id)
+
+      for {sources, answers} <- [{"x", %{}}, {["x"], []}, {%{"purpose" => 1}, "x"}] do
+        requests =
+          Enum.map(requests, fn
+            %{"title" => "Orders to ERP"} = doc ->
+              doc
+              |> Map.merge(%{"answer_sources" => sources, "answers" => answers})
+              |> Map.update!("versions", &(&1 ++ ["not a revision"]))
+
+            doc ->
+              doc
+          end)
+
+        {:ok, zip} =
+          Archive.create_archive([], [], ctx.source,
+            intake_records: Map.merge(%{records | requests: requests}, conversations)
+          )
+
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, _preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+          assert {:ok, _results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+        end)
+      end
+    end
+
+    test "an answer changed here keeps no source from the file", ctx do
+      zip = export!(ctx.source)
+      {:ok, _} = Importer.apply_import(zip, ctx.target.id, :create_only)
+
+      # A file whose answer is another: its source is not this answer's.
+      {:ok, %{requests: requests} = records} =
+        IntakeRecords.export(ctx.source.id, requests: true)
+
+      requests =
+        Enum.map(requests, fn
+          %{"title" => "Orders to ERP"} = doc ->
+            doc |> put_in(["answers", "purpose"], "Typed by hand") |> Map.delete("versions")
+
+          doc ->
+            doc
+        end)
+
+      {:ok, changed} =
+        Archive.create_archive([], [], ctx.source,
+          intake_records: %{records | requests: requests}
+        )
+
+      {:ok, results} = Importer.apply_import(changed, ctx.target.id, :update_existing)
+      assert results.requests.updated == 1, inspect(results.requests)
+      request = landed(ctx)
+      assert request.answers["purpose"] == "Typed by hand"
+      assert request.answer_sources == %{}
+    end
+  end
+
   test "an update rewrites a file the tenant has and keeps what was written here", ctx do
     {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
 

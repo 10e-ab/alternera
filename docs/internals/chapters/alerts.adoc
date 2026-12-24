@@ -82,9 +82,18 @@ both nil for an own rule's row on an API, client or pipeline), own rule
 
 Every member (tenant admin, test admin, log viewer) reads alerts and
 raises, takes, quiets, ends and reopens them; deleting one needs a
-tenant admin. `:import` is refused except through the system actor's
-bypass. Only a tenant admin changes a rule, a system that differs or an
-own rule; `Alerts.Settings` is the one place that writes them.
+tenant admin. `:import` and `:import_update` (an alert's and an entry's,
+for an import that updates) are refused except through the system
+actor's bypass. An import (`ExportImport.AlertRecords`) lets the newer
+of the two win: an alert that is over stays over when the file's is
+open, and one that ended or was last seen later than the file's keeps
+its fields and only gains the file's events and who was told; an entry
+that is published, or was checked or written later, likewise keeps its
+fields and gains additions, uses and history. Only a tenant admin
+changes a rule, a system that differs or an own rule; `Alerts.Settings`
+writes them, and so does an import, as the system actor and only for a
+tenant admin, a watched rule with its systems that differ in one
+transaction.
 
 === Raising and the same alert
 

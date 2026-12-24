@@ -63,9 +63,11 @@ defmodule Alternera.ExportImport.Archive do
 
   `api_definitions:` (default none) are the tenant's API definitions
   (`Pipelines.ApiDefinition`, format version 14), written to
-  `api_definitions/<name>.yaml` (`ApiDefinitionImport.document/2`, a
+  `api_definitions/<name>.yaml` (`ApiDefinitionImport.document/5`, a
   reverse site by its name). Export All passes every one, the Export page
-  the ticked ones.
+  the ticked ones. `clients: false` leaves out the names of the clients
+  their scopes name (`ApiDefinitionImport.document/5`), for an actor who
+  may not read clients; the default writes them.
 
   `settings_sections:` (default all) names the sections of `settings.yaml`
   to write (the keys `Exporter.export_settings/1` writes): the Export page's choice. A section
@@ -137,7 +139,14 @@ defmodule Alternera.ExportImport.Archive do
       end)
 
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
-    api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
+
+    api_definitions =
+      export_api_definitions(
+        Keyword.get(opts, :api_definitions, []),
+        tenant.id,
+        Keyword.get(opts, :clients, true)
+      )
+
     tenant_resources = Keyword.get(opts, :tenant_resources, %{})
     resource_records = Keyword.get(opts, :resource_records, [])
     intake_records = Keyword.get(opts, :intake_records, %{})
@@ -356,9 +365,9 @@ defmodule Alternera.ExportImport.Archive do
   # A definition's reverse site is written by its name; without the names
   # (logged) it keeps the id, which an import then reports as unknown. Its
   # releases and examples go with it; without them (logged) it goes alone.
-  defp export_api_definitions([], _tenant_id), do: []
+  defp export_api_definitions([], _tenant_id, _clients?), do: []
 
-  defp export_api_definitions(definitions, tenant_id) do
+  defp export_api_definitions(definitions, tenant_id, clients?) do
     names =
       case ApiDefinitionImport.site_names(tenant_id) do
         {:ok, names} -> names
@@ -384,7 +393,8 @@ defmodule Alternera.ExportImport.Archive do
         &1,
         names,
         Map.get(releases, &1.id, []),
-        Map.get(examples, &1.id, [])
+        Map.get(examples, &1.id, []),
+        clients: clients?
       )
     )
   end
@@ -415,6 +425,8 @@ defmodule Alternera.ExportImport.Archive do
     alert_entries: [map],
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     proxy_users?: boolean     # present when the archive has a `proxy_users/` entry (before format 20)
+    not_documents: [filename] # present when a listed entry reads as a scalar or a list; it is
+                              # in no group
     bodies: %{hash => binary}
   }
   ```
@@ -539,6 +551,8 @@ defmodule Alternera.ExportImport.Archive do
     "api_definitions" => :api_definitions,
     "environments" => {:tenant_resources, :environments},
     "variables" => {:tenant_resources, :tenant_variables},
+    "usage_plans" => {:tenant_resources, :usage_plans},
+    "trusted_issuers" => {:tenant_resources, :trusted_issuers},
     "reverse_sites" => {:tenant_resources, :reverse_sites},
     "clients" => {:tenant_resources, :clients},
     "systems" => {:tenant_resources, :systems},
@@ -711,8 +725,12 @@ defmodule Alternera.ExportImport.Archive do
   defp classify_and_parse("resources/" <> name = filename, content, acc) do
     if String.ends_with?(name, ".json") do
       case Jason.decode(content) do
-        {:ok, parsed} ->
+        {:ok, %{} = parsed} ->
           %{acc | resource_records: [parsed | acc.resource_records]}
+
+        {:ok, _not_a_document} ->
+          Logger.warning("Archive entry #{filename} is not a document; it is left out")
+          not_document(acc, filename)
 
         # Kept as a refusal the importer reports with the file's name, so
         # a damaged file is not lost without a word.
@@ -740,7 +758,7 @@ defmodule Alternera.ExportImport.Archive do
 
       [dir, _rest] when is_map_key(@listed_dirs, dir) ->
         if String.ends_with?(filename, ".yaml"),
-          do: parse_yaml_into_list(content, acc, Map.fetch!(@listed_dirs, dir)),
+          do: parse_yaml_into_list(content, acc, Map.fetch!(@listed_dirs, dir), filename),
           else: acc
 
       _other ->
@@ -759,31 +777,37 @@ defmodule Alternera.ExportImport.Archive do
     end
   end
 
-  defp parse_yaml_into_list(content, acc, {:tenant_resources, group}) do
+  # A listed entry that reads as a scalar or a list is not a document
+  # (a file edited by hand): it is dropped here, under `:not_documents`
+  # with its file name, so that no group's importer is handed one and the
+  # import can name the file it refuses.
+  defp parse_yaml_into_list(content, acc, target, filename) do
     case YamlValues.parse(content) do
-      {:ok, parsed} ->
-        update_in(
-          acc,
-          [:tenant_resources],
-          &Map.update(&1, group, [parsed], fn l -> [parsed | l] end)
-        )
+      {:ok, %{} = parsed} ->
+        put_listed(acc, target, parsed)
+
+      {:ok, _not_a_document} ->
+        Logger.warning("Archive entry #{filename} is not a document; it is left out")
+        not_document(acc, filename)
 
       {:error, reason} ->
-        Logger.warning("Failed to parse YAML entry for #{group}: #{inspect(reason)}")
+        Logger.warning("Failed to parse YAML entry #{filename}: #{inspect(reason)}")
         acc
     end
   end
 
-  defp parse_yaml_into_list(content, acc, key) do
-    case YamlValues.parse(content) do
-      {:ok, parsed} ->
-        Map.update!(acc, key, &[parsed | &1])
-
-      {:error, reason} ->
-        Logger.warning("Failed to parse YAML entry for #{key}: #{inspect(reason)}")
-        acc
-    end
+  defp put_listed(acc, {:tenant_resources, group}, parsed) do
+    update_in(
+      acc,
+      [:tenant_resources],
+      &Map.update(&1, group, [parsed], fn l -> [parsed | l] end)
+    )
   end
+
+  defp put_listed(acc, key, parsed), do: Map.update!(acc, key, &[parsed | &1])
+
+  defp not_document(acc, filename),
+    do: Map.update(acc, :not_documents, [filename], &[filename | &1])
 
   defp add_test_entry(test, {acc_files, acc_bodies, used}, scope) do
     # Header/query/body-attribute/condition/assertion/snapshot masking

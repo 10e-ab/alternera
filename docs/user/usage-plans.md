@@ -79,7 +79,8 @@ or to who has one applies within seconds.
 ## Changing and deleting a plan
 
 A plan that is given to anyone cannot be deleted; the error says where it
-is used. Plans are not part of an export. Over the MCP tools they are `list_usage_plans`,
+is used. Plans travel in an [export](import-export.md), matched by name
+on import, as the trusted issuers, sites and clients that name them do. Over the MCP tools they are `list_usage_plans`,
 `create_usage_plan`, `update_usage_plan` and `delete_usage_plan`, and the
 fields `usage_plan_id` on the client tools, `unmapped_usage_plan_id` on
 the trusted issuer tools, and `default_usage_plan_id`,

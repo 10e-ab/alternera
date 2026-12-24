@@ -13,6 +13,7 @@ defmodule AlterneraWeb.ImportLeaveOutsTest do
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Schema
   alias Alternera.SettingsCache
+  alias Ash.Resource.Info
 
   setup %{conn: conn} do
     source = create_tenant()
@@ -151,6 +152,35 @@ defmodule AlterneraWeb.ImportLeaveOutsTest do
     # The schema's namespace gets a schema library of its own instead.
     refute "Shop" in names(ApiDefinition, ctx.target)
     assert names(Schema, ctx.target) == ["shop/Order"]
+  end
+
+  test "MCP import_validate takes import_apply's include choices, and previews that import",
+       ctx do
+    args = %{data: Base.encode64(ctx.zip), include_api_definitions: false}
+
+    run = fn action ->
+      VersionTools
+      |> Ash.ActionInput.for_action(action, args, actor: ctx.actor, tenant: ctx.target.id)
+      |> Ash.run_action()
+    end
+
+    assert {:ok, preview} = run.(:import_validate)
+
+    assert [%{name: "Shop", left_out: true}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "api_definition"))
+
+    assert {:ok, results} = run.(:import_apply)
+    assert results.api_definitions.created == 0
+
+    # Every include argument of the apply is one of the preview's.
+    includes = fn action ->
+      for argument <- Info.action(VersionTools, action).arguments,
+          String.starts_with?(to_string(argument.name), "include_"),
+          do: argument.name
+    end
+
+    assert includes.(:import_validate) == includes.(:import_apply)
+    assert :include_alert_rules in includes.(:import_validate)
   end
 
   test "MCP takes null as nothing left out", ctx do

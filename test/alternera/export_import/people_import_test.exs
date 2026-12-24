@@ -71,7 +71,8 @@ defmodule Alternera.ExportImport.PeopleImportTest do
              }
            ] = docs.people
 
-    refute Map.has_key?(mia, "parts")
+    # Every field is stated, an empty list and a null included.
+    assert %{"parts" => [], "stands_in" => nil, "away_until" => nil, "email" => nil} = mia
   end
 
   test "an import creates the people and their parts; a second is no change", ctx do
@@ -114,15 +115,88 @@ defmodule Alternera.ExportImport.PeopleImportTest do
              [{"crm", :is_told}, {"erp", :decides}]
   end
 
-  test "a part in a system that is not here refuses the person", ctx do
-    {:ok, results} =
-      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
-        include_systems: false
-      )
+  test "a part in a system that is not here is left out, with a warning", ctx do
+    {:ok, _erp} = Systems.create(ctx.target.id, ctx.target_admin, %{key: "erp", name: "ERP"})
+    zip = export!(ctx.source)
 
-    assert results.people.created == 1
-    assert results.people.failed == 1
-    assert Enum.any?(results.people.errors, &(&1 =~ "\"crm\""))
+    {:ok, preview} =
+      Importer.validate(zip, ctx.target.id, mode: :create_only, include_systems: false)
+
+    assert preview.valid, inspect(preview.errors)
+
+    assert Enum.any?(
+             preview.warnings,
+             &(&1 =~ "person Sam Cole: its part names the system \"crm\"")
+           )
+
+    {:ok, results} =
+      Importer.apply_import(zip, ctx.target.id, :create_only, include_systems: false)
+
+    assert results.people.created == 2, inspect(results.people)
+    assert results.people.failed == 0
+    assert [warning] = results.people.warnings
+    assert warning =~ "\"crm\"" and warning =~ "the part is left out"
+
+    {:ok, sam} = People.get(ctx.target.id, ctx.target_admin, "Sam Cole")
+    assert Enum.map(sam.roles, &{&1.external_system.key, &1.part}) == [{"erp", :decides}]
+  end
+
+  test "a person back from leave, and one with no stand-in any more, are so here too", ctx do
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+    source_admin = admin(ctx.source)
+    {:ok, sam} = People.get(ctx.source.id, source_admin, "Sam Cole")
+
+    {:ok, _} =
+      People.update(sam, source_admin, %{away_from: nil, away_until: nil, stands_in_id: nil})
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+
+    assert %{"away_from" => nil, "away_until" => nil, "stands_in" => nil} =
+             Enum.find(docs.people, &(&1["name"] == "Sam Cole"))
+
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+    assert results.people.updated == 1, inspect(results.people)
+
+    {:ok, here} = People.get(ctx.target.id, ctx.target_admin, "Sam Cole")
+    assert here.away_from == nil and here.away_until == nil
+    assert here.stands_in_id == nil
+  end
+
+  test "a stated null clears a field, and is no change applied twice", ctx do
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+    docs = %{people: [%{"name" => "Sam Cole", "title" => nil, "away_until" => nil}]}
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.people.updated == 1, inspect(results.people)
+
+    {:ok, sam} = People.get(ctx.target.id, ctx.target_admin, "Sam Cole")
+    assert sam.title == nil and sam.away_until == nil
+    # What the document leaves out stays.
+    assert sam.away_from == ~D[2026-12-20]
+    assert sam.stands_in.name == "Mia Ross"
+
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert again.people.unchanged == 1, inspect(again.people)
+  end
+
+  test "a stand-in who is not here leaves the person's stand-in as it is", ctx do
+    {:ok, _} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
+
+    docs = %{people: [%{"name" => "Sam Cole", "stands_in" => "Nobody Here"}]}
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.people.unchanged == 1, inspect(results.people)
+
+    assert results.people.warnings == [
+             "Sam Cole: its stands-in \"Nobody Here\" is not here: kept as it is"
+           ]
+
+    {:ok, sam} = People.get(ctx.target.id, ctx.target_admin, "Sam Cole")
+    assert sam.stands_in.name == "Mia Ross"
   end
 
   test "the include toggle leaves people out", ctx do

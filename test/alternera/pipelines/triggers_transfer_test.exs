@@ -11,6 +11,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.Client
+  alias Alternera.ExportImport.Archive
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.Importer
   alias Alternera.Pipelines.Pipeline
@@ -194,6 +195,153 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
       assert error =~ "orders-consumer"
       assert error =~ "queue-runner"
       assert triggers(third) == []
+    end
+  end
+
+  describe "a trigger the file does not list" do
+    # Dev's pipeline with two triggers, landed in prod; then dev loses one.
+    defp two_then_one(ctx) do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user)
+      trigger!(ctx, pipeline)
+      nightly = trigger!(ctx, pipeline, %{name: "nightly"})
+
+      assert {:ok, %{triggers: %{created: 2}}} =
+               import!(pipeline_yaml(pipeline), ctx.prod, ctx.prod_user)
+
+      Ash.destroy!(nightly, authorize?: false)
+      pipeline
+    end
+
+    defp names(tenant), do: tenant |> triggers() |> Enum.map(& &1.name) |> Enum.sort()
+
+    test "an export always writes the key, empty for a pipeline without triggers", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user)
+
+      assert %{"triggers" => []} = Exporter.export_pipeline(pipeline, nil, nil, triggers: :read)
+      assert pipeline_yaml(pipeline) =~ "triggers: []"
+    end
+
+    test "is removed under Overwrite all, and the preview says so first", ctx do
+      pipeline = two_then_one(ctx)
+      yaml = pipeline_yaml(pipeline)
+
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.prod.id, mode: :overwrite_all, actor: ctx.prod_user)
+
+      assert [warning] = Enum.filter(preview.warnings, &(&1 =~ "Overwrite all removes"))
+      assert warning =~ "nightly"
+      assert warning =~ "Consumer"
+
+      assert {:ok, %{triggers: %{removed: 1, unchanged: 1, failed: 0}}} =
+               import!(yaml, ctx.prod, ctx.prod_user, :overwrite_all)
+
+      assert names(ctx.prod) == ["orders-consumer"]
+    end
+
+    test "an empty list removes them all under Overwrite all", ctx do
+      pipeline = two_then_one(ctx)
+      [last] = triggers(ctx.dev)
+      Ash.destroy!(last, authorize?: false)
+
+      assert {:ok, %{triggers: %{removed: 2}}} =
+               import!(pipeline_yaml(pipeline), ctx.prod, ctx.prod_user, :overwrite_all)
+
+      assert triggers(ctx.prod) == []
+    end
+
+    test "is kept under Update existing, and the preview is silent", ctx do
+      pipeline = two_then_one(ctx)
+      yaml = pipeline_yaml(pipeline)
+
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.prod.id, mode: :update_existing, actor: ctx.prod_user)
+
+      refute Enum.any?(preview.warnings, &(&1 =~ "removes"))
+
+      assert {:ok, %{triggers: %{unchanged: 1} = counts}} =
+               import!(yaml, ctx.prod, ctx.prod_user, :update_existing)
+
+      assert counts.removed == 0
+      assert names(ctx.prod) == ["nightly", "orders-consumer"]
+    end
+
+    test "is kept under Overwrite all when the file has no triggers key", ctx do
+      pipeline = two_then_one(ctx)
+
+      yaml =
+        pipeline
+        |> Exporter.export_pipeline(nil, nil, triggers: :read)
+        |> Map.delete("triggers")
+        |> Exporter.to_yaml()
+
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.prod.id, mode: :overwrite_all, actor: ctx.prod_user)
+
+      refute Enum.any?(preview.warnings, &(&1 =~ "removes its trigger"))
+
+      assert {:ok, results} = import!(yaml, ctx.prod, ctx.prod_user, :overwrite_all)
+      refute Map.has_key?(results, :triggers)
+      assert names(ctx.prod) == ["nightly", "orders-consumer"]
+    end
+
+    test "one the file lists under another of its pipelines moves, and no warning says removed",
+         ctx do
+      first = pipeline!(ctx.dev, ctx.dev_user, "First")
+      second = pipeline!(ctx.dev, ctx.dev_user, "Second")
+      trigger!(ctx, first)
+      nightly = trigger!(ctx, second, %{name: "nightly"})
+
+      archive = fn ->
+        pipelines = Ash.read!(Pipeline, tenant: ctx.dev.id, authorize?: false)
+
+        {:ok, zip} =
+          Archive.create_archive([], pipelines, ctx.dev, include_settings: false)
+
+        zip
+      end
+
+      assert {:ok, %{triggers: %{created: 2}}} = import!(archive.(), ctx.prod, ctx.prod_user)
+      landed = Enum.find(triggers(ctx.prod), &(&1.name == "nightly"))
+
+      # Dev moves "nightly" from Second to First.
+      Ash.destroy!(nightly, authorize?: false)
+      trigger!(ctx, first, %{name: "nightly"})
+      zip = archive.()
+
+      {:ok, preview} =
+        Importer.validate(zip, ctx.prod.id, mode: :overwrite_all, actor: ctx.prod_user)
+
+      refute Enum.any?(preview.warnings, &(&1 =~ "removes its trigger")),
+             inspect(preview.warnings)
+
+      assert {:ok, %{triggers: %{removed: 0, failed: 0}}} =
+               import!(zip, ctx.prod, ctx.prod_user, :overwrite_all)
+
+      # The same trigger, on the other pipeline: moved, not deleted and
+      # made again.
+      assert names(ctx.prod) == ["nightly", "orders-consumer"]
+      moved = Enum.find(triggers(ctx.prod), &(&1.name == "nightly"))
+      assert moved.id == landed.id
+
+      [prod_first] =
+        Pipeline
+        |> Ash.read!(tenant: ctx.prod.id, authorize?: false)
+        |> Enum.filter(&(&1.name == "First"))
+
+      assert moved.pipeline_id == prod_first.id
+    end
+
+    test "another pipeline's trigger is never removed", ctx do
+      pipeline = two_then_one(ctx)
+      other = pipeline!(ctx.prod, ctx.prod_user, "Prod only")
+      [runner] = Client.granted_clients(ctx.prod.id)
+
+      trigger!(ctx, other, %{tenant_id: ctx.prod.id, as_client_id: runner.id, name: "prod-own"})
+
+      assert {:ok, %{triggers: %{removed: 1}}} =
+               import!(pipeline_yaml(pipeline), ctx.prod, ctx.prod_user, :overwrite_all)
+
+      assert names(ctx.prod) == ["orders-consumer", "prod-own"]
     end
   end
 

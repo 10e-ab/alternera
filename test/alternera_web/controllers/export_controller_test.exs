@@ -103,6 +103,8 @@ defmodule AlterneraWeb.ExportControllerTest do
                # The built-in Saved environment.
                "environments" => 1,
                "variables" => 0,
+               "usage_plans" => 0,
+               "trusted_issuers" => 0,
                "reverse_sites" => 0,
                "clients" => 0,
                "systems" => 0,
@@ -301,6 +303,54 @@ defmodule AlterneraWeb.ExportControllerTest do
       assert Enum.map(contents.tenant_resources.clients, & &1["display_name"]) == ["erp-client"]
       assert contents.requests == []
       refute Map.has_key?(contents.tenant_resources, :environments)
+    end
+
+    test "the tasks on neither a request nor a system travel with Other tasks", ctx do
+      {:ok, _} = Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Order new laptops"})
+
+      assert select(ctx.admin, ctx.tenant, %{"requests" => [ctx.orders.id]}).work_tasks
+             |> titles() == ["Map the fields"]
+
+      assert select(ctx.admin, ctx.tenant, %{"groups" => ["other_tasks"]}).work_tasks
+             |> titles() == ["Order new laptops"]
+    end
+
+    test "the usage plans and trusted issuers are groups of their own", ctx do
+      plan =
+        Alternera.Accounts.UsagePlan
+        |> Ash.Changeset.for_create(
+          :create,
+          %{tenant_id: ctx.tenant.id, name: "gold", rate_requests: 100, rate_per_seconds: 60},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      Alternera.JwtTestHelpers.create_issuer!(ctx.tenant, %{
+        name: "idp",
+        unmapped_usage_plan_id: plan.id
+      })
+
+      contents = select(ctx.admin, ctx.tenant, %{"groups" => ["usage_plans"]})
+      assert [%{"name" => "gold", "rate_requests" => 100}] = contents.tenant_resources.usage_plans
+      assert (contents.tenant_resources[:trusted_issuers] || []) == []
+
+      contents = select(ctx.admin, ctx.tenant, %{"groups" => ["trusted_issuers"]})
+
+      assert [%{"name" => "idp", "unmapped_usage_plan" => "gold"}] =
+               contents.tenant_resources.trusted_issuers
+
+      assert (contents.tenant_resources[:usage_plans] || []) == []
+
+      # Only a tenant admin reads trusted issuers and JWT subjects.
+      tester = MaskingFixtures.member(ctx.tenant, "test_admin")
+
+      contents =
+        select(tester, ctx.tenant, %{"groups" => ["usage_plans", "trusted_issuers", "clients"]})
+
+      assert [%{"name" => "gold"}] = contents.tenant_resources.usage_plans
+      assert (contents.tenant_resources[:trusted_issuers] || []) == []
+      assert [client] = contents.tenant_resources.clients
+      refute Map.has_key?(client, "jwt_subjects")
     end
 
     test "the clients are left out for an actor who may not read them", ctx do

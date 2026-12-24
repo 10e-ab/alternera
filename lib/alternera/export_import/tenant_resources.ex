@@ -1,9 +1,10 @@
 defmodule Alternera.ExportImport.TenantResources do
   @moduledoc """
   A tenant's reverse sites, environments, variables and clients in an
-  export (format version 17), and its systems and dismissed hosts (format
-  version 19): the documents written for them (`export/1`) and what an
-  import does with a file's (`preview/4`, `apply/6`), for
+  export (format version 17), its systems and dismissed hosts (format
+  version 19), its people (21) and its usage plans and trusted issuers
+  (28): the documents written for them (`export/2`) and what an import
+  does with a file's (`preview/4`, `apply/6`), for
   `ExportImport.Importer`.
 
   Every reference travels by name, never by id, since ids mean nothing in
@@ -29,10 +30,31 @@ defmodule Alternera.ExportImport.TenantResources do
       it from `:secrets` (`"KEY"` for a global one, `"<environment>/KEY"`
       otherwise), keeps the stored one when the tenant has the variable,
       and refuses to create one without a value.
+    * a **usage plan** (`Accounts.UsagePlan`, format version 28) is
+      matched by its `name` and carries its `description` and its limits
+      (`rate_requests`, `rate_per_seconds`, `rate_burst`, `quota_requests`,
+      `quota_period`), a null for one it has not got.
+    * a **trusted issuer** (`Accounts.TrustedIssuer`, format version 28)
+      is matched by its `issuer` (the token's `iss`, unique in a tenant)
+      and carries its `name`, `active`, `kind`, `jwks_url`,
+      `introspection_url`, `introspection_cache_s`, `audiences`, its
+      claims and `accept_unmapped_subjects`, with `unmapped_usage_plan`
+      and `introspection_auth_profile` by name. It holds no secret of its
+      own: the client id and secret an introspection issuer authenticates
+      with are the auth profile's, and auth profiles do not travel. A
+      profile name this tenant has not got is handled as a site's missing
+      name is; an introspection issuer the import would create without
+      its profile cannot exist, so it is left out with a warning and
+      counted failed, as a secret without a value is.
     * a **reverse site** is its settings and `hostnames`, with its usage
       plans, trusted issuers, server certificate and environment by name. A name this
-      tenant has not got is left unset and the preview says so. The client
-      CA bundle (`client_ca_pem`) is a public certificate and travels.
+      tenant has not got is never written: an update keeps what the site
+      has here, a create leaves it unset, and a warning says which (a null
+      still clears it, but for the server certificate, which is absent
+      when the site has none and kept here when the file says null). A list with a name missing is kept whole on an
+      update; a create takes the names that are here. The client
+      CA bundle (`client_ca_pem`) is a public certificate and travels. An
+      update whose document has no `hostnames` keeps the site's.
     * a **system** (`Landscape.ExternalSystem`) is matched by its `key`
       and carries its name, kind, description, lifecycle, criticality, its
       prose (`what_it_is`, `used_for`, `good_to_know`), `run_by`, `requires_yes` and
@@ -43,15 +65,18 @@ defmodule Alternera.ExportImport.TenantResources do
       naming the other one. Its `callers` travel as `%{"client" => name}` or
       `%{"site" => name}`, found by name here when the systems are written
       (after the clients and sites); one not here is left out with a
-      warning, and a file without them leaves them as they are.
+      warning, and a file without them leaves them as they are. An export
+      states `callers` and `endpoints` even when empty, so the last one
+      removed is removed by an update too.
     * a **dismissed host** is its `host`, created when the tenant has not
       dismissed it; the tenant's other dismissed hosts stay.
     * a **person** (`Landscape.Person`, format version 21) is matched by its
       `name` and carries its fields, `stands_in` (another person by name)
       and `parts`, each a `system` by key with its `part`. An update makes
       the person's parts the file's. A login does not travel. A stands-in
-      who is neither here nor earlier in the file is left unset, with a
-      warning; a part in a system that is not here refuses the person.
+      who is neither here nor in the file is not written (an update keeps
+      the one the person has here), with a warning; a part in a system that
+      is neither here nor in the file is left out, with a warning.
     * a system's and a person's **picture** is a `picture` map (`kind`,
       `letters`, `icon`, `colour`, and an uploaded `image` as a data URI),
       `kind: initials` alone for the picture a record starts with. A stated
@@ -60,7 +85,16 @@ defmodule Alternera.ExportImport.TenantResources do
       without the key (a file from before pictures) leaves it as it is.
     * a **client** is matched by its `display_name` and carries its
       access settings, with its reverse sites, usage plan and environment
-      by name. Its
+      by name, a name not here handled as a site's is. Its
+      `jwt_subjects` (`Accounts.ClientJwtSubject`, format version 28) are
+      a list of `issuer` (a trusted issuer's `issuer`) and `subject`: an
+      update makes the client's subjects the file's, written once every
+      client of the group is (`sync_jwt_subjects/4`), so a subject that
+      moves between two clients of the file moves. A subject whose issuer
+      is neither here nor in the file, or that belongs here to a client
+      the file does not name, is handled as a name missing from a list
+      is: an update keeps the client's subjects as they are, a create
+      takes the others, and a warning says which. Its
       credentials do not travel: one created here gets a new username and,
       for password sign-in, a new password; API keys, client certificates
       and reserved addresses are made here.
@@ -83,14 +117,29 @@ defmodule Alternera.ExportImport.TenantResources do
   states are compared and written, a null included: a field it leaves out
   keeps the record's value, so a short hand-written document (the
   command-line client's `apply`) is no change when applied twice. An
-  export states every field. A supplied secret equal to the stored one is
-  no change either.
+  export states every field, a null or an empty list for one that is
+  cleared, so an update clears it in the target too. Six keys are absent
+  rather than null: a secret variable's `value` (it never travels), a
+  global variable's `environment` (half of its key), `builtin` on every
+  environment but the built-in one, and the three that belong to the
+  installation, which say nothing when empty: an environment's
+  `git_branch`, a reverse site's `server_certificate` and a trusted
+  issuer's `introspection_auth_profile` (certificates and auth profiles
+  never travel, and the branch is the one this machine polls). A Dev site
+  without a certificate therefore leaves Prod's alone, and a null for one
+  of the three in a file is read as the key left out. A picture and an endpoint are written
+  whole, so a key they leave out is unset. A supplied secret equal to the
+  stored one is no change either. An unknown `sign_in_methods` or
+  `auth_methods` value is left out with a warning.
+
+  The warnings are in the preview and, after an apply, under `:warnings`
+  in the group's results (the key is absent when there are none).
   A key two records of the tenant share refuses the entry. Records the
   file does not name are left alone.
 
   The groups are written in the order they refer to each other:
-  environments, variables, reverse sites, clients, systems, dismissed
-  hosts, people. The importer writes
+  environments, variables, usage plans, trusted issuers, reverse sites,
+  clients, systems, dismissed hosts, people. The importer writes
   them before the schemas, API definitions and pipelines, which refer to
   sites and clients.
   """
@@ -99,6 +148,7 @@ defmodule Alternera.ExportImport.TenantResources do
   require Logger
 
   alias Alternera.Accounts.Client
+  alias Alternera.Accounts.ClientJwtSubject
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.UsagePlan
@@ -114,6 +164,7 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.Landscape.SystemRole
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
+  alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.Changes.NormalizeEnvironmentSettings
   alias Alternera.Testing.Environment
   alias Alternera.Testing.Variable
@@ -121,6 +172,8 @@ defmodule Alternera.ExportImport.TenantResources do
   @groups [
     :environments,
     :tenant_variables,
+    :usage_plans,
+    :trusted_issuers,
     :reverse_sites,
     :clients,
     :systems,
@@ -131,6 +184,8 @@ defmodule Alternera.ExportImport.TenantResources do
   @resource_types %{
     environments: "environment",
     tenant_variables: "variable",
+    usage_plans: "usage_plan",
+    trusted_issuers: "trusted_issuer",
     reverse_sites: "reverse_site",
     clients: "client",
     systems: "system",
@@ -148,6 +203,14 @@ defmodule Alternera.ExportImport.TenantResources do
                      mail_alert_decided mail_alert_told mail_alert_over mail_request_done)a
   @person_atoms ~w(kind mail_waiting mail_conversation mail_alert_decided mail_alert_told
                     mail_alert_over mail_request_done)a
+
+  @plan_fields ~w(description rate_requests rate_per_seconds rate_burst quota_requests
+                   quota_period)a
+  @plan_atoms ~w(quota_period)a
+
+  @issuer_fields ~w(name active kind jwks_url introspection_url introspection_cache_s audiences
+                     subject_claim scope_claim groups_claim accept_unmapped_subjects)a
+  @issuer_atoms ~w(kind)a
 
   # A new secret with no value is left out rather than refusing the file:
   # the import page has no field for it, and the preview says so.
@@ -168,6 +231,16 @@ defmodule Alternera.ExportImport.TenantResources do
   @user_fields ~w(active auth_methods auth_match groups token_scopes all_reverse_sites
                   allowed_networks test_control_headers relay_client_address
                   pipelines_may_act_as)a
+
+  # What a record names that belongs to the installation it is in and so
+  # says nothing when empty: a reference to something that never travels
+  # (a server certificate, an auth profile) and the branch an environment
+  # polls.
+  @local_fields %{
+    environments: ["git_branch"],
+    trusted_issuers: ["introspection_auth_profile"],
+    reverse_sites: ["server_certificate"]
+  }
 
   @doc "The groups, in the order an import writes them."
   @spec groups() :: [atom()]
@@ -197,6 +270,10 @@ defmodule Alternera.ExportImport.TenantResources do
     do: "#{doc["environment"] || "_global"}__#{doc["key"]}"
 
   def entry_name(:clients, doc), do: to_string(doc["display_name"])
+
+  # A trusted issuer's file is named after its name: its key, the
+  # `issuer`, is usually a URL.
+  def entry_name(:trusted_issuers, doc), do: to_string(doc["name"] || doc["issuer"])
   def entry_name(:systems, doc), do: to_string(doc["key"])
   def entry_name(:dismissed_hosts, doc), do: to_string(doc["host"])
   def entry_name(_group, doc), do: to_string(doc["name"])
@@ -208,14 +285,21 @@ defmodule Alternera.ExportImport.TenantResources do
   sorted by key, or `{:error, message}` (logged). The records are read
   without policies, so the caller says what its actor may have:
   `clients: false` leaves the clients out (an empty group), as
-  their own read policy does for a member below test admin; every member
-  may read the rest.
+  their own read policy does for a member below test admin, and
+  `trusted_issuers: false` the trusted issuers and the clients'
+  `jwt_subjects` (the key is absent, so an import keeps the target's), as
+  theirs do for anyone but a tenant admin; every member may read the
+  rest.
   """
   @spec export(String.t(), keyword()) :: {:ok, %{atom() => [map()]}} | {:error, String.t()}
   def export(tenant_id, opts \\ []) do
+    issuers? = Keyword.get(opts, :trusted_issuers, true)
+
     with {:ok, refs} <- references(tenant_id),
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
+         {:ok, plans} <- read(UsagePlan, tenant_id),
+         {:ok, issuers} <- read_issuers(tenant_id, issuers?),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
          {:ok, users} <- read_clients(tenant_id, Keyword.get(opts, :clients, true)),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
@@ -229,10 +313,13 @@ defmodule Alternera.ExportImport.TenantResources do
          environments: envs |> Enum.map(&environment_doc/1) |> sort(:environments),
          tenant_variables:
            vars |> Enum.map(&variable_doc(&1, env_names)) |> sort(:tenant_variables),
+         usage_plans: plans |> Enum.map(&plan_doc/1) |> sort(:usage_plans),
+         trusted_issuers: issuers |> Enum.map(&issuer_doc(&1, refs)) |> sort(:trusted_issuers),
          reverse_sites: sites |> Enum.map(&site_doc(&1, refs)) |> sort(:reverse_sites),
          clients:
            users
            |> Enum.map(&user_doc(&1, Map.new(sites, fn s -> {s.id, s.name} end), refs))
+           |> Enum.map(&if(issuers?, do: &1, else: Map.delete(&1, "jwt_subjects")))
            |> sort(:clients),
          systems: systems |> Enum.map(&system_doc(&1, env_names, refs)) |> sort(:systems),
          dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts),
@@ -244,6 +331,9 @@ defmodule Alternera.ExportImport.TenantResources do
   defp read_clients(tenant_id, true), do: read(Client, tenant_id)
   defp read_clients(_tenant_id, false), do: {:ok, []}
 
+  defp read_issuers(tenant_id, true), do: read(TrustedIssuer, tenant_id)
+  defp read_issuers(_tenant_id, false), do: {:ok, []}
+
   defp sort(docs, group), do: Enum.sort_by(docs, &key(group, &1))
 
   defp environment_doc(env) do
@@ -253,23 +343,51 @@ defmodule Alternera.ExportImport.TenantResources do
       "color" => env.color,
       "position" => env.position,
       "source" => to_string(env.source || :releases),
-      "settings" => env.settings || %{},
-      "git_branch" => env.git_branch,
-      "builtin" => if(env.builtin, do: true)
+      "settings" => env.settings || %{}
     }
-    |> compact()
+    |> put_local("git_branch", env.git_branch)
+    |> then(&if(env.builtin, do: Map.put(&1, "builtin", true), else: &1))
   end
 
   defp variable_doc(var, env_names) do
-    %{
+    doc = %{
       "key" => var.key,
-      "environment" => if(var.is_global, do: nil, else: Map.get(env_names, var.environment_id)),
       "global" => var.is_global,
       "description" => var.description,
-      "secret" => var.is_secret,
-      "value" => if(var.is_secret, do: nil, else: var.value)
+      "secret" => var.is_secret
     }
-    |> compact()
+
+    # A global variable has no environment and a secret no value: absent,
+    # not null. The environment is half of the variable's key, and a null
+    # value would read as an empty one.
+    doc =
+      if var.is_global,
+        do: doc,
+        else: Map.put(doc, "environment", Map.get(env_names, var.environment_id))
+
+    if var.is_secret, do: doc, else: Map.put(doc, "value", var.value)
+  end
+
+  defp plan_doc(plan) do
+    @plan_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(plan, &1))})
+    |> Map.put("name", plan.name)
+  end
+
+  # Nothing of an issuer is secret: the client id and secret an
+  # introspection issuer authenticates with are its auth profile's, named
+  # here and never carried.
+  defp issuer_doc(issuer, refs) do
+    @issuer_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(issuer, &1))})
+    |> Map.merge(%{
+      "issuer" => issuer.issuer,
+      "unmapped_usage_plan" => Map.get(refs.plan_names, issuer.unmapped_usage_plan_id)
+    })
+    |> put_local(
+      "introspection_auth_profile",
+      Map.get(refs.profile_names, issuer.introspection_auth_profile_id)
+    )
   end
 
   defp site_doc(site, refs) do
@@ -279,7 +397,6 @@ defmodule Alternera.ExportImport.TenantResources do
       "name" => site.name,
       "hostnames" => Enum.sort(site.hostnames || []),
       "key_exchange_client" => to_string(site.key_exchange_client || :tenant),
-      "server_certificate" => Map.get(refs.certificate_names, site.server_certificate_id),
       "default_usage_plan" => Map.get(refs.plan_names, site.default_usage_plan_id),
       "anonymous_usage_plan" => Map.get(refs.plan_names, site.anonymous_usage_plan_id),
       "environment" => Map.get(refs.env_names, site.environment_id),
@@ -290,7 +407,26 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Enum.reject(&is_nil/1)
         |> Enum.sort()
     })
-    |> compact()
+    |> put_local(
+      "server_certificate",
+      Map.get(refs.certificate_names, site.server_certificate_id)
+    )
+  end
+
+  # What belongs to the installation (`@local_fields`): stated when the
+  # record has it, absent when it has none. A null would say "the target
+  # has none either", and the source cannot know that: a Dev site without
+  # a server certificate says nothing about the one Prod's site has.
+  defp put_local(doc, _field, nil), do: doc
+  defp put_local(doc, field, value), do: Map.put(doc, field, value)
+
+  # A null for one of them in a file (one written before they were left
+  # out, or by hand) is read as the key left out: the target keeps its
+  # value.
+  defp keep_local(doc, group) do
+    Enum.reduce(Map.get(@local_fields, group, []), doc, fn field, doc ->
+      if is_map_key(doc, field) and is_nil(doc[field]), do: Map.delete(doc, field), else: doc
+    end)
   end
 
   defp user_doc(user, site_names, refs) do
@@ -300,6 +436,7 @@ defmodule Alternera.ExportImport.TenantResources do
       "display_name" => user.display_name,
       "usage_plan" => Map.get(refs.plan_names, user.usage_plan_id),
       "environment" => Map.get(refs.env_names, user.environment_id),
+      "jwt_subjects" => Map.get(refs.client_subjects, user.id, []),
       "reverse_sites" =>
         user.reverse_site_ids
         |> List.wrap()
@@ -307,7 +444,6 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Enum.reject(&is_nil/1)
         |> Enum.sort()
     })
-    |> compact()
   end
 
   defp system_doc(system, env_names, refs) do
@@ -323,18 +459,16 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Enum.map(&endpoint_doc(&1, env_names))
         |> Enum.sort_by(&{&1["host_pattern"], &1["environment"] || ""})
     })
-    |> compact()
   end
 
   # A system's clients and sites by name, clients first; one whose record
-  # is gone is left out.
+  # is gone is left out. None is an empty list, so a system whose last
+  # caller was removed loses it on an update too.
   defp caller_docs(callers, refs) do
     docs =
       for caller <- List.wrap(callers), doc = caller_doc(caller, refs), doc != nil, do: doc
 
-    if docs == [],
-      do: nil,
-      else: Enum.sort_by(docs, &{Map.has_key?(&1, "site"), &1["client"] || &1["site"]})
+    Enum.sort_by(docs, &{Map.has_key?(&1, "site"), &1["client"] || &1["site"]})
   end
 
   defp caller_doc("client:" <> id, refs),
@@ -380,7 +514,6 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Enum.map(&%{"system" => &1.external_system.key, "part" => to_string(&1.part)})
         |> Enum.sort_by(& &1["system"])
     })
-    |> compact()
   end
 
   defp plain(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
@@ -388,7 +521,10 @@ defmodule Alternera.ExportImport.TenantResources do
   defp plain(values) when is_list(values), do: Enum.map(values, &plain/1)
   defp plain(value), do: value
 
-  # Absent rather than null or empty: the file then says only what is set.
+  # Only for a document that is written whole (a picture, an endpoint),
+  # where a key left out is unset. A record's own document states every
+  # field, null and empty included: a field left out keeps the target's
+  # value, so a cleared one would never travel.
   defp compact(doc),
     do: doc |> Enum.reject(fn {_k, v} -> v in [nil, []] end) |> Map.new()
 
@@ -398,6 +534,7 @@ defmodule Alternera.ExportImport.TenantResources do
   @spec key(atom(), map()) :: term()
   def key(:tenant_variables, doc), do: {doc["environment"], doc["key"]}
   def key(:clients, doc), do: doc["display_name"]
+  def key(:trusted_issuers, doc), do: doc["issuer"]
   def key(:systems, doc), do: doc["key"]
   def key(:dismissed_hosts, doc), do: doc["host"]
   def key(_group, doc), do: doc["name"]
@@ -425,7 +562,8 @@ defmodule Alternera.ExportImport.TenantResources do
           {map(), [map()], [String.t()], [String.t()], [map()]}
   def preview(docs, tenant_id, mode, opts \\ []) do
     actor = Keyword.get(opts, :actor)
-    {docs, left_out} = readable_groups(docs, actor, tenant_id)
+    {docs, left_out} = readable_groups(docs, actor, tenant_id, "preview")
+    left_out = Enum.map(left_out, &elem(&1, 1))
     secrets = trusted_secrets(Keyword.get(opts, :secrets, %{}), actor, tenant_id)
 
     if Enum.all?(@groups, &(Map.get(docs, &1, []) == [])) do
@@ -438,23 +576,60 @@ defmodule Alternera.ExportImport.TenantResources do
     end
   end
 
-  # The clients a preview compares are read without policies, and a
-  # change's diff shows each stored value: for an actor who may not read
+  # The clients a preview or an apply compares are read without policies,
+  # and a change's diff shows each stored value, as an apply's counts and
+  # refusals answer what the tenant holds: for an actor who may not read
   # clients (`Accounts.Client`: tenant admins and test admins, as the
-  # exports judge it) the file's clients are left out of the preview.
-  defp readable_groups(docs, actor, tenant_id) do
+  # exports judge it) the file's clients are left out of both (`what`
+  # names which). `{docs, [{group, line}]}`.
+  defp readable_groups(docs, actor, tenant_id, what) do
     if Map.get(docs, :clients, []) != [] and not trusted?(actor, tenant_id) do
       Logger.warning(
-        "Import preview: the file's clients are left out for an actor who may not read clients " <>
-          "in tenant #{tenant_id}"
+        "Import #{what}: the file's clients are left out for an actor who may not read " <>
+          "clients in tenant #{tenant_id}"
       )
 
       {Map.delete(docs, :clients),
        [
-         "The file's clients are left out of the preview: a tenant admin or test admin reads clients."
+         {:clients,
+          "The file's clients are left out of the #{what}: a tenant admin or test admin " <>
+            "reads clients."}
        ]}
     else
       {docs, []}
+    end
+    |> admin_groups(actor, tenant_id, what)
+  end
+
+  # The same for what only a tenant admin reads (`Accounts.TrustedIssuer`,
+  # `Accounts.ClientJwtSubject`): the file's trusted issuers and its
+  # clients' JWT subjects are left out of anyone else's preview and apply.
+  defp admin_groups({docs, left_out}, actor, tenant_id, what) do
+    issuers? = Map.get(docs, :trusted_issuers, []) != []
+    subjects? = docs |> Map.get(:clients, []) |> Enum.any?(&is_map_key(&1, "jwt_subjects"))
+
+    if (issuers? or subjects?) and not admin?(actor, tenant_id) do
+      Logger.warning(
+        "Import #{what}: the file's trusted issuers and JWT subjects are left out for an " <>
+          "actor who is no tenant admin of tenant #{tenant_id}"
+      )
+
+      docs =
+        docs
+        |> Map.delete(:trusted_issuers)
+        |> Map.update(:clients, [], fn clients ->
+          Enum.map(clients, &Map.delete(&1, "jwt_subjects"))
+        end)
+
+      {docs,
+       left_out ++
+         [
+           {:trusted_issuers,
+            "The file's trusted issuers and its clients' JWT subjects are left out of the " <>
+              "#{what}: a tenant admin reads them."}
+         ]}
+    else
+      {docs, left_out}
     end
   end
 
@@ -478,6 +653,15 @@ defmodule Alternera.ExportImport.TenantResources do
     end
   end
 
+  @doc """
+  Whether `actor` may read `tenant_id`'s clients (`Accounts.Client`: a
+  tenant admin or a test admin; no actor and the system actor may): what
+  the preview and the apply leave out for anyone else, and what
+  `ApiDefinitionImport.preview/5` is told.
+  """
+  @spec reads_clients?(term(), String.t()) :: boolean()
+  def reads_clients?(actor, tenant_id), do: trusted?(actor, tenant_id)
+
   # No actor is an import the proxy runs itself.
   defp trusted?(nil, _tenant_id), do: true
   defp trusted?(%{system: true}, _tenant_id), do: true
@@ -485,14 +669,26 @@ defmodule Alternera.ExportImport.TenantResources do
   defp trusted?(actor, tenant_id),
     do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
 
+  defp admin?(nil, _tenant_id), do: true
+  defp admin?(%{system: true}, _tenant_id), do: true
+  defp admin?(actor, tenant_id), do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin])
+
   defp do_preview(docs, tenant_id, mode, secrets) do
     with {:ok, stored} <- stored(tenant_id),
          {:ok, refs} <- references(tenant_id) do
-      # The file's own environments and sites count as present: the import
-      # writes them before what refers to them.
+      # The file's own environments, plans, issuers and sites count as
+      # present: the import writes them before what refers to them.
       refs = %{
         refs
         | env_ids: Map.merge(names_in(docs, :environments), refs.env_ids),
+          plan_ids: Map.merge(names_in(docs, :usage_plans), refs.plan_ids),
+          issuer_ids: Map.merge(names_in(docs, :trusted_issuers), refs.issuer_ids),
+          issuer_values:
+            docs
+            |> Map.get(:trusted_issuers, [])
+            |> Map.new(&{&1["issuer"], :in_file})
+            |> Map.merge(refs.issuer_values),
+          file_clients: file_clients(Map.get(docs, :clients, []), mode),
           site_ids: Map.merge(names_in(docs, :reverse_sites), refs.site_ids),
           client_ids:
             docs
@@ -507,9 +703,10 @@ defmodule Alternera.ExportImport.TenantResources do
           person_ids: Map.merge(names_in(docs, :people), refs.person_ids)
       }
 
-      results =
-        Enum.map(@groups, fn group ->
-          {group, plan(group, Map.get(docs, group, []), stored[group], refs, mode, secrets)}
+      {results, _refs} =
+        Enum.map_reduce(@groups, refs, fn group, refs ->
+          plan = plan(group, Map.get(docs, group, []), stored[group], refs, mode, secrets)
+          {{group, plan}, without_refused(refs, group, plan, docs)}
         end)
 
       summary =
@@ -529,7 +726,11 @@ defmodule Alternera.ExportImport.TenantResources do
               resource_type: @resource_types[group],
               name: label(group, key(group, doc)),
               action: if(existing, do: :update, else: :create),
-              diff: if(existing, do: diff(doc, existing.doc), else: %{}),
+              diff:
+                if(existing,
+                  do: diff(without_missing(group, doc, refs), existing.doc),
+                  else: %{}
+                ),
               errors: []
             }
           end)
@@ -540,7 +741,7 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Enum.flat_map(fn {group, plan} ->
           Enum.map(plan.refused, fn {name, reason} -> {group, name, reason} end)
         end)
-        |> Enum.split_with(fn {_group, _name, reason} -> reason == @no_secret end)
+        |> Enum.split_with(fn {_group, _name, reason} -> left_out?(reason) end)
 
       errors =
         Enum.map(refused, fn {group, name, reason} ->
@@ -548,24 +749,95 @@ defmodule Alternera.ExportImport.TenantResources do
         end)
 
       unsupplied =
-        Enum.map(unsupplied, fn {_group, name, _reason} ->
-          "variable #{name} is a secret and the file carries no value: it is left out " <>
-            "unless a value is supplied"
+        Enum.map(unsupplied, fn
+          {group, name, {:left_out, reason}} ->
+            "#{@resource_types[group]} #{name}: #{reason}"
+
+          {_group, name, _reason} ->
+            "variable #{name} is a secret and the file carries no value: it is left out " <>
+              "unless a value is supplied"
         end)
 
       warnings =
         Enum.flat_map(results, fn {group, plan} ->
-          Enum.flat_map(plan.write, fn {doc, _attrs, _existing, warnings} ->
-            Enum.map(
-              warnings,
-              &"#{@resource_types[group]} #{label(group, key(group, doc))}: #{&1}"
-            )
-          end)
+          Enum.map(plan_warnings(group, plan), &"#{@resource_types[group]} #{&1}")
         end) ++ unsupplied ++ duplicate_warnings(docs)
 
       {summary, changes, errors, warnings, secret_items(docs, stored, secrets)}
     else
       {:error, message} -> {empty_summary(), [], [message], [], []}
+    end
+  end
+
+  # What the import leaves out, with a warning and counted failed, rather
+  # than refusing the file: a new secret with no value, a new
+  # introspection issuer whose auth profile is not here.
+  defp left_out?(reason), do: reason == @no_secret or match?({:left_out, _}, reason)
+
+  defp reason_text({:left_out, text}), do: text
+  defp reason_text(text), do: text
+
+  # The file's issuers a plan does not write no longer count as present
+  # for the sites and clients planned after them.
+  defp without_refused(refs, :trusted_issuers, %{refused: [_ | _] = refused}, docs) do
+    labels = MapSet.new(refused, &elem(&1, 0))
+
+    gone =
+      for doc <- Map.get(docs, :trusted_issuers, []),
+          label(:trusted_issuers, key(:trusted_issuers, doc)) in labels,
+          do: doc
+
+    drop = fn ids, field ->
+      Enum.reduce(gone, ids, fn doc, ids ->
+        if Map.get(ids, doc[field]) == :in_file, do: Map.delete(ids, doc[field]), else: ids
+      end)
+    end
+
+    %{
+      refs
+      | issuer_ids: drop.(refs.issuer_ids, "name"),
+        issuer_values: drop.(refs.issuer_values, "issuer")
+    }
+  end
+
+  defp without_refused(refs, _group, _plan, _docs), do: refs
+
+  # `%{display name => the subjects the file's client holds once written |
+  # :kept}`: what a subject's owner here gives up. `:kept` for a client
+  # whose subjects the import does not touch: under Create only (the
+  # owner is here, so it is skipped) and for a document without
+  # `jwt_subjects`. The last document of a name wins, as in the plan.
+  defp file_clients(docs, mode),
+    do: Map.new(docs, &{&1["display_name"], file_subjects(&1, mode)})
+
+  defp file_subjects(_doc, :create_only), do: :kept
+
+  defp file_subjects(%{"jwt_subjects" => subjects}, _mode) when is_list(subjects),
+    do:
+      for(
+        %{"issuer" => issuer, "subject" => subject} <- subjects,
+        into: MapSet.new(),
+        do: {issuer, subject}
+      )
+
+  defp file_subjects(%{"jwt_subjects" => nil}, _mode), do: MapSet.new()
+  defp file_subjects(_doc, _mode), do: :kept
+
+  # Whether the file's write of `owner` gives `{issuer, subject}` up.
+  defp gives_up?(refs, owner, issuer, subject) do
+    case Map.get(refs.file_clients, owner) do
+      %MapSet{} = held -> not MapSet.member?(held, {issuer, subject})
+      _kept_or_not_in_file -> false
+    end
+  end
+
+  # `"<label>: <warning>"` for every record the plan writes, and for an
+  # unchanged one that names something the tenant has not got.
+  defp plan_warnings(group, plan) do
+    written = Enum.map(plan.write, fn {doc, _attrs, _existing, warnings} -> {doc, warnings} end)
+
+    for {doc, warnings} <- written ++ plan.notes, warning <- warnings do
+      "#{label(group, key(group, doc))}: #{warning}"
     end
   end
 
@@ -616,12 +888,22 @@ defmodule Alternera.ExportImport.TenantResources do
   @doc """
   Writes the file's groups (`docs`) under `mode` as `actor`, counting into
   `results`, one group at a time in `groups/0` order so each finds what
-  the one before wrote. `secrets` holds the secret variables' values by
+  the one before wrote. What `preview/4` leaves out for `actor` (the
+  clients, the trusted issuers and JWT subjects) is left out here too,
+  with the same line under the group's `:warnings`. `secrets` holds the secret variables' values by
   `label/2` name.
   """
   @spec apply(map(), map(), String.t(), atom(), term(), map()) :: map()
   def apply(results, docs, tenant_id, mode, actor, secrets \\ %{}) do
     secrets = trusted_secrets(secrets || %{}, actor, tenant_id)
+    # What the preview withholds from this actor is not planned either:
+    # the plan's counts and refusals would answer it.
+    {docs, left_out} = readable_groups(docs, actor, tenant_id, "import")
+
+    results =
+      Enum.reduce(left_out, results, fn {group, line}, acc ->
+        Map.update(acc, group, put_warnings(@empty_group, [line]), &put_warnings(&1, [line]))
+      end)
 
     Enum.reduce(@groups, results, fn group, acc ->
       case Map.get(docs, group, []) do
@@ -635,18 +917,33 @@ defmodule Alternera.ExportImport.TenantResources do
     with {:ok, stored} <- stored(tenant_id),
          {:ok, refs} <- references(tenant_id) do
       refs =
-        if group == :people,
-          do: %{
+        case group do
+          :people ->
+            %{
+              refs
+              | person_ids: Map.merge(names_in(%{people: entries}, :people), refs.person_ids)
+            }
+
+          :clients ->
+            %{refs | file_clients: file_clients(entries, mode)}
+
+          _ ->
             refs
-            | person_ids: Map.merge(names_in(%{people: entries}, :people), refs.person_ids)
-          },
-          else: refs
+        end
 
       plan = plan(group, entries, stored[group], refs, mode, secrets)
-      refused = Enum.map(plan.refused, fn {name, reason} -> "#{name}: #{reason}" end)
+
+      refused =
+        Enum.map(plan.refused, fn {name, reason} -> "#{name}: #{reason_text(reason)}" end)
+
+      warnings = plan_warnings(group, plan)
 
       if refused != [],
         do: Logger.warning("Import: #{group} refused: #{Enum.join(refused, "; ")}")
+
+      if warnings != [],
+        do:
+          Logger.warning("Import: #{group} in tenant #{tenant_id}: #{Enum.join(warnings, "; ")}")
 
       results =
         update_in(results, [group], fn g ->
@@ -657,31 +954,39 @@ defmodule Alternera.ExportImport.TenantResources do
               failed: g.failed + length(refused),
               errors: g.errors ++ refused
           }
+          |> put_warnings(warnings)
         end)
 
       opts = write_opts(tenant_id, actor)
 
-      plan.write
-      |> Enum.reduce(results, fn {doc, attrs, existing, _warnings}, acc ->
-        name = label(group, key(group, doc))
+      {results, written} =
+        Enum.reduce(plan.write, {results, []}, fn {doc, attrs, existing, _warnings} = entry,
+                                                  {acc, written} ->
+          name = label(group, key(group, doc))
 
-        case write(group, attrs, existing, opts) do
-          {:ok, _record} ->
-            count = if existing, do: :updated, else: :created
-            update_in(acc, [group, count], &(&1 + 1))
+          case write(group, attrs, existing, opts) do
+            {:ok, _record} ->
+              count = if existing, do: :updated, else: :created
+              {update_in(acc, [group, count], &(&1 + 1)), [entry | written]}
 
-          {:error, error} ->
-            Logger.error(
-              "Import: could not write #{@resource_types[group]} #{name} in tenant " <>
-                "#{tenant_id}: #{inspect(error)}"
-            )
+            {:error, error} ->
+              Logger.error(
+                "Import: could not write #{@resource_types[group]} #{name} in tenant " <>
+                  "#{tenant_id}: #{inspect(error)}"
+              )
 
-            update_in(acc, [group], fn g ->
-              %{g | failed: g.failed + 1, errors: g.errors ++ ["#{name}: #{message(error)}"]}
-            end)
-        end
-      end)
+              acc =
+                update_in(acc, [group], fn g ->
+                  %{g | failed: g.failed + 1, errors: g.errors ++ ["#{name}: #{message(error)}"]}
+                end)
+
+              {acc, written}
+          end
+        end)
+
+      results
       |> set_stands_in(group, plan.write, opts)
+      |> sync_jwt_subjects(group, Enum.reverse(written), opts)
     else
       {:error, message} ->
         update_in(results, [group], fn g ->
@@ -689,6 +994,12 @@ defmodule Alternera.ExportImport.TenantResources do
         end)
     end
   end
+
+  # A group's results carry `:warnings` only when it has some.
+  defp put_warnings(group_results, []), do: group_results
+
+  defp put_warnings(group_results, warnings),
+    do: Map.update(group_results, :warnings, warnings, &(&1 ++ warnings))
 
   # The stand-ins the file adds itself, once every person of the group is
   # written: each is looked up by name and set where it differs.
@@ -735,6 +1046,203 @@ defmodule Alternera.ExportImport.TenantResources do
     end
   end
 
+  # The clients' JWT subjects made the file's, once every client of the
+  # group is written: every subject a client no longer has is removed
+  # before any is added, so one that moves between two clients of the file
+  # is free when its new client takes it. A client whose additions cannot
+  # all be made (a subject another client still holds once the removals
+  # are done, an issuer that is not here) is left out whole, its own
+  # removals included, and so are those that waited for a subject it then
+  # keeps (`settle_subjects/2`); what is left is written in one
+  # transaction, so a client never loses the subjects it had to an
+  # addition that fails.
+  defp sync_jwt_subjects(results, :clients, written, opts) do
+    pending =
+      for {doc, %{jwt_subjects: wanted}, _existing, _w} <- written, is_list(wanted) do
+        {doc["display_name"], wanted}
+      end
+
+    with [_ | _] <- pending,
+         {:ok, clients} <- read(Client, opts[:tenant]),
+         {:ok, issuers} <- read(TrustedIssuer, opts[:tenant]),
+         {:ok, subjects} <- read(ClientJwtSubject, opts[:tenant]) do
+      client_ids = unique_ids(clients, :display_name)
+      issuer_ids = Map.new(issuers, &{&1.issuer, &1.id})
+
+      pending =
+        for {name, wanted} <- pending, client_id = client_ids[name], client_id != nil do
+          wanted = for {issuer, subject} <- wanted, do: {issuer, issuer_ids[issuer], subject}
+          {name, client_id, wanted}
+        end
+
+      {writes, blocked} = settle_subjects(pending, subjects)
+
+      blocked
+      |> Enum.reduce(results, fn {name, subject, reason}, acc ->
+        subject_result({:error, reason}, acc, name, subject)
+      end)
+      |> write_subjects(writes, opts)
+    else
+      [] ->
+        results
+
+      {:error, message} ->
+        update_in(results, [:clients], fn g -> %{g | errors: g.errors ++ [message]} end)
+    end
+  end
+
+  defp sync_jwt_subjects(results, _group, _written, _opts), do: results
+
+  # `{[{name, client id, removed records, added {issuer id, subject}}],
+  # [{name, subject, reason}]}`: each client's removals and additions, and
+  # the first addition that cannot be made of each client left out. A
+  # client left out keeps its subjects, which may block another: settled
+  # again without it until none is left out.
+  defp settle_subjects(pending, subjects, blocked \\ []) do
+    writes = Enum.map(pending, &subject_write(&1, subjects))
+
+    removed =
+      for {_name, _client_id, removed, _added} <- writes, record <- removed, into: MapSet.new() do
+        record.id
+      end
+
+    # What is held once the removals are done, and by which client.
+    held =
+      for record <- subjects, not MapSet.member?(removed, record.id), into: %{} do
+        {{record.trusted_issuer_id, record.subject}, record.client_id}
+      end
+
+    case Enum.flat_map(writes, &subject_conflict(&1, held, writes)) do
+      [] ->
+        {writes, Enum.reverse(blocked)}
+
+      conflicts ->
+        names = MapSet.new(conflicts, &elem(&1, 0))
+
+        pending
+        |> Enum.reject(fn {name, _client_id, _wanted} -> MapSet.member?(names, name) end)
+        |> settle_subjects(subjects, Enum.reverse(conflicts, blocked))
+    end
+  end
+
+  defp subject_write({name, client_id, wanted}, subjects) do
+    have = Enum.filter(subjects, &(&1.client_id == client_id))
+    keep = MapSet.new(wanted, fn {_issuer, id, subject} -> {id, subject} end)
+    held = MapSet.new(have, &{&1.trusted_issuer_id, &1.subject})
+
+    removed =
+      Enum.reject(have, &MapSet.member?(keep, {&1.trusted_issuer_id, &1.subject}))
+
+    added =
+      for {issuer, issuer_id, subject} <- wanted,
+          not MapSet.member?(held, {issuer_id, subject}),
+          uniq: true,
+          do: {issuer, issuer_id, subject}
+
+    {name, client_id, removed, added}
+  end
+
+  # The first addition of a client that cannot be made, none when all can.
+  defp subject_conflict({name, client_id, _removed, added}, held, writes) do
+    added
+    |> Enum.find_value(fn {issuer, issuer_id, subject} ->
+      cond do
+        is_nil(issuer_id) ->
+          {name, subject, "its trusted issuer #{inspect(issuer)} is not here"}
+
+        Map.has_key?(held, {issuer_id, subject}) ->
+          {name, subject, "another client here still has it"}
+
+        taken_twice?(writes, client_id, {issuer_id, subject}) ->
+          {name, subject, "another client of the file takes it too"}
+
+        true ->
+          nil
+      end
+    end)
+    |> case do
+      nil -> []
+      {name, subject, reason} -> [{name, subject, reason <> ": its JWT subjects are kept"}]
+    end
+  end
+
+  defp taken_twice?(writes, client_id, {issuer_id, subject}) do
+    Enum.any?(writes, fn {_name, other, _removed, added} ->
+      other != client_id and
+        Enum.any?(added, fn {_issuer, id, s} -> {id, s} == {issuer_id, subject} end)
+    end)
+  end
+
+  # Every removal, then every addition, in one transaction: a failure
+  # (logged) undoes them all, and is listed under the client it was of.
+  defp write_subjects(results, writes, opts) do
+    removals = for {name, _id, removed, _added} <- writes, record <- removed, do: {name, record}
+
+    additions =
+      for {name, client_id, _removed, added} <- writes,
+          {_issuer, issuer_id, subject} <- added,
+          do: {name, client_id, issuer_id, subject}
+
+    Alternera.Repo.transaction(fn ->
+      with :ok <- each_ok(removals, &remove_subject(&1, opts)),
+           :ok <- each_ok(additions, &add_subject(&1, opts)) do
+        :ok
+      else
+        {:error, failed} -> Alternera.Repo.rollback(failed)
+      end
+    end)
+    |> case do
+      {:ok, :ok} ->
+        results
+
+      {:error, {name, subject, error}} ->
+        {:error, error}
+        |> subject_result(results, name, subject)
+        |> update_in([:clients, :errors], fn errors ->
+          errors ++ ["No JWT subject of the file's clients was written."]
+        end)
+
+      {:error, error} ->
+        Logger.error("Import: could not write the clients' JWT subjects: #{inspect(error)}")
+
+        update_in(results, [:clients, :errors], fn errors ->
+          errors ++ ["The clients' JWT subjects were not written: #{message(error)}"]
+        end)
+    end
+  end
+
+  defp remove_subject({name, record}, opts) do
+    case record |> Ash.Changeset.for_destroy(:destroy, %{}, opts) |> Ash.destroy() do
+      :ok -> :ok
+      {:error, error} -> {:error, {name, record.subject, error}}
+    end
+  end
+
+  defp add_subject({name, client_id, issuer_id, subject}, opts) do
+    attrs = %{
+      client_id: client_id,
+      trusted_issuer_id: issuer_id,
+      tenant_id: opts[:tenant],
+      subject: subject
+    }
+
+    case ClientJwtSubject |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create() do
+      {:ok, _record} -> :ok
+      {:error, error} -> {:error, {name, subject, error}}
+    end
+  end
+
+  defp subject_result({:error, error}, results, name, subject) do
+    Logger.error(
+      "Import: could not write the JWT subject #{inspect(subject)} of client #{name}: " <>
+        inspect(error)
+    )
+
+    update_in(results, [:clients], fn g ->
+      %{g | errors: g.errors ++ ["#{name}: JWT subject #{inspect(subject)}: #{message(error)}"]}
+    end)
+  end
+
   defp write_opts(tenant_id, nil), do: [tenant: tenant_id, authorize?: false]
   defp write_opts(tenant_id, actor), do: [tenant: tenant_id, actor: actor]
 
@@ -747,10 +1255,21 @@ defmodule Alternera.ExportImport.TenantResources do
   defp write(:reverse_sites, attrs, nil, opts),
     do: ReverseSite |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
 
-  defp write(:clients, attrs, nil, opts) do
-    Client
+  defp write(:usage_plans, attrs, nil, opts) do
+    UsagePlan
     |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, opts[:tenant]), opts)
     |> Ash.create()
+  end
+
+  defp write(:trusted_issuers, attrs, nil, opts) do
+    TrustedIssuer
+    |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, opts[:tenant]), opts)
+    |> Ash.create()
+  end
+
+  defp write(:clients, attrs, nil, opts) do
+    attrs = attrs |> Map.delete(:jwt_subjects) |> Map.put(:tenant_id, opts[:tenant])
+    Client |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
   end
 
   defp write(:systems, attrs, nil, opts),
@@ -899,23 +1418,26 @@ defmodule Alternera.ExportImport.TenantResources do
   # What an update action does not accept.
   defp update_drops(:environments), do: [:tenant_id]
   defp update_drops(:tenant_variables), do: [:tenant_id]
-  defp update_drops(:clients), do: [:tenant_id]
+  defp update_drops(:clients), do: [:tenant_id, :jwt_subjects]
   defp update_drops(_group), do: []
 
+  defp message(error) when is_binary(error), do: error
   defp message(error) when is_exception(error), do: ErrorMessage.human(error)
   defp message(error), do: inspect(error)
 
   # ---- Planning ----------------------------------------------------------------
 
   # `%{write: [{doc, attrs, existing | nil, warnings}], unchanged: [doc],
-  # skipped: [doc], refused: [{label, reason}]}`.
+  # skipped: [doc], refused: [{label, reason}], notes: [{doc, warnings}]}`,
+  # `notes` the warnings of unchanged records.
   defp plan(group, entries, stored, refs, mode, secrets) do
     entries
     |> in_file_order(group)
+    |> Enum.map(&keep_local(&1, group))
     |> Enum.reverse()
     |> Enum.uniq_by(&key(group, &1))
     |> Enum.reverse()
-    |> Enum.reduce(%{write: [], unchanged: [], skipped: [], refused: []}, fn doc, acc ->
+    |> Enum.reduce(empty_plan(), fn doc, acc ->
       name = label(group, key(group, doc))
 
       case stored_for(group, doc, stored, entries) do
@@ -933,6 +1455,8 @@ defmodule Alternera.ExportImport.TenantResources do
     |> check_hostnames(group, refs)
   end
 
+  defp empty_plan, do: %{write: [], unchanged: [], skipped: [], refused: [], notes: []}
+
   # Environments are written in the order the file gives (`position`, one
   # without it last), so new ones arrive in that order; the position itself
   # stays the target's, and is dropped before anything is compared. The
@@ -948,6 +1472,22 @@ defmodule Alternera.ExportImport.TenantResources do
       end
     end)
     |> Enum.map(&(&1 |> Map.delete("position") |> canonical_settings()))
+  end
+
+  # A client's subjects as `issuer` and `subject` alone, so a hand-written
+  # entry with another key compares equal to what its import stored.
+  defp in_file_order(entries, :clients) do
+    Enum.map(entries, fn
+      %{"jwt_subjects" => subjects} = doc when is_list(subjects) ->
+        Map.put(
+          doc,
+          "jwt_subjects",
+          Enum.map(subjects, &if(is_map(&1), do: Map.take(&1, ["issuer", "subject"]), else: &1))
+        )
+
+      doc ->
+        doc
+    end)
   end
 
   defp in_file_order(entries, _group), do: entries
@@ -977,8 +1517,13 @@ defmodule Alternera.ExportImport.TenantResources do
       existing != nil and mode == :create_only ->
         %{acc | skipped: [doc | acc.skipped]}
 
-      unchanged?(doc, existing, supplied) ->
-        %{acc | unchanged: [doc | acc.unchanged]}
+      # A name the tenant has not got changes nothing here (`references/5`),
+      # so it is no difference either: the record's warning still says so.
+      unchanged?(without_missing(group, doc, refs), existing, supplied) ->
+        {_attrs, warnings} = references(%{}, group, doc, existing, refs)
+        warnings = warnings ++ subject_warnings(group, doc, existing, refs)
+        notes = if warnings == [], do: acc.notes, else: [{doc, warnings} | acc.notes]
+        %{acc | unchanged: [doc | acc.unchanged], notes: notes}
 
       true ->
         plan_write(acc, group, doc, existing, refs, supplied, name)
@@ -1166,12 +1711,14 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp valid_key?(:tenant_variables, doc), do: present?(doc["key"])
   defp valid_key?(:clients, doc), do: present?(doc["display_name"])
+  defp valid_key?(:trusted_issuers, doc), do: present?(doc["issuer"])
   defp valid_key?(:systems, doc), do: present?(doc["key"])
   defp valid_key?(:dismissed_hosts, doc), do: present?(doc["host"])
   defp valid_key?(_group, doc), do: present?(doc["name"])
 
   defp key_field(:tenant_variables), do: "key"
   defp key_field(:clients), do: "display_name"
+  defp key_field(:trusted_issuers), do: "issuer"
   defp key_field(:systems), do: "key"
   defp key_field(:dismissed_hosts), do: "host"
   defp key_field(_group), do: "name"
@@ -1209,45 +1756,52 @@ defmodule Alternera.ExportImport.TenantResources do
     end
   end
 
-  defp attrs(:reverse_sites, doc, _existing, refs, _supplied) do
-    with {:ok, fields} <- typed_fields(doc, @site_fields, @site_atoms),
-         hostnames when is_list(hostnames) and hostnames != [] <- doc["hostnames"] do
-      {cert, w1} = lookup(refs.certificate_ids, doc["server_certificate"], "server certificate")
-      {plan, w2} = lookup(refs.plan_ids, doc["default_usage_plan"], "usage plan")
-      {anon, w3} = lookup(refs.plan_ids, doc["anonymous_usage_plan"], "usage plan")
-      {issuers, w4} = lookup_all(refs.issuer_ids, doc["trusted_issuers"], "trusted issuer")
-      {env, w5} = lookup(refs.env_ids, doc["environment"], "environment")
+  defp attrs(:usage_plans, doc, _existing, _refs, _supplied) do
+    with {:ok, fields, _unknown} <- typed_fields(doc, @plan_fields, @plan_atoms) do
+      {:ok, Map.put(fields, :name, doc["name"]), []}
+    end
+  end
 
-      attrs =
+  defp attrs(:trusted_issuers, doc, existing, refs, _supplied) do
+    with {:ok, fields, _unknown} <- typed_fields(doc, @issuer_fields, @issuer_atoms) do
+      {attrs, warnings} =
         fields
-        |> Map.merge(%{name: doc["name"], hostnames: Enum.map(hostnames, &to_string/1)})
-        |> follow_tenant()
-        |> stated(doc,
-          server_certificate: {:server_certificate_id, cert},
-          default_usage_plan: {:default_usage_plan_id, plan},
-          anonymous_usage_plan: {:anonymous_usage_plan_id, anon},
-          trusted_issuers: {:trusted_issuer_ids, issuers},
-          environment: {:environment_id, env}
-        )
+        |> Map.put(:issuer, doc["issuer"])
+        |> references(:trusted_issuers, doc, existing, refs)
 
-      {:ok, attrs, w1 ++ w2 ++ w3 ++ w4 ++ w5}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, "it has no hostnames"}
+      # An introspection issuer cannot exist without its auth profile
+      # (`Validations.IssuerKind`), and auth profiles do not travel: a new
+      # one whose profile is not here is left out, not written half.
+      if existing == nil and Map.get(attrs, :kind) == :introspection and
+           Map.get(attrs, :introspection_auth_profile_id) in [nil, :in_file] do
+        {:error,
+         {:left_out,
+          "it is checked by introspection and its auth profile " <>
+            "#{inspect(doc["introspection_auth_profile"])} is not here: it is left out. " <>
+            "Add the auth profile, which holds a secret and does not travel, and import again"}}
+      else
+        {:ok, attrs, warnings}
+      end
+    end
+  end
+
+  defp attrs(:reverse_sites, doc, existing, refs, _supplied) do
+    with {:ok, fields, unknown} <- typed_fields(doc, @site_fields, @site_atoms),
+         {:ok, hostnames} <- site_hostnames(doc, existing) do
+      {attrs, warnings} =
+        fields
+        |> Map.put(:name, doc["name"])
+        |> Map.merge(hostnames)
+        |> follow_tenant()
+        |> references(:reverse_sites, doc, existing, refs)
+
+      {:ok, attrs, unknown ++ warnings}
     end
   end
 
   defp attrs(:clients, doc, existing, refs, _supplied) do
-    with {:ok, fields} <- typed_fields(doc, @user_fields, [:auth_match]) do
-      fields =
-        if Map.has_key?(fields, :auth_methods),
-          do: Map.update!(fields, :auth_methods, &atoms/1),
-          else: fields
-
-      {plan, w1} = lookup(refs.plan_ids, doc["usage_plan"], "usage plan")
-      {sites, w2} = lookup_all(refs.site_ids, doc["reverse_sites"], "reverse site")
-      {env, w3} = lookup(refs.env_ids, doc["environment"], "environment")
-
+    with {:ok, fields, unknown} <- typed_fields(doc, @user_fields, [:auth_match]),
+         {:ok, subjects} <- subject_attrs(doc, existing, refs) do
       credentials =
         if existing,
           do: [],
@@ -1256,21 +1810,19 @@ defmodule Alternera.ExportImport.TenantResources do
               "certificates and reserved addresses are made here"
           ]
 
-      attrs =
+      {attrs, warnings} =
         fields
         |> Map.put(:display_name, doc["display_name"])
-        |> stated(doc,
-          usage_plan: {:usage_plan_id, plan},
-          reverse_sites: {:reverse_site_ids, Enum.reject(sites, &(&1 == :in_file))},
-          environment: {:environment_id, env}
-        )
+        |> then(&if(subjects, do: Map.put(&1, :jwt_subjects, subjects), else: &1))
+        |> references(:clients, doc, existing, refs)
 
-      {:ok, attrs, credentials ++ w1 ++ w2 ++ w3}
+      {:ok, attrs,
+       credentials ++ unknown ++ warnings ++ subject_warnings(:clients, doc, existing, refs)}
     end
   end
 
   defp attrs(:systems, doc, _existing, refs, _supplied) do
-    with {:ok, fields} <- typed_fields(doc, @system_fields, @system_atoms),
+    with {:ok, fields, _unknown} <- typed_fields(doc, @system_fields, @system_atoms),
          {:ok, picture_attrs} <- picture_attrs(doc, :system),
          {:ok, endpoints} <- endpoint_attrs(doc, refs),
          {:ok, callers, warnings} <- caller_attrs(doc, refs) do
@@ -1285,28 +1837,101 @@ defmodule Alternera.ExportImport.TenantResources do
   defp attrs(:dismissed_hosts, doc, _existing, _refs, _supplied),
     do: {:ok, %{host: doc["host"]}, []}
 
-  defp attrs(:people, doc, _existing, refs, _supplied) do
-    with {:ok, fields} <- typed_fields(doc, @person_fields, @person_atoms),
+  defp attrs(:people, doc, existing, refs, _supplied) do
+    with {:ok, fields, _unknown} <- typed_fields(doc, @person_fields, @person_atoms),
          {:ok, picture_attrs} <- picture_attrs(doc, :person),
-         {:ok, parts} <- part_attrs(doc, refs) do
-      # A stand-in the file adds is set once the whole group is written
-      # (`set_stands_in/3`): it may come later in the file than the person.
-      {stands_in, warnings} =
-        case Map.get(refs.person_ids, doc["stands_in"]) do
-          :in_file -> {{:pending, doc["stands_in"]}, []}
-          _ -> lookup(refs.person_ids, doc["stands_in"], "stands-in")
-        end
-
-      attrs =
+         {:ok, parts, part_warnings} <- part_attrs(doc, refs) do
+      {attrs, warnings} =
         fields
         |> Map.put(:name, doc["name"])
         |> Map.merge(picture_attrs)
-        |> stated(doc, stands_in: {:stands_in_id, stands_in})
         |> then(&if(parts, do: Map.put(&1, :parts, parts), else: &1))
+        |> references(:people, doc, existing, refs)
 
-      {:ok, attrs, warnings}
+      {:ok, attrs, part_warnings ++ warnings}
     end
   end
+
+  # A client's `jwt_subjects` as `[{issuer, subject}]`, nil for a document
+  # that leaves them out and for an update with a subject that cannot be
+  # written here (`blocked_subjects/2`): the client's subjects then stay
+  # as they are. A create takes the ones that can.
+  defp subject_attrs(%{"jwt_subjects" => subjects} = doc, existing, refs)
+       when is_list(subjects) do
+    if Enum.all?(subjects, &subject_entry?/1) do
+      blocked = blocked_subjects(doc, refs)
+
+      cond do
+        blocked == [] -> {:ok, Enum.map(subjects, &{&1["issuer"], &1["subject"]})}
+        existing != nil -> {:ok, nil}
+        true -> {:ok, for(s <- subjects -- blocked, do: {s["issuer"], s["subject"]})}
+      end
+    else
+      {:error, "its jwt_subjects must each have an issuer and a subject"}
+    end
+  end
+
+  defp subject_attrs(%{"jwt_subjects" => nil}, _existing, _refs), do: {:ok, []}
+
+  defp subject_attrs(%{"jwt_subjects" => _other}, _existing, _refs),
+    do: {:error, "its jwt_subjects must be a list of issuer and subject"}
+
+  defp subject_attrs(_doc, _existing, _refs), do: {:ok, nil}
+
+  defp subject_entry?(%{"issuer" => issuer, "subject" => subject}),
+    do: present?(issuer) and present?(subject)
+
+  defp subject_entry?(_other), do: false
+
+  # The subjects of a client's document that cannot be written here: one
+  # whose issuer is neither here nor in the file, and one that belongs
+  # here to another client, unless the file's write of that client gives
+  # it up (`gives_up?/4`: its document lists its subjects without this
+  # one, and the mode writes it); the file's clients give theirs up
+  # before any is added (`sync_jwt_subjects/4`).
+  defp blocked_subjects(%{"jwt_subjects" => subjects} = doc, refs) when is_list(subjects) do
+    Enum.filter(subjects, &(subject_entry?(&1) and subject_blocker(&1, doc, refs) != nil))
+  end
+
+  defp blocked_subjects(_doc, _refs), do: []
+
+  defp subject_blocker(%{"issuer" => issuer, "subject" => subject}, doc, refs) do
+    owner = Map.get(refs.subject_owners, {issuer, subject})
+
+    cond do
+      not Map.has_key?(refs.issuer_values, issuer) ->
+        "names the trusted issuer #{inspect(issuer)}, which is not here"
+
+      owner != nil and owner != doc["display_name"] and
+          not gives_up?(refs, owner, issuer, subject) ->
+        "is client #{inspect(owner)}'s here"
+
+      true ->
+        nil
+    end
+  end
+
+  defp subject_warnings(:clients, doc, existing, refs) do
+    outcome =
+      if existing, do: "its JWT subjects are kept as they are", else: "left out"
+
+    for entry <- blocked_subjects(doc, refs) do
+      "its JWT subject #{inspect(entry["subject"])} #{subject_blocker(entry, doc, refs)}: " <>
+        outcome
+    end
+  end
+
+  defp subject_warnings(_group, _doc, _existing, _refs), do: []
+
+  # A new site needs its hostnames; an update whose document leaves them
+  # out keeps the site's.
+  defp site_hostnames(%{"hostnames" => [_ | _] = hostnames}, _existing),
+    do: {:ok, %{hostnames: Enum.map(hostnames, &to_string/1)}}
+
+  defp site_hostnames(doc, existing) when existing != nil and not is_map_key(doc, "hostnames"),
+    do: {:ok, %{}}
+
+  defp site_hostnames(_doc, _existing), do: {:error, "it has no hostnames"}
 
   # A stated picture is written whole (a key it leaves out is unset); left
   # out, the record keeps its picture. An image travels as a data URI and
@@ -1374,26 +1999,30 @@ defmodule Alternera.ExportImport.TenantResources do
 
   # Left out, a person's parts stay as they are.
   defp part_attrs(%{"parts" => parts}, refs) when is_list(parts) do
-    Enum.reduce_while(parts, {:ok, []}, fn
-      %{"system" => key, "part" => part}, {:ok, acc} when is_binary(key) ->
-        with {:ok, system_id} <- part_system(key, refs),
-             part when not is_nil(part) <- Enum.find(SystemRole.parts(), &(to_string(&1) == part)) do
-          {:cont, {:ok, [{system_id, part} | acc]}}
-        else
-          {:error, reason} ->
-            {:halt, {:error, reason}}
-
-          nil ->
+    Enum.reduce_while(parts, {:ok, [], []}, fn
+      %{"system" => key, "part" => part}, {:ok, acc, warnings} when is_binary(key) ->
+        case {part_system(key, refs), Enum.find(SystemRole.parts(), &(to_string(&1) == part))} do
+          {_system, nil} ->
             {:halt,
              {:error,
               "part #{inspect(part)} is not one of decides, looks_after, is_told, outside_contact"}}
+
+          {nil, _part} ->
+            warning =
+              "its part names the system #{inspect(key)}, which is neither here nor in " <>
+                "the file: the part is left out"
+
+            {:cont, {:ok, acc, [warning | warnings]}}
+
+          {system_id, part} ->
+            {:cont, {:ok, [{system_id, part} | acc], warnings}}
         end
 
       other, _acc ->
         {:halt, {:error, "part #{inspect(other)} names no system"}}
     end)
     |> case do
-      {:ok, parts} -> {:ok, Enum.reverse(parts)}
+      {:ok, parts, warnings} -> {:ok, Enum.reverse(parts), Enum.reverse(warnings)}
       error -> error
     end
   end
@@ -1401,20 +2030,15 @@ defmodule Alternera.ExportImport.TenantResources do
   defp part_attrs(%{"parts" => other}, _refs),
     do: {:error, "parts is #{inspect(other)}, not a list"}
 
-  defp part_attrs(_doc, _refs), do: {:ok, nil}
+  defp part_attrs(_doc, _refs), do: {:ok, nil, []}
 
+  # The system's id, nil when it is neither here nor in the file. The key
+  # itself for one the file brings: only the preview gets that, since the
+  # systems are written before the people.
   defp part_system(key, refs) do
     case Map.get(refs.system_ids, key) do
-      nil ->
-        {:error,
-         "its part names the system #{inspect(key)}, which is neither here nor in the file"}
-
-      # Only the preview gets here: the systems are written before the people.
-      :in_file ->
-        {:ok, key}
-
-      id ->
-        {:ok, id}
+      :in_file -> key
+      id -> id
     end
   end
 
@@ -1553,23 +2177,53 @@ defmodule Alternera.ExportImport.TenantResources do
           {:cont, {:ok, acc}}
 
         {:ok, value} ->
-          if field in atom_fields and is_binary(value) do
-            case safe_atom(value) do
-              {:ok, atom} -> {:cont, {:ok, Map.put(acc, field, atom)}}
-              :error -> {:halt, {:error, "#{field} #{inspect(value)} is not a known value"}}
-            end
-          else
-            {:cont, {:ok, Map.put(acc, field, value)}}
-          end
+          typed_field(acc, field, value, field in atom_fields and is_binary(value))
       end
     end)
     |> case do
-      {:ok, acc} -> {:ok, Map.update(acc, :sign_in_methods, nil, &atoms/1) |> drop_nil()}
-      error -> error
+      {:ok, acc} ->
+        {acc, warnings} = known_methods(acc)
+        {:ok, acc, warnings}
+
+      error ->
+        error
     end
   end
 
-  defp drop_nil(map), do: Map.reject(map, fn {_k, v} -> is_nil(v) end)
+  defp typed_field(acc, field, value, true = _atom?) do
+    case safe_atom(value) do
+      {:ok, atom} -> {:cont, {:ok, Map.put(acc, field, atom)}}
+      :error -> {:halt, {:error, "#{field} #{inspect(value)} is not a known value"}}
+    end
+  end
+
+  defp typed_field(acc, field, value, false = _atom?),
+    do: {:cont, {:ok, Map.put(acc, field, value)}}
+
+  # The lists of methods as atoms, the ones that name none left out with
+  # a warning.
+  defp known_methods(fields) do
+    Enum.reduce([:sign_in_methods, :auth_methods], {fields, []}, fn field, {acc, warnings} ->
+      case acc do
+        %{^field => values} when is_list(values) ->
+          {known, unknown} = atoms(values)
+          {Map.put(acc, field, known), warnings ++ unknown_warning(field, unknown)}
+
+        _ ->
+          {acc, warnings}
+      end
+    end)
+  end
+
+  defp unknown_warning(_field, []), do: []
+
+  defp unknown_warning(field, unknown) do
+    names = Enum.map_join(unknown, ", ", &inspect/1)
+
+    [
+      "its #{field} #{names} #{if length(unknown) == 1, do: "is", else: "are"} not known: left out"
+    ]
+  end
 
   # A site that follows the tenant's key exchange setting is written as
   # `tenant`, not left out: a field left out keeps the target's value, so
@@ -1579,15 +2233,17 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp follow_tenant(attrs), do: attrs
 
-  defp atoms(nil), do: nil
+  # `{known, unknown}`: the values that name an atom, and the rest as written.
+  defp atoms(values) do
+    {known, unknown} =
+      Enum.reduce(values, {[], []}, fn value, {known, unknown} ->
+        case safe_atom(to_string(value)) do
+          {:ok, atom} -> {[atom | known], unknown}
+          :error -> {known, [value | unknown]}
+        end
+      end)
 
-  defp atoms(values) when is_list(values) do
-    Enum.flat_map(values, fn value ->
-      case safe_atom(to_string(value)) do
-        {:ok, atom} -> [atom]
-        :error -> []
-      end
-    end)
+    {Enum.reverse(known), Enum.reverse(unknown)}
   end
 
   defp safe_atom(value) do
@@ -1596,22 +2252,127 @@ defmodule Alternera.ExportImport.TenantResources do
     ArgumentError -> :error
   end
 
-  defp lookup(_ids, nil, _what), do: {nil, []}
-
-  defp lookup(ids, name, what) do
-    case Map.get(ids, name) do
-      nil -> {nil, ["its #{what} #{inspect(name)} is not here: left unset"]}
-      id -> {id, []}
-    end
+  # What a group's documents refer to by name:
+  # `{field, attribute, ids, what, :one | :many}`, `ids` the key of
+  # `references/1` that holds the names.
+  defp reference_fields(:trusted_issuers) do
+    [
+      {"unmapped_usage_plan", :unmapped_usage_plan_id, :plan_ids, "usage plan", :one},
+      {"introspection_auth_profile", :introspection_auth_profile_id, :profile_ids, "auth profile",
+       :one}
+    ]
   end
 
-  defp lookup_all(ids, names, what) do
-    names
-    |> List.wrap()
-    |> Enum.reduce({[], []}, fn name, {found, warnings} ->
-      case lookup(ids, name, what) do
-        {nil, w} -> {found, warnings ++ w}
-        {id, []} -> {found ++ [id], warnings}
+  defp reference_fields(:reverse_sites) do
+    [
+      {"server_certificate", :server_certificate_id, :certificate_ids, "server certificate",
+       :one},
+      {"default_usage_plan", :default_usage_plan_id, :plan_ids, "usage plan", :one},
+      {"anonymous_usage_plan", :anonymous_usage_plan_id, :plan_ids, "usage plan", :one},
+      {"trusted_issuers", :trusted_issuer_ids, :issuer_ids, "trusted issuer", :many},
+      {"environment", :environment_id, :env_ids, "environment", :one}
+    ]
+  end
+
+  defp reference_fields(:clients) do
+    [
+      {"usage_plan", :usage_plan_id, :plan_ids, "usage plan", :one},
+      {"reverse_sites", :reverse_site_ids, :site_ids, "reverse site", :many},
+      {"environment", :environment_id, :env_ids, "environment", :one}
+    ]
+  end
+
+  defp reference_fields(:people),
+    do: [{"stands_in", :stands_in_id, :person_ids, "stands-in", :one}]
+
+  defp reference_fields(_group), do: []
+
+  # Puts the attribute of each reference the document states. A null (or
+  # an empty list) clears it, but for a server certificate and an auth
+  # profile, whose null never gets here (`keep_local/2`). A name the tenant has not got is not written:
+  # certificates and auth profiles do not travel, so a file from another
+  # installation names ones this tenant lacks as a matter of course (and a
+  # file may leave its usage plans or issuers out), and writing "none" for
+  # them would wipe what the record has here. An update then keeps the record's value, a create leaves it
+  # unset, and the warning says which. A list with a name missing is kept
+  # whole on an update; a create takes the names that are here.
+  defp references(attrs, group, doc, existing, refs) do
+    Enum.reduce(reference_fields(group), {attrs, []}, fn
+      {field, attribute, ids, what, kind}, {attrs, warnings} ->
+        case Map.fetch(doc, field) do
+          :error ->
+            {attrs, warnings}
+
+          {:ok, value} ->
+            {found, missing} = resolve(List.wrap(value), Map.fetch!(refs, ids))
+
+            cond do
+              missing == [] and kind == :one ->
+                {Map.put(attrs, attribute, reference_id(group, value, List.first(found))),
+                 warnings}
+
+              missing == [] ->
+                {Map.put(attrs, attribute, Enum.reject(found, &(&1 == :in_file))), warnings}
+
+              existing != nil ->
+                {attrs, warnings ++ missing_warnings(missing, what, kind, :update)}
+
+              kind == :many ->
+                {Map.put(attrs, attribute, Enum.reject(found, &(&1 == :in_file))),
+                 warnings ++ missing_warnings(missing, what, kind, :create)}
+
+              true ->
+                {attrs, warnings ++ missing_warnings(missing, what, kind, :create)}
+            end
+        end
+    end)
+  end
+
+  # A stand-in the file adds is set once the whole group is written
+  # (`set_stands_in/4`): it may come later in the file than the person.
+  defp reference_id(:people, name, :in_file), do: {:pending, name}
+  defp reference_id(_group, _name, id), do: id
+
+  defp resolve(names, ids) do
+    {found, missing} =
+      Enum.reduce(names, {[], []}, fn name, {found, missing} ->
+        case Map.get(ids, name) do
+          nil -> {found, [name | missing]}
+          id -> {[id | found], missing}
+        end
+      end)
+
+    {Enum.reverse(found), Enum.reverse(missing)}
+  end
+
+  defp missing_warnings(missing, what, kind, action) do
+    outcome =
+      case {kind, action} do
+        {:one, :update} -> "kept as it is"
+        {:one, :create} -> "left unset"
+        {:many, :update} -> "its #{what}s are kept as they are"
+        {:many, :create} -> "left out"
+      end
+
+    Enum.map(missing, &"its #{what} #{inspect(&1)} is not here: #{outcome}")
+  end
+
+  # The document without the references that name something the tenant has
+  # not got: what an update compares and shows, since those change nothing.
+  defp without_missing(group, doc, refs) do
+    doc =
+      if group == :clients and blocked_subjects(doc, refs) != [],
+        do: Map.delete(doc, "jwt_subjects"),
+        else: doc
+
+    Enum.reduce(reference_fields(group), doc, fn {field, _attribute, ids, _what, _kind}, doc ->
+      case Map.fetch(doc, field) do
+        {:ok, value} ->
+          {_found, missing} = resolve(List.wrap(value), Map.fetch!(refs, ids))
+          if missing == [], do: doc, else: Map.delete(doc, field)
+
+        :error ->
+          doc
       end
     end)
   end
@@ -1623,6 +2384,8 @@ defmodule Alternera.ExportImport.TenantResources do
     with {:ok, refs} <- references(tenant_id),
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
+         {:ok, plans} <- read(UsagePlan, tenant_id),
+         {:ok, issuers} <- read(TrustedIssuer, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
          {:ok, users} <- read(Client, tenant_id),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
@@ -1636,6 +2399,8 @@ defmodule Alternera.ExportImport.TenantResources do
        %{
          environments: :environments |> by_key(envs, &environment_doc/1) |> put_builtin(envs),
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
+         usage_plans: by_key(:usage_plans, plans, &plan_doc/1),
+         trusted_issuers: by_key(:trusted_issuers, issuers, &issuer_doc(&1, refs)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
          clients: by_key(:clients, users, &user_doc(&1, site_names, refs)),
          systems: by_key(:systems, systems, &system_doc(&1, env_names, refs)),
@@ -1677,10 +2442,39 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, systems} <- read(ExternalSystem, tenant_id),
          {:ok, clients} <- read(Client, tenant_id),
          {:ok, people} <- read(Person, tenant_id),
+         {:ok, profiles} <- read(AuthProfile, tenant_id),
+         {:ok, subjects} <- read(ClientJwtSubject, tenant_id),
          {:ok, pictures} <- Pictures.tenant_data_uris(tenant_id) do
+      issuer_values = Map.new(issuers, &{&1.id, &1.issuer})
+      client_names = Map.new(clients, &{&1.id, &1.display_name})
+
+      subjects =
+        for subject <- subjects,
+            issuer = issuer_values[subject.trusted_issuer_id],
+            issuer != nil do
+          {subject.client_id, %{"issuer" => issuer, "subject" => subject.subject}}
+        end
+
       {:ok,
        %{
          tenant_id: tenant_id,
+         # The file's clients (`file_clients/2`), set where a file is planned.
+         file_clients: %{},
+         issuer_values: Map.new(issuers, &{&1.issuer, &1.id}),
+         profile_ids: unique_ids(profiles, :name),
+         profile_names: Map.new(profiles, &{&1.id, &1.name}),
+         # `%{client id => [%{"issuer", "subject"}]}`, sorted.
+         client_subjects:
+           subjects
+           |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+           |> Map.new(fn {id, docs} ->
+             {id, Enum.sort_by(docs, &{&1["issuer"], &1["subject"]})}
+           end),
+         # `%{{issuer, subject} => the display name of the client it is}`.
+         subject_owners:
+           Map.new(subjects, fn {client_id, doc} ->
+             {{doc["issuer"], doc["subject"]}, client_names[client_id]}
+           end),
          pictures: pictures,
          client_ids: unique_ids(clients, :display_name),
          client_names: Map.new(clients, &{to_string(&1.id), &1.display_name}),
@@ -1733,6 +2527,8 @@ defmodule Alternera.ExportImport.TenantResources do
   defp resource_label(Variable), do: "variables"
   defp resource_label(ReverseSite), do: "reverse sites"
   defp resource_label(Client), do: "clients"
+  defp resource_label(ClientJwtSubject), do: "clients' JWT subjects"
+  defp resource_label(AuthProfile), do: "auth profiles"
   defp resource_label(UsagePlan), do: "usage plans"
   defp resource_label(TrustedIssuer), do: "trusted issuers"
   defp resource_label(ServerCertificate), do: "server certificates"

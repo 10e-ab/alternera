@@ -627,9 +627,10 @@ Version 21 adds `people/<name>.yaml`: a person is matched by name and
 carries their fields, `stands_in` by name and `parts`, each a system key
 and a part. An update makes the person's parts the file's, in one
 transaction with the person. A part in a system that is neither in the
-tenant nor in the file refuses the person. A stand-in the file adds is
-set after every person of the group is written, since it may come later
-in the file; one that is nowhere is left unset with a warning. A login
+tenant nor in the file is left out with a warning. A stand-in the file
+adds is set after every person of the group is written, since it may
+come later in the file; one that is nowhere is not written, with a
+warning, so an update keeps the stand-in the person has. A login
 does not travel. `include_people` leaves the group out.
 
 The People pages (`AlterneraWeb.PeopleLive`, `/people`, and

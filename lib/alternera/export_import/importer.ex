@@ -61,6 +61,7 @@ defmodule Alternera.ExportImport.Importer do
   alias Alternera.SettingsCache
   alias Alternera.Testing.AssertionSchemas
   alias Alternera.Testing.ManifestVariables
+  alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.Test, as: TestResource
   alias Alternera.Testing.TestMasking
@@ -1376,7 +1377,11 @@ defmodule Alternera.ExportImport.Importer do
   `:include_environments`, `:include_variables`, `:include_reverse_sites`
   and `:include_clients` leave a group out. Systems and dismissed hosts
   (format version 19) are written after them, matched by key and by host;
-  `:include_systems`, `:include_dismissed_hosts` and `:include_people` leave them out. `:secrets` holds the
+  `:include_systems`, `:include_dismissed_hosts` and `:include_people` leave them out.
+  Usage plans and trusted issuers (format version 28) are written before
+  the reverse sites, a plan matched by its name and an issuer by its
+  `issuer`; `:include_usage_plans` and `:include_trusted_issuers` leave
+  them out. `:secrets` holds the
   values of the file's secret variables by name (`"KEY"`, or
   `"<environment>/KEY"`): one the tenant has keeps its stored value when
   none is given, and a new one without a value is refused. A client
@@ -1390,9 +1395,13 @@ defmodule Alternera.ExportImport.Importer do
 
   Intake types and requests (format version 22) are written last, after
   the pipelines and API definitions their links and answers name
-  (`IntakeRecords.apply/5`), into `results.request_types` and
+  (`IntakeRecords.apply_written/6`), into `results.request_types` and
   `results.requests`; `:include_request_types` and `:include_work`
-  (default `true`) leave them out.
+  (default `true`) leave them out. The alert rules, then the alerts and
+  the Solved before entries (format version 25) follow
+  (`AlertRecords.apply/6`): `:include_alert_rules` and `:include_alerts`
+  (default `true`) leave them out, and the rules are written only for an
+  actor who is a tenant admin (no actor is the proxy's own import).
 
   `:git` (`%{branch: …, commit: …}`) is where a release read from a git
   branch came from: its release keeps it in `imported_from["git"]`.
@@ -1540,13 +1549,14 @@ defmodule Alternera.ExportImport.Importer do
           else: results
 
       # After everything an intake's answers and links may name.
-      results =
-        IntakeRecords.apply(
+      {results, written_requests} =
+        IntakeRecords.apply_written(
           results,
           included(parsed, :request_types, opts),
           work(parsed, :requests, opts),
           tenant_id,
-          mode
+          mode,
+          work(parsed, :conversation_messages, opts)
         )
 
       # Last: a conversation is on a request, a system or a person.
@@ -1571,20 +1581,40 @@ defmodule Alternera.ExportImport.Importer do
           work_opts
         )
 
-      # Tasks (format 24) come from a request or a system.
-      results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id, work_opts)
+      # The messages are written: the answers and revisions of a request
+      # this import created or updated that were taken from one name the
+      # message here.
+      results =
+        IntakeRecords.link_messages(
+          results,
+          work(parsed, :requests, opts),
+          work_opts[:requests],
+          ConversationRecords.message_ids(
+            work(parsed, :conversation_messages, opts),
+            tenant_id,
+            work_opts
+          ),
+          tenant_id,
+          written_requests
+        )
 
-      # Alerts (format 25) are on a system; the rules' settings stand alone;
-      # the Solved before entries, which travel with the alerts, come after
-      # them, since an entry names alerts.
+      # Alerts (format 25) are on a system; the rules come before them,
+      # since an alert names the own rule that raised it, and the Solved
+      # before entries, which travel with the alerts, after them, since an
+      # entry names alerts.
       results =
         AlertRecords.apply(
           results,
-          work(parsed, :alerts, opts),
-          Map.get(parsed, :alert_rules, []),
-          work(parsed, :alert_entries, opts),
-          tenant_id
+          alert_docs(parsed, :alerts, opts),
+          alert_docs(parsed, :alert_rules, opts),
+          alert_docs(parsed, :alert_entries, opts),
+          tenant_id,
+          alert_opts(parsed, mode, opts)
         )
+
+      # Tasks (format 24) come from a request or a system, and after the
+      # alerts: a task names the alert it is about.
+      results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id, work_opts)
 
       Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
 
@@ -1593,24 +1623,59 @@ defmodule Alternera.ExportImport.Importer do
   end
 
   # The file's requests (format 22) with what travels with them, their
-  # conversations (23), tasks (24) and alerts (25): none when
-  # `:include_work` is false.
+  # conversations (23) and tasks (24): none when `:include_work` is false.
   defp work(parsed, group, opts),
     do: if(Keyword.get(opts, :include_work, true), do: Map.get(parsed, group, []), else: [])
+
+  # What the import is about to create that an alert, a rule or an entry
+  # may name: the systems by their documents, the rest by name.
+  defp alert_file(parsed, written_resources, opts) do
+    names = fn include, docs, key ->
+      if Keyword.get(opts, include, true),
+        do: docs |> List.wrap() |> Enum.map(& &1[key]) |> Enum.filter(&is_binary/1),
+        else: []
+    end
+
+    %{
+      systems: Map.get(written_resources, :systems, []),
+      environments:
+        names.(:include_environments, Map.get(written_resources, :environments), "name"),
+      people: names.(:include_people, Map.get(written_resources, :people), "name"),
+      clients: names.(:include_clients, Map.get(written_resources, :clients), "display_name"),
+      pipelines: names.(:include_pipelines, Map.get(parsed, :pipelines), "name"),
+      api_definitions: names.(:include_api_definitions, Map.get(parsed, :api_definitions), "name")
+    }
+  end
+
+  # The file's alerts and Solved before entries, none when
+  # `:include_alerts` is false; its alert rules, none when
+  # `:include_alert_rules` is.
+  defp alert_docs(parsed, :alert_rules, opts), do: included(parsed, :alert_rules, opts)
+
+  defp alert_docs(parsed, group, opts),
+    do: if(Keyword.get(opts, :include_alerts, true), do: Map.get(parsed, group, []), else: [])
+
+  # Who imports (the rules need a tenant admin), and every rule of the
+  # file: an alert finds the own rule that raised it through them, also
+  # when the rules are left out.
+  defp alert_opts(parsed, mode, opts) do
+    [mode: mode, actor: opts[:actor], file_rules: Map.get(parsed, :alert_rules, [])]
+  end
 
   # The file's request types, none when `:include_request_types` is false.
   defp included(parsed, group, opts) do
     if Keyword.get(opts, :"include_#{group}", true), do: Map.get(parsed, group, []), else: []
   end
 
-  # The groups `:include_request_types` and `:include_work` govern, in the
-  # order the import writes them.
+  # The groups `:include_request_types`, `:include_work`,
+  # `:include_alerts` and `:include_alert_rules` govern.
   @work_groups [
     :request_types,
     :requests,
     :conversation_messages,
     :conversation_files,
     :work_tasks,
+    :alert_rules,
     :alerts,
     :alert_entries
   ]
@@ -1623,6 +1688,8 @@ defmodule Alternera.ExportImport.Importer do
   @resource_includes [
     environments: :include_environments,
     tenant_variables: :include_variables,
+    usage_plans: :include_usage_plans,
+    trusted_issuers: :include_trusted_issuers,
     reverse_sites: :include_reverse_sites,
     clients: :include_clients,
     systems: :include_systems,
@@ -2199,6 +2266,14 @@ defmodule Alternera.ExportImport.Importer do
 
     {settings, settings_errors} = settings_document(settings)
 
+    # The entries `Archive` dropped because they are not documents, each
+    # by its file.
+    not_document_errors =
+      archive
+      |> Map.get(:not_documents, [])
+      |> Enum.sort()
+      |> Enum.map(&"#{&1}: it is not a document")
+
     # Resolve body_ref references in tests using the bodies map from the archive
     resolved_tests =
       Enum.map(tests, fn test -> test |> resolve_body_refs(bodies) |> decode_inline_bodies() end)
@@ -2240,6 +2315,7 @@ defmodule Alternera.ExportImport.Importer do
           alert_errors ++
           alert_rule_errors ++
           alert_entry_errors ++
+          not_document_errors ++
           settings_errors
     }
     |> carry_files(StepFiles.from_entries(Map.get(archive, :files, %{})))
@@ -2477,6 +2553,18 @@ defmodule Alternera.ExportImport.Importer do
     |> carry_files(StepFiles.from_doc(data["files"]))
   end
 
+  # One recipe, schema or API definition as a file of its own (an
+  # archive's `recipes/`, `schemas/` or `api_definitions/` entry taken out
+  # of it): read as the archive's entry is.
+  defp normalize_single(%{"resource_type" => "recipe"} = data),
+    do: single_document(data, :recipes, data)
+
+  defp normalize_single(%{"resource_type" => "schema"} = data),
+    do: single_document(data, :schemas, read_source(data, "body"))
+
+  defp normalize_single(%{"resource_type" => "api_definition"} = data),
+    do: single_document(data, :api_definitions, read_source(data, "document"))
+
   # Routing rules were replaced by pipelines without a compatibility layer.
   # An export written before that is named as such rather than reported as
   # an unknown document.
@@ -2547,6 +2635,22 @@ defmodule Alternera.ExportImport.Importer do
     }
   end
 
+  defp single_document(data, group, document) do
+    Map.put(
+      %{
+        format_version: data["format_version"] || 1,
+        settings: nil,
+        pipelines: [],
+        tests: [],
+        recipes: [],
+        schemas: [],
+        errors: []
+      },
+      group,
+      [document]
+    )
+  end
+
   # The files the document carries (`StepFiles`), and the errors of
   # reading them.
   defp carry_files(parsed, {carried, errors}),
@@ -2554,13 +2658,13 @@ defmodule Alternera.ExportImport.Importer do
 
   defp unrecognised_error(nil),
     do:
-      "Unrecognised file: expected a test, pipeline, pipeline_release, resource_records " <>
-        "or tenant_settings export"
+      "Unrecognised file: expected a test, pipeline, pipeline_release, recipe, schema, " <>
+        "api_definition, resource_records or tenant_settings export"
 
   defp unrecognised_error(type),
     do:
       "Unknown resource_type #{inspect(type)}: expected test, pipeline, pipeline_release, " <>
-        "resource_records or tenant_settings"
+        "recipe, schema, api_definition, resource_records or tenant_settings"
 
   defp require_release(parsed, opts) do
     cond do
@@ -2630,12 +2734,34 @@ defmodule Alternera.ExportImport.Importer do
 
     file_schema_names = parsed |> Map.get(:schemas, []) |> Enum.map(&schema_name/1)
 
+    # The clients the import writes before the definitions: a scope
+    # holder of one of their names is found by apply. An actor who may not
+    # read clients is told neither which holders are found nor, since
+    # `TenantResources` writes none of the file's clients for them, that
+    # the file's count as here.
+    reads_clients? = TenantResources.reads_clients?(opts[:actor], tenant_id)
+
+    definition_opts = [
+      reads_clients: reads_clients?,
+      file_clients:
+        if(reads_clients?,
+          do:
+            for(
+              %{"display_name" => name} <- Map.get(included_resources(parsed, opts), :clients, []),
+              is_binary(name),
+              do: name
+            ),
+          else: []
+        )
+    ]
+
     {definition_summary, definition_changes, definition_errors, definition_warnings} =
       ApiDefinitionImport.preview(
         Map.get(parsed, :api_definitions, []),
         file_schema_names,
         tenant_id,
-        mode
+        mode,
+        definition_opts
       )
 
     # Environments, variables, reverse sites and clients (format 17).
@@ -2660,7 +2786,8 @@ defmodule Alternera.ExportImport.Importer do
         included(parsed, :request_types, opts),
         work(parsed, :requests, opts),
         tenant_id,
-        mode
+        mode,
+        work(parsed, :conversation_messages, opts)
       )
 
     # The requests of the file the tenant already has, by the file's id:
@@ -2675,6 +2802,11 @@ defmodule Alternera.ExportImport.Importer do
         )
     ]
 
+    # The systems and people the import writes: one the file carries but
+    # the page leaves out is not there for a message, task or alert to
+    # land on, so it does not count as found.
+    written_resources = included_resources(parsed, opts)
+
     # Conversations (format 22): a message or file that cannot be placed
     # is a warning, since the rest of the import stands without it.
     {conversation_summary, conversation_changes, conversation_warnings} =
@@ -2684,8 +2816,8 @@ defmodule Alternera.ExportImport.Importer do
         tenant_id,
         %{
           requests: work(parsed, :requests, opts),
-          systems: get_in(parsed, [:tenant_resources, :systems]) || [],
-          people: get_in(parsed, [:tenant_resources, :people]) || []
+          systems: Map.get(written_resources, :systems, []),
+          people: Map.get(written_resources, :people, [])
         },
         work_opts
       )
@@ -2697,7 +2829,8 @@ defmodule Alternera.ExportImport.Importer do
         tenant_id,
         %{
           requests: work(parsed, :requests, opts),
-          systems: get_in(parsed, [:tenant_resources, :systems]) || []
+          systems: Map.get(written_resources, :systems, []),
+          alerts: alert_docs(parsed, :alerts, opts)
         },
         work_opts
       )
@@ -2706,11 +2839,12 @@ defmodule Alternera.ExportImport.Importer do
     # 24): one that cannot be placed is a warning, likewise.
     {alert_summary, alert_changes, alert_warnings} =
       AlertRecords.preview(
-        work(parsed, :alerts, opts),
-        Map.get(parsed, :alert_rules, []),
-        work(parsed, :alert_entries, opts),
+        alert_docs(parsed, :alerts, opts),
+        alert_docs(parsed, :alert_rules, opts),
+        alert_docs(parsed, :alert_entries, opts),
         tenant_id,
-        %{systems: get_in(parsed, [:tenant_resources, :systems]) || []}
+        alert_file(parsed, written_resources, opts),
+        alert_opts(parsed, mode, opts)
       )
 
     # What the page left out is still listed, marked `left_out: true`, so
@@ -2725,7 +2859,7 @@ defmodule Alternera.ExportImport.Importer do
       listed(
         definition_changes,
         left_out.api_definitions,
-        &ApiDefinitionImport.preview(&1, file_schema_names, tenant_id, mode)
+        &ApiDefinitionImport.preview(&1, file_schema_names, tenant_id, mode, definition_opts)
       )
 
     errors =
@@ -2750,6 +2884,11 @@ defmodule Alternera.ExportImport.Importer do
     warnings =
       warnings ++
         probe_skip_warnings(parsed.tests) ++
+        environment_warnings(
+          parsed.tests,
+          Map.get(written_resources, :environments, []),
+          tenant_id
+        ) ++
         flow_warnings(parsed.pipelines) ++
         both_keys_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
@@ -2757,6 +2896,7 @@ defmodule Alternera.ExportImport.Importer do
         unresolved_client_warnings(parsed.pipelines, tenant_id) ++
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
         landing_warnings(pipeline_changes) ++
+        removal_warnings(parsed, tenant_id, mode, opts) ++
         recipe_warnings ++
         resource_warnings ++
         record_warnings ++
@@ -2836,6 +2976,7 @@ defmodule Alternera.ExportImport.Importer do
   # `left_out: true`, so that it can be ticked back in; it is not counted
   # and none of its errors stand in the way.
   defp preview_tests(tests, tenant_id, mode, scope, opts) do
+    tests = local_environments(tests, tenant_id)
     leave_out = MapSet.new(Keyword.get(opts, :leave_out_tests, []))
     lent = Keyword.get(opts, :lent, %{})
 
@@ -3286,7 +3427,8 @@ defmodule Alternera.ExportImport.Importer do
       {["probe", "timeout_ms"], :timeout_ms},
       {["probe", "cron_schedule"], :cron_schedule},
       {["probe", "schedule_enabled"], :schedule_enabled},
-      {["probe", "use_host_auth"], :use_host_auth}
+      {["probe", "use_host_auth"], :use_host_auth},
+      {["probe", "environment_id"], :environment_id}
     ]
 
     response_mappings = [
@@ -4118,6 +4260,8 @@ defmodule Alternera.ExportImport.Importer do
   # Import execution
 
   defp import_tests(%{tests: tests}, tenant_id, mode, actor, results) do
+    tests = local_environments(tests, tenant_id)
+
     existing_tests =
       case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
         {:ok, tests} ->
@@ -4143,6 +4287,76 @@ defmodule Alternera.ExportImport.Importer do
         import_test(existing, mode, test_data, tenant_id, actor, acc)
       end
     end)
+  end
+
+  # A probe names the environment whose variables it runs with by name
+  # (`probe.environment`): its id here goes in beside it as
+  # `environment_id`, which is what is written. A name this tenant has no
+  # environment of leaves it unset (`environment_warnings/3` says so in
+  # the preview); an id the file itself carries means nothing here and is
+  # dropped. The environments are read only when a test names one.
+  defp local_environments(tests, tenant_id) do
+    if Enum.any?(tests, &probe_environment/1) do
+      ids = environment_ids(tenant_id)
+
+      Enum.map(tests, fn
+        %{"probe" => %{} = probe} = test ->
+          probe = Map.delete(probe, "environment_id")
+
+          case Map.get(ids, probe_environment(test)) do
+            nil -> %{test | "probe" => probe}
+            id -> %{test | "probe" => Map.put(probe, "environment_id", id)}
+          end
+
+        test ->
+          test
+      end)
+    else
+      tests
+    end
+  end
+
+  defp probe_environment(%{"probe" => %{"environment" => name}}) when is_binary(name), do: name
+  defp probe_environment(_test), do: nil
+
+  # The tenant's environments, name to id.
+  defp environment_ids(tenant_id) do
+    Alternera.Testing.Environment
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, environments} ->
+        Map.new(environments, &{&1.name, to_string(&1.id)})
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the environments of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  # A probe whose environment is neither here nor among the environments
+  # the import writes (`in_file`): it lands with none.
+  defp environment_warnings(tests, in_file, tenant_id) do
+    case tests |> Enum.filter(&probe_environment/1) |> Enum.reject(&probe_refused?/1) do
+      [] ->
+        []
+
+      named ->
+        known =
+          tenant_id
+          |> environment_ids()
+          |> Map.keys()
+          |> Enum.concat(for %{"name" => name} <- in_file, do: name)
+          |> MapSet.new()
+
+        for test <- named, name = probe_environment(test), not MapSet.member?(known, name) do
+          "Test #{inspect(test["name"])} runs with the environment #{inspect(name)}, which is " <>
+            "neither here nor in the file: it imports with no environment"
+        end
+    end
   end
 
   # Probes are an unfinished feature behind `Features.probes_enabled?/0`. With
@@ -4263,13 +4477,14 @@ defmodule Alternera.ExportImport.Importer do
 
     fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
     fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
-    import_tests(written, targets, tenant_id, actor)
+    release? = Map.has_key?(parsed, :release)
+    results = import_pipeline_tests(written, targets, tenant_id, actor, mode, release?, results)
 
     # A release's triggers wait for its activation, as its pipelines do
     # (`land_release/4`).
-    if Map.has_key?(parsed, :release),
+    if release?,
       do: results,
-      else: import_triggers(written, tenant_id, actor, results)
+      else: import_triggers(written, tenant_id, actor, results, {mode, file_triggers(pipelines)})
   end
 
   # Stores a pipeline's carried files into the results' `:files`
@@ -4328,20 +4543,131 @@ defmodule Alternera.ExportImport.Importer do
 
   # A written pipeline's `triggers`, matched by name: a new one arrives
   # disabled, one that exists keeps whether it is on
-  # (`Pipelines.Triggers.Transfer`).
-  defp import_triggers(written, tenant_id, actor, results) do
-    for {pipeline, %{"triggers" => [_ | _] = docs}} <- written,
-        outcome <- Transfer.write(to_string(pipeline.id), docs, tenant_id, actor),
+  # (`Pipelines.Triggers.Transfer`). Under Overwrite all the pipeline
+  # becomes the file: a trigger it has here that the file's list does not
+  # name is removed (`Transfer.remove_unlisted/4`), an empty list removing
+  # them all. Update existing removes none, and a document without the key
+  # (an older file, one written by hand) says nothing about the triggers
+  # and removes none in any mode.
+  #
+  # A trigger is matched by its name in the whole tenant, so one the file
+  # lists under another pipeline than it has here moves there. Every
+  # pipeline's triggers are therefore written before any is removed, and
+  # a trigger the file names under any pipeline (`file_triggers/1`) is
+  # never removed: it has moved, or its write failed and it stays where
+  # it was. `removal_lines/2` warns of the same set.
+  defp import_triggers(written, tenant_id, actor, results, {mode, file_triggers}) do
+    listed =
+      for {pipeline, %{"triggers" => docs}} when is_list(docs) <- written, do: {pipeline, docs}
+
+    results =
+      for {pipeline, [_ | _] = docs} <- listed,
+          outcome <- Transfer.write(to_string(pipeline.id), docs, tenant_id, actor),
+          reduce: results do
+        acc -> count_trigger(acc, outcome)
+      end
+
+    for {pipeline, _docs} <- listed,
+        mode == :overwrite_all,
+        outcome <-
+          Transfer.remove_unlisted(to_string(pipeline.id), file_triggers, tenant_id, actor),
         reduce: results do
       acc -> count_trigger(acc, outcome)
     end
   end
 
+  # Every trigger document of the file's pipelines.
+  defp file_triggers(pipelines) do
+    for %{"triggers" => docs} <- pipelines, is_list(docs), %{} = doc <- docs, do: doc
+  end
+
+  # What Overwrite all removes from the pipelines the tenant has, said
+  # before it is applied: each trigger and each pipeline test the file's
+  # list does not name. A release is left out: its triggers wait for its
+  # activation and its tests are the ones it froze. So is a pipeline the
+  # import does not write (`:include_pipelines`, `:leave_out`).
+  defp removal_warnings(%{release: %{}}, _tenant_id, _mode, _opts), do: []
+
+  defp removal_warnings(%{pipelines: [_ | _]} = parsed, tenant_id, :overwrite_all, opts) do
+    if Keyword.get(opts, :include_pipelines, true),
+      do: removal_lines(kept_pipelines(parsed, tenant_id, opts), tenant_id),
+      else: []
+  end
+
+  defp removal_warnings(_parsed, _tenant_id, _mode, _opts), do: []
+
+  defp removal_lines(pipelines, tenant_id) do
+    case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        by_id = Map.new(rows, &{&1.id, &1})
+        by_name = Map.new(rows, &{&1.name, &1})
+        # A trigger the file lists under another pipeline moves there
+        # (`import_triggers/5`): it is not removed.
+        file_triggers = file_triggers(pipelines)
+
+        for %{} = data <- pipelines,
+            existing = find_existing(data, by_id, by_name),
+            line <-
+              removed_triggers(data, existing, tenant_id, file_triggers) ++
+                removed_tests(data, existing),
+            do: line
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the pipelines of tenant #{tenant_id} to say what " <>
+            "Overwrite all removes: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp removed_triggers(%{"triggers" => docs} = data, existing, tenant_id, file_triggers)
+       when is_list(docs) do
+    for name <- Transfer.unlisted(to_string(existing.id), file_triggers, tenant_id) do
+      "Pipeline #{inspect(data["name"])}: Overwrite all removes its trigger #{inspect(name)}, " <>
+        "which the file does not list"
+    end
+  end
+
+  defp removed_triggers(_data, _existing, _tenant_id, _file_triggers), do: []
+
+  defp removed_tests(%{"tests" => tests} = data, existing) when is_list(tests) do
+    listed = MapSet.new(tests, &(is_map(&1) && &1["name"]))
+
+    case PipelineTest.list_for_pipeline(existing.id,
+           tenant: existing.tenant_id,
+           authorize?: false
+         ) do
+      {:ok, stored} ->
+        for %{name: name} <- stored, not MapSet.member?(listed, name) do
+          "Pipeline #{inspect(data["name"])}: Overwrite all removes its test #{inspect(name)}, " <>
+            "which the file does not list"
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the tests of pipeline #{existing.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp removed_tests(_data, _existing), do: []
+
   @doc false
   # The results' `:triggers` counts, started when the first one is written.
   def count_trigger(results, outcome) do
     counts =
-      Map.get(results, :triggers, %{created: 0, updated: 0, unchanged: 0, failed: 0, errors: []})
+      Map.get(results, :triggers, %{
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        removed: 0,
+        failed: 0,
+        errors: []
+      })
 
     counts =
       case outcome do
@@ -4357,14 +4683,46 @@ defmodule Alternera.ExportImport.Importer do
 
   # A written pipeline whose document carries `tests` (format 7, spec 067)
   # gets those tests in place of the ones it had; a document without the
-  # key leaves its tests alone. A stub of a call to another pipeline of the
-  # document is re-pointed where that pipeline landed, as its Call steps are.
-  defp import_tests(written, targets, tenant_id, actor) do
-    for {pipeline, %{"tests" => tests}} when is_list(tests) <- written do
-      PipelineTests.import_tests(pipeline, tests, actor, tenant_id, targets.ids)
-    end
+  # key leaves its tests alone. Under Update existing only the tests the
+  # document names are replaced: one the pipeline has that the document
+  # does not list is kept, as its triggers are (`import_triggers/5`). So
+  # it is for a release, which always imports as Overwrite all
+  # (`release_mode/2`), unattended from git too, and warns of no removal
+  # (`removal_warnings/4`): it replaces the tests it froze and removes
+  # none, so a release that froze no test of a pipeline costs the target
+  # the ones it saved under no reading of the file. A stub of a call to
+  # another pipeline of the document is re-pointed where that pipeline
+  # landed, as its Call steps are. Tests that were refused
+  # (`PipelineTests.import_tests/6`: all of a pipeline's or none) are a
+  # failure of the pipelines' results that names the pipeline.
+  defp import_pipeline_tests(written, targets, tenant_id, actor, mode, release?, results) do
+    keep_unlisted = [keep_unlisted: release? or mode == :update_existing]
 
-    :ok
+    for {pipeline, %{"tests" => tests}} when is_list(tests) <- written, reduce: results do
+      acc ->
+        case PipelineTests.import_tests(
+               pipeline,
+               tests,
+               actor,
+               tenant_id,
+               targets.ids,
+               keep_unlisted
+             ) do
+          :ok ->
+            acc
+
+          # Logged where it is refused. The pipeline itself is written;
+          # its tests are as they were.
+          {:error, reasons} ->
+            count_failure(
+              acc,
+              :pipelines,
+              pipeline.name,
+              "its tests were not imported and the ones it had are kept: " <>
+                Enum.join(reasons, "; ")
+            )
+        end
+    end
   end
 
   defp landed_ids(by_exported_id) do
@@ -5210,7 +5568,9 @@ defmodule Alternera.ExportImport.Importer do
       timeout_ms: get_in(data, ["probe", "timeout_ms"]),
       cron_schedule: get_in(data, ["probe", "cron_schedule"]),
       schedule_enabled: get_in(data, ["probe", "schedule_enabled"]),
-      use_host_auth: get_in(data, ["probe", "use_host_auth"])
+      use_host_auth: get_in(data, ["probe", "use_host_auth"]),
+      # Set by `local_environments/2` from the probe's `environment` name.
+      environment_id: get_in(data, ["probe", "environment_id"])
     }
   end
 

@@ -172,6 +172,43 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
       assert [%{"tests" => [%{"input" => %{"body" => "first"}}]}] = map["pipelines"]
     end
 
+    test "a release that froze none of a pipeline's leaves the ones the target saved", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      {release, yaml} = exported!(ctx)
+
+      # No frozen test: the key is absent, not an empty list.
+      {:ok, %{"pipelines" => [doc]}} = YamlElixir.read_from_string(yaml)
+      refute Map.has_key?(doc, "tests")
+
+      {:ok, prod} = Releases.turn_on(ctx.prod, ctx.prod_user)
+      assert {:ok, _results} = import!(yaml, prod, ctx.prod_user)
+      [landed] = Ash.read!(Pipeline, tenant: prod.id, authorize?: false)
+      saved = test!(landed, %{dev: prod}, "saved in prod")
+
+      # The release again, and a file that states the empty list all the
+      # same (one written while the export did): neither removes it.
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{priority: 20},
+        tenant: ctx.dev.id,
+        actor: ctx.dev_user
+      )
+      |> Ash.update!(tenant: ctx.dev.id)
+
+      {:ok, map} = Exporter.export_release(release, :unmasked)
+
+      stated =
+        map
+        |> Map.update!("pipelines", fn docs -> Enum.map(docs, &Map.put(&1, "tests", [])) end)
+        |> Exporter.to_yaml()
+
+      for file <- [yaml, stated] do
+        assert {:ok, _results} = import!(file, prod, ctx.prod_user)
+
+        assert [%{id: id}] = Ash.read!(PipelineTest, tenant: prod.id, authorize?: false)
+        assert id == saved.id
+      end
+    end
+
     test "a masked export masks the frozen values and leaves the file saying so", ctx do
       {:ok, _tenant} =
         ctx.dev

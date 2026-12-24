@@ -105,7 +105,7 @@ defmodule Alternera.ExportImport.ApiDefinitionImportTest do
     refute Map.has_key?(doc, "revision")
     refute Map.has_key?(doc, "reverse_site")
     assert contents.meta["resource_counts"]["api_definitions"] == 1
-    assert contents.meta["format_version"] == 27
+    assert contents.meta["format_version"] == 28
   end
 
   test "a round trip writes the schema first, then is unchanged, then updates", ctx do
@@ -136,6 +136,170 @@ defmodule Alternera.ExportImport.ApiDefinitionImportTest do
     assert %{skipped: 1} = import!(zip, ctx, :create_only).api_definitions
     assert %{updated: 1} = import!(zip, ctx, :update_existing).api_definitions
     assert %{"Shop" => %{revision: 2}} = list(ApiDefinition, ctx.target)
+  end
+
+  describe "who holds a scope" do
+    defp holders(clients),
+      do: %{"orders:read" => %{"groups" => ["ops"], "clients" => Enum.map(clients, & &1.id)}}
+
+    defp client(tenant, name), do: TestHelpers.create_client(tenant, %{display_name: name})
+
+    test "the export names the clients beside their ids", ctx do
+      billing = client(ctx.source, "billing-service")
+      definition!(ctx.source, %{access_check: true, scope_holders: holders([billing])})
+
+      {:ok, %{api_definitions: [doc]}} = ctx.source |> export!() |> Archive.extract_archive()
+
+      assert doc["scope_holders"] == holders([billing])
+      assert doc["scope_holder_client_names"] == %{billing.id => "billing-service"}
+    end
+
+    test "an import names the target's client of that name, then is unchanged", ctx do
+      billing = client(ctx.source, "billing-service")
+      here = client(ctx.target, "billing-service")
+      definition!(ctx.source, %{access_check: true, scope_holders: holders([billing])})
+      zip = export!(ctx.source)
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id)
+      assert preview.valid, inspect(preview.errors)
+      refute Enum.any?(preview.warnings, &(&1 =~ "holds the scope"))
+
+      assert %{created: 1} = import!(zip, ctx, :create_only).api_definitions
+      assert %{"Shop" => shop} = list(ApiDefinition, ctx.target)
+      assert shop.access_check
+      assert shop.scope_holders == holders([here])
+
+      assert %{unchanged: 1} = import!(zip, ctx, :update_existing).api_definitions
+    end
+
+    test "a client the target has none of is left out, with a warning", ctx do
+      billing = client(ctx.source, "billing-service")
+      only_there = client(ctx.source, "only-there")
+      here = client(ctx.target, "billing-service")
+
+      definition!(ctx.source, %{
+        access_check: true,
+        scope_holders: holders([billing, only_there])
+      })
+
+      zip = export!(ctx.source)
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id)
+      assert preview.valid, inspect(preview.errors)
+
+      assert [warning] = Enum.filter(preview.warnings, &(&1 =~ "holds the scope"))
+      assert warning =~ "only-there"
+      assert warning =~ "orders:read"
+
+      assert %{created: 1} = import!(zip, ctx, :create_only).api_definitions
+      assert %{"Shop" => shop} = list(ApiDefinition, ctx.target)
+      # The group travels as its name; the unknown client is gone, not
+      # kept as an id that names nobody here.
+      assert shop.scope_holders == holders([here])
+    end
+
+    test "the export names no client of another tenant, and none for who may not read them",
+         ctx do
+      billing = client(ctx.source, "billing-service")
+      elsewhere = client(ctx.target, "another tenant's client")
+
+      definition!(ctx.source, %{
+        access_check: true,
+        scope_holders: holders([billing, elsewhere])
+      })
+
+      {:ok, %{api_definitions: [doc]}} = ctx.source |> export!() |> Archive.extract_archive()
+      assert doc["scope_holder_client_names"] == %{billing.id => "billing-service"}
+
+      # `clients: false`: the ids as the definition holds them, no name.
+      {:ok, zip} =
+        Archive.create_archive([], [], ctx.source,
+          include_settings: false,
+          api_definitions: Map.values(list(ApiDefinition, ctx.source)),
+          clients: false
+        )
+
+      {:ok, %{api_definitions: [doc]}} = Archive.extract_archive(zip)
+      assert doc["scope_holders"] == holders([billing, elsewhere])
+      refute Map.has_key?(doc, "scope_holder_client_names")
+    end
+
+    test "a client the same file brings counts as found in the preview", ctx do
+      billing = client(ctx.source, "billing-service")
+      definition!(ctx.source, %{access_check: true, scope_holders: holders([billing])})
+
+      {:ok, zip} =
+        Archive.create_archive([], [], ctx.source,
+          include_settings: false,
+          schemas: Map.values(list(Schema, ctx.source)),
+          api_definitions: Map.values(list(ApiDefinition, ctx.source)),
+          tenant_resources: %{clients: [%{"display_name" => "billing-service"}]}
+        )
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id)
+      assert preview.valid, inspect(preview.errors)
+      refute Enum.any?(preview.warnings, &(&1 =~ "holds the scope")), inspect(preview.warnings)
+
+      # Left out of the import, the client is not there to find.
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, include_clients: false)
+      assert Enum.any?(preview.warnings, &(&1 =~ "holds the scope"))
+
+      # Apply writes the client first and the definition names it.
+      assert %{created: 1} = import!(zip, ctx, :create_only).api_definitions
+      assert %{"Shop" => shop} = list(ApiDefinition, ctx.target)
+
+      [here] =
+        Alternera.Accounts.Client
+        |> Ash.read!(authorize?: false)
+        |> Enum.filter(&(&1.tenant_id == ctx.target.id))
+
+      assert shop.scope_holders == holders([here])
+    end
+
+    test "who may not read clients is not told which of the file's are here", ctx do
+      billing = client(ctx.source, "billing-service")
+      only_there = client(ctx.source, "only-there")
+      client(ctx.target, "billing-service")
+
+      definition!(ctx.source, %{
+        access_check: true,
+        scope_holders: holders([billing, only_there])
+      })
+
+      zip = export!(ctx.source)
+      viewer = TestHelpers.create_user(%{})
+      TestHelpers.create_membership(viewer, ctx.target, "log_viewer")
+      viewer = TestHelpers.with_api_key(viewer, :log_viewer)
+
+      {:ok, preview} = Importer.validate(zip, ctx.target.id, actor: viewer)
+      refute Enum.any?(preview.warnings, &(&1 =~ "only-there"))
+      refute Enum.any?(preview.warnings, &(&1 =~ "billing-service"))
+      assert [line] = Enum.filter(preview.warnings, &(&1 =~ "hold its scopes"))
+      assert line =~ "API definition Shop"
+    end
+
+    test "a file without the names keeps an id the tenant has and drops another", ctx do
+      billing = client(ctx.source, "billing-service")
+      definition!(ctx.source, %{access_check: true, scope_holders: holders([billing])})
+      {:ok, %{api_definitions: [doc]}} = ctx.source |> export!() |> Archive.extract_archive()
+      doc = Map.delete(doc, "scope_holder_client_names")
+
+      # The same tenant: the id is its client's.
+      source_ctx = %{target: ctx.source}
+      yaml = Exporter.to_yaml(doc)
+      assert %{unchanged: 1} = import!(yaml, source_ctx, :update_existing).api_definitions
+
+      # Another tenant, which has the schema but no client of that id.
+      {:ok, _schema} =
+        Schema.create(%{tenant_id: ctx.target.id, name: "shop/Order", body: @order},
+          authorize?: false,
+          tenant: ctx.target.id
+        )
+
+      assert %{created: 1} = import!(yaml, ctx, :create_only).api_definitions
+      assert %{"Shop" => shop} = list(ApiDefinition, ctx.target)
+      assert shop.scope_holders == %{"orders:read" => %{"groups" => ["ops"], "clients" => []}}
+    end
   end
 
   test "a base path travels, and a changed one updates", ctx do

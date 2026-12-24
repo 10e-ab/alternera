@@ -27,6 +27,8 @@ defmodule AlterneraWeb.ImportLive do
     # Not "Variables": the Variables step writes the ones the pipelines
     # need, whatever this tick says.
     {:tenant_variables, :include_variables, "variables", "Variables in the file"},
+    {:usage_plans, :include_usage_plans, "usage_plans", "Usage plans"},
+    {:trusted_issuers, :include_trusted_issuers, "trusted_issuers", "Trusted issuers"},
     {:reverse_sites, :include_reverse_sites, "reverse_sites", "Reverse sites"},
     {:clients, :include_clients, "clients", "Clients"},
     {:systems, :include_systems, "systems", "Systems"},
@@ -36,28 +38,31 @@ defmodule AlterneraWeb.ImportLive do
   @tenant_resource_values Enum.map(@tenant_resource_groups, &elem(&1, 2))
 
   # The request types of an Export all file, and what an Export all with
-  # work adds (`Importer`'s `:include_request_types` and `:include_work`):
-  # the Include assign and option, the tick's value, its label, its hint
-  # and the groups of the preview's `work_groups` it covers.
+  # work adds (`Importer`'s `:include_request_types`, `:include_work`,
+  # `:include_alerts` and `:include_alert_rules`): the Include assign and
+  # option, the tick's value, its label, its hint and the groups of the
+  # preview's `work_groups` it covers.
   @work_includes [
     {:include_request_types, "request_types", "Request types",
      "The request types, with every version", [:request_types]},
     {:include_work, "work", "Requests and tasks",
-     "The requests with their conversations, documents, tasks and alerts",
+     "The requests with their conversations, documents and tasks",
      [
        :requests,
        :conversation_messages,
        :conversation_files,
-       :work_tasks,
-       :alerts,
-       :alert_entries
-     ]}
+       :work_tasks
+     ]},
+    {:include_alerts, "alerts", "Alerts and Solved before",
+     "The alerts with their timelines, and the Solved before entries", [:alerts, :alert_entries]},
+    {:include_alert_rules, "alert_rules", "Alert rules",
+     "The watched rules' settings and your own rules; written only for a tenant admin",
+     [:alert_rules]}
   ]
   @work_include_values Enum.map(@work_includes, &elem(&1, 1))
 
   # Their groups in the preview's summary and the results, with the
-  # tick's value for the DOM id and the label. The alert rules' settings
-  # travel whatever is ticked.
+  # tick's value for the DOM id and the label.
   @work_groups [
     {:request_types, "request_types", "Request types"},
     {:requests, "requests", "Requests"},
@@ -91,6 +96,8 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_resources, true)
       |> assign(:include_environments, true)
       |> assign(:include_variables, true)
+      |> assign(:include_usage_plans, true)
+      |> assign(:include_trusted_issuers, true)
       |> assign(:include_reverse_sites, true)
       |> assign(:include_clients, true)
       |> assign(:include_systems, true)
@@ -98,6 +105,8 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_people, true)
       |> assign(:include_request_types, true)
       |> assign(:include_work, true)
+      |> assign(:include_alerts, true)
+      |> assign(:include_alert_rules, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -568,6 +577,8 @@ defmodule AlterneraWeb.ImportLive do
             <% tenant_includes = %{
               include_environments: @include_environments,
               include_variables: @include_variables,
+              include_usage_plans: @include_usage_plans,
+              include_trusted_issuers: @include_trusted_issuers,
               include_reverse_sites: @include_reverse_sites,
               include_clients: @include_clients,
               include_systems: @include_systems,
@@ -579,7 +590,9 @@ defmodule AlterneraWeb.ImportLive do
             <% file_work_groups = @preview[:work_groups] || [] %>
             <% work_ticks = %{
               include_request_types: @include_request_types,
-              include_work: @include_work
+              include_work: @include_work,
+              include_alerts: @include_alerts,
+              include_alert_rules: @include_alert_rules
             } %>
             <%= if tenant_groups != [] or file_work_groups != [] or Enum.any?([
                      has_tests,
@@ -929,12 +942,11 @@ defmodule AlterneraWeb.ImportLive do
             <% work_rows =
               for {group, value, label} <- work_groups(),
                   counts = @preview.summary[group],
-                  group == :alert_rules or
-                    (group in file_work_groups and work_ticked?(group, work_ticks)),
+                  group in file_work_groups and work_ticked?(group, work_ticks),
                   do: {value, label, counts} %>
             <div :if={work_rows != []} id="import-work" class="mb-6">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                Requests and tasks
+                Requests, tasks and alerts
               </h3>
               <table class="alternera-table alternera-table-compact text-xs">
                 <thead>
@@ -1397,7 +1409,8 @@ defmodule AlterneraWeb.ImportLive do
                 >
                   <li :for={error <- counts.errors}>{error}</li>
                 </ul>
-                <%!-- A Solved before entry that came in without its system. --%>
+                <%!-- What came in without something it named: an entry's
+                      system, an alert's holder, a rule's people. --%>
                 <ul
                   :if={Map.get(counts, :warnings, []) != []}
                   id={"import-results-#{value}-warnings"}
@@ -1442,6 +1455,9 @@ defmodule AlterneraWeb.ImportLive do
                   <p>Created (switched off): {trigger_results.created}</p>
                   <p>Updated: {trigger_results.updated}</p>
                   <p>Unchanged: {trigger_results.unchanged}</p>
+                  <p :if={Map.get(trigger_results, :removed, 0) > 0}>
+                    Removed: {trigger_results.removed}
+                  </p>
                   <p>Failed: {trigger_results.failed}</p>
                 </div>
                 <ul
@@ -1718,9 +1734,10 @@ defmodule AlterneraWeb.ImportLive do
     {:noreply, flip_include(socket, key)}
   end
 
-  # Request types, and the requests with their conversations, tasks and
-  # alerts: the importer writes them as the system actor, so no role is
-  # checked here either.
+  # Request types, the requests with their conversations and tasks, and
+  # the alerts: the importer writes them as the system actor, so no role
+  # is checked here either. The alert rules need a tenant admin, which the
+  # importer checks: the preview warns and counts them skipped.
   def handle_event("toggle_include", %{"group" => group}, socket)
       when group in @work_include_values do
     {key, _value, _label, _hint, _groups} = List.keyfind(@work_includes, group, 1)

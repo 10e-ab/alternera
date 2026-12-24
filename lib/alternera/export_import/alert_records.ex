@@ -1,46 +1,79 @@
 defmodule Alternera.ExportImport.AlertRecords do
   @moduledoc """
   Alerts (plan 072 phase 6) in an export, format version 25: each alert
-  under `alerts/<id>.yaml` with its timeline, written only when the export
-  carries the requests (`requests: true`), since alerts, like tasks, are
-  the record of what happened; and the tenant's alert rules under
-  `alert_rules/<rule>.yaml`, written with every Export all: a watched
-  rule's setting (whether it is on, its numbers that differ from
-  Alternera's, who is told, urgency, quiet hours and where it differs: a
-  system by key, or an unnamed host) and each own rule (`own:<id>`, what
-  its calls go to or come from: a system by key, or the host or id). Who
-  is told carries the parts and mail; the people a rule names besides
-  them stay behind, since people travel by name. And the entries of "Solved
+  under `alerts/<id>.yaml` with its timeline, and the entries of "Solved
   before" (`Alerts.Entry`) under `alert_entries/<id>.yaml`, written
-  whenever the alerts are, since an entry refers to alerts.
+  together since an entry refers to alerts; and the tenant's alert rules
+  under `alert_rules/<rule>.yaml`: a watched rule's setting (whether it
+  is on, its numbers that differ from Alternera's, who is told, urgency,
+  quiet hours and where it differs: a system by key, or an unnamed host)
+  and each own rule (`own:<id>`).
 
-  What an alert is about travels as a list (`about`): a system by key, a
-  host as it is, a pipeline, API or client by id with its name; who has
-  it as a user's email. Its number (`ALR-<n>`) is kept unless the tenant already
-  has an alert with that number; then it takes the tenant's next one. Who
-  was told is carried as it was recorded, names and all. An entry carries
-  its system by key, the alert it was drafted from by that alert's id,
-  and who wrote and checked it by email; its number (`KB-<n>`) is kept
-  unless taken, as an alert's is.
+  An id means nothing in another tenant, so what a document names says
+  its name: a system its key, an environment its name, a user their
+  email, a person their name (the people a rule also tells, `tell.also`,
+  always stated, an empty list too), and a pipeline, API or client the
+  name it has now beside its id (an own rule's `ref_current_name` and
+  `made_by_name`, `current_name` on a thing an alert is about). An
+  alert's number (`ALR-<n>`) is kept unless the tenant already has an
+  alert with that number; then it takes the tenant's next one, and an
+  entry's (`KB-<n>`) likewise. Who was told is carried as it was
+  recorded, names and all.
 
-  The import runs after the systems and people, and after the tasks. An
-  alert the tenant already has (the same id, or the same first thing, key
-  and opening time) is left as it is; one about a system that is in
-  neither the tenant nor the file is refused with that reason. A rule's setting is
-  written over the tenant's; a rule Alternera does not watch is refused.
-  The entries come last, so that the alert an entry was drafted from, and
-  the alerts its uses name, point at the alerts as imported. An entry the
-  tenant already has (the same id, or the same system and title) is left
-  as it is; one whose system is in neither the tenant nor the file comes
-  in with no system, and a warning says so.
-  Writes run as the system actor through the resources' `:import`, `:add`
-  and `:set` actions.
+  The import runs after the systems, people, pipelines, API definitions
+  and clients, and writes the rules, then the alerts, then the entries:
+  an alert names the own rule that raised it, and an entry the alert it
+  was drafted from and the alerts of its uses, each as imported.
+
+    * A rule is matched by its name (a watched rule's id; an own rule's
+      id, or else its name in the environment it watches). Rules are
+      the tenant admin's to change (`WatchRule`, `WatchRuleSystem`,
+      `OwnRule`): for another importing actor they are skipped with a
+      warning. A rule Alternera does not watch is refused, and so is an
+      own rule on a pipeline, API, client, system or environment the
+      tenant lacks, one with a scope Alternera does not know, and a
+      watched rule that differs for a system the tenant lacks.
+    * An alert is matched by its id, or by its first thing, key and
+      opening time; one about a system that is in neither the tenant nor
+      the file is refused with that reason.
+    * An entry is matched by its id, or by its system and title; a new
+      one whose system is in neither the tenant nor the file comes in
+      with no system, and a warning says so.
+
+  Under Create only what the tenant has is left as it is. Under the
+  other two modes a rule is written over: an own rule takes every key
+  the file states (the export states them all) and keeps the rest, and
+  a watched rule's systems that differ become the file's when the file
+  states `systems`, those it does not list removed. Of an alert or an
+  entry the newer of the two wins, and an ended alert is never
+  reopened: an alert takes the file's fields unless the tenant's ended
+  or was last seen later than the file's (or is over when the file's
+  is not), and an entry unless the tenant's was checked or last
+  written later (or is checked when the file's is not). Either way the
+  alert gains the events of the file it lacks and who was told, and
+  the entry the file's additions, uses and history; nothing written
+  only on the tenant is deleted. An entry the tenant has keeps its
+  system when the file names none or one the tenant lacks, and where
+  it shows when the file does not say. A user the file names who is
+  not a member of the tenant, and a pipeline, API, client or person it
+  lacks, is left unset with a warning.
+
+  Nothing in a file raises: a document that is not a map, a rule's
+  `settings` that are not a map, `systems` that are not a list of maps
+  and a scope that is not known are refused with a reason; an event
+  without a time that can be read and a use of an alert that is not in
+  the tenant are left out with a warning. A rule with its systems, an
+  alert with its events and an entry are each written in one
+  transaction.
+
+  Writes run as the system actor through the resources' `:import`,
+  `:import_update`, `:add` and `:set` actions.
   """
 
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.User
+  alias Alternera.Accounts.{Client, EffectiveRole, User, UserTenantMembership}
 
   alias Alternera.Alerts.{
     About,
@@ -55,12 +88,17 @@ defmodule Alternera.ExportImport.AlertRecords do
   }
 
   alias Alternera.ErrorMessage
-  alias Alternera.Landscape.ExternalSystem
+  alias Alternera.Landscape.{ExternalSystem, Person}
+  alias Alternera.Pipelines.{ApiDefinition, Pipeline}
   alias Alternera.Repo
   alias Alternera.SystemActor
   alias Alternera.Testing.Environment
 
   @groups [:alerts, :alert_rules, :alert_entries]
+
+  # An own rule's scopes, as a file says them.
+  @scopes ~w(all system host api client pipeline)
+  @scope_atoms Map.new(@scopes, &{&1, String.to_atom(&1)})
   @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
 
   @doc "The groups, in the order an import writes them; each is its archive directory."
@@ -87,8 +125,15 @@ defmodule Alternera.ExportImport.AlertRecords do
          {:ok, own} <- read(OwnRule, tenant_id, "own alert rules"),
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
          {:ok, environments} <- read(Environment, tenant_id, "environments"),
-         {:ok, alerts} <- export_alerts(tenant_id, Keyword.get(opts, :alerts, true)) do
-      keys = rule_keys(systems, environments)
+         {:ok, people} <- read(Ash.Query.select(Person, [:id, :name]), tenant_id, "people"),
+         {:ok, names} <- names(tenant_id),
+         {:ok, alerts} <- export_alerts(tenant_id, Keyword.get(opts, :alerts, true), names) do
+      ctx = %{
+        keys: rule_keys(systems, environments),
+        people: Map.new(people, &{&1.id, &1.name}),
+        names: names
+      }
+
       differ = Enum.group_by(differ, & &1.rule)
 
       watched =
@@ -97,17 +142,40 @@ defmodule Alternera.ExportImport.AlertRecords do
         |> Kernel.++(Map.keys(differ))
         |> Enum.uniq()
         |> Enum.map(fn rule ->
-          rule_doc(rule, Enum.find(rules, &(&1.rule == rule)), Map.get(differ, rule, []), keys)
+          rule_doc(rule, Enum.find(rules, &(&1.rule == rule)), Map.get(differ, rule, []), ctx)
         end)
 
-      docs = Enum.sort_by(watched ++ Enum.map(own, &own_doc(&1, keys)), & &1["rule"])
+      docs = Enum.sort_by(watched ++ Enum.map(own, &own_doc(&1, ctx)), & &1["rule"])
       {:ok, Map.put(alerts, :alert_rules, docs)}
     end
   end
 
-  defp export_alerts(_tenant_id, false), do: {:ok, %{}}
+  # The tenant's pipelines, APIs and clients, each kind's names by id: an
+  # id means nothing in another tenant, so what names one says its name.
+  defp names(tenant_id) do
+    with {:ok, pipelines} <-
+           read(Ash.Query.select(Pipeline, [:id, :name]), tenant_id, "pipelines"),
+         {:ok, apis} <-
+           read(Ash.Query.select(ApiDefinition, [:id, :name]), tenant_id, "API definitions"),
+         {:ok, clients} <-
+           read(Ash.Query.select(Client, [:id, :display_name]), tenant_id, "clients") do
+      {:ok,
+       %{
+         "pipeline" => Map.new(pipelines, &{&1.id, &1.name}),
+         "api" => Map.new(apis, &{&1.id, &1.name}),
+         "client" =>
+           for(
+             %{display_name: name} = client when is_binary(name) <- clients,
+             into: %{},
+             do: {client.id, name}
+           )
+       }}
+    end
+  end
 
-  defp export_alerts(tenant_id, true) do
+  defp export_alerts(_tenant_id, false, _names), do: {:ok, %{}}
+
+  defp export_alerts(tenant_id, true, names) do
     with {:ok, alerts} <- read(Ash.Query.load(Alert, [:events]), tenant_id, "alerts"),
          {:ok, entries} <- read(Entry, tenant_id, "Solved before entries"),
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems") do
@@ -121,7 +189,8 @@ defmodule Alternera.ExportImport.AlertRecords do
 
       {:ok,
        %{
-         alerts: alerts |> Enum.map(&alert_doc(&1, systems, users)) |> Enum.sort_by(& &1["id"]),
+         alerts:
+           alerts |> Enum.map(&alert_doc(&1, systems, users, names)) |> Enum.sort_by(& &1["id"]),
          alert_entries:
            entries |> Enum.map(&entry_doc(&1, systems, users)) |> Enum.sort_by(& &1["id"])
        }}
@@ -166,18 +235,40 @@ defmodule Alternera.ExportImport.AlertRecords do
   @tell_keys ~w(decides looks_after is_told mail)
 
   # `compact/1` drops `false`, so a rule switched off is written after it.
-  defp rule_doc(rule, row, differ, keys) do
+  defp rule_doc(rule, row, differ, ctx) do
     %{
       "rule" => rule,
       "settings" => row && empty_nil(row.settings),
-      "tell" => row && empty_nil(Map.take(row.tell, @tell_keys)),
+      "tell" => row && tell_doc(row.tell, ctx.people),
       "urgency" => row && row.urgency && to_string(row.urgency),
       "quiet_from" => row && row.quiet_from,
-      "quiet_to" => row && row.quiet_to,
-      "systems" => differ_docs(differ, keys)
+      "quiet_to" => row && row.quiet_to
     }
     |> compact()
-    |> Map.put("enabled", if(row, do: row.enabled, else: true))
+    |> Map.merge(%{
+      "enabled" => if(row, do: row.enabled, else: true),
+      # Always stated, an empty list too: an import makes the places that
+      # differ the file's only when the file says which they are.
+      "systems" => differ_docs(differ, ctx.keys) || []
+    })
+  end
+
+  # Who is told: the parts and mail as they are, the people named besides
+  # them (`also`, ids) by name. The list is always stated, an empty one
+  # too: an import leaves the people the target names alone only when the
+  # file does not say.
+  defp tell_doc(tell, people) do
+    tell = tell || %{}
+
+    also =
+      tell
+      |> Map.get("also")
+      |> List.wrap()
+      |> Enum.map(&Map.get(people, &1))
+      |> Enum.filter(&is_binary/1)
+      |> Enum.sort()
+
+    tell |> Map.take(@tell_keys) |> Map.put("also", also)
   end
 
   # The places that differ: a system by its key, or an unnamed host.
@@ -185,13 +276,16 @@ defmodule Alternera.ExportImport.AlertRecords do
     differ
     |> Enum.filter(&(Map.has_key?(keys, &1.system_id) or is_binary(&1.host)))
     |> Enum.map(fn d ->
-      compact(%{
+      %{
         "system" => d.system_id && keys[d.system_id],
         "host" => d.host,
-        "watched" => d.watched,
         "settings" => empty_nil(d.settings),
         "note" => d.note
-      })
+      }
+      |> compact()
+      # `compact/1` drops `false`, and the import reads a place without
+      # `watched` as watched: a place switched off says so.
+      |> then(&if(d.watched == false, do: Map.put(&1, "watched", false), else: &1))
     end)
     |> Enum.sort_by(&(&1["system"] || &1["host"]))
     |> empty_nil()
@@ -207,7 +301,14 @@ defmodule Alternera.ExportImport.AlertRecords do
     |> Map.merge(Map.new(environments, &{{:environment, &1.id}, &1.name}))
   end
 
-  defp own_doc(rule, keys) do
+  @own_attrs Enum.map(@own_keys, &to_string/1) ++ ["system", "environment"]
+
+  # `ref` and `made_by` are ids of this tenant: the name each has now
+  # travels beside it (`ref_current_name`, `made_by_name`), and an import
+  # into another tenant finds its own by that name. Every key is stated,
+  # nil, `[]` and false too: an import writes what the file states and
+  # keeps the rest.
+  defp own_doc(rule, %{keys: keys} = ctx) do
     rule
     |> Map.take(@own_keys)
     |> Map.new(fn {k, v} ->
@@ -219,32 +320,46 @@ defmodule Alternera.ExportImport.AlertRecords do
       "system" => rule.system_id && keys[rule.system_id],
       # By name, as systems go by key: nil is Live.
       "environment" => rule.environment_id && keys[{:environment, rule.environment_id}],
-      "tell" => empty_nil(Map.take(rule.tell, @tell_keys))
+      "ref_current_name" =>
+        if(rule.scope in [:pipeline, :api, :client],
+          do: get_in(ctx.names, [to_string(rule.scope), rule.ref])
+        ),
+      "made_by_name" => rule.made_by && get_in(ctx.names, ["pipeline", rule.made_by]),
+      "tell" => tell_doc(rule.tell, ctx.people)
     })
-    |> compact()
-    |> Map.put("enabled", rule.enabled)
   end
 
   defp empty_nil(value) when value in [%{}, []], do: nil
   defp empty_nil(value), do: value
 
-  defp about_doc(%{"kind" => "system", "ref" => id} = thing, systems),
+  defp about_doc(%{"kind" => "system", "ref" => id} = thing, systems, _names),
     do: %{"kind" => "system", "key" => Map.get(systems, id), "name" => thing["name"]}
 
-  defp about_doc(thing, _systems), do: Map.take(thing, ["kind", "ref", "name"])
+  # A pipeline, API or client by id, with the name it had when the alert
+  # was raised (`name`) and the one it has now (`current_name`), which an
+  # import into another tenant finds its own by.
+  defp about_doc(%{"kind" => kind, "ref" => id} = thing, _systems, names) do
+    case get_in(names, [kind, id]) do
+      nil -> Map.take(thing, ["kind", "ref", "name"])
+      name -> thing |> Map.take(["kind", "ref", "name"]) |> Map.put("current_name", name)
+    end
+  end
 
-  defp alert_doc(alert, systems, users) do
+  defp about_doc(thing, _systems, _names), do: Map.take(thing, ["kind", "ref", "name"])
+
+  defp alert_doc(alert, systems, users, names) do
     compact(%{
       "id" => alert.id,
       "number" => alert.number,
       "title" => alert.title,
       "summary" => alert.summary,
       "key" => alert.key,
-      "about" => Enum.map(alert.about, &about_doc(&1, systems)),
+      "about" => Enum.map(alert.about, &about_doc(&1, systems, names)),
       "holder" => Map.get(users, alert.holder_id),
       "raised_by_kind" => to_string(alert.raised_by_kind),
       "raised_by" => alert.raised_by,
       "rule" => alert.rule,
+      "urgency" => alert.urgency && to_string(alert.urgency),
       "closes_when" => alert.closes_when,
       "state" => to_string(alert.state),
       "told" => alert.told,
@@ -302,51 +417,62 @@ defmodule Alternera.ExportImport.AlertRecords do
 
   @doc """
   What importing `alerts`, `rules` and the Solved before `entries` would
-  do: `{summary, changes, errors}`. A system the import is about to create
-  counts as found.
-  """
-  @spec preview([map()], [map()], [map()], String.t(), map()) :: {map(), [map()], [String.t()]}
-  def preview([], [], [], _tenant_id, _file), do: {%{}, [], []}
+  do: `{summary, changes, warnings}`. A system, pipeline, API, client or
+  person the import is about to create (`file`: `:systems`, the documents
+  with a key, and `:pipelines`, `:api_definitions`, `:clients` and
+  `:people`, the names) counts as found.
 
-  def preview(alerts, rules, entries, tenant_id, file) do
-    with {:ok, targets} <- targets(tenant_id),
+  `opts`: `:mode` (default `:create_only`), `:actor` (who imports: the
+  rules need a tenant admin; none is an import the proxy runs itself) and
+  `:file_rules` (every rule of the file, when `rules` leaves some out: an
+  alert's own rule is found through them).
+  """
+  @spec preview([map()], [map()], [map()], String.t(), map(), keyword()) ::
+          {map(), [map()], [String.t()]}
+  def preview(alerts, rules, entries, tenant_id, file, opts \\ [])
+  def preview([], [], [], _tenant_id, _file, _opts), do: {%{}, [], []}
+
+  def preview(alerts, rules, entries, tenant_id, file, opts) do
+    with {:ok, ctx} <- context(tenant_id, file, opts),
          {:ok, settings} <- settings(tenant_id),
+         {:ok, targets} <- targets(tenant_id, ctx.mode),
          {:ok, entry_targets} <- entry_targets(tenant_id) do
-      targets = add_file_systems(targets, file)
-      entry_targets = %{entry_targets | systems: targets.systems}
-      alert_plan = Enum.map(alerts, &{&1, plan(&1, targets)})
-      rule_plan = Enum.map(rules, &{&1, rule_plan(&1, settings)})
-      entry_plan = Enum.map(entries, &{&1, entry_plan(&1, entry_targets)})
+      rule_plan = plan_rules(rules, settings, ctx)
+
+      # A rule about to be created stands for itself until it is written.
+      own_ids =
+        for {%{"rule" => "own:" <> id}, {:create, _attrs}, _warnings} <- rule_plan,
+            into: own_ids(Keyword.get(opts, :file_rules, rules), settings),
+            do: {id, id}
+
+      alert_plan = Enum.map(alerts, &alert_plan(&1, targets, own_ids, ctx))
+
+      # An alert about to be created stands for itself until it is written.
+      alert_ids =
+        for {%{"id" => file_id}, plan, _warnings} <- alert_plan,
+            id = planned_id(plan, file_id),
+            into: Map.new(entry_targets.alert_ids, &{&1, &1}),
+            do: {file_id, id}
+
+      entry_plan = Enum.map(entries, &entry_plan(&1, entry_targets, alert_ids, ctx))
+
+      plans = [
+        {"alert", &name/1, alert_plan},
+        {"alert rule", &rule_name/1, rule_plan},
+        {"alert entry", &entry_name/1, entry_plan}
+      ]
 
       changes =
-        for(
-          {doc, {:create, _}} <- alert_plan,
-          do: %{resource_type: "alert", name: name(doc), action: :create, diff: %{}, errors: []}
-        ) ++
-          for(
-            {doc, {action, _}} when action in [:create, :update] <- rule_plan,
-            do: %{
-              resource_type: "alert rule",
-              name: rule_name(doc),
-              action: action,
-              diff: %{},
-              errors: []
-            }
-          ) ++
-          for {doc, {:create, _}} <- entry_plan,
-              do: %{
-                resource_type: "alert entry",
-                name: entry_name(doc),
-                action: :create,
-                diff: %{},
-                errors: []
-              }
+        for {type, namer, plan} <- plans,
+            {doc, {action, _}, _warnings} when action in [:create, :update] <- plan,
+            do: %{resource_type: type, name: namer.(doc), action: action, diff: %{}, errors: []}
 
-      errors =
-        for({doc, {:refused, reason}} <- alert_plan, do: "#{name(doc)}: #{reason}") ++
-          for({doc, {:refused, reason}} <- rule_plan, do: "#{rule_name(doc)}: #{reason}") ++
-          for {doc, {:create, %{warning: warning}}} when is_binary(warning) <- entry_plan,
-              do: "#{entry_name(doc)}: #{warning}"
+      warnings =
+        role_warnings(rules, ctx) ++
+          for {_type, namer, plan} <- plans,
+              {doc, action, warnings} <- plan,
+              text <- refusal(action) ++ warnings,
+              do: "#{namer.(doc)}: #{text}"
 
       summary =
         %{}
@@ -354,21 +480,39 @@ defmodule Alternera.ExportImport.AlertRecords do
         |> put_summary(:alert_rules, rule_plan)
         |> put_summary(:alert_entries, entry_plan)
 
-      {summary, changes, errors}
+      {summary, changes, warnings}
     else
       {:error, message} -> {%{}, [], [message]}
     end
   end
 
+  defp refusal({:refused, reason}), do: [reason]
+  defp refusal(_plan), do: []
+
+  defp planned_id({:unchanged, id}, _file_id), do: id
+  defp planned_id({:update, {stored, _attrs, _events}}, _file_id), do: stored.id
+  defp planned_id({:create, _attrs}, file_id), do: file_id
+  defp planned_id(_plan, _file_id), do: nil
+
   defp put_summary(summary, _group, []), do: summary
 
   defp put_summary(summary, group, plan) do
+    count = fn actions ->
+      Enum.count(plan, fn {_doc, {action, _}, _w} -> action in actions end)
+    end
+
     Map.put(summary, group, %{
-      create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
-      update: Enum.count(plan, &match?({_, {:update, _}}, &1)),
-      skip: Enum.count(plan, &match?({_, {action, _}} when action in [:unchanged, :refused], &1))
+      create: count.([:create]),
+      update: count.([:update]),
+      skip: count.([:unchanged, :refused, :skipped])
     })
   end
+
+  # What a refusal says of a file under `alerts/`, `alert_rules/` or
+  # `alert_entries/` that holds no map (a scalar, a list).
+  @not_document "it is not a document"
+
+  defp name(doc) when not is_map(doc), do: "an alert of the file"
 
   defp name(doc) do
     case doc["number"] do
@@ -377,7 +521,10 @@ defmodule Alternera.ExportImport.AlertRecords do
     end
   end
 
-  defp rule_name(doc), do: "alert rule #{inspect(doc["rule"])}"
+  defp rule_name(doc) when not is_map(doc), do: "an alert rule of the file"
+  defp rule_name(doc), do: "alert rule #{inspect(doc["name"] || doc["rule"])}"
+
+  defp entry_name(doc) when not is_map(doc), do: "a Solved before entry of the file"
 
   defp entry_name(doc) do
     case doc["number"] do
@@ -389,221 +536,466 @@ defmodule Alternera.ExportImport.AlertRecords do
     end
   end
 
-  defp add_file_systems(targets, file) do
-    systems =
-      file
-      |> Map.get(:systems, [])
-      |> Enum.reduce(targets.systems, fn doc, acc -> Map.put_new(acc, doc["key"], :in_file) end)
+  # ---- What the tenant has, to find things by ----------------------------------
 
-    %{targets | systems: systems}
+  @rule_roles [:tenant_admin]
+  @role_warning "the alert rules are left out: changing them needs the tenant admin role"
+
+  # The tenant's systems by key, people by name, members by email and its
+  # pipelines, APIs and clients by id and by name; with `file`, what the
+  # import is about to create (`:in_file`). The environments by name
+  # too, or `:any` when `file` does not say which it creates
+  # (`:environments`, names): a preview that cannot know refuses none.
+  defp context(tenant_id, file, opts) do
+    with {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
+         {:ok, environments} <-
+           read(Ash.Query.select(Environment, [:id, :name]), tenant_id, "environments"),
+         {:ok, people} <- read(Ash.Query.select(Person, [:id, :name]), tenant_id, "people"),
+         {:ok, members} <- members(tenant_id),
+         {:ok, names} <- names(tenant_id) do
+      in_file = fn found, names ->
+        Enum.reduce(names, found, &Map.put_new(&2, &1, :in_file))
+      end
+
+      {:ok,
+       %{
+         tenant_id: tenant_id,
+         mode: Keyword.get(opts, :mode, :create_only),
+         may_rules?: may_rules?(Keyword.get(opts, :actor), tenant_id),
+         members: members,
+         systems:
+           systems
+           |> Map.new(&{&1.key, &1.id})
+           |> in_file.(file |> Map.get(:systems, []) |> Enum.map(& &1["key"])),
+         environments:
+           case Map.fetch(file, :environments) do
+             {:ok, names} -> environments |> Map.new(&{&1.name, &1.id}) |> in_file.(names)
+             :error -> :any
+           end,
+         people: people |> Map.new(&{&1.name, &1.id}) |> in_file.(Map.get(file, :people, [])),
+         things:
+           Map.new(names, fn {kind, by_id} ->
+             {kind,
+              %{
+                ids: MapSet.new(Map.keys(by_id)),
+                names:
+                  by_id
+                  |> Map.new(fn {id, name} -> {name, id} end)
+                  |> in_file.(Map.get(file, file_group(kind), []))
+              }}
+           end)
+       }}
+    end
+  end
+
+  defp file_group("pipeline"), do: :pipelines
+  defp file_group("api"), do: :api_definitions
+  defp file_group("client"), do: :clients
+
+  # The rules are the tenant admin's to change (`WatchRule`'s, `OwnRule`'s
+  # and `WatchRuleSystem`'s policies). No actor is an import the proxy runs
+  # itself.
+  defp may_rules?(nil, _tenant_id), do: true
+  defp may_rules?(%{system: true}, _tenant_id), do: true
+  defp may_rules?(actor, tenant_id), do: EffectiveRole.one_of?(actor, tenant_id, @rule_roles)
+
+  defp role_warnings([], _ctx), do: []
+  defp role_warnings(_rules, %{may_rules?: true}), do: []
+  defp role_warnings(_rules, _ctx), do: [@role_warning]
+
+  # The tenant's members by email, lower case: who an alert or an entry
+  # may name.
+  defp members(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.filter(tenant_id == ^tenant_id and disabled == false)
+    |> Ash.Query.load(:user)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        {:ok,
+         for(
+           %{user: %{} = user} <- memberships,
+           into: %{},
+           do: {String.downcase(to_string(user.email)), user.id}
+         )}
+
+      {:error, error} ->
+        Logger.error("Import: failed to read the members of #{tenant_id}: #{inspect(error)}")
+        {:error, "the tenant's members could not be read"}
+    end
+  end
+
+  # `{id, warnings}`: nobody when the file names nobody, `fallback` with a
+  # warning when it names someone who is not a member here.
+  defp member(ctx, email, what, fallback \\ nil)
+
+  defp member(ctx, email, what, fallback) when is_binary(email) do
+    case Map.get(ctx.members, String.downcase(email)) do
+      nil ->
+        kept = if fallback, do: "it keeps who it has here", else: "it comes in without"
+        {fallback, ["#{what}, #{email}, is not a member of the tenant; #{kept}"]}
+
+      id ->
+        {id, []}
+    end
+  end
+
+  defp member(_ctx, _email, _what, _fallback), do: {nil, []}
+
+  # A pipeline, API or client of the file as the tenant's: the same id (an
+  # import into the tenant it came from), or else the same name. `:error`
+  # when the tenant has neither.
+  defp thing_id(ctx, kind, id, names) do
+    %{ids: ids, names: by_name} = Map.fetch!(ctx.things, kind)
+
+    found =
+      Enum.find_value(names, fn name ->
+        here = is_binary(name) && Map.get(by_name, name)
+        here && {name, here}
+      end)
+
+    case {MapSet.member?(ids, id), found} do
+      {true, _found} -> {:ok, id}
+      # One the import is about to create is named until then.
+      {false, {name, :in_file}} -> {:ok, "name:" <> name}
+      {false, {_name, here}} -> {:ok, here}
+      {false, nil} -> :error
+    end
   end
 
   # ---- Apply -------------------------------------------------------------------
 
   @doc """
-  Writes the file's alerts, rule settings and Solved before entries into
-  `tenant_id`, counting into `results` under `:alerts`, `:alert_rules` and
-  `:alert_entries` (which also lists its `warnings`).
+  Writes the file's rule settings, alerts and Solved before entries into
+  `tenant_id`, in that order, counting into `results` under `:alert_rules`,
+  `:alerts` and `:alert_entries`, each with its `warnings`. A group with
+  nothing to write is left out. `opts` as `preview/6`.
   """
-  @spec apply(map(), [map()], [map()], [map()], String.t()) :: map()
-  def apply(results, [], [], [], _tenant_id), do: results
+  @spec apply(map(), [map()], [map()], [map()], String.t(), keyword()) :: map()
+  def apply(results, alerts, rules, entries, tenant_id, opts \\ [])
+  def apply(results, [], [], [], _tenant_id, _opts), do: results
 
-  def apply(results, alerts, rules, entries, tenant_id) do
+  def apply(results, alerts, rules, entries, tenant_id, opts) do
+    docs = %{alerts: alerts, alert_rules: rules, alert_entries: entries}
+
     groups =
-      @groups
-      |> Map.new(fn group -> {group, @empty_group} end)
-      |> Map.update!(:alert_entries, &Map.put(&1, :warnings, []))
+      for {group, [_ | _]} <- docs,
+          into: %{},
+          do: {group, Map.put(@empty_group, :warnings, [])}
 
-    {results, alert_ids} =
-      results
-      |> then(&Map.merge(groups, &1))
-      |> apply_alerts(alerts, tenant_id)
+    results = Map.merge(groups, results)
 
-    results
-    |> apply_rules(rules, tenant_id)
-    |> apply_entries(entries, alert_ids, tenant_id)
+    # Everything the file names has been written by now: nothing is
+    # still to come, an environment neither.
+    with {:ok, ctx} <- context(tenant_id, %{environments: []}, opts),
+         {:ok, settings} <- settings(tenant_id) do
+      {results, own_ids} =
+        apply_rules(
+          results,
+          rules,
+          settings,
+          own_ids(Keyword.get(opts, :file_rules, rules), settings),
+          ctx
+        )
+
+      {results, alert_ids} = apply_alerts(results, alerts, own_ids, ctx)
+      apply_entries(results, entries, alert_ids, ctx)
+    else
+      {:error, message} ->
+        Enum.reduce(docs, results, fn
+          {_group, []}, acc -> acc
+          {group, docs}, acc -> fail_all(acc, group, docs, message)
+        end)
+    end
   end
+
+  defp apply_rules(results, [], _settings, own_ids, _ctx), do: {results, own_ids}
+
+  defp apply_rules(results, rules, settings, own_ids, ctx) do
+    results =
+      Enum.reduce(role_warnings(rules, ctx), results, fn text, acc ->
+        Logger.warning("Import into #{ctx.tenant_id}: #{text}")
+        update_in(acc, [:alert_rules, :warnings], &(&1 ++ [text]))
+      end)
+
+    rules
+    |> plan_rules(settings, ctx)
+    |> Enum.reduce({results, own_ids}, fn {doc, plan, warnings}, {acc, ids} ->
+      case plan do
+        {:unchanged, _} ->
+          {count(acc, :alert_rules, :unchanged), ids}
+
+        {:skipped, _} ->
+          {count(acc, :alert_rules, :skipped), ids}
+
+        {:refused, reason} ->
+          {refuse(acc, :alert_rules, rule_name(doc), reason), ids}
+
+        {action, attrs} ->
+          case write_rule(attrs, ctx.tenant_id) do
+            {:ok, id} ->
+              acc =
+                acc
+                |> count(:alert_rules, if(action == :create, do: :created, else: :updated))
+                |> warn(:alert_rules, rule_name(doc), warnings)
+
+              {acc, put_own_id(ids, doc, id)}
+
+            {:error, error} ->
+              Logger.error("Import: could not write #{rule_name(doc)}: #{inspect(error)}")
+              {refuse(acc, :alert_rules, rule_name(doc), ErrorMessage.human(error)), ids}
+          end
+      end
+    end)
+  end
+
+  defp put_own_id(ids, %{"rule" => "own:" <> file_id}, id) when is_binary(id),
+    do: Map.put(ids, file_id, id)
+
+  defp put_own_id(ids, _doc, _id), do: ids
 
   # Also gives the file's alert ids mapped to the tenant's: an alert is
   # not imported under its own id.
-  defp apply_alerts(results, [], _tenant_id), do: {results, %{}}
+  defp apply_alerts(results, [], _own_ids, _ctx), do: {results, %{}}
 
-  defp apply_alerts(results, alerts, tenant_id) do
-    with {:ok, targets} <- targets(tenant_id),
-         {:ok, users} <- users(alerts) do
-      Enum.reduce(alerts, {results, %{}}, fn doc, {acc, ids} ->
-        case plan(doc, targets) do
-          {:create, from} ->
-            case create(doc, from, users, tenant_id) do
-              {:ok, alert} ->
-                {update_in(acc, [:alerts, :created], &(&1 + 1)), put_id(ids, doc["id"], alert.id)}
+  defp apply_alerts(results, alerts, own_ids, ctx) do
+    case targets(ctx.tenant_id, ctx.mode) do
+      {:ok, targets} ->
+        Enum.reduce(alerts, {results, %{}}, fn doc, {acc, ids} ->
+          {_doc, plan, warnings} = alert_plan(doc, targets, own_ids, ctx)
+          apply_alert(plan, doc, warnings, {acc, ids}, ctx)
+        end)
 
-              {:error, error} ->
-                Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
-                {refuse(acc, :alerts, name(doc), ErrorMessage.human(error)), ids}
-            end
-
-          {:unchanged, id} ->
-            {update_in(acc, [:alerts, :unchanged], &(&1 + 1)), put_id(ids, doc["id"], id)}
-
-          {:refused, reason} ->
-            {refuse(acc, :alerts, name(doc), reason), ids}
-        end
-      end)
-    else
-      {:error, message} -> {fail_all(results, :alerts, alerts, message), %{}}
+      {:error, message} ->
+        {fail_all(results, :alerts, alerts, message), %{}}
     end
   end
+
+  defp apply_alert({:create, attrs}, doc, warnings, {acc, ids}, ctx) do
+    {events, _left_out} = file_events(doc)
+
+    case create(doc["number"], attrs, events, ctx.tenant_id) do
+      {:ok, alert} ->
+        acc = acc |> count(:alerts, :created) |> warn(:alerts, name(doc), warnings)
+        {acc, put_id(ids, doc["id"], alert.id)}
+
+      {:error, error} ->
+        Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
+        {refuse(acc, :alerts, name(doc), ErrorMessage.human(error)), ids}
+    end
+  end
+
+  defp apply_alert({:update, {stored, attrs, events}}, doc, warnings, {acc, ids}, ctx) do
+    ids = put_id(ids, doc["id"], stored.id)
+
+    case update(stored, attrs, events, ctx.tenant_id) do
+      {:ok, _alert} ->
+        {acc |> count(:alerts, :updated) |> warn(:alerts, name(doc), warnings), ids}
+
+      {:error, error} ->
+        Logger.error("Import: could not update #{name(doc)}: #{inspect(error)}")
+        {refuse(acc, :alerts, name(doc), ErrorMessage.human(error)), ids}
+    end
+  end
+
+  defp apply_alert({:unchanged, id}, doc, warnings, {acc, ids}, _ctx) do
+    {acc |> count(:alerts, :unchanged) |> warn(:alerts, name(doc), warnings),
+     put_id(ids, doc["id"], id)}
+  end
+
+  defp apply_alert({:refused, reason}, doc, _warnings, {acc, ids}, _ctx),
+    do: {refuse(acc, :alerts, name(doc), reason), ids}
 
   defp put_id(ids, file_id, id) when is_binary(file_id), do: Map.put(ids, file_id, id)
   defp put_id(ids, _file_id, _id), do: ids
 
-  defp apply_entries(results, [], _alert_ids, _tenant_id), do: results
+  defp apply_entries(results, [], _alert_ids, _ctx), do: results
 
-  defp apply_entries(results, entries, alert_ids, tenant_id) do
-    with {:ok, targets} <- entry_targets(tenant_id),
-         {:ok, users} <- users(entries, ["checked_by", "written_by"]) do
-      # The tenant's alerts, under their own ids and under the file's.
-      alert_ids = Map.merge(Map.new(targets.alert_ids, &{&1, &1}), alert_ids)
+  defp apply_entries(results, entries, alert_ids, ctx) do
+    case entry_targets(ctx.tenant_id) do
+      {:ok, targets} ->
+        # The tenant's alerts, under their own ids and under the file's.
+        alert_ids = Map.merge(Map.new(targets.alert_ids, &{&1, &1}), alert_ids)
 
-      Enum.reduce(entries, results, fn doc, acc ->
-        case entry_plan(doc, targets) do
-          {:create, from} ->
-            acc = entry_warning(acc, doc, from)
-
-            case create_entry(doc, from, users, alert_ids, tenant_id) do
-              {:ok, _entry} ->
-                update_in(acc, [:alert_entries, :created], &(&1 + 1))
-
-              {:error, error} ->
-                Logger.error("Import: could not write #{entry_name(doc)}: #{inspect(error)}")
-                refuse(acc, :alert_entries, entry_name(doc), ErrorMessage.human(error))
-            end
-
-          {:unchanged, _id} ->
-            update_in(acc, [:alert_entries, :unchanged], &(&1 + 1))
-        end
-      end)
-    else
-      {:error, message} -> fail_all(results, :alert_entries, entries, message)
-    end
-  end
-
-  defp entry_warning(results, doc, %{warning: warning}) when is_binary(warning) do
-    text = "#{entry_name(doc)}: #{warning}"
-    Logger.warning("Import: #{text}")
-    update_in(results, [:alert_entries, :warnings], &(&1 ++ [text]))
-  end
-
-  defp entry_warning(results, _doc, _from), do: results
-
-  defp apply_rules(results, [], _tenant_id), do: results
-
-  defp apply_rules(results, rules, tenant_id) do
-    case settings(tenant_id) do
-      {:ok, settings} ->
-        Enum.reduce(rules, results, fn doc, acc ->
-          case rule_plan(doc, settings) do
-            {:unchanged, _} ->
-              update_in(acc, [:alert_rules, :unchanged], &(&1 + 1))
-
-            {:refused, reason} ->
-              refuse(acc, :alert_rules, rule_name(doc), reason)
-
-            {action, attrs} ->
-              write_rule(acc, doc, action, attrs, tenant_id)
-          end
+        Enum.reduce(entries, results, fn doc, acc ->
+          {_doc, plan, warnings} = entry_plan(doc, targets, alert_ids, ctx)
+          apply_entry(plan, doc, warnings, acc, ctx)
         end)
 
       {:error, message} ->
-        fail_all(results, :alert_rules, rules, message)
+        fail_all(results, :alert_entries, entries, message)
     end
   end
 
-  defp write_rule(acc, doc, action, attrs, tenant_id) do
-    case write_rule(attrs, tenant_id) do
-      :ok ->
-        count = if action == :create, do: :created, else: :updated
-        update_in(acc, [:alert_rules, count], &(&1 + 1))
+  defp apply_entry({:create, attrs}, doc, warnings, acc, ctx) do
+    case create_entry(doc, attrs, ctx.tenant_id) do
+      {:ok, _entry} ->
+        acc
+        |> count(:alert_entries, :created)
+        |> warn(:alert_entries, entry_name(doc), warnings)
 
       {:error, error} ->
-        Logger.error("Import: could not write #{rule_name(doc)}: #{inspect(error)}")
-        refuse(acc, :alert_rules, rule_name(doc), ErrorMessage.human(error))
+        Logger.error("Import: could not write #{entry_name(doc)}: #{inspect(error)}")
+        refuse(acc, :alert_entries, entry_name(doc), ErrorMessage.human(error))
     end
   end
 
+  defp apply_entry({:update, {stored, attrs, _events}}, doc, warnings, acc, ctx) do
+    case Ash.update(stored, attrs,
+           action: :import_update,
+           actor: SystemActor.new(),
+           tenant: ctx.tenant_id
+         ) do
+      {:ok, _entry} ->
+        acc
+        |> count(:alert_entries, :updated)
+        |> warn(:alert_entries, entry_name(doc), warnings)
+
+      {:error, error} ->
+        Logger.error("Import: could not update #{entry_name(doc)}: #{inspect(error)}")
+        refuse(acc, :alert_entries, entry_name(doc), ErrorMessage.human(error))
+    end
+  end
+
+  defp apply_entry({:unchanged, _id}, doc, warnings, acc, _ctx),
+    do:
+      acc |> count(:alert_entries, :unchanged) |> warn(:alert_entries, entry_name(doc), warnings)
+
+  defp apply_entry({:refused, reason}, doc, _warnings, acc, _ctx),
+    do: refuse(acc, :alert_entries, entry_name(doc), reason)
+
+  defp count(results, group, counter), do: update_in(results, [group, counter], &(&1 + 1))
+
+  defp warn(results, group, name, warnings) do
+    Enum.reduce(warnings, results, fn warning, acc ->
+      text = "#{name}: #{warning}"
+      Logger.warning("Import: #{text}")
+      update_in(acc, [group, :warnings], &(&1 ++ [text]))
+    end)
+  end
+
+  # `{:ok, id}` of the own rule written, `{:ok, nil}` for a watched rule's
+  # setting. The plan has checked the scope, the system and the
+  # environment: the keys are `@own_attrs`' and the scope one of `@scopes`.
   defp write_rule(%{"name" => _} = attrs, tenant_id) do
-    actor = SystemActor.new()
-
     with {:ok, system_id} <- system_id(attrs["system"], tenant_id),
-         {:ok, environment_id} <- environment_id(attrs["environment"], tenant_id) do
-      fields =
-        attrs
-        |> Map.drop(["id", "system", "tell", "environment"])
-        |> Map.new(fn {k, v} -> {String.to_existing_atom(k), v} end)
-        |> Map.update(:scope, if(system_id, do: :system, else: :all), &String.to_existing_atom/1)
-        |> Map.merge(%{
-          system_id: system_id,
-          environment_id: environment_id,
-          tell: attrs["tell"] || %{}
-        })
-
-      result =
-        case attrs["id"] do
-          nil ->
-            Ash.create(OwnRule, fields, action: :import, actor: actor, tenant: tenant_id)
-
-          id ->
-            with {:ok, rule} <- Ash.get(OwnRule, id, tenant: tenant_id, actor: actor),
-                 do: Ash.update(rule, fields, actor: actor, tenant: tenant_id)
-        end
-
-      with {:ok, _rule} <- result do
-        Live.changed(tenant_id)
-        :ok
-      end
+         {:ok, environment_id} <- environment_id(attrs["environment"], tenant_id),
+         fields = own_fields(attrs, system_id, environment_id),
+         {:ok, rule} <- write_own(attrs["id"], fields, tenant_id) do
+      Live.changed(tenant_id)
+      {:ok, rule.id}
     end
   end
 
+  # A watched rule's setting and its places that differ, together or not
+  # at all.
   defp write_rule(attrs, tenant_id) do
-    actor = SystemActor.new()
+    opts = [actor: SystemActor.new(), tenant: tenant_id]
 
-    with {:ok, _rule} <-
-           Ash.create(WatchRule, Map.delete(attrs, :systems),
-             action: :set,
-             actor: actor,
-             tenant: tenant_id
-           ) do
-      attrs.systems
-      |> Enum.reduce_while(:ok, fn d, :ok ->
-        host = d["host"]
-
-        with {:ok, system_id} when is_binary(system_id) or is_binary(host) <-
-               system_id(d["system"], tenant_id),
-             {:ok, _} <-
-               Ash.create(
-                 WatchRuleSystem,
-                 %{
-                   rule: attrs.rule,
-                   system_id: system_id,
-                   host: if(is_nil(system_id), do: host),
-                   watched: d["watched"] != false,
-                   settings: d["settings"] || %{},
-                   note: d["note"]
-                 },
-                 actor: actor,
-                 tenant: tenant_id
-               ) do
-          {:cont, :ok}
+    written =
+      Repo.transaction(fn ->
+        with {:ok, _rule} <-
+               Ash.create(WatchRule, Map.delete(attrs, :systems), [action: :set] ++ opts),
+             :ok <- write_places(attrs.rule, attrs.systems, tenant_id, opts) do
+          nil
         else
-          {:ok, nil} ->
-            {:halt, {:error, "the system #{inspect(d["system"])} is not in the tenant"}}
-
-          {:error, error} ->
-            {:halt, {:error, error}}
+          {:error, error} -> Repo.rollback(error)
         end
       end)
-      |> tap(fn _ -> Live.changed(tenant_id) end)
+
+    with {:ok, nil} <- written do
+      Live.changed(tenant_id)
+      {:ok, nil}
+    end
+  end
+
+  defp own_fields(attrs, system_id, environment_id) do
+    attrs
+    |> Map.drop(["id", "system", "tell", "environment", "scope"])
+    |> Map.new(fn {k, v} -> {String.to_existing_atom(k), v} end)
+    |> Map.merge(%{
+      # A file that states no scope: the system's, or all traffic.
+      scope: Map.get(@scope_atoms, attrs["scope"], if(system_id, do: :system, else: :all)),
+      system_id: system_id,
+      environment_id: environment_id,
+      tell: attrs["tell"] || %{}
+    })
+  end
+
+  # A new rule takes the resource's default for what the file leaves
+  # nil; a rule the tenant has is written whole.
+  defp write_own(nil, fields, tenant_id) do
+    fields = Map.reject(fields, fn {_k, v} -> is_nil(v) end)
+    Ash.create(OwnRule, fields, action: :import, actor: SystemActor.new(), tenant: tenant_id)
+  end
+
+  defp write_own(id, fields, tenant_id) do
+    actor = SystemActor.new()
+
+    with {:ok, rule} <- Ash.get(OwnRule, id, tenant: tenant_id, actor: actor),
+         do: Ash.update(rule, fields, actor: actor, tenant: tenant_id)
+  end
+
+  # The places a watched rule differs for become the file's: those it
+  # does not list are removed. A file that does not state them (`nil`)
+  # leaves the tenant's.
+  defp write_places(_rule, nil, _tenant_id, _opts), do: :ok
+
+  defp write_places(rule, places, tenant_id, opts) do
+    with {:ok, places} <- places_here(places, tenant_id),
+         :ok <- drop_unlisted(rule, places, tenant_id, opts) do
+      Enum.reduce_while(places, :ok, fn {system_id, host, place}, :ok ->
+        attrs = %{
+          rule: rule,
+          system_id: system_id,
+          host: host,
+          watched: place["watched"] != false,
+          settings: place["settings"] || %{},
+          note: place["note"]
+        }
+
+        case Ash.create(WatchRuleSystem, attrs, opts) do
+          {:ok, _} -> {:cont, :ok}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
+    end
+  end
+
+  # Each place as `{system_id, host, place}`: a system by its key, or a
+  # host.
+  defp places_here(places, tenant_id) do
+    places
+    |> Enum.reduce_while({:ok, []}, fn place, {:ok, acc} ->
+      case system_id(place["system"], tenant_id) do
+        {:ok, nil} -> {:cont, {:ok, [{nil, place["host"], place} | acc]}}
+        {:ok, system_id} -> {:cont, {:ok, [{system_id, nil, place} | acc]}}
+        {:error, message} -> {:halt, {:error, message}}
+      end
+    end)
+    |> case do
+      {:ok, places} -> {:ok, Enum.reverse(places)}
+      error -> error
+    end
+  end
+
+  defp drop_unlisted(rule, places, tenant_id, opts) do
+    listed = MapSet.new(places, fn {system_id, host, _place} -> {system_id, host} end)
+
+    with {:ok, rows} <-
+           read(
+             Ash.Query.filter(WatchRuleSystem, rule == ^rule),
+             tenant_id,
+             "systems that differ"
+           ) do
+      rows
+      |> Enum.reject(&MapSet.member?(listed, {&1.system_id, &1.host}))
+      |> Enum.reduce_while(:ok, fn row, :ok ->
+        case Ash.destroy(row, opts) do
+          :ok -> {:cont, :ok}
+          {:error, error} -> {:halt, {:error, error}}
+        end
+      end)
     end
   end
 
@@ -640,67 +1032,31 @@ defmodule Alternera.ExportImport.AlertRecords do
     |> update_in([group, :errors], &(&1 ++ ["#{name}: #{reason}"]))
   end
 
-  defp users(docs, fields \\ ["holder"]) do
-    wanted =
-      docs
-      |> Enum.flat_map(fn doc -> Enum.map(fields, &doc[&1]) end)
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&String.downcase/1)
-      |> Enum.uniq()
-
-    if wanted == [] do
-      {:ok, %{}}
-    else
-      User
-      |> Ash.Query.filter(fragment("lower(?::text)", email) in ^wanted)
-      |> Ash.Query.select([:id, :email])
-      |> Ash.read(authorize?: false)
-      |> case do
-        {:ok, users} ->
-          {:ok, Map.new(users, &{String.downcase(to_string(&1.email)), &1.id})}
-
-        {:error, error} ->
-          Logger.error("Import: failed to read the users of alerts or entries: #{inspect(error)}")
-          {:error, "the users the alerts or entries name could not be read"}
-      end
-    end
-  end
-
-  defp user(users, email) when is_binary(email), do: Map.get(users, String.downcase(email))
-  defp user(_users, _email), do: nil
-
-  defp create(doc, from, users, tenant_id) do
+  defp create(number, attrs, events, tenant_id) do
     opts = [actor: SystemActor.new(), tenant: tenant_id]
-
-    attrs =
-      from
-      |> Map.merge(%{
-        title: doc["title"],
-        summary: doc["summary"],
-        key: doc["key"] || doc["title"],
-        raised_by_kind: doc["raised_by_kind"],
-        raised_by: doc["raised_by"],
-        rule: doc["rule"],
-        closes_when: doc["closes_when"],
-        state: doc["state"],
-        told: list_of_maps(doc["told"]),
-        data: if(is_map(doc["data"]), do: doc["data"]),
-        opened_at: parse_time(doc["opened_at"]),
-        last_seen_at: parse_time(doc["last_seen_at"]),
-        ended_at: parse_time(doc["ended_at"]),
-        ended_how: doc["ended_how"],
-        quiet_until: parse_time(doc["quiet_until"]),
-        holder_id: user(users, doc["holder"])
-      })
-      |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
     Repo.transaction(fn ->
       # The lock `Alerts.Book` takes to number a new alert.
       Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["alerts:" <> tenant_id])
-      attrs = Map.put(attrs, :number, number(doc["number"], tenant_id))
+      attrs = Map.put(attrs, :number, number(number, tenant_id))
 
       with {:ok, alert} <- Ash.create(Alert, attrs, [action: :import] ++ opts),
-           :ok <- events(alert, doc["events"], opts) do
+           :ok <- events(alert, events, opts) do
+        alert
+      else
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+  end
+
+  # An alert the tenant has, brought up to the file: its fields, then the
+  # events of the file its timeline lacks.
+  defp update(stored, attrs, events, tenant_id) do
+    opts = [actor: SystemActor.new(), tenant: tenant_id]
+
+    Repo.transaction(fn ->
+      with {:ok, alert} <- Ash.update(stored, attrs, [action: :import_update] ++ opts),
+           :ok <- events(alert, events, opts) do
         alert
       else
         {:error, error} -> Repo.rollback(error)
@@ -730,10 +1086,9 @@ defmodule Alternera.ExportImport.AlertRecords do
     n
   end
 
+  # `events` are `file_events/1`'s: maps, each with a time.
   defp events(alert, events, opts) do
-    events
-    |> List.wrap()
-    |> Enum.reduce_while(:ok, fn event, :ok ->
+    Enum.reduce_while(events, :ok, fn event, :ok ->
       attrs =
         %{
           alert_id: alert.id,
@@ -751,31 +1106,7 @@ defmodule Alternera.ExportImport.AlertRecords do
     end)
   end
 
-  defp create_entry(doc, from, users, alert_ids, tenant_id) do
-    attrs =
-      %{
-        title: doc["title"],
-        summary: doc["summary"],
-        recognise: doc["recognise"],
-        why: doc["why"],
-        todo: doc["todo"],
-        not_to_do: doc["not_to_do"],
-        over_when: doc["over_when"],
-        state: doc["state"],
-        drafted: doc["drafted"] == true,
-        shows_on: string_list(doc["shows_on"]),
-        additions: list_of_maps(doc["additions"]),
-        uses: uses(doc["uses"], alert_ids),
-        history: list_of_maps(doc["history"]),
-        checked_at: parse_time(doc["checked_at"]),
-        system_id: from.system_id,
-        from_alert_id:
-          if(is_binary(doc["from_alert"]), do: Map.get(alert_ids, doc["from_alert"])),
-        checked_by_id: user(users, doc["checked_by"]),
-        written_by_id: user(users, doc["written_by"])
-      }
-      |> Map.reject(fn {_k, v} -> is_nil(v) end)
-
+  defp create_entry(doc, attrs, tenant_id) do
     Repo.transaction(fn ->
       # The lock `SolvedBefore` takes to number a new entry.
       Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["kb:" <> tenant_id])
@@ -793,15 +1124,31 @@ defmodule Alternera.ExportImport.AlertRecords do
   end
 
   # A use names its alert by id: the file's id becomes the tenant's.
+  # `{uses, warnings}`: one that says no alert is kept as it is, and one
+  # of an alert that is not in the tenant (refused, or not in the file)
+  # is left out, since its id would name nothing here.
   defp uses(uses, alert_ids) do
     case list_of_maps(uses) do
       nil ->
-        nil
+        {nil, []}
 
       uses ->
-        Enum.map(uses, &Map.update(&1, "alert_id", nil, fn id -> Map.get(alert_ids, id, id) end))
+        {kept, lost} = uses |> Enum.map(&use_here(&1, alert_ids)) |> Enum.split_with(& &1)
+        {kept, left_out(length(lost), "uses name an alert that is not in the tenant")}
     end
   end
+
+  defp use_here(%{"alert_id" => id} = use, alert_ids) when not is_nil(id) do
+    case Map.fetch(alert_ids, id) do
+      {:ok, here} -> %{use | "alert_id" => here}
+      :error -> nil
+    end
+  end
+
+  defp use_here(use, _alert_ids), do: use
+
+  defp left_out(0, _what), do: []
+  defp left_out(count, what), do: ["#{count} of its #{what}; left out"]
 
   defp string_list(list) when is_list(list), do: Enum.filter(list, &is_binary/1)
   defp string_list(_other), do: nil
@@ -832,122 +1179,431 @@ defmodule Alternera.ExportImport.AlertRecords do
   defp list_of_maps(_other), do: nil
 
   # ---- Plans -------------------------------------------------------------------
+  #
+  # Each document with what the import does with it and what it warns of:
+  # `{doc, plan, warnings}`, the plan `{:create, attrs}`, `{:update, …}`,
+  # `{:unchanged, id}`, `{:refused, reason}` or, for a rule the importer
+  # may not change, `{:skipped, :role}`. Under Create only a record the
+  # tenant has is `:unchanged` whatever the file says.
 
-  defp targets(tenant_id) do
-    with {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
-         {:ok, alerts} <- read(Alert, tenant_id, "alerts") do
+  # The alerts' events are read only when a mode compares them.
+  defp targets(tenant_id, mode) do
+    query = if mode == :create_only, do: Alert, else: Ash.Query.load(Alert, [:events])
+
+    with {:ok, alerts} <- read(query, tenant_id, "alerts") do
       {:ok,
        %{
-         systems: Map.new(systems, &{&1.key, &1.id}),
          existing:
            Enum.reduce(alerts, %{}, fn alert, acc ->
              acc
-             |> Map.put(alert.id, alert.id)
-             |> Map.put({first_ref(alert.about), alert.key, time(alert.opened_at)}, alert.id)
+             |> Map.put(alert.id, alert)
+             |> Map.put({first_ref(alert.about), alert.key, time(alert.opened_at)}, alert)
            end)
        }}
     end
   end
 
-  defp plan(doc, targets) do
-    with {:ok, from} <- resolve(doc, targets) do
-      key = doc["key"] || doc["title"]
+  defp alert_plan(doc, _targets, _own_ids, _ctx) when not is_map(doc),
+    do: {doc, {:refused, @not_document}, []}
 
-      case Map.get(targets.existing, doc["id"]) ||
-             Map.get(targets.existing, {first_ref(from.about), key, doc["opened_at"]}) do
-        nil -> {:create, from}
-        id -> {:unchanged, id}
-      end
+  defp alert_plan(doc, targets, own_ids, ctx) do
+    case resolve(doc, ctx) do
+      {:ok, from, about_warnings} ->
+        key = doc["key"] || doc["title"]
+        {events, event_warnings} = file_events(doc)
+
+        case Map.get(targets.existing, doc["id"]) ||
+               Map.get(targets.existing, {first_ref(from.about), key, doc["opened_at"]}) do
+          nil ->
+            {attrs, warnings} = create_attrs(doc, from, own_ids, ctx)
+            {doc, {:create, attrs}, about_warnings ++ warnings ++ event_warnings}
+
+          stored when ctx.mode == :create_only ->
+            {doc, {:unchanged, stored.id}, []}
+
+          stored ->
+            {attrs, warnings} = update_attrs(doc, stored, ctx)
+            events = missing_events(events, stored)
+
+            if events == [] and same?(stored, attrs),
+              do: {doc, {:unchanged, stored.id}, event_warnings},
+              else: {doc, {:update, {stored, attrs, events}}, warnings ++ event_warnings}
+        end
+
+      {:refused, reason} ->
+        {doc, {:refused, reason}, []}
     end
   end
+
+  # The file's events that say when they happened. One without a time
+  # that can be read is left out with a warning: it would match no event
+  # the tenant has, and be added again by every import.
+  defp file_events(doc) do
+    {events, lost} =
+      doc["events"]
+      |> List.wrap()
+      |> Enum.split_with(&(is_map(&1) and not is_nil(parse_time(&1["at"]))))
+
+    {events, left_out(length(lost), "events say no time that can be read")}
+  end
+
+  defp create_attrs(doc, from, own_ids, ctx) do
+    {holder_id, holder_warnings} = member(ctx, doc["holder"], "who has it")
+    {rule, rule_warnings} = alert_rule(doc["rule"], own_ids)
+
+    attrs =
+      from
+      |> Map.merge(%{
+        title: doc["title"],
+        summary: doc["summary"],
+        key: doc["key"] || doc["title"],
+        raised_by_kind: doc["raised_by_kind"],
+        raised_by: doc["raised_by"],
+        rule: rule,
+        # Left out or unknown, the alert takes the default (normal).
+        urgency: urgency(doc["urgency"]),
+        closes_when: doc["closes_when"],
+        state: doc["state"],
+        told: list_of_maps(doc["told"]),
+        data: if(is_map(doc["data"]), do: doc["data"]),
+        opened_at: parse_time(doc["opened_at"]),
+        last_seen_at: parse_time(doc["last_seen_at"]),
+        ended_at: parse_time(doc["ended_at"]),
+        ended_how: doc["ended_how"],
+        quiet_until: parse_time(doc["quiet_until"]),
+        holder_id: holder_id
+      })
+      |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+    {attrs, holder_warnings ++ rule_warnings}
+  end
+
+  # The tenant's own rule for the file's; an own rule the tenant lacks
+  # raised nothing here.
+  defp alert_rule("own:" <> id = rule, own_ids) do
+    case Map.get(own_ids, id) do
+      nil -> {nil, ["the own rule that raised it (#{rule}) is not in the tenant; it names none"]}
+      here -> {"own:" <> here, []}
+    end
+  end
+
+  defp alert_rule(rule, _own_ids), do: {rule, []}
+
+  # What an update writes on an alert. The newer of the two wins: when
+  # the tenant's alert is the newer (`stored_newer?/2`), only who was
+  # told is added to. Else it takes the file's fields, and one the file
+  # leaves out is cleared, as on the alert it was exported from. Who was
+  # told is added to, never taken from; what it is about, its key and
+  # its rule stay.
+  defp update_attrs(doc, stored, ctx) do
+    have = stored.told || []
+    told = have ++ ((list_of_maps(doc["told"]) || []) -- have)
+
+    if stored_newer?(doc, stored),
+      do: {%{told: told}, []},
+      else: file_attrs(doc, stored, told, ctx)
+  end
+
+  defp file_attrs(doc, stored, told, ctx) do
+    {holder_id, warnings} = member(ctx, doc["holder"], "who has it", stored.holder_id)
+
+    {%{
+       title: doc["title"] || stored.title,
+       summary: doc["summary"],
+       closes_when: doc["closes_when"],
+       told: told,
+       data: if(is_map(doc["data"]), do: doc["data"], else: stored.data && %{}),
+       urgency: urgency(doc["urgency"]) || stored.urgency,
+       state: doc["state"] || "open",
+       last_seen_at: parse_time(doc["last_seen_at"]) || stored.last_seen_at,
+       ended_at: parse_time(doc["ended_at"]),
+       ended_how: doc["ended_how"],
+       quiet_until: parse_time(doc["quiet_until"]),
+       holder_id: holder_id
+     }, warnings}
+  end
+
+  # The tenant's alert is over and the file's is not (an ended alert is
+  # never reopened), or it ended or was last seen later than the file's
+  # did: an older file then changes none of its fields.
+  defp stored_newer?(doc, stored) do
+    (stored.state == :over and doc["state"] != "over") or
+      later?(
+        latest([stored.ended_at, stored.last_seen_at]),
+        latest([parse_time(doc["ended_at"]), parse_time(doc["last_seen_at"])])
+      )
+  end
+
+  # The latest of the times; none when there is none.
+  defp latest(times) do
+    case Enum.filter(times, &is_struct(&1, DateTime)) do
+      [] -> nil
+      times -> Enum.max(times, DateTime)
+    end
+  end
+
+  # A side that says no time is not the later one.
+  defp later?(%DateTime{} = here, %DateTime{} = file), do: DateTime.compare(here, file) == :gt
+  defp later?(_here, _file), do: false
+
+  # The events of the file (`file_events/1`) the alert's timeline lacks.
+  defp missing_events(events, stored) do
+    have = MapSet.new(stored.events, &{to_string(&1.kind), &1.text, &1.detail, norm(&1.at)})
+
+    Enum.reject(
+      events,
+      &MapSet.member?(have, {&1["kind"], &1["text"], &1["detail"], norm(parse_time(&1["at"]))})
+    )
+  end
+
+  defp same?(stored, attrs),
+    do: Enum.all?(attrs, fn {key, value} -> norm(Map.get(stored, key)) == norm(value) end)
+
+  defp norm(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+
+  defp norm(value) when is_atom(value) and not is_boolean(value) and not is_nil(value),
+    do: to_string(value)
+
+  defp norm(value), do: value
 
   defp first_ref([first | _]), do: About.ref(first)
   defp first_ref(_about), do: nil
 
-  # What the alert is about, its systems by key; a system the import has
-  # still to create is named by its key until then.
-  defp resolve(%{"about" => [_ | _] = things}, targets) do
+  # What the alert is about: its systems by key (one the import has still
+  # to create is named by its key until then), a host as it is, a
+  # pipeline, API or client as the tenant's of that id or name. One of
+  # those the tenant lacks keeps its name and the file's id, which names
+  # nothing here, with a warning.
+  defp resolve(%{"about" => [_ | _] = things}, ctx) do
     things
-    |> Enum.reduce_while({:ok, []}, fn
-      %{"kind" => "system", "key" => key} = thing, {:ok, acc} when is_binary(key) ->
-        case Map.get(targets.systems, key) do
-          nil ->
-            {:halt, {:refused, "its system #{key} is neither here nor in the file"}}
-
-          :in_file ->
-            {:cont, {:ok, acc ++ [About.thing("system", "key:" <> key, thing["name"] || key)]}}
-
-          id ->
-            {:cont, {:ok, acc ++ [About.thing("system", id, thing["name"] || key)]}}
-        end
-
-      %{"kind" => kind, "ref" => ref} = thing, {:ok, acc}
-      when is_binary(ref) and kind in ["host", "pipeline", "api", "client"] ->
-        {:cont, {:ok, acc ++ [About.thing(kind, ref, thing["name"] || ref)]}}
-
-      _other, _acc ->
-        {:halt,
-         {:refused,
-          "a thing it is about is neither a system, a host, a pipeline, an API nor a client"}}
-    end)
+    |> Enum.reduce_while({:ok, [], []}, &resolve_thing(&1, &2, ctx))
     |> case do
-      {:ok, about} -> {:ok, %{about: about, about_refs: About.refs(about)}}
+      {:ok, about, warnings} -> {:ok, %{about: about, about_refs: About.refs(about)}, warnings}
       refused -> refused
     end
   end
 
-  defp resolve(_doc, _targets), do: {:refused, "it says nothing it is about"}
+  defp resolve(_doc, _ctx), do: {:refused, "it says nothing it is about"}
+
+  defp resolve_thing(%{"kind" => "system", "key" => key} = thing, {:ok, acc, warnings}, ctx)
+       when is_binary(key) do
+    case Map.get(ctx.systems, key) do
+      nil ->
+        {:halt, {:refused, "its system #{key} is neither here nor in the file"}}
+
+      :in_file ->
+        {:cont,
+         {:ok, acc ++ [About.thing("system", "key:" <> key, thing["name"] || key)], warnings}}
+
+      id ->
+        {:cont, {:ok, acc ++ [About.thing("system", id, thing["name"] || key)], warnings}}
+    end
+  end
+
+  defp resolve_thing(%{"kind" => "host", "ref" => ref} = thing, {:ok, acc, warnings}, _ctx)
+       when is_binary(ref) do
+    {:cont, {:ok, acc ++ [About.thing("host", ref, thing["name"] || ref)], warnings}}
+  end
+
+  defp resolve_thing(%{"kind" => kind, "ref" => ref} = thing, {:ok, acc, warnings}, ctx)
+       when is_binary(ref) and kind in ["pipeline", "api", "client"] do
+    name = thing["name"] || ref
+
+    case thing_id(ctx, kind, ref, [thing["current_name"], thing["name"]]) do
+      {:ok, id} ->
+        {:cont, {:ok, acc ++ [About.thing(kind, id, name)], warnings}}
+
+      :error ->
+        warning =
+          "its #{About.kind_word(kind)} #{inspect(name)} is not in the tenant; " <>
+            "it keeps the name and links to nothing"
+
+        {:cont, {:ok, acc ++ [About.thing(kind, ref, name)], warnings ++ [warning]}}
+    end
+  end
+
+  defp resolve_thing(_other, _acc, _ctx) do
+    {:halt,
+     {:refused,
+      "a thing it is about is neither a system, a host, a pipeline, an API nor a client"}}
+  end
 
   defp entry_targets(tenant_id) do
-    with {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
-         {:ok, entries} <- read(Entry, tenant_id, "Solved before entries"),
+    with {:ok, entries} <- read(Entry, tenant_id, "Solved before entries"),
          {:ok, alerts} <- read(Ash.Query.select(Alert, [:id]), tenant_id, "alerts") do
       {:ok,
        %{
-         systems: Map.new(systems, &{&1.key, &1.id}),
          alert_ids: Enum.map(alerts, & &1.id),
          existing:
            Enum.reduce(entries, %{}, fn entry, acc ->
              acc
-             |> Map.put(entry.id, entry.id)
-             |> Map.put({entry.system_id, entry.title}, entry.id)
+             |> Map.put(entry.id, entry)
+             |> Map.put({entry.system_id, entry.title}, entry)
            end)
        }}
     end
   end
 
-  # An entry may have no system: one whose system is nowhere comes in
-  # without it, with a warning. A system about to be created (`:in_file`)
-  # matches no entry the tenant has.
-  defp entry_plan(doc, targets) do
-    from =
-      case doc["system"] do
-        key when is_binary(key) ->
-          case Map.get(targets.systems, key) do
-            nil ->
-              %{
-                system_id: nil,
-                warning:
-                  "its system #{key} is neither here nor in the file; it comes in with no system"
-              }
+  # An entry may have no system: a new one whose system is nowhere comes
+  # in without it, with a warning. A system about to be created
+  # (`:in_file`) matches no entry the tenant has.
+  defp entry_plan(doc, _targets, _alert_ids, _ctx) when not is_map(doc),
+    do: {doc, {:refused, @not_document}, []}
 
-            id ->
-              %{system_id: id}
-          end
-
-        _ ->
-          %{system_id: nil}
-      end
+  defp entry_plan(doc, targets, alert_ids, ctx) do
+    system = entry_system(doc["system"], ctx)
+    {uses, use_warnings} = uses(doc["uses"], alert_ids)
 
     case Map.get(targets.existing, doc["id"]) ||
-           Map.get(targets.existing, {from.system_id, doc["title"]}) do
-      nil -> {:create, from}
-      id -> {:unchanged, id}
+           Map.get(targets.existing, {system_here(system), doc["title"]}) do
+      nil ->
+        {attrs, warnings} = entry_attrs(doc, system_here(system), nil, uses, alert_ids, ctx)
+
+        {doc, {:create, Map.reject(attrs, fn {_k, v} -> is_nil(v) end)},
+         lost_system(system, "it comes in with no system") ++ warnings ++ use_warnings}
+
+      stored when ctx.mode == :create_only ->
+        {doc, {:unchanged, stored.id}, []}
+
+      stored ->
+        {attrs, warnings} = entry_update(doc, system, stored, uses, alert_ids, ctx)
+
+        if same?(stored, attrs),
+          do: {doc, {:unchanged, stored.id}, use_warnings},
+          else: {doc, {:update, {stored, attrs, []}}, warnings ++ use_warnings}
     end
   end
 
-  # What the tenant has, in the shape `rule_plan/2` compares a document
-  # with.
+  # The system an entry names: the tenant's (`{:ok, id}`), one that is
+  # neither here nor in the file (`{:lost, key}`), or none said.
+  defp entry_system(key, ctx) when is_binary(key) do
+    case Map.get(ctx.systems, key) do
+      nil -> {:lost, key}
+      id -> {:ok, id}
+    end
+  end
+
+  defp entry_system(_key, _ctx), do: :none
+
+  defp system_here({:ok, id}), do: id
+  defp system_here(_system), do: nil
+
+  defp lost_system({:lost, key}, then),
+    do: ["its system #{key} is neither here nor in the file; #{then}"]
+
+  defp lost_system(_system, _then), do: []
+
+  # What an update writes on an entry the tenant has. The newer of the
+  # two wins: when the tenant's is the newer (`entry_newer?/2`) its
+  # fields stay, and it only gains the file's additions, history and
+  # uses, its own use of an alert kept. Else it takes the file's fields;
+  # a system the file does not name, or names and the tenant lacks,
+  # stays the one it has.
+  defp entry_update(doc, system, stored, uses, alert_ids, ctx) do
+    if entry_newer?(doc, stored) do
+      {%{
+         additions: added(stored.additions, list_of_maps(doc["additions"])),
+         history: added(stored.history, list_of_maps(doc["history"])),
+         uses: used_also(stored.uses, uses)
+       }, []}
+    else
+      system_id = system_here(system) || stored.system_id
+      {attrs, warnings} = entry_attrs(doc, system_id, stored, uses, alert_ids, ctx)
+      {attrs, lost_system(system, "it keeps the system it has here") ++ warnings}
+    end
+  end
+
+  # The tenant's entry is checked and the file's is not, or it was
+  # checked or last written (its history) later than the file's was.
+  defp entry_newer?(doc, stored) do
+    (stored.state == :published and doc["state"] != "published") or
+      later?(
+        entry_moment(stored.checked_at, stored.history),
+        entry_moment(parse_time(doc["checked_at"]), list_of_maps(doc["history"]) || [])
+      )
+  end
+
+  defp entry_moment(checked_at, history),
+    do: latest([checked_at | Enum.map(history, &parse_time(&1["at"]))])
+
+  # What an import writes on an entry, with the file's uses as the
+  # tenant's (`uses/2`). With the entry the tenant has (`stored`), its
+  # additions, uses and history are added to, never taken from, a field
+  # the file leaves out is cleared, and where it shows stays unless the
+  # file says.
+  defp entry_attrs(doc, system_id, stored, uses, alert_ids, ctx) do
+    {checked_by_id, checked_warnings} =
+      member(ctx, doc["checked_by"], "who checked it", held(stored, :checked_by_id))
+
+    {written_by_id, written_warnings} =
+      member(ctx, doc["written_by"], "who wrote it", held(stored, :written_by_id))
+
+    attrs = %{
+      title: doc["title"],
+      summary: doc["summary"],
+      recognise: doc["recognise"],
+      why: doc["why"],
+      todo: doc["todo"],
+      not_to_do: doc["not_to_do"],
+      over_when: doc["over_when"],
+      state: doc["state"] || held_state(stored),
+      drafted: doc["drafted"] == true,
+      shows_on: string_list(doc["shows_on"]) || held(stored, :shows_on),
+      additions: added(held(stored, :additions), list_of_maps(doc["additions"])),
+      uses: used(held(stored, :uses), uses),
+      history: added(held(stored, :history), list_of_maps(doc["history"])),
+      checked_at: parse_time(doc["checked_at"]),
+      system_id: system_id,
+      from_alert_id: entry_from_alert(doc, stored, alert_ids),
+      checked_by_id: checked_by_id,
+      written_by_id: written_by_id
+    }
+
+    {attrs, checked_warnings ++ written_warnings}
+  end
+
+  # A field of the entry the tenant has; nothing for a new entry.
+  defp held(nil, _field), do: nil
+  defp held(stored, field), do: Map.fetch!(stored, field)
+
+  defp held_state(nil), do: nil
+  defp held_state(stored), do: to_string(stored.state)
+
+  # The file's alert as the tenant's, else the one the entry already has.
+  defp entry_from_alert(doc, stored, alert_ids) do
+    (is_binary(doc["from_alert"]) && Map.get(alert_ids, doc["from_alert"])) ||
+      held(stored, :from_alert_id) || nil
+  end
+
+  # The list the tenant has with what the file adds; a new entry takes
+  # the file's as it is.
+  defp added(nil, file), do: file
+  defp added(have, file), do: have ++ ((file || []) -- have)
+
+  # A use is one per alert: the file's replaces the tenant's of that
+  # alert. One that says no alert replaces none, and is added once.
+  defp used(nil, file), do: file
+
+  defp used(have, file) do
+    file = file || []
+
+    if Enum.all?(file, &(&1 in have)) do
+      have
+    else
+      named = for %{"alert_id" => id} when not is_nil(id) <- file, into: MapSet.new(), do: id
+      kept = Enum.reject(have, &MapSet.member?(named, &1["alert_id"]))
+      kept ++ (file -- kept)
+    end
+  end
+
+  # The tenant's uses with the file's of the alerts it has none of.
+  defp used_also(have, file) do
+    named = for %{"alert_id" => id} when not is_nil(id) <- have, into: MapSet.new(), do: id
+    have ++ Enum.reject(file || [], &(&1 in have or MapSet.member?(named, &1["alert_id"])))
+  end
+
+  # What the tenant has, in the shape `rule_plan/3` compares a document
+  # with: the watched rules' settings by rule, the own rules by id.
   defp settings(tenant_id) do
     with {:ok, rules} <- read(WatchRule, tenant_id, "alert rules"),
          {:ok, differ} <- read(WatchRuleSystem, tenant_id, "systems that differ"),
@@ -963,75 +1619,334 @@ defmodule Alternera.ExportImport.AlertRecords do
         |> Kernel.++(Map.keys(differ))
         |> Enum.uniq()
         |> Map.new(fn rule ->
-          doc =
-            rule_doc(rule, Enum.find(rules, &(&1.rule == rule)), Map.get(differ, rule, []), keys)
+          row = Enum.find(rules, &(&1.rule == rule))
 
-          {:create, attrs} = rule_plan(doc, %{watched: %{}, own: []})
-          {rule, attrs}
+          {rule,
+           %{
+             rule: rule,
+             enabled: if(row, do: row.enabled, else: true),
+             settings: (row && row.settings) || %{},
+             tell: stored_tell(row && row.tell),
+             urgency: row && row.urgency,
+             quiet_from: row && row.quiet_from,
+             quiet_to: row && row.quiet_to,
+             systems: differ_docs(Map.get(differ, rule, []), keys) || []
+           }}
         end)
 
       own =
         Enum.map(own, fn rule ->
-          {:create, attrs} = rule_plan(own_doc(rule, keys), %{watched: %{}, own: []})
-          {rule.id, attrs}
+          doc = own_doc(rule, %{keys: keys, people: %{}, names: %{}})
+
+          {rule.id,
+           doc
+           |> Map.take(@own_attrs)
+           |> Map.merge(%{
+             "ref" => rule.ref,
+             "made_by" => rule.made_by,
+             "tell" => stored_tell(rule.tell)
+           })}
         end)
 
-      {:ok, %{watched: watched, own: own, systems: Map.new(systems, &{&1.key, &1.id})}}
+      {:ok, %{watched: watched, own: own}}
     end
+  end
+
+  # Who is told as the tenant has it, the people named always stated.
+  defp stored_tell(tell) do
+    tell = tell || %{}
+
+    tell
+    |> Map.take(@tell_keys)
+    |> Map.put("also", tell |> Map.get("also") |> List.wrap() |> Enum.sort())
+  end
+
+  # Who is told as the file has it, the people it names by name as the
+  # tenant's people; one the tenant lacks is left out with a warning. A
+  # file that does not say who is named (`also`) leaves the tenant's.
+  defp tell_attrs(tell, stored, ctx) do
+    tell = if is_map(tell), do: tell, else: %{}
+
+    {also, warnings} =
+      case tell["also"] do
+        names when is_list(names) ->
+          Enum.reduce(names, {[], []}, fn name, {ids, warnings} ->
+            case Map.get(ctx.people, name) do
+              nil ->
+                {ids,
+                 warnings ++
+                   ["#{inspect(name)}, whom it also tells, is not among the tenant's people"]}
+
+              :in_file ->
+                {ids ++ ["name:" <> name], warnings}
+
+              id ->
+                {ids ++ [id], warnings}
+            end
+          end)
+
+        _not_stated ->
+          {(stored && stored["also"]) || [], []}
+      end
+
+    {tell |> Map.take(@tell_keys) |> Map.put("also", Enum.sort(also)), warnings}
+  end
+
+  defp plan_rules(rules, _settings, %{may_rules?: false}),
+    do: Enum.map(rules, &{&1, {:skipped, :role}, []})
+
+  defp plan_rules(rules, settings, ctx), do: Enum.map(rules, &rule_plan(&1, settings, ctx))
+
+  # The file's own rules as the tenant's, by the file's id.
+  defp own_ids(rules, settings) do
+    for %{"rule" => "own:" <> id} = doc <- rules,
+        {target_id, _attrs} <- [own_target(id, doc, settings)],
+        into: %{},
+        do: {id, target_id}
   end
 
   # An own rule is the tenant's rule of the same id (an import into the
   # tenant it came from) or else of the same name; one that is neither is
-  # created under a new id, as an id is unique across every tenant.
-  defp rule_plan(%{"rule" => "own:" <> id} = doc, settings) do
-    attrs = Map.take(doc, Enum.map(@own_keys, &to_string/1) ++ ["tell", "system", "environment"])
+  # created under a new id, as an id is unique across every tenant. A copy
+  # of a rule in another environment has the same name, so the name is
+  # matched in the environment the rule watches.
+  defp own_target(id, doc, settings) do
+    List.keyfind(settings.own, id, 0) ||
+      Enum.find(settings.own, fn {_id, own} ->
+        own["name"] == doc["name"] and own["environment"] == doc["environment"]
+      end)
+  end
 
-    # A copy of a rule in another environment has the same name, so the
-    # name is matched in the environment the rule watches.
-    target =
-      List.keyfind(settings.own, id, 0) ||
-        Enum.find(settings.own, fn {_id, own} ->
-          own["name"] == doc["name"] and own["environment"] == doc["environment"]
-        end)
+  @ref_scopes ~w(pipeline api client)
 
-    case target do
-      _ when not is_map_key(doc, "name") -> {:refused, "an own rule needs a name"}
-      {_id, ^attrs} -> {:unchanged, doc["rule"]}
-      {target_id, _} -> {:update, Map.put(attrs, "id", target_id)}
-      nil -> {:create, attrs}
+  # The keys a rule always has a value for: a file that says nil for one
+  # says nothing.
+  @own_required ~w(name conditions compare amount unit answer window over_after enabled urgency)
+
+  defp rule_plan(doc, _settings, _ctx) when not is_map(doc),
+    do: {doc, {:refused, @not_document}, []}
+
+  defp rule_plan(%{"rule" => "own:" <> id} = doc, settings, ctx) do
+    target = own_target(id, doc, settings)
+
+    cond do
+      not is_map_key(doc, "name") ->
+        {doc, {:refused, "an own rule needs a name"}, []}
+
+      target && ctx.mode == :create_only ->
+        {doc, {:unchanged, elem(target, 0)}, []}
+
+      true ->
+        stated = own_stated(doc, target)
+
+        with :ok <- own_scope(stated),
+             :ok <- named(stated["system"], ctx.systems, "system"),
+             :ok <- named(stated["environment"], ctx.environments, "environment"),
+             {:ok, ref} <- own_ref(stated, doc, ctx) do
+          own_rule_plan(doc, stated, ref, target, ctx)
+        else
+          {:refused, reason} -> {doc, {:refused, reason}, []}
+        end
     end
   end
 
-  defp rule_plan(doc, settings) do
+  defp rule_plan(doc, settings, ctx) do
     rule = doc["rule"]
+    target = Map.get(settings.watched, rule)
 
     with %{} = known <- is_binary(rule) && Rules.get(rule),
-         {:ok, _numbers} <- Rules.cast(known, doc["settings"] || %{}) do
-      watched_plan(rule, doc, settings)
+         {:ok, given} <- rule_settings(doc["settings"]),
+         {:ok, numbers} <- Rules.cast(known, given),
+         {:ok, places} <- rule_places(doc["systems"], ctx) do
+      if target && ctx.mode == :create_only,
+        do: {doc, {:unchanged, rule}, []},
+        else: watched_rule_plan(doc, numbers, places, target, ctx)
     else
-      {:error, message} -> {:refused, message}
-      _unknown -> {:refused, "Alternera watches no such rule"}
+      {:error, message} -> {doc, {:refused, message}, []}
+      _unknown -> {doc, {:refused, "Alternera watches no such rule"}, []}
     end
   end
 
-  defp watched_plan(rule, doc, settings) do
+  defp rule_settings(nil), do: {:ok, %{}}
+  defp rule_settings(settings) when is_map(settings), do: {:ok, settings}
+  defp rule_settings(_other), do: {:error, "its settings are not a map of numbers"}
+
+  # The places the file says a watched rule differs for, each in the
+  # shape `differ_docs/2` gives the tenant's; `nil` when the file does
+  # not state them. One that is no map, or names a system the tenant
+  # lacks or neither a system nor a host, refuses the rule.
+  defp rule_places(nil, _ctx), do: {:ok, nil}
+
+  defp rule_places(places, ctx) when is_list(places) do
+    places
+    |> Enum.reduce_while({:ok, []}, fn place, {:ok, acc} ->
+      case place(place, ctx) do
+        {:ok, place} -> {:cont, {:ok, [place | acc]}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, places} -> {:ok, Enum.sort_by(places, &(&1["system"] || &1["host"]))}
+      error -> error
+    end
+  end
+
+  defp rule_places(_other, _ctx), do: {:error, "its systems are not a list"}
+
+  defp place(%{"settings" => settings}, _ctx) when not is_map(settings) and not is_nil(settings),
+    do: {:error, "the settings of a place where it differs are not a map"}
+
+  defp place(%{"system" => key} = place, ctx) when is_binary(key) do
+    if is_map_key(ctx.systems, key),
+      do: {:ok, place_doc(place, key, nil)},
+      else: {:error, "the system #{inspect(key)} is not in the tenant"}
+  end
+
+  defp place(%{"system" => other}, _ctx) when not is_nil(other),
+    do: {:error, "the system #{inspect(other)} is not in the tenant"}
+
+  defp place(%{"host" => host} = place, _ctx) when is_binary(host),
+    do: {:ok, place_doc(place, nil, host)}
+
+  defp place(_other, _ctx),
+    do: {:error, "a place where it differs names neither a system nor a host"}
+
+  defp place_doc(place, key, host) do
+    %{
+      "system" => key,
+      "host" => host,
+      "settings" => empty_nil(place["settings"]),
+      "note" => place["note"]
+    }
+    |> compact()
+    |> then(&if(place["watched"] == false, do: Map.put(&1, "watched", false), else: &1))
+  end
+
+  # What the file states of an own rule, over what the tenant's rule of
+  # that name has: a key the file leaves out stays as it is.
+  defp own_stated(doc, target) do
+    stated =
+      doc
+      |> Map.take(@own_attrs)
+      |> Map.reject(fn {key, value} -> is_nil(value) and key in @own_required end)
+
+    case target do
+      {_id, stored} -> Map.merge(stored, stated)
+      nil -> stated
+    end
+  end
+
+  # A scope is one Alternera knows; a file that states none takes the
+  # system's or all traffic (`own_fields/3`).
+  defp own_scope(%{"scope" => scope}) when scope in @scopes, do: :ok
+
+  defp own_scope(%{"scope" => scope}) do
+    {:refused,
+     "its scope #{inspect(scope)} is none of #{Enum.join(@scopes, ", ")}, so it would watch nothing"}
+  end
+
+  defp own_scope(_stated), do: :ok
+
+  # The system or environment a rule names is the tenant's, or one the
+  # import is about to create.
+  defp named(nil, _known, _what), do: :ok
+  defp named(name, :any, _what) when is_binary(name), do: :ok
+  defp named(name, known, _what) when is_binary(name) and is_map_key(known, name), do: :ok
+
+  defp named(name, _known, what),
+    do: {:refused, "the #{what} #{inspect(name)} is not in the tenant"}
+
+  # An own rule whose scope resolved: created, updated or left as it is.
+  defp own_rule_plan(doc, stated, ref, target, ctx) do
+    {made_by, made_by_warnings} = own_made_by(doc, stated, ctx)
+
+    {tell, tell_warnings} =
+      tell_attrs(doc["tell"], target && elem(target, 1)["tell"], ctx)
+
+    attrs = Map.merge(stated, %{"ref" => ref, "made_by" => made_by, "tell" => tell})
+
+    case target do
+      {target_id, ^attrs} ->
+        {doc, {:unchanged, target_id}, []}
+
+      {target_id, _} ->
+        {doc, {:update, Map.put(attrs, "id", target_id)}, made_by_warnings ++ tell_warnings}
+
+      nil ->
+        {doc, {:create, attrs}, made_by_warnings ++ tell_warnings}
+    end
+  end
+
+  # A watched rule the file may write: created, updated or left as it
+  # is. Places the file does not state (`nil`) are the tenant's.
+  defp watched_rule_plan(doc, numbers, places, target, ctx) do
+    {tell, warnings} = tell_attrs(doc["tell"], target && target.tell, ctx)
+
     attrs = %{
-      rule: rule,
+      rule: doc["rule"],
       enabled: doc["enabled"] != false,
-      settings: doc["settings"] || %{},
-      tell: Map.take(doc["tell"] || %{}, @tell_keys),
+      settings: numbers,
+      tell: tell,
       urgency: urgency(doc["urgency"]),
       quiet_from: doc["quiet_from"],
       quiet_to: doc["quiet_to"],
-      systems: doc["systems"] || []
+      systems: places
     }
 
-    case Map.get(settings.watched, rule) do
-      nil -> {:create, attrs}
-      ^attrs -> {:unchanged, rule}
-      _ -> {:update, attrs}
+    cond do
+      is_nil(target) ->
+        {doc, {:create, attrs}, warnings}
+
+      %{attrs | systems: places || target.systems} == target ->
+        {doc, {:unchanged, doc["rule"]}, []}
+
+      true ->
+        {doc, {:update, attrs}, warnings}
     end
   end
+
+  # What an own rule's calls go to or come from, as the tenant's: a host
+  # as it is, a pipeline, API or client by id or else by name. A rule on
+  # one the tenant lacks would count nothing, and is refused.
+  defp own_ref(%{"scope" => scope} = stated, doc, ctx) when scope in @ref_scopes do
+    names = [doc["ref_current_name"], stated["ref_name"]]
+
+    case is_binary(stated["ref"]) && thing_id(ctx, scope, stated["ref"], names) do
+      {:ok, id} ->
+        {:ok, id}
+
+      _unresolved ->
+        named = Enum.find(names, stated["ref"], &is_binary/1)
+
+        {:refused,
+         "its #{About.kind_word(scope)} #{inspect(named)} is not in the tenant, " <>
+           "so it would count no calls"}
+    end
+  end
+
+  defp own_ref(stated, _doc, _ctx), do: {:ok, stated["ref"]}
+
+  # The pipeline whose calls alone it counts; one the tenant lacks is left
+  # out, and the rule counts the calls any pipeline made. A file that
+  # does not say keeps the tenant's.
+  defp own_made_by(%{"made_by" => id} = doc, _stated, ctx) when is_binary(id) do
+    case thing_id(ctx, "pipeline", id, [doc["made_by_name"]]) do
+      {:ok, here} ->
+        {here, []}
+
+      :error ->
+        {nil,
+         [
+           "the pipeline #{inspect(doc["made_by_name"] || id)} whose calls it counts is not " <>
+             "in the tenant; it counts the calls any pipeline made"
+         ]}
+    end
+  end
+
+  defp own_made_by(doc, stated, _ctx) when not is_map_key(doc, "made_by"),
+    do: {stated["made_by"], []}
+
+  defp own_made_by(_doc, _stated, _ctx), do: {nil, []}
 
   defp urgency(text) when text in ~w(low normal high), do: String.to_existing_atom(text)
   defp urgency(_text), do: nil

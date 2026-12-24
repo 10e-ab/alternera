@@ -533,3 +533,12 @@ source trigger or the other way round, is left as it is: an import
 counts it as failed and says why, and a release with one is not
 activated: Activate names the trigger and changes nothing. Rename or
 delete it to take the file's.
+
+A pipeline's file lists its triggers, with an empty list when it has
+none. An import under **Update existing** keeps a trigger of the
+target's pipeline that the file does not list; under **Overwrite all**
+it removes it, whether it is on or off, and the preview names it first
+(see [Create, skip or update](import-export.md#choosing-an-import-mode)).
+A trigger the file lists under another of its pipelines moves to that
+pipeline and is not removed. A release's import and activation remove
+none.

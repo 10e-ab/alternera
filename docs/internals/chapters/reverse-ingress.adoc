@@ -1264,8 +1264,9 @@ client (`TrustedIssuer.unmapped_usage_plan_id`) and to a site's clients
 only where `sign_in` is `:optional`). Each assignment is of the same tenant
 (`Accounts.Validations.UsagePlanInTenant`), and its foreign key is `NO
 ACTION`, so a plan in use is not deleted: `RefuseWhileAssigned` counts the
-four columns first and names what holds it. Plans are not exported, as the users, issuers and sites they are assigned to are
-not.
+four columns first and names what holds it. Plans are exported and
+imported by name (`ExportImport.TenantResources`, format version 28), as
+the issuers, sites and clients they are assigned to are.
 
 `Proxy.ClientLimits.Plans` keeps a copy of every tenant's plans and
 assignments in the ETS table `:client_limit_plans`, so a request reads it

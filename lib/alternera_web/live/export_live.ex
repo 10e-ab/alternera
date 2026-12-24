@@ -4,8 +4,8 @@ defmodule AlterneraWeb.ExportLive do
   one ZIP that the Import page reads. Everything Export all carries can
   be ticked: the pipelines, tests, recipes, schemas, API definitions,
   requests, systems and people one by one, the settings by section, and
-  the rest by group (environments, variables, reverse sites, clients,
-  dismissed hosts, resource records, request types, alerts, alert rules).
+  the rest by group (environments, variables, usage plans, trusted
+  issuers, reverse sites, clients, dismissed hosts, resource records, request types, alerts, alert rules).
 
   The pipelines and tests stand in trees grouped as the Pipelines and
   Tests trees are by default (`Components.PickTree`); a pipeline a ticked
@@ -18,7 +18,7 @@ defmodule AlterneraWeb.ExportLive do
   type, and ticks the pipelines it links to; a ticked system its
   conversation, documents and the tasks set on it; a ticked person their
   conversation and documents. The Clients group is offered to an actor
-  who may read clients, the Resource records group when the build can
+  who may read clients, the Trusted issuers group to a tenant admin, the Resource records group when the build can
   export them (`ResourceRecords.exportable?/0`).
 
   Download posts the ids to `ExportController.export_selection/2`, which
@@ -246,15 +246,21 @@ defmodule AlterneraWeb.ExportLive do
   # What else Export all carries, by group, under the names
   # `ExportController.export_selection/2` reads. The clients are offered
   # to an actor their read policy admits (the controller's
-  # `reads_clients?/2`), the resource records when the build can export
+  # `reads_clients?/2`), the trusted issuers to a tenant admin
+  # (`reads_trusted_issuers?/2`), the resource records when the build can export
   # them.
   defp groups(user, tenant_id) do
     clients? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin, :test_admin])
+    issuers? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin])
 
     [
       {"environments", "Environments", "The environments and their settings", true},
       {"variables", "Variables", "The tenant's variables; a secret travels without its value",
        true},
+      {"usage_plans", "Usage plans", "The usage plans: rates and quotas", true},
+      {"trusted_issuers", "Trusted issuers",
+       "The identity providers reverse sites trust; an auth profile travels by name only",
+       issuers?},
       {"reverse_sites", "Reverse sites", "The reverse sites with their hostnames", true},
       {"clients", "Clients", "The clients, without their credentials", clients?},
       {"dismissed_hosts", "Dismissed hosts", "The hosts dismissed as no system", true},
@@ -262,6 +268,9 @@ defmodule AlterneraWeb.ExportLive do
        ResourceRecords.exportable?()},
       {"request_types", "Request types",
        "Every request type, with every version. A ticked request brings its own type without this.",
+       true},
+      {"other_tasks", "Other tasks",
+       "The tasks on neither a request nor a system. A request's and a system's tasks travel with them.",
        true},
       {"alerts", "Alerts and Solved before", "The alerts and the Solved before entries", true},
       {"alert_rules", "Alert rules", "The alert rules' settings", true}
