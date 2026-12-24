@@ -513,6 +513,30 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
              :no_tickets
   end
 
+  # `asks_client_certificate?/1` decides ahead of the handshake whether a
+  # site gets a tracker; `client_certificate_options/1` decides at the
+  # continue whether it may resume. They must give one answer for every
+  # site: a site the first lets through and the second holds back would
+  # only waste a tracker, the other way round would be a site that asks
+  # for a certificate nowhere and still never resumes.
+  @tag capture_log: true
+  test "Listener.asks_client_certificate?/1 agrees with client_certificate_options/1" do
+    for mode <- [:none, :optional, :required, nil],
+        cas <- [[], ["a CA certificate"], nil],
+        sign_in <- [:open, :required],
+        methods <- [[], [:client_certificate], [:token]] do
+      entry =
+        %{hostname: "site.test", sign_in: sign_in, sign_in_methods: methods}
+        |> then(&if mode, do: Map.put(&1, :client_certificate, mode), else: &1)
+        |> then(&if cas, do: Map.put(&1, :client_cas, cas), else: &1)
+
+      asked = Listener.client_certificate_options(entry) != {:ok, []}
+
+      assert Listener.asks_client_certificate?(entry) == asked,
+             "the two disagree on #{inspect(entry)}"
+    end
+  end
+
   test "Listener.session_reuse_options/2 lets only a site without client certificates reuse" do
     both = [versions: [:"tlsv1.3", :"tlsv1.2"]]
     assert Listener.session_reuse_options(true, both) == [reuse_sessions: true]

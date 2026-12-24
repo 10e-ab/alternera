@@ -588,8 +588,10 @@ defmodule Alternera.ReverseProxy.Listener do
 
   # Does the site's handshake ask the client for a certificate? The same
   # answer as `client_certificate_options/1` being non-empty or refusing,
-  # without its log lines.
-  defp asks_client_certificate?(entry) do
+  # without its log lines; a test holds the two together.
+  @doc false
+  @spec asks_client_certificate?(map()) :: boolean()
+  def asks_client_certificate?(entry) do
     case Map.get(entry, :client_certificate) do
       :required ->
         true
@@ -700,12 +702,14 @@ defmodule Alternera.ReverseProxy.Listener do
   # usable bundle (the validation keeps one out, a row written another way
   # does not) fails closed when it requires a certificate: serving it
   # without one would let anyone in.
-  defp client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
-       when mode in [:optional, :required] do
+  @doc false
+  @spec client_certificate_options(map()) :: {:ok, keyword()} | {:error, :client_ca_unavailable}
+  def client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
+      when mode in [:optional, :required] do
     {:ok, [verify: :verify_peer, cacerts: cas, fail_if_no_peer_cert: mode == :required]}
   end
 
-  defp client_certificate_options(%{client_certificate: :required} = entry) do
+  def client_certificate_options(%{client_certificate: :required} = entry) do
     Logger.error(
       "[ReverseProxy.Listener] site #{entry.hostname} requires a client certificate " <>
         "but has no usable client CA bundle — aborting TLS handshake"
@@ -714,7 +718,7 @@ defmodule Alternera.ReverseProxy.Listener do
     {:error, :client_ca_unavailable}
   end
 
-  defp client_certificate_options(entry) do
+  def client_certificate_options(entry) do
     cond do
       signs_in_with_certificate?(entry) ->
         {:ok, sign_in_certificate_options()}
