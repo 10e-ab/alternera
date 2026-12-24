@@ -191,7 +191,16 @@ defmodule Alternera.ReverseProxy.Listener do
     {:noreply, state}
   end
 
-  def handle_info(_message, state), do: {:noreply, state}
+  # Nothing else is sent to the listener; said, as the default callback
+  # this clause replaces says it.
+  def handle_info(message, state) do
+    Logger.warning(
+      "[ReverseProxy.Listener] #{state.mode} listener got an unexpected message: " <>
+        inspect(message)
+    )
+
+    {:noreply, state}
+  end
 
   defp schedule_ticket_tracker_prune,
     do: Process.send_after(self(), :prune_ticket_trackers, @ticket_tracker_prune_ms)
