@@ -39,6 +39,8 @@ defmodule Alternera.RegexCallSitesTest do
     "lib/alternera/mask_token.ex" => "a module attribute, and a pattern around an escaped value",
     "lib/alternera/observatory/" => "parses the output of the project's own test runs",
     "lib/alternera/conformance/" => "parses the output of the conformance suites",
+    "lib/alternera_web/live/components/assistant_sidebar.ex" => "a module attribute, piped in",
+    "lib/alternera_web/live/request_live/builder.ex" => "a list held in a module attribute",
     "lib/mix/" => "build tooling"
   }
 
