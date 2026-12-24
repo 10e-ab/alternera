@@ -7,7 +7,7 @@ defmodule AlterneraWeb.RequestLive.New do
     * **Draft the request** starts a draft that keeps the text
       (`Intake.source_text`) and opens it with the assistant asked to
       draft it: the question lands in the assistant's box for the user to
-      send, and the assistant fills the draft in with `update_intake`,
+      send, and the assistant fills the draft in with `update_request`,
       every field it writes marked as drafted until a person changes it.
       Where the assistant is not available, the draft opens with the text
       kept for the person to write from.

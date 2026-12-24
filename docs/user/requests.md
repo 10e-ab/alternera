@@ -309,7 +309,7 @@ refused until the yes comes.
 
 **Coming changes.** A change can be planned for a later day: from a
 message that names a day, or by the assistant or an MCP client
-(`update_intake` with `starts_on`). It shows under the answer with a
+(`update_request` with `starts_on`). It shows under the answer with a
 hollow dot and on the **Changes** tab with a dashed border, it gets a
 builder task two weeks before its day, and on the day it is made by
 itself. **Change the date** moves it, and **Withdraw it** drops it.
@@ -390,7 +390,7 @@ submit one, change its status or assign it.
 ## What the assistant reads
 
 **What the assistant reads** shows the request as one Markdown brief, the
-same text an agent gets from the `get_intake` tool with `format: "brief"`
+same text an agent gets from the `get_request` tool with `format: "brief"`
 (see [MCP](mcp.md)) and **Download as Markdown** in the actions menu
 saves. It starts with the facts (type, status, requester, builder,
 dates), then the answers under the three tabs, `## The request`,

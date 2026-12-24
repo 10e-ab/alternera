@@ -142,7 +142,7 @@ its page.
 The assistant reads and writes the same messages and documents through
 its tools (see [MCP](mcp.md)): `list_messages`, `add_message`,
 `list_documents`, `read_document` and `write_page`, and changes a request
-with `update_intake`. What it writes is marked as the assistant's. Another MCP client writes down what someone said with
+with `update_request`. What it writes is marked as the assistant's. Another MCP client writes down what someone said with
 `add_message` (`kind` call, meeting, chat or mail, `author` as a name, a
 person's id or their address, `said_at`, and `copy` to mail them a copy),
 and reads a person's two lists with `list_messages`' `which` (`said` or

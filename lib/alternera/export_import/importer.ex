@@ -1388,10 +1388,10 @@ defmodule Alternera.ExportImport.Importer do
   leaves them out. A file of a resource this build does not host is
   skipped with its refusal.
 
-  Intake types and intakes (format version 22) are written last, after
+  Intake types and requests (format version 22) are written last, after
   the pipelines and API definitions their links and answers name
-  (`IntakeRecords.apply/5`), into `results.intake_types` and
-  `results.intakes`; `:include_intake_types` and `:include_intakes`
+  (`IntakeRecords.apply/5`), into `results.request_types` and
+  `results.requests`; `:include_request_types` and `:include_work`
   (default `true`) leave them out.
 
   `:git` (`%{branch: …, commit: …}`) is where a release read from a git
@@ -1543,8 +1543,8 @@ defmodule Alternera.ExportImport.Importer do
       results =
         IntakeRecords.apply(
           results,
-          included(parsed, :intake_types, opts),
-          included(parsed, :intakes, opts),
+          included(parsed, :request_types, opts),
+          work(parsed, :requests, opts),
           tenant_id,
           mode
         )
@@ -1553,13 +1553,13 @@ defmodule Alternera.ExportImport.Importer do
       results =
         ConversationRecords.apply(
           results,
-          conversations(parsed, :conversation_messages, opts),
-          conversations(parsed, :conversation_files, opts),
+          work(parsed, :conversation_messages, opts),
+          work(parsed, :conversation_files, opts),
           tenant_id
         )
 
       # Tasks (format 24) come from a request or a system.
-      results = WorkRecords.apply(results, conversations(parsed, :work_tasks, opts), tenant_id)
+      results = WorkRecords.apply(results, work(parsed, :work_tasks, opts), tenant_id)
 
       # Alerts (format 25) are on a system; the rules' settings stand alone;
       # the Solved before entries, which travel with the alerts, come after
@@ -1567,9 +1567,9 @@ defmodule Alternera.ExportImport.Importer do
       results =
         AlertRecords.apply(
           results,
-          conversations(parsed, :alerts, opts),
+          work(parsed, :alerts, opts),
           Map.get(parsed, :alert_rules, []),
-          conversations(parsed, :alert_entries, opts),
+          work(parsed, :alert_entries, opts),
           tenant_id
         )
 
@@ -1579,15 +1579,32 @@ defmodule Alternera.ExportImport.Importer do
     end
   end
 
-  # The file's intake types or intakes (format 22), none when
-  # `:include_intake_types` or `:include_intakes` is false.
-  # The file's conversations (format 23), which travel with its requests:
-  # none when `:include_intakes` is false.
-  defp conversations(parsed, group, opts),
-    do: if(Keyword.get(opts, :include_intakes, true), do: Map.get(parsed, group, []), else: [])
+  # The file's requests (format 22) with what travels with them, their
+  # conversations (23), tasks (24) and alerts (25): none when
+  # `:include_work` is false.
+  defp work(parsed, group, opts),
+    do: if(Keyword.get(opts, :include_work, true), do: Map.get(parsed, group, []), else: [])
 
+  # The file's request types, none when `:include_request_types` is false.
   defp included(parsed, group, opts) do
     if Keyword.get(opts, :"include_#{group}", true), do: Map.get(parsed, group, []), else: []
+  end
+
+  # The groups `:include_request_types` and `:include_work` govern, in the
+  # order the import writes them.
+  @work_groups [
+    :request_types,
+    :requests,
+    :conversation_messages,
+    :conversation_files,
+    :work_tasks,
+    :alerts,
+    :alert_entries
+  ]
+
+  # Those of `@work_groups` the file has entries of, whatever is ticked.
+  defp work_groups(parsed) do
+    for group <- @work_groups, Map.get(parsed, group, []) != [], do: group
   end
 
   @resource_includes [
@@ -2130,11 +2147,11 @@ defmodule Alternera.ExportImport.Importer do
 
     {resource_records, record_errors} = documents(resource_records, "resource records")
 
-    {intake_types, intake_type_errors} =
-      archive |> Map.get(:intake_types, []) |> Enum.reverse() |> documents("intake type")
+    {request_types, intake_type_errors} =
+      archive |> Map.get(:request_types, []) |> Enum.reverse() |> documents("request type")
 
-    {intakes, intake_errors} =
-      archive |> Map.get(:intakes, []) |> Enum.reverse() |> documents("intake")
+    {requests, intake_errors} =
+      archive |> Map.get(:requests, []) |> Enum.reverse() |> documents("request")
 
     {conversation_messages, message_errors} =
       archive |> Map.get(:conversation_messages, []) |> Enum.reverse() |> documents("message")
@@ -2183,8 +2200,8 @@ defmodule Alternera.ExportImport.Importer do
       api_definitions: api_definitions,
       tenant_resources: tenant_resources,
       resource_records: resource_records,
-      intake_types: intake_types,
-      intakes: intakes,
+      request_types: request_types,
+      requests: requests,
       conversation_messages: conversation_messages,
       conversation_files: conversation_files,
       work_tasks: work_tasks,
@@ -2624,11 +2641,11 @@ defmodule Alternera.ExportImport.Importer do
         do: ResourceRecords.preview(Map.get(parsed, :resource_records, []), tenant_id, mode),
         else: {%{}, [], []}
 
-    # Intake types and intakes (format 22).
+    # Intake types and requests (format 22).
     {intake_summary, intake_changes, intake_errors, intake_warnings} =
       IntakeRecords.preview(
-        included(parsed, :intake_types, opts),
-        included(parsed, :intakes, opts),
+        included(parsed, :request_types, opts),
+        work(parsed, :requests, opts),
         tenant_id,
         mode
       )
@@ -2637,11 +2654,11 @@ defmodule Alternera.ExportImport.Importer do
     # is a warning, since the rest of the import stands without it.
     {conversation_summary, conversation_changes, conversation_warnings} =
       ConversationRecords.preview(
-        conversations(parsed, :conversation_messages, opts),
-        conversations(parsed, :conversation_files, opts),
+        work(parsed, :conversation_messages, opts),
+        work(parsed, :conversation_files, opts),
         tenant_id,
         %{
-          intakes: included(parsed, :intakes, opts),
+          requests: work(parsed, :requests, opts),
           systems: get_in(parsed, [:tenant_resources, :systems]) || [],
           people: get_in(parsed, [:tenant_resources, :people]) || []
         }
@@ -2650,10 +2667,10 @@ defmodule Alternera.ExportImport.Importer do
     # Tasks (format 23): one that cannot be placed is a warning, likewise.
     {task_summary, task_changes, task_warnings} =
       WorkRecords.preview(
-        conversations(parsed, :work_tasks, opts),
+        work(parsed, :work_tasks, opts),
         tenant_id,
         %{
-          intakes: included(parsed, :intakes, opts),
+          requests: work(parsed, :requests, opts),
           systems: get_in(parsed, [:tenant_resources, :systems]) || []
         }
       )
@@ -2662,9 +2679,9 @@ defmodule Alternera.ExportImport.Importer do
     # 24): one that cannot be placed is a warning, likewise.
     {alert_summary, alert_changes, alert_warnings} =
       AlertRecords.preview(
-        conversations(parsed, :alerts, opts),
+        work(parsed, :alerts, opts),
         Map.get(parsed, :alert_rules, []),
-        conversations(parsed, :alert_entries, opts),
+        work(parsed, :alert_entries, opts),
         tenant_id,
         %{systems: get_in(parsed, [:tenant_resources, :systems]) || []}
       )
@@ -2749,6 +2766,10 @@ defmodule Alternera.ExportImport.Importer do
       # The environments, variables, reverse sites and clients the file
       # carries, whatever is ticked: the page's Include box for each.
       tenant_resource_groups: tenant_resource_groups(parsed),
+      # Likewise the request types and what travels with the requests
+      # (conversations, tasks, alerts, Solved before entries): the page's
+      # Request types and Requests and tasks boxes.
+      work_groups: work_groups(parsed),
       # The secret variables the file names (`TenantResources.preview/4`):
       # whether each has a value here or among `:secrets`.
       secrets: secrets,

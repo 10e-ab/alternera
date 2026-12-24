@@ -1,6 +1,6 @@
 defmodule Alternera.ExportImport.IntakesImportTest do
   @moduledoc """
-  Intake types, with every version, and intakes, only when asked for,
+  Intake types, with every version, and requests, only when asked for,
   travel in an archive (format version 22, spec 071 FR-018): a type
   matched by key or by its shipped type, versions kept by number, an
   intake still pinned to the version it was filled in against, users by
@@ -93,14 +93,14 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     zip
   end
 
-  test "the export carries every version of a type; the intakes only when asked", ctx do
-    {:ok, %{intake_types: [type], intakes: []}} = IntakeRecords.export(ctx.source.id)
+  test "the export carries every version of a type; the requests only when asked", ctx do
+    {:ok, %{request_types: [type], requests: []}} = IntakeRecords.export(ctx.source.id)
     assert %{"key" => "request", "current_version" => 2, "versions" => [v1, v2]} = type
 
     assert {v1["number"], length(v1["fields"]), v2["number"], length(v2["fields"])} ==
              {1, 3, 2, 4}
 
-    {:ok, %{intakes: [intake]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+    {:ok, %{requests: [intake]}} = IntakeRecords.export(ctx.source.id, requests: true)
 
     assert %{"type" => "request", "version" => 1, "status" => "approved", "links" => [link]} =
              intake
@@ -110,18 +110,18 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert Enum.map(intake["events"], & &1["kind"]) == ~w(created status status assigned linked)
   end
 
-  test "types with their versions and intakes land in another tenant, pinned to their version",
+  test "types with their versions and requests land in another tenant, pinned to their version",
        ctx do
-    zip = export!(ctx.source, intakes: true)
+    zip = export!(ctx.source, requests: true)
 
     {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :create_only)
     assert preview.valid, inspect(preview.errors)
-    assert preview.summary.intake_types.create == 1
-    assert preview.summary.intakes.create == 1
+    assert preview.summary.request_types.create == 1
+    assert preview.summary.requests.create == 1
 
     {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
-    assert results.intake_types.created == 1, inspect(results.intake_types)
-    assert results.intakes.created == 1, inspect(results.intakes)
+    assert results.request_types.created == 1, inspect(results.request_types)
+    assert results.requests.created == 1, inspect(results.requests)
 
     {:ok, type} = Types.get(ctx.target.id, ctx.target_admin, "request")
     assert type.current_version == 2
@@ -145,8 +145,8 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert Enum.map(intake.events, & &1.kind) == [:created, :status, :status, :assigned, :linked]
 
     {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
-    assert again.intake_types.unchanged == 1, inspect(again.intake_types)
-    assert again.intakes.unchanged == 1, inspect(again.intakes)
+    assert again.request_types.unchanged == 1, inspect(again.request_types)
+    assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
   test "a request's checks name their tests by pipeline and test name", ctx do
@@ -171,15 +171,15 @@ defmodule Alternera.ExportImport.IntakesImportTest do
         ]
       })
 
-    {:ok, %{intakes: [doc]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+    {:ok, %{requests: [doc]}} = IntakeRecords.export(ctx.source.id, requests: true)
 
     assert [%{"line" => "The order is sent", "tests" => [%{"pipeline" => "Orders"}]}] =
              doc["checks"]
 
     {:ok, results} =
-      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only)
+      Importer.apply_import(export!(ctx.source, requests: true), ctx.target.id, :create_only)
 
-    assert results.intakes.created == 1, inspect(results.intakes)
+    assert results.requests.created == 1, inspect(results.requests)
 
     {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
     {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
@@ -235,7 +235,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
       ])
       |> Ash.update(authorize?: false)
 
-    {:ok, %{intakes: [doc]}} = IntakeRecords.export(ctx.source.id, intakes: true)
+    {:ok, %{requests: [doc]}} = IntakeRecords.export(ctx.source.id, requests: true)
 
     # A system no longer in the registry keeps its id, so a flow that only
     # named it does not turn into one that starts in Alternera (`[]`); the
@@ -256,9 +256,9 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert old == %{"name" => "Old flow"}
 
     {:ok, results} =
-      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only)
+      Importer.apply_import(export!(ctx.source, requests: true), ctx.target.id, :create_only)
 
-    assert results.intakes.created == 1, inspect(results.intakes)
+    assert results.requests.created == 1, inspect(results.requests)
     {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
     {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
 
@@ -286,17 +286,17 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     )
   end
 
-  test "intakes are left out unless the export asks, or when the import leaves them out", ctx do
+  test "requests are left out unless the export asks, or when the import leaves them out", ctx do
     {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only)
-    assert results.intake_types.created == 1
-    assert results.intakes.created == 0
+    assert results.request_types.created == 1
+    assert results.requests.created == 0
 
     {:ok, results} =
-      Importer.apply_import(export!(ctx.source, intakes: true), ctx.target.id, :create_only,
-        include_intakes: false
+      Importer.apply_import(export!(ctx.source, requests: true), ctx.target.id, :create_only,
+        include_work: false
       )
 
-    assert results.intakes.created == 0
+    assert results.requests.created == 0
     assert {:ok, []} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
   end
 
@@ -318,8 +318,8 @@ defmodule Alternera.ExportImport.IntakesImportTest do
       ])
 
     {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
-    assert results.intake_types.updated == 1, inspect(results.intake_types)
-    assert [error] = results.intake_types.errors
+    assert results.request_types.updated == 1, inspect(results.request_types)
+    assert [error] = results.request_types.errors
     assert error =~ "request: version 1 differs"
 
     {:ok, updated} = Types.get(ctx.target.id, ctx.target_admin, copy.id)

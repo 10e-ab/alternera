@@ -2,7 +2,7 @@ defmodule Alternera.ExportImport.AlertRecords do
   @moduledoc """
   Alerts (plan 072 phase 6) in an export, format version 25: each alert
   under `alerts/<id>.yaml` with its timeline, written only when the export
-  carries the requests (`intakes: true`), since alerts, like tasks, are
+  carries the requests (`requests: true`), since alerts, like tasks, are
   the record of what happened; and the tenant's alert rules under
   `alert_rules/<rule>.yaml`, written with every Export all: a watched
   rule's setting (whether it is on, its numbers that differ from

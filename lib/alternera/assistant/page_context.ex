@@ -546,8 +546,8 @@ defmodule Alternera.Assistant.PageContext do
     # assistant creates in it is linked to the intake.
     intake =
       context.intake_id &&
-        " Read that intake with get_intake (intake_id = that value). Fill in its draft with " <>
-          "update_intake when the user asks, leaving what you cannot answer empty; never " <>
+        " Read that intake with get_request (intake_id = that value). Fill in its draft with " <>
+          "update_request when the user asks, leaving what you cannot answer empty; never " <>
           "submit it or change its status. What you create in this conversation is linked " <>
           "to the intake's Result."
 

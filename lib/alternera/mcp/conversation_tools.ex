@@ -102,7 +102,7 @@ defmodule Alternera.Mcp.ConversationTools do
       argument :suggestions, {:array, :map} do
         allow_nil? false
 
-        description "Each {answer, value, reason, starts_on}: answer a question key (get_intake lists them), value its new answer, starts_on an optional YYYY-MM-DD it starts on"
+        description "Each {answer, value, reason, starts_on}: answer a question key (get_request lists them), value its new answer, starts_on an optional YYYY-MM-DD it starts on"
       end
 
       run fn input, context ->

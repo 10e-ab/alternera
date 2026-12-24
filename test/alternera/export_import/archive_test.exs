@@ -245,7 +245,7 @@ defmodule Alternera.ExportImport.ArchiveTest do
       oversized = "key: " <> String.duplicate("a", 1024 * 1024)
 
       dirs = ~w(pipelines tests recipes schemas api_definitions environments variables
-                reverse_sites clients systems dismissed_hosts people intake_types intakes
+                reverse_sites clients systems dismissed_hosts people request_types requests
                 conversation_messages conversation_files work_tasks alerts alert_rules
                 alert_entries)
 

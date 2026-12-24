@@ -45,7 +45,7 @@ names that has a person with the part `:decides` (`asks/1`). The
 * otherwise approval goes through.
 
 The validation holds for every path to `:approved`: the page's
-**Approve**, the actions menu, `change_intake_status` over MCP. The
+**Approve**, the actions menu, `change_request_status` over MCP. The
 page's **Approve** button is further disabled until the whole checklist
 of `Builder.checklist/2` holds (sections checked, no section asked,
 flows, an estimate, every yes); that part is the page's, not the

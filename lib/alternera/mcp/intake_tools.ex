@@ -15,10 +15,10 @@ defmodule Alternera.Mcp.IntakeTools do
   Answers that name a record (system, environment, pipeline, API
   definition fields) take an id or a name (a system's key too) and are
   stored as `%{"id", "name"}`; a name the tenant has none of is refused.
-  `update_intake` merges the given answers into the draft's and returns
+  `update_request` merges the given answers into the draft's and returns
   the required fields still unanswered (`missing_required`); it never
   submits. After the first submit the answers are never locked:
-  `update_intake` writes the change at once and keeps it in the request's
+  `update_request` writes the change at once and keeps it in the request's
   history (`Intakes.Versions.write/4`), whoever calls it, the assistant
   included; with `starts_on` after today it is a coming change, written on
   its day. `list_request_changes` lists the history and the coming
@@ -47,29 +47,29 @@ defmodule Alternera.Mcp.IntakeTools do
   @list_limit 100
 
   actions do
-    action :list_intake_types, :map do
-      description "List the intake types (forms)."
+    action :list_request_types, :map do
+      description "List the request types (forms)."
 
       argument :include_archived, :boolean, default: false, description: "Also archived ones"
 
       run fn input, context ->
-        with_context(context, "list_intake_types", fn tenant_id, actor ->
+        with_context(context, "list_request_types", fn tenant_id, actor ->
           case Types.list(tenant_id, actor, include_archived: input.arguments.include_archived) do
-            {:ok, types} -> {:ok, %{intake_types: Enum.map(types, &format_type/1)}}
-            {:error, error} -> failed("list the intake types", error)
+            {:ok, types} -> {:ok, %{request_types: Enum.map(types, &format_type/1)}}
+            {:error, error} -> failed("list the request types", error)
           end
         end)
       end
     end
 
-    action :get_intake_type, :map do
-      description "An intake type with the fields of its current or a given version."
+    action :get_request_type, :map do
+      description "A request type with the fields of its current or a given version."
 
       argument :type, :string, allow_nil?: false, description: "Id or key"
       argument :version, :integer, description: "Version number (default: current)"
 
       run fn input, context ->
-        with_context(context, "get_intake_type", fn tenant_id, actor ->
+        with_context(context, "get_request_type", fn tenant_id, actor ->
           with {:ok, type} <- fetch_type(tenant_id, actor, input.arguments.type),
                {:ok, versions} <- Types.versions(type, actor),
                {:ok, version} <-
@@ -84,15 +84,15 @@ defmodule Alternera.Mcp.IntakeTools do
              })}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("read the intake type", error)
+            {:error, error} -> failed("read the request type", error)
           end
         end)
       end
     end
 
-    action :save_intake_type, :map do
+    action :save_request_type, :map do
       description """
-      Create an intake type, or change one: name, key, description, and fields (a new version
+      Create a request type, or change one: name, key, description, and fields (a new version
       when they differ). Fields: [{key, label, type, required, help, section, options,
       max_length, min, max, show_when: {field, values}}]; types: #{Enum.join(Form.types(), ", ")};
       section: the request page's tab, #{Enum.map_join(Form.sections(), ", ", &elem(&1, 1))}.
@@ -110,7 +110,7 @@ defmodule Alternera.Mcp.IntakeTools do
           "The keys whose change asks the deciders for a fresh yes: question keys, _systems, _data_rows (omit to keep; default _systems and _data_rows)"
 
       run fn input, context ->
-        with_context(context, "save_intake_type", fn tenant_id, actor ->
+        with_context(context, "save_request_type", fn tenant_id, actor ->
           args = input.arguments
 
           attrs =
@@ -130,7 +130,7 @@ defmodule Alternera.Mcp.IntakeTools do
                      decision_keys: args[:decision_keys]
                    ) do
                 {:ok, type} -> {:ok, Map.put(format_type(type), :created, true)}
-                {:error, error} -> failed("create the intake type", error)
+                {:error, error} -> failed("create the request type", error)
               end
 
             {:ok, type} ->
@@ -139,24 +139,24 @@ defmodule Alternera.Mcp.IntakeTools do
                   {:ok, Map.put(format_type(type), :new_version, version && version.number)}
 
                 {:error, error} ->
-                  failed("save the intake type", error)
+                  failed("save the request type", error)
               end
 
             {:error, error} ->
-              failed("read the intake type", error)
+              failed("read the request type", error)
           end
         end)
       end
     end
 
-    action :archive_intake_type, :map do
-      description "Archive an intake type (no new intakes), or restore it."
+    action :archive_request_type, :map do
+      description "Archive a request type (no new requests), or restore it."
 
       argument :type, :string, allow_nil?: false, description: "Id or key"
       argument :restore, :boolean, default: false
 
       run fn input, context ->
-        with_context(context, "archive_intake_type", fn tenant_id, actor ->
+        with_context(context, "archive_request_type", fn tenant_id, actor ->
           change = if input.arguments.restore, do: &Types.restore/2, else: &Types.archive/2
 
           with {:ok, type} <- fetch_type(tenant_id, actor, input.arguments.type),
@@ -164,21 +164,21 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, format_type(type)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("archive the intake type", error)
+            {:error, error} -> failed("archive the request type", error)
           end
         end)
       end
     end
 
-    action :copy_intake_type, :map do
-      description "Copy an intake type with its current fields."
+    action :copy_request_type, :map do
+      description "Copy a request type with its current fields."
 
       argument :type, :string, allow_nil?: false, description: "Id or key"
       argument :name, :string
       argument :key, :string
 
       run fn input, context ->
-        with_context(context, "copy_intake_type", fn tenant_id, actor ->
+        with_context(context, "copy_request_type", fn tenant_id, actor ->
           attrs = input.arguments |> Map.take([:name, :key]) |> Map.reject(&is_nil(elem(&1, 1)))
 
           with {:ok, type} <- fetch_type(tenant_id, actor, input.arguments.type),
@@ -186,14 +186,14 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, format_type(copy)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("copy the intake type", error)
+            {:error, error} -> failed("copy the request type", error)
           end
         end)
       end
     end
 
-    action :list_intakes, :map do
-      description "List intakes, newest first."
+    action :list_requests, :map do
+      description "List requests, newest first."
 
       argument :status, :string, description: Enum.join(Flow.statuses(), ", ")
       argument :type, :string, description: "Type id or key"
@@ -205,32 +205,32 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :limit, :integer, default: 50, constraints: [min: 1, max: @list_limit]
 
       run fn input, context ->
-        with_context(context, "list_intakes", fn tenant_id, actor ->
+        with_context(context, "list_requests", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, filters} <- list_filters(tenant_id, actor, args),
                {:ok, intakes} <- Submissions.list(tenant_id, actor, filters) do
-            {:ok, %{intakes: Enum.map(intakes, &format_row/1), count: length(intakes)}}
+            {:ok, %{requests: Enum.map(intakes, &format_row/1), count: length(intakes)}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("list the intakes", error)
+            {:error, error} -> failed("list the requests", error)
           end
         end)
       end
     end
 
-    action :get_intake, :map do
-      description "An intake: answers in form order, missing required fields, history, links."
+    action :get_request, :map do
+      description "A request: answers in form order, missing required fields, history, links."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
 
       argument :format, :string,
         default: "json",
         description: "json, or brief: the Markdown brief, with an unanswered list to ask about"
 
       run fn input, context ->
-        with_context(context, "get_intake", fn tenant_id, actor ->
-          case fetch_intake(tenant_id, actor, input.arguments.intake) do
+        with_context(context, "get_request", fn tenant_id, actor ->
+          case fetch_intake(tenant_id, actor, input.arguments.request) do
             {:ok, intake} ->
               if input.arguments.format in ["brief", "markdown"],
                 do: {:ok, %{markdown: markdown(intake, tenant_id)}},
@@ -240,21 +240,21 @@ defmodule Alternera.Mcp.IntakeTools do
               {:error, message}
 
             {:error, error} ->
-              failed("read the intake", error)
+              failed("read the request", error)
           end
         end)
       end
     end
 
-    action :start_intake, :map do
-      description "Start an intake (a draft) of a type, with any answers known."
+    action :start_request, :map do
+      description "Start a request (a draft) of a type, with any answers known."
 
       argument :type, :string, allow_nil?: false, description: "Type id or key"
       argument :title, :string, allow_nil?: false
       argument :answers, :map, default: %{}, description: "Field key to answer"
 
       run fn input, context ->
-        with_context(context, "start_intake", fn tenant_id, actor ->
+        with_context(context, "start_request", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, type} <- fetch_type(tenant_id, actor, args.type),
@@ -265,19 +265,19 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, saved(intake, version.fields, unknown)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("start the intake", error)
+            {:error, error} -> failed("start the request", error)
           end
         end)
       end
     end
 
-    action :update_intake, :map do
+    action :update_request, :map do
       description """
       Change the title or answers of a request; the answers merge into the existing ones
       (null clears one). Written at once; never submits.
       """
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
       argument :title, :string
       argument :description, :string, description: "One sentence under the title"
       argument :answers, :map, default: %{}, description: "Field key to answer"
@@ -297,10 +297,10 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :why, :string
 
       run fn input, context ->
-        with_context(context, "update_intake", fn tenant_id, actor ->
+        with_context(context, "update_request", fn tenant_id, actor ->
           args = input.arguments
 
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                fields = intake.intake_type_version.fields,
                {:ok, given, unknown} <- resolve_answers(tenant_id, fields, args.answers),
                answers = merge_answers(intake.answers, given, args.answers),
@@ -313,7 +313,7 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, result_of(result, intake, fields, unknown)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("save the intake", error)
+            {:error, error} -> failed("save the request", error)
           end
         end)
       end
@@ -322,11 +322,11 @@ defmodule Alternera.Mcp.IntakeTools do
     action :list_request_changes, :map do
       description "A request's changes since its first submit (newest first: who, when, what), its builds and its coming changes."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
 
       run fn input, context ->
         with_context(context, "list_request_changes", fn tenant_id, actor ->
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.request),
                {:ok, %{saved: saved, coming: coming}} <- Versions.list(intake, actor) do
             {:ok,
              %{
@@ -344,15 +344,15 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
-    action :submit_intake, :map do
+    action :submit_request, :map do
       description "Submit a draft."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
       argument :note, :string, description: "A note with the submit"
 
       run fn input, context ->
-        with_context(context, "submit_intake", fn tenant_id, actor ->
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.intake),
+        with_context(context, "submit_request", fn tenant_id, actor ->
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.request),
                {:ok, submitted} <-
                  Submissions.submit(intake, actor, %{}, nil, input.arguments[:note]) do
             {:ok, %{id: submitted.id, status: submitted.status}}
@@ -363,21 +363,21 @@ defmodule Alternera.Mcp.IntakeTools do
             {:error, error} ->
               case Submissions.field_errors(error) do
                 errors when errors == %{} ->
-                  failed("submit the intake", error)
+                  failed("submit the request", error)
 
                 errors ->
-                  Logger.warning("Failed to submit the intake: #{inspect(errors)}")
-                  {:error, "The intake was not submitted: " <> field_messages(errors)}
+                  Logger.warning("Failed to submit the request: #{inspect(errors)}")
+                  {:error, "The request was not submitted: " <> field_messages(errors)}
               end
           end
         end)
       end
     end
 
-    action :change_intake_status, :map do
-      description "Move an intake along the flow, with a note."
+    action :change_request_status, :map do
+      description "Move a request along the flow, with a note."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
 
       argument :to, :atom do
         allow_nil? false
@@ -387,46 +387,46 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :note, :string
 
       run fn input, context ->
-        with_context(context, "change_intake_status", fn tenant_id, actor ->
+        with_context(context, "change_request_status", fn tenant_id, actor ->
           args = input.arguments
 
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                {:ok, moved} <- Submissions.transition(intake, actor, args.to, args[:note]) do
             {:ok, %{id: moved.id, status: moved.status}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("change the intake's status", error)
+            {:error, error} -> failed("change the request's status", error)
           end
         end)
       end
     end
 
-    action :assign_intake, :map do
-      description "Assign an intake's builder, or unassign."
+    action :assign_request, :map do
+      description "Assign a request's builder, or unassign."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
       argument :assignee, :string, description: "User id, email, name, me or none"
 
       run fn input, context ->
-        with_context(context, "assign_intake", fn tenant_id, actor ->
+        with_context(context, "assign_request", fn tenant_id, actor ->
           args = input.arguments
 
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                {:ok, user_id} <- assignee(tenant_id, actor, args[:assignee]),
                {:ok, assigned} <- Submissions.assign(intake, actor, user_id) do
             {:ok, %{id: assigned.id, assignee_id: assigned.assignee_id}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("assign the intake", error)
+            {:error, error} -> failed("assign the request", error)
           end
         end)
       end
     end
 
-    action :link_intake, :map do
-      description "Link what came of an intake to it."
+    action :link_request, :map do
+      description "Link what came of a request to it."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
 
       argument :kind, :atom do
         allow_nil? false
@@ -436,27 +436,27 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :target, :string, allow_nil?: false, description: "Its id or name"
 
       run fn input, context ->
-        with_context(context, "link_intake", fn tenant_id, actor ->
+        with_context(context, "link_request", fn tenant_id, actor ->
           args = input.arguments
           via = if assistant?(actor), do: :assistant, else: :manual
 
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                {:ok, id, _name} <- find_record(tenant_id, args.kind, args.target),
                {:ok, link} <- Submissions.link(intake, actor, args.kind, id, via: via) do
             {:ok,
              %{id: link.id, kind: link.kind, target_id: link.target_id, name: link.target_name}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("link to the intake", error)
+            {:error, error} -> failed("link to the request", error)
           end
         end)
       end
     end
 
-    action :unlink_intake, :map do
-      description "Remove a link from an intake; the object stays."
+    action :unlink_request, :map do
+      description "Remove a link from a request; the object stays."
 
-      argument :intake, :string, allow_nil?: false, description: "Intake id"
+      argument :request, :string, allow_nil?: false, description: "Request id"
 
       argument :kind, :atom do
         allow_nil? false
@@ -466,16 +466,16 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :target, :string, allow_nil?: false, description: "Its id or name"
 
       run fn input, context ->
-        with_context(context, "unlink_intake", fn tenant_id, actor ->
+        with_context(context, "unlink_request", fn tenant_id, actor ->
           args = input.arguments
 
-          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.intake),
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                {:ok, link} <- find_link(intake, args.kind, args.target),
                :ok <- Submissions.unlink(link, actor) do
             {:ok, %{unlinked: true, kind: link.kind, target_id: link.target_id}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("unlink from the intake", error)
+            {:error, error} -> failed("unlink from the request", error)
           end
         end)
       end
@@ -490,25 +490,25 @@ defmodule Alternera.Mcp.IntakeTools do
     # Every member reads, starts and edits their own; the resources'
     # policies refuse another's.
     policy action([
-             :list_intake_types,
-             :get_intake_type,
-             :list_intakes,
-             :get_intake,
-             :start_intake,
-             :update_intake,
-             :submit_intake
+             :list_request_types,
+             :get_request_type,
+             :list_requests,
+             :get_request,
+             :start_request,
+             :update_request,
+             :submit_request
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
     policy action([
-             :save_intake_type,
-             :archive_intake_type,
-             :copy_intake_type,
-             :change_intake_status,
-             :assign_intake,
-             :link_intake,
-             :unlink_intake
+             :save_request_type,
+             :archive_request_type,
+             :copy_request_type,
+             :change_request_status,
+             :assign_request,
+             :link_request,
+             :unlink_request
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -539,7 +539,7 @@ defmodule Alternera.Mcp.IntakeTools do
 
   defp fetch_type(tenant_id, actor, id_or_key) do
     case Types.get(tenant_id, actor, id_or_key) do
-      {:ok, nil} -> {:error, "Intake type not found: #{id_or_key}"}
+      {:ok, nil} -> {:error, "Request type not found: #{id_or_key}"}
       other -> other
     end
   end
@@ -560,12 +560,12 @@ defmodule Alternera.Mcp.IntakeTools do
     end
   end
 
-  defp has_version(nil, type), do: {:error, "Intake type #{type.key} has no fields yet"}
+  defp has_version(nil, type), do: {:error, "Request type #{type.key} has no fields yet"}
   defp has_version(_version, _type), do: :ok
 
   defp fetch_intake(tenant_id, actor, id) do
     case Submissions.get(tenant_id, actor, id) do
-      {:ok, nil} -> {:error, "Intake not found: #{id}"}
+      {:ok, nil} -> {:error, "Request not found: #{id}"}
       other -> other
     end
   end
@@ -728,7 +728,7 @@ defmodule Alternera.Mcp.IntakeTools do
         {:ok, nil}
 
       {:error, error} ->
-        Logger.error("Intake tools: failed to read system #{value}: #{inspect(error)}")
+        Logger.error("Request tools: failed to read system #{value}: #{inspect(error)}")
         {:error, "the system could not be read"}
     end
   end
@@ -850,7 +850,7 @@ defmodule Alternera.Mcp.IntakeTools do
            intake.links,
            &(&1.kind == kind and (&1.target_id == target or &1.target_name == target))
          ) do
-      nil -> {:error, "The intake has no #{kind} link to #{inspect(target)}"}
+      nil -> {:error, "The request has no #{kind} link to #{inspect(target)}"}
       link -> {:ok, link}
     end
   end

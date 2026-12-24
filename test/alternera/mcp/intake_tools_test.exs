@@ -28,7 +28,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     admin = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     {:ok, %{key: "request"}} =
-      run(:save_intake_type, %{name: "Request", key: "request", fields: @fields}, tenant, admin)
+      run(:save_request_type, %{name: "Request", key: "request", fields: @fields}, tenant, admin)
 
     {:ok, tenant: tenant, admin: admin}
   end
@@ -45,7 +45,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{id: id, status: :draft, missing_required: missing}} =
              run(
-               :start_intake,
+               :start_request,
                %{
                  type: "request",
                  title: "Orders to ERP",
@@ -59,40 +59,40 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{answers: answers, missing_required: [%{key: "trigger", label: "Trigger"}]}} =
              run(
-               :update_intake,
-               %{intake: id, answers: %{"purpose" => "Sync"}},
+               :update_request,
+               %{request: id, answers: %{"purpose" => "Sync"}},
                ctx.tenant,
                viewer
              )
 
     assert %{"purpose" => "Sync", "providing_system" => %{"name" => "ERP"}} = answers
 
-    assert {:error, message} = run(:submit_intake, %{intake: id}, ctx.tenant, viewer)
+    assert {:error, message} = run(:submit_request, %{request: id}, ctx.tenant, viewer)
     assert inspect(message) =~ "trigger is required"
 
     {:ok, _} =
-      run(:update_intake, %{intake: id, answers: %{"trigger" => "Event"}}, ctx.tenant, viewer)
+      run(:update_request, %{request: id, answers: %{"trigger" => "Event"}}, ctx.tenant, viewer)
 
-    assert {:ok, %{status: :submitted}} = run(:submit_intake, %{intake: id}, ctx.tenant, viewer)
+    assert {:ok, %{status: :submitted}} = run(:submit_request, %{request: id}, ctx.tenant, viewer)
 
-    assert {:ok, %{count: 1, intakes: [%{id: ^id}]}} =
-             run(:list_intakes, %{requester: "me", status: "submitted"}, ctx.tenant, viewer)
+    assert {:ok, %{count: 1, requests: [%{id: ^id}]}} =
+             run(:list_requests, %{requester: "me", status: "submitted"}, ctx.tenant, viewer)
   end
 
-  test "update_intake takes a flow's ends, the system in between and its pipeline", ctx do
+  test "update_request takes a flow's ends, the system in between and its pipeline", ctx do
     {:ok, shop} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "shop", name: "Shop"}, [])
     {:ok, queue} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "queue", name: "Queue"}, [])
     {:ok, erp} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"}, [])
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
 
     {:ok, %{id: id}} =
-      run(:start_intake, %{type: "request", title: "Orders"}, ctx.tenant, ctx.admin)
+      run(:start_request, %{type: "request", title: "Orders"}, ctx.tenant, ctx.admin)
 
     assert {:ok, _} =
              run(
-               :update_intake,
+               :update_request,
                %{
-                 intake: id,
+                 request: id,
                  systems: [
                    %{"id" => shop.id, "role" => "sends"},
                    %{"id" => queue.id, "role" => "between"},
@@ -122,7 +122,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     # One id is a list of one, blanks and repeats go; an end of only blanks
     # is left out (every sender), an empty one kept (Alternera itself).
-    {:ok, %{flows: flows}} = run(:get_intake, %{intake: id}, ctx.tenant, ctx.admin)
+    {:ok, %{flows: flows}} = run(:get_request, %{request: id}, ctx.tenant, ctx.admin)
 
     assert flows == [
              %{
@@ -138,8 +138,8 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:error, error} =
              run(
-               :update_intake,
-               %{intake: id, systems: [%{"id" => shop.id, "role" => "middle"}]},
+               :update_request,
+               %{request: id, systems: [%{"id" => shop.id, "role" => "middle"}]},
                ctx.tenant,
                ctx.admin
              )
@@ -153,8 +153,8 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     for stranger <- [to_string(elsewhere.id), Ecto.UUID.generate(), "not-an-id"] do
       assert {:error, error} =
                run(
-                 :update_intake,
-                 %{intake: id, flows: flows ++ [%{"name" => "Odd", "pipeline_id" => stranger}]},
+                 :update_request,
+                 %{request: id, flows: flows ++ [%{"name" => "Odd", "pipeline_id" => stranger}]},
                  ctx.tenant,
                  ctx.admin
                )
@@ -165,8 +165,8 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     # One the request already held is kept as it is, without a new check.
     assert {:ok, _} =
              run(
-               :update_intake,
-               %{intake: id, flows: flows ++ [%{"name" => "More"}]},
+               :update_request,
+               %{request: id, flows: flows ++ [%{"name" => "More"}]},
                ctx.tenant,
                ctx.admin
              )
@@ -175,7 +175,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
   test "an unknown reference is refused by name", ctx do
     assert {:error, message} =
              run(
-               :start_intake,
+               :start_request,
                %{type: "request", title: "X", answers: %{"providing_system" => "nowhere"}},
                ctx.tenant,
                ctx.admin
@@ -188,23 +188,23 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
 
     {:ok, %{id: id}} =
-      run(:start_intake, %{type: "request", title: "Admin's"}, ctx.tenant, ctx.admin)
+      run(:start_request, %{type: "request", title: "Admin's"}, ctx.tenant, ctx.admin)
 
-    assert {:ok, %{title: "Admin's"}} = run(:get_intake, %{intake: id}, ctx.tenant, viewer)
+    assert {:ok, %{title: "Admin's"}} = run(:get_request, %{request: id}, ctx.tenant, viewer)
 
     assert {:error, message} =
-             run(:update_intake, %{intake: id, title: "Mine now"}, ctx.tenant, viewer)
+             run(:update_request, %{request: id, title: "Mine now"}, ctx.tenant, viewer)
 
     assert inspect(message) =~ "permission"
-    assert {:error, _} = run(:submit_intake, %{intake: id}, ctx.tenant, viewer)
+    assert {:error, _} = run(:submit_request, %{request: id}, ctx.tenant, viewer)
 
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
 
     for {action, args} <- [
-          save_intake_type: %{name: "Mine", fields: @fields},
-          change_intake_status: %{intake: id, to: :declined},
-          link_intake: %{intake: id, kind: :pipeline, target: pipeline.id},
-          assign_intake: %{intake: id, assignee: "me"}
+          save_request_type: %{name: "Mine", fields: @fields},
+          change_request_status: %{request: id, to: :declined},
+          link_request: %{request: id, kind: :pipeline, target: pipeline.id},
+          assign_request: %{request: id, assignee: "me"}
         ] do
       assert {:error, %Ash.Error.Forbidden{}} = run(action, args, ctx.tenant, viewer)
     end
@@ -213,7 +213,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
   test "a tenant admin moves, assigns and links; the Markdown names it all", ctx do
     {:ok, %{id: id}} =
       run(
-        :start_intake,
+        :start_request,
         %{
           type: "request",
           title: "Orders",
@@ -223,18 +223,18 @@ defmodule Alternera.Mcp.IntakeToolsTest do
         ctx.admin
       )
 
-    {:ok, _} = run(:submit_intake, %{intake: id}, ctx.tenant, ctx.admin)
+    {:ok, _} = run(:submit_request, %{request: id}, ctx.tenant, ctx.admin)
 
     assert {:ok, %{status: :approved}} =
              run(
-               :change_intake_status,
-               %{intake: id, to: :approved, note: "Go"},
+               :change_request_status,
+               %{request: id, to: :approved, note: "Go"},
                ctx.tenant,
                ctx.admin
              )
 
     assert {:ok, %{assignee_id: assignee}} =
-             run(:assign_intake, %{intake: id, assignee: "me"}, ctx.tenant, ctx.admin)
+             run(:assign_request, %{request: id, assignee: "me"}, ctx.tenant, ctx.admin)
 
     assert assignee == ctx.admin.id
 
@@ -242,14 +242,14 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{name: "Orders flow"}} =
              run(
-               :link_intake,
-               %{intake: id, kind: :pipeline, target: "Orders flow"},
+               :link_request,
+               %{request: id, kind: :pipeline, target: "Orders flow"},
                ctx.tenant,
                ctx.admin
              )
 
     assert {:ok, %{answers: answers, links: [_]}} =
-             run(:get_intake, %{intake: id}, ctx.tenant, ctx.admin)
+             run(:get_request, %{request: id}, ctx.tenant, ctx.admin)
 
     # Each answer names the tab it is on: a field with no section of the
     # three is placed by its kind.
@@ -259,7 +259,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
            ] = answers
 
     assert {:ok, %{markdown: markdown}} =
-             run(:get_intake, %{intake: id, format: "markdown"}, ctx.tenant, ctx.admin)
+             run(:get_request, %{request: id, format: "markdown"}, ctx.tenant, ctx.admin)
 
     assert markdown =~ "# Orders"
     assert markdown =~ "## The request\n\n### Purpose\n\nSync\n"
@@ -271,8 +271,8 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{unlinked: true}} =
              run(
-               :unlink_intake,
-               %{intake: id, kind: :pipeline, target: "Orders flow"},
+               :unlink_request,
+               %{request: id, kind: :pipeline, target: "Orders flow"},
                ctx.tenant,
                ctx.admin
              )
@@ -282,20 +282,20 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     fields = @fields ++ [%{"key" => "volume", "label" => "Volume", "type" => "number"}]
 
     assert {:ok, %{new_version: 2}} =
-             run(:save_intake_type, %{type: "request", fields: fields}, ctx.tenant, ctx.admin)
+             run(:save_request_type, %{type: "request", fields: fields}, ctx.tenant, ctx.admin)
 
     assert {:ok, %{versions: [1, 2], version: 1, fields: old}} =
-             run(:get_intake_type, %{type: "request", version: 1}, ctx.tenant, ctx.admin)
+             run(:get_request_type, %{type: "request", version: 1}, ctx.tenant, ctx.admin)
 
     assert length(old) == 3
 
     assert {:ok, %{key: "request-copy"}} =
-             run(:copy_intake_type, %{type: "request"}, ctx.tenant, ctx.admin)
+             run(:copy_request_type, %{type: "request"}, ctx.tenant, ctx.admin)
 
     assert {:ok, %{archived: true}} =
-             run(:archive_intake_type, %{type: "request"}, ctx.tenant, ctx.admin)
+             run(:archive_request_type, %{type: "request"}, ctx.tenant, ctx.admin)
 
-    {:ok, %{intake_types: active}} = run(:list_intake_types, %{}, ctx.tenant, ctx.admin)
+    {:ok, %{request_types: active}} = run(:list_request_types, %{}, ctx.tenant, ctx.admin)
     refute Enum.any?(active, &(&1.key == "request"))
   end
 end

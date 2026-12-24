@@ -136,6 +136,21 @@ this": untick what you want to leave out or keep as it is.
   changes, and counted in the tiles. Each is written with your own
   rights: one your role or the tenant's licence does not allow fails,
   and **Results** says so.
+- **Request types** and **Requests and tasks** each have a checkbox
+  under **Include:** when the file carries any. **Request types** are in
+  every **Export all** ZIP; **Requests and tasks** only in an **Export
+  all with work** one, and that one tick covers the
+  [requests](requests.md) with their
+  [conversations and documents](conversation.md), their
+  [tasks](work.md), and the [alerts](alerts.md) with their Solved
+  before entries. Untick one to leave it out whole. The **Requests and
+  tasks** table of the preview counts each kind (request types,
+  requests, tasks, conversation messages, documents, alerts, Solved
+  before entries) as new, changed or skipped, the tiles count them too,
+  and **Changes** lists each one the import creates. The alert rules'
+  settings travel whatever is ticked. Anyone who can open the page can
+  import these: no role is asked for. **Results** has a card for each
+  kind with what was created, left unchanged or refused, and why.
 
 The preview checks what is left: if a pipeline would be refused on save
 after your ticks, the page says why. An import over the API takes the
@@ -327,8 +342,8 @@ clients/<name>.yaml            Export all only
 systems/<key>.yaml             Export all only
 dismissed_hosts/<host>.yaml    Export all only
 people/<name>.yaml             Export all only
-intake_types/<key>.yaml        Export all only, with every version
-intakes/<id>.yaml              Export all with work only
+request_types/<key>.yaml       Export all only, with every version
+requests/<id>.yaml             Export all with work only
 conversation_messages/<id>.yaml  Export all with work only
 conversation_files/<id>.yaml   Export all with work only; a file's bytes as base64
 work_tasks/<id>.yaml           Export all with work only; a task with its recorded minutes
@@ -850,8 +865,9 @@ a pipeline, API definition, system, environment, site or client names
 the target's record of that name, or keeps its name and shows as
 removed. A request the target already has (the same id, or the same
 type, title and submission time) is left as it is. The summary counts
-them as `intake_types` and `intakes`; `include_intake_types` and
-`include_intakes` leave a group out.
+them as `request_types` and `requests`; `include_request_types` leaves
+the types out, and `include_work` the requests with their tasks,
+conversations and alerts.
 
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
@@ -906,9 +922,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 26`. A file without the field is read as
+A file carries `format_version: 27`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 26. Please upgrade." An older file
+N. This system supports up to version 27. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -988,7 +1004,7 @@ is brought up to date as it is read, one version at a time:
   file of an older version carries none and needs no change.
 - Version 22 adds the [request](requests.md) types, with every version, to
   the **Export all** ZIP under `intake_types/`, and the requests under
-  `intakes/` when the export asks for them, with their description, the
+  `intakes/` (both renamed in version 27) when the export asks for them, with their description, the
   text they were started from, their systems by key, their flows and the
   data that moves. A file of an older version
   carries none and needs no change.
@@ -1031,6 +1047,9 @@ is brought up to date as it is read, one version at a time:
   request type's versions what changes the decision. A file of an older
   version carries none: its statuses "needs_information" and "done"
   import as Submitted and Built, and a built request as version 1.
+- Version 27 names the requests' folder `requests/` and their types'
+  `request_types/`, `intakes/` and `intake_types/` before. A file of an
+  older version is read under its old names and needs no change.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

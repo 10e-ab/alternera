@@ -767,7 +767,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             :if={elem(@subject, 0) == :intake and message.kind not in [:assistant]}
             id={"ask-about-#{message.id}"}
             label="What does this change?"
-            text={"Read message #{message.id} on the request (intake #{elem(@subject, 1)}), change the answers it changes with update_intake, and say what you changed."}
+            text={"Read message #{message.id} on the request (intake #{elem(@subject, 1)}), change the answers it changes with update_request, and say what you changed."}
           />
           <button
             :if={can_delete?(message, @current_user, @can_admin)}

@@ -228,7 +228,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
     # The assistant reads them back with the request.
     assert {:ok, %{checks: [%{"line" => "The order is in the ERP within a minute"}]}} =
              Alternera.Mcp.IntakeTools
-             |> Ash.ActionInput.for_action(:get_intake, %{intake: ctx.request.id},
+             |> Ash.ActionInput.for_action(:get_request, %{request: ctx.request.id},
                actor: ctx.actor,
                tenant: ctx.tenant.id
              )

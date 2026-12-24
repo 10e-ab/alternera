@@ -83,7 +83,7 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
   end
 
   defp export!(tenant) do
-    {:ok, records} = IntakeRecords.export(tenant.id, intakes: true)
+    {:ok, records} = IntakeRecords.export(tenant.id, requests: true)
     {:ok, conversations} = ConversationRecords.export(tenant.id)
     {:ok, resources} = TenantResources.export(tenant.id)
 
@@ -163,7 +163,7 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
         })
       end
 
-    {:ok, records} = IntakeRecords.export(ctx.source.id, intakes: true)
+    {:ok, records} = IntakeRecords.export(ctx.source.id, requests: true)
     {:ok, resources} = TenantResources.export(ctx.source.id)
 
     {:ok, zip} =

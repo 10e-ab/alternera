@@ -107,7 +107,7 @@ defmodule Alternera.Intakes.AssistantIntakeTest do
     context = PageContext.new(tenant_id: ctx.tenant.id, intake_id: ctx.intake.id)
     message = PageContext.api_message(context, "Fill this in")
     assert message =~ "intake #{ctx.intake.id}"
-    assert message =~ "get_intake"
+    assert message =~ "get_request"
     assert message =~ "never submit"
   end
 end

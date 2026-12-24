@@ -82,11 +82,11 @@ defmodule Alternera.ExportImport.Archive do
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
   them.
 
-  `intake_records:` (default none) is `%{intake_types: [document],
-  intakes: [document]}` from `IntakeRecords.export/2` (format version 22),
-  each written to `intake_types/<key>.yaml` and `intakes/<id>.yaml`.
-  Export All passes the types, and the intakes when asked for them. With
-  the intakes it also passes `conversation_messages:` and
+  `intake_records:` (default none) is `%{request_types: [document],
+  requests: [document]}` from `IntakeRecords.export/2` (format version 22),
+  each written to `request_types/<key>.yaml` and `requests/<id>.yaml`.
+  Export All passes the types, and the requests when asked for them. With
+  the requests it also passes `conversation_messages:` and
   `conversation_files:` from `ConversationRecords.export/1` (format
   version 23), written to `conversation_messages/<id>.yaml` and
   `conversation_files/<id>.yaml`, and `work_tasks:` from
@@ -255,7 +255,7 @@ defmodule Alternera.ExportImport.Archive do
         {[{filename, Jason.encode!(doc, pretty: true)} | acc_files], MapSet.put(used, filename)}
       end)
 
-    # Intake types and intakes (`IntakeRecords`).
+    # Intake types and requests (`IntakeRecords`).
     {files, used} = add_intake_files(intake_records, {files, used})
 
     # Tests (organized by type)
@@ -403,8 +403,8 @@ defmodule Alternera.ExportImport.Archive do
     tenant_resources: %{group => [map]},   # format 17, `TenantResources`
     resource_records: [map | {:unreadable, filename, message}],
                                # format 18, `ResourceRecords`, one per resource file
-    intake_types: [map],       # format 22, `IntakeRecords`
-    intakes: [map],
+    request_types: [map],       # format 22, `IntakeRecords`
+    requests: [map],
     conversation_messages: [map], # format 23, `ConversationRecords`
     conversation_files: [map],
     work_tasks: [map], # format 24, `WorkRecords`
@@ -542,8 +542,11 @@ defmodule Alternera.ExportImport.Archive do
     "systems" => {:tenant_resources, :systems},
     "dismissed_hosts" => {:tenant_resources, :dismissed_hosts},
     "people" => {:tenant_resources, :people},
-    "intake_types" => :intake_types,
-    "intakes" => :intakes,
+    "request_types" => :request_types,
+    "requests" => :requests,
+    # The same two before format 27.
+    "intake_types" => :request_types,
+    "intakes" => :requests,
     "conversation_messages" => :conversation_messages,
     "conversation_files" => :conversation_files,
     "work_tasks" => :work_tasks,
@@ -666,8 +669,8 @@ defmodule Alternera.ExportImport.Archive do
       api_definitions: [],
       tenant_resources: %{},
       resource_records: [],
-      intake_types: [],
-      intakes: [],
+      request_types: [],
+      requests: [],
       conversation_messages: [],
       conversation_files: [],
       work_tasks: [],

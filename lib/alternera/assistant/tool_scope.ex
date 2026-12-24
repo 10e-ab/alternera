@@ -139,7 +139,7 @@ defmodule Alternera.Assistant.ToolScope do
     # The whole file of a release, recorded values with it.
     :export_pipeline_release,
     # Suggestions on a message wait for a person; the assistant changes a
-    # request itself (update_intake), and every change is kept in its
+    # request itself (update_request), and every change is kept in its
     # history. External MCP clients still suggest.
     :suggest_answers,
     :fetch_auth_profile_token,
@@ -432,21 +432,21 @@ defmodule Alternera.Assistant.ToolScope do
     # Requests (spec 071, plan 072 phase 3): types and the requests filed
     # against them, read and written at the user's role (the resources'
     # policies). Nothing of it reaches live traffic, and none of them deletes.
-    :list_intake_types,
-    :get_intake_type,
-    :save_intake_type,
-    :archive_intake_type,
-    :copy_intake_type,
-    :list_intakes,
-    :get_intake,
-    :start_intake,
-    :update_intake,
-    :submit_intake,
+    :list_request_types,
+    :get_request_type,
+    :save_request_type,
+    :archive_request_type,
+    :copy_request_type,
+    :list_requests,
+    :get_request,
+    :start_request,
+    :update_request,
+    :submit_request,
     :list_request_changes,
-    :change_intake_status,
-    :assign_intake,
-    :link_intake,
-    :unlink_intake,
+    :change_request_status,
+    :assign_request,
+    :link_request,
+    :unlink_request,
     # Conversation and documents of requests, systems and people (plan 072
     # phase 4): any member reads and adds.
     :list_messages,

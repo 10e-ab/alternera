@@ -300,9 +300,9 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types (requests with include_intakes) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key), systems, people, request types (requests with include_work) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
-      argument :include_intakes, :boolean do
+      argument :include_work, :boolean do
         default false
         description "Also the requests, with their answers, history and links."
       end
@@ -328,7 +328,7 @@ defmodule Alternera.Mcp.VersionTools do
                ),
              {:ok, records} <- ResourceRecords.export(tenant_id),
              {:ok, intake_records} <-
-               IntakeRecords.export(tenant_id, intakes: input.arguments.include_intakes) do
+               IntakeRecords.export(tenant_id, requests: input.arguments.include_work) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant,
@@ -352,8 +352,8 @@ defmodule Alternera.Mcp.VersionTools do
                  tenant_resources:
                    Map.new(resources, fn {group, docs} -> {group, length(docs)} end),
                  resource_records: records |> Enum.map(&length(&1["records"])) |> Enum.sum(),
-                 intake_types: length(intake_records.intake_types),
-                 intakes: length(intake_records.intakes)
+                 request_types: length(intake_records.request_types),
+                 requests: length(intake_records.requests)
                }}
 
             {:error, reason} ->

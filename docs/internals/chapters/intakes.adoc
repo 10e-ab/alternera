@@ -267,7 +267,7 @@ their own tenants, and every write is the system actor's.
 The keys are the type version's field keys plus the parts
 `Versions.parts/0`: `_title`, `_description`, `_systems`, `_flows` and
 `_data_rows`. A type version's `decision_keys` defaults to `_systems` and
-`_data_rows`; the request types page and `save_intake_type` set it, and
+`_data_rows`; the request types page and `save_request_type` set it, and
 `Types.save/5` makes a new type version when it differs.
 
 `Versions.write/4` takes the values, checks with `Ash.can?` that the
@@ -315,7 +315,7 @@ Intakes): it refuses to activate a release of a pipeline linked to a
 request when the link is built against a revision at or past
 `decision_version` that has not got its yes (`Owners.approvable/1`).
 
-**Over MCP** (`Mcp.IntakeTools`), `update_intake` writes a draft
+**Over MCP** (`Mcp.IntakeTools`), `update_request` writes a draft
 directly and, after the first submit, writes through `Versions.write/4`
 (`starts_on` makes a coming change, `why` is optional);
 `list_request_changes` lists the revisions with their dates and authors,
@@ -343,7 +343,7 @@ site and client Workbench items, through the
 `assistant_conversations.intake_id` (`on_delete: :nilify`) is the intake a
 conversation works on. `RequestLive.Show.assistant_page_context/1` puts
 `intake_id` into `Assistant.PageContext`; the message line names it and
-points at `get_intake` and `update_intake`. `AssistantSidebar` passes it
+points at `get_request` and `update_request`. `AssistantSidebar` passes it
 to `Conversations.start/3` for a new conversation and to
 `Conversations.attach_intake/3` for one that has none yet; both keep it
 only when the user may read that intake in the conversation's tenant, and
@@ -439,7 +439,7 @@ no answer and its tab (an agent is told to ask, not guess),
 `## Systems` with their roles, `## Flows`, `## Data that
 moves` as a table, the Result and the history.
 `IntakeMarkdownController` serves it at `/requests/:id/markdown`,
-`get_intake` returns it with `format: "brief"` (or `"markdown"`), and the
+`get_request` returns it with `format: "brief"` (or `"markdown"`), and the
 request page's **What the assistant reads** tab shows it, always from the
 request as it stands. The tenant export and import (format 26 carries
 the revisions, coming changes and the build number) are in

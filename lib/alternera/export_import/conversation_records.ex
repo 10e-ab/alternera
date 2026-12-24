@@ -3,7 +3,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
   The conversation and documents of requests, systems and people (plan
   072 phase 4) in an export, format version 23: each message under
   `messages/<id>.yaml`, each document under `files/<id>.yaml`, written
-  only when the export carries the requests (`intakes: true`), since a
+  only when the export carries the requests (`requests: true`), since a
   conversation is a record of what happened, as a request is.
 
   What a message or file is on travels by name: a request by its id with
@@ -103,13 +103,13 @@ defmodule Alternera.ExportImport.ConversationRecords do
   end
 
   defp subjects(tenant_id) do
-    with {:ok, intakes} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
+    with {:ok, requests} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
          {:ok, systems} <- read_subjects(ExternalSystem, tenant_id, []),
          {:ok, people} <- read_subjects(Person, tenant_id, []) do
       {:ok,
        %{
-         intakes:
-           Map.new(intakes, fn intake ->
+         requests:
+           Map.new(requests, fn intake ->
              {intake.id,
               %{
                 "id" => intake.id,
@@ -164,7 +164,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
 
   defp on_doc(record, subjects) do
     cond do
-      record.intake_id -> %{"request" => Map.get(subjects.intakes, record.intake_id)}
+      record.intake_id -> %{"request" => Map.get(subjects.requests, record.intake_id)}
       record.system_id -> %{"system" => Map.get(subjects.systems, record.system_id)}
       record.person_id -> %{"person" => Map.get(subjects.people, record.person_id)}
     end
@@ -272,7 +272,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
     %{
       targets
       | request_keys:
-          Enum.reduce(Map.get(file, :intakes, []), targets.request_keys, fn doc, acc ->
+          Enum.reduce(Map.get(file, :requests, []), targets.request_keys, fn doc, acc ->
             Map.put(acc, {doc["type"], doc["title"], doc["submitted_at"]}, :in_file)
           end),
         systems:
@@ -430,16 +430,16 @@ defmodule Alternera.ExportImport.ConversationRecords do
   # ---- Plans -------------------------------------------------------------------
 
   defp targets(tenant_id) do
-    with {:ok, intakes} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
+    with {:ok, requests} <- read_subjects(Intake, tenant_id, load: [intake_type: [:key]]),
          {:ok, systems} <- read_subjects(ExternalSystem, tenant_id, []),
          {:ok, people} <- read_subjects(Person, tenant_id, []),
          {:ok, messages} <- read(Message, tenant_id, false),
          {:ok, documents} <- read_existing_documents(tenant_id) do
       {:ok,
        %{
-         request_ids: MapSet.new(intakes, & &1.id),
+         request_ids: MapSet.new(requests, & &1.id),
          request_keys:
-           Map.new(intakes, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
+           Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
          systems: Map.new(systems, &{&1.key, &1.id}),
          people: Map.new(people, &{&1.name, &1.id}),
          existing: %{

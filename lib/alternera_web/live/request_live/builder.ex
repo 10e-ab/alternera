@@ -291,7 +291,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def handover_prompt(request) do
     """
     Draft the hand-over message for request #{request.id} (#{request.title}) to #{person_name(request.requester, "the requester")}. \
-    Read it with get_intake, its tasks with list_tasks and their results. Say plainly what now runs, how it answers what was asked \
+    Read it with get_request, its tasks with list_tasks and their results. Say plainly what now runs, how it answers what was asked \
     under "What should happen", and anything they should know (limits, maintenance windows, who to ask). \
     Write it in Markdown and put it into Hand over's message field with plan_request's handover argument; \
     do not post it or hand the request over. Then tell me in a line what you left out or could not find.
@@ -309,7 +309,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
     """
     Fill the Hand over checks of request #{request.id} (#{request.title}). \
-    For each line below, find the tests of the pipelines linked to the request (get_intake for the links, \
+    For each line below, find the tests of the pipelines linked to the request (get_request for the links, \
     list_pipeline_tests for their tests) that prove it, and set them with plan_request's checks: \
     {line, tests, note, verdict, holds}, the line exactly as quoted. The page shows Passes when every test \
     passes, and does not read the note: when the tests prove only part of a line, set holds false and a \

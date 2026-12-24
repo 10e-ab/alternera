@@ -1393,7 +1393,7 @@
               <div class="alternera-card">
                 <.card_head
                   title="What the assistant reads"
-                  sub="The same request, as an agent gets it over MCP (get_intake with format: brief) or as the Markdown download. It is built from what is on the other tabs right now: change an answer there and this changes."
+                  sub="The same request, as an agent gets it over MCP (get_request with format: brief) or as the Markdown download. It is built from what is on the other tabs right now: change an answer there and this changes."
                 />
                 <div class="p-4">
                   <.code_block id="request-brief-text" phx-no-format>{brief(@request, @links)}</.code_block>

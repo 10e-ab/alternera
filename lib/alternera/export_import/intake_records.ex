@@ -2,8 +2,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
   @moduledoc """
   Intake (spec 071, FR-018) in an export, format version 22: the tenant's
   intake types, each with every version of its fields, under
-  `intake_types/<key>.yaml`, and, only when the export asks for them
-  (`intakes: true`), its intakes under `intakes/<id>.yaml`.
+  `request_types/<key>.yaml`, and, only when the export asks for them
+  (`requests: true`), its requests under `requests/<id>.yaml`.
 
   A user travels by email, since ids mean nothing in another tenant or
   install: a version's `author`, an intake's `requester` and `assignee`,
@@ -37,7 +37,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   had, shown as removed; a link to another intake of the file follows it.
   A check of a line of What should happen names its tests by pipeline and
   test name; the import names the tenant's test of those names (the
-  archive's pipelines and tests land before the intakes), and leaves out
+  archive's pipelines and tests land before the requests), and leaves out
   one the tenant lacks.
   A request carries its history and coming changes (format 26, each with
   who by email, when, source, an optional why and what it changed;
@@ -68,7 +68,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Repo
   alias Alternera.Testing.PipelineTest
 
-  @groups [:intake_types, :intakes]
+  @groups [:request_types, :requests]
   @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
   @reference_kinds %{
     "system" => :system,
@@ -83,8 +83,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   @doc "The archive entry name of a document, without directory or extension."
   @spec entry_name(atom(), map()) :: String.t()
-  def entry_name(:intake_types, doc), do: to_string(doc["key"])
-  def entry_name(:intakes, doc), do: to_string(doc["id"])
+  def entry_name(:request_types, doc), do: to_string(doc["key"])
+  def entry_name(:requests, doc), do: to_string(doc["id"])
 
   @doc "The results an apply starts from."
   @spec empty_results() :: map()
@@ -93,24 +93,24 @@ defmodule Alternera.ExportImport.IntakeRecords do
   # ---- Export ------------------------------------------------------------------
 
   @doc """
-  `{:ok, %{intake_types: [doc], intakes: [doc]}}` of the tenant, read as
+  `{:ok, %{request_types: [doc], requests: [doc]}}` of the tenant, read as
   the system actor (every member reads intake), or `{:error, message}`
-  (logged). The intakes only with `intakes: true`.
+  (logged). The requests only with `requests: true`.
   """
   @spec export(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def export(tenant_id, opts \\ []) do
     with {:ok, types} <- read(IntakeType, tenant_id, load: [:versions]),
-         {:ok, intakes} <- read_intakes(tenant_id, Keyword.get(opts, :intakes, false)),
+         {:ok, requests} <- read_intakes(tenant_id, Keyword.get(opts, :requests, false)),
          {:ok, systems} <- read(Alternera.Landscape.ExternalSystem, tenant_id, []) do
-      emails = emails(types, intakes)
+      emails = emails(types, requests)
       keys = Map.new(systems, &{&1.id, &1.key})
-      tests = checked_tests(tenant_id, intakes)
+      tests = checked_tests(tenant_id, requests)
 
       {:ok,
        %{
-         intake_types: types |> Enum.map(&type_doc(&1, emails)) |> Enum.sort_by(& &1["key"]),
-         intakes:
-           intakes |> Enum.map(&intake_doc(&1, emails, keys, tests)) |> Enum.sort_by(& &1["id"])
+         request_types: types |> Enum.map(&type_doc(&1, emails)) |> Enum.sort_by(& &1["key"]),
+         requests:
+           requests |> Enum.map(&intake_doc(&1, emails, keys, tests)) |> Enum.sort_by(& &1["id"])
        }}
     end
   end
@@ -141,10 +141,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
   end
 
   # Every user the documents name, by id: their email.
-  defp emails(types, intakes) do
+  defp emails(types, requests) do
     ids =
       Enum.flat_map(types, fn type -> Enum.map(type.versions, & &1.author_id) end) ++
-        Enum.flat_map(intakes, fn intake ->
+        Enum.flat_map(requests, fn intake ->
           [intake.requester_id, intake.assignee_id] ++
             Enum.flat_map(intake.events, &[&1.actor_id, &1.details["assignee_id"]]) ++
             Enum.map(intake.versions, & &1.saved_by_id)
@@ -163,7 +163,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
             Map.new(users, &{&1.id, to_string(&1.email)})
 
           {:error, error} ->
-            Logger.error("Export: failed to read the users intakes name: #{inspect(error)}")
+            Logger.error("Export: failed to read the users requests name: #{inspect(error)}")
             %{}
         end
     end
@@ -369,30 +369,30 @@ defmodule Alternera.ExportImport.IntakeRecords do
   # ---- Preview -----------------------------------------------------------------
 
   @doc """
-  What importing `types` and `intakes` under `mode` would do: `{summary,
-  changes, errors, warnings}`, the summary `%{intake_types: %{create,
-  update, skip}, intakes: %{create, update, skip}}`.
+  What importing `types` and `requests` under `mode` would do: `{summary,
+  changes, errors, warnings}`, the summary `%{request_types: %{create,
+  update, skip}, requests: %{create, update, skip}}`.
   """
   @spec preview([map()], [map()], String.t(), atom()) ::
           {map(), [map()], [String.t()], [String.t()]}
   def preview([], [], _tenant_id, _mode), do: {%{}, [], [], []}
 
-  def preview(types, intakes, tenant_id, mode) do
+  def preview(types, requests, tenant_id, mode) do
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
       type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode)})
       known = known_versions(stored_types, types)
-      intake_plan = Enum.map(intakes, &{&1, plan_intake(&1, known, stored_intakes)})
+      intake_plan = Enum.map(requests, &{&1, plan_intake(&1, known, stored_intakes)})
 
       summary = %{
-        intake_types: count(type_plan),
-        intakes: count(intake_plan)
+        request_types: count(type_plan),
+        requests: count(intake_plan)
       }
 
       changes =
         for {doc, {action, _}} <- type_plan, action in [:create, :update] do
           %{
-            resource_type: "intake_type",
+            resource_type: "request_type",
             name: to_string(doc["key"]),
             action: action,
             diff: %{},
@@ -401,7 +401,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
         end ++
           for {doc, {:create, _}} <- intake_plan do
             %{
-              resource_type: "intake",
+              resource_type: "request",
               name: to_string(doc["title"]),
               action: :create,
               diff: %{},
@@ -410,8 +410,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
           end
 
       errors =
-        for({doc, {:refused, reason}} <- type_plan, do: "intake type #{doc["key"]}: #{reason}") ++
-          for {doc, {:refused, reason}} <- intake_plan, do: "intake #{doc["title"]}: #{reason}"
+        for({doc, {:refused, reason}} <- type_plan, do: "request type #{doc["key"]}: #{reason}") ++
+          for {doc, {:refused, reason}} <- intake_plan, do: "request #{doc["title"]}: #{reason}"
 
       {summary, changes, errors, []}
     else
@@ -430,17 +430,17 @@ defmodule Alternera.ExportImport.IntakeRecords do
   # ---- Apply -------------------------------------------------------------------
 
   @doc """
-  Writes the file's intake types, then its intakes, into `tenant_id`
-  under `mode`, counting into `results` under `:intake_types` and
-  `:intakes`. Runs as the system actor.
+  Writes the file's intake types, then its requests, into `tenant_id`
+  under `mode`, counting into `results` under `:request_types` and
+  `:requests`. Runs as the system actor.
   """
   @spec apply(map(), [map()], [map()], String.t(), atom()) :: map()
-  def apply(results, types, intakes, tenant_id, mode) do
+  def apply(results, types, requests, tenant_id, mode) do
     results = Map.merge(empty_results(), results)
 
     results
     |> apply_types(types, tenant_id, mode)
-    |> apply_intakes(intakes, tenant_id)
+    |> apply_intakes(requests, tenant_id)
   end
 
   defp apply_types(results, [], _tenant_id, _mode), do: results
@@ -453,54 +453,54 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
           case plan_type(doc, stored, mode) do
             {:create, _} ->
-              written(acc, :intake_types, :created, name, create_type(doc, tenant_id))
+              written(acc, :request_types, :created, name, create_type(doc, tenant_id))
 
             {:update, type} ->
-              written(acc, :intake_types, :updated, name, update_type(type, doc))
+              written(acc, :request_types, :updated, name, update_type(type, doc))
 
             {:unchanged, _} ->
-              bump(acc, :intake_types, :unchanged)
+              bump(acc, :request_types, :unchanged)
 
             {:skip, _} ->
-              bump(acc, :intake_types, :skipped)
+              bump(acc, :request_types, :skipped)
 
             {:refused, reason} ->
-              refused(acc, :intake_types, name, reason)
+              refused(acc, :request_types, name, reason)
           end
         end)
 
       {:error, message} ->
-        failed_all(results, :intake_types, types, message)
+        failed_all(results, :request_types, types, message)
     end
   end
 
   defp apply_intakes(results, [], _tenant_id), do: results
 
-  defp apply_intakes(results, intakes, tenant_id) do
+  defp apply_intakes(results, requests, tenant_id) do
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
       known = known_versions(stored_types, [])
       users = member_ids(tenant_id)
 
       {results, made} =
-        Enum.reduce(intakes, {results, %{}}, fn doc, {acc, made} ->
+        Enum.reduce(requests, {results, %{}}, fn doc, {acc, made} ->
           name = to_string(doc["title"])
 
           case plan_intake(doc, known, stored_intakes) do
             {:create, version_id} ->
               case create_intake(doc, version_id, tenant_id, users) do
                 {:ok, intake} ->
-                  {bump(acc, :intakes, :created), Map.put(made, doc["id"], {intake, doc})}
+                  {bump(acc, :requests, :created), Map.put(made, doc["id"], {intake, doc})}
 
                 {:error, error} ->
-                  {written(acc, :intakes, :created, name, {:error, error}), made}
+                  {written(acc, :requests, :created, name, {:error, error}), made}
               end
 
             {:unchanged, _} ->
-              {bump(acc, :intakes, :unchanged), made}
+              {bump(acc, :requests, :unchanged), made}
 
             {:refused, reason} ->
-              {refused(acc, :intakes, name, reason), made}
+              {refused(acc, :requests, name, reason), made}
           end
         end)
 
@@ -509,11 +509,11 @@ defmodule Alternera.ExportImport.IntakeRecords do
       Enum.reduce(made, results, fn {_source_id, {intake, doc}}, acc ->
         case create_links(intake, doc["links"] || [], ids, tenant_id) do
           :ok -> acc
-          {:error, error} -> refused(acc, :intakes, intake.title, "its links: #{message(error)}")
+          {:error, error} -> refused(acc, :requests, intake.title, "its links: #{message(error)}")
         end
       end)
     else
-      {:error, message} -> failed_all(results, :intakes, intakes, message)
+      {:error, message} -> failed_all(results, :requests, requests, message)
     end
   end
 
@@ -714,16 +714,16 @@ defmodule Alternera.ExportImport.IntakeRecords do
     |> Ash.Query.load(intake_type: [:key])
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
-      {:ok, intakes} ->
+      {:ok, requests} ->
         {:ok,
          %{
-           ids: MapSet.new(intakes, & &1.id),
-           keys: MapSet.new(intakes, &{&1.intake_type.key, &1.title, time(&1.submitted_at)})
+           ids: MapSet.new(requests, & &1.id),
+           keys: MapSet.new(requests, &{&1.intake_type.key, &1.title, time(&1.submitted_at)})
          }}
 
       {:error, error} ->
-        Logger.error("Import: failed to read the intakes of #{tenant_id}: #{inspect(error)}")
-        {:error, "the tenant's intakes could not be read"}
+        Logger.error("Import: failed to read the requests of #{tenant_id}: #{inspect(error)}")
+        {:error, "the tenant's requests could not be read"}
     end
   end
 
@@ -735,7 +735,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
         {:unchanged, nil}
 
       not Map.has_key?(known, {type, number}) ->
-        {:refused, "intake type #{type} version #{number} is neither here nor in the file"}
+        {:refused, "request type #{type} version #{number} is neither here nor in the file"}
 
       true ->
         {:create, Map.fetch!(known, {type, number})}
@@ -1104,10 +1104,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp request_yeses(_yeses, _tenant_id), do: %{}
 
-  # The tests the checks of the intakes name, by id: their pipeline's name
+  # The tests the checks of the requests name, by id: their pipeline's name
   # and their own.
-  defp checked_tests(tenant_id, intakes) do
-    case intakes |> Enum.flat_map(& &1.checks) |> Enum.flat_map(&(&1["test_ids"] || [])) do
+  defp checked_tests(tenant_id, requests) do
+    case requests |> Enum.flat_map(& &1.checks) |> Enum.flat_map(&(&1["test_ids"] || [])) do
       [] ->
         %{}
 

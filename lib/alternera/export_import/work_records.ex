@@ -2,7 +2,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   @moduledoc """
   The task list (plan 072 phase 5) in an export, format version 24: each
   task under `work_tasks/<id>.yaml` with the time people recorded on it,
-  written only when the export carries the requests (`intakes: true`),
+  written only when the export carries the requests (`requests: true`),
   since tasks are the record of the work that followed them. The
   builder's plan of a request (review, estimate, decisions, owners' yeses)
   travels on the request itself (`IntakeRecords`).
@@ -100,14 +100,14 @@ defmodule Alternera.ExportImport.WorkRecords do
   end
 
   defp names(tenant_id) do
-    with {:ok, intakes} <-
+    with {:ok, requests} <-
            read(Ash.Query.load(Intake, intake_type: [:key]), tenant_id, "requests"),
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
          {:ok, people} <- read(Person, tenant_id, "people") do
       {:ok,
        %{
-         intakes:
-           Map.new(intakes, fn intake ->
+         requests:
+           Map.new(requests, fn intake ->
              {intake.id,
               %{
                 "id" => intake.id,
@@ -148,7 +148,7 @@ defmodule Alternera.ExportImport.WorkRecords do
       "id" => task.id,
       "title" => task.title,
       "notes" => task.notes,
-      "request" => Map.get(names.intakes, task.intake_id),
+      "request" => Map.get(names.requests, task.intake_id),
       "system" => Map.get(names.systems, task.system_id),
       "assignee" => assignee_doc(task, names, users),
       "state" => to_string(task.state),
@@ -269,7 +269,7 @@ defmodule Alternera.ExportImport.WorkRecords do
     %{
       targets
       | request_keys:
-          Enum.reduce(Map.get(file, :intakes, []), targets.request_keys, fn doc, acc ->
+          Enum.reduce(Map.get(file, :requests, []), targets.request_keys, fn doc, acc ->
             Map.put(acc, {doc["type"], doc["title"], doc["submitted_at"]}, :in_file)
           end),
         systems:
@@ -557,16 +557,16 @@ defmodule Alternera.ExportImport.WorkRecords do
   # ---- Plans -------------------------------------------------------------------
 
   defp targets(tenant_id) do
-    with {:ok, intakes} <-
+    with {:ok, requests} <-
            read(Ash.Query.load(Intake, intake_type: [:key]), tenant_id, "requests"),
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
          {:ok, people} <- read(Person, tenant_id, "people"),
          {:ok, tasks} <- read(Task, tenant_id, "tasks") do
       {:ok,
        %{
-         request_ids: MapSet.new(intakes, & &1.id),
+         request_ids: MapSet.new(requests, & &1.id),
          request_keys:
-           Map.new(intakes, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
+           Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
          systems: Map.new(systems, &{&1.key, &1.id}),
          people: Map.new(people, &{&1.name, &1.id}),
          existing:

@@ -1302,7 +1302,7 @@ session must stick to one node.
   changes nothing. Format version 22 adds `ExportImport.IntakeRecords`:
   `intake_types/<key>.yaml`, each type with every version, in every
   Export All, and `intakes/<id>.yaml` only when the export passes
-  `intakes: true` (`work=true` on `/export/all`, `include_intakes` on
+  `requests: true` (`work=true` on `/export/all`, `include_work` on
   the MCP `export_all`), users by email. The importer writes them last,
   as the system actor, after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
@@ -1347,7 +1347,18 @@ session must stick to one node.
   version its `decision_keys`. A file of an older version has none: its
   statuses `needs_information` and `done` import as `submitted` and
   `built`, a submitted request as version 1 with one "Submitted" version
-  row, and `Format.migrate/2` from 25 changes nothing. The exporter covers
+  row, and `Format.migrate/2` from 25 changes nothing. Format version
+  27 renames the two folders to `request_types/` and `requests/`, and
+  with them the groups in the importer's summary and results and its
+  options `include_request_types` and `include_work`; the preview's
+  `work_groups` names those of `request_types`, `requests`,
+  `conversation_messages`, `conversation_files`, `work_tasks`, `alerts`
+  and `alert_entries` the file carries, whatever is left out, for the
+  import page's Request types and Requests and tasks boxes (`ImportLive`
+  passes both options to `validate/3` and `apply_import/4`, asks for no
+  role, and shows a count row and a Results card per group);
+  `ExportImport.Archive` reads the old folder names into the same
+  groups, so `Format.migrate/2` from 26 changes nothing. The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB

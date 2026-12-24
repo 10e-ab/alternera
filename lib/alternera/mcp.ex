@@ -1455,64 +1455,64 @@ defmodule Alternera.Mcp do
       """
     end
 
-    tool :list_intake_types, Alternera.Mcp.IntakeTools, :list_intake_types do
-      description "List the intake types: the forms intakes are filed against."
+    tool :list_request_types, Alternera.Mcp.IntakeTools, :list_request_types do
+      description "List the request types: the forms requests are filed against."
     end
 
-    tool :get_intake_type, Alternera.Mcp.IntakeTools, :get_intake_type do
-      description "Read an intake type by id or key: its fields at the current or a given version."
+    tool :get_request_type, Alternera.Mcp.IntakeTools, :get_request_type do
+      description "Read a request type by id or key: its fields at the current or a given version."
     end
 
-    tool :save_intake_type, Alternera.Mcp.IntakeTools, :save_intake_type do
-      description "Create or change an intake type; changed fields make a new version."
+    tool :save_request_type, Alternera.Mcp.IntakeTools, :save_request_type do
+      description "Create or change a request type; changed fields make a new version."
     end
 
-    tool :archive_intake_type, Alternera.Mcp.IntakeTools, :archive_intake_type do
-      description "Archive an intake type, or restore it."
+    tool :archive_request_type, Alternera.Mcp.IntakeTools, :archive_request_type do
+      description "Archive a request type, or restore it."
     end
 
-    tool :copy_intake_type, Alternera.Mcp.IntakeTools, :copy_intake_type do
-      description "Copy an intake type with its current fields."
+    tool :copy_request_type, Alternera.Mcp.IntakeTools, :copy_request_type do
+      description "Copy a request type with its current fields."
     end
 
-    tool :list_intakes, Alternera.Mcp.IntakeTools, :list_intakes do
-      description "List intakes, newest first, by status, type, requester, assignee, system or text."
+    tool :list_requests, Alternera.Mcp.IntakeTools, :list_requests do
+      description "List requests, newest first, by status, type, requester, assignee, system or text."
     end
 
-    tool :get_intake, Alternera.Mcp.IntakeTools, :get_intake do
-      description "Read an intake: answers, missing required fields, status, history and links; or as Markdown."
+    tool :get_request, Alternera.Mcp.IntakeTools, :get_request do
+      description "Read a request: answers, missing required fields, status, history and links; or as Markdown."
     end
 
-    tool :start_intake, Alternera.Mcp.IntakeTools, :start_intake do
-      description "Start a draft intake of a type, with the answers known so far."
+    tool :start_request, Alternera.Mcp.IntakeTools, :start_request do
+      description "Start a draft request of a type, with the answers known so far."
     end
 
-    tool :update_intake, Alternera.Mcp.IntakeTools, :update_intake do
+    tool :update_request, Alternera.Mcp.IntakeTools, :update_request do
       description "Fill in or change a request, written at once (a coming change with starts_on): merge answers and see which required fields are missing. Never submits."
     end
 
-    tool :submit_intake, Alternera.Mcp.IntakeTools, :submit_intake do
-      description "Submit a draft intake."
+    tool :submit_request, Alternera.Mcp.IntakeTools, :submit_request do
+      description "Submit a draft request."
     end
 
     tool :list_request_changes, Alternera.Mcp.IntakeTools, :list_request_changes do
       description "A request's changes since its first submit, and its coming changes."
     end
 
-    tool :change_intake_status, Alternera.Mcp.IntakeTools, :change_intake_status do
-      description "Move an intake along its flow, with a note."
+    tool :change_request_status, Alternera.Mcp.IntakeTools, :change_request_status do
+      description "Move a request along its flow, with a note."
     end
 
-    tool :assign_intake, Alternera.Mcp.IntakeTools, :assign_intake do
-      description "Assign the member who builds an intake, or unassign."
+    tool :assign_request, Alternera.Mcp.IntakeTools, :assign_request do
+      description "Assign the member who builds a request, or unassign."
     end
 
-    tool :link_intake, Alternera.Mcp.IntakeTools, :link_intake do
-      description "Link a pipeline, API definition, site, client or intake that came of an intake."
+    tool :link_request, Alternera.Mcp.IntakeTools, :link_request do
+      description "Link a pipeline, API definition, site, client or request that came of a request."
     end
 
-    tool :unlink_intake, Alternera.Mcp.IntakeTools, :unlink_intake do
-      description "Remove a link from an intake."
+    tool :unlink_request, Alternera.Mcp.IntakeTools, :unlink_request do
+      description "Remove a link from a request."
     end
 
     tool :list_messages, Alternera.Mcp.ConversationTools, :list_messages do

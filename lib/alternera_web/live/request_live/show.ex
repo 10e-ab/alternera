@@ -29,7 +29,7 @@ defmodule AlterneraWeb.RequestLive.Show do
       each with how far the request had got when it was built, and its
       history.
     * **What the assistant reads**: the brief, the same Markdown an agent
-      gets from `get_intake` and the Markdown export.
+      gets from `get_request` and the Markdown export.
     * **Rail**: what is still missing, the details, the people.
 
   The answers are never locked. The requester, the builder and a tenant
@@ -240,7 +240,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     "Draft this request (intake #{request.id}) from the text it was started from: " <>
       "write its title, one-sentence description and answers, name its systems from the " <>
       "registry with the role each plays, and list its flows and the data that moves, with " <>
-      "update_intake. Leave out what the text does not say: those stay unanswered for me."
+      "update_request. Leave out what the text does not say: those stay unanswered for me."
   end
 
   @impl true

@@ -35,6 +35,40 @@ defmodule AlterneraWeb.ImportLive do
   ]
   @tenant_resource_values Enum.map(@tenant_resource_groups, &elem(&1, 2))
 
+  # The request types of an Export all file, and what an Export all with
+  # work adds (`Importer`'s `:include_request_types` and `:include_work`):
+  # the Include assign and option, the tick's value, its label, its hint
+  # and the groups of the preview's `work_groups` it covers.
+  @work_includes [
+    {:include_request_types, "request_types", "Request types",
+     "The request types, with every version", [:request_types]},
+    {:include_work, "work", "Requests and tasks",
+     "The requests with their conversations, documents, tasks and alerts",
+     [
+       :requests,
+       :conversation_messages,
+       :conversation_files,
+       :work_tasks,
+       :alerts,
+       :alert_entries
+     ]}
+  ]
+  @work_include_values Enum.map(@work_includes, &elem(&1, 1))
+
+  # Their groups in the preview's summary and the results, with the
+  # tick's value for the DOM id and the label. The alert rules' settings
+  # travel whatever is ticked.
+  @work_groups [
+    {:request_types, "request_types", "Request types"},
+    {:requests, "requests", "Requests"},
+    {:work_tasks, "work_tasks", "Tasks"},
+    {:conversation_messages, "conversation_messages", "Conversation messages"},
+    {:conversation_files, "conversation_files", "Documents"},
+    {:alerts, "alerts", "Alerts"},
+    {:alert_entries, "alert_entries", "Solved before entries"},
+    {:alert_rules, "alert_rules", "Alert rules"}
+  ]
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -62,6 +96,8 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_systems, true)
       |> assign(:include_dismissed_hosts, true)
       |> assign(:include_people, true)
+      |> assign(:include_request_types, true)
+      |> assign(:include_work, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -377,6 +413,9 @@ defmodule AlterneraWeb.ImportLive do
             <%!-- Environments, variables, reverse sites and clients: a
                   group left out is not in the summary's counts. --%>
             <% tenant_total = tenant_resource_totals(@preview.summary) %>
+            <%!-- Request types, requests and what travels with them,
+                  likewise. --%>
+            <% work_total = work_totals(@preview.summary) %>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
                 Map.get(@preview.summary.pipelines, :create, 0) +
@@ -384,7 +423,7 @@ defmodule AlterneraWeb.ImportLive do
                 Map.get(schema_summary, :create, 0) +
                 Map.get(definition_summary, :create, 0) +
                 resource_total.create +
-                tenant_total.create %>
+                tenant_total.create + work_total.create %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
                 Map.get(@preview.summary.pipelines, :update, 0) +
@@ -392,7 +431,7 @@ defmodule AlterneraWeb.ImportLive do
                 Map.get(schema_summary, :update, 0) +
                 Map.get(definition_summary, :update, 0) +
                 resource_total.update +
-                tenant_total.update %>
+                tenant_total.update + work_total.update %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
                 Map.get(@preview.summary.pipelines, :skip, 0) +
@@ -400,7 +439,7 @@ defmodule AlterneraWeb.ImportLive do
                 Map.get(schema_summary, :skip, 0) +
                 Map.get(definition_summary, :skip, 0) +
                 resource_total.skip +
-                tenant_total.skip %>
+                tenant_total.skip + work_total.skip %>
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
@@ -535,7 +574,14 @@ defmodule AlterneraWeb.ImportLive do
               include_dismissed_hosts: @include_dismissed_hosts,
               include_people: @include_people
             } %>
-            <%= if tenant_groups != [] or Enum.any?([
+            <%!-- The request types and the requests' groups the file
+                  carries, whatever is ticked. --%>
+            <% file_work_groups = @preview[:work_groups] || [] %>
+            <% work_ticks = %{
+              include_request_types: @include_request_types,
+              include_work: @include_work
+            } %>
+            <%= if tenant_groups != [] or file_work_groups != [] or Enum.any?([
                      has_tests,
                      has_pipelines,
                      has_settings,
@@ -544,7 +590,7 @@ defmodule AlterneraWeb.ImportLive do
                      has_definitions,
                      has_resources
                    ]) do %>
-              <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label
                   :if={has_tests}
@@ -775,6 +821,24 @@ defmodule AlterneraWeb.ImportLive do
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
                 </label>
+                <%!-- Written as the system actor, for anyone who may import
+                      here: no role is asked for, as for the groups above. --%>
+                <label
+                  :for={{key, value, label, hint, groups} <- work_includes()}
+                  :if={Enum.any?(groups, &(&1 in file_work_groups))}
+                  class="inline-flex items-center gap-1.5 cursor-pointer"
+                  title={hint}
+                >
+                  <input
+                    id={"import-include-#{value}"}
+                    type="checkbox"
+                    checked={Map.fetch!(work_ticks, key)}
+                    phx-click="toggle_include"
+                    phx-value-group={value}
+                    class="alternera-check"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
+                </label>
               </div>
             <% end %>
 
@@ -851,6 +915,41 @@ defmodule AlterneraWeb.ImportLive do
                         <li :for={reason <- resource_refusals[name]}>{reason}</li>
                       </ul>
                     </td>
+                    <td class="text-right" data-count="create">{Map.get(counts, :create, 0)}</td>
+                    <td class="text-right" data-count="update">{Map.get(counts, :update, 0)}</td>
+                    <td class="text-right" data-count="skip">{Map.get(counts, :skip, 0)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <%!-- The request types, the requests and what travels with
+                  them, a row per group that is ticked: a count each, their
+                  entries under Changes. --%>
+            <% work_rows =
+              for {group, value, label} <- work_groups(),
+                  counts = @preview.summary[group],
+                  group == :alert_rules or
+                    (group in file_work_groups and work_ticked?(group, work_ticks)),
+                  do: {value, label, counts} %>
+            <div :if={work_rows != []} id="import-work" class="mb-6">
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                Requests and tasks
+              </h3>
+              <table class="alternera-table alternera-table-compact text-xs">
+                <thead>
+                  <tr>
+                    <th>Group</th>
+                    <th class="text-right">New</th>
+                    <th class="text-right">Changed</th>
+                    <th class="text-right">
+                      {if @import_mode == "create_only", do: "Skipped", else: "Unchanged"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr :for={{value, label, counts} <- work_rows} id={"import-work-#{value}"}>
+                    <td>{label}</td>
                     <td class="text-right" data-count="create">{Map.get(counts, :create, 0)}</td>
                     <td class="text-right" data-count="update">{Map.get(counts, :update, 0)}</td>
                     <td class="text-right" data-count="skip">{Map.get(counts, :skip, 0)}</td>
@@ -1256,10 +1355,11 @@ defmodule AlterneraWeb.ImportLive do
                   <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
-              <%!-- Environments, variables, reverse sites and clients,
-                    a card per group the import touched. --%>
+              <%!-- Environments, variables, reverse sites and clients, then
+                    request types, requests and what travels with them: a
+                    card per group the import touched. --%>
               <div
-                :for={{group, _key, value, label} <- tenant_resource_groups()}
+                :for={{group, value, label} <- result_groups()}
                 :if={touched?(@results[group] || %{})}
                 id={"import-results-#{value}"}
                 data-failed={@results[group].failed > 0}
@@ -1296,6 +1396,14 @@ defmodule AlterneraWeb.ImportLive do
                   class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
                 >
                   <li :for={error <- counts.errors}>{error}</li>
+                </ul>
+                <%!-- A Solved before entry that came in without its system. --%>
+                <ul
+                  :if={Map.get(counts, :warnings, []) != []}
+                  id={"import-results-#{value}-warnings"}
+                  class="mt-2 list-disc pl-5 text-xs text-amber-700 dark:text-amber-300 space-y-1"
+                >
+                  <li :for={warning <- Map.get(counts, :warnings, [])}>{warning}</li>
                 </ul>
               </div>
               <%!-- The resource packages' records, a card per resource. --%>
@@ -1610,6 +1718,15 @@ defmodule AlterneraWeb.ImportLive do
     {:noreply, flip_include(socket, key)}
   end
 
+  # Request types, and the requests with their conversations, tasks and
+  # alerts: the importer writes them as the system actor, so no role is
+  # checked here either.
+  def handle_event("toggle_include", %{"group" => group}, socket)
+      when group in @work_include_values do
+    {key, _value, _label, _hint, _groups} = List.keyfind(@work_includes, group, 1)
+    {:noreply, flip_include(socket, key)}
+  end
+
   def handle_event("toggle_include", %{"group" => "settings"}, socket) do
     {:noreply, assign(socket, :include_settings, !socket.assigns.include_settings)}
   end
@@ -1880,6 +1997,10 @@ defmodule AlterneraWeb.ImportLive do
       for(
         {_group, key, _value, _label} <- @tenant_resource_groups,
         do: {key, assigns[key] != false}
+      ) ++
+      for(
+        {key, _value, _label, _hint, _groups} <- @work_includes,
+        do: {key, assigns[key] != false}
       )
   end
 
@@ -2003,6 +2124,31 @@ defmodule AlterneraWeb.ImportLive do
   defp tenant_resource_totals(summary) do
     @tenant_resource_groups
     |> Enum.map(fn {group, _key, _value, _label} -> Map.get(summary, group, %{}) end)
+    |> resource_totals_of()
+  end
+
+  defp work_includes, do: @work_includes
+  defp work_groups, do: @work_groups
+
+  # Whether the Include tick that covers a group is on.
+  defp work_ticked?(group, ticks) do
+    Enum.any?(@work_includes, fn {key, _value, _label, _hint, groups} ->
+      group in groups and Map.fetch!(ticks, key)
+    end)
+  end
+
+  # The groups with a Results card of their own: the tenant resources',
+  # then the requests'.
+  defp result_groups do
+    for({group, _key, value, label} <- @tenant_resource_groups, do: {group, value, label}) ++
+      @work_groups
+  end
+
+  # The summed counts of the request types, requests, conversations, tasks
+  # and alerts the preview would write.
+  defp work_totals(summary) do
+    @work_groups
+    |> Enum.map(fn {group, _value, _label} -> Map.get(summary, group, %{}) end)
     |> resource_totals_of()
   end
 

@@ -132,8 +132,8 @@ defmodule Alternera.ExportImport.Format do
       system key (`ExportImport.TenantResources`, plan 072). A version 20
       document has none: the group is empty, nothing to convert.
     * 22 — an archive carries the tenant's request types under
-      `intake_types/`, each with every version of its fields, and, when
-      the export asked for them, its requests under `intakes/`, each with
+      `request_types/`, each with every version of its fields, and, when
+      the export asked for them, its requests under `requests/`, each with
       its answers, history and links, users by email
       (`ExportImport.IntakeRecords`, spec 071). A version 21 document has
       none: nothing to convert.
@@ -168,11 +168,14 @@ defmodule Alternera.ExportImport.Format do
       version 25 document has none; its
       statuses "needs_information" and "done" import as submitted and
       built, and a submitted request as at version 1.
+    * 27 — an archive names its requests `requests/` and their types
+      `request_types/`, `intakes/` and `intake_types/` before. `Archive`
+      reads both, so a version 26 document needs no change.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 26
+  @current_version 27
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -289,6 +292,11 @@ defmodule Alternera.ExportImport.Format do
   # A version 25 document has no request versions; `IntakeRecords` reads
   # its old statuses (see the moduledoc).
   def migrate(data, 25), do: migrate(data, 26)
+
+  # A version 26 archive names its requests `intakes/` and its request
+  # types `intake_types/`; `Archive` reads both names, so the document is
+  # the same.
+  def migrate(data, 26), do: migrate(data, 27)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

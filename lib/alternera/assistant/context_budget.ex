@@ -127,8 +127,8 @@ defmodule Alternera.Assistant.ContextBudget do
     # and 5,000 bytes with their descriptions cut to the minimum.
     # 180,250 and 218,650, 251 and 293 on 2026-12-12: intake's fourteen
     # tools (spec 071, FR-020) at config_only, list/get/save/archive/copy
-    # _intake_type and list/get/start/update/submit_intake,
-    # change_intake_status, assign_intake, link_intake and unlink_intake, so
+    # _intake_type and list/get/start/update/submit_request,
+    # change_request_status, assign_request, link_request and unlink_request, so
     # the assistant fills in a draft from pasted text, reads an intake as a
     # brief and links what it built to it; about 5,300 bytes (180,060 and
     # 218,464 measured) with their descriptions cut to the minimum.
@@ -137,8 +137,8 @@ defmodule Alternera.Assistant.ContextBudget do
     # _person and set_person_part, so the assistant names who decides
     # about a system and who is told; about 4,000 bytes (184,261 and
     # 222,665 measured). 2026-12-12: the request page's fields on
-    # update_intake (description, systems, flows, data rows) and the
-    # brief format of get_intake, about 330 bytes (184,780 and 223,184).
+    # update_request (description, systems, flows, data rows) and the
+    # brief format of get_request, about 330 bytes (184,780 and 223,184).
     # 188,150 and 226,550, 263 and 305 on 2026-12-12: the conversation
     # tools (plan 072 phase 4) at config_only, list_messages, add_message,
     # suggest_answers, list_files, read_file and write_page, so the
@@ -177,10 +177,10 @@ defmodule Alternera.Assistant.ContextBudget do
     # 199,925 and 238,330 in CI on the same commit).
     # 201,200 and 239,600 on 2026-12-20: a request that keeps changing,
     # list_request_versions (the versions, coming changes and the draft
-    # change), a suggestion's starts_on, and update_intake writing the
+    # change), a suggestion's starts_on, and update_request writing the
     # draft change after the first submit, with descriptions cut to the
     # minimum; about 1,000 bytes (200,940 and 239,345 measured).
-    # (On 2026-12-23 the draft change went: update_intake writes at once
+    # (On 2026-12-23 the draft change went: update_request writes at once
     # with starts_on and why, list_request_versions became
     # list_request_changes, and save_request_change and
     # discard_request_change are gone.)

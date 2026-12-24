@@ -79,7 +79,7 @@ defmodule Alternera.ExportImport.WorkImportTest do
   end
 
   defp export!(tenant) do
-    {:ok, records} = IntakeRecords.export(tenant.id, intakes: true)
+    {:ok, records} = IntakeRecords.export(tenant.id, requests: true)
     {:ok, tasks} = WorkRecords.export(tenant.id)
     {:ok, resources} = TenantResources.export(tenant.id)
 
