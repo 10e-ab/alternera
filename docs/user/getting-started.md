@@ -143,10 +143,10 @@ After the logo come the sections, each with its name:
 [**Live**](app:/monitor) (the monitor), [**Search**](app:/search),
 [**Tests**](app:/tests), [**Pipelines**](app:/pipelines),
 [**Alerts**](app:/alerts) with the number of open alerts nobody has,
-[**Systems**](app:/systems), [**Work**](app:/work), what waits for
-someone to take it, **Resources** (with the `resources` gate and a
+[**Systems**](app:/systems), [**Specs**](app:/specs), what everything
+does today with the requests and tasks beside it, **Resources** (with the `resources` gate and a
 resource package in the build), and the Observatory when it is on.
-Between 1024 and 1280 pixels **Systems**, **Work** and **Resources**
+Between 1024 and 1280 pixels **Systems**, **Specs** and **Resources**
 move into **More**, and the Observatory does below 1536 pixels.
 **Alerts** never does. Below 1024 pixels, on a tablet or a phone, the
 sections fold into a menu button (three lines), which lists each of
@@ -276,7 +276,7 @@ Press **G**, then within one second a second key:
 | `G P`       | [Pipelines](app:/pipelines)                      |
 | `G R`       | Resources, when the navigation shows it          |
 | `G Y`       | [Systems](app:/systems)                          |
-| `G W`       | [Work](app:/work): requests                      |
+| `G W`       | [Specs](app:/specs): specs, requests and tasks   |
 | `G E`       | [Alerts](app:/alerts)                            |
 | `G A`       | Admin (the same target as the link)              |
 | `G ,`       | [Settings](app:/settings)                        |

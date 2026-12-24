@@ -989,6 +989,48 @@ assistant makes, since the sidebar already shows the agent working; the
 changed fields still light up and stay marked. Changes by other agents
 and by other people's assistants still raise their notification.
 
+## Specs
+
+A [spec](specs.md) says what happens today for one thing that flows
+between systems: topics, and under each topic scenarios, each a plain
+sentence with its Given, When and Then, proven by the pipeline tests
+linked to it. The assistant is given the specs of what it works on
+without asking for them:
+
+- When it reads a pipeline that serves a spec, the pipeline's text comes
+  with the specs it serves: each as short text, with every scenario and
+  whether it is proven, failing, not run, untested or has an open
+  question. Any [MCP client](mcp.md) gets the same with
+  `get_pipeline_text`.
+- When you send a message from a pipeline's page, or from a spec's page,
+  the first message carries those specs. They are sent once per
+  conversation: later messages from the same place name the specs in one
+  line, and the full text is sent again when a spec changed, or after
+  the conversation's context was cleared or summarised.
+- At most 6,000 bytes of specs are handed over this way (about 1,500
+  tokens). A spec that does not fit is named, and the agent reads it
+  with `get_spec` when it needs it.
+
+The agent treats a spec as what the pipeline must keep doing:
+
+- A change that would break a scenario needs the scenario changed first,
+  by a person. The agent says which scenario stands in the way and stops
+  there; it does not weaken or delete a scenario, or take a test off
+  one, to make a test pass.
+- A scenario with an open question is not built until the question is
+  answered. Where a scenario has a gap the agent cannot settle, it asks
+  by putting a question on the scenario instead of guessing.
+- When it changes what a spec says (a whole draft, one scenario,
+  removing one, undoing a change from the spec's history, taking a test
+  or a pipeline off), the sidebar asks you first. Asking a question,
+  linking a test that proves a scenario and linking a system, pipeline
+  or API definition run without a card.
+
+The spec's history says who changed what and when, with the wording
+before and after; the agent reads it when you ask why something is the
+way it is. A spec is the tenant's own text, so in a conversation with
+[files and commands](#files-and-commands) the specs are not handed over.
+
 ## A suggested reply
 
 When an answer ends, the message box may show, in grey, what you would

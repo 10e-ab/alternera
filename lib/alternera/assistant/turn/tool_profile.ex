@@ -81,6 +81,13 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
       lint_pipelines rename_in_pipelines check_pipeline_changes save_pipeline_changes
       explain_exchange_performance get_pipeline_performance find_costly_exchanges
     ),
+    # A spec's page and the list of them: reading, drafting, asking,
+    # linking the tests that prove a scenario.
+    specs: ~w(
+      list_specs get_spec save_spec save_spec_scenario ask_about_spec_scenario
+      link_spec link_scenario_test get_spec_history list_pipeline_tests
+      save_spec_flow save_spec_data
+    ),
     review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),
     # A definition holds the schemas under its namespace: one area.
     apis: ~w(
@@ -192,7 +199,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
   The area of the page the user sends from, whose tools the compact
   profile adds to the core, or nil: the monitor and search (`:traffic`),
   the tests page, the pipelines page (`:review` with a review item open),
-  and the tenant page by tab.
+  the specs pages (by their path, `/specs`), and the tenant page by tab.
   """
   @spec area(PageContext.t() | nil) :: atom() | nil
   def area(%PageContext{page: page}) when page in [:monitor, :search], do: :traffic
@@ -202,6 +209,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
   def area(%PageContext{page: :pipelines, tab: "apis"}), do: :apis
 
   def area(%PageContext{page: :pipelines}), do: :pipelines
+  def area(%PageContext{path: "/specs" <> _}), do: :specs
   def area(%PageContext{page: :tenant_admin, tab: tab}), do: Map.get(@tenant_tabs, to_string(tab))
   def area(_context), do: nil
 

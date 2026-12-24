@@ -34,6 +34,15 @@ defmodule Alternera.Intakes.Intake do
   version a build stamps, 1 at the first build and one more at each
   build after it.
 
+  ## A request that changes a spec
+
+  A request may name one spec (`spec_id`). `Changes.CopyFromSpec` then
+  starts it with the spec's systems, flows and data rows and keeps them as
+  `spec_base`; a move to `:built` writes what the request changed into the
+  spec in the same transaction (`Changes.LandInSpec`,
+  `Alternera.Specs.Library.apply_change/6`). A request without a spec is
+  untouched by both. The spec deleted, the request stays with no spec.
+
   An API key is held to its own role: a key below tenant admin acts as its
   holder only for their own intakes, even when the holder is a tenant admin
   (`Checks.ViaApiKey` stops the session-membership path for keys).
@@ -63,6 +72,7 @@ defmodule Alternera.Intakes.Intake do
       reference :intake_type_version, on_delete: :delete
       reference :requester, on_delete: :nilify
       reference :assignee, on_delete: :nilify
+      reference :spec, on_delete: :nilify
     end
 
     custom_indexes do
@@ -87,9 +97,10 @@ defmodule Alternera.Intakes.Intake do
     create :start do
       description "Start an intake of an active type, as its requester; it starts as a draft."
       primary? true
-      accept [:title, :intake_type_id, :answers, :description, :source_text]
+      accept [:title, :intake_type_id, :answers, :description, :source_text, :spec_id]
 
       change Changes.StartIntake
+      change Changes.CopyFromSpec
       change {Changes.SetActorUser, attribute: :requester_id}
       change Changes.DeriveAnswers
       change {Changes.RecordEvent, kind: :created}
@@ -98,9 +109,10 @@ defmodule Alternera.Intakes.Intake do
     create :ask do
       description "A guest's request (plan 072 phase 9), in their own words, sent straight to the team: submitted, with the text kept, the requester set and the systems it is about listed. The system actor only: `AlterneraWeb.GuestLive.Scope` checks the guest first."
 
-      accept [:title, :intake_type_id, :source_text, :requester_id, :systems]
+      accept [:title, :intake_type_id, :source_text, :requester_id, :systems, :spec_id]
 
       change Changes.StartIntake
+      change Changes.CopyFromSpec
       change Changes.DeriveAnswers
       change set_attribute(:status, :submitted)
       change set_attribute(:submitted_at, &DateTime.utc_now/0)
@@ -137,7 +149,9 @@ defmodule Alternera.Intakes.Intake do
         :decision_version,
         :decision_changed_at,
         :built_version,
-        :build_number
+        :build_number,
+        :spec_id,
+        :spec_base
       ]
 
       validate Validations.ChecksShape
@@ -172,7 +186,9 @@ defmodule Alternera.Intakes.Intake do
         :decision_version,
         :decision_changed_at,
         :built_version,
-        :build_number
+        :build_number,
+        :spec_id,
+        :spec_base
       ]
 
       require_atomic? false
@@ -255,6 +271,7 @@ defmodule Alternera.Intakes.Intake do
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
       change Changes.StampBuilt
+      change Changes.LandInSpec
       change {Changes.RecordEvent, kind: :status}
       change Changes.MailPeople
     end
@@ -527,7 +544,7 @@ defmodule Alternera.Intakes.Intake do
       default []
       public? true
 
-      description ~s[What happens, flow by flow: %{"starts_when", "name", "does", "from", "no_caller", "comes_through", "goes_through", "to", "pipeline_id"}. "from" and "to" are lists of the request's system ids (left out: every sender, every other system; empty: Alternera itself), "no_caller" "true" when nothing is known to start the flow (an operation offered that no system calls yet; "from" is then ignored), "comes_through" and "goes_through" the id of a system with role between that the flow passes on its way into or out of Alternera, and "pipeline_id" the pipeline that runs it once built (left out: planned).]
+      description ~s[What happens, flow by flow: %{"id", "starts_when", "name", "does", "from", "no_caller", "comes_through", "goes_through", "to", "pipeline_id"}. "from" and "to" are lists of the request's system ids (left out: every sender, every other system; empty: Alternera itself), "no_caller" "true" when nothing is known to start the flow (an operation offered that no system calls yet; "from" is then ignored), "comes_through" and "goes_through" the id of a system with role between that the flow passes on its way into or out of Alternera, and "pipeline_id" the pipeline that runs it once built (left out: planned).]
     end
 
     attribute :data_rows, {:array, :map} do
@@ -535,7 +552,14 @@ defmodule Alternera.Intakes.Intake do
       default []
       public? true
 
-      description ~s[The data that moves: %{"what", "from", "to", "sensitivity", "note"}.]
+      description ~s[The data that moves: %{"id", "what", "from", "to", "sensitivity", "note"}; "id" is the row's own, kept across changes, as a flow's is.]
+    end
+
+    attribute :spec_base, :map do
+      allow_nil? true
+      public? true
+
+      description ~s[For a request that changes a spec: the spec's "systems", "flows" and "data_rows" as they were when the request last met the spec (copied when it started, read again each time it was built), and under "request" the request's own three lists at that build. What the request changed is its rows against "request" (against the spec's while never built); what the spec changed since is the spec's rows against the three lists (`Alternera.Specs.Change`).]
     end
 
     attribute :search_text, :string do
@@ -626,6 +650,14 @@ defmodule Alternera.Intakes.Intake do
       attribute_writable? true
       allow_nil? true
       public? true
+    end
+
+    belongs_to :spec, Alternera.Specs.Spec do
+      attribute_writable? true
+      allow_nil? true
+      public? true
+
+      description "The spec the request changes, if it names one: it starts from the spec's systems, flows and data rows, and its changes land in the spec when it is built."
     end
 
     has_many :events, Alternera.Intakes.IntakeEvent do

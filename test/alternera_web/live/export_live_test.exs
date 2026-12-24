@@ -297,4 +297,75 @@ defmodule AlterneraWeb.ExportLiveTest do
       refute has_element?(view, "#export-group-trusted_issuers-pick")
     end
   end
+
+  describe "specs" do
+    alias Alternera.Landscape.Systems
+    alias Alternera.Specs.Library
+
+    setup ctx do
+      tenant = ctx.tenant.id
+
+      {:ok, spec} =
+        Library.create(tenant, ctx.admin, %{name: "Sales quotations", headings: ["Accepting"]})
+
+      {:ok, _} =
+        Library.add_scenario(tenant, ctx.admin, spec.id, %{
+          heading: "Accepting",
+          text: "An accepted quotation becomes a sales order"
+        })
+
+      {:ok, erp} = Systems.create(tenant, ctx.admin, %{key: "erp", name: "ERP"})
+      {:ok, _} = Library.link(tenant, ctx.admin, spec.id, :system, erp.id)
+      {:ok, _} = Library.link(tenant, ctx.admin, spec.id, :pipeline, ctx.one.id)
+
+      %{spec: spec, erp: erp}
+    end
+
+    test "a spec is ticked one by one or all, posted, and what it links to is named",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
+
+      assert has_element?(view, "#export-spec-#{ctx.spec.id}", "Sales quotations")
+      assert has_element?(view, "#export-spec-#{ctx.spec.id}", "1 scenario")
+      refute has_element?(view, "input[name='specs[]']")
+      assert has_element?(view, "#export-download[disabled]")
+
+      view |> element("#export-spec-#{ctx.spec.id}-pick") |> render_click()
+      assert has_element?(view, "input[name='specs[]'][value='#{ctx.spec.id}']")
+      assert has_element?(view, "#export-summary", "1 spec(s)")
+      refute has_element?(view, "#export-download[disabled]")
+
+      # A tick does not bring what the spec links to: the page says so.
+      assert has_element?(view, "#export-missing-spec-links", "system ERP")
+      assert has_element?(view, "#export-missing-spec-links", "pipeline One")
+
+      view |> element("#export-system-#{ctx.erp.id}-pick") |> render_click()
+      render_click(view, "pick_pipeline", %{"id" => ctx.one.id})
+      refute has_element?(view, "#export-missing-spec-links")
+
+      view |> element("#export-specs-all") |> render_click()
+      refute has_element?(view, "input[name='specs[]']")
+    end
+
+    test "?select=everything ticks the specs, and the download carries them",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export?select=everything")
+      assert has_element?(view, "input[name='specs[]'][value='#{ctx.spec.id}']")
+
+      conn =
+        build_conn()
+        |> log_in_user(ctx.admin)
+        |> post("/export/selection", %{"tenant_id" => ctx.tenant.id, "specs" => [ctx.spec.id]})
+
+      {:ok, contents} = Archive.extract_archive(response(conn, 200))
+
+      assert [%{"name" => "Sales quotations", "links" => links, "scenarios" => [_]}] =
+               contents.specs
+
+      assert %{"kind" => "system", "key" => "erp", "name" => "ERP"} in links
+      # What it links to is not exported with it.
+      assert contents.pipelines == []
+      assert (contents.tenant_resources[:systems] || []) == []
+    end
+  end
 end

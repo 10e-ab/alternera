@@ -1,10 +1,12 @@
 defmodule AlterneraWeb.WorkLive do
   @moduledoc """
-  Work, `/work` (plan 072): the requests (`Alternera.Intakes.Intake`) of
-  the tenant and the tasks of their work, on two tabs, **Requests** and
-  **Tasks** (`?list=tasks`), laid out as Pipelines and Tests are: a title
-  with **Request types** (tenant admins), the tab strip with counts, a
-  filter panel, and the list.
+  The Requests and Tasks tabs of the Specs section, `/work` (plan 072): the
+  requests (`Alternera.Intakes.Intake`) of the tenant and the tasks of
+  their work, on two tabs, **Requests** and **Tasks** (`?list=tasks`),
+  beside **Specs** (`/specs`, `SpecsLive`) in one tab bar
+  (`SpecsLive.Components.section_tabs/1`). Laid out as Pipelines and Tests
+  are: a title with **Request types** (tenant admins), the tab strip with
+  counts, a filter panel, and the list.
 
   **Requests** groups the requests by who they wait for (you, someone
   else, being built, done) with the next step of each; **Tasks** is the
@@ -26,6 +28,7 @@ defmodule AlterneraWeb.WorkLive do
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Work.Tasks
   alias AlterneraWeb.CollapsedParams
+  alias AlterneraWeb.SpecsLive.Components, as: SpecsComponents
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.WorkLive.Filter
 
@@ -44,7 +47,7 @@ defmodule AlterneraWeb.WorkLive do
 
     {:ok,
      socket
-     |> assign(:page_title, "Work")
+     |> assign(:page_title, "Specs")
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
@@ -60,6 +63,7 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:request_total, 0)
      |> assign(:request_open, 0)
      |> assign(:tasks, [])
+     |> assign(:spec_count, nil)
      |> assign(:types, [])
      |> assign(:systems, [])
      |> assign(:tasks_by_request, %{})
@@ -85,6 +89,11 @@ defmodule AlterneraWeb.WorkLive do
   end
 
   @impl true
+  def handle_event("list_tab", %{"tab" => "specs"}, socket) do
+    to = SpecsComponents.tab_path(socket.assigns.tenant_query, "specs")
+    {:noreply, push_navigate(socket, to: to)}
+  end
+
   def handle_event("list_tab", %{"tab" => tab}, socket),
     do: {:noreply, patch(socket, socket.assigns.filters, tab)}
 
@@ -132,6 +141,7 @@ defmodule AlterneraWeb.WorkLive do
 
       socket
       |> assign(tasks: tasks, types: types, systems: systems, loaded: true, load_error: nil)
+      |> assign(:spec_count, SpecsComponents.spec_count(tenant_id, user))
       |> assign(:tasks_by_request, Enum.group_by(tasks, & &1.intake_id))
       |> assign(:agent, Tasks.agent_minutes(tenant_id, open_tasks))
     else
@@ -282,13 +292,13 @@ defmodule AlterneraWeb.WorkLive do
       static_changed?={@static_changed?}
       alerts_count={assigns[:alerts_count]}
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
-      active_section={:work}
+      active_section={:specs}
     >
       <div id="work-page">
         <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
           <div>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Work <.help_link topic={:requests} />
+              Specs <.help_link topic={:requests} />
             </h1>
             <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
               What people have asked for, and who each request is waiting for.
@@ -309,24 +319,12 @@ defmodule AlterneraWeb.WorkLive do
         <% ctx = context(assigns) %>
         <% mine_tasks = Filter.whose_tasks(@tasks, @filters, @current_user) %>
 
-        <div
-          data-palette-section="Navigation"
-          class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
-        >
-          <.alternera_tabs
-            id="work-tabs"
-            active={@list}
-            on_change="list_tab"
-            class="border-none mb-0"
-          >
-            <:tab
-              id="requests"
-              label="Requests"
-              count={@request_open}
-            />
-            <:tab id="tasks" label="Tasks" count={Enum.count(mine_tasks, &(&1.state != :done))} />
-          </.alternera_tabs>
-        </div>
+        <SpecsComponents.section_tabs
+          active={@list}
+          specs={@spec_count}
+          requests={@request_open}
+          tasks={Enum.count(mine_tasks, &(&1.state != :done))}
+        />
 
         <%!-- Pulled up into the tab bar's margin, as on Pipelines. --%>
         <div :if={@list == "tasks"} class="flex justify-end -mt-5 mb-1">

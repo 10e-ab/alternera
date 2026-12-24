@@ -14,9 +14,10 @@ from the ask to what was built. Instead of facts scattered over mails and
 chats, the request holds them in one page that people and agents read the
 same way.
 
-[**Work**](app:/work) in the top navigation (**G W**) lists the tenant's
-requests on its **Requests** tab, beside **Tasks** (see
-[Building a request and tasks](work.md)). The filter above the list
+[**Specs**](app:/specs) in the top navigation (**G W**) has three tabs:
+**Specs** (see [Specs](specs.md)), **Requests** and **Tasks** (see
+[Building a request and tasks](work.md)). [**Requests**](app:/work) lists
+the tenant's requests. The filter above the list
 narrows it: **Search** finds a request by the words of its title and
 answers, **Whose** keeps **Mine**, **Everyone's** or what is **Waiting
 for me**, and **State**, **Type**, **System** and **Wanted by** (overdue,
@@ -44,6 +45,54 @@ Where the assistant is not available to you, Draft the request still
 starts the draft and keeps the text on its **Conversation** tab, to write
 from.
 
+### A request that changes a spec
+
+When the tenant has [specs](specs.md), **Changes the spec** is under the
+box: type part of a spec's name and pick it. Leave it empty for a request
+that changes no spec; it then works as described on the rest of this
+page.
+
+A request that names a spec starts with a copy of that spec's systems
+(each with its role), flows and data that moves. You change them on the
+request as on any other: add a flow, change one, take a system out. The
+spec stays as it is while the request is written, approved and built.
+
+When the request is marked **Built**, what it changed is written to the
+spec, and the spec's [history](specs.md#history) shows the change with
+who marked the request built and "from the request" with its title. It
+is undone there like any other change of the spec.
+
+Only what the request changed is written, row by row, so what happened
+to the spec meanwhile is kept:
+
+- A flow, data row or system the request added is added to the spec.
+- A row the request changed replaces the spec's row. If the spec's row
+  was changed too since the request started, the request's wins.
+- A row the request removed is removed from the spec, unless the spec's
+  row was changed since: then it stays in the spec.
+- A row the request did not touch stays as the spec has it, and so does
+  everything added to the spec since the request started.
+- A system the request removed stays in the spec while one of the spec's
+  flows still names it. Removing a system from a spec by hand takes its
+  flows along; a request never does.
+
+A request that is built again (after **In progress**) writes only what
+it changed since its last build. If the write cannot be made (a flow
+names a system the request does not list, say), the request is not
+marked built and the message says why. If the spec was deleted
+meanwhile, the request is built as one that changes no spec.
+
+The request's page says all of this as it stands. **Changes the spec**,
+under **Details** on the right, links to the spec. The top of
+**Landscape** says what the request changes there, such as "1 flow
+added, 1 flow changed", or that it is in step with the spec. The systems,
+flows and data rows concerned carry **New in the spec** or **Changed in
+the spec**, what the
+request takes out is listed under **Removed from the spec by this
+request**, and a note says what the spec would keep against the request.
+When the request is marked built, the notice says what landed in the
+spec: how many rows were added, changed and removed, and what was kept.
+
 ## A request's page
 
 The title and the sentence under it are edited where they are: click
@@ -54,12 +103,12 @@ What the assistant wrote is not marked as its own: the text is the
 request's, whoever wrote it.
 
 The page's sections are listed down the left side, in groups (on a
-phone, a list above the page). A request opens on **Systems and data**,
+phone, a list above the page). A request opens on **Landscape**,
 whoever you are and whatever its state. **The request** holds what was asked:
 
 - **What is asked**: the answers whose section is **The request**, such
   as why it is needed and what should happen.
-- **Systems and data**: the picture, drawn from the systems and flows on
+- **Landscape**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
   [systems](systems.md) you already have; the part each plays (**Sends**,
   **Receives**, **Sends and receives**, **Looked up**, **In between**,
@@ -73,7 +122,7 @@ whoever you are and whatever its state. **The request** holds what was asked:
   says where it is reached and who owns it. **What happens, flow by flow**
   has one row per thing Alternera is to do, and **Data that moves** one
   row per kind of data, with its sensitivity. The answers whose section
-  is **Systems and data** follow them. **Add a system**, **Add a flow**
+  is **Landscape** follow them. **Add a system**, **Add a flow**
   and **Add a row** each open a form with a line under every field on
   what to put there; it closes on ×, **Cancel** or Escape, and once what
   it adds is saved. A system that is not on [**Systems**](app:/systems)
@@ -392,9 +441,9 @@ submit one, change its status or assign it.
 **What the assistant reads** shows the request as one Markdown brief, the
 same text an agent gets from the `get_request` tool with `format: "brief"`
 (see [MCP](mcp.md)) and **Download as Markdown** in the actions menu
-saves. It starts with the facts (type, status, requester, builder,
-dates), then the answers under the three tabs, `## The request`,
-`## Systems and data` and `## Technical details`, each with its short
+saves. It starts with the facts (type, status, the spec the request
+changes when it names one, requester, builder, dates), then the answers under the three tabs, `## The request`,
+`## Landscape` and `## Technical details`, each with its short
 answers as `key: value` lines and its long answers as sections, then
 `## Unanswered`, the questions with no answer yet and the tab each is on,
 which an agent is told to ask about rather than guess, then the
@@ -408,7 +457,7 @@ A tenant export can include the tenant's requests as well (see
 
 ## Request types
 
-**Request types** on the Work page (tenant admins) lists the tenant's
+**Request types** above the Requests and Tasks tabs (tenant admins) lists the tenant's
 types. Three come with the product, each a copy of the tenant's own to
 change as it likes:
 
@@ -435,7 +484,7 @@ again) and, for a choice, the choices, one a line. **Systems** and **Data
 that moves** below the questions mark the same for those two parts of a
 request; both are ticked unless you untick them. The **Section** is the
 tab of the request the answer is on: **The request (What is asked)**,
-**Systems and data** or **Technical details**, whatever its kind. **Add
+**Landscape** or **Technical details**, whatever its kind. **Add
 a question**, the
 arrows and × add, move and remove rows; **Save as version** saves them
 together, and **Discard** drops the changes.

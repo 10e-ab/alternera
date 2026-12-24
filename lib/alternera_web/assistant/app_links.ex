@@ -139,6 +139,8 @@ defmodule AlterneraWeb.Assistant.AppLinks do
         {"pipelines_source", {:ids, ~w(traffic triggered async all)}}
       ],
       SettingsLive => {"settings_tab", {:template, "settings_live.html.heex"}},
+      # Requests and Tasks, two tabs of the Specs section (`/specs` is the third).
+      AlterneraWeb.WorkLive => {"list", {:ids, ~w(requests tasks)}},
       SearchLive => [
         {"search_tab", {:ids, ~w(simple advanced)}},
         {"search_type", {:template, "search_live.html.heex"}}

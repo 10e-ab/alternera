@@ -3,7 +3,7 @@ defmodule AlterneraWeb.ExportLive do
   The Export page: tick what of a tenant to export, and download it as
   one ZIP that the Import page reads. Everything Export all carries can
   be ticked: the pipelines, tests, recipes, schemas, API definitions,
-  requests, systems and people one by one, the settings by section, and
+  requests, systems, people and specs one by one, the settings by section, and
   the rest by group (environments, variables, usage plans, trusted
   issuers, reverse sites, clients, dismissed hosts, resource records, request types, alerts, alert rules).
 
@@ -17,7 +17,9 @@ defmodule AlterneraWeb.ExportLive do
   A ticked request brings its conversation, documents, tasks and request
   type, and ticks the pipelines it links to; a ticked system its
   conversation, documents and the tasks set on it; a ticked person their
-  conversation and documents. The Clients group is offered to an actor
+  conversation and documents; a ticked spec its scenarios, its links and
+  the tests that prove them by name, and the page says which of the
+  things it points at are not exported (`Selection.missing_links/2`). The Clients group is offered to an actor
   who may read clients, the Trusted issuers group to a tenant admin, the Resource records group when the build can
   export them (`ResourceRecords.exportable?/0`).
 
@@ -45,6 +47,7 @@ defmodule AlterneraWeb.ExportLive do
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.Triggers.Transfer
   alias Alternera.Settings
+  alias Alternera.Specs.Library, as: Specs
   alias Alternera.Testing.Test, as: TestResource
   alias AlterneraWeb.Components.PickTree
   alias AlterneraWeb.ExportLive.Selection
@@ -58,7 +61,8 @@ defmodule AlterneraWeb.ExportLive do
              test_view test_group_toggle test_groups_open pick_recipe pick_recipes_all
              pick_schema pick_schemas_all pick_api_definition pick_api_definitions_all
              pick_section pick_sections_all pick_request pick_requests_all pick_system
-             pick_systems_all pick_person pick_people_all pick_group pick_groups_all
+             pick_systems_all pick_person pick_people_all pick_spec pick_specs_all
+             pick_group pick_groups_all
              variable_values select_everything select_nothing)
 
   @impl true
@@ -121,7 +125,8 @@ defmodule AlterneraWeb.ExportLive do
            ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id),
          {:ok, requests} <- read_requests(user, tenant.id),
          {:ok, systems} <- read_systems(user, tenant.id),
-         {:ok, people} <- read_people(user, tenant.id) do
+         {:ok, people} <- read_people(user, tenant.id),
+         {:ok, specs} <- read_specs(user, tenant.id) do
       # Each pipeline with its triggers' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
       # reads no client, so their names are not read (`%{}`).
@@ -141,6 +146,7 @@ defmodule AlterneraWeb.ExportLive do
           requests: Enum.sort_by(requests, &String.downcase(&1.title)),
           systems: Enum.sort_by(systems, &String.downcase(&1.name)),
           people: Enum.sort_by(people, &String.downcase(&1.name)),
+          specs: specs,
           groups: groups(user, tenant.id)
         }
         |> Selection.new(
@@ -172,6 +178,7 @@ defmodule AlterneraWeb.ExportLive do
       called_by: derived.called_by,
       linked_from: derived.linked_from,
       missing_calls: derived.missing_calls,
+      missing_links: Selection.missing_links(selection, derived.included),
       manifest: derived.manifest,
       summary: summary(selection, derived.included)
     )
@@ -240,6 +247,27 @@ defmodule AlterneraWeb.ExportLive do
 
       error ->
         error
+    end
+  end
+
+  # A spec with what it points at that still exists: a tick does not
+  # bring those, and the page says which are not exported.
+  defp read_specs(user, tenant_id) do
+    with {:ok, specs} <- Specs.list(tenant_id, user) do
+      {:ok,
+       Enum.map(specs, fn entry ->
+         links =
+           for link <- entry.participants ++ entry.pipelines ++ entry.api_definitions,
+               link.exists?,
+               do: %{kind: link.kind, id: link.id, name: link.name}
+
+         %{
+           id: entry.spec.id,
+           name: entry.spec.name,
+           scenarios: entry.counts |> Map.values() |> Enum.sum(),
+           links: links
+         }
+       end)}
     end
   end
 
@@ -385,6 +413,7 @@ defmodule AlterneraWeb.ExportLive do
           <.requests_section selection={@selection} />
           <.systems_section selection={@selection} />
           <.people_section selection={@selection} />
+          <.specs_section selection={@selection} missing={@missing_links} />
           <.settings_section selection={@selection} />
           <.groups_section selection={@selection} />
         </div>
@@ -456,6 +485,12 @@ defmodule AlterneraWeb.ExportLive do
               value={id}
             />
             <input
+              :for={id <- Enum.sort(@selection.specs_picked)}
+              type="hidden"
+              name="specs[]"
+              value={id}
+            />
+            <input
               :for={group <- Enum.sort(@selection.groups_picked)}
               type="hidden"
               name="groups[]"
@@ -487,6 +522,7 @@ defmodule AlterneraWeb.ExportLive do
         {MapSet.size(selection.requests_picked), "request(s)"},
         {MapSet.size(selection.systems_picked), "system(s)"},
         {MapSet.size(selection.people_picked), "person(s)"},
+        {MapSet.size(selection.specs_picked), "spec(s)"},
         {MapSet.size(selection.sections_picked), "settings section(s)"},
         {MapSet.size(selection.groups_picked), "other group(s)"}
       ]
@@ -1102,6 +1138,58 @@ defmodule AlterneraWeb.ExportLive do
           <ul class="list-disc pl-5 space-y-1">
             <li :for={{person, system} <- @missing}>
               {person} has a part in {system}, which is not exported: the import refuses {person} unless the target has that system.
+            </li>
+          </ul>
+        </.callout>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+  attr :missing, :list, required: true
+
+  defp specs_section(assigns) do
+    ~H"""
+    <div :if={@selection.specs != []} id="export-specs">
+      <.alternera_section
+        title="Specs"
+        description="A ticked spec brings its headings, its scenarios, its links and the tests that prove its scenarios, each by name. What it links to travels only when it is ticked itself."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-specs-all"
+            checked={MapSet.size(@selection.specs_picked) == length(@selection.specs)}
+            phx-click="pick_specs_all"
+            class="alternera-check"
+          /> Tick the specs to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={spec <- @selection.specs}
+            id={"export-spec-#{spec.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-spec-#{spec.id}-pick"}
+              checked={MapSet.member?(@selection.specs_picked, Selection.id(spec))}
+              phx-click="pick_spec"
+              phx-value-id={spec.id}
+              class="alternera-check"
+            />
+            <span class="font-medium text-gray-900 dark:text-gray-100">{spec.name}</span>
+            <span class="text-gray-500 dark:text-gray-400">
+              {spec.scenarios} {if spec.scenarios == 1, do: "scenario", else: "scenarios"}
+            </span>
+          </label>
+        </div>
+        <.callout :if={@missing != []} id="export-missing-spec-links" kind={:warning} class="mt-3">
+          <ul class="list-disc pl-5 space-y-1">
+            <li :for={{spec, kind, name} <- @missing}>
+              {spec} links to the {kind} {name}, which is not exported: the import leaves that link out unless the target has it.
             </li>
           </ul>
         </.callout>

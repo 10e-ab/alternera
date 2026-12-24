@@ -25,7 +25,7 @@ layer use it; it uses none of them.
 
 | `Intakes.Intake`
 | `intakes`
-| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}`), `data_rows` (`%{"what", "from", "to", "sensitivity", "note"}`), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
+| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"id", "starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}`), `data_rows` (`%{"id", "what", "from", "to", "sensitivity", "note"}`), `spec_id` (the spec it changes, nullable, `on_delete: :nilify`), `spec_base` (a map, see <<intakes-spec>>), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
 
 | `Intakes.IntakeEvent`
 | `intake_events`
@@ -52,7 +52,7 @@ without options, `min` above `max`, and a `show_when` that does not name
 an earlier choice or yes/no field and values it offers. One show-when
 rule per field is all the form language has. A field's `section` is the
 tab of the request's page its answer is on, by name (`Form.sections/0`:
-The request, Systems and data, Technical details); `Form.tab/1` reads
+The request, Landscape, Technical details); `Form.tab/1` reads
 it, and places a field with any other section, or none, by its kind: a
 long answer on The request, any other on Technical details. The shipped
 types (`Intakes.Defaults`) use the three names; the type editor offers
@@ -80,8 +80,11 @@ fields and limits on the visible fields only: a field whose `show_when`
 does not hold is dropped from the answers on submit.
 
 `Changes.NormalizeRows` runs on `edit`, `apply_version` and `plan`
-first: it refuses a system row whose role is not `sends`, `receives`,
-`looked_up`, `between` or `other`, keeps only the known keys of each row
+first, with the rows' own rules in `Landscape.FlowRows` (the registry's
+boundary, so that a spec's flows and data rows,
+`Specs.Changes.NormalizeLandscape`, follow the same ones without
+`Specs` depending on `Intakes`): it refuses a system row whose role is not `sends`, `receives`,
+`sends_receives`, `looked_up`, `between` or `other`, keeps only the known keys of each row
 (string keys, or the same names as atoms, made at compile time), trims
 the text and drops a row without its main column (the system id, the
 flow's name, the data's what). A flow's `from` and `to` are lists of
@@ -96,7 +99,21 @@ read, without the actor's policies), or the save is refused; one already
 held stays even if its pipeline is gone, since a `pipeline_id` is what
 makes a flow built.
 
-`Intakes.FlowPath` reads a flow against the request's systems: a `from`
+A flow and a data row carry a stable `"id"` (`FlowRows.normalize/3` with
+`ids: true`), as a spec's rows do: the id the row came with, or a new
+UUID when it repeats an earlier row's. A row that comes without one
+takes the id of the row the request holds that it is (`held:`): the row
+with the same content, else the first with the same main column, each
+held id given once. A form or a tool that sends rows back without their
+ids therefore does not renumber them. `Versions.write/4` compares such
+rows to the held ones without their ids, so sending the same rows back
+writes no revision. A system row has no id of its own: it is known by
+the system's registry id. A request written before rows had ids gets
+them at its next write of the list; the `import` and `import_update`
+actions do not normalize.
+
+`Intakes.FlowPath` (the request's words over `Landscape.FlowPath`, which
+a spec's brief calls with its own) reads a flow against the request's systems: a `from`
 left out is every `sends` system, a `to` left out every system that
 neither sends nor is `between`; an empty `from` or `to` is Alternera
 itself, drawn with no line on that side. A named end may be any system
@@ -199,6 +216,90 @@ requests in `submitted`, `approved`, `in_progress` or `built` whose
 changed what decides) is more than `PersonMail.reminder_days/0` (3) days
 ago, groups them by the person they wait for, and calls
 `PersonMail.remind/3` for each.
+
+[[intakes-spec]]
+=== A request that changes a spec
+
+A request may name one spec (`Intake.spec_id`; the `Intakes` boundary
+depends on `Specs`, and `Specs` on nothing of `Intakes`). `start` and
+`ask` accept `spec_id`, and `Changes.CopyFromSpec` then reads the spec
+within the request's tenant, past the policies
+(`Specs.Library.landscape/2`): a spec of another tenant, or an id that is
+none, is refused ("is not a spec of this tenant"). It writes the spec's
+system links as `systems` (`%{"id", "role"}`, a link without a role as
+`other`; systems the create was given that the spec does not link are
+added after them), the spec's `flows` and `data_rows` with their ids, and
+the same three lists as `spec_base`. Without a `spec_id` the change does
+nothing.
+
+`Changes.LandInSpec` is on `transition`, after `Changes.StampBuilt`. On a
+move to `built` from another status, for a request with a `spec_id`, it
+calls `Specs.Library.apply_change/6` in a `before_action` hook, so in the
+transaction of the move, with the request's three lists, its `spec_base`
+and the reason `%{request_id, request_name}` (the request's title).
+`Specs.Change` does the work and knows nothing of requests. It compares
+three sides by row id (a system by its registry id, with its role as the
+content, no role and `other` being the same): the spec now, the request
+now, and the base. The base holds the spec's three lists as they were
+when the request last met the spec and, under `"request"`, the request's
+own three lists at that time (absent after the copy: the same as the
+spec's). What the request changed is its rows against `"request"`; what
+the spec changed since is its rows against the base's spec lists.
+
+[cols="2,3"]
+|===
+| On the request | In the spec
+
+| a row added | added, last
+| a row changed | replaces the spec's row, also when the spec changed it since; a row the spec removed since comes back as the request has it, and a sentence says so
+| a row removed | removed, unless the spec's row differs from the base's: then it stays, and a sentence says so
+| a row untouched | stays as the spec has it, as does every row the spec gained
+| a system added, its role changed | linked, the role set
+| a system removed | unlinked, unless the spec changed its role since, or a flow the spec has after the change names it: then it stays, and a sentence says so
+|===
+
+The writes are in one transaction (nested in the move's): systems
+linked and roles set, then one `set_landscape` update for the flows and
+data rows (not made when neither list differs), then systems unlinked
+by destroying the link. That unlink takes no flow or data row along,
+unlike `Specs.Writing.unlink/5`. Each write passes `authorize?: false`
+with the acting user as the actor, so who marks a request built needs no
+right to edit specs and the versions still record the user, and puts
+`request_id` and `request_name` into `paper_trail_metadata`, which
+`Spec.Version` and `Link.Version` store in columns of those names (no
+foreign key). `Specs.History` makes versions with a `request_id` entries
+of their own (the actor, the API key and the request must all match for
+two versions to share an entry) and gives each entry `reason`:
+`%{request_id, request_name}`, or nil. `History.reason_words/1` words it
+"from the request <name>". `History.Undo` puts such an entry back as any
+other.
+
+`apply_change/6` returns `%{added, changed, removed, kept, landscape}`:
+the rows as `%{part, id, name}`, the sentences, and the spec's three
+lists after the write. `LandInSpec` stores `landscape` with the
+request's own lists under `"request"` as the new `spec_base`, so a
+later build writes only what changed after this one, and puts the rest
+on the returned record as metadata (`spec_change`). The request's own
+rows are not rewritten: rows the spec gained are not copied into it.
+
+An error from the write adds an error to the changeset ("the request's
+changes could not be written to its spec: …" with
+`Specs.Library.error_message/1`), which rolls the move back; a flow that
+names a system the request does not list fails this way, since
+`Specs.Changes.NormalizeLandscape` refuses a flow naming an unlinked
+system. `{:error, :not_found}` (the spec is gone; normally the foreign
+key has emptied `spec_id` already) logs a warning, empties `spec_id` and
+`spec_base`, and lets the move go on.
+
+`Intakes.SpecChange.landscape_changes/1` returns what a build would
+write now, from the same plan (`Specs.Library.pending_change/4`, which
+writes nothing): `%{systems, flows, data_rows, kept}`, each row `%{id,
+name, change}` with `change` one of `:added`, `:changed`, `:removed`,
+and `kept` the sentences. A row the request did not touch is in none of
+the lists; `{:ok, nil}` for a request without a spec.
+`SpecChange.spec/1` gives the spec as `%{id, name}`.
+`Submissions.get/3` loads `spec`, `get_request` returns it, and the
+brief's facts name it ("Changes the spec").
 
 === History, revisions and builds
 
@@ -363,7 +464,9 @@ to a conversation's key: the assistant fills in drafts, the user submits.
 
 === The screens
 
-Work (`WorkLive`, `/work`) lists the requests through
+The Requests tab of the Specs section (`WorkLive`, `/work`; the top bar's
+Specs item opens `SpecsLive`, `/specs`, whose tab bar
+`SpecsLive.Components.section_tabs/1` both pages draw) lists the requests through
 `Submissions.list/3` and keeps Open (every status but built and declined,
 and a built request with a version not built yet) in the LiveView. The start screen (`RequestLive.New`, `/requests/new`)
 starts a draft with `start` and the text as `source_text`, its first line
@@ -385,7 +488,7 @@ instead of keeping the last type's words. On the request page each tab
 draws the answers `Form.tab/1` puts on it: the long ones as prose
 (`Show.prose_cards/1`), the others as rows (`Show.answer_rows/1`), and
 its mark (`Components.tab_mark/2`) counts the required answers missing
-on it, on Systems and data with the systems. The request
+on it, on Landscape with the systems. The request
 page (`RequestLive.Show`) has its Changes tab, the Changes rail card and
 the notices in `RequestLive.Changes`: the tab is one timeline
 (`Changes.timeline/5`) of the revisions, the status moves from
@@ -432,7 +535,7 @@ stands.
 
 `Intakes.Markdown.render/2` writes one intake as the brief an agent
 reads: the title and description, the facts, one heading per tab with
-answers (`## The request`, `## Systems and data`, `## Technical
+answers (`## The request`, `## Landscape`, `## Technical
 details`) with its short answers as `key: value` lines and its long ones
 as `###` sections, `## Unanswered` with every visible question that has
 no answer and its tab (an agent is told to ask, not guess),

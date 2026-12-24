@@ -204,8 +204,32 @@ defmodule Alternera.Assistant.ContextBudget do
     # (`Work.PipelineChange`), and plan_request's hand-over message and
     # the assistant's mark on its checks; about 1,600 bytes (204,446 and
     # 242,851 measured).
-    config_only: %{tools: 204_550, count: 282},
-    masked: %{tools: 242_950, count: 324},
+    # 209,300 and 247,700, 292 and 334 on 2026-12-24: the ten spec tools
+    # (`Mcp.SpecTools`) at config_only, list_specs, get_spec, save_spec,
+    # save_spec_scenario, remove_spec_scenario, ask_about_spec_scenario, link_spec,
+    # unlink_spec, link_scenario_test and unlink_scenario_test, so the
+    # assistant reads what a pipeline must keep doing, drafts a spec, asks
+    # a scenario's question and links the tests that prove it; about 4,730
+    # bytes (209,174 and 247,579 measured), save_spec's description saying
+    # what a document keeps and what replace deletes.
+    # 210,000 and 248,400, 294 and 336 on 2026-12-24: get_spec_history
+    # and undo_spec_change at config_only (what changed on a spec, who
+    # and when, and putting one entry back), and the spec tools saying
+    # topic for what their arguments call heading; about 770 bytes
+    # (209,942 and 248,347 measured).
+    # 212,900 and 251,300, 298 and 340 on 2026-12-24: save_spec_flow,
+    # remove_spec_flow, save_spec_data and remove_spec_data at
+    # config_only, a spec's landscape (the flows between its systems and
+    # the data that moves), with link_spec naming the six roles and
+    # unlink_spec saying that a system takes its flows and data rows
+    # along; about 2,870 bytes (212,807 and 251,212 measured).
+    # 213,000 and 251,400 on 2026-12-24: a request names the spec it
+    # changes (start_request's spec argument, get_request saying it),
+    # update_request's flows and data rows carry their ids, and
+    # get_spec_history says the request a change came from; about 140
+    # bytes (212,947 and 251,352 measured).
+    config_only: %{tools: 213_000, count: 298},
+    masked: %{tools: 251_400, count: 340},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
@@ -223,11 +247,19 @@ defmodule Alternera.Assistant.ContextBudget do
     # the whole guide and catalogue. Measured with the user's name "Ada"
     # (`reference_name/0`), as the budget test fills it in: a longer name
     # is the user's, not the prompt's (`system_prompt_for/1`).
-    system_prompt: 5_300,
+    # Raised from 5,300 on 2026-12-24 for the paragraph on specs (what a
+    # spec and a scenario are, read them before changing a pipeline, ask
+    # rather than guess, never weaken one to pass a test) and the bracket
+    # line naming the specs; about 400 bytes (5,702 measured).
+    # 5,900 on 2026-12-24: the same paragraph saying what a spec is in
+    # the pages' words (what happens today for one thing that flows
+    # between systems, topics for the tools' heading) and that the why
+    # may be in get_spec_history; about 160 bytes (5,860 measured).
+    system_prompt: 5_900,
     # The same with the tenant's notes at their cap
     # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
     # introduces them.
-    system_prompt_with_notes: 5_300 + 2_100,
+    system_prompt_with_notes: 5_900 + 2_100,
     largest_tool: 8_800,
     # get_pipeline_guide without a topic: the core, which step for which
     # change, and an index. Raised from 14,800 on 2026-11-14 for the

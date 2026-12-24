@@ -7,7 +7,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   A request is an `Alternera.Intakes.Intake`. Each answer is on the tab
   its question's section names (`Intakes.Form.tab/1`): **The request**,
-  **Systems and data** (beside the systems, flows and data rows) or
+  **Landscape** (beside the systems, flows and data rows) or
   **Technical details**. On a tab, a long answer is prose and any other a
   row.
   """
@@ -34,9 +34,11 @@ defmodule AlterneraWeb.RequestLive.Components do
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.Avatar
+  alias Alternera.Landscape.FlowPath, as: LandscapePath
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.PipelinesLive.FlowComponents
+  alias AlterneraWeb.RequestLive.SpecMarks
   alias Phoenix.LiveView.JS
 
   @role_labels [
@@ -100,7 +102,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   @doc "A tab of answers as the page's menu names it."
   def tab_words("request"), do: "What is asked"
-  def tab_words("systems"), do: "Systems and data"
+  def tab_words("systems"), do: "Landscape"
   def tab_words("technical"), do: "Technical details"
 
   @doc """
@@ -875,6 +877,16 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :remove_event, :string, required: true
   attr :empty, :string, default: "No flows yet."
   attr :href, :any, default: nil, doc: "a path to its link, for the systems and the pipeline"
+  attr :owner, :string, default: "request", doc: "what holds the flows, as its sentences say it"
+  attr :unbuilt, :string, default: "New", doc: "the pill of a flow without a pipeline"
+
+  attr :confirm, :boolean,
+    default: true,
+    doc: "false when `remove_event` asks in a dialog of the page's own"
+
+  attr :marks, :map,
+    default: %{},
+    doc: "a flow's id to `:added` or `:changed`: what a request changes in its spec"
 
   def flow_table(assigns) do
     assigns = assign(assigns, pipeline_names: Map.new(assigns.pipelines))
@@ -901,7 +913,7 @@ defmodule AlterneraWeb.RequestLive.Components do
           :for={{flow, index} <- Enum.with_index(@flows)}
           class="divide-y-0 border-t border-gray-200 dark:border-gray-700"
         >
-          <% ends = flow_ends(flow, @systems) %>
+          <% ends = LandscapePath.flow_ends(flow, @systems, @owner) %>
           <% details = "#{@row_id}-#{index}-details" %>
           <tr id={"#{@row_id}-#{index}"}>
             <td class="alternera-flow-starts">{flow["starts_when"]}</td>
@@ -922,13 +934,17 @@ defmodule AlterneraWeb.RequestLive.Components do
                 />
                 <strong>{flow["name"]}</strong>
               </button>
-              <span :if={!built?(flow)} class="alternera-pill alternera-pill-blue">New</span>
+              <span :if={!built?(flow)} class="alternera-pill alternera-pill-blue">{@unbuilt}</span>
               <span :if={built?(flow)} class="alternera-pill alternera-pill-sky">Built</span>
+              <SpecMarks.change_badge
+                change={@marks[flow["id"]]}
+                id={"#{@row_id}-#{index}-spec-change"}
+              />
               <div :if={flow["does"]} class="alternera-page-note">{flow["does"]}</div>
             </td>
             <td>
               <span id={"#{@row_id}-#{index}-words"} class="alternera-flow-path">
-                <%= for {part, at} <- Enum.with_index(String.split(path_words(flow, @systems), " → ")) do %>
+                <%= for {part, at} <- Enum.with_index(String.split(LandscapePath.path_words(flow, @systems, @owner), " → ")) do %>
                   <span :if={at > 0} aria-hidden="true">→</span>
                   <span class="whitespace-nowrap">{part}</span>
                 <% end %>
@@ -960,9 +976,10 @@ defmodule AlterneraWeb.RequestLive.Components do
                 class="alternera-icon-btn"
                 aria-label={"Remove the flow #{flow["name"]}"}
                 title="Remove"
+                id={"#{@row_id}-#{index}-remove"}
                 phx-click={@remove_event}
                 phx-value-index={index}
-                data-confirm={"Remove the flow #{flow["name"]}?"}
+                data-confirm={@confirm && "Remove the flow #{flow["name"]}?"}
               >
                 <.icon name="hero-trash" class="h-4 w-4" />
               </button>
@@ -1169,6 +1186,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :pipelines, :list, required: true
   attr :flow, :map, default: nil, doc: "the flow edited, or nil to add one"
   attr :index, :any, default: nil
+  attr :owner, :string, default: "request", doc: "what holds the flow, as a sentence says it"
 
   def add_flow_modal(assigns) do
     flow = assigns.flow || %{}
@@ -1188,8 +1206,8 @@ defmodule AlterneraWeb.RequestLive.Components do
         to: to,
         # Several systems named on one end (written by hand or by the
         # assistant) are one option, as they are, so a save keeps them.
-        from_extra: extra_option(from, starts, assigns.systems),
-        to_extra: extra_option(to, goes, assigns.systems),
+        from_extra: extra_option(from, starts, assigns.systems, assigns.owner),
+        to_extra: extra_option(to, goes, assigns.systems, assigns.owner),
         pipeline_name: names[flow["pipeline_id"]] || "",
         editing?: assigns.flow != nil
       )
@@ -1367,7 +1385,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   # The option for a value the select's own options lack (several systems,
   # or one no longer offered there), named as the systems are.
-  defp extra_option(value, options, systems) do
+  defp extra_option(value, options, systems, owner) do
     if value in ["", "none", "unknown"] or Enum.any?(options, &(&1.id == value)) do
       []
     else
@@ -1377,7 +1395,7 @@ defmodule AlterneraWeb.RequestLive.Components do
         |> Enum.map_join(", ", fn id ->
           case Enum.find(systems, &(&1.id == id)) do
             %{name: name} -> name
-            nil -> "a system no longer in this request"
+            nil -> "a system no longer in this #{owner}"
           end
         end)
 
@@ -1479,6 +1497,79 @@ defmodule AlterneraWeb.RequestLive.Components do
         </.alternera_button>
       </:actions>
     </.alternera_modal>
+    """
+  end
+
+  @doc """
+  The data that moves, as a table: what, from, to, sensitivity and a note.
+  `editable` adds to each row a pencil that sends `open_edit` with kind
+  `data` and `at` (the row's index), which opens `add_data_modal/1` with
+  the row in it, and a remove button that sends `remove_data` with
+  `index`; it asks first with the browser's own question unless `confirm`
+  is false (the page then asks in a dialog of its own).
+  """
+  attr :id, :string, required: true
+  attr :rows, :list, required: true
+  attr :editable, :boolean, default: true
+  attr :confirm, :boolean, default: true
+  attr :marks, :map, default: %{}, doc: "a row's id to `:added` or `:changed`, as on a flow"
+
+  def data_table(assigns) do
+    ~H"""
+    <div class="alternera-card" style="overflow:hidden">
+      <table class="alternera-table" id={@id}>
+        <thead>
+          <tr>
+            <th>What</th>
+            <th>From</th>
+            <th>To</th>
+            <th>Sensitivity</th>
+            <th>Note</th>
+            <th :if={@editable}></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :if={@rows == []}>
+            <td colspan="6" class="alternera-page-note">Nothing listed yet.</td>
+          </tr>
+          <tr :for={{row, index} <- Enum.with_index(@rows)} id={"#{@id}-#{index}"}>
+            <td>
+              <strong>{row["what"]}</strong>
+              <SpecMarks.change_badge change={@marks[row["id"]]} id={"#{@id}-#{index}-spec-change"} />
+            </td>
+            <td>{row["from"]}</td>
+            <td>{row["to"]}</td>
+            <td>{row["sensitivity"]}</td>
+            <td>{row["note"]}</td>
+            <td :if={@editable} class="text-right whitespace-nowrap">
+              <button
+                type="button"
+                id={"#{@id}-#{index}-edit"}
+                class="alternera-icon-btn"
+                aria-label={"Edit the row #{row["what"]}"}
+                phx-click="open_edit"
+                phx-value-kind="data"
+                phx-value-at={index}
+              >
+                <.icon name="hero-pencil-square" class="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                id={"#{@id}-#{index}-remove"}
+                class="alternera-icon-btn"
+                aria-label={"Remove the row #{row["what"]}"}
+                title="Remove"
+                phx-click="remove_data"
+                phx-value-index={index}
+                data-confirm={@confirm && "Remove the row #{row["what"]}?"}
+              >
+                <.icon name="hero-trash" class="h-4 w-4" />
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     """
   end
 

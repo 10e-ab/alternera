@@ -21,7 +21,7 @@ defmodule Alternera.Assistant do
     top_level?: true,
     deps: [
       Alternera,
-      Alternera.{Editing, ExportImport, Intakes, Observatory, Pipelines, Proxy, SSL}
+      Alternera.{Editing, ExportImport, Intakes, Observatory, Pipelines, Proxy, SSL, Specs}
     ],
     exports: :all
 

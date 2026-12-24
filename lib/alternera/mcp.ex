@@ -24,6 +24,7 @@ defmodule Alternera.Mcp do
         Review,
         SSL,
         Search,
+        Specs,
         Telemetry,
         Work,
         Testing,
@@ -1428,6 +1429,70 @@ defmodule Alternera.Mcp do
       description "Bring dismissed hosts back to the unassigned hosts."
     end
 
+    tool :list_specs, Alternera.Mcp.SpecTools, :list_specs do
+      description "List the tenant's specs (what happens today for each thing that flows between systems) with their participants, pipelines and how many scenarios are proven."
+    end
+
+    tool :get_spec, Alternera.Mcp.SpecTools, :get_spec do
+      description "Read a spec by id or name: its scenarios under their topics, as short Markdown or as JSON with ids."
+    end
+
+    tool :save_spec, Alternera.Mcp.SpecTools, :save_spec do
+      description "Create a spec, or bring one up to a document of topics and scenarios; its links stay."
+    end
+
+    tool :save_spec_scenario, Alternera.Mcp.SpecTools, :save_spec_scenario do
+      description "Add a scenario to a spec, or change one: its sentence, Given, When, Then, topic or place."
+    end
+
+    tool :remove_spec_scenario, Alternera.Mcp.SpecTools, :remove_spec_scenario do
+      description "Delete a scenario of a spec and its links to tests."
+    end
+
+    tool :ask_about_spec_scenario, Alternera.Mcp.SpecTools, :ask_about_spec_scenario do
+      description "Set or clear a scenario's open question: ask instead of guessing."
+    end
+
+    tool :get_spec_history, Alternera.Mcp.SpecTools, :get_spec_history do
+      description "What changed on a spec, newest first: who, when, and the wording before and after."
+    end
+
+    tool :undo_spec_change, Alternera.Mcp.SpecTools, :undo_spec_change do
+      description "Put back what one entry of a spec's history changed."
+    end
+
+    tool :link_spec, Alternera.Mcp.SpecTools, :link_spec do
+      description "Point a spec at a system (with its role), a pipeline or an API definition."
+    end
+
+    tool :unlink_spec, Alternera.Mcp.SpecTools, :unlink_spec do
+      description "Take a system, a pipeline or an API definition off a spec."
+    end
+
+    tool :save_spec_flow, Alternera.Mcp.SpecTools, :save_spec_flow do
+      description "Add a flow between a spec's systems, or change one: its ends, what it passes, its pipeline."
+    end
+
+    tool :remove_spec_flow, Alternera.Mcp.SpecTools, :remove_spec_flow do
+      description "Remove a flow from a spec's landscape."
+    end
+
+    tool :save_spec_data, Alternera.Mcp.SpecTools, :save_spec_data do
+      description "Add a row to the data that moves in a spec, or change one."
+    end
+
+    tool :remove_spec_data, Alternera.Mcp.SpecTools, :remove_spec_data do
+      description "Remove a row from the data that moves in a spec."
+    end
+
+    tool :link_scenario_test, Alternera.Mcp.SpecTools, :link_scenario_test do
+      description "Say that a pipeline test proves a scenario."
+    end
+
+    tool :unlink_scenario_test, Alternera.Mcp.SpecTools, :unlink_scenario_test do
+      description "Take a pipeline test off a scenario."
+    end
+
     tool :list_people, Alternera.Mcp.PeopleTools, :list_people do
       description "List the tenant's people and teams with their parts in systems and their access."
     end
@@ -2802,6 +2867,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.UsagePlanTools
     resource Alternera.Mcp.SystemTools
     resource Alternera.Mcp.PeopleTools
+    resource Alternera.Mcp.SpecTools
     resource Alternera.Mcp.IntakeTools
     resource Alternera.Mcp.ConversationTools
     resource Alternera.Mcp.WorkTools

@@ -1,0 +1,65 @@
+defmodule Alternera.SpecsFixtures do
+  @moduledoc """
+  What the specs tests build on: members of a tenant by role, a pipeline,
+  its tests and their stored results.
+  """
+
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `Alternera.PipelineFactory`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
+  alias Alternera.PipelineFactory
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestResult
+  alias Alternera.Testing.PipelineTestRun
+
+  @doc "A fresh user who is a member of `tenant` in `role`."
+  def member(tenant, role) do
+    user = TestHelpers.create_user(%{})
+    TestHelpers.create_membership(user, tenant, role)
+    %{user | current_tenant_id: tenant.id}
+  end
+
+  @doc "A pipeline of the tenant."
+  def pipeline!(tenant, name),
+    do: PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: name})
+
+  @doc "A pipeline test of `pipeline`."
+  def pipeline_test!(pipeline, name, attrs \\ %{}) do
+    Ash.create!(
+      PipelineTest,
+      Map.merge(
+        %{
+          pipeline_id: pipeline.id,
+          name: name,
+          input: %{"method" => "POST", "url" => "http://crm.example/quotations"}
+        },
+        attrs
+      ),
+      authorize?: false,
+      tenant: pipeline.tenant_id
+    )
+  end
+
+  @doc "A stored result of `test` with `outcome`, in a run of its own."
+  def result!(test, outcome) do
+    run =
+      Ash.create!(PipelineTestRun, %{trigger: :manual, scope: %{"all" => true}},
+        authorize?: false,
+        tenant: test.tenant_id
+      )
+
+    Ash.create!(
+      PipelineTestResult,
+      %{
+        run_id: run.id,
+        pipeline_test_id: test.id,
+        pipeline_id: test.pipeline_id,
+        outcome: outcome
+      },
+      authorize?: false,
+      tenant: test.tenant_id
+    )
+  end
+end

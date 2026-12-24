@@ -38,11 +38,13 @@ defmodule Alternera.Mcp.IntakeTools do
   alias Alternera.Intakes.IntakeLink
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Markdown
+  alias Alternera.Intakes.SpecChange
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.SpecRefs
 
   @list_limit 100
 
@@ -220,7 +222,7 @@ defmodule Alternera.Mcp.IntakeTools do
     end
 
     action :get_request, :map do
-      description "A request: answers in form order, missing required fields, history, links."
+      description "A request: answers in form order, missing required fields, the spec it changes, history, links."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
 
@@ -253,6 +255,9 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :title, :string, allow_nil?: false
       argument :answers, :map, default: %{}, description: "Field key to answer"
 
+      argument :spec, :string,
+        description: "Spec id or name the request changes: it starts from that spec's landscape"
+
       run fn input, context ->
         with_context(context, "start_request", fn tenant_id, actor ->
           args = input.arguments
@@ -261,7 +266,11 @@ defmodule Alternera.Mcp.IntakeTools do
                {:ok, version} <- Types.current_version(type, actor),
                :ok <- has_version(version, type),
                {:ok, answers, unknown} <- resolve_answers(tenant_id, version.fields, args.answers),
-               {:ok, intake} <- Submissions.start(tenant_id, actor, type.id, args.title, answers) do
+               {:ok, spec_id} <- find_spec(tenant_id, actor, Map.get(args, :spec)),
+               {:ok, intake} <-
+                 Submissions.start(tenant_id, actor, type.id, args.title, answers,
+                   spec_id: spec_id
+                 ) do
             {:ok, saved(intake, version.fields, unknown)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -288,10 +297,10 @@ defmodule Alternera.Mcp.IntakeTools do
 
       argument :flows, {:array, :map},
         description:
-          "Replaces: [{starts_when, name, does, from, no_caller, comes_through, goes_through, to, pipeline_id}]; from/to: ids, []: Alternera"
+          "Replaces: [{id, starts_when, name, does, from, no_caller, comes_through, goes_through, to, pipeline_id}]; from/to: ids, []: Alternera"
 
       argument :data_rows, {:array, :map},
-        description: "Replaces: [{what, from, to, sensitivity, note}]"
+        description: "Replaces: [{id, what, from, to, sensitivity, note}]; keep a row's id"
 
       argument :starts_on, :date, description: "A later day: written then"
       argument :why, :string
@@ -536,6 +545,10 @@ defmodule Alternera.Mcp.IntakeTools do
   defp find_type(_tenant_id, _actor, nil), do: {:ok, nil}
   defp find_type(_tenant_id, _actor, ""), do: {:ok, nil}
   defp find_type(tenant_id, actor, id_or_key), do: Types.get(tenant_id, actor, id_or_key)
+
+  # The spec a request names, by id or name; none named is none.
+  defp find_spec(_tenant_id, _actor, blank) when blank in [nil, ""], do: {:ok, nil}
+  defp find_spec(tenant_id, actor, spec), do: SpecRefs.spec(tenant_id, actor, spec)
 
   defp fetch_type(tenant_id, actor, id_or_key) do
     case Types.get(tenant_id, actor, id_or_key) do
@@ -831,6 +844,12 @@ defmodule Alternera.Mcp.IntakeTools do
       missing_required: missing(fields, intake.answers)
     }
     |> then(fn result ->
+      case SpecChange.spec(intake) do
+        nil -> result
+        spec -> Map.put(result, :spec, spec)
+      end
+    end)
+    |> then(fn result ->
       if unknown == [], do: result, else: Map.put(result, :unknown_fields, unknown)
     end)
   end
@@ -906,6 +925,7 @@ defmodule Alternera.Mcp.IntakeTools do
       built_version: if(intake.build_number > 0, do: intake.build_number),
       changed_since_built: changed_since_built?(intake),
       status: intake.status,
+      spec: SpecChange.spec(intake),
       next_statuses: Flow.next(intake.status),
       coming_changes:
         case Versions.list(intake, Alternera.SystemActor.new()) do

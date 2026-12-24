@@ -18,6 +18,7 @@ defmodule Alternera.ExportImport.Archive do
     Format,
     IntakeRecords,
     ResourceRecords,
+    SpecRecords,
     StepFiles,
     TenantResources,
     WorkRecords
@@ -97,6 +98,8 @@ defmodule Alternera.ExportImport.Archive do
   `alerts/<id>.yaml`, and with them `alert_entries:`, the Solved before
   entries, written to `alert_entries/<id>.yaml`. Export All passes
   `alert_rules:` from it in any case, written to `alert_rules/<rule>.yaml`.
+  `specs:` from `SpecRecords.export/2` (format 29) travels in the same map,
+  written to `specs/<name>.yaml`.
   The Export page passes of all these what is ticked: the requests,
   systems and people with what belongs to them, and the groups.
 
@@ -338,7 +341,8 @@ defmodule Alternera.ExportImport.Archive do
     Enum.map(IntakeRecords.groups(), &{IntakeRecords, &1}) ++
       Enum.map(ConversationRecords.groups(), &{ConversationRecords, &1}) ++
       Enum.map(WorkRecords.groups(), &{WorkRecords, &1}) ++
-      Enum.map(AlertRecords.groups(), &{AlertRecords, &1})
+      Enum.map(AlertRecords.groups(), &{AlertRecords, &1}) ++
+      Enum.map(SpecRecords.groups(), &{SpecRecords, &1})
   end
 
   defp only_sections(settings, nil), do: settings
@@ -423,6 +427,7 @@ defmodule Alternera.ExportImport.Archive do
     alerts: [map],     # format 25, `AlertRecords`
     alert_rules: [map],
     alert_entries: [map],
+    specs: [map],      # format 29, `SpecRecords`
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     proxy_users?: boolean     # present when the archive has a `proxy_users/` entry (before format 20)
     not_documents: [filename] # present when a listed entry reads as a scalar or a list; it is
@@ -568,7 +573,8 @@ defmodule Alternera.ExportImport.Archive do
     "work_tasks" => :work_tasks,
     "alerts" => :alerts,
     "alert_rules" => :alert_rules,
-    "alert_entries" => :alert_entries
+    "alert_entries" => :alert_entries,
+    "specs" => :specs
   }
 
   # The entries `classify_and_parse/3` hands to the YAML parser.
@@ -693,6 +699,7 @@ defmodule Alternera.ExportImport.Archive do
       alerts: [],
       alert_rules: [],
       alert_entries: [],
+      specs: [],
       bodies: %{},
       files: %{}
     }

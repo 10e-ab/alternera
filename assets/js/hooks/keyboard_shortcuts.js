@@ -6,7 +6,7 @@
  *   G P  → /pipelines
  *   G R  → /resources (when the navbar shows Resources)
  *   G Y  → /systems
- *   G W  → /work (requests)
+ *   G W  → /specs (specs, requests and tasks)
  *   G E  → /alerts
  *   G T  → /tests
  *   G O  → /observatory
@@ -32,7 +32,7 @@ const PAGE_SHORTCUTS = {
   p: "/pipelines",
   r: "/resources",
   y: "/systems",
-  w: "/work",
+  w: "/specs",
   e: "/alerts",
   t: "/tests",
   o: "/observatory",

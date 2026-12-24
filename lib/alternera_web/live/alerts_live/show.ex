@@ -143,7 +143,9 @@ defmodule AlterneraWeb.AlertsLive.Show do
            }),
          {:ok, _} <- Book.tasked(alert, user, task.title) do
       {:noreply,
-       socket |> load(alert.id) |> put_flash(:info, "Made a task, given to you. It is on Work.")}
+       socket
+       |> load(alert.id)
+       |> put_flash(:info, "Made a task, given to you. It is on Tasks, under Specs.")}
     else
       {:error, error} ->
         Logger.error("Alert #{alert.id}: making a task failed: #{inspect(error)}")

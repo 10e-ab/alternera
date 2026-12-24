@@ -144,6 +144,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.Permissions
   alias Alternera.Assistant.PipelineSaveCard
   alias Alternera.Assistant.Recording
+  alias Alternera.Assistant.SpecContext
   alias Alternera.Assistant.TenantConfig
   alias Alternera.Assistant.ToolScope
   alias Alternera.Assistant.Turn
@@ -390,6 +391,11 @@ defmodule Alternera.Assistant.ConversationServer do
         # The `{tool, target}` pairs the user allowed for this session.
         session_grants: MapSet.new(),
         proposals: %{},
+        # The specs handed over with the page (`specs_for/2`): `specs_now`
+        # is the text for the turn being started, `specs_sent` the key of
+        # the block the agent's context already holds.
+        specs_now: nil,
+        specs_sent: nil,
         # The suggested next message (`maybe_suggest/2`): `{turn_id, text}`.
         suggestion: nil,
         # The turn the last suggestion task was asked for.
@@ -935,7 +941,7 @@ defmodule Alternera.Assistant.ConversationServer do
          {:ok, state} <- ensure_key(state),
          {:ok, state} <- ensure_title(state, title_text(text, attachments)),
          {:ok, conversation} <- touch(state.conversation) do
-      state = %{state | conversation: conversation}
+      state = specs_for(%{state | conversation: conversation}, page_context)
       turn_id = Ecto.UUID.generate()
 
       place =
@@ -1224,6 +1230,7 @@ defmodule Alternera.Assistant.ConversationServer do
       working_dir: nil,
       recipes: recipe_hint(text, tenant_id),
       migration_guides: migration_hint(text, tenant_id),
+      specs: state.specs_now,
       notes: TenantConfig.get(tenant_id).notes
     ]
 
@@ -1275,6 +1282,30 @@ defmodule Alternera.Assistant.ConversationServer do
     end
   end
 
+  # The specs of what the user is on (`PageContext.spec_subject/1`), read
+  # as the user: the briefs in full with the first message from there and
+  # whenever they changed, one line naming them after that, so a long
+  # conversation on one pipeline carries its specs once. Whatever drops
+  # the agent's context (`forget_specs/1`) sends them in full again.
+  defp specs_for(state, page_context) do
+    tenant_id = state.conversation.tenant_id
+
+    specs =
+      case PageContext.spec_subject(page_context) do
+        {:pipeline, id} -> SpecContext.for_pipeline(tenant_id, state.user, id)
+        {:spec, id} -> SpecContext.for_spec(tenant_id, state.user, id)
+        nil -> nil
+      end
+
+    case specs do
+      nil -> %{state | specs_now: nil}
+      %{key: key, short: short} when key == state.specs_sent -> %{state | specs_now: short}
+      %{key: key, full: full} -> %{state | specs_now: full, specs_sent: key}
+    end
+  end
+
+  defp forget_specs(state), do: %{state | specs_sent: nil}
+
   # On every message, not the first alone: a later message often asks for
   # the change the first only led up to.
   defp recipe_hint(text, tenant_id),
@@ -1314,6 +1345,8 @@ defmodule Alternera.Assistant.ConversationServer do
       working_dir: working_dir,
       recipes: recipe_hint(text, context_tenant_id),
       migration_guides: migration_hint(text, context_tenant_id),
+      # A spec is the tenant's text too: not in a turn with a folder.
+      specs: if(working_dir, do: nil, else: state.specs_now),
       notes: if(working_dir, do: nil, else: TenantConfig.get(tenant_id).notes)
     ]
 
@@ -1485,7 +1518,8 @@ defmodule Alternera.Assistant.ConversationServer do
       })
 
     broadcast(state, {:message, state.turn.id, row})
-    state
+    # The summary may not hold the specs: the next message carries them.
+    forget_specs(state)
   end
 
   # A subagent started in the background (see `Turn`): the sidebar shows
@@ -2263,7 +2297,7 @@ defmodule Alternera.Assistant.ConversationServer do
         )
     end
 
-    set_session(state, nil)
+    state |> forget_specs() |> set_session(nil)
   end
 
   defp do_switch_tenant(state, tenant_id) do

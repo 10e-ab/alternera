@@ -12,7 +12,7 @@ defmodule Alternera.Intakes.Form do
     * `"type"`: one of `types/0`.
     * `"required"`: whether submitting needs an answer.
     * `"section"`: the tab of the request's page the answer is on, one of
-      `sections/0` ("The request", "Systems and data", "Technical
+      `sections/0` ("The request", "Landscape", "Technical
       details"). Any other value, or none, places it by its kind: a long
       answer on The request, any other on Technical details (`tab/1`).
     * `"options"`: the choices of `single_choice` and `multiple_choice`.
@@ -220,7 +220,7 @@ defmodule Alternera.Intakes.Form do
 
   @tabs [
     {"request", "The request"},
-    {"systems", "Systems and data"},
+    {"systems", "Landscape"},
     {"technical", "Technical details"}
   ]
 

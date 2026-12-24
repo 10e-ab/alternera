@@ -22,7 +22,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   @sections [
     {"request", "The request"},
-    {"systems", "Systems and data"},
+    {"systems", "Landscape"},
     {"technical", "Technical details"},
     # The key stays "files": saved reviews are stored under it.
     {"files", "Documents and examples"}

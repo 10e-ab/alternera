@@ -1028,6 +1028,10 @@ session must stick to one node.
   `reverse_sites`, `clients` (only for a tenant admin or test admin),
   `dismissed_hosts`, `resources`, `request_types`, `alerts` (with the
   Solved before entries) and `alert_rules`; another name is ignored.
+  The specs travel by id too (`specs[]`, read as the user may read
+  them, then `SpecRecords.export/2` with `only:`); what a ticked spec
+  links to is not added, and the page names each link target left out
+  (`Selection.missing_links/2`).
   `create_archive/4` takes
   `settings_sections:` (the `settings.yaml` keys to write; none ticked
   writes no file) and `variable_values: false` (the plain variables'
@@ -1578,6 +1582,71 @@ session must stick to one node.
   out for the same actors, with a warning. `include_usage_plans` and
   `include_trusted_issuers` leave a group out, and the Export page's
   groups are `usage_plans` and `trusted_issuers`.
+  Format version 29 adds `ExportImport.SpecRecords`, the group `:specs`:
+  `specs/<name>.yaml` with every Export all, one document per
+  `Specs.Spec` with its `name`, `summary`, `version`, `headings`, its
+  `scenarios` in heading order (each with `heading`, `position`, `text`,
+  `given`, `when`, `then`, `question`, `added_in_version` and its
+  `tests`, pairs of `pipeline` and `test` by name), its `links`
+  (`kind`, a system's `key`, `name`, a system's `role`) and its `flows`
+  and `data_rows` (`ExportImport.FlowDocs`, which a request's flows
+  share: a flow's systems by key, its `pipeline` by name, the rows
+  without their ids; on import a row is the spec's of that `name` or
+  `what` and keeps its id, a flow naming a system the spec will not link
+  is left out with a warning, and the rows are written after the links
+  through `:set_landscape`); no id travels
+  and `Format.migrate/2` from 28 changes nothing. A spec is matched by
+  its name ignoring case, a scenario by its text within the spec, a
+  system by its key, a pipeline (the first by id of a name) and an API
+  definition by name, a test by its name within its pipeline.
+  `SpecRecords.apply/4` runs last in `apply_import/4`, so what the file
+  brings is there; `SpecRecords.preview/4` is handed what the file
+  writes (`spec_file/4`: the systems, pipelines with their test names,
+  API definition names, and whether the pipelines keep their other
+  tests) and resolves against the tenant as it will be, so the two
+  count alike. A link or test whose target is in neither is left out
+  with a warning in the preview and under `results.specs.warnings`; a
+  spec without a name, a scenario without a text or heading, and a
+  second spec of a name in one file are refused. Create only skips a
+  spec the tenant has. Update existing writes the file's name, summary,
+  version, scenario fields (a field the file lacks is cleared) and a
+  system link's role, adds what the tenant lacks and removes nothing:
+  the tenant's own headings follow the file's and its own scenarios
+  move behind the file's under a heading. Overwrite all also removes
+  the headings, scenarios, links and scenario tests the file does not
+  list. One spec is one transaction, written through the resources'
+  actions as the importing actor (the system actor when there is none),
+  so the policies apply and the versions name the importer; `version`
+  and a stored scenario's `added_in_version`, which no action accepts,
+  are forced onto the changeset. The specs are written only when the
+  actor is a tenant admin or test admin (`EffectiveRole.one_of?/3`, the
+  role the resources' policies ask of a writer; no actor passes):
+  otherwise each counts as `skipped` and one warning says so.
+  A request's document names the spec it changes under `spec` (the
+  spec's name) with `spec_base`, its systems by key and its flows as a
+  request's travel (`ExportImport.RequestSpecs`); the rows of a request
+  and of its base keep their ids in the file. The requests are written
+  before the specs, so `IntakeRecords.link_specs/5` runs after
+  `SpecRecords.apply/4`, on the requests this import created or updated:
+  it finds the spec by name ignoring case, and writes `spec_id`,
+  `spec_base` and the request's `flows` and `data_rows` through
+  `import_update`, each row id of the file that is not a row id of the
+  spec here replaced by the id of the spec's row with the name that id's
+  row has in the base (else on the request), each row of the spec taken
+  once. A spec the tenant lacks leaves the request without one and adds
+  a line to `results.requests.errors`. The comparison that decides
+  whether a request is unchanged reads `flows` and `data_rows` without
+  their ids and compares the spec by name; a document without `spec` is
+  no difference.
+  `include_specs` leaves the group out (the import API, MCP's
+  `import_validate` and `import_apply`, the import page's Specs box).
+  An import that writes pipelines replaces their tests
+  (`PipelineTests.import_tests/6` destroys and creates), and a
+  `Specs.ScenarioTest` goes with its test: `apply_import/4` therefore
+  takes `SpecRecords.proofs/1` before the pipelines (each scenario's
+  tests as pipeline id and test name) and `SpecRecords.restore_proofs/2`
+  after them links the tests of those names again, for every spec of
+  the tenant, in the file or not; a failure there is logged.
   The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with

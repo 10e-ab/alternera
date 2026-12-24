@@ -8,7 +8,17 @@ defmodule Alternera.ExportImport do
     top_level?: true,
     deps: [
       Alternera,
-      Alternera.{Alerts, Conversations, Intakes, Landscape, Pipelines, Plugins, Testing, Work}
+      Alternera.{
+        Alerts,
+        Conversations,
+        Intakes,
+        Landscape,
+        Pipelines,
+        Plugins,
+        Specs,
+        Testing,
+        Work
+      }
     ],
     exports: :all
 end

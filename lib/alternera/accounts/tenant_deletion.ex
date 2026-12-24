@@ -86,7 +86,7 @@ defmodule Alternera.Accounts.TenantDeletion do
   # inside the destroy transaction before the tenant row goes.
   # (`environments` is not here: its FK cascades, and by now it holds only
   # the built-in Saved one, the one environment that is not a blocker.)
-  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions pipeline_recipes_versions assistant_tenant_settings_versions pipeline_metric_snapshots)
+  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions pipeline_recipes_versions assistant_tenant_settings_versions pipeline_metric_snapshots specs_versions spec_scenarios_versions spec_links_versions)
 
   @recording_buffers [
     Alternera.Proxy.ExchangeBuffer,

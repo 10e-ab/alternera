@@ -433,6 +433,61 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert Enum.find(versions, &(&1.number == 2)).note == "Imported: version 1 in the file"
   end
 
+  test "a file from before Landscape was renamed: \"Systems and data\" is read as Landscape",
+       ctx do
+    {:ok, type} =
+      Types.create(ctx.source.id, ctx.source_admin, %{key: "feed", name: "Feed"}, [
+        %{
+          "key" => "volume",
+          "label" => "Volume",
+          "type" => "short_text",
+          "section" => "Landscape"
+        }
+      ])
+
+    # The file as it was written then: every Landscape field under the old words.
+    {:ok, records} = IntakeRecords.export(ctx.source.id)
+
+    old_types =
+      for type <- records.request_types do
+        Map.update!(type, "versions", fn versions ->
+          for version <- versions do
+            Map.update!(version, "fields", fn fields ->
+              Enum.map(fields, fn
+                %{"section" => "Landscape"} = field -> %{field | "section" => "Systems and data"}
+                field -> field
+              end)
+            end)
+          end
+        end)
+      end
+
+    assert inspect(old_types) =~ "Systems and data"
+
+    {:ok, zip} =
+      Archive.create_archive([], [], ctx.source,
+        intake_records: %{records | request_types: old_types}
+      )
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.request_types.errors == []
+    # "feed" and "request" are new to the target; its shipped types, which
+    # hold Landscape, are the file's and get no new version.
+    assert results.request_types.created == 2, inspect(results.request_types)
+    assert results.request_types.updated == 0, inspect(results.request_types)
+
+    {:ok, imported} = Types.get(ctx.target.id, ctx.target_admin, type.key)
+    {:ok, %{fields: [field]}} = Types.current_version(imported, ctx.target_admin)
+    assert field["section"] == "Landscape"
+
+    {:ok, target_types} = Types.list(ctx.target.id, ctx.target_admin)
+
+    for type <- target_types do
+      {:ok, versions} = Types.versions(type, ctx.target_admin)
+      refute inspect(Enum.map(versions, & &1.fields)) =~ "Systems and data"
+    end
+  end
+
   describe "a type whose version 1 differs between the tenants" do
     setup ctx do
       # The target's own `request` type, and a request on its version 1.

@@ -1,0 +1,275 @@
+---
+title: Specs
+section: Tenant administration
+order: 39
+summary: Keep a living specification of what happens today for each thing that flows between your systems, as plain sentences under topics, and see which of them pipeline tests prove.
+verified: "0.9.0"
+---
+
+A **spec** is the living specification of what something does today: a
+name, a summary of a sentence or two, and its **scenarios**, each one
+plain sentence about one thing it does. **Topics** hold the scenarios
+that belong together, such as **Create a quotation**. A
+scenario is linked to the pipeline tests that prove it, so the spec also
+says how much of it is shown to hold right now.
+
+[**Specs**](app:/specs) in the top navigation (**G W**) opens the list.
+The section has three tabs: **Specs**, [**Requests**](app:/work) and
+[**Tasks**](app:/work?list=tasks), each with a count (see
+[Requests](requests.md) and [Building a request and tasks](work.md)).
+Specs are part of every installation.
+
+A request does not yet change a spec. Today a spec is written and kept
+up to date by hand, or by the [assistant](assistant.md) and the
+[MCP tools](mcp.md), and a request is followed on its own page.
+
+## Naming a spec
+
+A spec is named for what flows, never for the systems: **Sales
+quotations**, **Customer master data**, **Text translation**. Systems
+join and leave over the years, and the name should still be right when
+they do. The systems that take part are linked to the spec instead, each
+with its role. Two specs of a tenant cannot have the same name, whatever
+its upper and lower case.
+
+## The list
+
+Each spec in the list shows its name, its summary, the systems that take
+part with their roles, how many scenarios it has, how many of them are
+**proven** and how many are **not proven**, and how many pipelines carry
+it out. Hover over **not proven** to see what stands behind the number:
+scenarios that are failing, not run, without a test or with a question.
+
+**Search** finds a spec by the words of its name, its summary, its
+systems and their roles, and the sentences of its scenarios; a spec is
+kept when it holds every word typed. The search stays in the page's
+address.
+
+**New spec** asks for the name, the summary and the topics, one on each
+line. Topics can be added later.
+
+## A spec's page
+
+A spec's page is laid out as a [request's page](requests.md) is. Under
+the name and the summary, a menu on the left holds the page's three
+sections, the section itself fills the middle, and a column on the right
+holds the facts about the spec. On a narrow window the menu becomes a
+list to pick from and the column moves under the section. The page's
+address keeps the section, so a link or a reload opens the same one.
+
+The column on the right is the same in every section, and nothing in it
+is changed there:
+
+- **Proof** says how many scenarios are proven, as a number and as a
+  bar. When some are not, it says how many, counts them by reason
+  (**Failing**, **Test not run**, **No test yet**, **Has a question**),
+  and the **Show only those** switch leaves just them in **What it
+  does**.
+- **Takes part** lists the systems, each linked to the
+  [system's page](systems.md) with its role under it.
+- **Built with** lists the pipelines and API definitions that carry the
+  spec out, each a link.
+- **Last changed** says when the spec itself was last changed.
+
+Something that was linked and has since been deleted stays under the
+name it had, marked **(removed)**, until it is unlinked.
+
+## Landscape
+
+The page opens on **Landscape**, counted by the systems that take part.
+A spec also holds its landscape, as a [request](requests.md) does: the
+flows between the systems it links to, each with where it starts, where
+it goes, a system in between that it passes and the pipeline that runs
+it, and the data that moves. A system takes part in one of six roles,
+and the role is what places it in the picture.
+
+**The picture** is drawn from that, never by hand. When the spec has
+flows, the systems that send are on the left, the flows inside
+Alternera, the systems they go to on the right, with the lines between
+them. A flow that no pipeline runs is drawn dashed and says **not
+built**. When the spec has no flows yet, the systems are boxes, the
+linked pipelines sit inside Alternera, and there are no lines, because
+nothing says which systems a pipeline connects.
+
+Under the picture:
+
+- **Takes part** is the table of the systems with their roles.
+- **Built with** is the table of the pipelines and API definitions.
+- **Flows** lists each flow: when it starts, its name with **Built** or
+  **Not built**, its path in words and its pipeline. Click a flow's name
+  to see each part of its path.
+- **Data that moves** lists what moves, from where to where, how
+  sensitive it is and a note.
+
+When reading, the last two show only when the spec has flows or data.
+All four are changed in Edit mode (see
+[Editing a spec](#editing-a-spec)).
+
+## What it does
+
+**What it does**, counted by its scenarios, holds the topics. While it
+is open, the menu lists the topics under it, each with how many of its
+scenarios are proven, such as **3 of 4**; click one to jump to it.
+
+Each topic is a heading that says the same count, over its scenarios as
+lines. A proven scenario has a check before its sentence and nothing
+more. One that is not proven has a mark of its own and says why after
+the sentence: **Failing**, **Test not run**, **No test yet** or **Has a
+question**. An open question shows under its line. Click a scenario to
+open it in place:
+
+- **Given**, **When** and **Then** are the precise form behind the
+  sentence: what holds before, what happens, what must hold after. A
+  second and later line of Given or Then reads **And**. All three are
+  optional; the sentence alone is a scenario.
+- **Open question** is what must be answered before the scenario can be
+  built or trusted. A scenario has at most one.
+- **Tests that prove it** lists the linked pipeline tests with their
+  pipeline, the latest outcome and when it ran. A test's name opens it on
+  its pipeline's **Tests** tab; see [Pipeline tests](pipeline-tests.md).
+
+**History**, in the menu and beside the name, shows what changed on the
+spec (see [History](#history)). **Request a change**, beside it when you
+are not editing, starts a [request](requests.md) that names this spec,
+for anyone who reads it: the request begins with the spec's landscape,
+and what it changes lands in the spec when it is built.
+
+## Proof
+
+A scenario's proof is worked out from its question and the latest stored
+result of each test linked to it. It is never set by hand.
+
+| The scenario says            | When                                                                 |
+| ---------------------------- | -------------------------------------------------------------------- |
+| **Has a question**           | The scenario has an open question. This wins over everything below.  |
+| **Failing**                  | The latest result of a linked test is a failure.                     |
+| A check, nothing more        | At least one linked test, and the latest result of each passed.      |
+| **Test not run**             | Linked tests, none failed, and at least one has never run.           |
+| **No test yet**              | No linked test that counts.                                          |
+
+An opened scenario says the same in full, such as **Proven by 2 tests**.
+
+Only enabled tests count. A disabled test stays in the list, marked
+**Disabled**, and proves nothing and fails nothing.
+
+## Editing a spec
+
+Every member of the tenant reads specs. A tenant admin or a test admin
+edits them, the same two roles that write pipeline tests; a log viewer
+has no **Edit** button.
+
+**Edit**, beside the name, turns the page into its editing form, and
+**Done** turns it back. The page's address keeps the mode, so a reload
+stays where you were, in the same section. Only while editing are the name and the summary
+changed where they stand (click them), and only then do the buttons
+below show. Three things are at hand without it, on an opened scenario:
+**Link a test**, **Ask a question** and **Edit** for that scenario.
+
+- **Topics.** In **What it does**, **Add a topic** is under the last
+  topic. The buttons
+  beside a topic's name add a scenario to it, rename it, move it up or
+  down and remove it. A topic is removed only when it has no scenarios:
+  move or remove them first, and the page says so when you try. On a
+  narrow page a topic's buttons fold into an **Actions** menu.
+- **Scenarios.** **Add a scenario** and, on an open scenario, **Edit**
+  show the whole scenario in one form: the sentence, the topic it sits
+  in, **Given** and **Then** as lines of their own (**Add a line** adds
+  one, the × beside a line removes it), **When**, and the open question.
+  Only the sentence is needed. Picking another topic moves the scenario
+  there, last; emptying the question clears it. The form is saved as a
+  whole: when something in it is refused, nothing of it is saved. While
+  editing, the buttons at the end of a scenario's line open that form,
+  move the scenario up or down within its topic, and remove it.
+- **Questions.** **Ask a question** on an open scenario is a shortcut to
+  the same question, **Change the question** rewrites it, and **It is
+  answered** clears it.
+- **Systems, pipelines and API definitions.** While editing, the
+  **Takes part** and **Built with** tables of **Landscape** get their
+  buttons; the column on the right stays as it is. **Link a system** asks
+  which system and its role here, one of the six a request's systems
+  have (**Sends**, **Receives**, **Sends and receives**, **Looked up**,
+  **In between** or **Takes part**) or **Not said**; the pencil beside a
+  linked system changes the role. **Link a pipeline** and **Link an API
+  definition** ask only which. In each, type part of the name and pick
+  it from the suggestions; only what is not linked yet is offered. A
+  pipeline can be linked to several specs.
+- **Flows.** On **Landscape**, **Add a flow** and the pencil on a flow
+  open the dialog a request has for a flow: its name, what sets it off,
+  what it does, where it starts (a system, Alternera itself, or no known
+  caller) and where it goes, a system in between that it comes through
+  or goes through, and its pipeline, found by typing its name. A flow
+  can name only systems the spec links to, so link the system first. The
+  bin removes the flow, after a question.
+- **Data.** **Add data** and the pencil on a row open the dialog for a
+  row of data that moves; the bin removes it, after a question.
+- **Tests.** **Link a test** on an open scenario suggests the tests of
+  the pipelines linked to the spec that are not on the scenario yet,
+  each named as its pipeline and the test, so link the pipeline first.
+- **Deleting.** **Delete this spec**, at the bottom of **What it does**
+  while editing, asks first. The spec
+  goes with its topics, scenarios and links; the systems, pipelines, API
+  definitions and tests stay.
+
+### Unlinking and removing
+
+Nothing is unlinked or removed on the first click. The × beside a
+system, a pipeline, an API definition or a scenario's test, and the bin
+on a scenario or a topic, open a question that says what goes: **Unlink**
+or **Remove** does it, **Cancel** changes nothing. The bin on a flow or a
+data row asks the same way. What is unlinked is
+itself never changed: the system, the pipeline, the API definition and
+the test stay as they are. Removing a scenario removes its sentence,
+what is written behind it and its links to tests.
+
+Specs travel between tenants in an export: tick them on the
+[**Export**](app:/export) page or take **Export all**, and
+[Import](import-export.md#specs) matches each by its name and its
+scenarios by their text.
+
+### Unlinking a system
+
+Unlinking a system also removes the flows that name it and the data rows
+that come from it or go to it. The question lists them first, and
+undoing the unlink in the [history](#history) puts them back.
+
+### Unlinking a pipeline
+
+Unlinking a pipeline also takes that pipeline's tests off the spec's
+scenarios, since only a test of a linked pipeline can prove one. The
+question then warns of it: it lists each scenario that has such a test,
+says how many tests come off it, and marks the ones that then have no
+test left with **Loses its proof**. **Unlink** does both in one step.
+
+## History
+
+The **History** section, also opened by **History** beside the name,
+lists every change to the spec, newest first: who made it, when, and what it was, with the wording
+before and after where there is wording. It covers the name and the
+summary, topics added, renamed, removed and put in another order,
+scenarios added, reworded, moved and removed, questions asked and
+answered, and systems, pipelines and API definitions linked and
+unlinked. What one save or one tool call changed is one entry. The
+latest 100 entries are shown.
+
+A change that came from building a request says so beside its time,
+**from the request** and the request's name, which opens the request.
+
+Which tests are linked to a scenario is not kept in the history, so
+linking a test or taking one off does not show there.
+
+**Undo this change**, for a tenant admin or a test admin, asks first and
+says what will be put back. It puts back only what that entry changed
+and leaves later changes alone: a reworded scenario reads as before, a
+removed scenario or topic comes back, an added one is removed, a link is
+restored or removed. The undo is a change of its own, made by you, and
+shows at the top of the history.
+
+Two things do not come back, and the page says so when they apply: a
+removed scenario returns without its links to tests, and a pipeline
+linked again does not get back the tests its unlinking took off
+scenarios. Link them again.
+
+An undo is refused when it no longer fits, and nothing is changed: the
+scenario was changed again since (undo the later change first), the
+topic a scenario sat in is gone, or what a link pointed at no longer
+exists. Creating the spec is not undone; delete the spec instead.

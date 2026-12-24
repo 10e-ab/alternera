@@ -20,7 +20,7 @@ defmodule Alternera.Intakes.Defaults do
 
   Each field's section is the tab of the request's page it is on
   (`Intakes.Form.sections/0`): who asks, why, what and by when on The
-  request; the systems, flows, APIs and volumes on Systems and data; how
+  request; the systems, flows, APIs and volumes on Landscape; how
   it connects, where it runs and what it breaks on Technical details.
   """
 
@@ -64,41 +64,41 @@ defmodule Alternera.Intakes.Defaults do
         f("dependencies", "Dependencies", "long_text", "The request",
           help: "Other projects, contracts or changes this waits for."
         ),
-        f("providing_system", "Providing system", "system", "Systems and data",
+        f("providing_system", "Providing system", "system", "Landscape",
           help:
             "The system the data comes from, when it is in the registry; name it under Business purpose otherwise."
         ),
-        f("consuming_system", "Consuming system", "system", "Systems and data",
+        f("consuming_system", "Consuming system", "system", "Landscape",
           help:
             "The system the data goes to, when it is in the registry; name it under Business purpose otherwise."
         ),
-        f("direction", "Direction", "single_choice", "Systems and data",
+        f("direction", "Direction", "single_choice", "Landscape",
           required: true,
           options: ["One way", "Both ways"]
         ),
-        f("initiating_side", "Initiating side", "single_choice", "Systems and data",
+        f("initiating_side", "Initiating side", "single_choice", "Landscape",
           options: ["The providing system sends", "The consuming system fetches", "Not decided"]
         ),
-        f("trigger", "Trigger", "single_choice", "Systems and data",
+        f("trigger", "Trigger", "single_choice", "Landscape",
           required: true,
           options: ["Request", "Event", "Schedule", "Manual"],
           help:
             "What starts a transfer: a request to an API (the usual case), an event, a schedule or a person."
         ),
-        f("schedule", "Schedule", "short_text", "Systems and data",
+        f("schedule", "Schedule", "short_text", "Landscape",
           required: true,
           help: "When it runs, for example every night at 02:00.",
           show_when: %{"field" => "trigger", "values" => ["Schedule"]}
         ),
-        f("frequency_volume", "Frequency and volume", "short_text", "Systems and data",
+        f("frequency_volume", "Frequency and volume", "short_text", "Landscape",
           required: true,
           help: "How often and how much, for example 500 orders a day, peaks of 50 a minute."
         ),
-        f("data_objects", "Data objects", "long_text", "Systems and data",
+        f("data_objects", "Data objects", "long_text", "Landscape",
           required: true,
           help: "The records that move (orders, customers, invoices) and the fields that matter."
         ),
-        f("data_classification", "Data classification", "single_choice", "Systems and data",
+        f("data_classification", "Data classification", "single_choice", "Landscape",
           required: true,
           options: [
             "Public",
@@ -136,7 +136,7 @@ defmodule Alternera.Intakes.Defaults do
           required: true,
           help: "The partner or application that will call the API."
         ),
-        f("consumer_system", "Consumer's system", "system", "Systems and data",
+        f("consumer_system", "Consumer's system", "system", "Landscape",
           help: "The consumer's system, when it is in the registry."
         ),
         f("technical_contact", "Technical contact", "short_text", "The request",
@@ -147,14 +147,14 @@ defmodule Alternera.Intakes.Defaults do
           help:
             "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
         ),
-        f("api_definition", "API", "api_definition", "Systems and data",
+        f("api_definition", "API", "api_definition", "Landscape",
           required: true,
           help: "The API the consumer needs."
         ),
         f("operations", "Operations needed", "long_text", "The request",
           help: "The operations or paths the consumer calls; all when blank."
         ),
-        f("expected_volume", "Expected volume", "short_text", "Systems and data",
+        f("expected_volume", "Expected volume", "short_text", "Landscape",
           help: "Calls per day and at peak."
         ),
         f("authentication", "Authentication", "single_choice", "Technical details",
@@ -188,7 +188,7 @@ defmodule Alternera.Intakes.Defaults do
       description:
         "Change what an existing pipeline does: a new field, a new rule, a new target.",
       fields: [
-        f("pipeline", "Flow to change", "pipeline", "Systems and data",
+        f("pipeline", "Flow to change", "pipeline", "Landscape",
           required: true,
           help: "The pipeline the change is about."
         ),
@@ -198,7 +198,7 @@ defmodule Alternera.Intakes.Defaults do
           help:
             "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
         ),
-        f("affected_system", "Affected system", "system", "Systems and data",
+        f("affected_system", "Affected system", "system", "Landscape",
           help: "The system most affected, when one is."
         ),
         f("breaking", "Breaks current consumers", "yes_no", "Technical details",

@@ -3677,6 +3677,8 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-page-grid .alternera-page-h2,
   .alternera-prose-card h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   .alternera-page-grid .alternera-page-h2 { margin: 28px 0 10px; }
+  /* A spec's topic: a real heading over its scenarios, not a card label. */
+  .alternera-page-grid .alternera-page-h2.alternera-spec-topic { font-size: 18px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; }
   .alternera-picture-head h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0; }
   .alternera-picture-head p { margin: 2px 0 0; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-picture-head .alternera-segmented { margin-left: auto; flex-shrink: 0; }

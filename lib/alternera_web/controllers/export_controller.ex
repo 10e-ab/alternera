@@ -14,6 +14,7 @@ defmodule AlterneraWeb.ExportController do
     Exporter,
     IntakeRecords,
     ResourceRecords,
+    SpecRecords,
     StepFiles,
     TenantResources,
     WorkRecords
@@ -27,6 +28,7 @@ defmodule AlterneraWeb.ExportController do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Recipes
   alias Alternera.Pipelines.Schema
+  alias Alternera.Specs.Spec
   alias Alternera.Testing.Test, as: TestResource
   alias Alternera.Testing.TestMasking
 
@@ -153,6 +155,8 @@ defmodule AlterneraWeb.ExportController do
   request types travel with every version of their fields, and the requests
   with their answers, history and links (`ExportImport.IntakeRecords`),
   their conversations, documents and tasks, and the alerts with them.
+  The specs travel with their scenarios, links and the tests that prove
+  them, by name (`ExportImport.SpecRecords`).
   Export all leaves nothing out to ask for.
   """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
@@ -174,8 +178,11 @@ defmodule AlterneraWeb.ExportController do
          {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
          {:ok, conversations} <- conversations(tenant_id),
          # The rules' settings always, the alerts with the requests (format 24).
-         {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true) do
-      intake_records = intake_records |> Map.merge(conversations) |> Map.merge(alerts)
+         {:ok, alerts} <- AlertRecords.export(tenant_id, alerts: true),
+         {:ok, specs} <- SpecRecords.export(tenant_id) do
+      intake_records =
+        intake_records |> Map.merge(conversations) |> Map.merge(alerts) |> Map.merge(specs)
+
       scope = MaskingAccess.scope(actor, tenant_id)
 
       tests
@@ -234,6 +241,11 @@ defmodule AlterneraWeb.ExportController do
   conversation and documents. A task, message or document on a record
   that is not ticked is not exported.
 
+  The specs travel by id as well (`specs[]`), each with its scenarios,
+  its links and the tests that prove its scenarios, all by name
+  (`SpecRecords.export/2` with `only:`); what a spec links to is exported
+  only when it is ticked itself.
+
   `groups[]` names the groups exported whole, gathered as Export all
   gathers them: `environments`, `variables`, `usage_plans`,
   `trusted_issuers` (only for a tenant admin, as the clients' JWT
@@ -272,7 +284,9 @@ defmodule AlterneraWeb.ExportController do
          {:ok, intake_records} <- selected_requests(tenant_id, groups, requests),
          {:ok, conversations} <-
            selected_conversations(tenant_id, requests, systems, people, groups),
-         {:ok, alerts} <- selected_alerts(tenant_id, groups) do
+         {:ok, alerts} <- selected_alerts(tenant_id, groups),
+         {:ok, specs} <- read_ids(Ash.Query.select(Spec, [:id]), ids.("specs"), actor, tenant_id),
+         {:ok, spec_records} <- selected_specs(tenant_id, specs) do
       sections = ids.("settings")
       scope = MaskingAccess.scope(actor, tenant_id)
 
@@ -287,7 +301,11 @@ defmodule AlterneraWeb.ExportController do
         variable_values: params["variable_values"] != "false",
         tenant_resources: resources,
         resource_records: records,
-        intake_records: intake_records |> Map.merge(conversations) |> Map.merge(alerts)
+        intake_records:
+          intake_records
+          |> Map.merge(conversations)
+          |> Map.merge(alerts)
+          |> Map.merge(spec_records)
       ]
 
       tests |> Archive.create_archive(pipelines, tenant, opts) |> send_archive(conn, tenant)
@@ -398,6 +416,12 @@ defmodule AlterneraWeb.ExportController do
       {:ok, %{}}
     end
   end
+
+  # The ticked specs, read as the actor above.
+  defp selected_specs(_tenant_id, []), do: {:ok, %{}}
+
+  defp selected_specs(tenant_id, specs),
+    do: SpecRecords.export(tenant_id, only: Enum.map(specs, & &1.id))
 
   defp read_ids(_resource, [], _actor, _tenant_id), do: {:ok, []}
 

@@ -78,7 +78,7 @@ defmodule AlterneraWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
-    :resources, :systems, :work, :alerts, :observatory, :docs, :settings or :admin; nil highlights none.
+    :resources, :systems, :specs, :alerts, :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -241,7 +241,7 @@ defmodule AlterneraWeb.Layouts do
       </div>
 
       <%!-- Where you go: the sections, each with its name. From xl every
-           one sits in the bar; between lg and xl Systems, Work and Resources
+           one sits in the bar; between lg and xl Systems, Specs and Resources
            move into More, and the Observatory up to 2xl; below lg the row folds into the menu
            the Menu button opens (`data-open` on `#main-nav-links`, `.alternera-nav-links` in
            app.css), and More goes with it. The links in the row are the
@@ -320,10 +320,10 @@ defmodule AlterneraWeb.Layouts do
             class="lg:max-xl:hidden"
           />
           <.nav_link
-            navigate={"/work" <> nav_query(@current_uri)}
-            active={@active_section == :work}
-            icon="hero-inbox-stack"
-            label="Work"
+            navigate={"/specs" <> nav_query(@current_uri)}
+            active={@active_section == :specs}
+            icon="hero-clipboard-document-check"
+            label="Specs"
             shortcut="G W"
             class="lg:max-xl:hidden"
           />
@@ -376,7 +376,7 @@ defmodule AlterneraWeb.Layouts do
           />
         </div>
 
-        <%!-- More: what the row has no room for. Systems, Work and
+        <%!-- More: what the row has no room for. Systems, Specs and
              Resources between lg and xl; the Observatory, when it is on,
              up to 2xl. --%>
         <.actions_menu
@@ -410,10 +410,10 @@ defmodule AlterneraWeb.Layouts do
               class="xl:hidden"
             />
             <.nav_link
-              navigate={"/work" <> nav_query(@current_uri)}
-              active={@active_section == :work}
-              icon="hero-inbox-stack"
-              label="Work"
+              navigate={"/specs" <> nav_query(@current_uri)}
+              active={@active_section == :specs}
+              icon="hero-clipboard-document-check"
+              label="Specs"
               in_menu
               palette={false}
               class="xl:hidden"
@@ -731,7 +731,7 @@ defmodule AlterneraWeb.Layouts do
   defp tenant_switcher?(_user), do: false
 
   # The sections More holds at some width; More is marked active on them.
-  defp more_sections, do: [:systems, :resources, :work, :observatory]
+  defp more_sections, do: [:systems, :resources, :specs, :observatory]
 
   attr :current_user, :map, required: true
   attr :current_scope, :map, default: nil

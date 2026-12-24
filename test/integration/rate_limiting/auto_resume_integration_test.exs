@@ -20,21 +20,23 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           authorize?: false
         )
 
-      top_of_a_fresh_second()
+      mode =
+        within_one_second(fn ->
+          # Fill up counter
+          for _ <- 1..10 do
+            RateLimitManager.increment_counter(tenant.id, :http, :second)
+          end
 
-      # Fill up counter
-      for _ <- 1..10 do
-        RateLimitManager.increment_counter(tenant.id, :http, :second)
-      end
+          # Flush pending casts before switching mode
+          :sys.get_state(server)
 
-      # Flush pending casts before switching mode
-      :sys.get_state(server)
-
-      # Switch to passthrough
-      RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
+          # Switch to passthrough
+          RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
+          RateLimitManager.get_mode(tenant.id, :http)
+        end)
 
       # Verify it's in passthrough mode
-      assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
+      assert mode == :passthrough
 
       # Expire counters immediately and trigger reset check
       RateLimitManager.expire_counters_for_test(tenant.id)
@@ -63,22 +65,25 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           authorize?: false
         )
 
-      top_of_a_fresh_second()
+      before_reset =
+        within_one_second(fn ->
+          # Fill up counter to exceed limit
+          for _ <- 1..5 do
+            RateLimitManager.increment_counter(tenant.id, :http, :second)
+          end
 
-      # Fill up counter to exceed limit
-      for _ <- 1..5 do
-        RateLimitManager.increment_counter(tenant.id, :http, :second)
-      end
+          # Manually set to passthrough (simulating rate limit trigger)
+          RateLimitManager.set_mode(tenant.id, :http, :passthrough, "5/second exceeded")
 
-      # Manually set to passthrough (simulating rate limit trigger)
-      RateLimitManager.set_mode(tenant.id, :http, :passthrough, "5/second exceeded")
+          # Flush pending casts
+          :sys.get_state(server)
 
-      # Flush pending casts
-      :sys.get_state(server)
+          {RateLimitManager.get_mode(tenant.id, :http),
+           RateLimitManager.get_counter(tenant.id, :http, :second)}
+        end)
 
       # Verify state before window reset
-      assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
-      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 5
+      assert before_reset == {:passthrough, 5}
 
       # Expire counters immediately and trigger reset check
       RateLimitManager.expire_counters_for_test(tenant.id)
@@ -111,28 +116,31 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           authorize?: false
         )
 
-      top_of_a_fresh_second()
+      modes =
+        within_one_second(fn ->
+          # Exhaust HTTP limit
+          for _ <- 1..10 do
+            RateLimitManager.increment_counter(tenant.id, :http, :second)
+          end
 
-      # Exhaust HTTP limit
-      for _ <- 1..10 do
-        RateLimitManager.increment_counter(tenant.id, :http, :second)
-      end
+          RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
 
-      RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
+          # Exhaust WebSocket limit
+          for _ <- 1..5 do
+            RateLimitManager.increment_counter(tenant.id, :websocket, :second)
+          end
 
-      # Exhaust WebSocket limit
-      for _ <- 1..5 do
-        RateLimitManager.increment_counter(tenant.id, :websocket, :second)
-      end
+          RateLimitManager.set_mode(tenant.id, :websocket, :passthrough, "5/second exceeded")
 
-      RateLimitManager.set_mode(tenant.id, :websocket, :passthrough, "5/second exceeded")
+          # Flush pending casts
+          :sys.get_state(server)
 
-      # Flush pending casts
-      :sys.get_state(server)
+          {RateLimitManager.get_mode(tenant.id, :http),
+           RateLimitManager.get_mode(tenant.id, :websocket)}
+        end)
 
       # Both should be in passthrough
-      assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
-      assert RateLimitManager.get_mode(tenant.id, :websocket) == :passthrough
+      assert modes == {:passthrough, :passthrough}
 
       # Expire counters immediately and trigger reset check
       RateLimitManager.expire_counters_for_test(tenant.id)
@@ -149,12 +157,22 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
     end
   end
 
-  # The per-second window is a wall-clock second: a test that fills it and
-  # then reads its count or its mode starts at the top of a fresh second, or
-  # the window can roll over (and the once-a-second check resume recording)
-  # before the read.
-  defp top_of_a_fresh_second do
+  # The per-second window is a wall-clock second, and once a second the
+  # manager resumes recording for a window that rolled over. So what fills
+  # a window and then reads its count or its mode has to happen inside one
+  # second: `fun` starts at the top of a fresh second and gives what it
+  # read, and is run again when the clock moved to the next second while
+  # it ran (a busy CI runner), since its reads may then be of a new window.
+  defp within_one_second(fun, tries \\ 5) do
     ms_into_second = rem(System.system_time(:millisecond), 1000)
     Process.sleep(1000 - ms_into_second + 5)
+    second = System.system_time(:second)
+    read = fun.()
+
+    cond do
+      System.system_time(:second) == second -> read
+      tries > 1 -> within_one_second(fun, tries - 1)
+      true -> flunk("the steps did not once fit inside one second in 5 tries")
+    end
   end
 end

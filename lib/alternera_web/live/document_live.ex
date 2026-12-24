@@ -96,7 +96,7 @@ defmodule AlterneraWeb.DocumentLive do
   end
 
   defp crumb(%{intake: %{id: id, title: title}}),
-    do: {[{"Work", "/work"}, {title, "/requests/#{id}?tab=documents"}], "Documents"}
+    do: {[{"Requests", "/work"}, {title, "/requests/#{id}?tab=documents"}], "Documents"}
 
   defp crumb(%{system: %{id: id, name: name}}),
     do: {[{"Systems", "/systems"}, {name, "/systems/#{id}?tab=documents"}], "Documents"}
@@ -104,7 +104,7 @@ defmodule AlterneraWeb.DocumentLive do
   defp crumb(%{person: %{id: id, name: name}}),
     do: {[{"People", "/people"}, {name, "/people/#{id}?tab=documents"}], "Documents"}
 
-  defp crumb(_document), do: {[{"Work", "/work"}], "Documents"}
+  defp crumb(_document), do: {[{"Specs", "/specs"}], "Documents"}
 
   @impl true
   def handle_event("inline_save", %{"field" => field, "value" => value}, socket)
@@ -154,7 +154,7 @@ defmodule AlterneraWeb.DocumentLive do
       static_changed?={@static_changed?}
       alerts_count={assigns[:alerts_count]}
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
-      active_section={if(@document && @document.intake_id, do: :work, else: :systems)}
+      active_section={if(@document && @document.intake_id, do: :specs, else: :systems)}
     >
       <div :if={@document} class="alternera-page" id="document-page">
         <% {items, last} = @crumb %>

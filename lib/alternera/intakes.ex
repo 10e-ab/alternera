@@ -25,11 +25,16 @@ defmodule Alternera.Intakes do
   `Intakes.Types` and `Intakes.Submissions` are the operations the Intake
   screen, the MCP tools, the assistant and the import share, run as the
   acting user under the resources' policies.
+
+  The boundary depends on `Specs`: a request may name the spec it changes
+  (`Intake.spec_id`), starts from that spec's landscape and writes its
+  changes back when it is built (`Changes.CopyFromSpec`,
+  `Changes.LandInSpec`). `Specs` does not depend on this boundary.
   """
 
   use Boundary,
     top_level?: true,
-    deps: [Alternera, Alternera.{Editing, Landscape, Pipelines, Proxy, Testing}],
+    deps: [Alternera, Alternera.{Editing, Landscape, Pipelines, Proxy, Specs, Testing}],
     exports: :all
 
   use Ash.Domain,

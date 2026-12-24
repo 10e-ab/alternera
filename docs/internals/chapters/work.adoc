@@ -135,7 +135,7 @@ people minutes; the Scope tab shows them under the estimate.
 
 === Where it shows
 
-`Live.Components.TasksPanel` is the one list: the Work page's **Tasks**
+`Live.Components.TasksPanel` is the one list: the **Tasks** tab of the Specs section (`WorkLive`)
 (scope `:all`, grouped Yours, The assistant's, Other people's), a
 request's **Tasks** section (`{:intake, id}`, with a Time column), a system's
 **Tasks** (`{:system, id}`) and a person's (`{:person, id, user_id}`,

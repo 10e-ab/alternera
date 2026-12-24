@@ -34,7 +34,7 @@ defmodule AlterneraWeb.HeaderLayoutTest do
           {"Tests", "G T"},
           {"Pipelines", "G P"},
           {"Systems", "G Y"},
-          {"Work", "G W"}
+          {"Specs", "G W"}
         ] do
       assert has_element?(view, ~s(#main-nav-links a[data-shortcut="#{shortcut}"]), label)
     end

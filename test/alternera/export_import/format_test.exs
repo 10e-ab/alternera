@@ -11,9 +11,9 @@ defmodule Alternera.ExportImport.FormatTest do
     # the records of the resource packages, version 19 the systems and
     # dismissed hosts, version 20 the rename of proxy users to clients,
     # versions 21 to 27 the context module, version 28 the usage plans,
-    # trusted issuers and clients' JWT subjects.
-    test "returns 28" do
-      assert Format.current_version() == 28
+    # trusted issuers and clients' JWT subjects, version 29 the specs.
+    test "returns 29" do
+      assert Format.current_version() == 29
     end
   end
 
@@ -44,7 +44,8 @@ defmodule Alternera.ExportImport.FormatTest do
       assert Format.supported?(26)
       assert Format.supported?(27)
       assert Format.supported?(28)
-      refute Format.supported?(29)
+      assert Format.supported?(29)
+      refute Format.supported?(30)
     end
 
     test "returns false for version 0" do
@@ -98,7 +99,7 @@ defmodule Alternera.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 28"
+      assert message =~ "This system supports up to version 29"
       assert message =~ "Please upgrade"
     end
 

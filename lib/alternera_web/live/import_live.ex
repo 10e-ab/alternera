@@ -39,7 +39,7 @@ defmodule AlterneraWeb.ImportLive do
 
   # The request types of an Export all file, and what an Export all with
   # work adds (`Importer`'s `:include_request_types`, `:include_work`,
-  # `:include_alerts` and `:include_alert_rules`): the Include assign and
+  # `:include_alerts`, `:include_alert_rules` and `:include_specs`): the Include assign and
   # option, the tick's value, its label, its hint and the groups of the
   # preview's `work_groups` it covers.
   @work_includes [
@@ -57,7 +57,10 @@ defmodule AlterneraWeb.ImportLive do
      "The alerts with their timelines, and the Solved before entries", [:alerts, :alert_entries]},
     {:include_alert_rules, "alert_rules", "Alert rules",
      "The watched rules' settings and your own rules; written only for a tenant admin",
-     [:alert_rules]}
+     [:alert_rules]},
+    {:include_specs, "specs", "Specs",
+     "The specs with their scenarios, links and the tests that prove them; written only for a tenant admin or a test admin",
+     [:specs]}
   ]
   @work_include_values Enum.map(@work_includes, &elem(&1, 1))
 
@@ -71,7 +74,8 @@ defmodule AlterneraWeb.ImportLive do
     {:conversation_files, "conversation_files", "Documents"},
     {:alerts, "alerts", "Alerts"},
     {:alert_entries, "alert_entries", "Solved before entries"},
-    {:alert_rules, "alert_rules", "Alert rules"}
+    {:alert_rules, "alert_rules", "Alert rules"},
+    {:specs, "specs", "Specs"}
   ]
 
   @impl true
@@ -107,6 +111,7 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_work, true)
       |> assign(:include_alerts, true)
       |> assign(:include_alert_rules, true)
+      |> assign(:include_specs, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -592,7 +597,8 @@ defmodule AlterneraWeb.ImportLive do
               include_request_types: @include_request_types,
               include_work: @include_work,
               include_alerts: @include_alerts,
-              include_alert_rules: @include_alert_rules
+              include_alert_rules: @include_alert_rules,
+              include_specs: @include_specs
             } %>
             <%= if tenant_groups != [] or file_work_groups != [] or Enum.any?([
                      has_tests,
@@ -946,7 +952,7 @@ defmodule AlterneraWeb.ImportLive do
                   do: {value, label, counts} %>
             <div :if={work_rows != []} id="import-work" class="mb-6">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                Requests, tasks and alerts
+                Requests, tasks, alerts and specs
               </h3>
               <table class="alternera-table alternera-table-compact text-xs">
                 <thead>
@@ -1737,7 +1743,8 @@ defmodule AlterneraWeb.ImportLive do
   # Request types, the requests with their conversations and tasks, and
   # the alerts: the importer writes them as the system actor, so no role
   # is checked here either. The alert rules need a tenant admin, which the
-  # importer checks: the preview warns and counts them skipped.
+  # importer checks: the preview warns and counts them skipped. So it is
+  # for the specs, which need a tenant admin or a test admin.
   def handle_event("toggle_include", %{"group" => group}, socket)
       when group in @work_include_values do
     {key, _value, _label, _hint, _groups} = List.keyfind(@work_includes, group, 1)

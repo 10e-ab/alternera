@@ -14,7 +14,7 @@ defmodule Alternera.Assistant.PageContextApiTest do
     prompt = PageContext.api_system_prompt(opts)
 
     assert prompt =~ "working with Ada"
-    assert prompt =~ "line in square brackets"
+    assert prompt =~ "text in square brackets"
     refute prompt =~ "Where the user is"
     refute PageContext.system_prompt(nil, opts) =~ "square brackets"
   end

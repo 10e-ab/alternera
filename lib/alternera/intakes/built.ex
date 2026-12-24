@@ -25,8 +25,7 @@ defmodule Alternera.Intakes.Built do
   alias Alternera.Pipelines.Releases
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
-
-  @failing [:failed, :stopped_matching, :answered_by_another, :error]
+  alias Alternera.Testing.PipelineTestVerdict
 
   @typedoc """
   One row of What was built: the object's `name`, its screen (`href`, nil
@@ -213,15 +212,15 @@ defmodule Alternera.Intakes.Built do
           {:passes | :fails | :not_run | :noted | :not_checked, String.t() | nil}
   def result(check, by_id) do
     outcomes = Enum.map(check["test_ids"] || [], &Map.get(by_id, &1, %{})[:outcome])
+    tests = PipelineTestVerdict.of(outcomes)
     verdict = check["verdict"]
 
     cond do
-      Enum.any?(outcomes, &(&1 in @failing)) -> {:fails, nil}
+      tests == :fails -> {:fails, nil}
       verdict != nil and check["holds"] == false -> {:fails, verdict}
       verdict != nil -> {:passes, verdict}
-      outcomes == [] -> {if(check["note"] != nil, do: :noted, else: :not_checked), nil}
-      Enum.all?(outcomes, &(&1 == :passed)) -> {:passes, nil}
-      true -> {:not_run, nil}
+      tests == :none -> {if(check["note"] != nil, do: :noted, else: :not_checked), nil}
+      true -> {tests, nil}
     end
   end
 
@@ -281,7 +280,7 @@ defmodule Alternera.Intakes.Built do
     %{
       count: length(tests),
       passed: Enum.count(outcomes, &(&1 == :passed)),
-      failing: Enum.count(outcomes, &(&1 in @failing)),
+      failing: Enum.count(outcomes, &PipelineTestVerdict.failing?/1),
       not_run: Enum.count(outcomes, &is_nil/1),
       pipeline_id: if(length(owners) == 1, do: hd(owners))
     }
