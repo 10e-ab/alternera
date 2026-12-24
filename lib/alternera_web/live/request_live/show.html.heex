@@ -396,17 +396,7 @@
                 href={href}
                 empty="No flows yet. Add one per thing Alternera does."
               />
-              <div class="alternera-page-add">
-                <.alternera_button
-                  id="scope-add-flow-button"
-                  variant="secondary"
-                  size="sm"
-                  phx-click="open_add"
-                  phx-value-kind="flow"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4" /> Add a flow
-                </.alternera_button>
-              </div>
+              <.page_add id="scope-add-flow-button" kind="flow">Add a flow</.page_add>
               <.add_flow_modal
                 id="scope-add-flow"
                 show={@adding == "flow"}
@@ -1041,112 +1031,28 @@
                 asks={@asks}
                 editable={editable}
               />
-              <div class="alternera-system-cards" id="request-system-cards">
-                <div
-                  :for={system <- systems}
-                  class="alternera-card alternera-system-card"
-                  id={"request-system-#{system.id}"}
-                >
-                  <%!-- The name beside the avatar; every other line below them,
-                       from the card's left edge. --%>
-                  <div class="flex items-center gap-2 mb-2">
-                    <.alternera_avatar for={system.system} shape={:square} size="sm" />
-                    <div class="min-w-0 grow">
-                      <.link
-                        :if={system.system}
-                        class="alternera-row-link"
-                        navigate={href.("/systems/#{system.id}")}
-                      >
-                        {system.name}
-                      </.link>
-                      <span :if={is_nil(system.system)}>{system.name}</span>
-                      <SpecMarks.change_badge
-                        change={SpecMarks.marks(@spec_marks, :systems)[system.id]}
-                        id={"request-system-#{system.id}-spec-change"}
-                      />
-                    </div>
-                    <%!-- Edit and remove at the card's top right. Remove takes
-                         the system off this request only. --%>
-                    <div :if={editable} class="alternera-system-card-actions">
-                      <button
-                        type="button"
-                        class="alternera-icon-btn"
-                        aria-label={"Edit #{system.name}"}
-                        title="Edit"
-                        phx-click="open_edit"
-                        phx-value-kind="system"
-                        phx-value-at={system.id}
-                        id={"edit-system-#{system.id}"}
-                      >
-                        <.icon name="hero-pencil-square" class="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        class="alternera-icon-btn"
-                        aria-label={"Remove #{system.name} from this request"}
-                        title="Remove from this request"
-                        phx-click="remove_system"
-                        phx-value-id={system.id}
-                        data-confirm={"Remove #{system.name} from this request?"}
-                        id={"remove-system-#{system.id}"}
-                      >
-                        <.icon name="hero-trash" class="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <div class="min-w-0">
-                    <%!-- The part is changed in the system's Edit modal. --%>
-                    <span
-                      id={"request-role-#{system.id}"}
-                      class="block text-sm text-gray-700 dark:text-gray-200"
-                    >
-                      {role_label(system.role)}
-                    </span>
-                    <small :if={system.system} class="block alternera-page-note">
-                      {AlterneraWeb.SystemsLive.Components.kind_label(system.system.kind)} · {AlterneraWeb.SystemsLive.Components.lifecycle_label(
-                        system.system.lifecycle
-                      )}
-                    </small>
-                    <div class="mt-2">
-                      <p
-                        :if={system.system && system.system.endpoints != []}
-                        class="alternera-page-note"
-                      >
-                        Reached at <code>{Enum.map_join(Enum.take(system.system.endpoints, 2), ", ", & &1.host_pattern)}</code>{if length(
-                                                                                                                                     system.system.endpoints
-                                                                                                                                   ) >
-                                                                                                                                     2,
-                                                                                                                                   do:
-                                                                                                                                     " and #{length(system.system.endpoints) - 2} more"}
-                      </p>
-                      <p class="alternera-page-note">
-                        Owner {if system.owner, do: system.owner.name, else: "not set"}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <p :if={systems == []} class="alternera-page-note" id="request-no-systems">
-                  No systems yet. Add the ones the data comes from and goes to.
-                </p>
-              </div>
-              <% free =
-                Enum.reject(@registry, fn s -> Enum.any?(@view.systems, &(&1["id"] == s.id)) end) %>
-              <div :if={editable} class="alternera-page-add">
-                <.alternera_button
-                  id="add-system"
-                  variant="secondary"
-                  size="sm"
-                  phx-click="open_add"
-                  phx-value-kind="system"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4" /> Add a system
-                </.alternera_button>
-              </div>
+              <.system_cards
+                id="request-system-cards"
+                row_id="request-system"
+                role_id="request-role"
+                empty_id="request-no-systems"
+                systems={systems}
+                href={&href.("/systems/#{&1}")}
+                editable={editable}
+              >
+                <:mark :let={system}>
+                  <SpecMarks.change_badge
+                    change={SpecMarks.marks(@spec_marks, :systems)[system.id]}
+                    id={"request-system-#{system.id}-spec-change"}
+                  />
+                </:mark>
+              </.system_cards>
+              <.page_add :if={editable} id="add-system" kind="system">Add a system</.page_add>
               <.add_system_modal
                 :if={editable}
                 id="request-add-system"
                 show={@adding == "system"}
-                free={free}
+                free={free_systems(@view.systems, @registry)}
                 systems_href={href.("/systems")}
                 error={@error}
                 system={@edit_at && Enum.find(systems, &(&1.id == @edit_at))}
@@ -1176,17 +1082,7 @@
                 remove_event="remove_flow"
                 href={href}
               />
-              <div :if={editable} class="alternera-page-add">
-                <.alternera_button
-                  id="add-flow"
-                  variant="secondary"
-                  size="sm"
-                  phx-click="open_add"
-                  phx-value-kind="flow"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4" /> Add a flow
-                </.alternera_button>
-              </div>
+              <.page_add :if={editable} id="add-flow" kind="flow">Add a flow</.page_add>
               <.add_flow_modal
                 :if={editable}
                 id="request-add-flow"
@@ -1220,17 +1116,7 @@
               />
               <%!-- The answers' heading under it is small: the gap a section
                    heading has above it keeps the two apart. --%>
-              <div :if={editable} class="alternera-page-add alternera-page-add-end">
-                <.alternera_button
-                  id="add-data"
-                  variant="secondary"
-                  size="sm"
-                  phx-click="open_add"
-                  phx-value-kind="data"
-                >
-                  <.icon name="hero-plus" class="h-4 w-4" /> Add a row
-                </.alternera_button>
-              </div>
+              <.page_add :if={editable} id="add-data" kind="data" last>Add a row</.page_add>
               <.add_data_modal
                 :if={editable}
                 id="request-add-data"

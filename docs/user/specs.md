@@ -58,7 +58,8 @@ list to pick from and the column moves under the section. The page's
 address keeps the section, so a link or a reload opens the same one.
 
 The column on the right is the same in every section, and nothing in it
-is changed there:
+is changed there. On **Landscape**, what you select in the picture is
+shown above it (see [Landscape](#landscape)).
 
 - **Proof** says how many scenarios are proven, as a number and as a
   bar. When some are not, it says how many, counts them by reason
@@ -66,7 +67,8 @@ is changed there:
   and the **Show only those** switch leaves just them in **What it
   does**.
 - **Takes part** lists the systems, each linked to the
-  [system's page](systems.md) with its role under it.
+  [system's page](systems.md) with its role under it. A system linked
+  without a role says **Takes part**.
 - **Built with** lists the pipelines and API definitions that carry the
   spec out, each a link.
 - **Last changed** says when the spec itself was last changed.
@@ -91,17 +93,30 @@ built**. When the spec has no flows yet, the systems are boxes, the
 linked pipelines sit inside Alternera, and there are no lines, because
 nothing says which systems a pipeline connects.
 
-Under the picture:
+A click on a box or a flow in the picture selects it, as on a
+[request](requests.md): what it connects to stays lit and the rest is
+dimmed, and a panel at the top of the right-hand column says what it
+is. For a system that is its role and the spec's flows it takes part
+in, under **Sends**, **Receives** and **Passes through it**, with
+**Open** to go to the system; for a flow, when it starts, its path and
+its pipeline. A system that has since been deleted has no **Open**: the
+panel says it has been removed. In the picture without flows a linked pipeline is selected
+the same way, and the panel opens the pipeline. Click it again, press
+Escape or close the panel to let go.
 
-- **Takes part** is the table of the systems with their roles.
-- **Built with** is the table of the pipelines and API definitions.
-- **Flows** lists each flow: when it starts, its name with **Built** or
-  **Not built**, its path in words and its pipeline. Click a flow's name
-  to see each part of its path.
+Under the picture, in a request's order:
+
+- **Systems in this spec** has a card for each system: its name, linked
+  to the [system's page](systems.md), its role, its kind and lifecycle,
+  where it is reached and who owns it.
+- **What happens, flow by flow** lists each flow: when it starts, its
+  name with **Built** or **Not built**, its path in words and its
+  pipeline. Click a flow's name to see each part of its path.
 - **Data that moves** lists what moves, from where to where, how
   sensitive it is and a note.
+- **Built with** is the table of the pipelines and API definitions.
 
-When reading, the last two show only when the spec has flows or data.
+When reading, the flows and the data show only when the spec has any.
 All four are changed in Edit mode (see
 [Editing a spec](#editing-a-spec)).
 
@@ -183,24 +198,32 @@ below show. Three things are at hand without it, on an opened scenario:
 - **Questions.** **Ask a question** on an open scenario is a shortcut to
   the same question, **Change the question** rewrites it, and **It is
   answered** clears it.
-- **Systems, pipelines and API definitions.** While editing, the
-  **Takes part** and **Built with** tables of **Landscape** get their
-  buttons; the column on the right stays as it is. **Link a system** asks
-  which system and its role here, one of the six a request's systems
-  have (**Sends**, **Receives**, **Sends and receives**, **Looked up**,
-  **In between** or **Takes part**) or **Not said**; the pencil beside a
-  linked system changes the role. **Link a pipeline** and **Link an API
-  definition** ask only which. In each, type part of the name and pick
-  it from the suggestions; only what is not linked yet is offered. A
-  pipeline can be linked to several specs.
-- **Flows.** On **Landscape**, **Add a flow** and the pencil on a flow
-  open the dialog a request has for a flow: its name, what sets it off,
+- **Systems.** While editing, **Add a system** under the cards of
+  **Landscape** opens the form a request has for a system: type part of the name of
+  one of the [systems](systems.md) the spec does not have yet and choose
+  it from the suggestions, and pick its role,
+  one of the six a request's systems have (**Sends**, **Receives**,
+  **Sends and receives**, **Looked up**, **In between** or **Takes
+  part**). The name is matched whole, in any case; when two systems
+  share it the form says so and adds neither, so give one of them
+  another name on [**Systems**](app:/systems) first. The pencil on a
+  system's card opens the same form to change
+  the role, and the bin takes the system off the spec, after a question
+  that says which flows and data rows go with it. The column on the
+  right stays as it is.
+- **Pipelines and API definitions.** While editing, the **Built with**
+  table gets its buttons. **Link a pipeline** and **Link an API
+  definition** ask which: type part of the name and pick it from the
+  suggestions; only what is not linked yet is offered. A pipeline can be
+  linked to several specs.
+- **Flows.** On **Landscape**, **Add a flow** under the flows and the
+  pencil on a flow open the dialog a request has for a flow: its name, what sets it off,
   what it does, where it starts (a system, Alternera itself, or no known
   caller) and where it goes, a system in between that it comes through
   or goes through, and its pipeline, found by typing its name. A flow
-  can name only systems the spec links to, so link the system first. The
+  can name only systems the spec has, so add the system first. The
   bin removes the flow, after a question.
-- **Data.** **Add data** and the pencil on a row open the dialog for a
+- **Data.** **Add a row** under the data and the pencil on a row open the dialog for a
   row of data that moves; the bin removes it, after a question.
 - **Tests.** **Link a test** on an open scenario suggests the tests of
   the pipelines linked to the spec that are not on the scenario yet,
@@ -213,8 +236,8 @@ below show. Three things are at hand without it, on an opened scenario:
 ### Unlinking and removing
 
 Nothing is unlinked or removed on the first click. The × beside a
-system, a pipeline, an API definition or a scenario's test, and the bin
-on a scenario or a topic, open a question that says what goes: **Unlink**
+pipeline, an API definition or a scenario's test, and the bin on a
+system's card, a scenario or a topic, open a question that says what goes: **Unlink**
 or **Remove** does it, **Cancel** changes nothing. The bin on a flow or a
 data row asks the same way. What is unlinked is
 itself never changed: the system, the pipeline, the API definition and

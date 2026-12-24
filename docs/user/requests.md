@@ -110,7 +110,8 @@ whoever you are and whatever its state. **The request** holds what was asked:
   as why it is needed and what should happen.
 - **Landscape**: the picture, drawn from the systems and flows on
   this tab, never by hand. **Systems in this request** are picked from the
-  [systems](systems.md) you already have; the part each plays (**Sends**,
+  [systems](systems.md) you already have, by name: in **Add a system**,
+  type part of the name and choose the system from the suggestions; the part each plays (**Sends**,
   **Receives**, **Sends and receives**, **Looked up**, **In between**,
   **Takes part**) is set in the system's form and decides where it sits
   in the picture: senders on the left, the rest on the right, and a system that
@@ -165,7 +166,8 @@ whoever you are and whatever its state. **The request** holds what was asked:
   For a system that is its part and the request's flows it takes part
   in, under **Sends**, **Receives** and **Passes through it**, with
   **Open** to go to the system; for a flow, when it starts, its
-  path and its pipeline. Click it again, press Escape or close the panel
+  path and its pipeline. A system that has since been deleted has no
+  **Open**: the panel says it has been removed. Click it again, press Escape or close the panel
   to let go. The picture on **Scope** works the same way.
   The picture opens fitted, all of it in view. Zoom with **+** and **−**
   in its corner, by holding Ctrl (Cmd on a Mac) and turning the wheel or

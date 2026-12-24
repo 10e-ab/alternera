@@ -28,8 +28,18 @@ defmodule AlterneraWeb.SpecsLive.Show do
   back; the page shows it in the open dialog, or as a flash when none is
   open. Every unlink and every removal asks first in one confirmation
   dialog; unlinking a pipeline also lists the scenarios its tests come off
-  (`Library.unlink_effect/5`). What a link dialog links is picked by typing
-  its name (`Alternera.Plugin.Editor.SuggestInput`), not from a select.
+  (`Library.unlink_effect/5`). What a link dialog links (a pipeline, an
+  API definition, a test) is picked by typing its name
+  (`Alternera.Plugin.Editor.SuggestInput`), not from a select.
+
+  **Landscape** is a request's Landscape, drawn with its components
+  (`RequestLive.Components`): the picture, where a click selects a box or
+  a chip and the rail shows it first (`picture_selection/1`); the systems
+  as cards (`system_cards/1`), added and edited in a request's dialog
+  (`add_system_modal/1`); the flows and the data in its tables and
+  dialogs. What a spec has of its own comes last: Built with. A change
+  to the request's Landscape belongs in those components, so that both
+  pages get it.
 
   A person reads **topic** where the code and the tools say `heading`: the
   page's own words say topic, and a refusal from the Library is reworded
@@ -50,6 +60,9 @@ defmodule AlterneraWeb.SpecsLive.Show do
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.SpecsLive.Components
 
+  alias Alternera.Landscape.Avatar
+  alias Alternera.Landscape.People
+  alias Alternera.Landscape.Systems
   alias Alternera.Specs.Library
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
@@ -64,7 +77,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     remove_heading open_scenario save_scenario move_scenario remove_scenario open_question
     save_question clear_question open_link save_link unlink confirm open_test save_test
     unlink_test add_line remove_line open_undo open_add open_edit add_flow add_data
-    remove_flow remove_data)
+    remove_flow remove_data add_system remove_system)
 
   # The page opens on the landscape, as a request does on its systems.
   @sections ~w(landscape does history)
@@ -91,6 +104,9 @@ defmodule AlterneraWeb.SpecsLive.Show do
      |> assign(:open, MapSet.new())
      |> assign(:history, nil)
      |> assign(:pipelines, [])
+     |> assign(:registry, nil)
+     |> assign(:deciders, %{})
+     |> assign(:picture_selected, nil)
      |> assign(:edit, false)
      |> assign(:only_unproven, false)
      |> assign(:section, @landing)
@@ -116,8 +132,39 @@ defmodule AlterneraWeb.SpecsLive.Show do
       |> assign(edit: wanted? and socket.assigns.can_edit, section: section, history: nil)
       |> load(id)
 
-    {:noreply, socket |> with_history() |> with_pipelines()}
+    {:noreply, socket |> with_history() |> with_pipelines() |> with_registry()}
   end
+
+  # The tenant's systems and who decides about each, as a request's page
+  # reads them: what a system's card says and what Add a system offers.
+  # Read once, on the landscape.
+  defp with_registry(%{assigns: %{view: %{}, section: "landscape", registry: nil}} = socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    registry =
+      case Systems.list(tenant_id, user) do
+        {:ok, systems} ->
+          systems
+
+        {:error, error} ->
+          Logger.error("Specs: failed to list the systems of #{tenant_id}: #{inspect(error)}")
+          []
+      end
+
+    deciders =
+      case People.deciders(tenant_id, user) do
+        {:ok, deciders} ->
+          deciders
+
+        {:error, error} ->
+          Logger.error("Specs: failed to read the deciders of #{tenant_id}: #{inspect(error)}")
+          %{}
+      end
+
+    assign(socket, registry: registry, deciders: deciders)
+  end
+
+  defp with_registry(socket), do: socket
 
   # The tenant's pipelines, `{id, name}`: what a flow's pipeline is named
   # by and picked from. Read once, on the landscape.
@@ -232,6 +279,25 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
     {:noreply, put_flash(socket, :error, "Only a tenant admin or a test admin can change specs.")}
   end
+
+  # A click on a box or chip of the picture selects it, as on a request's
+  # picture; a second click on it, its close button or Escape lets go.
+  def handle_event("select_on_picture", %{"id" => id} = params, socket) do
+    case Picture.select_intent(params) do
+      :toggle ->
+        {:noreply,
+         update(socket, :picture_selected, fn selected -> if selected == id, do: nil, else: id end)}
+
+      :clear ->
+        {:noreply, assign(socket, :picture_selected, nil)}
+
+      :ignore ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_picture_selection", _params, socket),
+    do: {:noreply, assign(socket, :picture_selected, nil)}
 
   def handle_event("change_form", %{"f" => params}, %{assigns: %{modal: :scenario}} = socket),
     do: {:noreply, assign(socket, :form, scenario_form(Map.put(params, "_checked", "true")))}
@@ -500,54 +566,64 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   # ── links ──────────────────────────────────────────────────────────
 
-  # With an `id` (a system already linked) the dialog changes its role.
-  defp write_event("open_link", %{"kind" => kind} = params, socket)
-       when is_map_key(@kinds, kind) do
+  # A pipeline or an API definition is picked by its name. A system is
+  # added in a request's own dialog (`add_system` below).
+  defp write_event("open_link", %{"kind" => kind}, socket)
+       when kind in ~w(pipeline api_definition) do
     kind = Map.fetch!(@kinds, kind)
-    linked = linked(socket.assigns.view, kind)
-    current = Enum.find(linked, &(&1.id == params["id"]))
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
 
     {choices, error} =
       case Choices.targets(tenant_id, user, kind) do
-        {:ok, choices} -> {offered(choices, linked, current), nil}
+        {:ok, choices} -> {offered(choices, linked(socket.assigns.view, kind)), nil}
         {:error, message} -> {[], message}
       end
-
-    form = %{"target" => "", "role" => (current && current.role) || ""}
 
     {:noreply,
      socket
      |> close_modal()
      |> assign(
        modal: {:link, kind},
-       editing: current && current.id,
        choices: choices,
-       form: to_form(form, as: :f),
+       form: to_form(%{"target" => ""}, as: :f),
        form_error: error
      )}
   end
 
-  defp write_event("save_link", %{"f" => params}, socket) do
-    {:link, kind} = socket.assigns.modal
-    opts = if kind == :system, do: [role: blank_to_nil(params["role"])], else: []
-    opts = Enum.reject(opts, fn {_key, value} -> is_nil(value) end)
-
-    # A role change names its system itself; a new link is picked by name.
-    picked =
-      case socket.assigns.editing do
-        nil -> pick(socket.assigns.choices, params["target"], kind_words(kind))
-        id -> {:ok, id}
-      end
-
-    case picked do
+  defp write_event("save_link", %{"f" => params}, %{assigns: %{modal: {:link, kind}}} = socket) do
+    case pick(socket.assigns.choices, params["target"], kind_words(kind)) do
       {:ok, target} ->
-        finish(call(socket, :link, [socket.assigns.view.spec.id, kind, target, opts]), socket)
+        finish(call(socket, :link, [socket.assigns.view.spec.id, kind, target, []]), socket)
 
       {:error, message} ->
         {:noreply, assign(socket, form_error: message, form: to_form(params, as: :f))}
     end
   end
+
+  # The request's dialog for a system (`RequestComponents.add_system_modal/1`):
+  # with `index` the part of a system already there is changed, else the
+  # system named (`RequestComponents.picked_system/2`) is added with its
+  # part. `Library.link/6` does both.
+  defp write_event("add_system", %{"index" => id, "system" => %{"role" => role}}, socket),
+    do: link_system(socket, id, role)
+
+  defp write_event("add_system", %{"system" => %{"role" => role} = system}, socket) do
+    %{view: view, registry: registry} = socket.assigns
+
+    case RequestComponents.picked_system(free_systems(view, registry), system["name"]) do
+      {:ok, id} -> link_system(socket, id, role)
+      {:error, message} -> {:noreply, assign(socket, :form_error, message)}
+    end
+  end
+
+  # No part came with it (the dialog always sends one; a hand-made event
+  # may not): the dialog stays open and says so.
+  defp write_event("add_system", _params, socket),
+    do: {:noreply, assign(socket, :form_error, "Pick the part it plays.")}
+
+  # A card's bin: the unlink, which asks first.
+  defp write_event("remove_system", %{"id" => id}, socket),
+    do: write_event("unlink", %{"kind" => "system", "id" => id}, socket)
 
   # Every unlink asks first; a pipeline's also says which scenarios lose
   # tests (`Library.unlink_effect/5`).
@@ -656,11 +732,13 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   # The request's dialogs: `editing` is the index of the row edited, as
   # the form sends it back, or nil for a new row.
-  defp write_event("open_add", %{"kind" => kind}, socket) when kind in ~w(flow data),
+  # A system's dialog opens the same way, `editing` then its id.
+  defp write_event("open_add", %{"kind" => kind}, socket) when kind in ~w(system flow data),
     do: {:noreply, socket |> close_modal() |> assign(modal: {:row, kind})}
 
-  defp write_event("open_edit", %{"kind" => kind, "at" => at}, socket) when kind in ~w(flow data),
-    do: {:noreply, socket |> close_modal() |> assign(modal: {:row, kind}, editing: at)}
+  defp write_event("open_edit", %{"kind" => kind, "at" => at}, socket)
+       when kind in ~w(system flow data),
+       do: {:noreply, socket |> close_modal() |> assign(modal: {:row, kind}, editing: at)}
 
   defp write_event("add_flow", %{"flow" => flow} = params, socket) do
     case LandscapeRows.added_flow(flow, socket.assigns.pipelines) do
@@ -740,6 +818,13 @@ defmodule AlterneraWeb.SpecsLive.Show do
   end
 
   # ── helpers ────────────────────────────────────────────────────────
+
+  defp link_system(socket, id, role),
+    do:
+      finish(
+        call(socket, :link, [socket.assigns.view.spec.id, :system, id, [role: role]]),
+        socket
+      )
 
   # A Library function as the acting user in the tenant.
   defp call(socket, function, args) do
@@ -891,12 +976,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
   defp linked(view, :pipeline), do: view.pipelines
   defp linked(view, :api_definition), do: view.api_definitions
 
-  # What the link dialog offers: what is not linked yet, or the one system
-  # whose role is changed.
-  defp offered(choices, _linked, %{id: id}),
-    do: Enum.filter(choices, fn {_name, choice} -> choice == id end)
-
-  defp offered(choices, linked, nil) do
+  # What the link dialog offers: what is not linked yet.
+  defp offered(choices, linked) do
     taken = MapSet.new(linked, & &1.id)
     Enum.reject(choices, fn {_name, id} -> id in taken end)
   end
@@ -980,9 +1061,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
   defp kind_words(:pipeline), do: "pipeline"
   defp kind_words(:api_definition), do: "API definition"
 
-  defp link_title({:link, :system}, id) when is_binary(id), do: "Change the system's role"
-  defp link_title({:link, kind}, _id), do: "Link #{article(kind)} #{kind_words(kind)}"
-  defp link_title(_modal, _id), do: "Link"
+  defp link_title({:link, kind}), do: "Link #{article(kind)} #{kind_words(kind)}"
+  defp link_title(_modal), do: "Link"
 
   defp article(:api_definition), do: "an"
   defp article(_kind), do: "a"
@@ -1238,37 +1318,75 @@ defmodule AlterneraWeb.SpecsLive.Show do
     href(assigns.tenant_query, "/specs/#{assigns.view.spec.id}", params)
   end
 
+  # The spec's systems as a request's page has its own
+  # (`RequestLive.Show.request_systems/3`): each with the registry's
+  # record (nil for a system since deleted, or while the registry is not
+  # read) and who decides about it. A system without a role is `other`.
+  defp systems(view, registry, deciders) do
+    by_id = Map.new(registry || [], &{to_string(&1.id), &1})
+
+    for system <- view.systems do
+      Map.merge(system, %{
+        system: Map.get(by_id, system.id),
+        owner: Map.get(deciders, system.id)
+      })
+    end
+  end
+
+  # The tenant's systems the spec does not have yet: what Add a system
+  # offers.
+  defp free_systems(view, registry) do
+    taken = MapSet.new(view.systems, & &1.id)
+    Enum.reject(registry || [], &(to_string(&1.id) in taken))
+  end
+
+  # What a click on the picture selected, for the rail's card
+  # (`RequestComponents.picture_selection/1`): a system or a flow as on a
+  # request, or, on the picture of a spec without flows, one of its
+  # linked pipelines.
+  defp selection(nil, _view, _systems, _tenant_query), do: nil
+
+  defp selection("pipeline-" <> id, %{flows: []} = view, _systems, tenant_query) do
+    case Enum.find(view.pipelines, &(to_string(&1.id) == id)) do
+      nil ->
+        nil
+
+      pipeline ->
+        %{
+          kind: :pipeline,
+          pipeline: pipeline,
+          href: if(pipeline.exists?, do: target_href(tenant_query, pipeline))
+        }
+    end
+  end
+
+  defp selection(id, view, systems, _tenant_query),
+    do: RequestComponents.picture_selected(id, systems, view.flows)
+
   # What `Picture.landscape/1` draws. With flows, the picture a request
   # draws from the same rows (`RequestComponents.picture/4`), its systems
   # as they are today rather than planned. Without flows nothing says which
   # system a pipeline reaches: the systems as boxes (the ones that send on
   # the left), the linked pipelines as chips in Alternera, and no lines.
-  defp picture(%{flows: []} = view, tenant_query) do
+  # A box or a chip is selected by a click, so none carries a link.
+  defp picture(%{flows: []} = view, systems, _tenant_query) do
     node = fn system ->
       %{
         id: system.id,
         name: system.name,
         badge: initials(system.name),
-        picture: nil,
-        owners: [],
-        sub: role_words(system.role),
-        href: if(system.exists?, do: target_href(tenant_query, system)),
+        picture: system.system && Avatar.of(system.system),
+        owners: Picture.owners_of(system.system),
+        sub: RequestComponents.role_label(system.role),
         planned: false
       }
     end
 
-    {left, right} = Enum.split_with(view.participants, &(&1.role in ~w(sends sends_receives)))
+    {left, right} = Enum.split_with(systems, &(&1.role in ~w(sends sends_receives)))
 
     chips =
       for pipeline <- view.pipelines do
-        %{
-          id: "pipeline-#{pipeline.id}",
-          name: pipeline.name,
-          planned: false,
-          href: if(pipeline.exists?, do: target_href(tenant_query, pipeline)),
-          from: [],
-          to: []
-        }
+        %{id: "pipeline-#{pipeline.id}", name: pipeline.name, planned: false, from: [], to: []}
       end
 
     %{
@@ -1282,12 +1400,12 @@ defmodule AlterneraWeb.SpecsLive.Show do
     }
   end
 
-  defp picture(view, tenant_query) do
+  defp picture(view, systems, tenant_query) do
     label = "The systems of #{view.spec.name} and how data moves between them"
 
     picture =
       RequestComponents.picture(
-        view.systems,
+        systems,
         view.flows,
         &href(tenant_query, "/systems/#{&1}"),
         label
@@ -1316,9 +1434,5 @@ defmodule AlterneraWeb.SpecsLive.Show do
   end
 
   # A system's role in words, as a request says it.
-  defp role_words(nil), do: "Not said"
   defp role_words(role), do: RequestComponents.role_label(role)
-
-  defp role_choices,
-    do: for({value, label, _hint} <- RequestComponents.role_options(), do: {label, value})
 end

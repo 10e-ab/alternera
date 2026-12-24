@@ -498,17 +498,21 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp write_event("add_system", %{"index" => id, "system" => %{"role" => role}}, socket),
     do: write_event("pick_role", %{"field" => id, "value" => role}, socket)
 
-  defp write_event("add_system", %{"system" => %{"id" => id, "role" => role}}, socket)
-       when id != "" do
-    systems = socket.assigns.view.systems
+  # The system is named in the dialog's picker, one of those the request
+  # does not have yet (`Components.picked_system/2`).
+  defp write_event("add_system", %{"system" => %{"role" => role} = system}, socket) do
+    %{view: %{systems: systems}, registry: registry} = socket.assigns
 
-    if Enum.any?(systems, &(&1["id"] == id)),
-      do: {:noreply, socket},
-      else: save(socket, %{systems: systems ++ [%{"id" => id, "role" => role}]}, "systems")
+    case picked_system(free_systems(systems, registry), system["name"]) do
+      {:ok, id} -> save(socket, %{systems: systems ++ [%{"id" => id, "role" => role}]}, "systems")
+      {:error, message} -> {:noreply, assign(socket, :error, message)}
+    end
   end
 
+  # No part came with it (the dialog always sends one; a hand-made event
+  # may not): the dialog stays open and says so.
   defp write_event("add_system", _params, socket),
-    do: {:noreply, assign(socket, :error, "Pick a system.")}
+    do: {:noreply, assign(socket, :error, "Pick the part it plays.")}
 
   defp write_event("remove_system", %{"id" => id}, socket),
     do:
@@ -1326,6 +1330,11 @@ defmodule AlterneraWeb.RequestLive.Show do
     |> put_flash(:error, message)
     |> push_navigate(to: SystemsComponents.href(socket.assigns.tenant_query, "/work"))
   end
+
+  # The tenant's systems the request does not have yet: what Add a system
+  # offers.
+  defp free_systems(systems, registry),
+    do: Enum.reject(registry, fn s -> Enum.any?(systems, &(&1["id"] == s.id)) end)
 
   defp load_registry(socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
