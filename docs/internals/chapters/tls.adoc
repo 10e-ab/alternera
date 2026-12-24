@@ -787,8 +787,8 @@ and anonymous pipes, never argv or a temporary file.
 
 === Session resumption
 
-Three TLS surfaces make three different choices: the outbound one for
-isolation between tenants, the two inbound ones because of an OTP detail.
+Four TLS surfaces make four different choices: the outbound one for
+isolation between tenants, the three inbound ones because of an OTP detail.
 
 Outbound dials never resume: `Proxy.Streaming.UpstreamTlsResumption`
 puts `session_tickets: :disabled` and `reuse_sessions: false` on the final
@@ -807,15 +807,19 @@ client certificate, and a dial that verifies could resume one made under
 check. The pools and HTTP/2 holders are keyed by tenant and client
 identity; resumption sat underneath those keys. Pooling keeps the cost to
 one full handshake per connection. The
-interception path also sets `:disabled`, and the secure ingress runs its own
-per-listener ticket machinery instead of the stock one. Both of the latter
-follow from the same fact: these listeners upgrade an already-accepted
-`:gen_tcp` socket, because the port decides what it is looking at from the
-first bytes. OTP's TCP-to-TLS upgrade creates only a session id tracker,
-never the ticket tracker that holds the stateless-ticket seed, and ticket
-calls against the missing tracker quietly degrade to "no ticket". Enabling a
-ticket mode through `:ssl.handshake/3` therefore looks configured and does
-nothing, so interception says `:disabled` rather than pretend.
+interception path also sets `:disabled`, and the secure ingress and the
+reverse TLS listener run their own per-listener ticket machinery instead
+of the stock one. All three follow from the same fact: these listeners
+upgrade an already-accepted `:gen_tcp` socket, the forward port because it
+decides what it is looking at from the first bytes, the reverse one because
+it picks the certificate after reading the ClientHello. OTP's TCP-to-TLS
+upgrade creates only a session id tracker, never the ticket tracker that
+holds the stateless-ticket seed, and ticket calls against the missing
+tracker quietly degrade to "no ticket". Enabling a ticket mode through
+`:ssl.handshake/3` therefore looks configured and does nothing, so
+interception says `:disabled` rather than pretend. Interception would gain
+the least from tickets: what a resumed handshake skips is the certificate
+exchange, and the leaves it mints are EC P-256, whose signature is cheap.
 
 The secure ingress needs resumption more than the others, since it
 terminates one TLS connection per relayed client connection and every dial
@@ -856,6 +860,67 @@ the socket, and the handshake pool's fair-share reclaim closes a pending
 socket in exactly that window: a failure on a socket that is gone falls
 back for that connection alone rather than switching resumption off for
 the node.
+
+The reverse TLS listener uses the same module, with a ticket key per site.
+A tracker's key is what encrypts its tickets, and OTP's ticket has no place
+for a server name, so a key per site is the only way to keep a ticket on
+the site that issued it: offered to another site, of the same tenant or
+another, it does not decrypt and the client gets a full handshake. The
+tracker goes onto the connection before `:ssl` reads the hello, so the
+listener has to know the site first. `SessionTickets.peek_server_name/2`
+reads the ClientHello off the accepted socket (handshake records until
+the `client_hello` message is whole, at most 65,536 bytes, within the
+handshake's 10 s), takes the server name from it with
+`Proxy.TlsHandshakeParser` and puts the bytes back with
+`:gen_tcp.unrecv/2` for `:ssl` to read again. `Listener.ticket_site/3`
+matches the name in `SiteCache` and hands `{listen_socket, site_id}` to
+`SessionTickets.handshake_hello/5`, which runs the paused handshake
+(`handshake: :hello`) on that site's tracker and says whether the
+connection has one. Waiting for the hello before the `:ssl` connection
+process exists puts work after it that used to run while the client made
+its hello, so `SessionTickets.prepare_hello/3` does the part that needs no
+site (option processing, the socket's options, the session-id tracker)
+before the name is read. A name that cannot be read (no SNI, a longer hello,
+bytes that are no handshake) or that matches no site gives a connection
+without tickets, and `:ssl` and the listener give the verdict on it as
+before; with resumption off nothing is read ahead.
+
+`SessionTickets.init_reverse_tracker/1`, called from the listener's
+`init/1` for `mode: :tls`, starts no tracker. It makes an ETS table, owned
+by the listener, and files it under the listen socket in a persistent
+term apart from the ingress's; the fallback latch is separate too, so a
+fallback at one door leaves the other resuming. A site's tracker is
+started on the site's first connection, in mode `:stateless` with no
+client certificate in the ticket, and filed in that
+table with `:ets.insert_new/2`: of two connections that start one at the
+same moment the second terminates its own and takes the first's. A table
+because sites come and go while the node runs and every
+`:persistent_term.put/2` of a changed term scans all processes. A tracker
+monitors the listen socket and dies with it, and the table goes with the
+listener, so a listener restart leaves no ticket usable. OTP supervises a
+tracker as `temporary`; one found dead on a site's next connection is
+replaced, with a warning, and its tickets are lost with its key. The
+tracker of a site that was deleted stays until the listener restarts.
+
+A site that asks for a client certificate does not resume at all.
+`Listener.continue_handshake/7` appends `SessionTickets.continue_options/2`,
+which is nothing for a site whose `client_certificate_options/1` came back
+empty and `session_tickets: :disabled` for every other one. OTP reads that
+option when it handles the offered pre-shared key and when it would mint a
+ticket, so such a site neither accepts a ticket nor issues one: a resumed
+handshake exchanges no certificate. The same option goes to a connection
+whose site, matched again from the hello `:ssl` parsed, is not the one its
+tracker belongs to (`Listener.site_tickets/3`; the site cache changed in
+between).
+
+The saving is the certificate exchange alone, the signature and its check,
+and the key exchange runs either way: a returning client's connect time
+fell by about two fifths with an RSA-2048 site certificate and about one
+fifth with an EC P-256 one when it was measured.
+`session_resumption: false` under `config :alternera, :reverse_proxy`
+(`ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION`) makes no table, and no
+licence gate applies. `server_session_tickets_amount: 1` holds here too,
+being `:ssl`'s own setting.
 
 Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
 early data is the only thing a replayed ticket could replay.

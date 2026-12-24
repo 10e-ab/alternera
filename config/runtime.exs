@@ -598,7 +598,20 @@ reverse_proxy_overrides =
         env_int.("ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS") ||
           env_int.("REVERSE_PROXY_ACCEPT_WORKERS"),
       do: {:accept_workers, val}
-    )
+    ),
+    case System.get_env("ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION") do
+      nil ->
+        nil
+
+      "true" ->
+        {:session_resumption, true}
+
+      "false" ->
+        {:session_resumption, false}
+
+      other ->
+        raise "ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION must be \"true\" or \"false\", got: #{inspect(other)}"
+    end
   ]
   |> Enum.reject(&is_nil/1)
 
