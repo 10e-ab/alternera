@@ -107,7 +107,7 @@ defmodule Alternera.Proxy.Streaming.Http1Head do
     case :binary.split(line, HeaderUtils.colon()) do
       [k, v] ->
         name = H1Grammar.trim_ows(k)
-        {name, HeaderUtils.downcase(name), H1Grammar.trim_ows(v)}
+        {name, HeaderUtils.entering_name(name), H1Grammar.trim_ows(v)}
 
       _ ->
         nil

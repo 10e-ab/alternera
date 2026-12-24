@@ -431,7 +431,7 @@ defmodule Alternera.Proxy.Streaming.MockResponseSteps do
   defp event_stream?(headers) do
     case header_value(headers, "content-type") do
       nil -> false
-      value -> value |> String.downcase() |> String.starts_with?("text/event-stream")
+      value -> value |> HeaderUtils.lower_value() |> String.starts_with?("text/event-stream")
     end
   end
 

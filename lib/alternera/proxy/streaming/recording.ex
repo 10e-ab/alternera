@@ -586,7 +586,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   defp response_content_encoding(decoded) do
     case Enum.filter(decoded, fn {k, _v} -> HeaderUtils.lower?(k, "content-encoding") end) do
       [{_k, v}] ->
-        value = v |> HeaderUtils.downcase() |> HeaderUtils.trim()
+        value = v |> HeaderUtils.lower_value() |> HeaderUtils.trim()
         if String.contains?(value, ","), do: nil, else: value
 
       _ ->
@@ -1239,7 +1239,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
     headers =
       Enum.reduce(regular, %{}, fn {name, value}, map ->
-        key = if lower?, do: name, else: HeaderUtils.downcase(name)
+        key = if lower?, do: name, else: HeaderUtils.entering_name(name)
         Map.update(map, key, value, &HeaderFold.join(key, &1, value))
       end)
 
@@ -2112,7 +2112,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   defp lower_name(name, names) do
     case names do
       %{^name => lower} -> lower
-      _ -> HeaderUtils.downcase(name)
+      _ -> HeaderUtils.entering_name(name)
     end
   end
 
@@ -2163,7 +2163,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   end
 
   defp split_path_and_query(path) do
-    case String.split(path, "?", parts: 2) do
+    case :binary.split(path, HeaderUtils.question()) do
       [p] -> {p, %{}}
       [p, q] -> {p, parse_query_string(q)}
     end

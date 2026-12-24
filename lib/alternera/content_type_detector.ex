@@ -69,13 +69,15 @@ defmodule Alternera.ContentTypeDetector do
   # rule covers `application/soap+xml`, `rss+xml` and `atom+xml`.
   defp json_or_xml_subtype?(content_type) do
     case content_type
-         |> String.split(";", parts: 2)
+         |> :binary.split(Alternera.HeaderUtils.pattern(:semicolon, ";"))
          |> hd()
          |> Alternera.HeaderUtils.trim()
-         |> String.split("/", parts: 2) do
+         |> :binary.split(Alternera.HeaderUtils.pattern(:slash, "/")) do
       ["application", subtype] ->
         subtype = Alternera.HeaderUtils.trim(subtype)
-        String.contains?(subtype, "json") or String.ends_with?(subtype, "+xml")
+
+        :binary.match(subtype, Alternera.HeaderUtils.pattern(:json, "json")) != :nomatch or
+          String.ends_with?(subtype, "+xml")
 
       _ ->
         false

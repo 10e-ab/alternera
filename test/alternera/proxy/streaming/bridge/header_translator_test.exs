@@ -262,9 +262,10 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslatorTest do
 
       assert {"te", "trailers"} in kept
 
-      # Case/whitespace-insensitive on the carve-out…
+      # Case/whitespace-insensitive on the carve-out's value (the name is
+      # the parsed list's, lower case already)…
       kept2 =
-        HeaderTranslator.h1_to_h2(request_line, [{"host", "h.test"}, {"TE", " Trailers "}], :http)
+        HeaderTranslator.h1_to_h2(request_line, [{"host", "h.test"}, {"te", " Trailers "}], :http)
 
       assert Enum.any?(kept2, fn {k, _} -> k == "te" end)
 
@@ -408,7 +409,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       decoded =
         HeaderTranslator.response_h1_to_h2(200, [
           {"content-length", "5"},
-          {"Content-Length", "10"},
+          {"content-length", "10"},
           {"content-type", "text/plain"}
         ])
 

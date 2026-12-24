@@ -1321,8 +1321,8 @@ defmodule Alternera.Proxy.SecureIngress do
       headers =
         Map.new(header_lines, fn line ->
           case String.split(line, ":", parts: 2) do
-            [k, v] -> {String.downcase(String.trim(k)), String.trim(v)}
-            [k] -> {String.downcase(String.trim(k)), ""}
+            [k, v] -> {Alternera.HeaderUtils.entering_name(String.trim(k)), String.trim(v)}
+            [k] -> {Alternera.HeaderUtils.entering_name(String.trim(k)), ""}
           end
         end)
 

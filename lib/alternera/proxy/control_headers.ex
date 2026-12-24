@@ -55,7 +55,7 @@ defmodule Alternera.Proxy.ControlHeaders do
   """
   @spec control?(term()) :: boolean()
   def control?(name) when is_binary(name) or is_atom(name) do
-    downcased = String.downcase(to_string(name), :ascii)
+    downcased = Alternera.HeaderUtils.entering_name(to_string(name))
     String.starts_with?(downcased, @prefix) and downcased not in @own
   end
 

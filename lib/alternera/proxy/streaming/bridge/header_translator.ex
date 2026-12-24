@@ -218,7 +218,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
       not Enum.all?(regular, fn {k, _v} -> H1Grammar.token?(k) end) ->
         {:error, :invalid_field_name}
 
-      not Enum.all?(regular, fn {k, _v} -> String.downcase(k) == k end) ->
+      not Enum.all?(regular, fn {k, _v} -> HeaderUtils.lower_case?(k) end) ->
         {:error, :uppercase_field_name}
 
       true ->
@@ -231,7 +231,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   (RFC 9113 §8.2.1). Pseudo-header names are not field names.
   """
   @spec field_name?(term()) :: boolean()
-  def field_name?(name), do: H1Grammar.token?(name) and String.downcase(name) == name
+  def field_name?(name), do: H1Grammar.token?(name) and HeaderUtils.lower_case?(name)
 
   # RFC 9113 §8.2.2: connection-specific fields are forbidden, and `te` may
   # carry only the value "trailers".
@@ -308,7 +308,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
       # component for non-CONNECT requests. `:authority` becomes the synthesized
       # `Host` header, so `attacker@internal.local` would reach the H1 upstream
       # as `Host: attacker@internal.local` — a host-confusion / routing vector.
-      is_binary(authority) and String.contains?(authority, "@") ->
+      is_binary(authority) and :binary.match(authority, HeaderUtils.at_sign()) != :nomatch ->
         {:error, :invalid_authority}
 
       # The grammar the HTTP/1.1 doors hold a `Host` value to
@@ -345,7 +345,8 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   # header-injection vector.
   defp validate_regular_fields(regular) do
     if Enum.any?(regular, fn {k, v} ->
-         forbidden_octet?(k) or String.contains?(k, ":") or invalid_field_value?(v)
+         forbidden_octet?(k) or :binary.match(k, HeaderUtils.colon()) != :nomatch or
+           invalid_field_value?(v)
        end) do
       {:error, :invalid_header_value}
     else
@@ -440,16 +441,12 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   defp maybe_prepend_host(a, filtered) when is_binary(a) and a != "", do: [{"host", a} | filtered]
   defp maybe_prepend_host(_a, filtered), do: filtered
 
-  # Drop hop-by-hop AND existing host (we re-synthesize from :authority), then
-  # lowercase names.
+  # Drop hop-by-hop AND existing host (we re-synthesize from :authority).
+  # `regular` passed `validate_request_pseudo/1` (the translator, the sole
+  # caller, runs it first): every name is lower case, taken as it is.
   defp filter_h2_to_h1_headers(regular) do
     hop_set = compute_hop_set(regular)
 
-    Enum.reject(regular, fn {k, _} ->
-      lower = String.downcase(k)
-      lower in hop_set or lower == "host"
-    end)
-    |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
     # Strip CR/LF/NUL-bearing names/values here too, so a caller that skips
     # `validate_request_pseudo/1` still can't leak an injection octet into the
     # H1 request. This is a SUBSET of the validator, not a replacement: it does
@@ -458,7 +455,10 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
     # `validate_request_pseudo/1` covers that case, and the sole caller
     # (`H2ToH1Translator`) validates first, so such a name can't reach the wire.
     # Mirrors the inline guard in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
-    |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+    regular
+    |> Enum.reject(fn {k, v} ->
+      k in hop_set or k == "host" or forbidden_octet?(k) or forbidden_octet?(v)
+    end)
     |> coalesce_cookies()
   end
 
@@ -499,8 +499,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   §8.2.2 connection-specific headers (`connection`, `keep-alive`,
   `transfer-encoding`, `upgrade`); `te` is dropped unless its value is
   exactly `"trailers"` (case-insensitively). Name matching is
-  case-insensitive (post-HPACK-decode names are lowercase on the wire,
-  but don't rely on it). Survivors keep their arrival order and original
+  case-insensitive (`HeaderUtils.lower?/2`: no name is lower-cased; the
+  list the door hands over passed `validate_request/1` and is lower case
+  already). Survivors keep their arrival order and original
   casing; pseudo-headers (`:method`, …) are never touched.
   """
   @spec scrub_h2_request_headers([h2_header_pair()]) :: [h2_header_pair()]
@@ -508,12 +509,10 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
     depth_header = ForwardCall.depth_header()
 
     Enum.reject(decoded, fn {k, v} ->
-      lower = String.downcase(k)
-
       cond do
-        String.starts_with?(lower, ":") -> false
-        lower in @h2_request_scrub or lower == depth_header -> true
-        lower == "te" -> not HeaderUtils.lower?(String.trim(v), "trailers")
+        match?(<<?:, _rest::binary>>, k) -> false
+        HeaderUtils.lower_in?(k, @h2_request_scrub) or HeaderUtils.lower?(k, depth_header) -> true
+        HeaderUtils.lower?(k, "te") -> not HeaderUtils.lower?(String.trim(v), "trailers")
         true -> false
       end
     end)
@@ -550,9 +549,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
 
     regular =
       h1_headers
+      # `h1_headers` is the door's list: `parsed.headers` and what the door
+      # adds to it, every name lower case already, taken as it is.
       |> Enum.reject(fn {k, v} ->
-        lower = String.downcase(k)
-
         cond do
           # Drop any field whose name/value carries CR/LF/NUL before it reaches
           # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict
@@ -567,7 +566,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
           # the only TE value permitted in an H2 request. Preserve `TE: trailers`
           # so the client's trailer intent survives the bridge (matching the
           # H2→H2 carve-out); drop any other TE value (which H2 forbids).
-          lower == "te" ->
+          k == "te" ->
             not HeaderUtils.lower?(String.trim(v), "trailers")
 
           # Drop any client-supplied colon-prefixed header (e.g. a literal
@@ -575,7 +574,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
           # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
           # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
           # stream — which on a shared holder can disrupt other tenants' streams.
-          String.starts_with?(lower, ":") ->
+          String.starts_with?(k, ":") ->
             true
 
           # Drop hop-by-hop and the Host header (replaced by :authority above).
@@ -589,10 +588,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
           # the request. Mirrors the H2-inbound direction (`h2_to_h1/2`), which
           # never stripped Accept-Encoding.
           true ->
-            lower in hop_set or lower == "host"
+            k in hop_set or k == "host"
         end
       end)
-      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     pseudo =
       [
@@ -620,7 +618,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   # than forward a poisoned one (an omitted `:authority` fails at most this one
   # stream; a poisoned one fails the whole shared connection).
   defp authority_pseudo(host) when is_binary(host) and host != "" do
-    if forbidden_octet?(host) or String.contains?(host, "@") do
+    if forbidden_octet?(host) or :binary.match(host, HeaderUtils.at_sign()) != :nomatch do
       []
     else
       [{":authority", host}]
@@ -652,10 +650,11 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
       # connection. A misbehaving H1 upstream can emit obs-folded / non-RFC 7230
       # values; RFC 9113 §8.2.1 forbids these octets and a strict H2 client
       # answers with a connection-level PROTOCOL_ERROR. Mirrors response_h2_to_h1.
+      # The names are an HTTP/1.1 upstream's parsed head: lower case already
+      # (`Http1Head.parse_header_lines_with_case/1`).
       |> Enum.reject(fn {k, v} ->
         forbidden_octet?(k) or forbidden_octet?(v) or not H1Grammar.token?(k)
       end)
-      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
       |> canonicalize_content_length()
 
     [{":status", Integer.to_string(status_code)} | regular]
@@ -749,7 +748,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
       |> Enum.reject(fn {k, v} ->
         forbidden_octet?(k) or forbidden_octet?(v) or not H1Grammar.token?(k)
       end)
-      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      |> Enum.map(fn {k, v} -> {HeaderUtils.entering_name(k), v} end)
 
     {status, h1}
   end
@@ -808,7 +807,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
         v
         |> String.split(",", trim: true)
         |> Enum.map(&String.trim/1)
-        |> Enum.map(&String.downcase/1)
+        |> Enum.map(&HeaderUtils.lower_value/1)
       end)
 
     MapSet.new([ForwardCall.depth_header() | @standard_hop_by_hop] ++ connection_values)

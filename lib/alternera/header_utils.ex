@@ -66,6 +66,38 @@ defmodule Alternera.HeaderUtils do
   defp ascii_down(_wide, text, _acc), do: String.downcase(text)
 
   @doc """
+  A header name's lower-case form, taken where the name enters in a
+  spelling nobody has settled yet: a line of a raw head, a head a step, a
+  mock or an answer wrote, an upstream's HTTP/2 head. `downcase/1` under a
+  name that says so.
+
+  This is the "once" of "a name is lower-cased once". A list that came
+  out of such a place (`parsed.headers`, an upstream's parsed response
+  head, an HTTP/2 list that passed `HeaderTranslator.validate_request/1`)
+  holds its names in lower case, and nothing after it calls this again:
+  it matches the names as they are, or compares a name spelled either way
+  with `lower?/2`.
+  """
+  @spec entering_name(binary()) :: binary()
+  def entering_name(name) when is_binary(name), do: downcase(name)
+
+  @doc """
+  A header value, a host, a scheme, a media type, a token (`keep-alive`,
+  `chunked`) or any other text that is not a header name, in lower case,
+  to compare it: `downcase/1` under a name that says it is not a header
+  name being lower-cased.
+  """
+  @spec lower_value(binary()) :: binary()
+  def lower_value(value) when is_binary(value), do: downcase(value)
+
+  @doc """
+  Whether `text` is its own lower-case form (`downcase(text) == text`):
+  the check an HTTP/2 field name is held to, which lower-cases nothing.
+  """
+  @spec lower_case?(binary()) :: boolean()
+  def lower_case?(text) when is_binary(text), do: downcase(text) == text
+
+  @doc """
   `String.downcase(text, :ascii)`, with `downcase/1`'s shortcuts: `A` to
   `Z` lower-cased and every other byte kept, a text without a capital
   handed back as it is.
@@ -129,6 +161,14 @@ defmodule Alternera.HeaderUtils do
   @doc "The search pattern for `\",\"`, compiled once (`crlf/0`)."
   @spec comma() :: :binary.cp()
   def comma, do: pattern(:comma, ",")
+
+  @doc "The search pattern for `\"?\"`, compiled once (`crlf/0`)."
+  @spec question() :: :binary.cp()
+  def question, do: pattern(:question, "?")
+
+  @doc "The search pattern for `\"@\"`, compiled once (`crlf/0`)."
+  @spec at_sign() :: :binary.cp()
+  def at_sign, do: pattern(:at_sign, "@")
 
   @doc """
   The search pattern for `text`, compiled once (`crlf/0`) and kept under

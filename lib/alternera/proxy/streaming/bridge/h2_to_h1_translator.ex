@@ -629,7 +629,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
     expects? =
       Enum.any?(h1_headers, fn {k, v} ->
         HeaderUtils.lower?(k, "expect") and
-          v |> String.downcase() |> String.contains?("100-continue")
+          v |> HeaderUtils.lower_value() |> String.contains?("100-continue")
       end)
 
     if expects? do
@@ -639,7 +639,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
       {true,
        Enum.reject(h1_headers, fn {k, v} ->
          HeaderUtils.lower?(k, "expect") and
-           v |> String.downcase() |> String.contains?("100-continue")
+           v |> HeaderUtils.lower_value() |> String.contains?("100-continue")
        end)}
     else
       {false, h1_headers}

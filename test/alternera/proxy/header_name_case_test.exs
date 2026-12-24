@@ -11,6 +11,12 @@ defmodule Alternera.Proxy.HeaderNameCaseTest do
   name of the head to find one. A request head was lower-cased about 300
   times that way before this test; it reads the proxy's sources and fails
   on a comparison of a lower-casing.
+
+  That shape is one of several, and the others are Credo's to find:
+  `Alternera.Credo.Check.ProxyLowerCasing` (`credo/checks/`) flags every
+  `String.downcase` and `HeaderUtils.downcase` in the sources that handle
+  a head, where a lower-casing is `HeaderUtils.entering_name/1` (a name,
+  where it enters) or `HeaderUtils.lower_value/1` (a value).
   """
 
   use ExUnit.Case, async: true
@@ -24,23 +30,19 @@ defmodule Alternera.Proxy.HeaderNameCaseTest do
     "lib/alternera/pipelines/runner.ex"
   ]
 
-  @comparison ~r/downcase(_ascii)?\(.*\)\s*(==|!=|in)\s|(==|!=)\s*(HeaderUtils|String)\.downcase\(/
+  @comparison ~r/(downcase(_ascii)?|entering_name|lower_value)\(.*\)\s*(==|!=|in)\s|(==|!=)\s*(HeaderUtils|String)\.(downcase|entering_name|lower_value)\(/
 
   # The comparisons that are not a header name looked for: each line as
   # written, with why it stands.
   @allowed [
-    # Whether a name IS lower case (HTTP/2 refuses one that is not).
-    {"proxy/streaming/bridge/header_translator.ex", "String.downcase(k) == k"},
-    {"proxy/streaming/bridge/header_translator.ex", "String.downcase(name) == name"},
-    {"proxy/streaming/body_rewrite.ex", "name == HeaderUtils.downcase(name)"},
     # Two hosts, neither known to be lower case.
     {"proxy/streaming/h2_holder_codec.ex",
-     "String.downcase(host) == String.downcase(client_host)"},
+     "HeaderUtils.lower_value(host) == HeaderUtils.lower_value(client_host)"},
     {"proxy/streaming/h2_holder_codec.ex",
-     "String.downcase(host) != String.downcase(client_host)"},
+     "HeaderUtils.lower_value(host) != HeaderUtils.lower_value(client_host)"},
     # A lookup by the lower-cased name in a map keyed that way.
     {"proxy/streaming/exchange_heads.ex",
-     "Map.get(before, HeaderUtils.downcase(to_string(name))) != text"},
+     "Map.get(before, HeaderUtils.entering_name(to_string(name))) != text"},
     # Its boundary may not use `HeaderUtils`; trailers only.
     {"proxy/streaming/h1_grammar.ex",
      "String.downcase(trim_ows(raw_name)) in @forbidden_trailer_fields"},

@@ -642,7 +642,7 @@ defmodule Alternera.Proxy.ReplayExecutor do
   end
 
   defp stripped_header?(name, http2?) do
-    downcased = String.downcase(to_string(name))
+    downcased = HeaderUtils.entering_name(to_string(name))
 
     # In HTTP/2 the host is carried by the :authority pseudo-header (Mint
     # sets it from the connection); a redundant "host" header is dropped.

@@ -551,7 +551,7 @@ defmodule Alternera.Proxy.Streaming.SpyInjection do
   # the body assertions evaluate against `<<>>`. Mirrors
   # `H1PoolForwarder.encoding_atom/1` / `H2HolderCodec`'s request-side map.
   defp encoding_atom(value) do
-    case value |> to_string() |> HeaderUtils.trim() |> HeaderUtils.downcase() do
+    case value |> to_string() |> HeaderUtils.trim() |> HeaderUtils.lower_value() do
       "identity" -> :identity
       "gzip" -> :gzip
       "x-gzip" -> :gzip

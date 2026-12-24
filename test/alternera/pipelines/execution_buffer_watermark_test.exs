@@ -96,6 +96,11 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
         :ok
 
       _not_yet when turns > 0 ->
+        # No row is this test's yet. One that a process another module left
+        # running put in after the setup emptied the table keeps the
+        # flusher on its short retry for as long as the row cannot be
+        # written, and the long timer waited for here never comes.
+        :ets.delete_all_objects(@table)
         Process.sleep(10)
         await_first_pass(pid, turns - 1)
 

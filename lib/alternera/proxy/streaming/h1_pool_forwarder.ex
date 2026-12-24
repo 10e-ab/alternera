@@ -4218,7 +4218,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       case :binary.split(line, HeaderUtils.colon()) do
         [k, _] ->
           name = HeaderUtils.trim(k)
-          Map.put_new(acc, HeaderUtils.downcase(name), name)
+          Map.put_new(acc, HeaderUtils.entering_name(name), name)
 
         _ ->
           acc
@@ -4332,7 +4332,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     cond do
       is_map_key(case_map, name) -> name
       is_map_key(known, name) -> Map.fetch!(known, name)
-      true -> HeaderUtils.downcase_ascii(name)
+      true -> HeaderUtils.entering_name(name)
     end
   end
 
@@ -4679,7 +4679,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # would instead evaluate matchers against the still-compressed bytes. The
   # wire body is forwarded verbatim regardless; this only affects inspection.
   defp encoding_atom(value) do
-    case HeaderUtils.downcase(value) do
+    case HeaderUtils.lower_value(value) do
       "gzip" -> :gzip
       "x-gzip" -> :gzip
       "deflate" -> :deflate
@@ -6123,7 +6123,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp connection_tokens(value) do
     value
     |> :binary.split(HeaderUtils.comma(), [:global])
-    |> Enum.map(&(&1 |> HeaderUtils.trim() |> HeaderUtils.downcase()))
+    |> Enum.map(&(&1 |> HeaderUtils.trim() |> HeaderUtils.lower_value()))
     |> Enum.reject(&(&1 == ""))
   end
 
@@ -6252,7 +6252,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp upgrade_from(upgrade, conn) when is_binary(upgrade) and is_binary(conn) do
     HeaderUtils.lower?(upgrade, "websocket") and
-      String.contains?(HeaderUtils.downcase(conn), "upgrade")
+      String.contains?(HeaderUtils.lower_value(conn), "upgrade")
   end
 
   # Match BFF's `websocket_upgrade?/1` (lines 290-298): a request only
@@ -11631,7 +11631,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp event_stream?(headers) do
     case header_value(headers, "content-type") do
       nil -> false
-      value -> value |> HeaderUtils.downcase() |> String.starts_with?("text/event-stream")
+      value -> value |> HeaderUtils.lower_value() |> String.starts_with?("text/event-stream")
     end
   end
 
@@ -12388,8 +12388,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # before the prefix match so the strip doesn't silently miss a header
   # that the decoded list dropped (which would let an `Expect:
   # 100-continue` survive on the wire even after we sent 100 inline).
+  #
+  # `name` is given in lower case (every caller passes a literal).
   defp strip_header_line(block, name) do
-    lower = HeaderUtils.downcase(name) <> ":"
+    lower = name <> ":"
     lower_len = byte_size(lower)
 
     block
@@ -12455,7 +12457,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp chunked_response?(resp_headers) do
     Enum.any?(resp_headers, fn {k, v} ->
       HeaderUtils.lower?(k, "transfer-encoding") and
-        String.contains?(HeaderUtils.downcase(v), "chunked")
+        String.contains?(HeaderUtils.lower_value(v), "chunked")
     end)
   end
 
@@ -12874,7 +12876,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp response_keep_alive?(headers, _status) do
     case Enum.find_value(headers, fn {k, v} ->
-           if k == "connection", do: HeaderUtils.downcase(v)
+           if k == "connection", do: HeaderUtils.lower_value(v)
          end) do
       "close" -> false
       _ -> true

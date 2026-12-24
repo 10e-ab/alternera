@@ -265,7 +265,7 @@ defmodule Alternera.Proxy.Streaming.H1ChunkedDecoder do
       case :binary.split(line, ":", [:global]) do
         [name, value | rest] ->
           full_value = Enum.join([value | rest], ":") |> String.trim()
-          [{String.downcase(String.trim(name)), full_value}]
+          [{Alternera.HeaderUtils.entering_name(String.trim(name)), full_value}]
 
         _ ->
           []

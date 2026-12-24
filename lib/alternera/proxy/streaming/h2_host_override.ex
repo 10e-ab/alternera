@@ -67,7 +67,7 @@ defmodule Alternera.Proxy.Streaming.H2HostOverride do
   def points_to_self?(authority) when is_binary(authority) do
     proxy_port = Defaults.server_port()
 
-    case String.split(authority, ":", parts: 2) do
+    case :binary.split(authority, Alternera.HeaderUtils.colon()) do
       [_host, port_str] -> match?({^proxy_port, ""}, Integer.parse(port_str))
       [_host_only] -> false
     end

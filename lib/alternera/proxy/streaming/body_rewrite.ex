@@ -1232,7 +1232,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
     lower? =
       Enum.all?(headers, fn {name, _value} ->
         name = to_string(name)
-        name == HeaderUtils.downcase(name)
+        HeaderUtils.lower_case?(name)
       end)
 
     if lower?, do: "content-type", else: "Content-Type"

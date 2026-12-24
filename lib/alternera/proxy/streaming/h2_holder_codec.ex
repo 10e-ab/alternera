@@ -3985,7 +3985,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp authority_host_only(authority) do
-    case String.split(authority, ":", parts: 2) do
+    case :binary.split(authority, HeaderUtils.colon()) do
       [host, _port] -> host
       [host] -> host
     end
@@ -4448,7 +4448,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # against still-compressed bytes. The wire body is forwarded verbatim
   # regardless; this only affects inspection.
   defp encoding_atom(value) do
-    case String.downcase(value) do
+    case HeaderUtils.lower_value(value) do
       "gzip" -> :gzip
       "x-gzip" -> :gzip
       "deflate" -> :deflate
@@ -6083,7 +6083,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       status == "206" ->
         Unheld.partial()
 
-      String.starts_with?(String.downcase(content_type || ""), "text/event-stream") ->
+      String.starts_with?(HeaderUtils.lower_value(content_type || ""), "text/event-stream") ->
         Unheld.event_stream(content_type)
 
       true ->
@@ -7075,7 +7075,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     original_regular_order =
       original_decoded
       |> Enum.reject(fn {k, _} -> String.starts_with?(k, ":") end)
-      |> Enum.map(fn {k, _} -> String.downcase(k) end)
+      |> Enum.map(fn {k, _} -> k end)
 
     pseudo ++ order_pipeline_headers(original_regular_order, req.headers || %{})
   end
@@ -7117,7 +7117,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # while working fine over HTTP/1.1. Downcase here, not in the validator.
   defp order_pipeline_headers(original_regular_order, mutated_headers) do
     mutated_headers =
-      Map.new(mutated_headers, fn {k, v} -> {String.downcase(to_string(k)), v} end)
+      Map.new(mutated_headers, fn {k, v} -> {HeaderUtils.entering_name(to_string(k)), v} end)
 
     {ordered_known, seen} =
       Enum.reduce(original_regular_order, {[], MapSet.new()}, fn key, {acc, seen} ->
@@ -7451,10 +7451,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
+  # `regular` is a decoded request's fields: the door refuses a request
+  # with a name that is not lower case (`HeaderTranslator.validate_request/1`,
+  # before anything reads it), and a step's names are lower-cased where its
+  # result becomes a decoded list (`order_pipeline_headers/2`). So the names
+  # are the lower-cased form, taken as they are, like `parsed.headers` on
+  # the HTTP/1.1 door.
   defp headers_list_to_map(regular) do
-    Enum.reduce(regular, %{}, fn {k, v}, acc ->
-      key = String.downcase(k)
-
+    Enum.reduce(regular, %{}, fn {key, v}, acc ->
       case Map.get(acc, key) do
         nil -> Map.put(acc, key, v)
         existing -> Map.put(acc, key, HeaderFold.join(key, existing, v))
@@ -7463,7 +7467,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp split_path_and_query(path) do
-    case String.split(path, "?", parts: 2) do
+    case :binary.split(path, HeaderUtils.question()) do
       [p] ->
         {p, %{}}
 
@@ -7483,7 +7487,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp query_string_of(path) do
-    case String.split(path, "?", parts: 2) do
+    case :binary.split(path, HeaderUtils.question()) do
       [_] -> ""
       [_, q] -> q
     end
@@ -7492,7 +7496,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp parse_host_port(authority, scheme) do
     default = if scheme == "https", do: 443, else: 80
 
-    case String.split(authority, ":", parts: 2) do
+    case :binary.split(authority, HeaderUtils.colon()) do
       [h] ->
         {h, default}
 
@@ -7825,7 +7829,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   defp answer_trailers(%{answer: %{} = answer}) do
     for {name, value} <- Map.get(answer, :trailers) || [],
-        do: {String.downcase(to_string(name)), to_string(value)}
+        do: {HeaderUtils.entering_name(to_string(name)), to_string(value)}
   end
 
   defp answer_trailers(_stop), do: []
@@ -8113,7 +8117,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   defp normalize_mock_headers(headers) when is_map(headers) or is_list(headers) do
     headers
-    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+    |> Enum.map(fn {k, v} -> {HeaderUtils.entering_name(to_string(k)), to_string(v)} end)
     |> Enum.reject(fn {k, _v} -> k in @mock_framing_headers end)
   end
 
@@ -8895,10 +8899,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     forbidden = H1Grammar.forbidden_trailer_fields()
     hop_set = HeaderTranslator.compute_hop_set(decoded)
 
-    Enum.reject(decoded, fn {k, _v} ->
-      lower = String.downcase(k)
-      lower in forbidden or lower in hop_set
-    end)
+    # `decoded` passed `HeaderTranslator.validate_trailers/1` before it was
+    # routed or queued: its names are lower case, matched as they are.
+    Enum.reject(decoded, fn {k, _v} -> k in forbidden or k in hop_set end)
   end
 
   # HEADERS on a stream id we already opened-and-closed (or an out-of-
@@ -10308,6 +10311,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             record_exchange: recording(state),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
+            # `decoded_headers` passed `HeaderTranslator.validate_request/1`
+            # in `do_open_holder_stream/8`, the only caller: every name is
+            # lower case, and the recorder takes them as they are.
+            request_names_lower?: true,
             # Same anchor the mock path uses: rule evaluation, spy dispatch and
             # acquiring the upstream stream all happen before this call, and
             # measuring from here would silently exclude them from what the
@@ -11725,9 +11732,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     case {client_target, authority_target(headers, default_scheme)} do
       {{client_host, client_port, _}, {host, port, scheme}} ->
-        if String.downcase(host) == String.downcase(client_host) and port == client_port,
-          do: {:error, :no_upstream},
-          else: {:ok, host, port, scheme}
+        if HeaderUtils.lower_value(host) == HeaderUtils.lower_value(client_host) and
+             port == client_port,
+           do: {:error, :no_upstream},
+           else: {:ok, host, port, scheme}
 
       _no_move ->
         {:error, :no_upstream}
@@ -11744,7 +11752,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     {host, port, scheme} = target
 
     cond do
-      String.downcase(host) != String.downcase(client_host) or port != client_port ->
+      HeaderUtils.lower_value(host) != HeaderUtils.lower_value(client_host) or port != client_port ->
         {:ok, host, port, scheme}
 
       scheme != client_scheme ->
@@ -12151,7 +12159,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # A port outside 1..65535 is no port: `Integer.parse/1` takes "-1", "0" and
   # "70000" alike, and the stream is refused rather than handed to a dial.
   defp parse_authority(authority, scheme) do
-    case String.split(authority, ":", parts: 2) do
+    case :binary.split(authority, HeaderUtils.colon()) do
       [host, port_str] ->
         case Integer.parse(port_str) do
           {port, ""} when port in 1..65_535 -> {host, port}

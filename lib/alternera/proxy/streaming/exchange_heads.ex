@@ -27,7 +27,7 @@ defmodule Alternera.Proxy.Streaming.ExchangeHeads do
 
     for {name, value} <- after_phase || %{},
         text = value_text(name, value),
-        Map.get(before, HeaderUtils.downcase(to_string(name))) != text,
+        Map.get(before, HeaderUtils.entering_name(to_string(name))) != text,
         do: {to_string(name), text}
   end
 
@@ -44,7 +44,7 @@ defmodule Alternera.Proxy.Streaming.ExchangeHeads do
     lowercase? = Keyword.get(opts, :lowercase_names, false)
 
     Enum.reduce(changes, headers, fn {name, value}, acc ->
-      wanted = HeaderUtils.downcase(name)
+      wanted = HeaderUtils.entering_name(name)
 
       {kept, found?} =
         Enum.flat_map_reduce(acc, false, fn {key, _old} = header, found? ->
@@ -67,7 +67,7 @@ defmodule Alternera.Proxy.Streaming.ExchangeHeads do
 
   defp index(headers) do
     Enum.reduce(headers, %{}, fn {name, value}, acc ->
-      lower = HeaderUtils.downcase(to_string(name))
+      lower = HeaderUtils.entering_name(to_string(name))
       Map.put_new(acc, lower, value_text(lower, value))
     end)
   end

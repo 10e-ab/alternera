@@ -2140,7 +2140,7 @@ defmodule Alternera.Proxy.Connect do
     # normalize_request_headers/1 semantics this replaced.
     normalized =
       Enum.reduce(headers, %{}, fn {k, v}, acc ->
-        Map.put(acc, String.downcase(to_string(k)), v)
+        Map.put(acc, HeaderUtils.entering_name(to_string(k)), v)
       end)
 
     %{request_data | headers: normalized}
@@ -2800,7 +2800,7 @@ defmodule Alternera.Proxy.Connect do
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
         if HeaderUtils.lower?(key, "transfer-encoding") do
-          String.downcase(value)
+          HeaderUtils.lower_value(value)
         end
       end)
 

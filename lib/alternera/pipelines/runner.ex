@@ -6345,7 +6345,7 @@ defmodule Alternera.Pipelines.Runner do
   end
 
   defp json_type?(type) when is_binary(type) do
-    type = String.downcase(type)
+    type = HeaderUtils.lower_value(type)
     String.contains?(type, "json") and not String.contains?(type, "ndjson")
   end
 
@@ -10032,7 +10032,7 @@ defmodule Alternera.Pipelines.Runner do
   defp json_type_write(type), do: [{content_type_header(), type}]
 
   defp json_content_type?(type) when is_binary(type),
-    do: String.contains?(String.downcase(type), "json")
+    do: String.contains?(HeaderUtils.lower_value(type), "json")
 
   defp json_content_type?(_none), do: false
 
