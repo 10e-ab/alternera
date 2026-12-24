@@ -87,6 +87,8 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
       `session_tickets: :disabled` at `:ssl.handshake_continue/3`, which
       makes OTP ignore an offered ticket and issue none
       (`continue_options/2`). A resumed handshake exchanges no certificate.
+      The listener gives such a site no tracker either, and no TLS 1.2
+      session reuse (`Listener.session_reuse_options/2`).
 
   What a resumed handshake saves is the certificate exchange, the signature
   and its check: more for an RSA site certificate than for an EC one (the
@@ -121,7 +123,9 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
 
   # The most a ClientHello may be for its server name to be read ahead of
   # the handshake; a longer one is left to `:ssl` and gets no tickets.
-  @max_peek_bytes 65_536
+  # A ClientHello with post-quantum key shares is under 2,000 bytes; one
+  # TLS record holds 16,384.
+  @max_peek_bytes 16_384
   @reverse_fallback_latch_key {__MODULE__, :fallback_latched, :reverse}
 
   defp trackers_key(:secure_ingress), do: @trackers_key
@@ -250,8 +254,7 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
         else
           # Another connection of the site got there first: one key per
           # site, so its tracker stands and this one goes.
-          _ =
-            Supervisor.terminate_child(:tls_server_session_ticket_sup.sup_name(:normal), tracker)
+          stop_tracker(tracker)
 
           case :ets.lookup(table, site) do
             [{^site, winner}] -> winner
@@ -263,10 +266,42 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
         fall_back({:tracker_start, reason}, :reverse)
         nil
     end
+  rescue
+    # The table went with its listener. That is no failure of the tracker,
+    # and the latch belongs to the listener that has started since.
+    ArgumentError -> nil
   catch
     kind, reason ->
       fall_back({:tracker_start, {kind, reason}}, :reverse)
       nil
+  end
+
+  defp stop_tracker(tracker) do
+    _ = :supervisor.terminate_child(:tls_server_session_ticket_sup.sup_name(:normal), tracker)
+    :ok
+  catch
+    # The supervisor went down with the ssl application.
+    :exit, _reason -> :ok
+  end
+
+  @doc """
+  Stops the trackers of a listener whose site `served?` no longer knows: a
+  site that was deleted or switched off would otherwise keep its tracker
+  until the listener restarts. The listener calls it on a timer.
+  """
+  @spec prune_site_trackers(:gen_tcp.socket(), (term() -> boolean())) :: :ok
+  def prune_site_trackers(listen_socket, served?) do
+    with %{^listen_socket => table} <- :persistent_term.get(@reverse_trackers_key, %{}) do
+      for {site, tracker} <- :ets.tab2list(table), not served?.(site) do
+        :ets.delete_object(table, {site, tracker})
+        stop_tracker(tracker)
+      end
+    end
+
+    :ok
+  rescue
+    # The table went with its listener.
+    ArgumentError -> :ok
   end
 
   @doc false
@@ -432,20 +467,18 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
   @spec peek_server_name(:gen_tcp.socket(), timeout()) :: {:ok, binary() | nil} | {:error, term()}
   def peek_server_name(tcp_socket, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
-    peek_hello(tcp_socket, <<>>, deadline)
+    peek_hello(tcp_socket, {<<>>, <<>>, <<>>}, deadline)
   end
 
-  defp peek_hello(tcp_socket, read, deadline) do
+  defp peek_hello(tcp_socket, state, deadline) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     case :gen_tcp.recv(tcp_socket, 0, remaining) do
       {:ok, data} ->
-        read = read <> data
-
-        case hello_progress(read) do
-          :more -> peek_hello(tcp_socket, read, deadline)
-          :complete -> put_back(tcp_socket, read, hello_server_name(read))
-          :unreadable -> put_back(tcp_socket, read, nil)
+        case hello_step(state, data) do
+          {:more, state} -> peek_hello(tcp_socket, state, deadline)
+          {:complete, read} -> put_back(tcp_socket, read, hello_server_name(read))
+          {:unreadable, read} -> put_back(tcp_socket, read, nil)
         end
 
       {:error, reason} ->
@@ -464,41 +497,82 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
     end
   end
 
-  @doc false
-  # Whether the bytes read so far hold a whole ClientHello: the handshake
-  # records' fragments, joined, start with a client_hello header and reach
-  # its length. `:unreadable` for anything else and for one over the limit.
-  @spec hello_progress(binary()) :: :more | :complete | :unreadable
-  def hello_progress(read) when byte_size(read) > @max_peek_bytes, do: :unreadable
+  # One read further into the ClientHello. The state is `{read, tail,
+  # hello}`: every byte read (to put back), the bytes after the last whole
+  # record, and the handshake records' fragments joined. Each byte is
+  # looked at once, so a client that sends its hello a byte at a time costs
+  # no more than one that sends it whole.
+  defp hello_step({read, tail, hello}, data) do
+    read = read <> data
 
-  def hello_progress(read) do
-    case handshake_fragments(read, <<>>) do
-      {_state, <<1, length::24, body::binary>>} when byte_size(body) >= length -> :complete
-      {:open, <<1, _length::24, _body::binary>>} -> :more
-      {:open, <<1, _partial_header::binary>>} -> :more
-      {:open, <<>>} -> :more
-      _not_a_client_hello -> :unreadable
+    if byte_size(read) > @max_peek_bytes do
+      {:unreadable, read}
+    else
+      case take_records(tail <> data, hello) do
+        {:open, tail, hello} ->
+          case hello_verdict(hello) do
+            :more -> {:more, {read, tail, hello}}
+            verdict -> {verdict, read}
+          end
+
+        {:closed, hello} ->
+          {if(hello_verdict(hello) == :complete, do: :complete, else: :unreadable), read}
+
+        :unreadable ->
+          {:unreadable, read}
+      end
     end
   end
 
-  # `:open` while the bytes end inside a handshake record or between two;
-  # `:closed` once something that is not a handshake record follows.
-  defp handshake_fragments(<<22, 3, _minor, length::16, rest::binary>>, acc) do
+  # The whole handshake records at the head of `bytes`, their fragments
+  # appended to `hello`. `:open` with what is left while the bytes end
+  # inside a record or between two, `:closed` once something that is not a
+  # handshake record follows.
+  #
+  # The first handshake message must be a client_hello (type 1), which its
+  # first byte says before the record is whole.
+  defp take_records(<<22, 3, _minor, _length::16, type, _rest::binary>>, <<>>) when type != 1,
+    do: :unreadable
+
+  # An empty handshake fragment is not allowed (RFC 8446 section 5.1), and
+  # a stream of them would be read without ever getting anywhere.
+  defp take_records(<<22, 3, _minor, 0::16, _rest::binary>>, _hello), do: :unreadable
+
+  defp take_records(<<22, 3, _minor, length::16, rest::binary>> = bytes, hello) do
     case rest do
-      <<fragment::binary-size(^length), more::binary>> ->
-        handshake_fragments(more, acc <> fragment)
-
-      partial ->
-        {:open, acc <> partial}
+      <<fragment::binary-size(^length), more::binary>> -> take_records(more, hello <> fragment)
+      _partial -> {:open, bytes, hello}
     end
   end
 
-  defp handshake_fragments(<<>>, acc), do: {:open, acc}
-  defp handshake_fragments(<<22>>, acc), do: {:open, acc}
-  defp handshake_fragments(<<22, 3>>, acc), do: {:open, acc}
-  defp handshake_fragments(<<22, 3, _minor>>, acc), do: {:open, acc}
-  defp handshake_fragments(<<22, 3, _minor, _length_byte>>, acc), do: {:open, acc}
-  defp handshake_fragments(_other, acc), do: {:closed, acc}
+  defp take_records(<<>> = bytes, hello), do: {:open, bytes, hello}
+  defp take_records(<<22>> = bytes, hello), do: {:open, bytes, hello}
+  defp take_records(<<22, 3>> = bytes, hello), do: {:open, bytes, hello}
+  defp take_records(<<22, 3, _minor>> = bytes, hello), do: {:open, bytes, hello}
+  defp take_records(<<22, 3, _minor, _length_byte>> = bytes, hello), do: {:open, bytes, hello}
+  defp take_records(_other, hello), do: {:closed, hello}
+
+  defp hello_verdict(<<1, length::24, body::binary>>) when byte_size(body) >= length,
+    do: :complete
+
+  defp hello_verdict(<<1, length::24, _body::binary>>) when length > @max_peek_bytes,
+    do: :unreadable
+
+  defp hello_verdict(<<1, _rest::binary>>), do: :more
+  defp hello_verdict(<<>>), do: :more
+  defp hello_verdict(_not_a_client_hello), do: :unreadable
+
+  @doc false
+  # Whether `read` holds a whole ClientHello: its handshake records'
+  # fragments, joined, start with a client_hello header and reach its
+  # length. `:unreadable` for anything else and for one over the limit.
+  @spec hello_progress(binary()) :: :more | :complete | :unreadable
+  def hello_progress(read) do
+    case hello_step({<<>>, <<>>, <<>>}, read) do
+      {:more, _state} -> :more
+      {verdict, _read} -> verdict
+    end
+  end
 
   @doc """
   The first step of the reverse listener's handshake, taken before the

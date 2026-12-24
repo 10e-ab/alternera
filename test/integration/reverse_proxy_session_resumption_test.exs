@@ -21,6 +21,7 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
 
   import Alternera.ReverseProxyTestHelpers
 
+  alias Alternera.Proxy.SiteCache
   alias X509.Certificate.Extension
 
   @moduletag :integration
@@ -39,11 +40,12 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
     open_host = unique_hostname("open")
     {open_certificate, _fixture} = create_server_certificate!(tenant, hostname: open_host)
 
-    create_reverse_site!(tenant,
-      hostname: open_host,
-      upstream_port: upstream.port,
-      server_certificate_id: open_certificate.id
-    )
+    open_site =
+      create_reverse_site!(tenant,
+        hostname: open_host,
+        upstream_port: upstream.port,
+        server_certificate_id: open_certificate.id
+      )
 
     # A second open site, of another tenant.
     other_tenant = create_reverse_tenant!()
@@ -68,9 +70,13 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
         server_certificate_id: mtls_certificate.id
       )
 
-    update_reverse_site!(mtls_site, %{client_certificate: :required, client_ca_pem: ca.pem})
+    mtls_site =
+      update_reverse_site!(mtls_site, %{client_certificate: :required, client_ca_pem: ca.pem})
 
     %{
+      open_site: open_site,
+      mtls_site: mtls_site,
+      ca: ca,
       upstream: upstream,
       tls_port: listeners.tls_port,
       open_host: open_host,
@@ -161,6 +167,91 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
            "the site that requires a client certificate served a client that sent none"
   end
 
+  # The site's own ticket, so its key is no obstacle: the site's setting is.
+  @tag capture_log: true
+  test "a ticket from before a site asked for a client certificate no longer opens it", ctx do
+    assert {:ok, first} = connect(ctx, ctx.open_host)
+    assert {:ok, %{status: 200}} = get(first, ctx.open_host)
+    ticket = await_ticket!()
+    :ssl.close(first)
+
+    update_reverse_site!(ctx.open_site, %{
+      client_certificate: :required,
+      client_ca_pem: ctx.ca.pem
+    })
+
+    :ok = SiteCache.refresh()
+
+    case connect(ctx, ctx.open_host, use_ticket: [ticket]) do
+      {:error, {:tls_alert, _alert}} ->
+        :ok
+
+      {:ok, socket} ->
+        refute resumed?(socket),
+               "a site that now requires a client certificate resumed an older ticket"
+
+        assert {:error, _reason} = get(socket, ctx.open_host)
+        :ssl.close(socket)
+    end
+
+    assert length(upstream_requests(ctx.upstream)) == 1
+  end
+
+  describe "TLS 1.2 session reuse" do
+    # A reused TLS 1.2 session exchanges no certificate either. The paused
+    # handshake names `verify` only at the continue, after OTP has decided
+    # on reuse, so the listener switches it off itself.
+    @tag capture_log: true
+    test "a site that requires a client certificate verifies every TLS 1.2 connection", ctx do
+      client = [
+        cert: ctx.client.der,
+        key: {:ECPrivateKey, X509.PrivateKey.to_der(ctx.client.key)}
+      ]
+
+      assert {:ok, first} = connect_tls12(ctx, ctx.mtls_host, client)
+      assert {:ok, %{status: 200}} = get(first, ctx.mtls_host)
+      session = session(first)
+      :ssl.close(first)
+
+      # The session is not reused while the certificate is still good...
+      assert {:ok, second} = connect_tls12(ctx, ctx.mtls_host, client ++ [reuse_session: session])
+      refute resumed?(second)
+      assert {:ok, %{status: 200}} = get(second, ctx.mtls_host)
+      :ssl.close(second)
+
+      # ...so it opens nothing once the certificate's CA has left the bundle.
+      other = new_ca("Replacement CA")
+      update_reverse_site!(ctx.mtls_site, %{client_ca_pem: other.pem})
+      :ok = SiteCache.refresh()
+
+      for offer <- [client ++ [reuse_session: session], [reuse_session: session]] do
+        case connect_tls12(ctx, ctx.mtls_host, offer) do
+          {:error, {:tls_alert, _alert}} ->
+            :ok
+
+          {:ok, socket} ->
+            refute resumed?(socket)
+            assert {:error, _reason} = get(socket, ctx.mtls_host)
+            :ssl.close(socket)
+        end
+      end
+
+      assert length(upstream_requests(ctx.upstream)) == 2
+    end
+
+    test "a site that asks for no client certificate still reuses a TLS 1.2 session", ctx do
+      assert {:ok, first} = connect_tls12(ctx, ctx.open_host)
+      assert {:ok, %{status: 200}} = get(first, ctx.open_host)
+      session = session(first)
+      :ssl.close(first)
+
+      assert {:ok, second} = connect_tls12(ctx, ctx.open_host, reuse_session: session)
+      assert resumed?(second)
+      assert {:ok, %{status: 200}} = get(second, ctx.open_host)
+      :ssl.close(second)
+    end
+  end
+
   # Early data is the only thing a replayed ticket could replay: a request
   # sent as 0-RTT with a ticket must never reach the site.
   test "a request sent as early data is not served", ctx do
@@ -177,19 +268,24 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
 
     early = build_h1_request("GET", "/early", [{"Host", ctx.open_host}])
 
-    # Whether the client holds back early data its ticket does not allow or
-    # the listener skips it, the handshake may complete; the request must
-    # not be served.
-    case connect(ctx, ctx.open_host, use_ticket: [ticket], early_data: early) do
-      {:error, _reason} ->
-        :ok
+    # OTP's client holds back early data its ticket does not allow, so the
+    # ticket is altered to claim an allowance, as a hostile client would
+    # alter it. The listener must reject the early data and serve nothing.
+    {:new_session_ticket, lifetime, age_add, nonce, opaque, extensions} = ticket.ticket
+    allowance = Map.put(extensions, :early_data, {:early_data_indication_nst, 16_384})
 
-      {:ok, socket} ->
-        assert {:error, _nothing_answered} =
-                 recv_http_response(%{transport: :ssl, socket: socket}, timeout: 500)
+    forged = %{
+      ticket
+      | ticket: {:new_session_ticket, lifetime, age_add, nonce, opaque, allowance}
+    }
 
-        :ssl.close(socket)
-    end
+    assert {:ok, socket} = connect(ctx, ctx.open_host, use_ticket: [forged], early_data: early)
+    assert_receive {:ssl, ^socket, {:early_data, :rejected}}, @timeout
+
+    assert {:error, _nothing_answered} =
+             recv_http_response(%{transport: :ssl, socket: socket}, timeout: 500)
+
+    :ssl.close(socket)
 
     assert ["GET / " <> _the_first_request] = upstream_requests(ctx.upstream)
   end
@@ -227,6 +323,30 @@ defmodule Alternera.Integration.ReverseProxySessionResumptionTest do
       ] ++ extra_ssl_opts,
       @timeout
     )
+  end
+
+  defp connect_tls12(ctx, host, extra_ssl_opts \\ []) do
+    :ssl.connect(
+      ~c"127.0.0.1",
+      ctx.tls_port,
+      [
+        versions: [:"tlsv1.2"],
+        verify: :verify_none,
+        server_name_indication: String.to_charlist(host),
+        alpn_advertised_protocols: ["http/1.1"],
+        mode: :binary,
+        active: false
+      ] ++ extra_ssl_opts,
+      @timeout
+    )
+  end
+
+  # What a TLS 1.2 client keeps of a session to offer it again.
+  defp session(socket) do
+    {:ok, [session_id: id, session_data: data]} =
+      :ssl.connection_information(socket, [:session_id, :session_data])
+
+    {id, data}
   end
 
   defp resumed?(socket) do

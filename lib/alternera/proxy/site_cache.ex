@@ -157,6 +157,16 @@ defmodule Alternera.Proxy.SiteCache do
   end
 
   @doc """
+  Is the site among the served ones? True when the table is not there to
+  ask, so that a caller that drops what belongs to sites no longer served
+  drops nothing then.
+  """
+  @spec served_site?(term()) :: boolean()
+  def served_site?(site_id) do
+    not table_exists?(@pool_sizes_table) or :ets.member(@pool_sizes_table, site_id)
+  end
+
+  @doc """
   The size of the HTTP/1.1 pool a site's own upstream is dialed from: the
   site's `upstream_pool_size`, or
   `Settings.Defaults.reverse_site_upstream_pool_size/0` when it sets none

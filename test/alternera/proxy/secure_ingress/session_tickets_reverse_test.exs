@@ -16,6 +16,7 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
   use ExUnit.Case, async: false
 
   alias Alternera.Proxy.SecureIngress.SessionTickets
+  alias Alternera.ReverseProxy.Listener
   alias Alternera.Test.MtlsFixtures
 
   @timeout 5_000
@@ -80,8 +81,8 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
   # handshake resumed and the ticket this connection was issued (nil for
   # none). The client keeps its tickets by hand: a ticket arrives as a
   # message, so nothing here waits on OTP's own store.
-  defp connect(ctx, ticket, wait_ms) do
-    offer = if ticket, do: [use_ticket: [ticket]], else: []
+  defp connect(ctx, ticket, wait_ms, extra \\ []) do
+    offer = if ticket, do: [use_ticket: [ticket]] ++ extra, else: extra
 
     {:ok, socket} =
       :ssl.connect(
@@ -183,6 +184,11 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
       assert {:prepared, _connection} =
                prepared = SessionTickets.prepare_hello(tcp, hello_opts, ctx.listen)
 
+      # The name is read and the bytes put back, as for any connection;
+      # the plain handshake then reads them.
+      assert {:ok, name} = SessionTickets.peek_server_name(tcp, @timeout)
+      assert name == List.to_string(ctx.sni)
+
       {:ok, hello_socket, _extensions, tickets} =
         SessionTickets.handshake_hello(tcp, hello_opts, @timeout, prepared, nil)
 
@@ -207,7 +213,9 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
     assert %{resumed: true, tickets: :tickets} = round_trip(ctx, true, ticket: ticket)
   end
 
-  test "a site that may not resume ignores a ticket another site issued", ctx do
+  # The ticket is the site's own and its tracker is on the connection, so
+  # only `session_tickets: :disabled` at the continue stands in its way.
+  test "a site that may not resume refuses a ticket its own key would open", ctx do
     assert %{resumed: false, ticket: %{} = ticket} = round_trip(ctx, true)
     assert %{resumed: false, ticket: nil} = round_trip(ctx, false, ticket: ticket)
   end
@@ -246,29 +254,108 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
     assert %{resumed: false, tickets: :tickets} = round_trip(ctx, true, ticket: ticket)
   end
 
-  test "a reverse ticket does not resume at the ingress door", ctx do
-    # The ingress keeps trackers of its own: with none started here its
-    # handshake is the plain one, whatever ticket the client offers.
-    assert %{resumed: false, ticket: %{} = ticket} = round_trip(ctx, true)
+  # Early data is refused by the server, not only left out of its tickets:
+  # a ticket altered to claim an allowance, as a hostile client would
+  # alter it, still gets its early data rejected.
+  test "early data sent on a ticket that claims to allow it is rejected", ctx do
+    assert %{ticket: %{ticket: new_session_ticket} = ticket} = round_trip(ctx, true)
+    {:new_session_ticket, lifetime, age_add, nonce, opaque, extensions} = new_session_ticket
+    allowance = Map.put(extensions, :early_data, {:early_data_indication_nst, 16_384})
+
+    forged = %{
+      ticket
+      | ticket: {:new_session_ticket, lifetime, age_add, nonce, opaque, allowance}
+    }
+
+    # `serve_ping/1` takes "ping" as the first four bytes: early data that
+    # got through would be read in its place and fail the server.
+    serve(ctx, true, "site-a")
+    assert {true, _ticket} = connect(ctx, forged, @timeout, early_data: "EVIL")
+    assert_receive {:ssl, _socket, {:early_data, :rejected}}, @timeout
+    assert_receive {:hello, :tickets, _extensions, _name}, @timeout
+  end
+
+  describe "the two doors" do
+    # The ingress door's handshake on this listener.
+    defp serve_ingress(ctx) do
+      spawn_link(fn ->
+        {:ok, tcp} = :gen_tcp.accept(ctx.listen, @timeout)
+
+        {:ok, socket} =
+          SessionTickets.handshake(
+            tcp,
+            ctx.site_opts ++ [versions: [:"tlsv1.3"], mode: :binary, active: false],
+            @timeout
+          )
+
+        serve_ping(socket)
+      end)
+    end
+
+    # Both doors issue tickets here, so a ticket that fails to resume fails
+    # on its key and on nothing else.
+    test "a ticket of one door does not resume at the other", ctx do
+      assert %{resumed: false, ticket: %{} = reverse_ticket} = round_trip(ctx, true)
+
+      # The ingress door's tracker, on the same listen socket.
+      :ok = SessionTickets.init_tracker(ctx.listen)
+      serve_ingress(ctx)
+      assert {false, %{} = ingress_ticket} = connect(ctx, reverse_ticket, @timeout)
+
+      serve_ingress(ctx)
+      assert {true, _ticket} = connect(ctx, ingress_ticket, @timeout)
+
+      assert %{resumed: false, tickets: :tickets} = round_trip(ctx, true, ticket: ingress_ticket)
+      assert %{resumed: true} = round_trip(ctx, true, ticket: reverse_ticket)
+    end
+  end
+
+  test "the trackers of sites no longer served are stopped", ctx do
+    round_trip(ctx, true, site: "site-a")
+    round_trip(ctx, true, site: "site-b")
+    %{"site-a" => kept, "site-b" => dropped} = SessionTickets.reverse_trackers(ctx.listen)
+
+    ref = Process.monitor(dropped)
+    assert :ok = SessionTickets.prune_site_trackers(ctx.listen, &(&1 == "site-a"))
+    assert_receive {:DOWN, ^ref, :process, ^dropped, _reason}, @timeout
+
+    assert SessionTickets.reverse_trackers(ctx.listen) == %{"site-a" => kept}
+    assert Process.alive?(kept)
+  end
+
+  # A handler of a listener that has gone must not switch resumption off
+  # for the one that replaced it.
+  test "a connection whose listener's table is gone gets no tickets and latches nothing", ctx do
+    table =
+      {SessionTickets, :trackers, :reverse}
+      |> :persistent_term.get()
+      |> Map.fetch!(ctx.listen)
 
     parent = self()
 
     spawn_link(fn ->
       {:ok, tcp} = :gen_tcp.accept(ctx.listen, @timeout)
+      hello_opts = [handshake: :hello, mode: :binary, active: false]
+      prepared = SessionTickets.prepare_hello(tcp, hello_opts, ctx.listen)
+      :ets.delete(table)
 
-      {:ok, socket} =
-        SessionTickets.handshake(
+      {:ok, hello_socket, _extensions, tickets} =
+        SessionTickets.handshake_hello(
           tcp,
-          ctx.site_opts ++ [versions: [:"tlsv1.3"], mode: :binary, active: false],
-          @timeout
+          hello_opts,
+          @timeout,
+          prepared,
+          {ctx.listen, "site-a"}
         )
 
-      send(parent, :ingress_handshake_done)
+      send(parent, {:tickets, tickets})
+      {:ok, socket} = :ssl.handshake_continue(hello_socket, ctx.site_opts, @timeout)
       serve_ping(socket)
     end)
 
-    assert {false, nil} = connect(ctx, ticket, @no_ticket_wait_ms)
-    assert_receive :ingress_handshake_done, @timeout
+    assert {false, nil} = connect(ctx, nil, @no_ticket_wait_ms)
+    assert_receive {:tickets, :no_tickets}, @timeout
+    refute SessionTickets.fallback_latched?(:reverse)
   end
 
   test "with resumption switched off the handshake is the plain one", ctx do
@@ -286,7 +373,10 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
     :ok = SessionTickets.init_reverse_tracker(ctx.listen)
     refute SessionTickets.reverse_available?(ctx.listen)
 
-    assert %{resumed: false, ticket: nil, tickets: :no_tickets} = round_trip(ctx, false)
+    # The site would resume: it is the listener that has no tickets.
+    serve(ctx, true, "site-a")
+    assert {false, nil} = connect(ctx, nil, @no_ticket_wait_ms)
+    assert_receive {:hello, :no_tickets, _extensions, _name}, @timeout
   end
 
   defp new_listener do
@@ -359,9 +449,24 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
       # An alert record, and a handshake record that holds a ServerHello.
       assert SessionTickets.hello_progress(<<21, 3, 3, 0, 2, 2, 40>>) == :unreadable
       assert SessionTickets.hello_progress(<<22, 3, 3, 0, 4, 2, 0, 0, 0>>) == :unreadable
-      # A hello that announces more than is ever read ahead.
-      oversized = <<22, 3, 3, 0xFF, 0xFF, 1, 1, 0, 0>> <> :binary.copy(<<0>>, 70_000)
+      # A hello that announces more than is ever read ahead, and one that
+      # is longer than that.
+      assert SessionTickets.hello_progress(<<22, 3, 3, 0, 4, 1, 1, 0, 0>>) == :unreadable
+      oversized = <<22, 3, 3, 0xFF, 0xFF, 1, 0, 0x40, 0>> <> :binary.copy(<<0>>, 17_000)
       assert SessionTickets.hello_progress(oversized) == :unreadable
+      # An empty handshake record, which could be repeated without end.
+      assert SessionTickets.hello_progress(<<22, 3, 3, 0, 0>>) == :unreadable
+      assert SessionTickets.hello_progress(<<22, 3, 3, 0, 1, 1, 22, 3, 3, 0, 0>>) == :unreadable
+    end
+
+    # A hello may be cut into records of any size: one byte each here.
+    test "a hello in many small records is read whole", ctx do
+      <<22, 3, _minor, _length::16, message::binary>> = client_hello(ctx.sni)
+      records = for <<byte <- message>>, into: <<>>, do: <<22, 3, 3, 1::16, byte>>
+
+      assert SessionTickets.hello_progress(records) == :complete
+      tcp = raw_client(ctx, [records])
+      assert SessionTickets.peek_server_name(tcp, @timeout) == {:ok, List.to_string(ctx.sni)}
     end
 
     test "a hello that arrives in pieces is read whole and put back", ctx do
@@ -392,6 +497,31 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsReverseTest do
       :gen_tcp.close(client)
       assert SessionTickets.peek_server_name(tcp, @timeout) == {:error, :closed}
     end
+  end
+
+  # The site matched from the hello `:ssl` parsed has the last word: a
+  # connection that carries another site's tracker gets no tickets.
+  test "Listener.site_tickets/3 gives tickets only to the site whose tracker is on the connection" do
+    assert Listener.site_tickets(:tickets, {:listen, "site-a"}, %{site_id: "site-a"}) == :tickets
+
+    assert Listener.site_tickets(:tickets, {:listen, "site-a"}, %{site_id: "site-b"}) ==
+             :no_tickets
+
+    assert Listener.site_tickets(:tickets, nil, %{site_id: "site-a"}) == :no_tickets
+
+    assert Listener.site_tickets(:no_tickets, {:listen, "site-a"}, %{site_id: "site-a"}) ==
+             :no_tickets
+  end
+
+  test "Listener.session_reuse_options/2 lets only a site without client certificates reuse" do
+    both = [versions: [:"tlsv1.3", :"tlsv1.2"]]
+    assert Listener.session_reuse_options(true, both) == [reuse_sessions: true]
+    assert Listener.session_reuse_options(false, both) == []
+    # OTP refuses the option when TLS 1.2 is not among the versions.
+    assert Listener.session_reuse_options(true, versions: [:"tlsv1.3"]) == []
+    # A policy that names no versions leaves OTP's own, TLS 1.2 among them.
+    assert Listener.session_reuse_options(true, []) == [reuse_sessions: true]
+    assert Listener.session_reuse_options(false, []) == []
   end
 
   test "continue_options/2 switches tickets off unless both sides allow them" do

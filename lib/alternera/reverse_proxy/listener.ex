@@ -57,9 +57,11 @@ defmodule Alternera.ReverseProxy.Listener do
   has to be on the connection before `:ssl` reads the hello, so the handler
   first reads the server name off the socket itself
   (`SessionTickets.peek_server_name/2`, which puts the bytes back). A site
-  that asks for a client certificate does not resume at all: it passes
-  `session_tickets: :disabled` at the continue, because a resumed handshake
-  exchanges no certificate.
+  that asks for a client certificate does not resume at all, because a
+  resumed handshake exchanges no certificate: it gets no tracker, passes
+  `session_tickets: :disabled` at the continue, and reuses no TLS 1.2
+  session either (`reuse_sessions: false` in the hello's options, turned
+  back on at the continue for the other sites only).
 
   The SNI-matched site is pinned for FR-003 by construction — the entry
   resolved at hello time is handed directly to the ingress. Post-handshake,
@@ -87,6 +89,8 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000
+  # How often the ticket trackers of sites no longer served are dropped.
+  @ticket_tracker_prune_ms :timer.minutes(10)
   @accept_timeout_ms 5_000
 
   # ── Supervision API ──────────────────────────────────────────────────
@@ -142,7 +146,10 @@ defmodule Alternera.ReverseProxy.Listener do
         # listen socket; OTP starts none for a socket it did not open.
         # Never raises: without it every handshake is a full one.
         # The table of per-site trackers is owned by this process.
-        if mode == :tls, do: SessionTickets.init_reverse_tracker(listen_socket)
+        if mode == :tls do
+          SessionTickets.init_reverse_tracker(listen_socket)
+          schedule_ticket_tracker_prune()
+        end
 
         state = %{
           mode: mode,
@@ -174,6 +181,20 @@ defmodule Alternera.ReverseProxy.Listener do
 
     {:noreply, state}
   end
+
+  # A site's ticket tracker is started on its first connection; one whose
+  # site was deleted or switched off since goes here.
+  @impl true
+  def handle_info(:prune_ticket_trackers, state) do
+    SessionTickets.prune_site_trackers(state.listen_socket, &SiteCache.served_site?/1)
+    schedule_ticket_tracker_prune()
+    {:noreply, state}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  defp schedule_ticket_tracker_prune,
+    do: Process.send_after(self(), :prune_ticket_trackers, @ticket_tracker_prune_ms)
 
   # ── Accept loop ──────────────────────────────────────────────────────
 
@@ -361,7 +382,11 @@ defmodule Alternera.ReverseProxy.Listener do
   # SNI-matched site naturally: the entry resolved here is passed straight
   # to the ingress for FR-003 Host-vs-SNI comparison.
   defp handle_tls_connection(tcp_socket, token, listen_socket) do
-    hello_opts = [handshake: :hello, mode: :binary, active: false]
+    # `reuse_sessions: false`: a TLS 1.2 session is resumed only where the
+    # continue says so (`session_reuse_options/2`). OTP switches reuse off
+    # by itself for a server that verifies its clients, but it decides that
+    # here, before the site and its `verify` are known.
+    hello_opts = [handshake: :hello, mode: :binary, active: false, reuse_sessions: false]
 
     # Feature 033: the handshake span starts at the paused hello, so the
     # measured duration covers SNI resolution + certificate decoding +
@@ -404,10 +429,13 @@ defmodule Alternera.ReverseProxy.Listener do
   # or cannot be read, and with resumption off (nothing is read then).
   defp ticket_site(_tcp_socket, _listen_socket, :plain), do: {:ok, nil}
 
+  # Nil too for a site that asks for a client certificate: it never
+  # resumes, so it needs no tracker.
   defp ticket_site(tcp_socket, listen_socket, {:prepared, _connection}) do
     with {:ok, name} when is_binary(name) <-
            SessionTickets.peek_server_name(tcp_socket, @handshake_timeout_ms),
-         {:ok, entry} <- SiteCache.match(name) do
+         {:ok, entry} <- SiteCache.match(name),
+         false <- asks_client_certificate?(entry) do
       {:ok, {listen_socket, entry.site_id}}
     else
       {:error, reason} -> {:error, reason}
@@ -468,8 +496,11 @@ defmodule Alternera.ReverseProxy.Listener do
   # again from the hello `:ssl` parsed; should the two differ (the site
   # cache changed in between), the connection carries another site's key
   # and gets no tickets.
-  defp site_tickets(:tickets, {_listen_socket, site_id}, %{site_id: site_id}), do: :tickets
-  defp site_tickets(_tickets, _ticket_site, _entry), do: :no_tickets
+  @doc false
+  @spec site_tickets(:tickets | :no_tickets, {term(), term()} | nil, map()) ::
+          :tickets | :no_tickets
+  def site_tickets(:tickets, {_listen_socket, site_id}, %{site_id: site_id}), do: :tickets
+  def site_tickets(_tickets, _ticket_site, _entry), do: :no_tickets
 
   # The key exchange policy is Require (enforced) for this site's host (a
   # host exception, the site's own setting or the tenant's) and the client's
@@ -504,7 +535,9 @@ defmodule Alternera.ReverseProxy.Listener do
       # Only a site that asks for no client certificate resumes: a resumed
       # handshake exchanges none, so a ticket from such a site must not
       # open one that verifies or reads the client's certificate.
-      ticket_opts = SessionTickets.continue_options(tickets, client_opts == [])
+      ticket_opts =
+        SessionTickets.continue_options(tickets, client_opts == []) ++
+          session_reuse_options(client_opts == [], policy_opts)
 
       do_continue_handshake(
         hello_socket,
@@ -525,6 +558,38 @@ defmodule Alternera.ReverseProxy.Listener do
         })
 
         _ = :ssl.handshake_cancel(hello_socket)
+    end
+  end
+
+  # TLS 1.2 session reuse, which the hello switched off: back on for a
+  # site that asks for no client certificate. A reused session exchanges
+  # no certificate either, so on a site that asks for one it would let a
+  # client back in after its CA left the bundle. OTP refuses the option
+  # when no version below TLS 1.3 is allowed; a policy that names no
+  # versions leaves OTP's own, which include TLS 1.2.
+  @doc false
+  @spec session_reuse_options(boolean(), keyword()) :: keyword()
+  def session_reuse_options(true = _open_site?, policy_opts) do
+    if :"tlsv1.2" in Keyword.get(policy_opts, :versions, [:"tlsv1.2"]),
+      do: [reuse_sessions: true],
+      else: []
+  end
+
+  def session_reuse_options(false, _policy_opts), do: []
+
+  # Does the site's handshake ask the client for a certificate? The same
+  # answer as `client_certificate_options/1` being non-empty or refusing,
+  # without its log lines.
+  defp asks_client_certificate?(entry) do
+    case Map.get(entry, :client_certificate) do
+      :required ->
+        true
+
+      :optional ->
+        match?([_ | _], Map.get(entry, :client_cas)) or signs_in_with_certificate?(entry)
+
+      _none ->
+        signs_in_with_certificate?(entry)
     end
   end
 
