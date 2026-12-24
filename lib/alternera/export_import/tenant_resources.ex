@@ -285,7 +285,7 @@ defmodule Alternera.ExportImport.TenantResources do
   sorted by key, or `{:error, message}` (logged). The records are read
   without policies, so the caller says what its actor may have:
   `clients: false` leaves the clients out (an empty group), as
-  their own read policy does for a member below test admin, and
+  their own read policy does for a member below developer, and
   `trusted_issuers: false` the trusted issuers and the clients'
   `jwt_subjects` (the key is absent, so an import keeps the target's), as
   theirs do for anyone but a tenant admin; every member may read the
@@ -579,7 +579,7 @@ defmodule Alternera.ExportImport.TenantResources do
   # The clients a preview or an apply compares are read without policies,
   # and a change's diff shows each stored value, as an apply's counts and
   # refusals answer what the tenant holds: for an actor who may not read
-  # clients (`Accounts.Client`: tenant admins and test admins, as the
+  # clients (`Accounts.Client`: tenant admins and developers, as the
   # exports judge it) the file's clients are left out of both (`what`
   # names which). `{docs, [{group, line}]}`.
   defp readable_groups(docs, actor, tenant_id, what) do
@@ -592,7 +592,7 @@ defmodule Alternera.ExportImport.TenantResources do
       {Map.delete(docs, :clients),
        [
          {:clients,
-          "The file's clients are left out of the #{what}: a tenant admin or test admin " <>
+          "The file's clients are left out of the #{what}: a tenant admin or developer " <>
             "reads clients."}
        ]}
     else
@@ -636,7 +636,7 @@ defmodule Alternera.ExportImport.TenantResources do
   # A supplied secret is compared with the stored one (a variable whose
   # value is the same is `unchanged`), which answers "is this the secret?"
   # one guess at a time. Only an actor who may write variables (a tenant
-  # admin or a test admin) supplies them; for anyone else they are dropped
+  # admin or a developer) supplies them; for anyone else they are dropped
   # and the variable is planned as though none was sent.
   defp trusted_secrets(secrets, _actor, _tenant_id) when secrets in [nil, %{}], do: %{}
 
@@ -655,7 +655,7 @@ defmodule Alternera.ExportImport.TenantResources do
 
   @doc """
   Whether `actor` may read `tenant_id`'s clients (`Accounts.Client`: a
-  tenant admin or a test admin; no actor and the system actor may): what
+  tenant admin or a developer; no actor and the system actor may): what
   the preview and the apply leave out for anyone else, and what
   `ApiDefinitionImport.preview/5` is told.
   """
@@ -667,7 +667,7 @@ defmodule Alternera.ExportImport.TenantResources do
   defp trusted?(%{system: true}, _tenant_id), do: true
 
   defp trusted?(actor, tenant_id),
-    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :developer])
 
   defp admin?(nil, _tenant_id), do: true
   defp admin?(%{system: true}, _tenant_id), do: true

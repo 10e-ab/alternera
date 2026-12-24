@@ -16,7 +16,7 @@ defmodule Alternera.Specs.Scenario do
   (`Specs.ScenarioTest`); its proof state is computed from their latest
   results (`Specs.Proof`), never stored.
 
-  Every member of the tenant reads; a tenant admin or a test admin writes, as for tests. Every change is
+  Every member of the tenant reads; a tenant admin or a developer writes, as for tests. Every change is
   kept as a version (`Scenario.Version`) with who made it, so the old
   wording stays readable; a change of wording is the action `:edit`, a
   change of place `:move`.
@@ -108,23 +108,23 @@ defmodule Alternera.Specs.Scenario do
     end
 
     policy action_type(:read) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

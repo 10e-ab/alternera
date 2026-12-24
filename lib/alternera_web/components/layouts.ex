@@ -1639,7 +1639,7 @@ defmodule AlterneraWeb.Layouts do
   """
   def format_role(:super_admin), do: "Super Admin"
   def format_role(:tenant_admin), do: "Administrator"
-  def format_role(:test_admin), do: "Test Admin"
+  def format_role(:developer), do: "Developer"
   def format_role(:log_viewer), do: "Log Viewer"
   def format_role(:client), do: "Client"
   def format_role(role), do: Phoenix.Naming.humanize(to_string(role))

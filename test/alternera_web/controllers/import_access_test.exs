@@ -135,7 +135,7 @@ defmodule AlterneraWeb.ImportAccessTest do
       assert %{"error" => "secrets can be supplied" <> _} = json_response(conn, 403)
     end
 
-    test "is answered for a log viewer without secrets, and for a test admin with",
+    test "is answered for a log viewer without secrets, and for a developer with",
          %{home: home, document: document} do
       conn =
         key_conn(home, "log_viewer")
@@ -144,7 +144,7 @@ defmodule AlterneraWeb.ImportAccessTest do
       assert conn.status in [200, 422]
 
       conn =
-        key_conn(home, "test_admin")
+        key_conn(home, "developer")
         |> post("/api/tenants/#{home.id}/import/validate", %{
           "data" => document,
           "secrets" => %{"KEY" => "guess"}

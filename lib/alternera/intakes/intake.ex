@@ -13,7 +13,7 @@ defmodule Alternera.Intakes.Intake do
 
   ## Who may do what (FR-010)
 
-  Every member of the tenant (tenant admin, test admin, log viewer) reads
+  Every member of the tenant (tenant admin, developer, log viewer) reads
   every intake, starts one (`:start`, as its requester), and edits and
   submits their own (`:edit`, `:submit`). A tenant admin also edits
   anyone's, moves an intake along the flow (`:transition`), assigns a
@@ -321,17 +321,17 @@ defmodule Alternera.Intakes.Intake do
     end
 
     policy action_type(:read) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Any member starts one: the log viewer's first write in the product.
     policy action(:start) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
-                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+                 roles: [:tenant_admin, :developer, :log_viewer]}
 
       authorize_if {Alternera.Checks.ActorTenantMembership,
-                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+                    roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:import, :import_update, :ask]) do
@@ -341,7 +341,7 @@ defmodule Alternera.Intakes.Intake do
     # Their own, any member; anyone's, a tenant admin; the builder theirs.
     policy action([:edit, :submit, :apply_version]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
-                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+                 roles: [:tenant_admin, :developer, :log_viewer]}
 
       authorize_if expr(
                      requester_id == ^actor(:id) and
@@ -368,7 +368,7 @@ defmodule Alternera.Intakes.Intake do
     # A requester deletes their own draft; a tenant admin any intake.
     policy action_type(:destroy) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole,
-                 roles: [:tenant_admin, :test_admin, :log_viewer]}
+                 roles: [:tenant_admin, :developer, :log_viewer]}
 
       authorize_if expr(
                      status == :draft and requester_id == ^actor(:id) and

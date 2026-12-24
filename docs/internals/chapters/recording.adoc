@@ -620,7 +620,7 @@ rather than by accident. And the MCP export path does not use this function
 at all: `save_to_file` resolves its destination with `Path.safe_relative/2`
 under the tenant's folder of the configured export directory, because it is
 writing out rather than reading back. It is refused to a role below
-`test_admin` (`EffectiveRole.one_of?/3`) and to the assistant's
+`developer` (`EffectiveRole.one_of?/3`) and to the assistant's
 conversation key, never writes over an existing file (`:exclusive`), and a
 tenant's folder holds at most 500 files and 1 GiB
 (`:mcp_export_limits`), since nothing sweeps it.
@@ -1307,7 +1307,7 @@ is narrowed too, by `Testing.Validations.MaskedAuthor` on every create
 and update an actor with an API key makes with authorization on (an MCP
 client, the assistant's conversation key: text the key's holder did not
 write, a recorded request among it, can steer what such a client
-writes). A person signed in, a test admin who reads masked included, is
+writes). A person signed in, a developer who reads masked included, is
 trusted with what they write and is not checked. While the tenant
 masks anything, a `response_script` the write sets or changes is refused
 (the script gets the request as sent, and can move a masked value under

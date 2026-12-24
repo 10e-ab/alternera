@@ -24,7 +24,7 @@ defmodule Alternera.Review.SessionTest do
     ada = create_user(%{name: "Ada"})
     create_membership(ada, tenant, "tenant_admin")
     bob = create_user(%{name: "Bob"})
-    create_membership(bob, tenant, "test_admin")
+    create_membership(bob, tenant, "developer")
     vic = create_user(%{name: "Vic"})
     create_membership(vic, tenant, "log_viewer")
 

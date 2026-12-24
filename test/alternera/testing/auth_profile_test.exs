@@ -44,8 +44,8 @@ defmodule Alternera.Testing.AuthProfileTest do
       assert {:ok, _} = create(tenant.id, %{host_pattern: "admin.example.com"}, actor: admin)
     end
 
-    test "test_admin CANNOT create", %{tenant: tenant} do
-      user = member(tenant, "test_admin")
+    test "developer CANNOT create", %{tenant: tenant} do
+      user = member(tenant, "developer")
 
       assert {:error, %Ash.Error.Forbidden{}} =
                create(tenant.id, %{host_pattern: "ta.example.com"}, actor: user)
@@ -71,9 +71,9 @@ defmodule Alternera.Testing.AuthProfileTest do
       assert :ok = Ash.destroy(updated, tenant: tenant.id, actor: admin)
     end
 
-    test "test_admin cannot update", %{tenant: tenant} do
+    test "developer cannot update", %{tenant: tenant} do
       {:ok, profile} = create(tenant.id, %{host_pattern: "noup.example.com"}, authorize?: false)
-      user = member(tenant, "test_admin")
+      user = member(tenant, "developer")
 
       assert {:error, %Ash.Error.Forbidden{}} =
                profile
@@ -83,10 +83,10 @@ defmodule Alternera.Testing.AuthProfileTest do
   end
 
   describe "read policies (any member)" do
-    test "test_admin and log_viewer can read; non-member cannot", %{tenant: tenant} do
+    test "developer and log_viewer can read; non-member cannot", %{tenant: tenant} do
       {:ok, _profile} = create(tenant.id, %{host_pattern: "read.example.com"}, authorize?: false)
 
-      for role <- ["tenant_admin", "test_admin", "log_viewer"] do
+      for role <- ["tenant_admin", "developer", "log_viewer"] do
         user = member(tenant, role)
         assert {:ok, [_ | _]} = Ash.read(AuthProfile, tenant: tenant.id, actor: user)
       end

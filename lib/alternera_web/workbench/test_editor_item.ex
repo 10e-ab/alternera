@@ -11,7 +11,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
     * `"test:new"`, with the seed as a query (`"test:new?type=spy&from_exchange=<id>"`,
       `new_key/1`): a test not saved yet, blank or seeded from a recorded
       exchange (`TestEditorHost.new_test/3`). Creating needs the tenant
-      admin or test admin role, read when the tab opens. The tab opens as
+      admin or developer role, read when the tab opens. The tab opens as
       `"test:new:<uuid>"`: its draft is the editing session of the document
       `"new:<uuid>"`, which the editor joins each time it is drawn. A second
       request with the same seed selects that tab.

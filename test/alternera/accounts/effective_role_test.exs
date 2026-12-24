@@ -27,7 +27,7 @@ defmodule Alternera.Accounts.EffectiveRoleTest do
 
   describe "a signed-in user" do
     test "acts with the membership's role", %{tenant: tenant} do
-      for role <- [:log_viewer, :test_admin, :tenant_admin] do
+      for role <- [:log_viewer, :developer, :tenant_admin] do
         user = create_user(%{})
         create_membership(user, tenant, to_string(role))
         assert {:ok, ^role} = EffectiveRole.fetch(user, tenant.id)
@@ -64,10 +64,10 @@ defmodule Alternera.Accounts.EffectiveRoleTest do
     end
 
     test "is bounded by its user's current membership", %{tenant: tenant, user: user} do
-      membership = create_membership(user, tenant, "test_admin")
+      membership = create_membership(user, tenant, "developer")
       key = with_key(user, :tenant_admin)
 
-      assert {:ok, :test_admin} = EffectiveRole.fetch(key, tenant.id)
+      assert {:ok, :developer} = EffectiveRole.fetch(key, tenant.id)
 
       disable(membership)
       assert {:ok, nil} = EffectiveRole.fetch(key, tenant.id)
@@ -95,13 +95,13 @@ defmodule Alternera.Accounts.EffectiveRoleTest do
 
   describe "at_least?/3 and one_of?/3" do
     test "compare by rank, and a super admin is one of anything", %{tenant: tenant, user: user} do
-      create_membership(user, tenant, "test_admin")
+      create_membership(user, tenant, "developer")
 
       assert EffectiveRole.at_least?(user, tenant.id, :log_viewer)
-      assert EffectiveRole.at_least?(user, tenant.id, :test_admin)
+      assert EffectiveRole.at_least?(user, tenant.id, :developer)
       refute EffectiveRole.at_least?(user, tenant.id, :tenant_admin)
 
-      assert EffectiveRole.one_of?(user, tenant.id, [:test_admin])
+      assert EffectiveRole.one_of?(user, tenant.id, [:developer])
       refute EffectiveRole.one_of?(user, tenant.id, [:tenant_admin])
 
       admin = create_user(%{is_super_admin: true})
@@ -124,17 +124,17 @@ defmodule Alternera.Accounts.EffectiveRoleTest do
       do: Ash.Resource.put_metadata(user, :memberships, memberships)
 
     test "answers from the list and reads no row", %{tenant: tenant, user: user} do
-      membership = create_membership(user, tenant, "test_admin")
+      membership = create_membership(user, tenant, "developer")
       other = create_tenant(%{})
       actor = carrying(with_key(user, :tenant_admin), [membership])
 
       reads =
         count_membership_reads(fn ->
-          assert {:ok, :test_admin} = EffectiveRole.fetch(actor, tenant.id)
-          assert {:ok, %{role: :test_admin}} = EffectiveRole.fetch_standing(actor, tenant.id)
+          assert {:ok, :developer} = EffectiveRole.fetch(actor, tenant.id)
+          assert {:ok, %{role: :developer}} = EffectiveRole.fetch_standing(actor, tenant.id)
           assert {:ok, nil} = EffectiveRole.fetch(actor, other.id)
           assert EffectiveRole.membership?(user.id, tenant.id, nil, [membership])
-          assert EffectiveRole.membership?(user.id, tenant.id, [:test_admin], [membership])
+          assert EffectiveRole.membership?(user.id, tenant.id, [:developer], [membership])
           refute EffectiveRole.membership?(user.id, tenant.id, [:tenant_admin], [membership])
           refute EffectiveRole.membership?(user.id, other.id, nil, [membership])
         end)

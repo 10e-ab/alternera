@@ -88,7 +88,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
   setup do
     tenant = create_tenant(%{mask_body_patterns: [~s("card":\\s*"[^"]*")]})
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    user = MaskingFixtures.member(tenant, "test_admin")
+    user = MaskingFixtures.member(tenant, "developer")
 
     pipeline =
       Pipeline

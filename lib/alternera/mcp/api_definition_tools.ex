@@ -690,7 +690,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
              :check_api_definition_drift_fixes,
              :list_api_definition_releases
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([

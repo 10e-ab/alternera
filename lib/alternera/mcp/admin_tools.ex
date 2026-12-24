@@ -1486,7 +1486,7 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       Add a user to the current tenant with a specific role.
 
-      Roles: tenant_admin, test_admin, log_viewer.
+      Roles: tenant_admin, developer, log_viewer.
       """
 
       argument :user_id, :string do
@@ -1495,9 +1495,9 @@ defmodule Alternera.Mcp.AdminTools do
       end
 
       argument :role, :atom do
-        description "Role: tenant_admin, test_admin, or log_viewer"
+        description "Role: tenant_admin, developer, or log_viewer"
         allow_nil? false
-        constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
+        constraints one_of: [:tenant_admin, :developer, :log_viewer]
       end
 
       argument :view_unmasked, :boolean do
@@ -1548,7 +1548,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :role, :atom do
         description "New role"
-        constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
+        constraints one_of: [:tenant_admin, :developer, :log_viewer]
       end
 
       argument :disabled, :boolean do
@@ -2285,12 +2285,12 @@ defmodule Alternera.Mcp.AdminTools do
              :list_clients,
              :list_tenant_members
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Variables read: any authenticated role
     policy action([:list_variables, :get_variable]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # User management: super_admin only
@@ -2315,7 +2315,7 @@ defmodule Alternera.Mcp.AdminTools do
              :update_client_api_key,
              :delete_client_api_key
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     # Trusted issuers, JWT subjects and the client-identity-token key: tenant_admin,
@@ -2339,21 +2339,21 @@ defmodule Alternera.Mcp.AdminTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
-    # Variable writes: test_admin or tenant_admin.
+    # Variable writes: developer or tenant_admin.
     policy action([:create_variable, :update_variable, :delete_variable]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     # Auth profile reads: any authenticated role may read.
     policy action([:list_auth_profiles, :get_auth_profile]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Forcing a token fetch spends the profile's credentials at its token
     # endpoint. It needs the role that may run a probe by hand, which spends
     # them the same way; reading a profile's status does not.
     policy action([:fetch_auth_profile_token]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     # Auth profile writes: tenant_admin only (holds live upstream credentials,

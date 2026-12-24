@@ -48,7 +48,7 @@ defmodule Alternera.Testing.VariableSecretFlagTest do
     assert stored.encrypted_value == var.encrypted_value
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     test "a #{role} clearing is_secret with no value is refused", %{tenant: tenant, var: var} do
       actor = actor_with_role(tenant, unquote(role))
       assert_refused_and_untouched(clear_flag(var, tenant, actor, %{}), var, tenant)
@@ -78,7 +78,7 @@ defmodule Alternera.Testing.VariableSecretFlagTest do
   end
 
   test "an empty string does not count as a new value", %{tenant: tenant, var: var} do
-    actor = actor_with_role(tenant, "test_admin")
+    actor = actor_with_role(tenant, "developer")
     assert_refused_and_untouched(clear_flag(var, tenant, actor, %{value: ""}), var, tenant)
   end
 end

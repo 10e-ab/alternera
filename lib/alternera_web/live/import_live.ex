@@ -59,7 +59,7 @@ defmodule AlterneraWeb.ImportLive do
      "The watched rules' settings and your own rules; written only for a tenant admin",
      [:alert_rules]},
     {:include_specs, "specs", "Specs",
-     "The specs with their scenarios, links and the tests that prove them; written only for a tenant admin or a test admin",
+     "The specs with their scenarios, links and the tests that prove them; written only for a tenant admin or a developer",
      [:specs]}
   ]
   @work_include_values Enum.map(@work_includes, &elem(&1, 1))
@@ -211,8 +211,8 @@ defmodule AlterneraWeb.ImportLive do
     |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
-  # Importing a test is a test write, which needs the tenant admin or test
-  # admin role. For anyone else the tests in a file are left out, as its
+  # Importing a test is a test write, which needs the tenant admin or
+  # developer role. For anyone else the tests in a file are left out, as its
   # pipelines are for anyone but a tenant admin.
   defp assign_test_import_access(socket, user, tenant_id, memberships) do
     can_import_tests =
@@ -620,7 +620,7 @@ defmodule AlterneraWeb.ImportLive do
                   title={
                     if(@can_import_tests,
                       do: nil,
-                      else: "Importing tests needs the test admin role"
+                      else: "Importing tests needs the developer role"
                     )
                   }
                 >
@@ -639,7 +639,7 @@ defmodule AlterneraWeb.ImportLive do
                     id="import-tests-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
-                    (needs the test admin role)
+                    (needs the developer role)
                   </span>
                 </label>
                 <label
@@ -1744,7 +1744,7 @@ defmodule AlterneraWeb.ImportLive do
   # the alerts: the importer writes them as the system actor, so no role
   # is checked here either. The alert rules need a tenant admin, which the
   # importer checks: the preview warns and counts them skipped. So it is
-  # for the specs, which need a tenant admin or a test admin.
+  # for the specs, which need a tenant admin or a developer.
   def handle_event("toggle_include", %{"group" => group}, socket)
       when group in @work_include_values do
     {key, _value, _label, _hint, _groups} = List.keyfind(@work_includes, group, 1)

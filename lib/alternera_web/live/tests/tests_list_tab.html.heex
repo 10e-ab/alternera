@@ -90,7 +90,7 @@
         />
         <span class="hidden sm:inline">Refresh</span>
       </button>
-      <%!-- Creating a test needs the tenant admin or test admin role; the
+      <%!-- Creating a test needs the tenant admin or developer role; the
             controls are left out for everyone else. --%>
       <%= cond do %>
         <% not @can_create_test -> %>

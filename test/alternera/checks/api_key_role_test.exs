@@ -129,9 +129,9 @@ defmodule Alternera.Checks.ApiKeyRoleTest do
     end
 
     test "returns human-readable string listing multiple roles" do
-      result = ApiKeyRole.describe(roles: [:tenant_admin, :test_admin])
+      result = ApiKeyRole.describe(roles: [:tenant_admin, :developer])
       assert result =~ "tenant_admin"
-      assert result =~ "test_admin"
+      assert result =~ "developer"
     end
   end
 end

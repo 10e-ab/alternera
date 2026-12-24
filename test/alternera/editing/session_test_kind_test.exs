@@ -25,7 +25,7 @@ defmodule Alternera.Editing.SessionTestKindTest do
     admin = create_user(%{name: "Ada"})
     create_membership(admin, tenant, "tenant_admin")
     tester = create_user(%{name: "Tess"})
-    create_membership(tester, tenant, "test_admin")
+    create_membership(tester, tenant, "developer")
     viewer = create_user(%{name: "Vic"})
     create_membership(viewer, tenant, "log_viewer")
 
@@ -217,7 +217,7 @@ defmodule Alternera.Editing.SessionTestKindTest do
     assert {:error, %Ash.Error.Invalid{}} = Session.commit(ctx.session, a)
   end
 
-  test "who may edit: a test admin may, a log viewer watches", ctx do
+  test "who may edit: a developer may, a log viewer watches", ctx do
     {_pid, result} = join_elsewhere(ctx, ctx.tester)
     assert {:ok, _id, _snap} = result
 

@@ -93,7 +93,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
 
     test "a masked value is searched as the mask", ctx do
       mock(ctx, "authorized", %{response_headers: %{"Authorization" => "Bearer s3cret"}})
-      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+      viewer = TestHelpers.member_with_key(ctx.tenant, :developer)
       ctx = %{ctx | actor: viewer}
 
       assert {:ok, %{count: 0}} = run(ctx, TestExploreTools, :grep_tests, %{pattern: "s3cret"})
@@ -404,7 +404,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
       assert reason =~ "client_group"
       assert kx_reason =~ "key exchange"
 
-      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+      viewer = TestHelpers.member_with_key(ctx.tenant, :developer)
 
       assert {:ok, masked} =
                run(%{ctx | actor: viewer}, :replay_test_changes, %{changes: changes})
@@ -437,7 +437,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
 
     test "a masked reader cannot replay a url row that reads the query", ctx do
       mock(ctx, "orders")
-      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+      viewer = TestHelpers.member_with_key(ctx.tenant, :developer)
 
       create = fn operator, pattern ->
         text = """
@@ -462,7 +462,7 @@ defmodule Alternera.Mcp.TestRefactorToolsTest do
 
     test "a masked reader cannot replay a row on a masked header", ctx do
       mock(ctx, "orders")
-      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+      viewer = TestHelpers.member_with_key(ctx.tenant, :developer)
 
       text = """
       name: guarded

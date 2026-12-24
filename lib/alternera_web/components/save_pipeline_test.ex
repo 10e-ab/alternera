@@ -5,7 +5,7 @@ defmodule AlterneraWeb.Components.SavePipelineTest do
   monitor's HTTP tab, its trace modal and Search) and the button in the
   editor's preview header.
 
-  `start/5` checks the role (tenant admin or test admin, as for a mock),
+  `start/5` checks the role (tenant admin or developer, as for a mock),
   reads the pipelines the exchange executed
   (`PipelineTestFromExchange.owner_choices/1`, innermost first, then the
   pipelines a step called, `call_choices/3`, whose tests are call tests) and saves

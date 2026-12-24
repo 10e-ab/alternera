@@ -10,7 +10,7 @@ defmodule Alternera.Checks.ActorTenantMembership do
   ## Options
 
     * `:roles` - optional list of role atoms to require. Must be a subset of
-      `#{inspect([:tenant_admin, :test_admin, :log_viewer])}`. Unknown roles
+      `#{inspect([:tenant_admin, :developer, :log_viewer])}`. Unknown roles
       raise the first time the policy is evaluated so typos surface loudly
       instead of silently denying every request. When omitted, any
       non-disabled membership matches.
@@ -29,7 +29,7 @@ defmodule Alternera.Checks.ActorTenantMembership do
   alias Alternera.Checks.ActorRoles
 
   # Mirrors UserTenantMembership's `attribute :role` constraints `one_of` set.
-  @valid_roles [:tenant_admin, :test_admin, :log_viewer]
+  @valid_roles [:tenant_admin, :developer, :log_viewer]
 
   @impl Ash.Policy.Check
   def describe(opts) do

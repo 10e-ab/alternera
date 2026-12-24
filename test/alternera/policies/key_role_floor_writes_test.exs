@@ -57,10 +57,10 @@ defmodule Alternera.Policies.KeyRoleFloorWritesTest do
     end
   end
 
-  test "a test_admin key of a tenant admin does not write tenant-admin resources", ctx do
+  test "a developer key of a tenant admin does not write tenant-admin resources", ctx do
     for resource <- @tenant_admin_writes do
-      refute may?(resource, :update, with_api_key(ctx.admin, :test_admin), ctx.tenant),
-             "#{inspect(resource)}: a test_admin key may not update"
+      refute may?(resource, :update, with_api_key(ctx.admin, :developer), ctx.tenant),
+             "#{inspect(resource)}: a developer key may not update"
     end
   end
 end

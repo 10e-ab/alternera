@@ -34,7 +34,7 @@ defmodule AlterneraWeb.UserApiKeyEditTest do
   test "saving a new name and role succeeds", %{view: view, key: key, tenant: tenant} do
     view
     |> form("form#edit-api-key-form", %{
-      "edit_api_key" => %{"name" => "After", "role" => "test_admin"}
+      "edit_api_key" => %{"name" => "After", "role" => "developer"}
     })
     |> render_submit()
 
@@ -43,7 +43,7 @@ defmodule AlterneraWeb.UserApiKeyEditTest do
 
     updated = Ash.get!(ApiKey, key.id, authorize?: false, tenant: tenant.id)
     assert updated.name == "After"
-    assert updated.role == :test_admin
+    assert updated.role == :developer
     assert updated.tenant_id == tenant.id
   end
 end

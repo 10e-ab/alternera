@@ -14,7 +14,7 @@ defmodule Alternera.Conversations.SeenAddress do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
 
   postgres do
     table "conversation_seen_addresses"

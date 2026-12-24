@@ -114,7 +114,7 @@ defmodule AlterneraWeb.JsonApi.TestUpdateCandidatesTest do
   end
 
   test "restores a dismissal", %{conn: conn, tenant: tenant, mock: mock, candidate: candidate} do
-    conn = key_conn(conn, tenant, :test_admin, :test_admin)
+    conn = key_conn(conn, tenant, :developer, :developer)
 
     assert json = conn |> restore(tenant, candidate) |> json_response(201)
     assert json["id"] == candidate.id
@@ -125,12 +125,12 @@ defmodule AlterneraWeb.JsonApi.TestUpdateCandidatesTest do
 
     assert [] =
              build_conn()
-             |> key_conn(tenant, :test_admin, :test_admin)
+             |> key_conn(tenant, :developer, :developer)
              |> list(tenant, mock)
              |> json_response(200)
   end
 
-  test "a log viewer, or a key below test admin, may not restore", %{
+  test "a log viewer, or a key below developer, may not restore", %{
     conn: conn,
     tenant: tenant,
     candidate: candidate
@@ -169,7 +169,7 @@ defmodule AlterneraWeb.JsonApi.TestUpdateCandidatesTest do
         authorize?: false
       )
 
-    response = conn |> key_conn(tenant, :test_admin, :test_admin) |> restore(tenant, swept)
+    response = conn |> key_conn(tenant, :developer, :developer) |> restore(tenant, swept)
     assert %{"errors" => [%{"code" => "covered_by_rules"}]} = json_response(response, 409)
   end
 

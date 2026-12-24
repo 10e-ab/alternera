@@ -18,7 +18,7 @@ defmodule Alternera.Checks.ActorRoles do
   """
 
   @typedoc "A role a membership or a key can carry."
-  @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+  @type role :: :log_viewer | :developer | :tenant_admin | :super_admin
 
   @doc "Whether the actor's effective role in the tenant is one of `roles`; see `Accounts.EffectiveRole.one_of?/3`."
   @callback one_of?(actor :: term(), tenant_id :: String.t() | nil, roles :: [role()]) ::

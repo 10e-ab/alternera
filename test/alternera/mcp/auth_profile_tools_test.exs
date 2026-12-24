@@ -5,8 +5,8 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
 
   - list/get return masked secrets + `token_status` shape.
   - create/update/delete/set_auth_profile_token allowed for tenant_admin,
-    denied for test_admin/log_viewer; reads allowed for all three roles;
-    `fetch_auth_profile_token` for tenant_admin and test_admin.
+    denied for developer/log_viewer; reads allowed for all three roles;
+    `fetch_auth_profile_token` for tenant_admin and developer.
   - `set_auth_profile_token` only works on a `:static_token` profile.
   - `fetch_auth_profile_token` returns ok/error without ever exposing the
     token value.
@@ -74,10 +74,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
       assert zzz.client_secret == nil
     end
 
-    test "allowed for tenant_admin, test_admin, and log_viewer", %{tenant: tenant} do
+    test "allowed for tenant_admin, developer, and log_viewer", %{tenant: tenant} do
       create_profile!(tenant)
 
-      for role <- [:tenant_admin, :test_admin, :log_viewer] do
+      for role <- [:tenant_admin, :developer, :log_viewer] do
         assert {:ok, %{count: 1}} = run(:list_auth_profiles, %{}, tenant, role)
       end
     end
@@ -114,10 +114,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
       assert result.token_status.state == "valid"
     end
 
-    test "allowed for tenant_admin, test_admin, and log_viewer", %{tenant: tenant} do
+    test "allowed for tenant_admin, developer, and log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:tenant_admin, :test_admin, :log_viewer] do
+      for role <- [:tenant_admin, :developer, :log_viewer] do
         assert {:ok, _} = run(:get_auth_profile, %{auth_profile_id: profile.id}, tenant, role)
       end
     end
@@ -142,8 +142,8 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
       assert {:ok, _} = Ash.get(AuthProfile, result.id, tenant: tenant.id, authorize?: false)
     end
 
-    test "denied for test_admin and log_viewer", %{tenant: tenant} do
-      for role <- [:test_admin, :log_viewer] do
+    test "denied for developer and log_viewer", %{tenant: tenant} do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :create_auth_profile,
@@ -176,10 +176,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
       assert result.host_pattern == profile.host_pattern
     end
 
-    test "denied for test_admin and log_viewer", %{tenant: tenant} do
+    test "denied for developer and log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :update_auth_profile,
@@ -208,10 +208,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
                )
     end
 
-    test "denied for test_admin and log_viewer", %{tenant: tenant} do
+    test "denied for developer and log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(:delete_auth_profile, %{auth_profile_id: profile.id}, tenant, role)
       end
@@ -255,10 +255,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
                )
     end
 
-    test "denied for test_admin and log_viewer", %{tenant: tenant} do
+    test "denied for developer and log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :set_auth_profile_token,
@@ -315,10 +315,10 @@ defmodule Alternera.Mcp.AuthProfileToolsTest do
     # INT-7 of docs/PROXY_SECURITY_REVIEW.md: a forced fetch spends the
     # profile's credentials at the token endpoint, so it needs the role that
     # may run a probe by hand, not the one that may read.
-    test "allowed for tenant_admin and test_admin, refused for log_viewer", %{tenant: tenant} do
+    test "allowed for tenant_admin and developer, refused for log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:tenant_admin, :test_admin] do
+      for role <- [:tenant_admin, :developer] do
         assert {:ok, %{ok: true}} =
                  run(:fetch_auth_profile_token, %{auth_profile_id: profile.id}, tenant, role)
       end

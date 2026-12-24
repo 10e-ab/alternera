@@ -87,17 +87,17 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
     end
   end
 
-  test "lists and reads, masked for a test admin", ctx do
+  test "lists and reads, masked for a developer", ctx do
     assert {:ok, %{count: 1}} = run(:list_pipeline_tests, %{}, ctx, :log_viewer)
 
-    assert {:ok, view} = run(:get_pipeline_test, %{id: ctx.saved.id}, ctx, :test_admin)
+    assert {:ok, view} = run(:get_pipeline_test, %{id: ctx.saved.id}, ctx, :developer)
     assert view["masked"] == true
     refute Jason.encode!(view) =~ "s3cret"
   end
 
   test "a run is stored as the API's; a draft run is not", ctx do
     assert {:ok, %{results: [%{outcome: :passed}]}} =
-             run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :test_admin)
+             run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :developer)
 
     assert [%{trigger: :api}] =
              Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
@@ -107,7 +107,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
                :run_pipeline_tests_on_draft,
                %{pipeline_id: ctx.pipeline.id, after: []},
                ctx,
-               :test_admin
+               :developer
              )
 
     assert [_one] = Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
@@ -140,7 +140,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
     expected = [ctx.saved.id | for(_ <- 1..3, do: hd(copies(ctx, 1)).id)]
 
     assert {:ok, %{results: results}} =
-             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :test_admin)
+             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :developer)
 
     assert Enum.map(results, & &1.test_id) == expected
   end
@@ -149,14 +149,14 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
     copies(ctx, 100)
 
     assert {:error, error} =
-             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :test_admin)
+             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :developer)
 
     assert Exception.message(error) =~ "101 enabled tests, above the 100"
     assert [] = Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
 
     # One pipeline's worth under the cap still runs.
     assert {:ok, %{results: [_one]}} =
-             run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :test_admin)
+             run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :developer)
   end
 
   test "update_pipeline_test sets the staleness comparison and refuses one that is not", ctx do
@@ -168,7 +168,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
                  staleness: %{"compare" => "full", "headers" => %{"upstream" => ["ETag"]}}
                },
                ctx,
-               :test_admin
+               :developer
              )
 
     assert {:error, error} =
@@ -176,7 +176,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
                :update_pipeline_test,
                %{id: ctx.saved.id, staleness: %{"headers" => %{"upstream" => "etag"}}},
                ctx,
-               :test_admin
+               :developer
              )
 
     assert Exception.message(error) =~ "list of header names"
@@ -196,7 +196,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
                :set_pipeline_test_schedule,
                %{pipeline_id: ctx.pipeline.id, cron_schedule: "*/15 * * * *"},
                ctx,
-               :test_admin
+               :developer
              )
 
     assert {:ok, %{schedules: [_one]}} = run(:list_pipeline_test_schedules, %{}, ctx, :log_viewer)

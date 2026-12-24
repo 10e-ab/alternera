@@ -240,7 +240,7 @@ defmodule Alternera.Accounts.ApiKey do
       allow_nil? false
       default :log_viewer
       public? true
-      constraints one_of: [:super_admin, :tenant_admin, :test_admin, :log_viewer]
+      constraints one_of: [:super_admin, :tenant_admin, :developer, :log_viewer]
     end
 
     attribute :view_unmasked, :boolean do
@@ -409,7 +409,7 @@ defmodule Alternera.Accounts.ApiKey do
 
   @doc """
   The rank of a key or membership role: `super_admin` over `tenant_admin`
-  over `test_admin` over `log_viewer`, and anything else `0`, so an unknown
+  over `developer` over `log_viewer`, and anything else `0`, so an unknown
   role outranks nothing. The one ordering behind both the cap on a key's role
   at creation and the effective role `AlterneraWeb.OperationalApiAccess`
   computes on every request.
@@ -417,7 +417,7 @@ defmodule Alternera.Accounts.ApiKey do
   @spec role_weight(atom()) :: 0..4
   def role_weight(:super_admin), do: 4
   def role_weight(:tenant_admin), do: 3
-  def role_weight(:test_admin), do: 2
+  def role_weight(:developer), do: 2
   def role_weight(:log_viewer), do: 1
   def role_weight(_), do: 0
 

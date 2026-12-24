@@ -22,7 +22,7 @@ stores are left as they were.
 Open an exchange a pipeline ran on, on the monitor's
 [**HTTP**](app:/monitor?monitor_tab=http) tab or in
 [**Search**](app:/search?search_type=http), and pick **Save as pipeline
-test** in its **Actions** menu (tenant admins and test admins, and only
+test** in its **Actions** menu (tenant admins and developers, and only
 on an exchange at least one pipeline applied to). The test belongs to
 one pipeline: when several ran (a wrapper and the endpoint inside it), a
 dialog lists them with the innermost, the one that made the response,
@@ -178,7 +178,7 @@ new result** makes the run's result the test's expectations and runs it
 again. The result is the pipeline as the flow draws it, saved or not:
 accept it from a draft you then discard, and the test fails against the
 saved pipeline. A test the tab has not run has nothing to accept. Tenant admins and
-test admins can accept and delete; every member who can open the flow
+developers can accept and delete; every member who can open the flow
 can run tests.
 
 One failure can be fixed on its own, without the review or the editor.
@@ -186,7 +186,7 @@ In the picked test's **Last run** table and under the diff of a failed
 expectation (the **Response** end, or a step's spy), **Accept** makes
 the actual value that expectation's, and **Ignore header** or **Ignore**
 a JSON path adds an ignore rule to the test. Each saves the test at once
-and runs it again. They show to tenant admins and test admins who see
+and runs it again. They show to tenant admins and developers who see
 the values, on a run of the saved pipeline, while no test is being
 edited (there, **Accept recorded value** and **Ignore** change the draft
 instead).
@@ -199,7 +199,7 @@ pipeline's host, an upstream answer of 200 and an answer for each call
 its Request steps make). The test's request, answers, store seed,
 expectations and ignores are then edited in place
 ([tests in the flow](pipelines.md#tests-in-the-flow)). Both are for
-tenant admins and test admins.
+tenant admins and developers.
 
 ## Call tests
 
@@ -257,7 +257,7 @@ it), and as **Review N failures** after the flow's tabs (unless the
 draft has unsaved changes; closing it returns to that tab). From a flow
 in the Workbench it opens over the Workbench, and closing it leaves you
 on the flow's tab, whose tests then run again. It is for tenant admins
-and test admins.
+and developers.
 
 Opening it first runs and stores the tests in its scope on the saved
 pipelines, so it shows what fails now, if there are at most 50; above
@@ -420,7 +420,7 @@ that minute.
   expression).
 
 The form's **Enabled** switch pauses a schedule. An expression the proxy
-cannot read is refused with the reason. Tenant admins and test admins
+cannot read is refused with the reason. Tenant admins and developers
 manage schedules; others see them read-only.
 
 ## Over the API and MCP

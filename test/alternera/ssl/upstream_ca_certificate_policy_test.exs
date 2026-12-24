@@ -70,8 +70,8 @@ defmodule Alternera.SSL.UpstreamCaCertificatePolicyTest do
   end
 
   describe "the other roles" do
-    test "a test admin is refused", %{tenant: tenant} do
-      user = member(tenant, :test_admin)
+    test "a developer is refused", %{tenant: tenant} do
+      user = member(tenant, :developer)
 
       assert {:error, %Ash.Error.Forbidden{}} =
                UpstreamCaCertificate.create(attrs(tenant), actor: user, tenant: tenant.id)

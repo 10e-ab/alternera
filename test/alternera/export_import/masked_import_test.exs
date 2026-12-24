@@ -31,7 +31,7 @@ defmodule Alternera.ExportImport.MaskedImportTest do
 
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     admin = create_user(%{current_tenant_id: tenant.id})
-    member = MaskingFixtures.member(tenant, "test_admin")
+    member = MaskingFixtures.member(tenant, "developer")
     %{tenant: tenant, admin: admin, member: member}
   end
 

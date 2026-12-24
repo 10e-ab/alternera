@@ -168,7 +168,7 @@ defmodule Alternera.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
     exchange = exchange!(tenant)
 
     conn =
-      post_from_exchange(conn, tenant, key_for(tenant, :test_admin), %{
+      post_from_exchange(conn, tenant, key_for(tenant, :developer), %{
         "exchange_id" => exchange.id
       })
 

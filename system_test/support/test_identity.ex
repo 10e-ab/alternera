@@ -66,7 +66,7 @@ defmodule Alternera.SystemTest.TestIdentity do
   The primary slot is mandatory — any minting failure aborts the run.
   The secondary slot is minted best-effort: a key bound to the primary
   tenant can mint for System Test 2 only when its user holds at least
-  `test_admin` there (`AlterneraWeb.OperationalApiAccess`) — true for
+  `developer` there (`AlterneraWeb.OperationalApiAccess`) — true for
   the key `setup_tenants.exs` creates, not necessarily for a key an
   operator pasted into an Observatory target. Every dual-tenant test is
   tagged `requires_ip_auth` (excluded in basic mode), so nothing runnable

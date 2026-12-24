@@ -255,10 +255,10 @@ defmodule Alternera.Pipelines.RecipeTest do
   end
 
   describe "who may" do
-    test "a tenant admin writes; a test admin and a log viewer read and may not write", ctx do
+    test "a tenant admin writes; a developer and a log viewer read and may not write", ctx do
       {:ok, recipe} = save(ctx)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         member = TestHelpers.member_with_key(ctx.tenant, role)
         assert [%{id: id}] = Recipe.list_recipes!(actor: member, tenant: ctx.tenant.id)
         assert id == recipe.id

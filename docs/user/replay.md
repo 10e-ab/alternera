@@ -19,7 +19,7 @@ Every HTTP exchange in the [monitor](recording.md#the-http-tab) and in
 pipeline's pages offer it on the requests that pipeline ran on
 ([replaying from a pipeline](#replaying-from-a-pipeline)).
 
-Replaying needs the `test_admin` or `tenant_admin` role, as creating a
+Replaying needs the `developer` or `tenant_admin` role, as creating a
 mock does: a replay sends recorded credentials, runs the tenant's
 pipelines, mocks and spies, and can create or delete tests, so a
 `log_viewer` gets no **Replay** item. The role is checked again on every

@@ -15,7 +15,7 @@ defmodule Alternera.Work.TimeEntry do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
 
   postgres do
     table "work_time_entries"

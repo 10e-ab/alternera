@@ -131,7 +131,7 @@ defmodule AlterneraWeb.TenantShow.MembersViewUnmaskedTest do
       assert has_element?(view, "#add-member-form input[name='email'][value='someone@test.com']")
 
       view
-      |> form("#add-member-form", %{"role" => "test_admin"})
+      |> form("#add-member-form", %{"role" => "developer"})
       |> render_change()
 
       refute has_element?(view, "input[type='checkbox']#add-member-view-unmasked[disabled]")
@@ -248,11 +248,11 @@ defmodule AlterneraWeb.TenantShow.MembersViewUnmaskedTest do
       assert has_element?(view, checkbox(membership) <> "[checked]")
 
       view
-      |> form(editor(membership), %{"role" => "test_admin", "view_unmasked" => "false"})
+      |> form(editor(membership), %{"role" => "developer", "view_unmasked" => "false"})
       |> render_submit()
 
       refute has_element?(view, editor(membership))
-      assert reload(membership).role == :test_admin
+      assert reload(membership).role == :developer
       refute reload(membership).view_unmasked
     end
   end
@@ -287,11 +287,11 @@ defmodule AlterneraWeb.TenantShow.MembersViewUnmaskedTest do
 
       # The role editor works as before and leaves the stored flag alone.
       view
-      |> form(editor(membership), %{"role" => "test_admin"})
+      |> form(editor(membership), %{"role" => "developer"})
       |> render_submit()
 
       saved = reload(membership)
-      assert saved.role == :test_admin
+      assert saved.role == :developer
       assert saved.view_unmasked
     end
 

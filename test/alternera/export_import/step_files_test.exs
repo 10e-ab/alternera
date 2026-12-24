@@ -104,7 +104,7 @@ defmodule Alternera.ExportImport.StepFilesTest do
       yaml = ctx.pipeline |> export_one(ctx.source.id) |> Exporter.to_yaml()
 
       viewer = TestHelpers.create_user(%{})
-      TestHelpers.create_membership(viewer, ctx.target, "test_admin")
+      TestHelpers.create_membership(viewer, ctx.target, "developer")
 
       ExUnit.CaptureLog.capture_log(fn ->
         assert {:ok, results} =

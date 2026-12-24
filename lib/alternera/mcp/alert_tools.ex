@@ -41,7 +41,7 @@ defmodule Alternera.Mcp.AlertTools do
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
 
   actions do
     action :list_alerts, :map do

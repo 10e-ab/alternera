@@ -442,7 +442,7 @@ defmodule Alternera.Mcp.SystemTools do
     end
 
     policy action([:list_systems, :get_system, :get_system_traffic, :list_unassigned_hosts]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([

@@ -173,10 +173,10 @@ defmodule AlterneraWeb.CliApiTest do
       |> json_response(201)
 
       conn
-      |> put("/api/tenants/#{tenant["id"]}/members/#{email}", %{role: "test_admin"})
+      |> put("/api/tenants/#{tenant["id"]}/members/#{email}", %{role: "developer"})
       |> json_response(201)
 
-      assert [%{"email" => ^email, "role" => "test_admin"}] =
+      assert [%{"email" => ^email, "role" => "developer"}] =
                conn
                |> get("/api/tenants/#{tenant["id"]}/members")
                |> json_response(200)
@@ -269,9 +269,9 @@ defmodule AlterneraWeb.CliApiTest do
       name = "shared-#{n}"
       mine = create_tenant(%{name: name, slug: "mine-#{n}"})
       _theirs = create_tenant(%{name: "Other #{n}", slug: name})
-      create_membership(super_admin, mine, "test_admin")
+      create_membership(super_admin, mine, "developer")
 
-      assert %{"role" => "test_admin", "tenant_id" => tenant_id} =
+      assert %{"role" => "developer", "tenant_id" => tenant_id} =
                conn
                |> post("/api/admin/api-keys", %{tenant: name})
                |> json_response(201)

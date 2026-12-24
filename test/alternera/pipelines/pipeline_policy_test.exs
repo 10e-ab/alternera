@@ -97,8 +97,8 @@ defmodule Alternera.Pipelines.PipelinePolicyTest do
       assert forbidden?(create_as(tenant, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is refused", %{tenant: tenant} do
-      assert forbidden?(create_as(tenant, member(tenant, "test_admin")))
+    test "developer is refused", %{tenant: tenant} do
+      assert forbidden?(create_as(tenant, member(tenant, "developer")))
     end
 
     test "tenant_admin is allowed", %{tenant: tenant} do
@@ -138,8 +138,8 @@ defmodule Alternera.Pipelines.PipelinePolicyTest do
       assert forbidden?(update_as(pipeline, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is refused", %{tenant: tenant, pipeline: pipeline} do
-      assert forbidden?(update_as(pipeline, member(tenant, "test_admin")))
+    test "developer is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(update_as(pipeline, member(tenant, "developer")))
     end
 
     test "tenant_admin is allowed", %{tenant: tenant, pipeline: pipeline} do
@@ -173,8 +173,8 @@ defmodule Alternera.Pipelines.PipelinePolicyTest do
       assert forbidden?(destroy_as(pipeline, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is refused", %{tenant: tenant, pipeline: pipeline} do
-      assert forbidden?(destroy_as(pipeline, member(tenant, "test_admin")))
+    test "developer is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(destroy_as(pipeline, member(tenant, "developer")))
     end
 
     test "tenant_admin is allowed", %{tenant: tenant, pipeline: pipeline} do
@@ -210,8 +210,8 @@ defmodule Alternera.Pipelines.PipelinePolicyTest do
                Ash.get(Pipeline, pipeline.id, tenant: tenant.id, actor: user)
     end
 
-    test "test_admin can read pipelines", %{tenant: tenant, pipeline: pipeline} do
-      user = member(tenant, "test_admin")
+    test "developer can read pipelines", %{tenant: tenant, pipeline: pipeline} do
+      user = member(tenant, "developer")
 
       assert {:ok, %Pipeline{}} =
                Ash.get(Pipeline, pipeline.id, tenant: tenant.id, actor: user)
@@ -253,11 +253,11 @@ defmodule Alternera.Pipelines.PipelinePolicyTest do
       assert forbidden?(destroy_as(pipeline, user))
     end
 
-    test "a test_admin API key is refused for create, update and destroy", %{
+    test "a developer API key is refused for create, update and destroy", %{
       tenant: tenant,
       pipeline: pipeline
     } do
-      user = member_with_key(tenant, :test_admin)
+      user = member_with_key(tenant, :developer)
 
       assert forbidden?(create_as(tenant, user))
       assert forbidden?(update_as(pipeline, user))

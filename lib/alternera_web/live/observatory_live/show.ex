@@ -94,7 +94,7 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
 
   # The same rule as the Observatory page's own Abort buttons
   # (`ObservatoryLive`, `with_run_control/3`): a super admin, or a tenant
-  # admin or test admin of the tab's tenant, read again at the event so a
+  # admin or developer of the tab's tenant, read again at the event so a
   # role removed while the page is open is refused. The abort itself runs as
   # the system actor, so this check is the only one.
   def handle_event("abort_run", _params, socket) do
@@ -105,12 +105,12 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
 
       Logger.warning(
         "Observatory: user #{inspect(user && user.id)} " <>
-          "(#{inspect(user && to_string(user.email))}) without a test admin role in tenant " <>
+          "(#{inspect(user && to_string(user.email))}) without a developer role in tenant " <>
           "#{inspect(socket.assigns[:current_tenant_id])} attempted to abort run " <>
           "#{socket.assigns.run.id}"
       )
 
-      {:noreply, put_flash(socket, :error, "Test admin access required")}
+      {:noreply, put_flash(socket, :error, "Developer access required")}
     end
   end
 
@@ -121,7 +121,7 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
       EffectiveRole.one_of?(
         user,
         socket.assigns[:current_tenant_id],
-        [:tenant_admin, :test_admin]
+        [:tenant_admin, :developer]
       )
   end
 

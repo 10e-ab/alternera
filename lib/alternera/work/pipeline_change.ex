@@ -21,7 +21,7 @@ defmodule Alternera.Work.PipelineChange do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
 
   postgres do
     table "work_pipeline_changes"

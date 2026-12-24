@@ -4758,7 +4758,7 @@ Executions.
 **Save as test**, in the same panel, saves a [pipeline
 test](pipeline-tests.md#saving-a-test) of this pipeline from the
 execution's exchange and moves the flow to **Tests** with the new test
-picked. Tenant admins and test admins can save; the exchange must still
+picked. Tenant admins and developers can save; the exchange must still
 be stored.
 
 **Replay this request…**, the send icon on the selected row, and **Send
@@ -4769,7 +4769,7 @@ it is gone. On another tab, or with nothing picked, **Send request**
 opens the chooser a row's send icon opens in the pipelines list: a
 **Recent** tab with the connected exchange and the newest executions, an
 **Examples** tab with the pipeline's API examples, and a [new
-request](replay.md#a-new-request) below them. They need the `test_admin`
+request](replay.md#a-new-request) below them. They need the `developer`
 or `tenant_admin` role, and a private pipeline has none of them. A
 replay's row has a **replay** badge.
 

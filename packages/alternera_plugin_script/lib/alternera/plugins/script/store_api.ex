@@ -77,7 +77,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
   `put`, `update` and `delete`, and `secret_stores?: false` refuses a read
   of a store the tenant marked secret (`get`, `list`), each with a
   `store_refused` error. A mock's response script runs with both
-  (`Testing.MockScript`): it is written by a test admin, below the tenant
+  (`Testing.MockScript`): it is written by a developer, below the tenant
   admin who writes the pipelines that keep stores, and what it reads
   becomes a response the author is shown.
   """

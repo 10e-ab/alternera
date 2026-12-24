@@ -303,7 +303,7 @@ defmodule Alternera.Mcp.ReviewTools do
     end
 
     # Reading and watching are for any member; a verdict needs the role the
-    # session grants (`:denied` at join for a key below test_admin).
+    # session grants (`:denied` at join for a key below developer).
     policy action([
              :list_review_items,
              :join_review_session,
@@ -315,13 +315,13 @@ defmodule Alternera.Mcp.ReviewTools do
              :leave_review_session,
              :list_dismissed_changes
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Restoring is a write with no session in front of it, so the role is
     # checked here rather than at join.
     policy action(:restore_dismissed_change) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 
@@ -913,7 +913,7 @@ defmodule Alternera.Mcp.ReviewTools do
         ErrorLog.log("join review session", :denied)
 
         {:error,
-         "denied: this API key may not review tests (it needs the tenant_admin, test_admin or " <>
+         "denied: this API key may not review tests (it needs the tenant_admin, developer or " <>
            "log_viewer role)"}
 
       {:error, :crash_loop} ->

@@ -87,7 +87,7 @@ installation-level data: a target holds another environment's hosts and
 stored keys. The Config tab and the choice of a non-local target need a
 super-admin dashboard user. Over MCP, `list_observatory_targets`,
 `list_observatory_schedules` and a non-local `target` argument on the run
-tools need a `super_admin` API key; a tenant's `test_admin` or
+tools need a `super_admin` API key; a tenant's `developer` or
 `tenant_admin` key can run against the local target only. A manual run
 records who started it.
 

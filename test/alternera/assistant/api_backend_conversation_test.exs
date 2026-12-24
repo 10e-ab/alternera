@@ -443,7 +443,7 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
   test "a member runs on the tenant's own OpenAI-compatible server and model", ctx do
     fake = FakeModelApi.start([{:text, "Hello from the tenant's model."}])
     member = create_user(%{name: "Mia"})
-    create_membership(member, ctx.tenant, "test_admin")
+    create_membership(member, ctx.tenant, "developer")
 
     # The installation's backends are not shared, so only the tenant's own
     # runs for a member; 127.0.0.1 is on the test configuration's allowlist.

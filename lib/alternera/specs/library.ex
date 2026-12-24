@@ -3,7 +3,7 @@ defmodule Alternera.Specs.Library do
   The tenant's specs and everything done to them: what the pages, the MCP
   tools, the assistant and the import call. Each function takes the
   tenant and the actor, runs under the resources' policies (every member
-  reads, a tenant admin or a test admin writes) and finds what it names within the
+  reads, a tenant admin or a developer writes) and finds what it names within the
   tenant.
 
   ## What comes back

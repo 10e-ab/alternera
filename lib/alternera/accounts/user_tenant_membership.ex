@@ -245,7 +245,7 @@ defmodule Alternera.Accounts.UserTenantMembership do
     attribute :role, :atom do
       allow_nil? false
       public? true
-      constraints one_of: [:tenant_admin, :test_admin, :log_viewer, :guest]
+      constraints one_of: [:tenant_admin, :developer, :log_viewer, :guest]
 
       description "The user's role within this tenant. `:guest` (plan 072 phase 9) is given only by an accepted invitation (`add_guest`) and is left out of every read unless asked for (`Preparations.LeaveOutGuests`)."
     end

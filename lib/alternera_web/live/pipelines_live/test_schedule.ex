@@ -12,7 +12,7 @@ defmodule AlterneraWeb.PipelinesLive.TestSchedule do
   runs whatever the filters say.
 
   `Workers.PipelineTestScheduler` runs it. Writing needs `tenant_admin` or
-  `test_admin` (`TestWriteAccess`); every member reads.
+  `developer` (`TestWriteAccess`); every member reads.
 
   The form is a plain map form (`as: :schedule`, `cron_schedule` and
   `enabled`): a change parses the cron at once and shows its error; a

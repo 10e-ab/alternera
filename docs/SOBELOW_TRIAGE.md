@@ -247,7 +247,7 @@ traced to its origin.
 
 ### 3. Conformance case patterns → h2spec flags (fixed)
 
-`run_conformance_tests` (MCP, `tenant_admin` or `test_admin`, Observatory
+`run_conformance_tests` (MCP, `tenant_admin` or `developer`, Observatory
 enabled) took `sections` and `exclude_cases` as free strings. They travel as
 `CONFORMANCE_CASES` to the runner, which splits them on whitespace and commas,
 and `H2specRunner.h2spec_args/3` appends the tokens to h2spec's argv. A token

@@ -23,7 +23,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   here as well, for a licence that lapses under an open page; deleting does
   not, as `Environment`'s policies let it through so a lapsed tenant can
   always remove one. Who may write is the resource's policies' call
-  (tenant_admin and test_admin); a refusal shows as an error.
+  (tenant_admin and developer); a refusal shows as an error.
   """
 
   use AlterneraWeb, :live_component

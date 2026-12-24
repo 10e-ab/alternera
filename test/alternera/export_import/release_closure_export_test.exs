@@ -252,7 +252,7 @@ defmodule Alternera.ExportImport.ReleaseClosureExportTest do
     {:ok, preview} = Importer.validate(yaml, ctx.prod.id, include_schemas: false)
     refute preview.valid
 
-    # A test admin's import: nothing but the tests is written.
+    # A developer's import: nothing but the tests is written.
     {:ok, preview} =
       Importer.validate(yaml, ctx.prod.id,
         include_pipelines: false,

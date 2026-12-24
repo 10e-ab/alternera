@@ -71,8 +71,8 @@ defmodule AlterneraWeb.ImportSchemasTest do
     assert names(tenant) == []
   end
 
-  test "a test admin gets Schemas unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
-    view = preview(conn, tenant, "test_admin", zip)
+  test "a developer gets Schemas unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "developer", zip)
 
     assert has_element?(view, "#import-include-schemas[disabled]")
     refute has_element?(view, "#import-include-schemas[checked]")

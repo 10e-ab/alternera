@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   @moduledoc """
   Writing a pipeline needs the tenant admin role; reading one does not.
-  A `log_viewer` and a `test_admin` see the pipelines list and can open a pipeline,
+  A `log_viewer` and a `developer` see the pipelines list and can open a pipeline,
   get no write controls, and have every write event refused when it is
   pushed by hand. A tenant admin is unaffected.
 
@@ -21,7 +21,7 @@ defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   alias Alternera.Pipelines.Pipeline
 
   @notify_timeout 5_000
-  @non_admin_roles ["log_viewer", "test_admin"]
+  @non_admin_roles ["log_viewer", "developer"]
 
   @write_controls [
     "#new-pipeline-link",

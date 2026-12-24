@@ -139,7 +139,7 @@ file-backed body, keeps the test's past [executions](#executions) under
 its recorded name and leaves a deletion entry in [History](#history)
 that cannot be restored.
 
-Creating, changing and deleting a test need the `test_admin` or
+Creating, changing and deleting a test need the `developer` or
 `tenant_admin` role ([who may create a test](#who-may-create-a-test));
 anyone else who tries gets "Failed to toggle test" or "Failed to delete
 test".
@@ -275,8 +275,8 @@ reports how many tests are unreachable.
 With the `compiled_tests` gate on, two rows above the
 [list](app:/tests?tests_tab=mocks_spies), **Mock version** and **Spy
 version**, compile the tenant's mocks and spies into generated matching
-modules and pick the version that serves. Every member sees them; test
-admins and tenant admins compile, activate and delete. The dialog, the
+modules and pick the version that serves. Every member sees them;
+developers and tenant admins compile, activate and delete. The dialog, the
 version controls, what happens after a licence lapse and **Recompile
 needed** are covered on
 [Compiled mocks and spies](mocks.md#compiled-mocks-and-spies). Without
@@ -286,7 +286,7 @@ tab shows which path answered.
 
 ## Who may create a test
 
-Creating a test needs the `test_admin` or `tenant_admin` role in the
+Creating a test needs the `developer` or `tenant_admin` role in the
 tenant, in the web application, over the JSON:API and through the MCP
 tools; an API key needs the role itself, as its owner does. A mock
 answers the tenant's live traffic, and one made from an exchange serves

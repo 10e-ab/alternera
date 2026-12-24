@@ -3,7 +3,7 @@ defmodule Alternera.Editing.Access do
   Who may do what in an editing session (`Editing.Session`).
 
   Editing a document needs the role that saving it needs: a pipeline
-  `tenant_admin`, a test `tenant_admin` or `test_admin` (the licensed super
+  `tenant_admin`, a test `tenant_admin` or `developer` (the licensed super
   admin passes both). Watching needs any role in the tenant. The role is
   the effective one (`Accounts.EffectiveRole`): a user's membership,
   lowered to an API key's role for an agent. The session asks again on
@@ -22,7 +22,7 @@ defmodule Alternera.Editing.Access do
 
   @editors %{
     pipeline: [:tenant_admin],
-    test: [:tenant_admin, :test_admin],
+    test: [:tenant_admin, :developer],
     api_definition: [:tenant_admin]
   }
 

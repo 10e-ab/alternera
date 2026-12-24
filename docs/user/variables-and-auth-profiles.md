@@ -130,8 +130,8 @@ an optional **Description**, a **Color**, **Runs**, the
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables and stores of
 this environment will be deleted." and means it; the triggers that ran
-in it stop running there. Tenant admins and test
-admins create, edit, reorder and delete environments.
+in it stop running there. Tenant admins and
+developers create, edit, reorder and delete environments.
 
 [Saved](#saved-and-live) heads the list with a **built-in** badge. It
 has no **Delete**, its move buttons are disabled, and nothing moves
@@ -499,10 +499,10 @@ refused with "must contain only uppercase letters, numbers, and
 underscores". The same key may exist once globally and once in each
 environment; a second copy in the same scope is refused with "Global
 variable with this key already exists" or "Variable with this key
-already exists in this environment". Only tenant admins and test admins
+already exists in this environment". Only tenant admins and developers
 may write; a log viewer sees the lists. A variable an auth profile's
 **Token URL** names decides where the profile's credentials are sent. A
-test admin may change it, but a change that can send the token request to
+developer may change it, but a change that can send the token request to
 another server (another host, port or protocol; creating the variable in
 an environment, or renaming, moving or making it secret, counts as such)
 makes the profile forget its client secret, password, refresh token and
@@ -665,7 +665,7 @@ within five seconds is not a new fetch: it answers with the token or
 error already in hand and says so.
 
 A forced fetch spends the profile's credentials at its token endpoint,
-so it needs the `tenant_admin` or `test_admin` role, or a super admin
+so it needs the `tenant_admin` or `developer` role, or a super admin
 with the `super_admin_bypass` gate. A user who loses that role while the
 page is open keeps the list and its **Token Status**; the fetch is
 refused with "You don't have permission to fetch tokens" and the button
@@ -743,5 +743,5 @@ token status, optionally per environment), `create_auth_profile`,
 a Static Token profile) and `fetch_auth_profile_token`, which reports
 success or the failure detail and never returns the token itself. Like
 the button, it forces a fetch with the stored credentials, so it needs a
-`tenant_admin` or `test_admin` key; a `log_viewer` key reads the status
+`tenant_admin` or `developer` key; a `log_viewer` key reads the status
 through `get_auth_profile` and is refused the fetch.

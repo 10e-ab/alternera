@@ -770,7 +770,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
              :list_server_certificates,
              :get_server_certificate
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Writes: tenant_admin

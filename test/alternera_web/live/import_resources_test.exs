@@ -102,8 +102,8 @@ defmodule AlterneraWeb.ImportResourcesTest do
     assert codes(tenant) == []
   end
 
-  test "a test admin gets Resources unticked and disabled", %{conn: conn, tenant: tenant} do
-    view = preview(conn, tenant, "test_admin", archive([currency_doc()]))
+  test "a developer gets Resources unticked and disabled", %{conn: conn, tenant: tenant} do
+    view = preview(conn, tenant, "developer", archive([currency_doc()]))
 
     assert has_element?(view, "#import-include-resources[disabled]")
     refute has_element?(view, "#import-include-resources[checked]")

@@ -28,7 +28,7 @@ defmodule Alternera.Testing.PipelineTest do
 
   The test goes with its pipeline: the foreign key removes it, and its
   stubs, when the pipeline is deleted. Who may write one is who may write
-  a mock: a tenant admin or a test admin.
+  a mock: a tenant admin or a developer.
   """
 
   use Ash.Resource,
@@ -355,7 +355,7 @@ defmodule Alternera.Testing.PipelineTest do
     # writer's roles before a write, a run or a verdict.
     policy action_type(:action) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
-                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+                    roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     bypass actor_attribute_equals(:system, true) do
@@ -369,19 +369,19 @@ defmodule Alternera.Testing.PipelineTest do
     # As a mock (`Testing.Test`): a test holds recorded values, so a role
     # that reads recorded traffic masked must not make one.
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

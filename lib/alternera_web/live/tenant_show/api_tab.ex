@@ -396,7 +396,7 @@ defmodule AlterneraWeb.TenantShow.ApiTab do
     assign(socket, :regenerate_api_key_id, nil)
   end
 
-  @valid_roles ~w(super_admin tenant_admin test_admin log_viewer)
+  @valid_roles ~w(super_admin tenant_admin developer log_viewer)
 
   defp parse_role(role_str) when role_str in @valid_roles,
     do: {:ok, String.to_existing_atom(role_str)}

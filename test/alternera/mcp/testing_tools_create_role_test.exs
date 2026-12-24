@@ -2,10 +2,10 @@ defmodule Alternera.Mcp.TestingToolsCreateRoleTest do
   @moduledoc """
   Role matrix for the MCP `create_test` and `create_test_from_exchange`
   tools. `TestingTools`' own generic-action policy already gates both on
-  `ApiKeyRole roles: [:tenant_admin, :test_admin]`
+  `ApiKeyRole roles: [:tenant_admin, :developer]`
   (`Alternera.Checks.ApiKeyRole`); this pins that the underlying
   `Alternera.Testing.Test` resource's own create policy — now requiring
-  `tenant_admin`/`test_admin` via `ActorTenantMembership` — does not add a
+  `tenant_admin`/`developer` via `ActorTenantMembership` — does not add a
   second, conflicting bar for the same two roles, and that a log_viewer is
   still refused (belt and suspenders: refused at the tool layer already).
   """
@@ -60,8 +60,8 @@ defmodule Alternera.Mcp.TestingToolsCreateRoleTest do
              )
     end
 
-    test "test_admin can create", %{tenant: tenant} do
-      actor = member_with_key(tenant, :test_admin)
+    test "developer can create", %{tenant: tenant} do
+      actor = member_with_key(tenant, :developer)
 
       assert {:ok, %{id: _}} =
                run(
@@ -115,9 +115,9 @@ defmodule Alternera.Mcp.TestingToolsCreateRoleTest do
              )
     end
 
-    test "test_admin can create", %{tenant: tenant} do
+    test "developer can create", %{tenant: tenant} do
       exchange = create_exchange!(tenant)
-      actor = member_with_key(tenant, :test_admin)
+      actor = member_with_key(tenant, :developer)
 
       assert {:ok, %{id: _}} =
                run(

@@ -209,7 +209,7 @@ defmodule Alternera.Intakes.IntakesTest do
       assert length(version.fields) == length(@fields)
     end
 
-    for role <- ["log_viewer", "test_admin"] do
+    for role <- ["log_viewer", "developer"] do
       test "a #{role} reads types and cannot change them", ctx do
         type = type!(ctx)
         reader = member(ctx.tenant, unquote(role))
@@ -297,7 +297,7 @@ defmodule Alternera.Intakes.IntakesTest do
       assert {:ok, [_]} = Submissions.list(ctx.tenant.id, viewer)
     end
 
-    for role <- ["log_viewer", "test_admin"] do
+    for role <- ["log_viewer", "developer"] do
       test "a #{role} cannot move, assign or decline even their own intake", ctx do
         type = type!(ctx)
         user = member(ctx.tenant, unquote(role))

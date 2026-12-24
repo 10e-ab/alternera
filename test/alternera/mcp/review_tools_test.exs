@@ -35,7 +35,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
     ada = create_user(%{name: "Ada"})
     create_membership(ada, tenant, "tenant_admin")
     bob = create_user(%{name: "Bob"})
-    create_membership(bob, tenant, "test_admin")
+    create_membership(bob, tenant, "developer")
 
     on_exit(fn ->
       if pid = Sessions.lookup(tenant.id),
@@ -211,13 +211,13 @@ defmodule Alternera.Mcp.ReviewToolsTest do
         TestUpdateCandidate.dismiss_update(settled, %{}, authorize?: false, tenant: tenant.id)
 
       # Another participant takes the first candidate.
-      other = join!(agent(ctx.bob, "bob-agent", :test_admin), tenant)
+      other = join!(agent(ctx.bob, "bob-agent", :developer), tenant)
 
       {:ok, _} =
         call(
           :focus_review_item,
           %{token: other["token"], item: "candidate:#{c1.id}", note: "looking"},
-          agent(ctx.bob, "bob-agent", :test_admin),
+          agent(ctx.bob, "bob-agent", :developer),
           tenant
         )
 
@@ -277,7 +277,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
       assert is_integer(joined["seq"])
       assert [%{"name" => "admin-agent", "participant_kind" => "agent"}] = joined["participants"]
 
-      stolen = agent(ctx.bob, "bob-agent", :test_admin)
+      stolen = agent(ctx.bob, "bob-agent", :developer)
 
       warnings(fn ->
         assert {:error, message} =
@@ -543,7 +543,7 @@ defmodule Alternera.Mcp.ReviewToolsTest do
 
     test "a masked caller gets masked headers, diff, summary and assertion actuals", ctx do
       %{tenant: tenant} = ctx
-      masked = agent(ctx.bob, "bob-agent", :test_admin)
+      masked = agent(ctx.bob, "bob-agent", :developer)
       mock = create_mock(tenant)
 
       candidate =

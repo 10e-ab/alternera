@@ -243,7 +243,7 @@ defmodule Alternera.Mcp.TriggerTools do
     end
 
     policy action([:list_pipeline_triggers, :get_pipeline_trigger]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([

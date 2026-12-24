@@ -1408,7 +1408,7 @@ defmodule Alternera.ExportImport.Importer do
   definitions, pipelines and pipeline tests they name, into
   `results.specs` (`SpecRecords.apply/4`); `:include_specs` (default
   `true`) leaves them out, and they are written only for an actor who is
-  a tenant admin or a test admin. Around the pipelines' import the tests
+  a tenant admin or a developer. Around the pipelines' import the tests
   that prove the tenant's scenarios are noted and linked again
   (`SpecRecords.proofs/1`, `restore_proofs/2`), since a written
   pipeline's tests are replaced.
@@ -4215,7 +4215,7 @@ defmodule Alternera.ExportImport.Importer do
   defp lend_schemas(parsed, _tenant_id, _mode), do: parsed
 
   # The preview's lend: with the pipelines left out (`include_pipelines:
-  # false`, a test admin's import) the schemas left out are lent too, since
+  # false`, a developer's import) the schemas left out are lent too, since
   # a pipeline that is not written cannot miss one; only what is written is
   # checked against what the import leaves out.
   defp lend_schemas_previewed(parsed, left_out, tenant_id, mode, opts) do

@@ -496,7 +496,7 @@ why.
 ### The Actions menu
 
 The **Actions** menu sits in the header of the **Response** column, so a
-row has to be expanded to reach it. For a Test Admin or an Administrator
+row has to be expanded to reach it. For a Developer or an Administrator
 ([who may create a test](tests.md#who-may-create-a-test)) it offers:
 
 - **Replay** for HTTP exchanges ([replaying an exchange](replay.md));

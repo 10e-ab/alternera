@@ -11,8 +11,8 @@ defmodule AlterneraWeb.SpecsLive do
   address) narrows the list in memory by name, summary, system and the
   sentences of the scenarios.
 
-  **New spec** is offered to who may edit specs (a tenant admin or a test
-  admin, `SpecsLive.Components.can_edit?/3`); every member reads.
+  **New spec** is offered to who may edit specs (a tenant admin or a
+  developer, `SpecsLive.Components.can_edit?/3`); every member reads.
   """
 
   use AlterneraWeb, :live_view
@@ -97,11 +97,11 @@ defmodule AlterneraWeb.SpecsLive do
       write_event(event, params, socket)
     else
       Logger.warning(
-        "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a test admin"
+        "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
 
       {:noreply,
-       put_flash(socket, :error, "Only a tenant admin or a test admin can change specs.")}
+       put_flash(socket, :error, "Only a tenant admin or a developer can change specs.")}
     end
   end
 
@@ -283,7 +283,7 @@ defmodule AlterneraWeb.SpecsLive do
               description={
                 "A spec says what something does today, as plain sentences that tests prove. " <>
                   "It is named for what flows (\"Sales quotations\"), not for the systems." <>
-                  if(@can_edit, do: "", else: " A tenant admin or a test admin writes them.")
+                  if(@can_edit, do: "", else: " A tenant admin or a developer writes them.")
               }
               description_id="specs-empty"
               class="mb-6"

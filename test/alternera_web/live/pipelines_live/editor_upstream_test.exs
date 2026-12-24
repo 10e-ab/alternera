@@ -415,7 +415,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       tenant: tenant,
       exchange: exchange
     } do
-      viewer = MaskingFixtures.member(tenant, "test_admin")
+      viewer = MaskingFixtures.member(tenant, "developer")
 
       assert {:error, %Ash.Error.Forbidden.Policy{}} =
                ApiActions.call_upstream(

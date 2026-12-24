@@ -126,7 +126,7 @@ defmodule Alternera.SSL.TenantCertificateDistrust do
 
     policy action(:api_view) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
-                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+                    roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:api_set_trusted, :api_set_options, :api_block, :api_unblock]) do

@@ -868,7 +868,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
   # A supplied secret is compared with the stored one, and the clients a
   # preview shows are read without policies: neither answers to a role
   # that may not write variables or read clients.
-  describe "an actor below test admin" do
+  describe "an actor below developer" do
     setup ctx do
       viewer = TestHelpers.create_user(%{})
       TestHelpers.create_membership(viewer, ctx.source, "log_viewer")

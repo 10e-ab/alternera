@@ -497,7 +497,7 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
 
     test "a viewer who lost the permission finds a peeked value masked again",
          %{conn: conn} = ctx do
-      viewer = MaskingFixtures.member(ctx.tenant, "test_admin")
+      viewer = MaskingFixtures.member(ctx.tenant, "developer")
       refute Alternera.MaskingAccess.unmasked?(viewer, ctx.tenant.id)
 
       other = create_http_exchange(ctx.tenant, %{url: "https://wbreplay.example.test/other"})

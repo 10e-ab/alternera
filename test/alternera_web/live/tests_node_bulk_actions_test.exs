@@ -217,7 +217,7 @@ defmodule AlterneraWeb.TestsNodeBulkActionsTest do
 
   describe "a bulk that fails to write" do
     # The node buttons are not policy-gated, but Test's update policy allows
-    # only tenant_admin/test_admin. A log_viewer's "Disable all" therefore
+    # only tenant_admin/developer. A log_viewer's "Disable all" therefore
     # writes nothing — and the compiled runtime's enabled overlay used to be
     # flipped for every record REGARDLESS, so compiled mocks vanished from the
     # proxy while the DB (and the toast) said nothing had changed.

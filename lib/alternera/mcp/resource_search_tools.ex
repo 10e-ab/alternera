@@ -242,11 +242,11 @@ defmodule Alternera.Mcp.ResourceSearchTools do
            ]) do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :resources}
 
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action(:delete_resource_saved_search) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 

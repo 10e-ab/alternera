@@ -92,7 +92,7 @@ defmodule Alternera.Mcp.MockScriptStarterToolTest do
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-    viewer = member_with_key(tenant, :test_admin)
+    viewer = member_with_key(tenant, :developer)
     assert {:ok, shown} = run(:get_test, %{test_id: mock.id}, viewer, tenant)
     refute shown.response_text_body =~ "t0p-secret"
     refute shown.response_script_starter =~ "t0p-secret"

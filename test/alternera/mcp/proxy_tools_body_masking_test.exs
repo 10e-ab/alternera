@@ -122,7 +122,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
                :get_http_exchange_body,
                %{exchange_id: exchange.id, body_type: "request", save_to_file: relative},
                tenant,
-               :test_admin
+               :developer
              )
 
     # The path under the export root, in the tenant's own folder; where the
@@ -154,7 +154,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
         :get_http_exchange_body,
         %{exchange_id: exchange.id, body_type: body_type, save_to_file: name},
         tenant,
-        :test_admin
+        :developer
       )
     end
 
@@ -167,7 +167,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
                  tenant
                )
 
-      assert Exception.message(error) =~ "test_admin role or above"
+      assert Exception.message(error) =~ "developer role or above"
       refute File.exists?(Path.join([export_dir(), tenant.id, "lv.txt"]))
     end
 
@@ -260,7 +260,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
                  :get_http_exchange_body,
                  %{exchange_id: exchange.id, body_type: "request", save_to_file: path},
                  tenant,
-                 :test_admin
+                 :developer
                )
 
       assert Exception.message(error) =~ "must be a relative path inside the export directory"

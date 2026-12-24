@@ -185,7 +185,7 @@ defmodule Alternera.Pipelines.ApiExample do
     end
 
     policy action_type(:read) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
 
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end

@@ -21,7 +21,7 @@ defmodule Alternera.MaskingFixtures do
 
   @doc """
   A user who is a member of `tenant` in `role` (`"tenant_admin"`,
-  `"test_admin"` or `"log_viewer"`) with `tenant` as their current tenant.
+  `"developer"` or `"log_viewer"`) with `tenant` as their current tenant.
   """
   def member(tenant, role, attrs \\ %{}) do
     user =

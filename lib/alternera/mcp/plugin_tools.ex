@@ -42,7 +42,7 @@ defmodule Alternera.Mcp.PluginTools do
     if @reads != [] do
       policy action(@reads) do
         authorize_if {Alternera.Checks.ApiKeyRole,
-                      roles: [:tenant_admin, :test_admin, :log_viewer]}
+                      roles: [:tenant_admin, :developer, :log_viewer]}
       end
     end
 

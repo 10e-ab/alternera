@@ -1732,7 +1732,7 @@ lookup. The contract's rules are ten. A package compiles before the proxy and na
 its checks ask `Alternera.Resource.Host`, which
 `config :alternera_resource_sdk, :host` sets to
 `Alternera.Resources.Host`. There a read needs an enabled membership
-or an API key whose effective role is `tenant_admin`, `test_admin` or
+or an API key whose effective role is `tenant_admin`, `developer` or
 `log_viewer`, a write needs `tenant_admin`, and the licence is the
 `:resources` feature. The contract's rules
 (`Alternera.Resource.Verifiers`) run as a Spark persister, not as
@@ -4769,7 +4769,7 @@ exchange's request and response column names, so
 diff it as it diffs a mock. Bodies are copied into the stub, never
 referenced, since an exchange's body file follows the exchange's
 retention. Foreign keys delete a pipeline's tests, and a test's stubs,
-with it. Writing one takes `tenant_admin` or `test_admin`, as for a mock.
+with it. Writing one takes `tenant_admin` or `developer`, as for a mock.
 
 *Saving from an exchange.* `Testing.PipelineTestFromExchange.build/4`
 reads three things:
@@ -8145,8 +8145,8 @@ a warning.
 `GitConnections.test/2` runs for **Test connection**, as any member who
 may read the connection, and stores the host keys a first ssh run took
 through the `:record_known_hosts` action as the system actor: it pins the
-key of the host a tenant admin named and changes nothing else, so a test
-admin's test pins it too. `GitConnection` normalizes CRLF in
+key of the host a tenant admin named and changes nothing else, so a
+developer's test pins it too. `GitConnection` normalizes CRLF in
 `known_hosts`, which a browser's textarea sends and ssh would read as
 part of a key.
 
@@ -9035,7 +9035,7 @@ new key must pass `ApiExample.valid_new_key?/1`, the example tab's rule,
 while a stored one keeps the name an imported document gave it; an
 `expected_updated_at` makes it a locked save, refused when the example
 was saved since) and `delete_api_example`, readable by `tenant_admin`,
-`test_admin` and `log_viewer` keys and writable by `tenant_admin`;
+`developer` and `log_viewer` keys and writable by `tenant_admin`;
 `get_api_definition` adds the keys by operation. Saves and deletes ask
 first in the assistant (`Assistant.ToolScope`).
 
@@ -12393,7 +12393,7 @@ Its store access is narrower than a Script step's: `MockScript` hands
 `secret_stores?: false`, so `store.put`, `store.update` and
 `store.delete` fail the script with `store_refused`, and so do
 `store.get` and `store.list` on a store the tenant marked secret
-(`Plugin.Provisional.Store.secret?/2`). A test admin writes the script;
+(`Plugin.Provisional.Store.secret?/2`). A developer writes the script;
 the stores belong to the tenant admin's pipelines, and what the script
 reads becomes a response its author is shown, recorded as any response
 is. A run that still reports a secret read (`{:secret_read, _}`) is
@@ -12792,7 +12792,7 @@ No test matches a marked request: `TestMatcher.find_matching_test_with_mode/3`,
 `find_matching_spy/3` and `find_switched_mock/3` answer
 `{:error, :no_match}` for one whose `auth_info` carries
 `redact_credentials: true`, so the fetch reaches its upstream untouched.
-Tests are written by a test admin, below the tenant admin who keeps an
+Tests are written by a developer, below the tenant admin who keeps an
 auth profile's credentials: a mock's response script gets `req.body` and
 `req.headers`, and the verdicts of a condition or an assertion that
 compares the body confirm a secret guess by guess, so letting tests see
@@ -12896,7 +12896,7 @@ with the tenant id, profile id and grant type as metadata.
 
 Reading a profile is open to any member of the tenant. Creating,
 updating and destroying one needs the `tenant_admin` role, stricter than
-variables, which `test_admin` may also write, because a profile holds
+variables, which `developer` may also write, because a profile holds
 live credentials for an upstream system. A variable the profile's
 `token_url` names decides where those credentials are sent, so a write
 of such a variable below `tenant_admin` that can move the token URL to
@@ -12912,7 +12912,7 @@ value); creating the variable and changing its key, scope, environment or
 secret flag, or the value of a secret variable, always are. A read or
 update failure rolls the write back, logged. Writes by a tenant admin,
 without an actor or without authorization are not checked. Spending those credentials needs
-`test_admin` or above (`TestWriteAccess` in the pages, `ApiKeyRole` on the
+`developer` or above (`TestWriteAccess` in the pages, `ApiKeyRole` on the
 MCP tools): running a probe or a scenario by hand, re-authorising a
 replay, and a forced fetch from the button or from
 `fetch_auth_profile_token`. Each page asks when the event arrives and

@@ -3634,7 +3634,7 @@ defmodule AlterneraWeb.SearchLive do
   # creates nothing — the same route the monitor's HTTP tab takes, so a click
   # here and a click there land on the same screen with the same seed.
   #
-  # Creating a test needs the tenant admin or test admin role. The role is read
+  # Creating a test needs the tenant admin or developer role. The role is read
   # again here rather than taken from the assigns: the menu leaves the items
   # out for everyone else, and that stops nobody from pushing the event.
   defp open_test_editor(socket, event, request_id, test_type) do

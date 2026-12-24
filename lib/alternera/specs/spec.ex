@@ -21,7 +21,7 @@ defmodule Alternera.Specs.Spec do
   carry it out, the API definitions it uses) is `Specs.Link`: it owns none
   of them.
 
-  Every member of the tenant reads; a tenant admin or a test admin writes, as for
+  Every member of the tenant reads; a tenant admin or a developer writes, as for
   tests. Every change is kept as a version
   (`Spec.Version`), with the user who made it, the name of the API key
   when one was used (the assistant's, an MCP client's) and, for a change a
@@ -117,23 +117,23 @@ defmodule Alternera.Specs.Spec do
     end
 
     policy action_type(:read) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

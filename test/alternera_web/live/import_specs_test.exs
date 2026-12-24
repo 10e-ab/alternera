@@ -89,7 +89,7 @@ defmodule AlterneraWeb.ImportSpecsTest do
     assert specs(ctx) == []
   end
 
-  test "a member below test admin is told that the specs are left out", %{conn: conn} = ctx do
+  test "a member below developer is told that the specs are left out", %{conn: conn} = ctx do
     viewer = MaskingFixtures.member(ctx.target, "log_viewer")
     view = preview(conn, viewer, ctx.zip)
 

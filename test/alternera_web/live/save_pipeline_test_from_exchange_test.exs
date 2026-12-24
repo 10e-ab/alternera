@@ -147,7 +147,7 @@ defmodule AlterneraWeb.SavePipelineTestFromExchangeTest do
       pipeline = add_pipeline(tenant, %{})
 
       {:ok,
-       conn: sign_in(conn, tenant, "test_admin"),
+       conn: sign_in(conn, tenant, "developer"),
        pipeline: pipeline,
        exchange: exchange(tenant, [pipeline])}
     end

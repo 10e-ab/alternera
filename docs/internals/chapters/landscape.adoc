@@ -30,7 +30,7 @@ back to them.
 
 All three are tenant-scoped (`multitenancy :attribute`) and keep
 AshPaperTrail snapshot versions with the acting user. Their policies are
-the pipelines': `log_viewer`, `test_admin` and `tenant_admin` read (by API
+the pipelines': `log_viewer`, `developer` and `tenant_admin` read (by API
 key role or by membership), `tenant_admin` writes. Destroying a system
 runs `Changes.DestroyEndpoints` before the action, a streamed bulk destroy
 of its endpoints so each writes its version; the foreign key's cascade

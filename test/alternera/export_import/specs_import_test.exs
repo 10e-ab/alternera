@@ -665,7 +665,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
   end
 
   describe "who may import specs" do
-    test "a member below test admin has them skipped with a warning", ctx do
+    test "a member below developer has them skipped with a warning", ctx do
       viewer = member(ctx.target, "log_viewer")
       zip = export!(ctx.source, :specs)
 
@@ -673,20 +673,20 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       assert preview.summary.specs == %{create: 0, update: 0, skip: 1}
       refute Enum.any?(preview.changes, &(&1.resource_type == "spec"))
 
-      assert "the specs are left out: writing them needs the tenant admin or test admin role" in preview.warnings
+      assert "the specs are left out: writing them needs the tenant admin or developer role" in preview.warnings
 
       {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only, actor: viewer)
       assert results.specs.skipped == 1
       assert results.specs.created == 0
 
       assert results.specs.warnings ==
-               ["the specs are left out: writing them needs the tenant admin or test admin role"]
+               ["the specs are left out: writing them needs the tenant admin or developer role"]
 
       assert Ash.read!(Spec, tenant: ctx.target.id, authorize?: false) == []
     end
 
-    test "a test admin writes them, in their own name", ctx do
-      tester = member(ctx.target, "test_admin")
+    test "a developer writes them, in their own name", ctx do
+      tester = member(ctx.target, "developer")
 
       {_preview, results} =
         import!(export!(ctx.source, :specs), ctx.target, :create_only, actor: tester)

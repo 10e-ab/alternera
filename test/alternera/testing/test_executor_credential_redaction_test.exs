@@ -496,7 +496,7 @@ defmodule Alternera.Testing.TestExecutorCredentialRedactionTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
     end
 
-    # A test admin writes tests; the credentials belong to an auth profile
+    # A developer writes tests; the credentials belong to an auth profile
     # only a tenant admin may write. A mock matching the token fetch would
     # hand its response script the body, and its conditions' verdicts
     # would confirm the secret one guess at a time (`TestMatcher`'s

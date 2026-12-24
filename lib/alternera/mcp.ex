@@ -892,7 +892,7 @@ defmodule Alternera.Mcp do
                   Join a pipeline's shared draft, the one open in the browser editor,
                   to read and change it together with the people in it; kind "test"
                   does the same for a test (editing a test needs tenant_admin or
-                  test_admin). Pass the pipeline's document_id (its id), or omit it to
+                  developer). Pass the pipeline's document_id (its id), or omit it to
                   start a draft of a new pipeline. watch: true only reads (any role);
                   editing a pipeline needs tenant_admin. Returns a token for the other editing tools and the
                   draft: document, rev, errors, changes (what the draft changes against
@@ -1085,7 +1085,7 @@ defmodule Alternera.Mcp do
       list_review_items, the mock shows update_available) and later checks
       offer its change again. item is from list_dismissed_changes. Writes at
       once; not_dismissed when it was applied or already restored. Needs
-      test_admin or tenant_admin. Needs no session.
+      developer or tenant_admin. Needs no session.
       """
     end
 
@@ -1749,7 +1749,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :add_tenant_member, Alternera.Mcp.AdminTools, :add_tenant_member do
-      description "Add a user to the current tenant with a role (tenant_admin, test_admin, log_viewer)."
+      description "Add a user to the current tenant with a role (tenant_admin, developer, log_viewer)."
     end
 
     tool :update_member_role, Alternera.Mcp.AdminTools, :update_member_role do

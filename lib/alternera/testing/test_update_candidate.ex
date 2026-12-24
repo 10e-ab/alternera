@@ -247,13 +247,13 @@ defmodule Alternera.Testing.TestUpdateCandidate do
     # key as from a session (the update it runs re-checks the membership).
     policy action(:list_dismissed) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
-                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+                    roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action(:restore) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     # For create actions, check actor's membership directly
@@ -261,13 +261,13 @@ defmodule Alternera.Testing.TestUpdateCandidate do
       authorize_if always()
     end
 
-    # Tenant admins and test admins can update/destroy candidates in their tenant
+    # Tenant admins and developers can update/destroy candidates in their tenant
     policy action_type([:update, :destroy]) do
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

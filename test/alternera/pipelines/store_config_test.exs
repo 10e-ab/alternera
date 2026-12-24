@@ -135,7 +135,7 @@ defmodule Alternera.Pipelines.StoreConfigTest do
     test "other roles cannot write but can read", %{tenant: tenant} do
       {:ok, config} = make(tenant, "r")
 
-      for role <- ["test_admin", "log_viewer"] do
+      for role <- ["developer", "log_viewer"] do
         user = member(tenant, role)
         assert {:error, %Ash.Error.Forbidden{}} = make(tenant, "x-#{role}", %{}, actor: user)
 

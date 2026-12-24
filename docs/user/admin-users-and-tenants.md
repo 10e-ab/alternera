@@ -377,8 +377,8 @@ must be a super admin to access this page".
   item reading **Must change at next sign-in** appears while the account
   holds a password someone else chose.
 - **Tenant Memberships** — one card per tenant the user belongs to,
-  linking to the tenant, with the role (**Administrator**, **Test
-  Admin** or **Log Viewer**) and whether the membership is **Active** or
+  linking to the tenant, with the role (**Administrator**,
+  **Developer** or **Log Viewer**) and whether the membership is **Active** or
   **Disabled**. **Disable** revokes the user's access to that one
   tenant without removing them from it; **Enable** restores it. A
   disabled membership grants nothing: it is skipped when signing in, when

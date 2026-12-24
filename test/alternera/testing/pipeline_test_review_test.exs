@@ -210,14 +210,14 @@ defmodule Alternera.Testing.PipelineTestReviewTest do
     change_stub_body(ctx)
     {test, _result, failed} = failures(ctx)
     field = failed |> Enum.flat_map(&PipelineTests.ignorable(test, &1)) |> hd()
-    test_admin = MaskingFixtures.member(ctx.tenant, "test_admin")
+    developer = MaskingFixtures.member(ctx.tenant, "developer")
 
-    refute Review.may_ignore_tenant_wide?(test_admin, ctx.tenant.id)
+    refute Review.may_ignore_tenant_wide?(developer, ctx.tenant.id)
     assert Review.may_ignore_tenant_wide?(ctx.admin, ctx.tenant.id)
 
     assert {:error, :tenant_admin_only} =
              Review.ignore_pipeline_field(test, field, :tenant,
-               actor: test_admin,
+               actor: developer,
                tenant: ctx.tenant.id
              )
 

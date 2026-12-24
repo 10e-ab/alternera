@@ -30,7 +30,7 @@ settings that the rest of the system reads.
 | The organisation. Owns settings, traffic, tests, pipelines and certificates.
 
 | `Accounts.UserTenantMembership`
-| Links a user to a tenant with a role: `tenant_admin`, `test_admin` or
+| Links a user to a tenant with a role: `tenant_admin`, `developer` or
   `log_viewer`. Can be disabled without being deleted.
 
 | `Accounts.ApiKey`
@@ -38,7 +38,7 @@ settings that the rest of the system reads.
   including `super_admin`, which only a super admin may mint and which
   cannot be scoped to a tenant; tenant keys carry a `tenant_id` and cannot
   exceed their creator's own role in that tenant, on the ladder super
-  admin, tenant admin, test admin, log viewer, so a key is never a way to
+  admin, tenant admin, developer, log viewer, so a key is never a way to
   climb. A membership that cannot be read refuses the key rather than
   allowing it. Stored as a hash, with a mandatory expiry and a disabled
   flag.
@@ -1201,7 +1201,7 @@ tenant.
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
 has an authentication block, and an API key's actor is its user.
 
-Creating a `Test` needs `tenant_admin` or `test_admin`, the roles its
+Creating a `Test` needs `tenant_admin` or `developer`, the roles its
 update and destroy need, on both create actions (`:create` and
 `:create_from_exchange`): the floor for a key, an enabled membership with
 one of the two roles for a session actor, or `SuperAdminCheck`. A mock

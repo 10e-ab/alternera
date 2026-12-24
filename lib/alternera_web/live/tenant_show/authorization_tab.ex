@@ -6,7 +6,7 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
   host are automatically authorized. Any tenant member the page admits can
   view the list and its token status. A manual "Fetch token now" spends the
   profile's credentials at its token endpoint, so it needs the tenant admin
-  or test admin role (`AlterneraWeb.TestWriteAccess`), the one that may
+  or developer role (`AlterneraWeb.TestWriteAccess`), the one that may
   run a probe by hand; `is_admin` (tenant admin only) is narrower and gates
   the writes.
   """
@@ -140,7 +140,7 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
   end
 
   # A forced fetch spends the profile's credentials at its token endpoint, so
-  # it needs the tenant admin or test admin role, not just a membership. The
+  # it needs the tenant admin or developer role, not just a membership. The
   # role is read again here rather than taken from `@can_fetch_token`: it can
   # change while the page is open, and leaving the button out stops nobody
   # from pushing the event.

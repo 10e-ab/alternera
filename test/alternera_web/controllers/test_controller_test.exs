@@ -507,11 +507,11 @@ defmodule AlterneraWeb.TestControllerTest do
       assert response.status == 200, response.resp_body
     end
 
-    test "a test_admin key mints identities but cannot change tenant settings", %{
+    test "a developer key mints identities but cannot change tenant settings", %{
       conn: conn,
       tenant: tenant
     } do
-      {conn, _user} = member_key(conn, tenant, :test_admin)
+      {conn, _user} = member_key(conn, tenant, :developer)
 
       settings = post(conn, "/api/test/tenants/#{tenant.id}/passthrough/clear", %{})
       mint = post(conn, "/api/test/tenants/#{tenant.id}/test-identities", %{})
@@ -613,7 +613,7 @@ defmodule AlterneraWeb.TestControllerTest do
       user = create_user()
       membership = create_membership(user, tenant, :tenant_admin)
       key = create_api_key(user, tenant, %{role: :tenant_admin})
-      Ash.update!(membership, %{role: :test_admin}, authorize?: false)
+      Ash.update!(membership, %{role: :developer}, authorize?: false)
 
       response =
         conn

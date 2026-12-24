@@ -169,7 +169,7 @@ Only enabled tests count. A disabled test stays in the list, marked
 
 ## Editing a spec
 
-Every member of the tenant reads specs. A tenant admin or a test admin
+Every member of the tenant reads specs. A tenant admin or a developer
 edits them, the same two roles that write pipeline tests; a log viewer
 has no **Edit** button.
 
@@ -280,7 +280,7 @@ A change that came from building a request says so beside its time,
 Which tests are linked to a scenario is not kept in the history, so
 linking a test or taking one off does not show there.
 
-**Undo this change**, for a tenant admin or a test admin, asks first and
+**Undo this change**, for a tenant admin or a developer, asks first and
 says what will be put back. It puts back only what that entry changed
 and leaves later changes alone: a reworded scenario reads as before, a
 removed scenario or topic comes back, an added one is removed, a link is

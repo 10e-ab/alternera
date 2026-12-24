@@ -22,7 +22,7 @@ defmodule Alternera.Accounts.ClientGrantTest do
     create_membership(admin, tenant, "tenant_admin")
 
     tester = create_user(%{})
-    create_membership(tester, tenant, "test_admin")
+    create_membership(tester, tenant, "developer")
 
     %{tenant: tenant, admin: admin, tester: tester, user: create_client(tenant)}
   end
@@ -59,7 +59,7 @@ defmodule Alternera.Accounts.ClientGrantTest do
                |> Ash.create(actor: ctx.admin, tenant: ctx.tenant.id)
     end
 
-    test "a test admin cannot grant it, on update or create", ctx do
+    test "a developer cannot grant it, on update or create", ctx do
       assert {:error, %Ash.Error.Forbidden{}} =
                update(ctx.user, %{pipelines_may_act_as: true}, ctx.tester, ctx.tenant)
 
@@ -75,14 +75,14 @@ defmodule Alternera.Accounts.ClientGrantTest do
       refute Ash.get!(Client, ctx.user.id, authorize?: false).pipelines_may_act_as
     end
 
-    test "a test admin cannot revoke it either", ctx do
+    test "a developer cannot revoke it either", ctx do
       granted = create_client(ctx.tenant, %{pipelines_may_act_as: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                update(granted, %{pipelines_may_act_as: false}, ctx.tester, ctx.tenant)
     end
 
-    test "a test admin can still edit the rest of the user", ctx do
+    test "a developer can still edit the rest of the user", ctx do
       granted = create_client(ctx.tenant, %{pipelines_may_act_as: true})
 
       assert {:ok, %{display_name: "renamed", pipelines_may_act_as: true}} =

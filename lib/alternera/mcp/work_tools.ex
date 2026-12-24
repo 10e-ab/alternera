@@ -34,7 +34,7 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @sections ~w(request systems technical files)
 
   actions do

@@ -25,7 +25,7 @@ Create a key on
 |---------------------------|------------------------------------------------------------------------------------------------------|
 | **Key Name (Optional)**   | A label such as *CI pipeline*                                                                        |
 | **Tenant**                | The tenant the key may act in, one of your memberships. A super admin can choose **— No tenant (Super Admin key) —** instead |
-| **Role**                  | **Log Viewer**, **Test Admin**, **Administrator** or, for a tenant-less key, **Super Admin**; see [what each role may do](members-and-clients.md#what-each-role-may-do) |
+| **Role**                  | **Log Viewer**, **Developer**, **Administrator** or, for a tenant-less key, **Super Admin**; see [what each role may do](members-and-clients.md#what-each-role-may-do) |
 | **May see masked values** | With the `masking_access` gate: the key reads recorded values unmasked ([details](members-and-clients.md#may-see-masked-values)) |
 | **Default Tenant (Optional)** | Tenant-less keys only: where an MCP session starts                                               |
 | **Expires In**            | 7, 30 (the default), 90 or 180 days, or 1 year; an expired key is refused                            |
@@ -171,7 +171,7 @@ from a script:
   a **Super Admin** key's alone.
 - `GET /api/tenants/:tenant_id/members` lists the members by email,
   role and whether the membership is `disabled`, `PUT /api/tenants/:tenant_id/members/:email` with `role`
-  (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or
+  (`tenant_admin`, `developer` or `log_viewer`) adds one (`201`) or
   changes their role (`200`), and `DELETE` removes one (`204`), as
   **Members** does for a tenant **Administrator**. The email matches in
   any case, with surrounding spaces ignored; removing yourself is
@@ -189,7 +189,7 @@ For a CI job or another unattended client:
 1. Decide whose key it is. A key dies with the account that created it,
    so a job that must outlive a person's employment needs an account of
    its own, added to the tenant with the smallest role that does the
-   job — **Log Viewer** to read traffic, **Test Admin** to write tests.
+   job — **Log Viewer** to read traffic, **Developer** to write tests.
 2. Signed in as that user, **Generate API Key** with the tenant, that
    role and an **Expires In** the job's owner will remember. Copy the
    key at once.

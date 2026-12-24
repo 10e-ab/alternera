@@ -28,7 +28,7 @@ defmodule Alternera.Work.Task do
 
   @states [:not_started, :working, :waiting, :done]
   @priorities [:low, :normal, :high]
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @fields [
     :title,
     :notes,

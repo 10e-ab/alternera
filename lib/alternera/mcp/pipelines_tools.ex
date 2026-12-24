@@ -1949,7 +1949,7 @@ defmodule Alternera.Mcp.PipelinesTools do
              :export_pipeline_release,
              :list_environments
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Write operations: tenant_admin only
@@ -1990,7 +1990,7 @@ defmodule Alternera.Mcp.PipelinesTools do
              :get_pipeline_test_run,
              :list_pipeline_test_schedules
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -2009,7 +2009,7 @@ defmodule Alternera.Mcp.PipelinesTools do
              :update_pipeline_test_schedule,
              :delete_pipeline_test_schedule
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

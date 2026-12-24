@@ -199,7 +199,7 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
                |> json_response(201)
 
       assert %{"errors" => [_ | _]} =
-               key_conn(build_conn(), ctx.tenant, :test_admin)
+               key_conn(build_conn(), ctx.tenant, :developer)
                |> post("#{base(ctx)}/#{made["id"]}/promote", body(%{}))
                |> json_response(403)
     end
@@ -241,7 +241,7 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
                |> get(base(ctx))
                |> json_response(200)
 
-      for role <- [:log_viewer, :test_admin] do
+      for role <- [:log_viewer, :developer] do
         conn =
           build_conn() |> key_conn(ctx.tenant, role) |> post(base(ctx), body(%{name: "No"}))
 
@@ -274,7 +274,7 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
       conn =
         build_conn()
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> post("#{base(ctx)}/control", body(%{release_control: false}))
 
       assert conn.status == 403
@@ -360,13 +360,13 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
     end
 
     test "a write needs a tenant admin", ctx do
-      assert {:error, _forbidden} = run(:create_pipeline_release, %{}, ctx, :test_admin)
+      assert {:error, _forbidden} = run(:create_pipeline_release, %{}, ctx, :developer)
 
       assert {:error, _forbidden} =
-               run(:promote_pipeline_release, %{id: Ash.UUID.generate()}, ctx, :test_admin)
+               run(:promote_pipeline_release, %{id: Ash.UUID.generate()}, ctx, :developer)
 
       assert {:error, _forbidden} =
-               run(:set_pipeline_release_control, %{release_control: false}, ctx, :test_admin)
+               run(:set_pipeline_release_control, %{release_control: false}, ctx, :developer)
     end
 
     test "a discard removes a ready release", ctx do

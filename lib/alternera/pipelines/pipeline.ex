@@ -676,7 +676,7 @@ defmodule Alternera.Pipelines.Pipeline do
 
     # For update and destroy: API key actors need tenant_admin role; session
     # actors need an enabled tenant_admin membership. Any other role
-    # (log_viewer, test_admin) may read a pipeline but must not write it.
+    # (log_viewer, developer) may read a pipeline but must not write it.
     policy action_type([:update, :destroy]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 

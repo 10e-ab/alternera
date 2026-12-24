@@ -326,7 +326,7 @@ defmodule Alternera.Mcp.EditingTools do
              :preview_editing_draft,
              :preview_editing_draft_outcomes
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 
@@ -952,7 +952,7 @@ defmodule Alternera.Mcp.EditingTools do
   end
 
   defp editor_roles(:pipeline), do: "it needs the tenant_admin role"
-  defp editor_roles(:test), do: "it needs the tenant_admin or test_admin role"
+  defp editor_roles(:test), do: "it needs the tenant_admin or developer role"
   defp editor_roles(:api_definition), do: "it needs the tenant_admin role"
 
   # A test's body over 64 KiB is left out of results (the draft keeps it).

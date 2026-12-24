@@ -23,7 +23,7 @@ defmodule AlterneraWeb.TestController do
      user holds that role through an enabled membership. Required roles: `tenant_admin` for anything that
      changes tenant settings, compiles pipelines, pauses rate limiting or seeds
      the IP cache with a tenant (the same bar the resources' own policies
-     set); `test_admin` to mint test identities or read the tenant CA; any
+     set); `developer` to mint test identities or read the tenant CA; any
      role to read exchanges, pipeline executions, compilation state and
      rate-limit stats. The installation-wide endpoints (the metrics report,
      engine stats, the client cache, passthrough flush) name no tenant and
@@ -115,7 +115,7 @@ defmodule AlterneraWeb.TestController do
             ]
 
   plug AuthorizeApiTenant,
-       [role: :test_admin, param: "id", envelope: @envelope]
+       [role: :developer, param: "id", envelope: @envelope]
        when action in [:mint_test_identities, :mint_test_client_cert, :tenant_ca]
 
   plug AuthorizeApiTenant,

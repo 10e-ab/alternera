@@ -223,7 +223,7 @@ defmodule Alternera.Mcp.MetricsTools do
 
     # Read-only metrics: any authenticated role
     policy action([:get_pool_stats, :get_system_memory, :get_stream_budget, :get_partition_stats]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Destructive operations: tenant_admin only

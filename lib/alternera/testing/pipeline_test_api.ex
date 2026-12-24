@@ -13,7 +13,7 @@ defmodule Alternera.Testing.PipelineTestApi do
     * **Roles.** Reads need membership of the tenant, as reading tests
       does (`PipelineTest`'s read policy, through the actor). Writes, runs
       and the review's actions need what saving a test needs: a tenant
-      admin or a test admin, and an API key whose role allows it
+      admin or a developer, and an API key whose role allows it
       (`PipelineTest`'s create policy, asked with `Ash.can?/3`).
     * **Masking (FR-071).** Recorded values (a test's input, stubs and
       expectations, a failure's expected and actual values, an update's

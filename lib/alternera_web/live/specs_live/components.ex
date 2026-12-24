@@ -23,8 +23,8 @@ defmodule AlterneraWeb.SpecsLive.Components do
   alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
 
   @doc """
-  Whether `user` may edit the tenant's specs: a tenant admin or a test
-  admin, as for pipeline tests (`TestWriteAccess`; the resources' policies
+  Whether `user` may edit the tenant's specs: a tenant admin or a
+  developer, as for pipeline tests (`TestWriteAccess`; the resources' policies
   decide in the end). `memberships` is a mount's `:mount_memberships`.
   """
   @spec can_edit?(map() | nil, String.t() | nil, list() | nil) :: boolean()

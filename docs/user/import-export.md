@@ -23,7 +23,7 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
-| Environments, variables, usage plans, trusted issuers, reverse sites, clients | Each by name (a trusted issuer by its issuer), naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all**, or the groups ticked on the Export page, the clients only for a tenant admin or test admin and the trusted issuers and the clients' JWT subjects only for a tenant admin, the roles that may read them | Ids, a secret variable's value, a client's credentials, the auth profile an introspection issuer signs in with (named, not carried) |
+| Environments, variables, usage plans, trusted issuers, reverse sites, clients | Each by name (a trusted issuer by its issuer), naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all**, or the groups ticked on the Export page, the clients only for a tenant admin or developer and the trusted issuers and the clients' JWT subjects only for a tenant admin, the roles that may read them | Ids, a secret variable's value, a client's credentials, the auth profile an introspection issuer signs in with (named, not carried) |
 | [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all**, or **Resource records** ticked on the Export page, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
@@ -348,7 +348,7 @@ it with every pipeline or every test ticked; the tenant page's
   **Environments**, **Variables** (a secret without its value),
   **Usage plans**, **Trusted issuers** (shown to a tenant admin),
   **Reverse sites**, **Clients** (without their credentials; shown to a
-  tenant admin or test admin), **Dismissed hosts**, **Resource
+  tenant admin or developer), **Dismissed hosts**, **Resource
   records** (shown when the build hosts resources and the licence
   allows), **Request types** (every type, with every version), **Other tasks**
   (the tasks on neither a request nor a system),
@@ -588,8 +588,8 @@ this tenant". The writes need the roles the resources demand:
   disabled, marked "(needs the tenant admin role)", and the rest of the
   file imports without them. The Pipelines page shows its **Import**
   button only to those who may write pipelines.
-- Tests need Test Admin or Administrator. For a Log Viewer the **Tests**
-  checkbox is unticked and disabled, marked "(needs the test admin
+- Tests need Developer or Administrator. For a Log Viewer the **Tests**
+  checkbox is unticked and disabled, marked "(needs the developer
   role)".
 - Recipes, schemas, API definitions and resource records need the
   Administrator role, as pipelines do: for anyone else the **Recipes**,
@@ -597,8 +597,8 @@ this tenant". The writes need the roles the resources demand:
   unticked and disabled.
 
 Over the API an import by a key without the test role counts each test
-as failed; MCP's `import_apply` needs the Administrator role. Below Test
-Admin, the preview leaves the file's clients out (with a warning), the
+as failed; MCP's `import_apply` needs the Administrator role. Below
+Developer, the preview leaves the file's clients out (with a warning), the
 values of secret variables cannot be supplied (`secrets` is refused with
 403). Without the Administrator role an import stores none of the module
 files the pipelines carry, since it may not write the pipelines.
@@ -748,7 +748,7 @@ not ready to activate until they are defined. A single pipeline's file
 and a ZIP get the same step; after them, nothing is gated, and the steps
 that reference a missing variable fail with `unresolved_variable` until
 it is created. Creating a variable needs the role that may write
-variables (tenant admin or test admin); one the import cannot write is
+variables (tenant admin or developer); one the import cannot write is
 listed under the results with the reason.
 
 ### Choosing an import mode
@@ -888,10 +888,10 @@ is neither here nor in the file"); **Results** repeats them on the
 **Specs** card. A spec that is the same as the file counts as
 unchanged, so importing a file twice changes nothing the second time.
 
-Writing a spec needs the tenant admin or the test admin role, as on the
+Writing a spec needs the tenant admin or the developer role, as on the
 [Specs](app:/specs) page. For anyone else the specs are skipped: the
 preview says "the specs are left out: writing them needs the tenant
-admin or test admin role" and counts them as skipped. Each change is
+admin or developer role" and counts them as skipped. Each change is
 kept in the spec's history under your name.
 
 An import that updates a pipeline replaces its tests. The scenarios
@@ -1142,7 +1142,7 @@ before entries (`alerts` and `alert_entries` in the summary), and
 only for a tenant admin's key and counted as `skipped` for another.
 `include_specs` leaves out the specs (`specs` in the summary and the
 results, the results with their `warnings`), which are written only for
-a tenant admin's or a test admin's key and counted as `skipped` for
+a tenant admin's or a developer's key and counted as `skipped` for
 another.
 
 Writing an environment needs the `environments` licence. On a target
@@ -1185,7 +1185,7 @@ export never carries: `{"KEY": "value", "staging/KEY": "value"}`, a
 global variable by its key and another by `<environment>/<key>`, as a
 JSON object or JSON text; a value that is not text is refused with a
 400 naming the variable. Validating with `secrets` needs a key whose role
-is Test Admin or Administrator, since the preview tells whether a value
+is Developer or Administrator, since the preview tells whether a value
 equals the stored one; a Log Viewer's is answered `403`. The preview's `secrets` lists each secret the
 file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent

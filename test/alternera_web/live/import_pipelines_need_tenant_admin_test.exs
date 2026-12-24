@@ -56,7 +56,7 @@ defmodule AlterneraWeb.ImportPipelinesNeedTenantAdminTest do
     |> Enum.map(& &1.name)
   end
 
-  for role <- ["log_viewer", "test_admin"] do
+  for role <- ["log_viewer", "developer"] do
     describe "a #{role}" do
       test "gets the file's pipelines unticked and disabled", %{conn: conn, tenant: tenant} do
         view = preview(conn, tenant, unquote(role))

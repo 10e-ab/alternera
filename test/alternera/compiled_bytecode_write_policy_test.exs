@@ -18,10 +18,10 @@ defmodule Alternera.CompiledBytecodeWritePolicyTest do
     admin = create_user()
     create_membership(admin, tenant, "tenant_admin")
 
-    test_admin = create_user()
-    create_membership(test_admin, tenant, "test_admin")
+    developer = create_user()
+    create_membership(developer, tenant, "developer")
 
-    %{tenant: tenant, admin: admin, test_admin: test_admin}
+    %{tenant: tenant, admin: admin, developer: developer}
   end
 
   defp module_attrs(tenant) do
@@ -55,11 +55,11 @@ defmodule Alternera.CompiledBytecodeWritePolicyTest do
     assert {:error, %Ash.Error.Forbidden{}} = create_test_module(tenant, admin)
   end
 
-  test "a test_admin cannot create a CompiledTestModule", %{
+  test "a developer cannot create a CompiledTestModule", %{
     tenant: tenant,
-    test_admin: test_admin
+    developer: developer
   } do
-    assert {:error, %Ash.Error.Forbidden{}} = create_test_module(tenant, test_admin)
+    assert {:error, %Ash.Error.Forbidden{}} = create_test_module(tenant, developer)
   end
 
   test "the system actor can create both", %{tenant: tenant} do

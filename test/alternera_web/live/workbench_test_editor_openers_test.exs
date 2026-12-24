@@ -10,7 +10,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
   as the `workbench:open` event the hook holds.
 
   With the feature off the pages behave as before (`tests_live/`,
-  `create_test_from_exchange_needs_test_admin_test.exs`, …); two of those
+  `create_test_from_exchange_needs_developer_test.exs`, …); two of those
   are checked here too. Last, the Tests list follows a save made in the
   Workbench.
   """

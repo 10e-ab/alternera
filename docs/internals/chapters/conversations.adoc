@@ -89,7 +89,7 @@ With `copy` asked and a kind other than `:mail`, a copy goes only when the
 message is the found person's (`author_person_id` matches, so an
 assistant's own word is never mailed as someone else's), they have an `email`, `SystemSettings.email_enabled?/1`, the
 actor may send copies (`Threads.may_copy?/2`: `Message`'s generic
-`:may_copy` action, whose policy allows a `tenant_admin` or `test_admin`
+`:may_copy` action, whose policy allows a `tenant_admin` or `developer`
 membership and holds a key to its role, so a log viewer records but
 never mails), the person takes mail about conversations
 (`PersonMail.timing/2` of `:conversation`: `:off` answers

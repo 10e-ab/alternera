@@ -66,12 +66,12 @@ defmodule Alternera.Accounts.ApiKeyConversationTest do
       assert_in_delta seconds_left, ConversationKey.lifetime_seconds(), 60
     end
 
-    test "with a test_admin membership the key is test_admin", ctx do
-      create_membership(ctx.admin, ctx.tenant, "test_admin")
+    test "with a developer membership the key is developer", ctx do
+      create_membership(ctx.admin, ctx.tenant, "developer")
 
       {key, _plaintext} = mint!(ctx.conversation, ctx.admin)
 
-      assert key.role == :test_admin
+      assert key.role == :developer
     end
 
     test "minting again replaces the conversation's key", ctx do

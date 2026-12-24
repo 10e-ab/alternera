@@ -2,11 +2,11 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
   @moduledoc """
   Running a probe or a scenario by hand sends the saved request with the
   bearer token of a matching auth profile, so it spends that profile's
-  credentials. It needs the tenant admin or test admin role, the one that
+  credentials. It needs the tenant admin or developer role, the one that
   creates tests (`AlterneraWeb.TestWriteAccess`). A `log_viewer` gets no
   Run control on the Tests page, and a `run_probe` or `run_scenario` event
   pushed by hand is refused by all three handlers: the page, the tests list
-  and the scenarios tab. A test admin and a tenant admin get the control and
+  and the scenarios tab. A developer and a tenant admin get the control and
   the run starts.
 
   Nothing here leaves the machine. The probe's target names a variable that
@@ -210,7 +210,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
     end
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     describe "a #{role}" do
       setup %{conn: conn, tenant: tenant} do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}
@@ -249,9 +249,9 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
     end
   end
 
-  describe "a test_admin demoted while the page is open" do
+  describe "a developer demoted while the page is open" do
     setup %{conn: conn, tenant: tenant} do
-      user = MaskingFixtures.member(tenant, "test_admin")
+      user = MaskingFixtures.member(tenant, "developer")
       {:ok, conn: log_in_user(conn, user), user: user}
     end
 

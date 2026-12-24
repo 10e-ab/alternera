@@ -125,10 +125,10 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
                |> json_response(200)
     end
 
-    test "a test admin reads a test masked; a tenant admin reads it whole", ctx do
+    test "a developer reads a test masked; a tenant admin reads it whole", ctx do
       masked =
         ctx.conn
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> get("#{base(ctx)}/#{ctx.saved.id}")
         |> json_response(200)
 
@@ -148,7 +148,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
   end
 
   describe "writing" do
-    test "a test admin saves a test from an exchange; a log viewer may not", ctx do
+    test "a developer saves a test from an exchange; a log viewer may not", ctx do
       data = %{exchange_id: ctx.exchange.id}
 
       refused =
@@ -160,7 +160,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
 
       json =
         build_conn()
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> post("#{base(ctx)}/from-exchange", body(data))
         |> json_response(201)
 
@@ -169,7 +169,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     end
 
     test "an update names the time it read; a moved test answers 409", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
 
       json =
         conn
@@ -183,7 +183,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
 
       stale =
         build_conn()
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> patch(
           "#{base(ctx)}/#{ctx.saved.id}",
           body(%{name: "Again", expected_updated_at: ctx.saved.updated_at})
@@ -193,7 +193,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     end
 
     test "an update sets how the staleness check compares the stubs; a bad one is a 400", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
       owner = ctx.pipeline.id
 
       json =
@@ -215,7 +215,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
 
       refused =
         build_conn()
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> patch("#{base(ctx)}/#{ctx.saved.id}", body(%{staleness: %{compare: "values"}}))
 
       assert refused.status == 400
@@ -223,7 +223,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     end
 
     test "deletes a test", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
 
       assert %{"deleted" => true} =
                conn |> delete("#{base(ctx)}/#{ctx.saved.id}") |> json_response(200)
@@ -236,7 +236,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     test "a run on the saved pipelines is stored as the API's", ctx do
       json =
         ctx.conn
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> post("#{base(ctx)}/run", body(%{scope: %{test_id: ctx.saved.id}}))
         |> json_response(201)
 
@@ -247,7 +247,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     test "a draft run is not stored, and its failures show masked values as tokens", ctx do
       json =
         ctx.conn
-        |> key_conn(ctx.tenant, :test_admin)
+        |> key_conn(ctx.tenant, :developer)
         |> post("#{base(ctx)}/run-draft", body(%{pipeline_id: ctx.pipeline.id, after: []}))
         |> json_response(201)
 
@@ -261,7 +261,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
     end
 
     test "a run of a pipeline the tenant does not have is not found, and stores nothing", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
       scope = %{scope: %{pipeline_id: Ecto.UUID.generate()}}
 
       assert post(conn, "#{base(ctx)}/run", body(scope)).status == 404
@@ -302,7 +302,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
       drop_header_step(ctx)
 
       build_conn()
-      |> key_conn(ctx.tenant, :test_admin)
+      |> key_conn(ctx.tenant, :developer)
       |> post("#{base(ctx)}/#{ctx.saved.id}/accept", body(%{}))
       |> json_response(201)
 
@@ -316,8 +316,8 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
       assert PipelineTests.run(test, ctx.tenant.id).outcome == :passed
     end
 
-    test "a test admin may not ignore a field tenant-wide", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+    test "a developer may not ignore a field tenant-wide", ctx do
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
 
       refused =
         post(
@@ -356,8 +356,8 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
   end
 
   describe "schedules" do
-    test "a test admin sets a schedule", ctx do
-      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+    test "a developer sets a schedule", ctx do
+      conn = key_conn(ctx.conn, ctx.tenant, :developer)
 
       json =
         conn

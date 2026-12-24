@@ -18,7 +18,7 @@ defmodule Alternera.Work.TaskEntry do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @kinds [:comment, :added, :given, :due, :state, :reminded]
 
   postgres do

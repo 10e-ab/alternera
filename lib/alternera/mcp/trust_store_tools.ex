@@ -180,7 +180,7 @@ defmodule Alternera.Mcp.TrustStoreTools do
     end
 
     policy action(:get_tenant_trust) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([

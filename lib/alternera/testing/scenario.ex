@@ -136,13 +136,13 @@ defmodule Alternera.Testing.Scenario do
     end
 
     policy action_type([:create, :update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end
@@ -165,13 +165,13 @@ defmodule Alternera.Testing.Scenario do
       end
 
       field_policy :webhook_token do
-        forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+        forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
         authorize_if expr(
                        exists(
                          tenant.memberships,
                          user_id == ^actor(:id) and disabled == false and
-                           role in [:tenant_admin, :test_admin]
+                           role in [:tenant_admin, :developer]
                        )
                      )
       end

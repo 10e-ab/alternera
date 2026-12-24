@@ -158,7 +158,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
     end
   end
 
-  for role <- ["log_viewer", "test_admin"] do
+  for role <- ["log_viewer", "developer"] do
     describe "a #{role}" do
       setup %{conn: conn, tenant: tenant} do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}

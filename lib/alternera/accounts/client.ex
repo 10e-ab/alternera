@@ -392,7 +392,7 @@ defmodule Alternera.Accounts.Client do
     # Letting pipelines call the forward side as this client lends the client's
     # reach (its forward-side pipelines, its allowed hosts, its attribution)
     # to whoever writes a pipeline, so only a tenant admin may change the
-    # grant. A test admin manages clients otherwise.
+    # grant. A developer manages clients otherwise.
     policy [
       action_type([:create, :update]),
       changing_attributes(:pipelines_may_act_as)
@@ -409,13 +409,13 @@ defmodule Alternera.Accounts.Client do
 
     # Tenant admins can manage clients in their tenant
     policy always() do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

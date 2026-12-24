@@ -11,7 +11,7 @@ defmodule Alternera.Mcp.SpecTools do
 
   Each tool runs as the key's user through `Specs.Library`, as the Specs
   pages do, under the resources' own policies: every role reads, a tenant
-  admin or a test admin writes (as pipeline tests are written), capped at
+  admin or a developer writes (as pipeline tests are written), capped at
   the key's role. What an argument names by name is found within the
   tenant (`Mcp.SpecRefs`), and a name that fits several is refused.
 
@@ -600,7 +600,7 @@ defmodule Alternera.Mcp.SpecTools do
     end
 
     policy action([:list_specs, :get_spec, :get_spec_history]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -618,7 +618,7 @@ defmodule Alternera.Mcp.SpecTools do
              :unlink_scenario_test,
              :undo_spec_change
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

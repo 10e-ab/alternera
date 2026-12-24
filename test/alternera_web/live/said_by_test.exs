@@ -604,7 +604,7 @@ defmodule AlterneraWeb.SaidByTest do
   test "one person is mailed at most 5 copies an hour, from every member together", ctx do
     subject = {:intake, ctx.request.id}
     other_admin = create_user(%{name: "Kim Lane"})
-    create_membership(other_admin, ctx.tenant, "test_admin")
+    create_membership(other_admin, ctx.tenant, "developer")
 
     say = fn actor ->
       Threads.record_said(ctx.tenant.id, actor, subject, %{

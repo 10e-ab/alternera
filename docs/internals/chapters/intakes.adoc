@@ -184,7 +184,7 @@ revision and adds one to `build_number` (`Changes.StampBuilt`), and
 `Flow.label/2` shows it as "Built · version N", N being `build_number`.
 
 Reading, `start` and the type reads are open to any member of the tenant
-(tenant admin, test admin, log viewer) or an API key of those roles.
+(tenant admin, developer, log viewer) or an API key of those roles.
 `edit`, `submit` and destroying a draft are allowed to the requester as a
 member, or to a tenant admin. `transition`, `assign`, the link actions and
 every write to types and versions need a tenant admin. An API key is held

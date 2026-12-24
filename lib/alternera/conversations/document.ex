@@ -26,7 +26,7 @@ defmodule Alternera.Conversations.Document do
   alias Alternera.Conversations.Validations
 
   @kinds [:file, :page, :generated]
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @max_bytes 10 * 1024 * 1024
 
   postgres do

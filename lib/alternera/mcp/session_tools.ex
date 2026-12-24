@@ -275,7 +275,7 @@ defmodule Alternera.Mcp.SessionTools do
     end
 
     policy action([:list_my_tenants, :get_current_tenant]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action(:switch_tenant) do

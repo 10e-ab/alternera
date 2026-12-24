@@ -64,8 +64,8 @@ defmodule Alternera.Mcp.ClientPipelinesGrantToolsTest do
              )
   end
 
-  test "a test admin's key cannot change it", %{tenant: tenant} do
-    tester = TestHelpers.member_with_key(tenant, :test_admin)
+  test "a developer's key cannot change it", %{tenant: tenant} do
+    tester = TestHelpers.member_with_key(tenant, :developer)
     stored = create_client(tenant, %{})
 
     assert {:error, _} =

@@ -3,7 +3,7 @@ defmodule AlterneraWeb.JsonApi.TestCreateRoleTest do
   Role matrix for `POST /api/tenants/:tenant_id/tests` and
   `POST /api/tenants/:tenant_id/tests/from-exchange` through the real router,
   with a real API key — `Alternera.Testing.Test`'s create policy now
-  requires `tenant_admin` or `test_admin` (see `TestCreatePolicyTest` for the
+  requires `tenant_admin` or `developer` (see `TestCreatePolicyTest` for the
   resource-level coverage; this file is the JSON:API surface, mirroring
   `ApiKeyRoleFloorTest`'s pattern of a real bearer key through the router).
   """
@@ -100,8 +100,8 @@ defmodule AlterneraWeb.JsonApi.TestCreateRoleTest do
       assert json_response(conn, 403)
     end
 
-    test "test_admin key is allowed", %{conn: conn, tenant: tenant} do
-      %{plaintext_key: key} = member_with_key(tenant, "test_admin", :test_admin)
+    test "developer key is allowed", %{conn: conn, tenant: tenant} do
+      %{plaintext_key: key} = member_with_key(tenant, "developer", :developer)
 
       conn =
         conn
@@ -141,7 +141,7 @@ defmodule AlterneraWeb.JsonApi.TestCreateRoleTest do
       tenant: tenant
     } do
       %{membership: membership, plaintext_key: key} =
-        member_with_key(tenant, "test_admin", :test_admin)
+        member_with_key(tenant, "developer", :developer)
 
       membership
       |> Ash.Changeset.for_update(:update, %{role: :log_viewer})
@@ -172,9 +172,9 @@ defmodule AlterneraWeb.JsonApi.TestCreateRoleTest do
       assert json_response(conn, 403)
     end
 
-    test "test_admin key is allowed", %{conn: conn, tenant: tenant} do
+    test "developer key is allowed", %{conn: conn, tenant: tenant} do
       exchange = create_exchange!(tenant)
-      %{plaintext_key: key} = member_with_key(tenant, "test_admin", :test_admin)
+      %{plaintext_key: key} = member_with_key(tenant, "developer", :developer)
 
       conn =
         conn

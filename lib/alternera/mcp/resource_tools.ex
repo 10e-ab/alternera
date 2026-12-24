@@ -281,7 +281,7 @@ defmodule Alternera.Mcp.ResourceTools do
            ]) do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :resources}
 
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:create_resource_record, :update_resource_record]) do

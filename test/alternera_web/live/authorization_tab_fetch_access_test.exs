@@ -2,7 +2,7 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
   @moduledoc """
   "Fetch token now" on the Authorization tab forces a fetch with the
   profile's stored credentials at its token endpoint, so it needs the tenant
-  admin or test admin role (`AlterneraWeb.TestWriteAccess`), the one
+  admin or developer role (`AlterneraWeb.TestWriteAccess`), the one
   that may run a probe by hand. A `log_viewer` keeps the list and its token
   status but gets no button, and a `fetch_token_now` event pushed by hand is
   refused without a fetch.
@@ -142,7 +142,7 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
     end
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     describe "a #{role}" do
       setup %{tenant: tenant} do
         {:ok, user: MaskingFixtures.member(tenant, unquote(role))}
@@ -172,10 +172,10 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
     end
   end
 
-  describe "a test_admin demoted while the tab is open" do
+  describe "a developer demoted while the tab is open" do
     test "is refused at the click and loses the button", %{tenant: tenant, profile: profile} do
-      user = MaskingFixtures.member(tenant, "test_admin")
-      {:ok, view, _html} = mount_tab(tenant, user, "test_admin")
+      user = MaskingFixtures.member(tenant, "developer")
+      {:ok, view, _html} = mount_tab(tenant, user, "developer")
       assert has_element?(view, fetch_button(profile))
 
       MaskingFixtures.set_role(user, tenant, "log_viewer")

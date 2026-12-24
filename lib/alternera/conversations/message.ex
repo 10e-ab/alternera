@@ -47,10 +47,10 @@ defmodule Alternera.Conversations.Message do
   alias Alternera.Conversations.Validations
 
   @kinds [:note, :question, :mail, :chat, :call, :meeting, :pasted, :assistant]
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   # Who may mail a person a copy: a log viewer may record what was said,
   # not mail an outsider in the tenant's name.
-  @copy_senders [:tenant_admin, :test_admin]
+  @copy_senders [:tenant_admin, :developer]
 
   postgres do
     table "conversation_messages"

@@ -209,7 +209,7 @@ defmodule Alternera.Landscape.SystemsTest do
   end
 
   describe "access by role" do
-    for role <- ["log_viewer", "test_admin"] do
+    for role <- ["log_viewer", "developer"] do
       test "a #{role} reads and cannot write", ctx do
         erp = system!(ctx, "erp", ["api.erp.example"])
         reader = member(ctx.tenant, unquote(role))

@@ -227,7 +227,7 @@ defmodule Alternera.Mcp.PeopleTools do
     end
 
     policy action([:list_people, :get_person]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:create_person, :update_person, :delete_person, :set_person_part]) do

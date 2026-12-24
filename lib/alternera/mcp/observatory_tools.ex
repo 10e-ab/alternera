@@ -881,7 +881,7 @@ defmodule Alternera.Mcp.ObservatoryTools do
              :get_test_run_failures,
              :get_test_run_metrics
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Target/schedule configuration is instance-level operator data (targets
@@ -891,14 +891,14 @@ defmodule Alternera.Mcp.ObservatoryTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:super_admin]}
     end
 
-    # Execution tools: test_admin or tenant_admin
+    # Execution tools: developer or tenant_admin
     policy action([
              :run_system_tests,
              :run_load_test,
              :run_conformance_tests,
              :run_download_test
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

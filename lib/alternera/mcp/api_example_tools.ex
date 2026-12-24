@@ -144,7 +144,7 @@ defmodule Alternera.Mcp.ApiExampleTools do
     end
 
     policy action([:list_api_examples, :get_api_example, :generate_api_example]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:save_api_example, :delete_api_example]) do

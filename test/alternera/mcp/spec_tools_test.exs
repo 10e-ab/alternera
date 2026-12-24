@@ -1,7 +1,7 @@
 defmodule Alternera.Mcp.SpecToolsTest do
   @moduledoc """
   The specs' MCP tools: the same operations and the same access rules as
-  the Specs pages, run as the key's user. A tenant admin and a test admin
+  the Specs pages, run as the key's user. A tenant admin and a developer
   write, a log viewer reads, a key caps its user, and what is named by
   name is found within the tenant or refused.
   """
@@ -843,8 +843,8 @@ defmodule Alternera.Mcp.SpecToolsTest do
   end
 
   describe "who may do what" do
-    test "a test admin writes as a tenant admin does", ctx do
-      writer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+    test "a developer writes as a tenant admin does", ctx do
+      writer = TestHelpers.member_with_key(ctx.tenant, :developer)
       writing = %{ctx | actor: writer}
       spec = spec!(writing)
       [first | _] = scenarios(spec)

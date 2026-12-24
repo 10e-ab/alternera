@@ -53,7 +53,7 @@ defmodule Alternera.Accounts.EffectiveRole do
   alias Alternera.Checks.ActorRoles
   alias Alternera.Policies.SuperAdminCheck
 
-  @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+  @type role :: :log_viewer | :developer | :tenant_admin | :super_admin
 
   @doc """
   `{:ok, role}`, `{:ok, nil}` when the actor has no role in the tenant, or

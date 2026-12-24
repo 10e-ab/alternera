@@ -84,7 +84,7 @@ defmodule Alternera.Contract.PipelinesApi.PreviewPipelineTest do
     tenant = TestHelpers.create_tenant()
     exchange = exchange(tenant)
 
-    for role <- [:log_viewer, :test_admin] do
+    for role <- [:log_viewer, :developer] do
       conn =
         post_preview(conn, key(tenant, role), tenant.id, %{
           exchange_id: exchange.id,

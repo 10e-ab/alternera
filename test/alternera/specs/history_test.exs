@@ -389,7 +389,7 @@ defmodule Alternera.Specs.HistoryTest do
       assert [%{name: "Quotation to ERP"}] = view!(ctx).pipelines
     end
 
-    test "a test admin undoes; a log viewer may not; creating the spec is not undone", ctx do
+    test "a developer undoes; a log viewer may not; creating the spec is not undone", ctx do
       age(ctx)
       scenario!(ctx, "Accepting", "Added")
       [entry, created] = history!(ctx)
@@ -400,7 +400,7 @@ defmodule Alternera.Specs.HistoryTest do
       assert {:error, "Creating the spec" <> _} = undo(ctx, created)
       assert {:error, :not_found} = undo(ctx, Ecto.UUID.generate())
 
-      assert {:ok, []} = undo(ctx, entry.id, member(ctx.tenant, "test_admin"))
+      assert {:ok, []} = undo(ctx, entry.id, member(ctx.tenant, "developer"))
       assert texts(ctx, "Accepting") == []
     end
   end

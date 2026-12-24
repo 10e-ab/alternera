@@ -66,13 +66,13 @@ defmodule AlterneraWeb.JsonApi.SuperAdminKeyRoleTest do
   end
 
   test "a lower key gets no bypass: without a membership it cannot write", ctx do
-    conn = create_test(ctx.conn, key(ctx.admin, ctx.tenant, :test_admin), ctx.tenant)
+    conn = create_test(ctx.conn, key(ctx.admin, ctx.tenant, :developer), ctx.tenant)
     assert conn.status == 403
   end
 
   test "a lower key writes what its role may where its user is a member", ctx do
     TestHelpers.create_membership(ctx.admin, ctx.tenant, "tenant_admin")
-    conn = create_test(ctx.conn, key(ctx.admin, ctx.tenant, :test_admin), ctx.tenant)
+    conn = create_test(ctx.conn, key(ctx.admin, ctx.tenant, :developer), ctx.tenant)
     assert conn.status == 201
   end
 

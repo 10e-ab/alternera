@@ -814,7 +814,7 @@ defmodule Alternera.ExportImport.ImporterTest do
   end
 
   describe "apply_import/4 - tests, role-gated" do
-    test "refuses a new test per-record when the importing actor lacks tenant_admin/test_admin, without crashing",
+    test "refuses a new test per-record when the importing actor lacks tenant_admin/developer, without crashing",
          %{tenant: tenant} do
       log_viewer = create_user()
       create_membership(log_viewer, tenant, "log_viewer")
@@ -838,9 +838,9 @@ defmodule Alternera.ExportImport.ImporterTest do
       refute Enum.any?(tests, &(&1.name == "Refused Test"))
     end
 
-    test "a test_admin actor can import a new test", %{tenant: tenant} do
-      test_admin = create_user()
-      create_membership(test_admin, tenant, "test_admin")
+    test "a developer actor can import a new test", %{tenant: tenant} do
+      developer = create_user()
+      create_membership(developer, tenant, "developer")
 
       yaml =
         Exporter.to_yaml(%{
@@ -852,7 +852,7 @@ defmodule Alternera.ExportImport.ImporterTest do
         })
 
       assert {:ok, results} =
-               Importer.apply_import(yaml, tenant.id, :create_only, actor: test_admin)
+               Importer.apply_import(yaml, tenant.id, :create_only, actor: developer)
 
       assert results.tests.created == 1
       assert results.tests.failed == 0
