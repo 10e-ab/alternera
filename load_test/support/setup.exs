@@ -196,20 +196,24 @@ defmodule LoadTest.Setup do
   (`Alternera.Testing.PipelineProfiles`): `:one` for the Transform
   profiles (a `{"lt":"req"}` / `{"lt":"res"}` element ahead of the array),
   `:each` for the Script, JavaScript, Lua 5.4 and WebAssembly module profiles
-  (`"lt"` on every record), nil for a
-  profile that leaves bodies as they are. The large-file client checks
-  these marks instead of the payload's hash.
+  (`"lt"` on every record), nil for a profile that leaves bodies as they
+  are, their `:trivial` ones included. The large-file client checks these
+  marks instead of the payload's hash.
   """
   def profile_body_marks do
-    case :persistent_term.get(@profile_key, "none") do
-      "transform:" <> _ -> :one
-      "script:" <> _ -> :each
-      "javascript:" <> _ -> :each
-      "lua54:" <> _ -> :each
-      "wasm:" <> _ -> :each
-      _other -> nil
-    end
+    profile = :persistent_term.get(@profile_key, "none")
+
+    # A `:trivial` profile reads no body, with or without a runtime suffix
+    # (`lua54:trivial@wasmex`).
+    if String.contains?(profile, ":trivial"), do: nil, else: body_marks(profile)
   end
+
+  defp body_marks("transform:" <> _), do: :one
+  defp body_marks("script:" <> _), do: :each
+  defp body_marks("javascript:" <> _), do: :each
+  defp body_marks("lua54:" <> _), do: :each
+  defp body_marks("wasm:" <> _), do: :each
+  defp body_marks(_other), do: nil
 
   @doc """
   The headers a request carries for the run's pipeline profile
