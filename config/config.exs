@@ -712,12 +712,18 @@ config :alternera,
 # reverse listener supervisor is never started and no reverse ports are open,
 # regardless of tenant configuration.
 # Runtime overrides: ALTERNERA_REVERSE_PROXY_ENABLED / ALTERNERA_REVERSE_PROXY_TLS_PORT /
-# ALTERNERA_REVERSE_PROXY_HTTP_PORT / ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS.
+# ALTERNERA_REVERSE_PROXY_HTTP_PORT / ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS /
+# ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION ("true"|"false").
+#
+# `session_resumption` enables TLS 1.3 stateless session tickets on the TLS
+# listener, for sites that ask for no client certificate; see
+# Proxy.SecureIngress.SessionTickets ("The reverse door").
 config :alternera, :reverse_proxy,
   enabled: false,
   tls_port: 8443,
   http_port: 8080,
-  accept_workers: 4
+  accept_workers: 4,
+  session_resumption: true
 
 # Secure forward-proxy ingress (feature 029): TLS + mTLS acceptance on the
 # shared proxy port. With certfile/keyfile unset, TLS connection attempts are

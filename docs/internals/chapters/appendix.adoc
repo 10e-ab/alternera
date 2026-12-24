@@ -105,7 +105,7 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
 
 | Reverse proxy
-| `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each name without the `ALTERNERA_` prefix is read when the prefixed one is unset.
+| `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each name without the `ALTERNERA_` prefix is read when the prefixed one is unset. `ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION` (`true` or `false`) has no such older name.
 
 | Storage and bodies
 | `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_BODY_MAX_SIZE_BYTES`, `ALTERNERA_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`. Bodies held for pipelines' body steps: `ALTERNERA_HELD_MEMORY_BUDGET_BYTES` (`Proxy.HeldBytesBudget`'s limit, default a quarter of the system's memory at start, 0 turns it off), `ALTERNERA_HELD_MEMORY_CLAIM_WAIT_MS` (the longest a claim waits for room, default 10000), `ALTERNERA_HELD_MEMORY_CLAIM_QUEUE_MAX` (claims that may wait at once, default 100), `ALTERNERA_HELD_BODY_MAX_BYTES` (one held body's ceiling, default 1 GiB) and `ALTERNERA_HELD_DISK_BUDGET_BYTES` (`Proxy.HeldDiskBudget`'s limit on spool files, default half the body storage directory's free space at start, 0 turns it off). `ASSISTANT_DIR` (the assistant's working files, default `priv/assistant`).

@@ -50,6 +50,19 @@ defmodule Alternera.ReverseProxy.Listener do
   ingress as `:client_certificate_der`, matched by fingerprint per request
   (`Proxy.ReverseSignIn`). Every other site requests none (FR-017).
 
+  The paused handshake goes through `SecureIngress.SessionTickets`, which
+  gives the connection a TLS 1.3 session-ticket tracker (OTP starts none
+  for a socket it upgrades). Each site has a tracker, and so a ticket key,
+  of its own: a ticket resumes only at the site that issued it. The tracker
+  has to be on the connection before `:ssl` reads the hello, so the handler
+  first reads the server name off the socket itself
+  (`SessionTickets.peek_server_name/2`, which puts the bytes back). A site
+  that asks for a client certificate does not resume at all, because a
+  resumed handshake exchanges no certificate: it gets no tracker, passes
+  `session_tickets: :disabled` at the continue, and reuses no TLS 1.2
+  session either (`reuse_sessions: false` in the hello's options, turned
+  back on at the continue for the other sites only).
+
   The SNI-matched site is pinned for FR-003 by construction — the entry
   resolved at hello time is handed directly to the ingress. Post-handshake,
   `:ssl.negotiated_protocol/1` picks the entry point: `"h2"` →
@@ -66,6 +79,7 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ProxyHelpers
+  alias Alternera.Proxy.SecureIngress.SessionTickets
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.TlsInfoExtractor
   alias Alternera.ReverseProxy.Ingress
@@ -75,6 +89,8 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000
+  # How often the ticket trackers of sites no longer served are dropped.
+  @ticket_tracker_prune_ms :timer.minutes(10)
   @accept_timeout_ms 5_000
 
   # ── Supervision API ──────────────────────────────────────────────────
@@ -126,6 +142,15 @@ defmodule Alternera.ReverseProxy.Listener do
             "(#{accept_workers} accept workers)"
         )
 
+        # TLS 1.3 session tickets need a tracker that lives as long as this
+        # listen socket; OTP starts none for a socket it did not open.
+        # Never raises: without it every handshake is a full one.
+        # The table of per-site trackers is owned by this process.
+        if mode == :tls do
+          SessionTickets.init_reverse_tracker(listen_socket)
+          schedule_ticket_tracker_prune()
+        end
+
         state = %{
           mode: mode,
           port: actual_port,
@@ -157,12 +182,35 @@ defmodule Alternera.ReverseProxy.Listener do
     {:noreply, state}
   end
 
+  # A site's ticket tracker is started on its first connection; one whose
+  # site was deleted or switched off since goes here.
+  @impl true
+  def handle_info(:prune_ticket_trackers, state) do
+    SessionTickets.prune_site_trackers(state.listen_socket, &SiteCache.served_site?/1)
+    schedule_ticket_tracker_prune()
+    {:noreply, state}
+  end
+
+  # Nothing else is sent to the listener; said, as the default callback
+  # this clause replaces says it.
+  def handle_info(message, state) do
+    Logger.warning(
+      "[ReverseProxy.Listener] #{state.mode} listener got an unexpected message: " <>
+        inspect(message)
+    )
+
+    {:noreply, state}
+  end
+
+  defp schedule_ticket_tracker_prune,
+    do: Process.send_after(self(), :prune_ticket_trackers, @ticket_tracker_prune_ms)
+
   # ── Accept loop ──────────────────────────────────────────────────────
 
   defp accept_loop(listen_socket, mode, worker_id) do
     case :gen_tcp.accept(listen_socket, @accept_timeout_ms) do
       {:ok, socket} ->
-        start_handler(socket, mode, worker_id)
+        start_handler(socket, mode, worker_id, listen_socket)
         accept_loop(listen_socket, mode, worker_id)
 
       {:error, :timeout} ->
@@ -195,7 +243,7 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp start_handler(socket, mode, worker_id) do
+  defp start_handler(socket, mode, worker_id, listen_socket) do
     # Feature 033: front-door volume. Counted at accept, BEFORE admission —
     # "connections accepted" and "connections refused" must add up, so a
     # rejection can never make the arrival invisible.
@@ -253,7 +301,7 @@ defmodule Alternera.ReverseProxy.Listener do
                 :tls ->
                   # Releases the token right after the TLS handshake completes,
                   # before the long-lived codec dispatch.
-                  handle_tls_connection(socket, token)
+                  handle_tls_connection(socket, token, listen_socket)
               end
             rescue
               e ->
@@ -342,62 +390,38 @@ defmodule Alternera.ReverseProxy.Listener do
   # tenant-disabled / absent SNI are indistinguishable, FR-004). This also pins the
   # SNI-matched site naturally: the entry resolved here is passed straight
   # to the ingress for FR-003 Host-vs-SNI comparison.
-  defp handle_tls_connection(tcp_socket, token) do
-    hello_opts = [handshake: :hello, mode: :binary, active: false]
+  defp handle_tls_connection(tcp_socket, token, listen_socket) do
+    # `reuse_sessions: false`: a TLS 1.2 session is resumed only where the
+    # continue says so (`session_reuse_options/2`). OTP switches reuse off
+    # by itself for a server that verifies its clients, but it decides that
+    # here, before the site and its `verify` are known.
+    hello_opts = [handshake: :hello, mode: :binary, active: false, reuse_sessions: false]
 
     # Feature 033: the handshake span starts at the paused hello, so the
     # measured duration covers SNI resolution + certificate decoding +
     # the crypto — everything an operator would call "TLS setup cost".
     started_us = System.monotonic_time(:microsecond)
 
-    case :ssl.handshake(tcp_socket, hello_opts, @handshake_timeout_ms) do
-      {:ok, hello_socket, extensions} ->
-        sni = extension_sni(extensions)
+    # Through SessionTickets so the connection carries its site's ticket
+    # tracker (OTP's own upgrade starts none). What needs no site is done
+    # first, while the client is still making its hello.
+    prepared = SessionTickets.prepare_hello(tcp_socket, hello_opts, listen_socket)
 
-        case SiteCache.match(sni) do
-          {:ok, entry} ->
-            # The hello's groups say whether the client could have done a
-            # post-quantum key exchange; only this door pauses at the hello.
-            offered_pq = KeyExchange.offers_post_quantum?(extensions[:elliptic_curves])
-
-            mode =
-              KeyExchangePolicy.site_mode(
-                entry.tenant_id,
-                entry,
-                SiteCache.Matcher.normalize(sni)
-              )
-
-            if KeyExchangePolicy.refuse_client_hello?(mode, offered_pq) do
-              refuse_classical_client(hello_socket, entry, sni)
-            else
-              policy_opts =
-                KeyExchangePolicy.server_ssl_options(
-                  mode,
-                  KeyExchangePolicy.minimum_tls(entry.tenant_id)
-                )
-
-              continue_handshake(
-                hello_socket,
-                entry,
-                sni,
-                {offered_pq, mode},
-                token,
-                started_us,
-                policy_opts
-              )
-            end
-
-          :no_match ->
-            Logger.warning(
-              "[ReverseProxy.Listener] TLS handshake with unmatched SNI " <>
-                "#{inspect(SiteCache.Matcher.normalize(sni))} — aborting " <>
-                "(no certificate served)"
-            )
-
-            emit_reverse(:handshake_refused, %{count: 1}, %{reason: :no_sni_match, mode: :tls})
-            _ = :ssl.handshake_cancel(hello_socket)
-        end
-
+    with {:ok, ticket_site} <- ticket_site(tcp_socket, listen_socket, prepared),
+         # Whatever reading the server name took comes off the handshake's time.
+         elapsed_ms = div(System.monotonic_time(:microsecond) - started_us, 1_000),
+         timeout = max(@handshake_timeout_ms - elapsed_ms, 1),
+         # `tickets` says whether the connection got a tracker.
+         {:ok, hello_socket, extensions, tickets} <-
+           SessionTickets.handshake_hello(
+             tcp_socket,
+             hello_opts,
+             timeout,
+             prepared,
+             ticket_site
+           ) do
+      continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, token, started_us)
+    else
       {:error, reason} ->
         Logger.warning("[ReverseProxy.Listener] TLS hello failed: #{inspect(reason)}")
 
@@ -405,6 +429,87 @@ defmodule Alternera.ReverseProxy.Listener do
         safe_close(tcp_socket)
     end
   end
+
+  # The site whose ticket tracker the connection gets, as `{listen_socket,
+  # site_id}`: a tracker's key encrypts its tickets, so one per site keeps a
+  # ticket on the site that issued it. The tracker goes onto the connection
+  # before `:ssl` reads the hello, hence the read of the server name here.
+  # Nil, and a connection without tickets, for a name that matches no site
+  # or cannot be read, and with resumption off (nothing is read then).
+  defp ticket_site(_tcp_socket, _listen_socket, :plain), do: {:ok, nil}
+
+  # Nil too for a site that asks for a client certificate: it never
+  # resumes, so it needs no tracker.
+  defp ticket_site(tcp_socket, listen_socket, {:prepared, _connection}) do
+    with {:ok, name} when is_binary(name) <-
+           SessionTickets.peek_server_name(tcp_socket, @handshake_timeout_ms),
+         {:ok, entry} <- SiteCache.match(name),
+         false <- asks_client_certificate?(entry) do
+      {:ok, {listen_socket, entry.site_id}}
+    else
+      {:error, reason} -> {:error, reason}
+      _no_name_or_no_site -> {:ok, nil}
+    end
+  end
+
+  defp continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, token, started_us) do
+    sni = extension_sni(extensions)
+
+    case SiteCache.match(sni) do
+      {:ok, entry} ->
+        # The hello's groups say whether the client could have done a
+        # post-quantum key exchange; only this door pauses at the hello.
+        offered_pq = KeyExchange.offers_post_quantum?(extensions[:elliptic_curves])
+
+        mode =
+          KeyExchangePolicy.site_mode(
+            entry.tenant_id,
+            entry,
+            SiteCache.Matcher.normalize(sni)
+          )
+
+        if KeyExchangePolicy.refuse_client_hello?(mode, offered_pq) do
+          refuse_classical_client(hello_socket, entry, sni)
+        else
+          policy_opts =
+            KeyExchangePolicy.server_ssl_options(
+              mode,
+              KeyExchangePolicy.minimum_tls(entry.tenant_id)
+            )
+
+          continue_handshake(
+            hello_socket,
+            entry,
+            sni,
+            {offered_pq, mode},
+            token,
+            started_us,
+            {policy_opts, site_tickets(tickets, ticket_site, entry)}
+          )
+        end
+
+      :no_match ->
+        Logger.warning(
+          "[ReverseProxy.Listener] TLS handshake with unmatched SNI " <>
+            "#{inspect(SiteCache.Matcher.normalize(sni))} — aborting " <>
+            "(no certificate served)"
+        )
+
+        emit_reverse(:handshake_refused, %{count: 1}, %{reason: :no_sni_match, mode: :tls})
+        _ = :ssl.handshake_cancel(hello_socket)
+    end
+  end
+
+  # The connection's tracker is the one of the site its server name
+  # matched when it was read ahead of the handshake. The site is matched
+  # again from the hello `:ssl` parsed; should the two differ (the site
+  # cache changed in between), the connection carries another site's key
+  # and gets no tickets.
+  @doc false
+  @spec site_tickets(:tickets | :no_tickets, {term(), term()} | nil, map()) ::
+          :tickets | :no_tickets
+  def site_tickets(:tickets, {_listen_socket, site_id}, %{site_id: site_id}), do: :tickets
+  def site_tickets(_tickets, _ticket_site, _entry), do: :no_tickets
 
   # The key exchange policy is Require (enforced) for this site's host (a
   # host exception, the site's own setting or the tenant's) and the client's
@@ -425,16 +530,31 @@ defmodule Alternera.ReverseProxy.Listener do
     _ = :ssl.handshake_cancel(hello_socket)
   end
 
-  defp continue_handshake(hello_socket, entry, sni, key_exchange, token, started_us, policy_opts) do
+  defp continue_handshake(
+         hello_socket,
+         entry,
+         sni,
+         key_exchange,
+         token,
+         started_us,
+         {policy_opts, tickets}
+       ) do
     with {:ok, cert_opts} <- site_cert_options(entry),
          {:ok, client_opts} <- client_certificate_options(entry) do
+      # Only a site that asks for no client certificate resumes: a resumed
+      # handshake exchanges none, so a ticket from such a site must not
+      # open one that verifies or reads the client's certificate.
+      ticket_opts =
+        SessionTickets.continue_options(tickets, client_opts == []) ++
+          session_reuse_options(client_opts == [], policy_opts)
+
       do_continue_handshake(
         hello_socket,
         entry,
         {sni, key_exchange},
         token,
         started_us,
-        cert_opts ++ client_opts ++ policy_opts
+        cert_opts ++ client_opts ++ policy_opts ++ ticket_opts
       )
     else
       {:error, reason} ->
@@ -447,6 +567,40 @@ defmodule Alternera.ReverseProxy.Listener do
         })
 
         _ = :ssl.handshake_cancel(hello_socket)
+    end
+  end
+
+  # TLS 1.2 session reuse, which the hello switched off: back on for a
+  # site that asks for no client certificate. A reused session exchanges
+  # no certificate either, so on a site that asks for one it would let a
+  # client back in after its CA left the bundle. OTP refuses the option
+  # when no version below TLS 1.3 is allowed; a policy that names no
+  # versions leaves OTP's own, which include TLS 1.2.
+  @doc false
+  @spec session_reuse_options(boolean(), keyword()) :: keyword()
+  def session_reuse_options(true = _open_site?, policy_opts) do
+    if :"tlsv1.2" in Keyword.get(policy_opts, :versions, [:"tlsv1.2"]),
+      do: [reuse_sessions: true],
+      else: []
+  end
+
+  def session_reuse_options(false, _policy_opts), do: []
+
+  # Does the site's handshake ask the client for a certificate? The same
+  # answer as `client_certificate_options/1` being non-empty or refusing,
+  # without its log lines; a test holds the two together.
+  @doc false
+  @spec asks_client_certificate?(map()) :: boolean()
+  def asks_client_certificate?(entry) do
+    case Map.get(entry, :client_certificate) do
+      :required ->
+        true
+
+      :optional ->
+        match?([_ | _], Map.get(entry, :client_cas)) or signs_in_with_certificate?(entry)
+
+      _none ->
+        signs_in_with_certificate?(entry)
     end
   end
 
@@ -548,12 +702,14 @@ defmodule Alternera.ReverseProxy.Listener do
   # usable bundle (the validation keeps one out, a row written another way
   # does not) fails closed when it requires a certificate: serving it
   # without one would let anyone in.
-  defp client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
-       when mode in [:optional, :required] do
+  @doc false
+  @spec client_certificate_options(map()) :: {:ok, keyword()} | {:error, :client_ca_unavailable}
+  def client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
+      when mode in [:optional, :required] do
     {:ok, [verify: :verify_peer, cacerts: cas, fail_if_no_peer_cert: mode == :required]}
   end
 
-  defp client_certificate_options(%{client_certificate: :required} = entry) do
+  def client_certificate_options(%{client_certificate: :required} = entry) do
     Logger.error(
       "[ReverseProxy.Listener] site #{entry.hostname} requires a client certificate " <>
         "but has no usable client CA bundle — aborting TLS handshake"
@@ -562,7 +718,7 @@ defmodule Alternera.ReverseProxy.Listener do
     {:error, :client_ca_unavailable}
   end
 
-  defp client_certificate_options(entry) do
+  def client_certificate_options(entry) do
     cond do
       signs_in_with_certificate?(entry) ->
         {:ok, sign_in_certificate_options()}
