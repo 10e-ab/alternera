@@ -302,6 +302,23 @@ the lists; `{:ok, nil}` for a request without a spec.
 `Submissions.get/3` loads `spec`, `get_request` returns it, and the
 brief's facts name it ("Changes the spec").
 
+`SpecChange.open_requests/3` is the read in the other direction, for the
+spec's page (`SpecsLive.Show`, `/specs/:id`): the requests whose
+`spec_id` is the spec and whose status is one of `Flow.open/0` (`draft`,
+`submitted`, `approved`, `in_progress`), so neither built nor declined,
+and not a built request changed since. It goes through
+`Submissions.list/3` (its `spec_id` filter and a list of statuses as
+`status`), so it is read as the actor under `Intake`'s policies, newest
+first and capped as that list is, and then loads `intake_type_version`
+for the fields. The page reads it in `handle_params/3` and after each of
+its own edits and subscribes to nothing, so a request made or moved
+meanwhile shows on the next load. The side menu's Open requests section
+(`?section=requests`) draws a card for each request with its first two
+filled `long_text` answers and `landscape_changes/1` as lines, which is
+read only on that section; the rail's card `spec-open-requests`
+("Changes on the way") is drawn in every section while the list is not
+empty.
+
 === History, revisions and builds
 
 `Intakes.Versions` is the one door for a request that keeps changing:

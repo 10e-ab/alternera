@@ -7,11 +7,16 @@ defmodule Alternera.Intakes.SpecChange do
   The rules of what a request changes are the spec side's
   (`Alternera.Specs.Change`), so what is shown here is what building the
   request would write (`Intakes.Changes.LandInSpec`).
+
+  `open_requests/3` is the other direction: the requests on their way to
+  a spec, for the spec's page.
   """
 
   require Logger
 
+  alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Intake
+  alias Alternera.Intakes.Submissions
   alias Alternera.Specs.Library
   alias Alternera.Specs.Spec
 
@@ -45,6 +50,24 @@ defmodule Alternera.Intakes.SpecChange do
       {:error, error} ->
         Logger.error("Intake: failed to read the spec #{id} of a request: #{inspect(error)}")
         nil
+    end
+  end
+
+  @doc """
+  The requests that change the spec `spec_id` and are still on their way
+  (`Flow.open/0`: neither built nor declined), newest first, each with its
+  type, the version of the type it was filled in against (its fields),
+  its requester and its assignee.
+
+  Read as `actor` (`Submissions.list/3`), so `Intake`'s policies decide
+  what is read. A built request is not among them, changed since or not:
+  what it changed is in the spec and in the spec's history.
+  """
+  @spec open_requests(String.t(), term(), String.t()) :: {:ok, [Intake.t()]} | {:error, term()}
+  def open_requests(tenant_id, actor, spec_id) do
+    with {:ok, requests} <-
+           Submissions.list(tenant_id, actor, %{spec_id: spec_id, status: Flow.open()}) do
+      Ash.load(requests, :intake_type_version, actor: actor, tenant: tenant_id)
     end
   end
 

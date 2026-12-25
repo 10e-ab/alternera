@@ -19,9 +19,11 @@ The section has three tabs: **Specs**, [**Requests**](app:/work) and
 [Requests](requests.md) and [Building a request and tasks](work.md)).
 Specs are part of every installation.
 
-A request does not yet change a spec. Today a spec is written and kept
-up to date by hand, or by the [assistant](assistant.md) and the
-[MCP tools](mcp.md), and a request is followed on its own page.
+A spec is written and kept up to date by hand, or by the
+[assistant](assistant.md) and the [MCP tools](mcp.md). A
+[request](requests.md) that names a spec writes what it changed in the
+landscape into the spec when it is built; until then the spec lists it
+under [Open requests](#open-requests).
 
 ## Naming a spec
 
@@ -51,7 +53,7 @@ line. Topics can be added later.
 ## A spec's page
 
 A spec's page is laid out as a [request's page](requests.md) is. Under
-the name and the summary, a menu on the left holds the page's three
+the name and the summary, a menu on the left holds the page's four
 sections, the section itself fills the middle, and a column on the right
 holds the facts about the spec. On a narrow window the menu becomes a
 list to pick from and the column moves under the section. The page's
@@ -61,6 +63,10 @@ The column on the right is the same in every section, and nothing in it
 is changed there. On **Landscape**, what you select in the picture is
 shown above it (see [Landscape](#landscape)).
 
+- **Changes on the way** shows only while a request that changes the
+  spec is not built yet: how many there are, each by its title, linked
+  to the request, with its status, and **See them all**, which opens
+  [Open requests](#open-requests).
 - **Proof** says how many scenarios are proven, as a number and as a
   bar. When some are not, it says how many, counts them by reason
   (**Failing**, **Test not run**, **No test yet**, **Has a question**),
@@ -262,6 +268,35 @@ scenarios, since only a test of a linked pipeline can prove one. The
 question then warns of it: it lists each scenario that has such a test,
 says how many tests come off it, and marks the ones that then have no
 test left with **Loses its proof**. **Unlink** does both in one step.
+
+## Open requests
+
+**Open requests**, counted by them, lists the
+[requests](requests.md) that change this spec and are not built yet:
+drafts and requests that are submitted, approved or in progress, newest
+first. A request that is built has written its changes into the spec
+and is in [History](#history); a declined one is not listed. You see
+the requests you may read.
+
+Each request has a card:
+
+- its title, which opens the request, its status, and **Open the
+  request**;
+- the type of request, who asked, when it was started (a draft) or
+  submitted, and its priority when it has one;
+- its first two long answers, under the names the request's form gives
+  them, such as **What should change** and **Why**. A long answer is cut
+  after a few lines; the request has all of it;
+- **In the Landscape**: what building the request would change in the
+  spec's systems, flows and data as the spec is now, a line for each
+  thing **Added**, **Changed** or **Removed**, or that it changes
+  nothing there.
+
+**Request a change** starts a new request for this spec, as the button
+beside the name does.
+
+The list is read when the page opens and when you move between its
+sections. A request made or moved meanwhile shows after a reload.
 
 ## History
 

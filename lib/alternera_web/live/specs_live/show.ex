@@ -16,6 +16,15 @@ defmodule AlterneraWeb.SpecsLive.Show do
   only those" leaves the scenarios that are not proven. **History** shows
   the spec's history under the card, read when asked for.
 
+  **Open requests** lists the requests that change this spec and are not
+  built yet (`Alternera.Intakes.SpecChange.open_requests/3`, read as the
+  user), each with its status, its first long answers and what it would
+  change in the Landscape (`SpecChange.landscape_changes/1`, read only on
+  that section). While there is one, the rail says so in every section
+  ("Changes on the way"). They are read when the page is opened, on every
+  change of its address and after each edit of the spec; nothing is
+  subscribed to.
+
   **Edit** (for who may edit) is a mode held in the address, `?edit=1`, so
   a reload keeps it: only then are the name and summary edited in place
   and do the controls show (a topic's buttons, a scenario's edit, move
@@ -60,6 +69,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.SpecsLive.Components
 
+  alias Alternera.Intakes.SpecChange
   alias Alternera.Landscape.Avatar
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
@@ -80,7 +90,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     remove_flow remove_data add_system remove_system)
 
   # The page opens on the landscape, as a request does on its systems.
-  @sections ~w(landscape does history)
+  @sections ~w(landscape does requests history)
   @landing "landscape"
 
   @kinds %{"system" => :system, "pipeline" => :pipeline, "api_definition" => :api_definition}
@@ -103,6 +113,9 @@ defmodule AlterneraWeb.SpecsLive.Show do
      |> assign(:view, nil)
      |> assign(:open, MapSet.new())
      |> assign(:history, nil)
+     |> assign(:open_requests, [])
+     |> assign(:open_requests_error, false)
+     |> assign(:request_changes, %{})
      |> assign(:pipelines, [])
      |> assign(:registry, nil)
      |> assign(:deciders, %{})
@@ -132,7 +145,64 @@ defmodule AlterneraWeb.SpecsLive.Show do
       |> assign(edit: wanted? and socket.assigns.can_edit, section: section, history: nil)
       |> load(id)
 
-    {:noreply, socket |> with_history() |> with_pipelines() |> with_registry()}
+    {:noreply,
+     socket |> with_history() |> with_open_requests() |> with_pipelines() |> with_registry()}
+  end
+
+  # The requests on their way to this spec, read as the user: the menu's
+  # count and the rail's card in every section. What each would change in
+  # the Landscape is read only on their own section.
+  defp with_open_requests(%{assigns: %{view: %{}}} = socket) do
+    %{tenant_id: tenant_id, current_user: user, view: view, section: section} = socket.assigns
+
+    case SpecChange.open_requests(tenant_id, user, view.spec.id) do
+      {:ok, requests} ->
+        changes =
+          if section == "requests",
+            do: Map.new(requests, &{&1.id, landscape_changes(&1)}),
+            else: %{}
+
+        assign(socket,
+          open_requests: requests,
+          open_requests_error: false,
+          request_changes: changes
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "Specs: failed to read the open requests of the spec #{view.spec.id}: #{inspect(error)}"
+        )
+
+        assign(socket, open_requests: [], open_requests_error: true, request_changes: %{})
+    end
+  end
+
+  defp with_open_requests(socket), do: socket
+
+  # What a request would change in the spec's Landscape, as the lines of
+  # its card: `{:ok, [{word, kind, name}]}` (none when it changes
+  # nothing), or `:error` when it could not be read.
+  defp landscape_changes(request) do
+    case SpecChange.landscape_changes(request) do
+      {:ok, %{} = changes} ->
+        {:ok,
+         for {change, word} <- [added: "Added", changed: "Changed", removed: "Removed"],
+             {part, kind} <- [systems: "System", flows: "Flow", data_rows: "Data row"],
+             %{change: ^change, name: name} <- Map.fetch!(changes, part) do
+           {word, kind, name}
+         end}
+
+      # The spec went between the two reads: nothing to change there.
+      {:ok, nil} ->
+        {:ok, []}
+
+      {:error, error} ->
+        Logger.error(
+          "Specs: failed to read what the request #{request.id} changes in its spec: #{inspect(error)}"
+        )
+
+        :error
+    end
   end
 
   # The tenant's systems and who decides about each, as a request's page
@@ -220,7 +290,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
     end
   end
 
-  defp reload(socket), do: socket |> load(socket.assigns.view.spec.id) |> with_history()
+  defp reload(socket),
+    do: socket |> load(socket.assigns.view.spec.id) |> with_history() |> with_open_requests()
 
   defp load_history(socket) do
     %{tenant_id: tenant_id, current_user: user, view: view} = socket.assigns
@@ -1310,6 +1381,36 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   defp changed_day(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %Y")
   defp changed_day(_none), do: "Not known"
+
+  # A request's status pill, as the request pages draw it.
+  attr :request, :map, required: true
+  attr :id, :string, default: nil
+
+  defp request_status(assigns) do
+    {colour, words} = RequestComponents.status_pill(assigns.request.status)
+    assigns = assign(assigns, colour: colour, words: words)
+
+    ~H"""
+    <span id={@id} class={"alternera-pill alternera-pill-#{@colour}"}>{@words}</span>
+    """
+  end
+
+  # When a request began: a draft was started, anything later was
+  # submitted.
+  defp request_day(%{status: :draft, inserted_at: at}), do: "started #{changed_day(at)}"
+  defp request_day(%{submitted_at: %DateTime{} = at}), do: "submitted #{changed_day(at)}"
+  defp request_day(%{inserted_at: at}), do: "started #{changed_day(at)}"
+
+  # The first two long answers that are filled in, in the order of the
+  # request's form: `{key, label, text}`.
+  defp long_answers(request) do
+    for field <- RequestComponents.prose_fields(request),
+        text = Map.get(request.answers, field["key"]),
+        is_binary(text) and String.trim(text) != "" do
+      {field["key"], field["label"], text}
+    end
+    |> Enum.take(2)
+  end
 
   # The page's own address, with its section and mode.
   defp page_path(assigns, section, edit) do
