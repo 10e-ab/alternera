@@ -9,6 +9,7 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Mcp.PipelineTestsText
   alias Alternera.Pipelines.Pipeline
@@ -222,6 +223,88 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
     # Nothing was stored by the check.
     assert Ash.get!(Pipeline, id, tenant: ctx.tenant.id, authorize?: false).before ==
              pipelines(ctx) |> hd() |> Map.get(:before)
+  end
+
+  describe "a new step's On error, in the check as in the save" do
+    # A Set step typed without `on_error`: the save stamps the plugin's own
+    # (Set continues, `StepDefaults.stamp_new/2`), so the tests of a check
+    # and of the save run it that way. The copy row's source is missing
+    # in the test's request, which fails the step.
+    @copying """
+    name: order headers
+    host_pattern: api.shop.example
+    before:
+      - id: request-headers
+        plugin: set
+        configuration:
+          values:
+            - {to: {in: request_headers, name: X-Caller}, value: storefront}
+            - {to: {in: request_headers, name: X-Correlation-Id}, from: {in: request_headers, name: X-Request-Id}}
+    implementation:
+      - id: upstream
+        type: upstream
+    """
+
+    defp answers(status) do
+      """
+      - name: no request id
+        request: {method: GET, url: http://api.shop.example/orders/1}
+        answers: [{kind: upstream, status_code: 200, response_body: '{}'}]
+        expectations:
+          assertions:
+            - {type: status_code, operator: equals, value: #{status}}
+      """
+    end
+
+    test "a new pipeline's step runs with its plugin's own policy, as it is stored", ctx do
+      assert {:ok, %{tests_passed: true, tests: [%{outcome: :passed}]}} =
+               run(ctx, :check_pipeline_text, %{text: @copying, tests: answers(200)})
+
+      assert {:ok, %{tests_passed: false}} =
+               run(ctx, :check_pipeline_text, %{text: @copying, tests: answers(500)})
+
+      # The save's own run refuses the test the stored pipeline would fail.
+      assert {:error, _} =
+               refused = run(ctx, :save_pipeline_text, %{text: @copying, tests: answers(500)})
+
+      assert message(refused) =~ "nothing was saved"
+      assert pipelines(ctx) == []
+
+      assert {:ok, %{saved: true, pipeline_id: id}} =
+               run(ctx, :save_pipeline_text, %{text: @copying, tests: answers(200)})
+
+      stored = Ash.get!(Pipeline, id, tenant: ctx.tenant.id, authorize?: false)
+      assert [%{"on_error" => "continue"}] = stored.before
+
+      assert {:ok, %{results: [%{outcome: :passed}]}} =
+               run(ctx, :run_pipeline_tests, %{scope: %{"pipeline_id" => id}})
+    end
+
+    test "a step added to a stored pipeline is stamped; a step it holds is left as it is",
+         ctx do
+      {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @tagged})
+
+      added = String.replace(@copying, "name: order headers", "name: orders api")
+
+      assert {:ok, %{tests_passed: true}} =
+               run(ctx, :check_pipeline_text, %{text: added, pipeline_id: id, tests: answers(200)})
+
+      # The same step, stored without a policy (it fails): a text that
+      # keeps its id keeps that, in the check as in the save.
+      stored = Ash.get!(Pipeline, id, tenant: ctx.tenant.id, authorize?: false)
+      {:ok, fields} = PipelineText.parse(added)
+      Ash.update!(stored, %{before: fields["before"]}, authorize?: false)
+
+      assert {:ok, %{tests_passed: true}} =
+               run(ctx, :check_pipeline_text, %{text: added, pipeline_id: id, tests: answers(500)})
+
+      assert {:ok, %{saved: true}} =
+               run(ctx, :save_pipeline_text, %{text: added, pipeline_id: id, tests: answers(500)})
+
+      stored = Ash.get!(Pipeline, id, tenant: ctx.tenant.id, authorize?: false)
+      assert [step] = stored.before
+      refute Map.has_key?(step, "on_error")
+    end
   end
 
   test "a test named like a stored one changes only the fields it gives", ctx do

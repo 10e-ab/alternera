@@ -421,7 +421,11 @@ defaults, would take them out again. Until a change arrives that holds
 them, `TextMode` stamps those ids into each change it reads
 (`StepDefaults.stamp_ids/2`) and replaces the text again. The MCP `create_pipeline` and `update_pipeline`
 actions, which `save_pipeline_text` also runs, write without a session
-and call `stamp_new/2` against the stored pipeline. Import, a release,
+and call `stamp_new/2` against the stored pipeline. The tests
+`check_pipeline_text` and `save_pipeline_text` run before anything is
+stored run the text stamped the same way (`PipelineTextTools`'
+`run_owner/3`), so a new step has there the On error it is stored with.
+Import, a release,
 Edit a copy and a restored version go through none of these and keep
 what they carry. A Text-layout step whose id was retyped is a removal and
 an insert, so it is stamped as new.

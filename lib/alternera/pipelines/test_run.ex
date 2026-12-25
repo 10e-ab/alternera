@@ -626,12 +626,21 @@ defmodule Alternera.Pipelines.TestRun do
 
     body_started = now_us()
 
-    {body, shared, body_stop, request_outcomes} =
+    {body, new_type, shared, body_stop, request_outcomes} =
       request_body(applied, sent, type, shared, body_opts)
 
     request_body_us = now_us() - body_started
 
-    headers = if body == sent, do: request.headers, else: reframed(request.headers, body)
+    # The head as the body phase left it: a body step that wrote, changed
+    # or removed a request header did so on the exchange's request, as the
+    # codecs read it back (`H1PoolForwarder`'s `request_head_changes/2`)
+    # and the preview does (`Preview`'s `forwarded_request/4`).
+    headers =
+      shared
+      |> phase_headers(:request, request.headers)
+      |> with_content_type(type, new_type)
+
+    headers = if body == sent, do: headers, else: reframed(headers, body)
 
     body_stop
     |> LocalAnswer.for_stop()
@@ -738,11 +747,29 @@ defmodule Alternera.Pipelines.TestRun do
   defp request_body(applied, body, type, shared, body_opts) do
     case body_phase(applied, :request_body, body, type, shared, body_opts) do
       {nil, shared} ->
-        {body, shared, nil, []}
+        {body, type, shared, nil, []}
 
       {result, shared} ->
-        {result.body, shared, Runner.stop(result.exchange), Map.get(result, :outcomes) || []}
+        {read_body(result.body), result.content_type, shared, Runner.stop(result.exchange),
+         Map.get(result, :outcomes) || []}
     end
+  end
+
+  # The headers of `side`'s head on the exchange after a body phase, which
+  # hold what its steps wrote (`Plugin.Location`); `head_headers`, the head
+  # phase's, when the exchange carries none.
+  defp phase_headers(shared, side, head_headers) do
+    case Map.get(shared, side) do
+      %{headers: headers} when is_map(headers) or is_list(headers) -> headers
+      _none -> head_headers
+    end
+  end
+
+  # The content type a body step set goes on the head, as the codecs put it.
+  defp with_content_type(headers, type, new_type) do
+    if new_type && new_type != type,
+      do: put_header(Map.new(headers || %{}), "content-type", new_type),
+      else: headers
   end
 
   defp response_head(applied, head, shared) do
@@ -772,7 +799,9 @@ defmodule Alternera.Pipelines.TestRun do
       {nil, _shared} ->
         {Map.put(head, :body, body), []}
 
-      {result, _shared} ->
+      {result, shared} ->
+        # The head as the body phase left it, as on the request side.
+        head = %{head | headers: phase_headers(shared, :response, head.headers)}
         {response_of(head, type, result), Map.get(result, :outcomes) || []}
     end
   end
@@ -780,11 +809,7 @@ defmodule Alternera.Pipelines.TestRun do
   defp response_of(head, type, result) do
     case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
       nil ->
-        headers =
-          if result.content_type && result.content_type != type,
-            do: put_header(head.headers, "content-type", result.content_type),
-            else: head.headers
-
+        headers = with_content_type(head.headers, type, result.content_type)
         body = read_body(result.body)
         %{status: head.status, headers: reframed(headers, body), body: body}
 

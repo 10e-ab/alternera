@@ -69,6 +69,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
   alias Alternera.Pipelines.RecipeIndex
   alias Alternera.Pipelines.StepEditing
   alias Alternera.Pipelines.Validation
+  alias Alternera.Plugins.Configuration.StepDefaults
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Settings
   alias Alternera.Testing.PipelineTestApi
@@ -746,12 +747,16 @@ defmodule Alternera.Mcp.PipelineTextTools do
   defp written_tests(text), do: PipelineTestsText.read(text)
 
   # The pipeline the tests run on: the stored one with the text's fields
-  # over it, or a new one.
+  # over it, or a new one. Its new steps are stamped as the save stamps
+  # them (`StepDefaults.stamp_new/2` in `create_pipeline` and
+  # `update_pipeline`: the step defaults, else the plugin's own On error),
+  # so the tests run the pipeline that would be stored: a Set step typed
+  # without `on_error` continues here too.
   defp run_owner(fields, arguments, context) do
     case arguments[:pipeline_id] do
       nil ->
         given =
-          for {key, value} <- fields,
+          for {key, value} <- StepDefaults.stamp_new(fields, nil),
               not is_nil(value),
               into: %{},
               do: {String.to_existing_atom(key), value}
@@ -760,7 +765,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
 
       id ->
         with {:ok, pipeline} <- stored(id, context),
-             do: {:ok, unsaved(pipeline, fields), pipeline}
+             do: {:ok, unsaved(pipeline, StepDefaults.stamp_new(fields, pipeline)), pipeline}
     end
   end
 

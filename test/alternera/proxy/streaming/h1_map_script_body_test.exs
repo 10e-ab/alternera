@@ -640,6 +640,34 @@ defmodule Alternera.Proxy.Streaming.H1MapScriptBodyTest do
       refute Map.has_key?(step, "request_body")
     end
 
+    # A request step that reads `req.body` runs in the body phase, after
+    # the head phase: the header it writes still reaches the upstream, on
+    # the head forwarded with the held body (`request_head_changes/2`).
+    test "a request script that reads the body writes a request header the upstream gets",
+         %{tenant: tenant} do
+      create_pipeline(tenant,
+        on_receive: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" => "return tostring(#req.body)",
+              "target" => %{"in" => "request_headers", "name" => "X-Review"}
+            }
+          }
+        ]
+      )
+
+      body = ~s({"total": 12000})
+      {head, "upstream"} = post(tenant, body)
+
+      assert head =~ "200 OK"
+      assert_receive {:upstream_request, request}, 3_000
+      [upstream_head, ^body] = :binary.split(request, "\r\n\r\n")
+      assert upstream_head =~ ~r/\r\nx-review: 16(\r\n|$)/i
+      assert declared_length(upstream_head) == byte_size(body)
+    end
+
     test "a script that fails under continue leaves the response as it was and records why",
          %{tenant: tenant} do
       create_pipeline(tenant,
