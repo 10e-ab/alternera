@@ -37,12 +37,11 @@ defmodule Alternera.Search.QueryBuilder do
   alias Alternera.Search.FieldOps
   alias Alternera.Search.Fields
 
-  # The two jsonb header columns the simple `headers` filter and the
-  # all-fields scan read. The advanced builder's header fields live in
-  # `Alternera.Search.Fields.HttpExchange`.
-  # What the quick Headers and All filters read: the headers as recorded and
-  # those a reverse site dropped from the client's request, which are the
-  # client's headers too (`http_exchanges.dropped_request_headers`).
+  # The jsonb header columns the simple `headers` filter and the all-fields
+  # scan read: the headers as recorded and those a reverse site dropped
+  # from the client's request, which are the client's headers too
+  # (`http_exchanges.dropped_request_headers`). The advanced builder's
+  # header fields live in `Alternera.Search.Fields.HttpExchange`.
   @header_columns [
     Ash.Expr.ref(:request_headers),
     Ash.Expr.ref(:response_headers),
