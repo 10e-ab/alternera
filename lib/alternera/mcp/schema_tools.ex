@@ -10,15 +10,31 @@ defmodule Alternera.Mcp.SchemaTools do
   refers to the schema.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.SchemaRegistry.UsedBy
   alias Alternera.YamlFormat
+
+  json_api do
+    type "schema-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :post, "/schemas", :save_schema
+      route :post, "/schemas/format", :format_yaml
+      route :get, "/schemas/:name/document", :get_schema
+      route :delete, "/schemas/:name", :delete_schema
+    end
+  end
 
   actions do
     action :list_schemas, :map do
@@ -196,7 +212,7 @@ defmodule Alternera.Mcp.SchemaTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   # The list leaves the text and the body unread: get_schema reads them.

@@ -21,6 +21,10 @@ defmodule Alternera.Testing do
   end
 
   resources do
+    # Before `Test`: the JSON:API matches in this order, and its
+    # `/tests/:id` would take "compilation-status" for an id.
+    resource Alternera.Testing.TestCompilationStatus
+    resource Alternera.Testing.CompiledTestModule
     resource Alternera.Testing.Test
     resource Alternera.Testing.TestExecution
     resource Alternera.Testing.TestUpdateCandidate
@@ -29,8 +33,6 @@ defmodule Alternera.Testing do
     resource Alternera.Testing.Environment
     resource Alternera.Testing.Variable
     resource Alternera.Testing.AuthProfile
-    resource Alternera.Testing.TestCompilationStatus
-    resource Alternera.Testing.CompiledTestModule
     resource Alternera.Testing.PipelineTest
     resource Alternera.Testing.PipelineTestStub
     resource Alternera.Testing.PipelineTestRun

@@ -16,7 +16,8 @@ defmodule Alternera.Work.TaskEntry do
     otp_app: :alternera,
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
   @kinds [:comment, :added, :given, :due, :state, :reminded]
@@ -37,8 +38,26 @@ defmodule Alternera.Work.TaskEntry do
     end
   end
 
+  json_api do
+    type "task_entry"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/task-entries"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "Comments on the tasks and what happened to them, the oldest first."
+      prepare build(sort: [inserted_at: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :record do
       primary? true
@@ -77,6 +96,16 @@ defmodule Alternera.Work.TaskEntry do
     policy action(:import) do
       forbid_if always()
     end
+  end
+
+  changes do
+    change {Alternera.Changes.TouchParent,
+            via: {Alternera.Work.Task, :task_id},
+            parents: [
+              {Alternera.Intakes.Intake, :intake_id},
+              {Alternera.Landscape.ExternalSystem, :system_id}
+            ]},
+           on: [:create, :update, :destroy]
   end
 
   multitenancy do

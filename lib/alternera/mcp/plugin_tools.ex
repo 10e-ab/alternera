@@ -9,14 +9,33 @@ defmodule Alternera.Mcp.PluginTools do
   adds the installed plugins' tools to on each request.
   A `:config` or `:data` tool takes any role, an `:editing` or `:card` tool
   a tenant admin or a developer, as a pipeline's write does.
+
+  The JSON:API runs each under its tool's name
+  (`POST /tenants/:tenant_id/plugin-tools/<name>`), so a plugin's new tool has
+  its route without a word here.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Pipelines.PluginTools, as: Specs
 
   @reads Specs.names(:config) ++ Specs.names(:data)
   @writes Specs.names(:editing) ++ Specs.names(:card)
+
+  json_api do
+    type "plugin-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+
+      for name <- @reads ++ @writes do
+        route :post, "/plugin-tools/#{name}", name
+      end
+    end
+  end
 
   actions do
     for tool <- Specs.all() do

@@ -25,7 +25,10 @@ defmodule Alternera.Mcp.PipelineExploreTools do
   hundred pipelines are tens of kilobytes, read in milliseconds.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.ErrorLog
@@ -40,6 +43,17 @@ defmodule Alternera.Mcp.PipelineExploreTools do
   alias Alternera.Testing.PipelineTestStub
 
   @max_limit 1_000
+
+  json_api do
+    type "pipeline-exploration"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/pipelines/grep", :grep_pipelines
+      route :get, "/pipelines/references", :find_pipeline_references
+      route :get, "/pipelines/lint", :lint_pipelines
+    end
+  end
 
   actions do
     action :grep_pipelines, :map do

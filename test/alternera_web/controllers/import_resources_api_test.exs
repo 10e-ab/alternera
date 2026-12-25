@@ -83,14 +83,14 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
     assert currencies(ctx.target) == ["SEK"]
   end
 
-  test "MCP import_apply takes include_resources", ctx do
-    args = %{data: Base.encode64(ctx.zip), mode: "create_only", include_resources: false}
+  test "MCP import_apply leaves out the group resources", ctx do
+    args = %{data: Base.encode64(ctx.zip), mode: "create_only", leave_out_groups: ["resources"]}
     assert {:ok, results} = mcp(:import_apply, args, ctx.target, ctx.actor)
     assert results.resources == %{}
     assert currencies(ctx.target) == []
 
     assert {:ok, results} =
-             mcp(:import_apply, %{args | include_resources: true}, ctx.target, ctx.actor)
+             mcp(:import_apply, %{args | leave_out_groups: []}, ctx.target, ctx.actor)
 
     assert %{created: 1} = results.resources["finance.currency"]
   end

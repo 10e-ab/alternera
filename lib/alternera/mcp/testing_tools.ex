@@ -9,6 +9,7 @@ defmodule Alternera.Mcp.TestingTools do
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
   alias Alternera.Matching.Conditions
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.Conventions
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Testing.Explore
@@ -108,7 +109,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in list_tests: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -176,7 +177,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in get_test: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -359,7 +360,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in create_test: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           {:error, msg} -> {:error, msg}
         end
@@ -533,7 +534,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in update_test: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -585,7 +586,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in delete_test: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -641,7 +642,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in list_test_executions: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -756,7 +757,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in create_test_from_exchange: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           {:error, msg} -> {:error, msg}
         end
@@ -815,7 +816,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in list_scenarios: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -858,7 +859,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in get_scenario: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -955,7 +956,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in create_scenario: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           {:error, msg} -> {:error, msg}
         end
@@ -1047,7 +1048,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in update_scenario: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1099,7 +1100,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in delete_scenario: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1156,7 +1157,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in run_scenario: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           {:error, msg} -> {:error, msg}
         end
@@ -1214,7 +1215,7 @@ defmodule Alternera.Mcp.TestingTools do
         rescue
           error ->
             Logger.error("Error in list_scenario_executions: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end

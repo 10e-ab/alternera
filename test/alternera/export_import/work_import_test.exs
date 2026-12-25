@@ -213,9 +213,9 @@ defmodule Alternera.ExportImport.WorkImportTest do
            |> Enum.filter(&(&1.resource_type == "task"))
            |> Enum.map(&{&1.action, &1.name})
            |> Enum.sort() == [
-             {:create, ~s(task "Call the owner")},
-             {:update, ~s(task "Get a key")},
-             {:update, ~s(task "Map all the fields")}
+             {:create, "Call the owner"},
+             {:update, "Get a key"},
+             {:update, "Map all the fields"}
            ]
 
     {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)

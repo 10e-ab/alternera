@@ -18,13 +18,17 @@ defmodule Alternera.Mcp.ApiExampleTools do
   policies below hold the role.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ApiDefinitionTools
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.ApiDefinitions.ExampleFit
   alias Alternera.Pipelines.ApiDefinitions.ExampleGenerate
   alias Alternera.Pipelines.ApiExample
@@ -34,6 +38,21 @@ defmodule Alternera.Mcp.ApiExampleTools do
   @definition "Definition name"
   @operation "METHOD /path"
   @key "The example's key"
+
+  json_api do
+    type "api-example"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/api-definitions/:definition/examples", :list_api_examples
+      route :post, "/api-definitions/:definition/examples", :save_api_example
+      route :post, "/api-definitions/:definition/examples/generate", :generate_api_example
+      route :get, "/api-definitions/:definition/examples/:key", :get_api_example
+
+      route :delete, "/api-definitions/:definition/examples/:key", :delete_api_example,
+        query_params: [:operation]
+    end
+  end
 
   actions do
     action :list_api_examples, :map do
@@ -167,7 +186,7 @@ defmodule Alternera.Mcp.ApiExampleTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp examples(definition, opts) do

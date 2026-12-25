@@ -355,7 +355,7 @@ defmodule Alternera.ExportImport.WorkRecords do
             action in [:create, :update],
             do: %{
               resource_type: "task",
-              name: name(doc),
+              name: doc["title"],
               action: action,
               diff: %{},
               errors: []

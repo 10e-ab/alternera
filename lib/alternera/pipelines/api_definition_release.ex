@@ -119,6 +119,13 @@ defmodule Alternera.Pipelines.ApiDefinitionRelease do
     end
   end
 
+  changes do
+    # A definition's export carries its releases, so a new one is a change of
+    # the definition (`updated_since`).
+    change {Alternera.Changes.TouchParent,
+            parents: [{Alternera.Pipelines.ApiDefinition, :api_definition_id}]}
+  end
+
   # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
   # silently ignore the tenant argument and return rows from EVERY tenant.
   multitenancy do

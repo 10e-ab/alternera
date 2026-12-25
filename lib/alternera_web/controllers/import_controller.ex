@@ -125,7 +125,8 @@ defmodule AlterneraWeb.ImportController do
   before entries, and `include_alert_rules` for the alert rules, which
   are written only when the caller is a tenant admin, and
   `include_specs` (format 29) for the specs, which are written only when
-  the caller is a tenant admin or a developer.
+  the caller is a tenant admin or a developer. `groups/2` lists them all,
+  and an `include_*` name that is none of them is a 400.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
@@ -169,6 +170,17 @@ defmodule AlterneraWeb.ImportController do
       {:error, reason} ->
         refuse(conn, tenant_id, 400, %{error: reason})
     end
+  end
+
+  @doc """
+  The groups an import can leave out with `include_<group>=false`, and the
+  import modes, so that a client offers what this server takes instead of
+  a list of its own.
+  """
+  def groups(conn, _params) do
+    json(conn, %{
+      data: %{groups: Importer.groups(), modes: [:create_only, :update_existing, :overwrite_all]}
+    })
   end
 
   # A refused import left no trace at all: neither the controller nor
@@ -228,34 +240,29 @@ defmodule AlterneraWeb.ImportController do
     end
   end
 
-  @include_params [
-    {"include_tests", :include_tests},
-    {"include_pipelines", :include_pipelines},
-    {"include_settings", :include_settings},
-    {"include_recipes", :include_recipes},
-    {"include_schemas", :include_schemas},
-    {"include_api_definitions", :include_api_definitions},
-    {"include_environments", :include_environments},
-    {"include_variables", :include_variables},
-    {"include_usage_plans", :include_usage_plans},
-    {"include_trusted_issuers", :include_trusted_issuers},
-    {"include_reverse_sites", :include_reverse_sites},
-    {"include_clients", :include_clients},
-    {"include_systems", :include_systems},
-    {"include_dismissed_hosts", :include_dismissed_hosts},
-    {"include_people", :include_people},
-    {"include_request_types", :include_request_types},
-    {"include_work", :include_work},
-    {"include_alerts", :include_alerts},
-    {"include_alert_rules", :include_alert_rules},
-    {"include_specs", :include_specs},
-    {"include_resources", :include_resources}
-  ]
+  @include_params Enum.map(Importer.groups(), &{"include_#{&1}", :"include_#{&1}"})
+  @include_names Enum.map(@include_params, &elem(&1, 0))
 
   # Absent means yes: the endpoint applies what the file contains, which is
   # where the import page's Include row starts too. Anything but a boolean
-  # (or its string form, for multipart) is a 400 rather than a guess.
+  # (or its string form, for multipart) is a 400 rather than a guess, and so
+  # is a group the server does not know: ignored, it would import the group
+  # the caller asked to leave out.
   defp include_opts(params) do
+    case Enum.filter(Map.keys(params), &unknown_include?/1) do
+      [] ->
+        known_include_opts(params)
+
+      unknown ->
+        {:error,
+         "Unknown #{Enum.join(unknown, ", ")}: expected one of #{Enum.join(@include_names, ", ")}"}
+    end
+  end
+
+  defp unknown_include?("include_" <> _group = param), do: param not in @include_names
+  defp unknown_include?(_param), do: false
+
+  defp known_include_opts(params) do
     Enum.reduce_while(@include_params, {:ok, []}, fn {param, key}, {:ok, acc} ->
       case Map.get(params, param, true) do
         value when value in [true, "true"] ->

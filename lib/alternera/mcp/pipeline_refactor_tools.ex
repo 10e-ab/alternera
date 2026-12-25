@@ -36,7 +36,10 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
   between is refused by its `updated_at`.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Mcp.PipelineChangeSet
   alias Alternera.Mcp.PipelineExtract
@@ -46,6 +49,21 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
   alias Alternera.Mcp.PipelineReplay
   alias Alternera.Mcp.PipelineTestsFromTraffic
   alias Alternera.Mcp.PipelineUndo
+
+  json_api do
+    type "pipeline-change-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :post, "/pipelines/changes", :save_pipeline_changes
+      route :post, "/pipelines/changes/check", :check_pipeline_changes
+      route :post, "/pipelines/changes/rename", :rename_in_pipelines
+      route :post, "/pipelines/changes/replace", :replace_in_pipelines
+      route :post, "/pipelines/changes/extract", :extract_pipeline
+      route :post, "/pipelines/changes/inline", :inline_pipeline
+      route :post, "/pipelines/tests-from-traffic", :create_pipeline_tests_from_traffic
+    end
+  end
 
   actions do
     action :check_pipeline_changes, :map do

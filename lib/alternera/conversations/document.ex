@@ -20,7 +20,8 @@ defmodule Alternera.Conversations.Document do
     otp_app: :alternera,
     domain: Alternera.Conversations,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   alias Alternera.Conversations.Changes
   alias Alternera.Conversations.Validations
@@ -49,8 +50,35 @@ defmodule Alternera.Conversations.Document do
     end
   end
 
+  json_api do
+    type "document"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/documents"
+      index :api_read
+      get :read
+    end
+
+    # `GET /documents/:document/content` hands out the bytes.
+    hide_fields [:data]
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The documents of requests, systems and people, the newest first, without a file's bytes: `GET /documents/:document/content` reads one."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [inserted_at: :desc, id: :desc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :upload do
       description "Keep an uploaded file on a request, a system or a person."
@@ -178,6 +206,16 @@ defmodule Alternera.Conversations.Document do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [
+              {Alternera.Intakes.Intake, :intake_id},
+              {Alternera.Landscape.ExternalSystem, :system_id},
+              {Alternera.Landscape.Person, :person_id}
+            ]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -243,7 +281,7 @@ defmodule Alternera.Conversations.Document do
     end
 
     create_timestamp :inserted_at, writable?: true, public?: true
-    update_timestamp :updated_at
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

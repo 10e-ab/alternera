@@ -110,6 +110,7 @@ defmodule Alternera.Pipelines.Pipeline do
     ignore_attributes([
       :inserted_at,
       :updated_at,
+      :changed_at,
       :linked_exchange_snapshot,
       :linked_exchange_snapshot_at,
       :step_outputs,
@@ -267,10 +268,15 @@ defmodule Alternera.Pipelines.Pipeline do
     end
 
     read :api_read do
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [priority: :asc, name: :asc])
       prepare Alternera.Pipelines.Preparations.SetTenantFromRoute
+      prepare {Alternera.Preparations.UpdatedSince, field: :changed_at}
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
@@ -981,6 +987,18 @@ defmodule Alternera.Pipelines.Pipeline do
       default %{}
       public? false
       select_by_default? false
+    end
+
+    # When the record or a part of it last changed (`Changes.TouchParent`);
+    # `updated_at` is the record's own row alone, and a save checks it.
+    attribute :changed_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      writable? false
+      default &DateTime.utc_now/0
+      update_default &DateTime.utc_now/0
+      match_other_defaults? true
+      description "When the record or a part of it last changed: a pipeline test or a trigger."
     end
 
     create_timestamp :inserted_at, public?: true

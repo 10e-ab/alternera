@@ -25,7 +25,10 @@ defmodule Alternera.Mcp.IntakeTools do
   changes.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Ash.Query
   require Logger
@@ -45,8 +48,33 @@ defmodule Alternera.Mcp.IntakeTools do
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.SpecRefs
+  alias Alternera.Mcp.ToolFailure
 
   @list_limit 100
+
+  json_api do
+    type "request-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/request-types/search", :list_request_types
+      route :get, "/request-types/:type/details", :get_request_type
+      route :post, "/request-types", :save_request_type
+      route :post, "/request-types/:type/archive", :archive_request_type
+      route :post, "/request-types/:type/copy", :copy_request_type
+      route :get, "/requests/search", :list_requests
+      route :get, "/requests/:request/details", :get_request
+      route :post, "/requests", :start_request
+      route :patch, "/requests/:request", :update_request
+      route :delete, "/requests/:request", :delete_request
+      route :post, "/requests/:request/submit", :submit_request
+      route :get, "/requests/:request/changes", :list_request_changes
+      route :post, "/requests/:request/status", :change_request_status
+      route :post, "/requests/:request/assign", :assign_request
+      route :post, "/requests/:request/links", :link_request
+      route :delete, "/requests/:request/links", :unlink_request, query_params: [:kind, :target]
+    end
+  end
 
   actions do
     action :list_request_types, :map do
@@ -353,6 +381,24 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
+    action :delete_request, :map do
+      description "Delete a request with its conversation, documents and tasks: your own draft, or any as an admin or a developer."
+
+      argument :request, :string, allow_nil?: false, description: "Request id"
+
+      run fn input, context ->
+        with_context(context, "delete_request", fn tenant_id, actor ->
+          with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.request),
+               :ok <- Submissions.delete(intake, actor) do
+            {:ok, %{deleted: true, id: intake.id, title: intake.title}}
+          else
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:error, error} -> failed("delete the request", error)
+          end
+        end)
+      end
+    end
+
     action :submit_request, :map do
       description "Submit a draft."
 
@@ -505,7 +551,8 @@ defmodule Alternera.Mcp.IntakeTools do
              :get_request,
              :start_request,
              :update_request,
-             :submit_request
+             :submit_request,
+             :delete_request
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
@@ -531,7 +578,7 @@ defmodule Alternera.Mcp.IntakeTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

@@ -19,7 +19,7 @@ defmodule Alternera.Landscape.SystemRole do
     domain: Alternera.Landscape,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   @parts [:decides, :looks_after, :is_told, :outside_contact]
 
@@ -43,6 +43,18 @@ defmodule Alternera.Landscape.SystemRole do
     end
   end
 
+  json_api do
+    type "system_role"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/system-roles"
+      index :api_read
+      get :read
+    end
+  end
+
   paper_trail do
     change_tracking_mode(:snapshot)
     store_action_name?(true)
@@ -63,6 +75,18 @@ defmodule Alternera.Landscape.SystemRole do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The parts people have in the systems."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [external_system_id: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -114,6 +138,15 @@ defmodule Alternera.Landscape.SystemRole do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [
+              {Alternera.Landscape.ExternalSystem, :external_system_id},
+              {Alternera.Landscape.Person, :person_id}
+            ]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -129,7 +162,8 @@ defmodule Alternera.Landscape.SystemRole do
       description "decides, looks_after, is_told or outside_contact."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -113,6 +113,11 @@ defmodule Alternera.Accounts.Client do
     defaults [:read]
 
     read :api_read do
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 

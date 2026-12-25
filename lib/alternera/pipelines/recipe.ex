@@ -33,7 +33,7 @@ defmodule Alternera.Pipelines.Recipe do
     domain: Alternera.Pipelines,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   require Logger
   require Ash.Query
@@ -88,6 +88,18 @@ defmodule Alternera.Pipelines.Recipe do
     end
   end
 
+  json_api do
+    type "recipe"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/recipes"
+      index :api_read
+      get :read
+    end
+  end
+
   paper_trail do
     change_tracking_mode(:snapshot)
     store_action_name?(true)
@@ -115,6 +127,18 @@ defmodule Alternera.Pipelines.Recipe do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's own recipes."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [title: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     # Run by `Mcp.RecipeCheck.create/3` and `import/3`, which check the
     # texts first and say so in `checked`.
@@ -299,7 +323,8 @@ defmodule Alternera.Pipelines.Recipe do
       description "When the check last ran."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

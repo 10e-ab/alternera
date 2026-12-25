@@ -23,7 +23,7 @@ defmodule Alternera.Landscape do
 
   use Ash.Domain,
     otp_app: :alternera,
-    extensions: [AshPaperTrail.Domain]
+    extensions: [AshJsonApi.Domain, AshPaperTrail.Domain]
 
   paper_trail do
     include_versions?(true)

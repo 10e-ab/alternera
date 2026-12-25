@@ -10,7 +10,10 @@ defmodule Alternera.Mcp.SystemTools do
   every role reads, a tenant admin or a developer writes.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Ash.Query
   require Logger
@@ -22,6 +25,7 @@ defmodule Alternera.Mcp.SystemTools do
   alias Alternera.Landscape.Systems
   alias Alternera.Landscape.Traffic
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Partition.UUIDv7
 
   @max_days 90
@@ -30,6 +34,25 @@ defmodule Alternera.Mcp.SystemTools do
 
   @kinds_doc "saas, erp, database, partner_api, internal_service or other"
   @endpoint_doc "an exact host or *.domain, optional :port"
+
+  json_api do
+    type "system-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/systems/unassigned-hosts", :list_unassigned_hosts
+      route :post, "/systems/unassigned-hosts/dismiss", :dismiss_hosts
+      route :post, "/systems/unassigned-hosts/restore", :restore_hosts
+      route :get, "/systems/:system/details", :get_system
+      route :get, "/systems/:system/traffic", :get_system_traffic
+      route :post, "/systems", :create_system
+      route :patch, "/systems/:system", :update_system
+      route :delete, "/systems/:system", :delete_system
+      route :post, "/systems/:system/endpoints", :add_system_endpoint
+      route :patch, "/system-endpoints/:endpoint_id", :update_system_endpoint
+      route :delete, "/system-endpoints/:endpoint_id", :delete_system_endpoint
+    end
+  end
 
   actions do
     action :list_systems, :map do
@@ -465,7 +488,7 @@ defmodule Alternera.Mcp.SystemTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

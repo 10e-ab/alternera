@@ -23,7 +23,7 @@ defmodule Alternera.Landscape.ExternalSystem do
     domain: Alternera.Landscape,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource],
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource],
     notifiers: [Alternera.Landscape.ChangedNotifier]
 
   alias Alternera.Landscape.Avatar
@@ -69,6 +69,18 @@ defmodule Alternera.Landscape.ExternalSystem do
     end
   end
 
+  json_api do
+    type "system"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/systems"
+      index :api_read
+      get :read
+    end
+  end
+
   paper_trail do
     change_tracking_mode(:snapshot)
     store_action_name?(true)
@@ -84,11 +96,23 @@ defmodule Alternera.Landscape.ExternalSystem do
       allow_nil?: true
     )
 
-    ignore_attributes([:inserted_at, :updated_at])
+    ignore_attributes([:inserted_at, :updated_at, :changed_at])
   end
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's systems."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [name: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :changed_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -334,7 +358,21 @@ defmodule Alternera.Landscape.ExternalSystem do
       description "The version of the uploaded image (`Landscape.PictureImage`); nil when there is none."
     end
 
-    timestamps()
+    # When the record or a part of it last changed (`Changes.TouchParent`);
+    # `updated_at` is the record's own row alone, and a save checks it.
+    attribute :changed_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      writable? false
+      default &DateTime.utc_now/0
+      update_default &DateTime.utc_now/0
+      match_other_defaults? true
+
+      description "When the record or a part of it last changed: an endpoint, a person's part in it, a message, a document or a task."
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

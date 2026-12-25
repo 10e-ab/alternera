@@ -6,7 +6,10 @@ defmodule Alternera.Mcp.ObservabilityTools do
   All traffic queries enforce bounded queries via QueryGuards.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.Notification
   alias Alternera.DataMasker
@@ -24,6 +27,15 @@ defmodule Alternera.Mcp.ObservabilityTools do
   require Ash.Expr
   require Ash.Query
   require Logger
+
+  json_api do
+    type "observability-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/pipeline-executions", :search_pipeline_executions
+    end
+  end
 
   actions do
     # --- WebSocket ---

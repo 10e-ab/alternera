@@ -37,7 +37,7 @@ defmodule Alternera.Pipelines.Schema do
     domain: Alternera.Pipelines,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.SchemaRegistry
@@ -56,6 +56,18 @@ defmodule Alternera.Pipelines.Schema do
 
     references do
       reference :tenant, on_delete: :delete
+    end
+  end
+
+  json_api do
+    type "schema"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/schemas"
+      index :api_read
+      get :read
     end
   end
 
@@ -94,6 +106,18 @@ defmodule Alternera.Pipelines.Schema do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's schemas."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [name: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     read :for_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
@@ -244,7 +268,8 @@ defmodule Alternera.Pipelines.Schema do
       description "Counts the saves that changed the text, a comment included, from 1."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

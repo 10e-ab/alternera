@@ -16,7 +16,14 @@ defmodule AlterneraWeb.UserDocs.Generated.JsonApi do
     Alternera.SSL => "SSL",
     Alternera.Pipelines => "Pipelines",
     Alternera.Testing => "Testing",
-    Alternera.Observatory => "Observatory"
+    Alternera.Observatory => "Observatory",
+    Alternera.Specs => "Specs",
+    Alternera.Intakes => "Requests",
+    Alternera.Work => "Tasks",
+    Alternera.Conversations => "Conversations and documents",
+    Alternera.Landscape => "Systems and people",
+    Alternera.Alerts => "Alerts",
+    Alternera.Mcp => "Operations"
   }
 
   @doc "The heading a domain renders under."

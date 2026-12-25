@@ -30,6 +30,7 @@ defmodule AlterneraWeb.Router do
       required?: true
 
     plug :refuse_pending_password_change
+    plug AlterneraWeb.Plugs.RefuseConversationKey
     plug AlterneraWeb.Plugs.RequireEnabledKeyTenant
   end
 
@@ -90,6 +91,7 @@ defmodule AlterneraWeb.Router do
 
     plug :require_authenticated_actor
     plug :refuse_pending_password_change
+    plug AlterneraWeb.Plugs.RefuseConversationKey
     plug :refuse_guest_actor
   end
 
@@ -228,9 +230,12 @@ defmodule AlterneraWeb.Router do
 
     get "/all", ExportController, :export_all_browser
     get "/tests", ExportController, :export_tests_browser
-    get "/tests/:id", ExportController, :export_test_browser
+    get "/tests/:id", ExportController, :export_test_browser, private: %{export_kind: "tests"}
     get "/pipelines", ExportController, :export_pipelines_browser
-    get "/pipelines/:id", ExportController, :export_pipeline_browser
+
+    get "/pipelines/:id", ExportController, :export_pipeline_browser,
+      private: %{export_kind: "pipelines"}
+
     get "/settings", ExportController, :export_settings_browser
     # The Export page's choice: a form post, its ids too many for a URL.
     post "/selection", ExportController, :export_selection_browser
@@ -537,6 +542,7 @@ defmodule AlterneraWeb.Router do
         :remove_spec_flow,
         :save_spec_data,
         :remove_spec_data,
+        :delete_spec,
         :link_scenario_test,
         :unlink_scenario_test,
         :list_people,
@@ -555,6 +561,7 @@ defmodule AlterneraWeb.Router do
         :start_request,
         :update_request,
         :submit_request,
+        :delete_request,
         :list_request_changes,
         :change_request_status,
         :assign_request,
@@ -758,6 +765,7 @@ defmodule AlterneraWeb.Router do
         :compare_versions,
         :export_test,
         :export_pipeline,
+        :export_record,
         :export_settings,
         :export_all,
         :import_validate,
@@ -916,12 +924,27 @@ defmodule AlterneraWeb.Router do
     # Export
     get "/export", ExportController, :export_all
     get "/tests/export", ExportController, :export_tests
-    get "/tests/:id/export", ExportController, :export_test
     get "/pipelines/export", ExportController, :export_pipelines
-    get "/pipelines/:id/export", ExportController, :export_pipeline
     get "/settings/export", ExportController, :export_settings
+    post "/export/selection", ExportController, :export_selection
+
+    # One record, `:id` its id or its name
+    for {path, kind} <- [
+          {"pipelines", "pipelines"},
+          {"tests", "tests"},
+          {"recipes", "recipes"},
+          {"schemas", "schemas"},
+          {"api-definitions", "api_definitions"},
+          {"specs", "specs"},
+          {"requests", "requests"},
+          {"systems", "systems"},
+          {"people", "people"}
+        ] do
+      get "/#{path}/:id/export", ExportController, :export_record, private: %{export_kind: kind}
+    end
 
     # Import
+    get "/import/groups", ImportController, :groups
     post "/import/validate", ImportController, :validate
     post "/import/apply", ImportController, :apply_import
   end

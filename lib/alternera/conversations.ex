@@ -28,7 +28,8 @@ defmodule Alternera.Conversations do
     exports: :all
 
   use Ash.Domain,
-    otp_app: :alternera
+    otp_app: :alternera,
+    extensions: [AshJsonApi.Domain]
 
   resources do
     resource Alternera.Conversations.Message

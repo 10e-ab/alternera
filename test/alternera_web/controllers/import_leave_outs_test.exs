@@ -13,7 +13,6 @@ defmodule AlterneraWeb.ImportLeaveOutsTest do
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Schema
   alias Alternera.SettingsCache
-  alias Ash.Resource.Info
 
   setup %{conn: conn} do
     source = create_tenant()
@@ -154,9 +153,9 @@ defmodule AlterneraWeb.ImportLeaveOutsTest do
     assert names(Schema, ctx.target) == ["shop/Order"]
   end
 
-  test "MCP import_validate takes import_apply's include choices, and previews that import",
+  test "MCP import_validate leaves out import_apply's groups, and previews that import",
        ctx do
-    args = %{data: Base.encode64(ctx.zip), include_api_definitions: false}
+    args = %{data: Base.encode64(ctx.zip), leave_out_groups: ["api_definitions"]}
 
     run = fn action ->
       VersionTools
@@ -172,19 +171,26 @@ defmodule AlterneraWeb.ImportLeaveOutsTest do
     assert {:ok, results} = run.(:import_apply)
     assert results.api_definitions.created == 0
 
-    # Every include argument of the apply is one of the preview's.
-    includes = fn action ->
-      for argument <- Info.action(VersionTools, action).arguments,
-          String.starts_with?(to_string(argument.name), "include_"),
-          do: argument.name
-    end
+    assert {:error, error} =
+             VersionTools
+             |> Ash.ActionInput.for_action(
+               :import_apply,
+               %{args | leave_out_groups: ["proxy_users"]},
+               actor: ctx.actor,
+               tenant: ctx.target.id
+             )
+             |> Ash.run_action()
 
-    assert includes.(:import_validate) == includes.(:import_apply)
-    assert :include_alert_rules in includes.(:import_validate)
+    assert inspect(error) =~ "proxy_users"
   end
 
   test "MCP takes null as nothing left out", ctx do
-    args = %{data: Base.encode64(ctx.zip), leave_out_schemas: nil, leave_out_api_definitions: nil}
+    args = %{
+      data: Base.encode64(ctx.zip),
+      leave_out_groups: nil,
+      leave_out_schemas: nil,
+      leave_out_api_definitions: nil
+    }
 
     assert {:ok, preview} =
              VersionTools

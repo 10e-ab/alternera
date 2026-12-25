@@ -10,6 +10,7 @@ defmodule Alternera.Mcp.PluginToolRun do
 
   require Logger
 
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.PluginRegistry
   alias Alternera.Pipelines.PluginTools
 
@@ -44,6 +45,6 @@ defmodule Alternera.Mcp.PluginToolRun do
         "MCP plugin tool #{Keyword.get(opts, :tool)} raised: #{Exception.message(error)}"
       )
 
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 end

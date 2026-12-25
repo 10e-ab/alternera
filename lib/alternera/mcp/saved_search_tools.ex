@@ -24,10 +24,14 @@ defmodule Alternera.Mcp.SavedSearchTools do
   matched) and returns the rows in the shape of the type's own search tool.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.ErrorMessage
   alias Alternera.Licensing
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.MaskingAccess
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.ObservabilityTools
@@ -41,6 +45,21 @@ defmodule Alternera.Mcp.SavedSearchTools do
   alias Alternera.Search.Types
   require Ash.Query
   require Logger
+
+  json_api do
+    type "saved-search"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/saved-searches/fields", :describe_search_fields
+      route :get, "/saved-searches", :list_saved_searches
+      route :post, "/saved-searches", :create_saved_search
+      route :get, "/saved-searches/:id", :get_saved_search
+      route :patch, "/saved-searches/:id", :update_saved_search
+      route :delete, "/saved-searches/:id", :delete_saved_search
+      route :get, "/saved-searches/:id/run", :run_saved_search
+    end
+  end
 
   actions do
     action :describe_search_fields, :map do
@@ -654,7 +673,12 @@ defmodule Alternera.Mcp.SavedSearchTools do
       :ok
     else
       Logger.warning("Saved search shared: true refused, multi_tenant is not enabled")
-      {:error, "Sharing needs the multi_tenant feature, which is not enabled"}
+
+      {:error,
+       FeatureNotLicensed.exception(
+         feature: :multi_tenant,
+         sentence: "Sharing needs the multi_tenant feature, which is not enabled"
+       )}
     end
   end
 

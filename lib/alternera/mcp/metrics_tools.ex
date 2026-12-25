@@ -3,7 +3,10 @@ defmodule Alternera.Mcp.MetricsTools do
   MCP tools for proxy pool metrics, memory stats, stream budgets, and storage management.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.Partition.Manager, as: PartitionManager
@@ -11,6 +14,19 @@ defmodule Alternera.Mcp.MetricsTools do
   alias Alternera.Proxy.Streaming.PoolStats
   alias Alternera.Workers.DataCleanupWorker
   require Logger
+
+  json_api do
+    type "metrics-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/metrics/memory", :get_system_memory
+      route :get, "/metrics/stream-budget", :get_stream_budget
+      route :get, "/metrics/pools", :get_pool_stats
+      route :get, "/metrics/partitions", :get_partition_stats
+      route :post, "/metrics/cleanup", :trigger_data_cleanup
+    end
+  end
 
   actions do
     # ── Pool Metrics ──────────────────────────────────────────────────

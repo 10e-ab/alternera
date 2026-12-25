@@ -41,7 +41,8 @@ defmodule Alternera.Conversations.Message do
     otp_app: :alternera,
     domain: Alternera.Conversations,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   alias Alternera.Conversations.Changes
   alias Alternera.Conversations.Validations
@@ -92,8 +93,32 @@ defmodule Alternera.Conversations.Message do
     end
   end
 
+  json_api do
+    type "message"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/messages"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "What was said about requests, systems and people, the oldest first."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [said_at: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :add do
       description "Add a message to a request, a system or a person."
@@ -255,6 +280,16 @@ defmodule Alternera.Conversations.Message do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [
+              {Alternera.Intakes.Intake, :intake_id},
+              {Alternera.Landscape.ExternalSystem, :system_id},
+              {Alternera.Landscape.Person, :person_id}
+            ]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -333,7 +368,7 @@ defmodule Alternera.Conversations.Message do
     end
 
     create_timestamp :inserted_at, writable?: true, public?: true
-    update_timestamp :updated_at
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -13,7 +13,8 @@ defmodule Alternera.Work.TimeEntry do
     otp_app: :alternera,
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
 
@@ -32,8 +33,26 @@ defmodule Alternera.Work.TimeEntry do
     end
   end
 
+  json_api do
+    type "time_entry"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/time-entries"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "Time recorded on the tasks, the oldest first."
+      prepare build(sort: [inserted_at: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :record do
       primary? true
@@ -75,6 +94,16 @@ defmodule Alternera.Work.TimeEntry do
       authorize_if expr(user_id == ^actor(:id))
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
+  end
+
+  changes do
+    change {Alternera.Changes.TouchParent,
+            via: {Alternera.Work.Task, :task_id},
+            parents: [
+              {Alternera.Intakes.Intake, :intake_id},
+              {Alternera.Landscape.ExternalSystem, :system_id}
+            ]},
+           on: [:create, :update, :destroy]
   end
 
   multitenancy do

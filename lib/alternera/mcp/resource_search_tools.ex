@@ -30,10 +30,14 @@ defmodule Alternera.Mcp.ResourceSearchTools do
   the resource tools' are.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.ErrorMessage
   alias Alternera.Licensing
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.ResourceTools
   alias Alternera.Resources.Query
@@ -61,6 +65,21 @@ defmodule Alternera.Mcp.ResourceSearchTools do
   @doc "The names of the seven tools."
   @spec tools() :: [atom()]
   def tools, do: @tools
+
+  json_api do
+    type "resource-saved-search"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/resource-searches/fields", :describe_resource_search_fields
+      route :get, "/resource-searches", :list_resource_saved_searches
+      route :post, "/resource-searches", :create_resource_saved_search
+      route :get, "/resource-searches/:id", :get_resource_saved_search
+      route :patch, "/resource-searches/:id", :update_resource_saved_search
+      route :delete, "/resource-searches/:id", :delete_resource_saved_search
+      route :get, "/resource-searches/:id/run", :run_resource_saved_search
+    end
+  end
 
   actions do
     action :describe_resource_search_fields, :map do
@@ -843,7 +862,12 @@ defmodule Alternera.Mcp.ResourceSearchTools do
       :ok
     else
       Logger.warning("Resource saved search shared: true refused, multi_tenant is not enabled")
-      {:error, "forbidden: sharing needs the multi_tenant feature, which is not enabled"}
+
+      {:error,
+       FeatureNotLicensed.exception(
+         feature: :multi_tenant,
+         sentence: "forbidden: sharing needs the multi_tenant feature, which is not enabled"
+       )}
     end
   end
 

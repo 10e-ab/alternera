@@ -146,6 +146,7 @@ defmodule Alternera.Assistant.ToolScope do
     :export_all,
     :export_settings,
     :export_pipeline,
+    :export_record,
     :export_test,
     # Return a credential in their answer (update_client mints a
     # password when it turns the password method on for a user without one).
@@ -440,6 +441,7 @@ defmodule Alternera.Assistant.ToolScope do
     :remove_spec_flow,
     :save_spec_data,
     :remove_spec_data,
+    :delete_spec,
     :link_scenario_test,
     :unlink_scenario_test,
     # People and their parts in systems (plan 072 phase 2).
@@ -462,6 +464,7 @@ defmodule Alternera.Assistant.ToolScope do
     :start_request,
     :update_request,
     :submit_request,
+    :delete_request,
     :list_request_changes,
     :change_request_status,
     :assign_request,
@@ -654,6 +657,8 @@ defmodule Alternera.Assistant.ToolScope do
       :remove_spec_scenario,
       :remove_spec_flow,
       :remove_spec_data,
+      :delete_spec,
+      :delete_request,
       :delete_variable,
       :delete_resource_record,
       :delete_auth_profile,

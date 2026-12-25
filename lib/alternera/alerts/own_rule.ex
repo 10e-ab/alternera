@@ -27,7 +27,8 @@ defmodule Alternera.Alerts.OwnRule do
     otp_app: :alternera,
     domain: Alternera.Alerts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
 
@@ -76,8 +77,32 @@ defmodule Alternera.Alerts.OwnRule do
     end
   end
 
+  json_api do
+    type "own_alert_rule"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/own-alert-rules"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read, :destroy]
+
+    read :api_read do
+      description "The tenant's own alert rules."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [name: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -284,7 +309,7 @@ defmodule Alternera.Alerts.OwnRule do
       constraints max_length: 200
     end
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at
   end
 

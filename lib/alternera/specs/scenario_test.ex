@@ -16,7 +16,8 @@ defmodule Alternera.Specs.ScenarioTest do
     otp_app: :alternera,
     domain: Alternera.Specs,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "spec_scenario_tests"
@@ -33,8 +34,26 @@ defmodule Alternera.Specs.ScenarioTest do
     end
   end
 
+  json_api do
+    type "spec_scenario_test"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/spec-scenario-tests"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "Which pipeline test proves which scenario."
+      prepare build(sort: [scenario_id: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :link do
       primary? true
@@ -81,6 +100,13 @@ defmodule Alternera.Specs.ScenarioTest do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            via: {Alternera.Specs.Scenario, :scenario_id},
+            parents: [{Alternera.Specs.Spec, :spec_id}]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -88,7 +114,7 @@ defmodule Alternera.Specs.ScenarioTest do
 
   attributes do
     uuid_v7_primary_key :id
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
   end
 
   relationships do

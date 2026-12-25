@@ -211,6 +211,12 @@ defmodule Alternera.Pipelines.ApiExample do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [{Alternera.Pipelines.ApiDefinition, :api_definition_id}]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id

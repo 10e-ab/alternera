@@ -379,11 +379,50 @@ without it the export is of the tenant you are switched to. A tenant you
 may not act in sends you back to the [Tests page](app:/tests) with "You
 do not have access to this tenant".
 
-API keys reach the same exports under `/api/tenants/:tenant_id/export`,
-`/tests/export`, `/tests/:id/export`, `/pipelines/export`,
-`/pipelines/:id/export` and `/settings/export`
-([API keys](api.md#api-keys)); a tenant the key's owner may not act in
-answers `403` "You do not have access to this tenant".
+API keys reach the same exports, and more, under
+`/api/tenants/:tenant_id` ([API keys](api.md#api-keys)); a tenant the
+key's owner may not act in answers `403` "You do not have access to this
+tenant":
+
+| Route | Answers |
+|-------|---------|
+| `GET /export`, `/tests/export`, `/pipelines/export`, `/settings/export` | Export all, every test, every pipeline, the settings |
+| `GET /pipelines/:id/export`, and the same under `/tests`, `/recipes`, `/schemas`, `/api-definitions` and `/specs` | One record as YAML |
+| `GET /requests/:id/export`, and the same under `/systems` and `/people` | One record as a ZIP, with its tasks, conversation and documents |
+| `POST /export/selection` | The records you name, in one ZIP |
+
+`:id` is the record's id or its name (a system's key and a recipe's slug
+do too), percent-encoded where the name has a `/`. A name nothing has
+answers `404`, and one that several records have `422` with their ids. A
+request, system or person exported by itself does not bring the pipelines
+or systems it names: the import finds those of that name in the target.
+
+### Exporting a selection over the API
+
+`POST /api/tenants/:tenant_id/export/selection` takes what the Export
+page lets you tick, as JSON:
+
+```json
+{
+  "pipelines": ["orders-to-erp"],
+  "specs": ["Sales quotations"],
+  "groups": ["environments", "variables"],
+  "settings": ["masking"]
+}
+```
+
+| Key | Takes |
+|-----|-------|
+| `pipelines`, `tests`, `recipes`, `schemas`, `api_definitions`, `specs`, `requests`, `systems`, `people` | Ids or names |
+| `groups` | Groups exported whole: `environments`, `variables`, `usage_plans`, `trusted_issuers`, `reverse_sites`, `clients`, `dismissed_hosts`, `resources`, `request_types`, `other_tasks`, `alerts`, `alert_rules` |
+| `settings` | Sections of the tenant's settings, or `true` for all of them |
+| `linked_pipelines` | `false` leaves out the pipelines the chosen ones call and the chosen requests link to, which otherwise come along |
+| `variable_values` | `false` leaves out the values of the plain variables the pipelines need |
+
+Nothing asked for is left out in silence. A key, group or section that
+does not exist, and an empty selection, answer `400`; a record that is
+not found `404`; the clients `403` below Developer and the trusted
+issuers `403` below Administrator.
 
 ### What the files hold
 
@@ -649,7 +688,7 @@ without a `name`, a mock whose status is not a final one (200 to 599)
 where the import would write it, a pipeline whose save would be refused
 (a step that reads a variable no step of that pipeline writes, say), a
 single-file export whose `resource_type` is not `test`, `pipeline`,
-`recipe`, `schema`, `api_definition`, `pipeline_release`,
+`recipe`, `schema`, `api_definition`, `spec`, `pipeline_release`,
 `resource_records` or `tenant_settings` (one file taken out of a ZIP
 imports on its own, as it would inside it), or a
 document that is not a mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
@@ -993,17 +1032,22 @@ replace as `updated`. The preview's summary counts recipes as `create`,
 
 Both routes take the options that leave parts of the file out:
 
-| Option | What it leaves out | Also taken by MCP's |
-|--------|--------------------|---------------------|
-| `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_validate` and `import_apply` (the same six) |
-| `include_environments`, `include_variables`, `include_usage_plans`, `include_trusted_issuers`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts`, `include_people` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
-| `include_resources` | Every resource record, as unticking **Resources** does | `import_validate` and `import_apply` |
-| `include_alerts`, `include_alert_rules` | The alerts with the Solved before entries, and the alert rules, as unticking **Alerts and Solved before** and **Alert rules** does | `import_apply` |
-| `include_specs` | The specs, as unticking **Specs** does | `import_validate` and `import_apply` |
-| `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
+| Option | What it leaves out |
+|--------|--------------------|
+| `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions`, `include_environments`, `include_variables`, `include_usage_plans`, `include_trusted_issuers`, `include_reverse_sites`, `include_clients`, `include_systems`, `include_dismissed_hosts`, `include_people`, `include_request_types`, `include_specs` | That group, as the **Include:** checkboxes do |
+| `include_work` | The requests, tasks and conversations, as unticking **Requests and tasks** does |
+| `include_resources` | Every resource record, as unticking **Resources** does |
+| `include_alerts`, `include_alert_rules` | The alerts with the Solved before entries, and the alert rules, as unticking **Alerts and Solved before** and **Alert rules** does |
+| `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names |
 
 - An `include_*` option is `true` or `false`, and `true` when omitted;
-  any other value answers `400`.
+  any other value answers `400`, and so does an `include_*` name that is
+  none of these.
+- `GET /api/tenants/:tenant_id/import/groups` lists the groups (each
+  `include_<group>`) and the import modes.
+- MCP's `import_validate` and `import_apply` take the groups to leave out
+  as one list, `leave_out_groups: ["tests", "settings"]`, and
+  `leave_out_schemas` and `leave_out_api_definitions` as here.
 - A group left out is not checked or counted on validate (the pipelines
   are still listed), so one the target would refuse does not make the
   rest invalid.

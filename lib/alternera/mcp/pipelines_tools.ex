@@ -3,8 +3,13 @@ defmodule Alternera.Mcp.PipelinesTools do
   MCP tools for managing pipelines via the MCP protocol.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
+  alias Alternera.Licensing.FeatureNotLicensed
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.Calculations.NeedsRecompile
   alias Alternera.Pipelines.CompilationStatus
   alias Alternera.Pipelines.CompilationSupervisor
@@ -50,6 +55,25 @@ defmodule Alternera.Mcp.PipelinesTools do
   @pipeline_name_argument "The pipeline's name (or id), in place of pipeline_id"
 
   @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
+
+  json_api do
+    type "pipeline-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/pipelines/plugins", :list_pipeline_plugins
+      route :get, "/pipelines/text", :get_pipeline_text
+      route :post, "/pipelines/text", :save_pipeline_text
+      route :post, "/pipelines/text/check", :check_pipeline_text
+      route :post, "/pipelines/compile", :compile_pipelines
+      route :post, "/pipelines/compiled/activate", :activate_compiled_pipelines
+      route :post, "/pipelines/compiled/deactivate", :deactivate_compiled_pipelines
+      route :get, "/pipelines/:pipeline_id/responses", :get_pipeline_responses
+      route :get, "/recipes/catalogue", :list_recipes
+      route :post, "/recipes", :save_recipe
+      route :delete, "/recipes/:recipe_id", :delete_recipe
+    end
+  end
 
   actions do
     action :list_pipelines, :map do
@@ -116,7 +140,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in list_pipelines: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -181,7 +205,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in get_pipeline: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -224,7 +248,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in get_pipeline_responses: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -417,7 +441,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in create_pipeline: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -488,7 +512,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in create_pipeline_from_exchange: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           # The tenant's rule that a new pipeline comes with its tests.
           {:refused, message} -> {:error, message}
@@ -668,7 +692,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in update_pipeline: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -720,7 +744,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in delete_pipeline: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1323,7 +1347,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in compile_pipelines: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1369,7 +1393,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in get_pipelines_compilation_status: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1433,7 +1457,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in activate_compiled_pipelines: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1494,7 +1518,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in deactivate_compiled_pipelines: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1558,7 +1582,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in list_pipeline_executions: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2052,7 +2076,9 @@ defmodule Alternera.Mcp.PipelinesTools do
         "Compiled-pipelines MCP action blocked: :compiled_pipelines not enabled (tenant #{tenant_id})"
       )
 
-      raise "Pipeline compilation requires a license"
+      raise FeatureNotLicensed,
+        feature: :compiled_pipelines,
+        sentence: "Pipeline compilation requires a license"
     end
   end
 

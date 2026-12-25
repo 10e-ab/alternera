@@ -21,7 +21,10 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   which writes the file's schemas too.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -30,6 +33,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.DriftFixes
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.AddPipeline
@@ -54,6 +58,31 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   @base_path_description "The path the document's paths come after, as OpenAPI's servers url " <>
                            "(/v1: the document's /orders is a request to /v1/orders); only " <>
                            "pipelines under it belong to the API. An empty text clears it"
+
+  json_api do
+    type "api-definition-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :post, "/api-definitions/save", :save_api_definition
+      route :post, "/api-definitions/import", :import_api_definition
+      route :post, "/api-definitions/generate", :generate_api_definition
+      route :post, "/api-definitions/infer", :infer_api_definition
+      route :get, "/api-definitions/:name/document", :get_api_definition
+      route :get, "/api-definitions/:name/traffic-check", :check_api_definition_traffic
+      route :get, "/api-definitions/:name/drift", :get_api_definition_drift
+      route :post, "/api-definitions/:name/pipelines", :add_pipeline_to_api_definition
+      route :get, "/api-definitions/:name/drift-fixes", :get_api_definition_drift_fixes
+      route :post, "/api-definitions/:name/drift-fixes/check", :check_api_definition_drift_fixes
+      route :post, "/api-definitions/:name/drift-fixes/apply", :apply_api_definition_drift_fixes
+      route :get, "/api-definitions/:name/releases", :list_api_definition_releases
+      route :post, "/api-definitions/:name/releases", :release_api_definition
+
+      route :post,
+            "/api-definitions/:name/releases/:version/activate",
+            :make_api_definition_version_active
+    end
+  end
 
   actions do
     action :list_api_definitions, :map do
@@ -712,7 +741,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp add_pipeline(definition, pipeline_id, opts) do

@@ -10,7 +10,10 @@ defmodule Alternera.Mcp.PeopleTools do
   tenant admin or a developer a person's part in a system.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -20,6 +23,7 @@ defmodule Alternera.Mcp.PeopleTools do
   alias Alternera.Landscape.SystemRole
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
 
   @clearable [
     :title,
@@ -34,6 +38,19 @@ defmodule Alternera.Mcp.PeopleTools do
   ]
 
   @parts_doc "decides, looks_after, is_told or outside_contact"
+
+  json_api do
+    type "person-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/people/:person/details", :get_person
+      route :post, "/people", :create_person
+      route :patch, "/people/:person", :update_person
+      route :delete, "/people/:person", :delete_person
+      route :post, "/people/:person/parts", :set_person_part
+    end
+  end
 
   actions do
     action :list_people, :map do
@@ -248,7 +265,7 @@ defmodule Alternera.Mcp.PeopleTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

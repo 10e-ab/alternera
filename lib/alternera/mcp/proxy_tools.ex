@@ -3,7 +3,10 @@ defmodule Alternera.Mcp.ProxyTools do
   MCP tools for accessing HTTP log data with filtering capabilities.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.EffectiveRole
@@ -11,11 +14,23 @@ defmodule Alternera.Mcp.ProxyTools do
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
   alias Alternera.Mcp.QueryGuards
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.TraceContext
   alias Alternera.Search.Timeline
   require Ash.Query
   require Logger
+
+  json_api do
+    type "traffic-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/http-exchanges/search", :search_http_proxy_logs
+      route :get, "/http-exchanges/timeline", :get_http_traffic_timeline
+      route :get, "/http-exchanges/:exchange_id/body", :get_http_exchange_body
+    end
+  end
 
   actions do
     action :search_http_proxy_logs, :map do
@@ -174,7 +189,7 @@ defmodule Alternera.Mcp.ProxyTools do
           rescue
             error ->
               Logger.error("Error in search_http_proxy_logs: #{Exception.message(error)}")
-              {:error, "Error processing request: #{Exception.message(error)}"}
+              ToolFailure.rescued(error)
           end
         end
       end
@@ -372,7 +387,7 @@ defmodule Alternera.Mcp.ProxyTools do
         rescue
           error ->
             Logger.error("Error in get_http_exchange_body: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         catch
           {:error, msg} -> {:error, msg}
         end

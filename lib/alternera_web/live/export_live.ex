@@ -33,9 +33,8 @@ defmodule AlterneraWeb.ExportLive do
 
   require Logger
 
-  alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.Tenant
-  alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.Picks
   alias Alternera.ExportImport.ResourceRecords
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Intake
@@ -142,7 +141,7 @@ defmodule AlterneraWeb.ExportLive do
           recipes: Enum.sort_by(recipes, & &1.title),
           schemas: schemas,
           api_definitions: definitions,
-          sections: settings_sections(tenant),
+          sections: Picks.settings_sections(tenant),
           requests: Enum.sort_by(requests, &String.downcase(&1.title)),
           systems: Enum.sort_by(systems, &String.downcase(&1.name)),
           people: Enum.sort_by(people, &String.downcase(&1.name)),
@@ -203,15 +202,12 @@ defmodule AlterneraWeb.ExportLive do
       {:ok, requests} ->
         {:ok,
          Enum.map(requests, fn request ->
-           linked = for %{kind: :pipeline, target_id: id} <- request.links, do: to_string(id)
-           named = for %{"pipeline_id" => id} <- request.flows || [], is_binary(id), do: id
-
            %{
              id: request.id,
              title: request.title,
              type: request.intake_type.name,
              status: Flow.label(request.status, request.build_number),
-             pipeline_ids: Enum.uniq(linked ++ named)
+             pipeline_ids: Picks.request_pipeline_ids(request)
            }
          end)}
 
@@ -272,14 +268,13 @@ defmodule AlterneraWeb.ExportLive do
   end
 
   # What else Export all carries, by group, under the names
-  # `ExportController.export_selection/2` reads. The clients are offered
-  # to an actor their read policy admits (the controller's
-  # `reads_clients?/2`), the trusted issuers to a tenant admin
-  # (`reads_trusted_issuers?/2`), the resource records when the build can export
-  # them.
+  # `ExportImport.Picks.groups/0` gives. The clients are offered to an
+  # actor their read policy admits (`Picks.reads_clients?/2`), the trusted
+  # issuers to a tenant admin (`Picks.reads_trusted_issuers?/2`), the
+  # resource records when the build can export them.
   defp groups(user, tenant_id) do
-    clients? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin, :developer])
-    issuers? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin])
+    clients? = Picks.reads_clients?(user, tenant_id)
+    issuers? = Picks.reads_trusted_issuers?(user, tenant_id)
 
     [
       {"environments", "Environments", "The environments and their settings", true},
@@ -305,14 +300,6 @@ defmodule AlterneraWeb.ExportLive do
     ]
     |> Enum.filter(&elem(&1, 3))
     |> Enum.map(fn {name, label, hint, _shown} -> %{name: name, label: label, hint: hint} end)
-  end
-
-  defp settings_sections(tenant) do
-    tenant
-    |> Exporter.export_settings()
-    |> Map.drop(["format_version", "resource_type"])
-    |> Map.keys()
-    |> Enum.sort()
   end
 
   defp preselect(selection, "pipelines"), do: Selection.select(selection, :pipelines)

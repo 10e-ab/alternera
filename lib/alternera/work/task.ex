@@ -24,7 +24,8 @@ defmodule Alternera.Work.Task do
     otp_app: :alternera,
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @states [:not_started, :working, :waiting, :done]
   @priorities [:low, :normal, :high]
@@ -69,8 +70,32 @@ defmodule Alternera.Work.Task do
     end
   end
 
+  json_api do
+    type "task"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/tasks"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's tasks, the newest first."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [inserted_at: :desc, id: :desc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :add do
       primary? true
@@ -167,6 +192,15 @@ defmodule Alternera.Work.Task do
 
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
+  end
+
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [
+              {Alternera.Intakes.Intake, :intake_id},
+              {Alternera.Landscape.ExternalSystem, :system_id}
+            ]},
+           on: [:create, :update, :destroy]
   end
 
   multitenancy do
@@ -271,7 +305,7 @@ defmodule Alternera.Work.Task do
     end
 
     create_timestamp :inserted_at, writable?: true, public?: true
-    update_timestamp :updated_at
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -111,6 +111,20 @@ defmodule Alternera.ExportImport.Importer do
     "overwrite_all" => :overwrite_all
   }
 
+  # Each has an `include_<group>` option of `validate/3` and
+  # `apply_import/4`, which leaves it out when false.
+  @groups ~w(tests pipelines settings recipes schemas api_definitions environments variables
+             usage_plans trusted_issuers reverse_sites clients systems dismissed_hosts people
+             request_types work alerts alert_rules specs resources)a
+
+  @doc """
+  The groups an import can leave out, each with an option named
+  `include_<group>`: the one list the API's parameters, the MCP tools'
+  `leave_out_groups` and the CLI's `--only` and `--skip` are made of.
+  """
+  @spec groups() :: [atom()]
+  def groups, do: @groups
+
   @doc """
   The import mode a wire name stands for, `:error` for anything else.
 
@@ -2634,6 +2648,10 @@ defmodule Alternera.ExportImport.Importer do
   defp normalize_single(%{"resource_type" => "api_definition"} = data),
     do: single_document(data, :api_definitions, read_source(data, "document"))
 
+  # A spec (`SpecRecords.document/1`), as an archive's `specs/` entry.
+  defp normalize_single(%{"resource_type" => "spec"} = data),
+    do: single_document(data, :specs, Map.drop(data, ["format_version", "resource_type"]))
+
   # Routing rules were replaced by pipelines without a compatibility layer.
   # An export written before that is named as such rather than reported as
   # an unknown document.
@@ -2728,12 +2746,12 @@ defmodule Alternera.ExportImport.Importer do
   defp unrecognised_error(nil),
     do:
       "Unrecognised file: expected a test, pipeline, pipeline_release, recipe, schema, " <>
-        "api_definition, resource_records or tenant_settings export"
+        "api_definition, spec, resource_records or tenant_settings export"
 
   defp unrecognised_error(type),
     do:
       "Unknown resource_type #{inspect(type)}: expected test, pipeline, pipeline_release, " <>
-        "recipe, schema, api_definition, resource_records or tenant_settings"
+        "recipe, schema, api_definition, spec, resource_records or tenant_settings"
 
   defp require_release(parsed, opts) do
     cond do
