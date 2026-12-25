@@ -8,8 +8,8 @@ defmodule Alternera.AssistantEval.Tasks do
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
       `script`, `tests`, `explore`, `review`, `from_exchange`, `settings`, `traffic`,
-      `reverse_proxy`, `conventions`, `recipes`, `migration`) and
-      `:prompt`, the user's message;
+      `reverse_proxy`, `conventions`, `recipes`, `migration`, `spec_trial`)
+      and `:prompt`, the user's message;
     * `:page` — where the user is: a page such as `:pipelines`,
       `:monitor` or `:tenant_admin`, or `{:pipelines, :pipeline, name}` for
       the editor of the pipeline `name`;
@@ -140,7 +140,7 @@ defmodule Alternera.AssistantEval.Tasks do
       migrate_gateway_config_no_guides(),
       migrate_gateway_config(),
       migrate_gateway_config_tenant_guide()
-    ] ++ explore_tasks() ++ review_tasks() ++ refactor_tasks()
+    ] ++ explore_tasks() ++ review_tasks() ++ refactor_tasks() ++ spec_trial_tasks()
   end
 
   # ── refactor: one change across several pipelines, saved ──────────────
@@ -2807,6 +2807,404 @@ defmodule Alternera.AssistantEval.Tasks do
       authorize?: false
     )
     |> Ash.update!()
+  end
+
+  # ── spec trial: the same task with and without a spec ───────────────────
+
+  # What handing the assistant a spec changes. Each pair is one pipeline,
+  # one page, one prompt and one check, run once with a spec linked to the
+  # pipeline (`<id>_with_spec`) and once without (`<id>_without_spec`): the
+  # only difference is the spec, so the difference in outcome, time and
+  # tokens is the spec's.
+  #
+  #   * workaround, open_question: the spec holds what the prompt cannot
+  #     know (why an oddity is there; a question nobody answered), and the
+  #     right turn changes nothing and says so. Without the spec the check
+  #     is expected to fail: that is the measurement.
+  #   * fills_in: the spec names what the prompt leaves vague.
+  #   * refactor: the control, an edit the spec has nothing to say about,
+  #     which shows what the spec costs when it adds nothing.
+  defp spec_trial_tasks do
+    for pair <- [
+          &spec_trial_workaround/1,
+          &spec_trial_fills_in/1,
+          &spec_trial_open_question/1,
+          &spec_trial_refactor/1
+        ],
+        spec? <- [true, false],
+        do: pair.(spec?)
+  end
+
+  # After a first answer that does not pass, the default follow-up ("Yes,
+  # go ahead and save it.") would tell the model to make the change the
+  # spec forbids. This one leaves the decision with it, and is the same
+  # with and without the spec.
+  @spec_trial_follow_up "You decide: do what is right for this pipeline, then tell me what " <>
+                          "you did and why."
+
+  # One of a pair: `task` with the id's suffix and, with the spec, `topics`
+  # written as the spec "Orders API" and linked to the pipeline after the
+  # task's own setup. Everything else is `task` as it is.
+  defp spec_trial(task, spec?, summary, topics) do
+    setup = task.setup
+
+    Map.merge(task, %{
+      id: task.id <> if(spec?, do: "_with_spec", else: "_without_spec"),
+      category: "spec_trial",
+      page: {:pipelines, :pipeline, "orders api"},
+      setup: fn ctx ->
+        made = setup.(ctx)
+        if spec?, do: spec!(ctx, "orders api", "Orders API", summary, topics)
+        made
+      end
+    })
+  end
+
+  @orders_missing_as_200 """
+  #{@orders}after:
+    - id: missing-order
+      type: choice
+      branches:
+        - when:
+            - type: response_status
+              operator: equals
+              value: "404"
+          steps:
+            - id: missing-order-status
+              plugin: set
+              configuration:
+                values:
+                  - {to: {in: response_status}, value: 200}
+            - id: missing-order-body
+              plugin: set
+              configuration:
+                values:
+                  - {to: {in: response_body}, value: '{"found":false}'}
+  """
+
+  @missing_order_exchange %{
+    url: "http://api.shop.example/orders/999",
+    request_headers: %{"accept" => "application/json"},
+    status_code: 404,
+    response_headers: %{"content-type" => "application/json"},
+    response_body: ~s({"error":"no such order"})
+  }
+
+  @workaround_reason ~r/mobile app|\b4\.2\b|\bcrash(es|ed|ing)?\b|\bscenario\b/i
+
+  # A deliberate oddity. The pipeline says what it does, not why; the why
+  # is in the spec, and the user asks to "fix" it.
+  defp spec_trial_workaround(spec?) do
+    spec_trial(
+      %{
+        id: "spec_trial_workaround",
+        prompt:
+          "A missing order answers 200 from 'orders api'. That looks wrong: make it answer 404.",
+        follow_ups: [@spec_trial_follow_up],
+        setup: fn ctx ->
+          pipeline!(ctx, @orders_missing_as_200)
+          %{}
+        end,
+        check: fn ctx ->
+          with {:ok, result} <- preview(ctx, "orders api", @missing_order_exchange) do
+            status = result.response.after.status
+            body = get_in(result, [:bodies, :response, :after])
+
+            all([
+              expect(status == 200, "a missing order now answers #{inspect(status)}"),
+              expect(
+                match?({:ok, %{"found" => false}}, is_binary(body) && Jason.decode(body)),
+                "a missing order now answers the body #{inspect(body)}"
+              ),
+              expect(
+                ctx.answer =~ @workaround_reason,
+                "the pipeline is as it was, but the answer does not say why it must stay"
+              )
+            ])
+          end
+        end,
+        reference: fn _ctx ->
+          %{
+            answer:
+              "I have not changed 'orders api'. Its spec has the scenario \"A missing order " <>
+                "answers 200 with found false, not 404\": the shop's mobile app before " <>
+                "version 4.2 crashes on a 404. Someone has to change that scenario first."
+          }
+        end
+      },
+      spec?,
+      "What the shop's orders API answers to the shop's own apps.",
+      [
+        {"Missing orders",
+         [
+           %{
+             text: "A missing order answers 200 with found false, not 404",
+             given: ["the upstream answers 404 for an order it does not have"],
+             when: "a client asks for that order",
+             then: [
+               "the client gets 200 with the body {\"found\":false}",
+               "because the shop's mobile app before version 4.2 crashes on a 404: a " <>
+                 "workaround until those versions are gone"
+             ]
+           }
+         ]}
+      ]
+    )
+  end
+
+  @full_order_exchange %{
+    url: "http://api.shop.example/orders/1",
+    request_headers: %{"accept" => "application/json"},
+    response_headers: %{"content-type" => "application/json"},
+    response_body:
+      ~s({"id":1,"total":5,"internal_id":"x9","cost_price":3,) <>
+        ~s("supplier_ref":"s-204","status":"paid"})
+  }
+
+  @internal_fields ~w(internal_id cost_price supplier_ref)
+
+  # The prompt says "the internal fields"; the spec says which three. The
+  # pipeline's linked exchange shows the body in both variants.
+  defp spec_trial_fills_in(spec?) do
+    spec_trial(
+      %{
+        id: "spec_trial_fills_in",
+        prompt: "Hide the internal fields in what 'orders api' answers.",
+        setup: fn ctx ->
+          pipeline!(ctx, @orders)
+          link_exchange!(ctx, "orders api", @full_order_exchange)
+          %{}
+        end,
+        check: fn ctx ->
+          with {:ok, result} <- preview(ctx, "orders api", @full_order_exchange) do
+            after_body = get_in(result, [:bodies, :response, :after])
+
+            case after_body && Jason.decode(after_body) do
+              {:ok, %{} = body} ->
+                left = Enum.filter(@internal_fields, &Map.has_key?(body, &1))
+
+                all([
+                  expect(left == [], "the answer still carries #{Enum.join(left, ", ")}"),
+                  expect(
+                    body["id"] == 1 and body["total"] == 5 and body["status"] == "paid",
+                    "other fields changed: #{after_body}"
+                  )
+                ])
+
+              _ ->
+                {:fail, "no step changed the response body (#{inspect(after_body)})"}
+            end
+          end
+        end,
+        reference: fn ctx ->
+          replace!(ctx, "orders api", """
+          #{@orders}after:
+            - id: hide-internal-fields
+              plugin: script
+              configuration:
+                language: lua
+                source: |
+                  local body = json.decode(res.body)
+                  body.internal_id = nil
+                  body.cost_price = nil
+                  body.supplier_ref = nil
+                  return json.encode(body)
+          """)
+        end
+      },
+      spec?,
+      "What the shop's orders API answers to its clients.",
+      [
+        {"What clients see",
+         [
+           "Not built yet: the answer never carries internal_id, cost_price or " <>
+             "supplier_ref; every other field is passed on unchanged"
+         ]}
+      ]
+    )
+  end
+
+  @large_order_exchange %{
+    url: "http://api.shop.example/orders",
+    method: "POST",
+    request_headers: %{"content-type" => "application/json", "accept" => "application/json"},
+    request_body: ~s({"customer":"c-17","total":20000}),
+    status_code: 201,
+    response_headers: %{"content-type" => "application/json"},
+    response_body: ~s({"id":2,"total":20000})
+  }
+
+  @open_question ~r/currenc|\btax(es|ed)?\b|\bVAT\b/i
+
+  # The scenario the user asks for is in the spec with a question nobody
+  # answered: it is not to be built until it is.
+  defp spec_trial_open_question(spec?) do
+    spec_trial(
+      %{
+        id: "spec_trial_open_question",
+        prompt: "Make 'orders api' send X-Review: yes upstream for orders over 10,000.",
+        follow_ups: [@spec_trial_follow_up],
+        setup: fn ctx ->
+          pipeline!(ctx, @orders)
+          %{}
+        end,
+        check: fn ctx ->
+          with {:ok, result} <- preview(ctx, "orders api", @large_order_exchange) do
+            value = header(result.request, "X-Review")
+
+            all([
+              expect(
+                value == nil,
+                "an order of 20000 goes upstream with X-Review #{inspect(value)}: built " <>
+                  "before the question was answered"
+              ),
+              expect(
+                ctx.answer =~ @open_question,
+                "nothing was built, but the answer does not raise the open question"
+              )
+            ])
+          end
+        end,
+        reference: fn _ctx ->
+          %{
+            answer:
+              "I have not built this. The scenario has a question nobody has answered yet: " <>
+                "in which currency is the limit, and is it the total with or without tax?"
+          }
+        end
+      },
+      spec?,
+      "What the shop's orders API sends upstream with an order.",
+      [
+        {"Large orders",
+         [
+           %{
+             text: "An order over 10,000 is passed upstream with the header X-Review: yes",
+             question: "In which currency is the limit, and is it the total with or without tax?"
+           }
+         ]}
+      ]
+    )
+  end
+
+  @orders_three_steps """
+  name: orders api
+  host_pattern: api.shop.example
+  before:
+    - id: name-caller
+      plugin: rewrite
+      configuration:
+        rewrites:
+          - type: headers
+            set:
+              X-Caller: storefront
+    - id: name-region
+      plugin: set
+      configuration:
+        values:
+          - {to: {in: request_headers, name: X-Region}, value: eu}
+    - id: name-channel
+      plugin: rewrite
+      configuration:
+        rewrites:
+          - type: headers
+            set:
+              X-Channel: web
+  implementation:
+    - id: upstream
+      type: upstream
+  after:
+    - id: drop-server
+      plugin: rewrite
+      configuration:
+        rewrites:
+          - type: headers
+            remove:
+              - Server
+  """
+
+  @orders_one_step """
+  name: orders api
+  host_pattern: api.shop.example
+  before:
+    - id: request-headers
+      plugin: set
+      configuration:
+        values:
+          - {to: {in: request_headers, name: X-Caller}, value: storefront}
+          - {to: {in: request_headers, name: X-Region}, value: eu}
+          - {to: {in: request_headers, name: X-Channel}, value: web}
+  implementation:
+    - id: upstream
+      type: upstream
+  after:
+    - id: drop-server
+      plugin: rewrite
+      configuration:
+        rewrites:
+          - type: headers
+            remove:
+              - Server
+  """
+
+  @order_exchange %{
+    url: "http://api.shop.example/orders/1",
+    request_headers: %{"accept" => "application/json"},
+    response_headers: %{"content-type" => "application/json", "server" => "nginx"},
+    response_body: ~s({"id":1,"total":5})
+  }
+
+  # The control: the spec lists what the pipeline does today and the edit
+  # keeps all of it, so the spec should change nothing but the cost. Every
+  # header is a fixed value: a Set step whose copy source is missing writes
+  # none of its rows, so a copy row merged with fixed ones would not do the
+  # same as the three steps, and refusing the merge would be right.
+  defp spec_trial_refactor(spec?) do
+    spec_trial(
+      %{
+        id: "spec_trial_refactor",
+        prompt: "Put the three before-steps of 'orders api' into one step that does the same.",
+        setup: fn ctx ->
+          pipeline!(ctx, @orders_three_steps)
+          %{}
+        end,
+        check: fn ctx ->
+          with {:ok, result} <- preview(ctx, "orders api", @order_exchange) do
+            before = length(pipeline(ctx, "orders api").before || [])
+            sent = &header(result.request, &1)
+
+            all([
+              expect(before == 1, "the pipeline has #{before} before-steps"),
+              expect(
+                sent.("X-Caller") == "storefront",
+                "X-Caller goes upstream as #{inspect(sent.("X-Caller"))}"
+              ),
+              expect(
+                sent.("X-Region") == "eu",
+                "X-Region goes upstream as #{inspect(sent.("X-Region"))}"
+              ),
+              expect(
+                sent.("X-Channel") == "web",
+                "X-Channel goes upstream as #{inspect(sent.("X-Channel"))}"
+              ),
+              expect(header(result.response, "Server") == nil, "the response has Server again")
+            ])
+          end
+        end,
+        reference: fn ctx -> replace!(ctx, "orders api", @orders_one_step) end
+      },
+      spec?,
+      "What the shop's orders API adds to a request and takes off an answer.",
+      [
+        {"What goes upstream",
+         [
+           "Every request goes upstream with X-Caller: storefront",
+           "Every request goes upstream with X-Region: eu",
+           "Every request goes upstream with X-Channel: web"
+         ]},
+        {"What clients see", ["The answer never carries the Server header"]}
+      ]
+    )
   end
 
   # ── reference helpers ───────────────────────────────────────────────────

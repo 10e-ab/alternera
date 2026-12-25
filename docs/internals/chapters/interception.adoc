@@ -4678,9 +4678,16 @@ step as its `run_error` and the test goes on.
   over the applied pipelines.
 
 The body phases are held, refused or left unheld as `BodyRewrite` decides
-(`hold_cap/3`, `unheld/5`, `refused/5`). A body a step rewrote goes on
-with its own `content-length` and no `transfer-encoding`, as the codecs
-re-frame it (`reframed/2`).
+(`hold_cap/3`, `unheld/5`, `refused/5`). The head each message goes on
+with is the one its body phase left: a body step that writes, changes or
+removes a header (a Script that reads `req.body` with a header target, a
+Set row from the body) does so on the exchange's `request` or `response`,
+and the run takes the headers from there (`phase_headers/3`), as the
+HTTP/1.1 codec reads the request's back (`request_head_changes/2`) and
+the preview does (`forwarded_request/4`). A content type a body step set
+is put on that head. A body a step rewrote goes on with its own
+`content-length` and no `transfer-encoding`, as the codecs re-frame it
+(`reframed/2`).
 
 *The result* (`contracts/run-result.md` in the spec) observes:
 

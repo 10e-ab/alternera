@@ -51,6 +51,7 @@ defmodule Alternera.AssistantEval do
   alias Alternera.Pipelines.Conventions
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
+  alias Alternera.Specs.Library
   alias Alternera.SystemSettings
   alias Alternera.TestHelpers
 
@@ -303,21 +304,29 @@ defmodule Alternera.AssistantEval do
     {conversation, server}
   end
 
-  defp page_context(%{page: {page, :pipeline, name}}, ctx),
+  @doc """
+  Where the user is when the task's message is sent: what `run/3` passes
+  with every message, and what decides which specs ride on it
+  (`PageContext.spec_subject/1`).
+  """
+  def page_context(%{page: {page, :pipeline, name}}, ctx),
     do: PageContext.new(tenant_id: ctx.tenant.id, page: page, pipeline_id: pipeline_id(ctx, name))
 
   # The page with one exchange selected, the one the task's setup recorded.
-  defp page_context(%{page: {page, :exchange}}, ctx),
+  def page_context(%{page: {page, :exchange}}, ctx),
     do: PageContext.new(tenant_id: ctx.tenant.id, page: page, exchange_id: ctx.exchange_id)
 
-  defp page_context(%{page: page}, ctx) when is_atom(page),
+  def page_context(%{page: page}, ctx) when is_atom(page),
     do: PageContext.new(tenant_id: ctx.tenant.id, page: page)
 
-  defp page_context(_task, ctx), do: PageContext.new(tenant_id: ctx.tenant.id)
+  def page_context(_task, ctx), do: PageContext.new(tenant_id: ctx.tenant.id)
 
-  # The message, then the follow-up once if the check does not pass yet.
+  @doc "The messages a task sends: its prompt, then its follow-ups (default: one go-ahead to save)."
+  def messages(task), do: [task.prompt | Map.get(task, :follow_ups, [@follow_up])]
+
+  # The message, then each follow-up while the check does not pass yet.
   defp converse(task, ctx, config, conversation, server, page) do
-    messages = [task.prompt | Map.get(task, :follow_ups, [@follow_up])]
+    messages = messages(task)
 
     Enum.reduce_while(messages, {0, {:fail, "no turn ran"}}, fn text, {turns, _check} ->
       :ok = ConversationServer.send_message(server, text, ctx.admin, page)
@@ -577,6 +586,42 @@ defmodule Alternera.AssistantEval do
     pipeline
   end
 
+  @doc """
+  Creates the spec `name` with `summary` and links it to the pipeline
+  `pipeline_name`, through `Specs.Library` as the task's actor (a tenant
+  admin, who may write specs), so the assistant is handed its brief when
+  it works on that pipeline (`Assistant.SpecContext`). `topics` is
+  `[{topic, scenarios}]`, a scenario its sentence or a map of `text` with
+  any of `given` and `then` (lists of lines), `when` and `question`.
+  """
+  def spec!(ctx, pipeline_name, name, summary, topics) do
+    headings =
+      for {topic, scenarios} <- topics do
+        %{name: topic, scenarios: Enum.map(scenarios, &spec_scenario/1)}
+      end
+
+    {:ok, view} =
+      Library.write_document(ctx.tenant.id, ctx.actor, %{
+        name: name,
+        summary: summary,
+        headings: headings
+      })
+
+    {:ok, _link} =
+      Library.link(
+        ctx.tenant.id,
+        ctx.actor,
+        view.spec.id,
+        :pipeline,
+        pipeline(ctx, pipeline_name).id
+      )
+
+    view.spec
+  end
+
+  defp spec_scenario(text) when is_binary(text), do: %{text: text}
+  defp spec_scenario(%{text: _} = scenario), do: scenario
+
   @doc "The tenant's pipeline named `name`, as stored, or nil."
   def pipeline(ctx, name) do
     ctx
@@ -593,7 +638,8 @@ defmodule Alternera.AssistantEval do
   Runs the stored pipeline `name` over a recorded exchange built from
   `exchange` (`url`, `method`, `request_headers`, `status_code`,
   `response_headers`, `response_body`) with the editor's preview. Answers
-  `{:ok, result}` or `{:fail, reason}`.
+  `{:ok, result}` or `{:fail, reason}`. With `request_body` the recorded
+  request carries that body.
   """
   def preview(ctx, name, exchange) do
     case pipeline(ctx, name) do
@@ -604,21 +650,37 @@ defmodule Alternera.AssistantEval do
         body = Map.get(exchange, :response_body, "")
 
         recorded =
-          ListFixtures.create_http_exchange(ctx.tenant, %{
-            url: exchange.url,
-            method: Map.get(exchange, :method, "GET"),
-            request_headers: Map.get(exchange, :request_headers, %{}),
-            status_code: Map.get(exchange, :status_code, 200),
-            response_headers: Map.get(exchange, :response_headers, %{}),
-            response_storage_type: :inline_text,
-            response_text_body: body,
-            response_body_size: byte_size(body)
-          })
+          ListFixtures.create_http_exchange(
+            ctx.tenant,
+            Map.merge(
+              %{
+                url: exchange.url,
+                method: Map.get(exchange, :method, "GET"),
+                request_headers: Map.get(exchange, :request_headers, %{}),
+                status_code: Map.get(exchange, :status_code, 200),
+                response_headers: Map.get(exchange, :response_headers, %{}),
+                response_storage_type: :inline_text,
+                response_text_body: body,
+                response_body_size: byte_size(body)
+              },
+              request_body(exchange)
+            )
+          )
 
         {:ok, loaded} = Preview.load_exchange(recorded.id, ctx.actor, ctx.tenant.id)
         {:ok, Preview.run(Map.from_struct(stored), loaded)}
     end
   end
+
+  defp request_body(%{request_body: body}) when is_binary(body) do
+    %{
+      request_storage_type: :inline_text,
+      request_text_body: body,
+      request_body_size: byte_size(body)
+    }
+  end
+
+  defp request_body(_exchange), do: %{}
 
   @doc "A header of a preview's request or response after the steps, by name in any case."
   def header(%{after: %{headers: headers}}, name) do

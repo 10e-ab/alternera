@@ -940,6 +940,118 @@ defmodule Alternera.Pipelines.TestRunTest do
     assert response.headers["content-length"] == "#{byte_size(response.body)}"
   end
 
+  describe "a header a body-phase step writes" do
+    defp posted_order(test),
+      do:
+        update_in(test.input, fn input ->
+          %{
+            input
+            | method: "POST",
+              headers: %{"accept" => "application/json", "content-type" => "application/json"},
+              body: ~s({"total": 12000})
+          }
+        end)
+
+    defp body_script(id, source, target),
+      do: %{
+        "id" => id,
+        "plugin" => "script",
+        "settings" => %{"language" => "lua", "source" => source, "target" => target}
+      }
+
+    test "a before Script that reads the request body sets a request header the upstream gets",
+         %{tenant: t} do
+      script =
+        body_script("review", "return tostring(#req.body)", %{
+          "in" => "request_headers",
+          "name" => "X-Review"
+        })
+
+      result = run(posted_order(test_case()), [pipeline("endpoint", %{before: [script]})], t)
+      sent = result.observed.upstream_request
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert sent.headers["X-Review"] == "16"
+      # The body went on as it came: the head is not re-framed.
+      assert sent.body == ~s({"total": 12000})
+      refute Map.has_key?(sent.headers, "content-length")
+    end
+
+    test "a Set row from the request body adds a request header and changes another",
+         %{tenant: t} do
+      set = %{
+        "id" => "total",
+        "plugin" => "set",
+        "settings" => %{
+          "values" => [
+            %{
+              "to" => %{"in" => "request_headers", "name" => "X-Total"},
+              "from" => %{"in" => "request_body", "path" => "total"}
+            },
+            %{"to" => %{"in" => "request_headers", "name" => "Accept"}, "value" => "text/plain"}
+          ]
+        }
+      }
+
+      result = run(posted_order(test_case()), [pipeline("endpoint", %{before: [set]})], t)
+      headers = result.observed.upstream_request.headers
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert headers["X-Total"] == "12000"
+      # The header the request came with is changed, under one name.
+      assert for({name, value} <- headers, String.downcase(name) == "accept", do: value) ==
+               ["text/plain"]
+    end
+
+    test "a body step that rewrites the body and writes a header: both go on, re-framed",
+         %{tenant: t} do
+      rename = %{
+        "id" => "rename",
+        "plugin" => "transform",
+        "settings" => %{
+          "actions" => [%{"action" => "json_rename", "field" => "total", "to" => "Total"}]
+        }
+      }
+
+      script =
+        body_script("review", "return tostring(#req.body)", %{
+          "in" => "request_headers",
+          "name" => "X-Review"
+        })
+
+      test =
+        update_in(posted_order(test_case()).input.headers, &Map.put(&1, "content-length", "16"))
+
+      result = run(test, [pipeline("endpoint", %{before: [script, rename]})], t)
+      sent = result.observed.upstream_request
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert sent.body =~ "Total"
+      assert sent.headers["X-Review"] == "16"
+      assert sent.headers["content-length"] == "#{byte_size(sent.body)}"
+    end
+
+    test "an after Script that reads the response body sets a response header", %{tenant: t} do
+      script =
+        body_script("len", "return tostring(#res.body)", %{
+          "in" => "response_headers",
+          "name" => "X-Len"
+        })
+
+      body = ~s({"a":1})
+      stub = Map.update!(upstream(body), :response_headers, &Map.put(&1, "content-length", "7"))
+
+      result = run(test_case(%{upstream: stub}), [pipeline("endpoint", %{after: [script]})], t)
+      response = result.observed.response
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert response.headers["X-Len"] == "7"
+      assert response.headers["content-type"] == "application/json"
+      assert response.body == body
+      assert response.headers["content-length"] == "7"
+    end
+  end
+
   test "a Call step runs the callee the test was given, not a saved one", %{tenant: t} do
     callee =
       pipeline("callee", %{
