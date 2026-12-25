@@ -933,7 +933,7 @@ the versions, since OTP refuses the option otherwise).
 The saving is the certificate exchange alone, the signature and its check,
 and the key exchange runs either way: a returning client's connect time
 fell by about two fifths with an RSA-2048 site certificate and about one
-fifth with an EC P-256 one when it was measured.
+tenth with an EC P-256 one when it was measured.
 `session_resumption: false` under `config :alternera, :reverse_proxy`
 (`ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION`) makes no table, and no
 licence gate applies. `server_session_tickets_amount: 1` holds here too,
