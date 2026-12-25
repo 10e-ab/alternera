@@ -44,6 +44,9 @@ defmodule Alternera.Changes.TouchParent do
   @impl true
   def atomic(changeset, opts, context), do: {:ok, change(changeset, opts, context)}
 
+  # The row `via` names is gone already: nothing left to touch.
+  defp targets(nil, _via, _parents), do: []
+
   defp targets(record, nil, parents) do
     for {resource, key} <- parents, id = id(record, key), do: {resource, id}
   end

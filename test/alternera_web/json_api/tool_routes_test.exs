@@ -413,6 +413,19 @@ defmodule AlterneraWeb.ToolRoutesTest do
       assert [_] = changed(ctx, "api-definitions", since)
     end
 
+    test "a kind without parts goes by its own updated_at", ctx do
+      ctx.api.(:post, "/tasks", %{title: "Left alone"}) |> json_response(201)
+      ctx.api.(:post, "/tasks", %{title: "Changed"}) |> json_response(201)
+      %{"data" => tasks} = ctx.api.(:get, "/tasks", nil) |> json_response(200)
+      %{"id" => id} = Enum.find(tasks, &(&1["attributes"]["title"] == "Changed"))
+
+      since = DateTime.utc_now()
+      assert changed(ctx, "tasks", since) == []
+
+      ctx.api.(:patch, "/tasks/#{id}", %{title: "Changed again"}) |> json_response(200)
+      assert changed(ctx, "tasks", since) == [id]
+    end
+
     test "every kind that is exported takes it, and a time that is none is refused", ctx do
       since = DateTime.utc_now() |> DateTime.add(1, :hour)
 
