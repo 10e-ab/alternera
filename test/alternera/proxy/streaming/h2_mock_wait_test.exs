@@ -24,10 +24,10 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   alias Alternera.SettingsCache
   alias Alternera.Testing.{MockConcurrency, Test, TestMatcher}
 
-  # Long enough to tell a wait apart from the work around it (an idle
-  # timeout and a mock bound of 100 ms it outlasts, three waits in turn on
-  # one stream slot), short enough that the tests that wait it out do not
-  # each cost the suite most of a second.
+  # Long enough to tell a wait apart from the work around it (a mock bound
+  # of 100 ms it outlasts, three waits in turn on one stream slot), short
+  # enough that the tests that wait it out do not each cost the suite most
+  # of a second.
   @delay_ms 200
 
   defmodule EchoPlug do
@@ -329,9 +329,11 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   end
 
   test "a delay outlasts the connection's idle timeout", ctx do
-    mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})
+    # The timeout runs from the connect, so it also has to cover the time a
+    # loaded runner takes to send the request: 100 ms did not always.
+    mock!(ctx.tenant, "/delayed", %{response_delay_ms: 700})
 
-    conn = connect(ctx.tenant.id, idle_timeout_ms: 100)
+    conn = connect(ctx.tenant.id, idle_timeout_ms: 500)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
 
     {_conn, "200", "stored", _headers} = read_response(conn, 1)

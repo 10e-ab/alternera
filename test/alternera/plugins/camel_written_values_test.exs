@@ -4,7 +4,9 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
   (`{{NAME}}`, `{{secret.NAME}}`): resolved for the tenant and sent beside
   the text (`PluginHosts.Definition`), against a real plugin host over its
   port, and the secrets taken out of what comes back (`Plugin.Secret.scrub/2`).
-  The rest of written routes is `CamelWrittenTest`.
+  A secret is written only where a route connects, an option of an address:
+  anywhere else the host refuses it, and what a server echoes back is
+  scrubbed from the answer's headers, body and errors. The rest of written routes is `CamelWrittenTest`.
 
   async: false — the hosts are configured through the application env.
   """
@@ -36,20 +38,53 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
 
   @secret "s3cr3t-partner-key"
 
-  # Reads a plain variable into the answer, sends the secret to an
-  # endpoint (its URI is in the trace), and back as a header.
+  # Reads a plain variable into the answer and sends the secret to an
+  # endpoint (its URI is in the trace).
   @document """
   - route:
       from:
         uri: direct:main
         steps:
-          - to: "log:partner-{{secret.PARTNER_KEY}}"
-          - setHeader:
-              name: X-Partner
-              simple: "key {{secret.PARTNER_KEY}}"
+          - to: "log:partner?marker=RAW({{secret.PARTNER_KEY}})"
           - setBody:
               simple: "{{GREETING}} ${body[name]}"
   """
+
+  # Calls a server that echoes the query it was sent, as a body and a
+  # header, or fails with a 500 at /fail.
+  defp echoing(port, path, secret) do
+    """
+    - route:
+        from:
+          uri: direct:main
+          steps:
+            - to: "http://127.0.0.1:#{port}#{path}?key=RAW({{secret.#{secret}}})"
+            - convertBodyTo: String
+    """
+  end
+
+  defp echo_server do
+    server =
+      start_supervised!(
+        {Bandit,
+         plug:
+           {Alternera.ResponderPlug,
+            fn conn ->
+              status = if conn.request_path == "/fail", do: 500, else: 200
+
+              conn
+              |> Plug.Conn.put_resp_header("x-echo", conn.query_string)
+              |> Plug.Conn.put_resp_content_type("text/plain")
+              |> Plug.Conn.send_resp(status, "you sent " <> conn.query_string)
+            end},
+         port: 0,
+         ip: :loopback,
+         startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+    port
+  end
 
   setup %{tmp_dir: tmp_dir} do
     tenant = create_tenant()
@@ -65,7 +100,7 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),
       tenant: tenant.slug,
-      written_routes: %{components: ["log"]}
+      written_routes: %{components: ["log", "http"]}
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
@@ -161,35 +196,67 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
 
     assert result.status == :cont
     assert result.exchange.vars["answer"] == "Hello Ada"
-    assert result.exchange.vars["headers"]["x-partner"] == "key {{secret.PARTNER_KEY}}"
 
     labels = Enum.map_join(summary(result).trace, "\n", & &1["label"])
-    assert labels =~ "partner-{{secret.PARTNER_KEY}}"
+    assert labels =~ "{{secret.PARTNER_KEY}}"
     refute inspect(summary(result)) =~ @secret
-    # Camel's log: endpoint names its logger after the endpoint.
-    assert wait_until(fn -> log_since(log) =~ "partner-{{secret.PARTNER_KEY}}" end, 5_000)
     refute log_since(log) =~ @secret
   end
 
-  test "a route's error quotes no secret", %{tenant: tenant} do
-    text = """
-    - route:
-        from:
-          uri: direct:main
-          steps:
-            - setProperty:
-                name: AlterneraErrorType
-                constant: refused
-            - setProperty:
-                name: AlterneraErrorMessage
-                simple: "the partner refused {{secret.PARTNER_KEY}}"
-            - stop: {}
-    """
+  test "a secret outside an address is refused, on its line", %{tenant: tenant} do
+    for step <- [
+          ~S|setBody: {constant: "{{secret.PARTNER_KEY}}"}|,
+          ~S|setHeader: {name: X-Partner, simple: "key {{secret.PARTNER_KEY}}"}|,
+          ~S|setProperty: {name: AlterneraErrorMessage, simple: "refused {{secret.PARTNER_KEY}}"}|,
+          ~S|log: "connecting with {{secret.PARTNER_KEY}}"|
+        ] do
+      text = @document <> "        - #{step}\n"
 
-    assert %Result{status: :error, error: %Error{type: "refused", message: message}} =
-             run(settings(text), tenant.id)
+      assert {:ok, %{diagnostics: [%{severity: :error, line: 8, message: message}]}} =
+               Step.check(Camel.step(), settings(text), tenant.id)
 
-    assert message == "the partner refused {{secret.PARTNER_KEY}}"
+      assert message =~ "{{secret.PARTNER_KEY}} is not in an address"
+
+      assert %Result{status: :error, error: %Error{message: message}} =
+               run(settings(text), tenant.id)
+
+      assert message =~ "{{secret.PARTNER_KEY}} is not in an address"
+      refute message =~ @secret
+    end
+
+    # Before its ? an address is what the endpoint runs or names.
+    text =
+      String.replace(@document, "log:partner?marker=RAW(", "log:partner-")
+      |> String.replace("})\"", "}\"")
+
+    assert {:ok, %{diagnostics: [%{severity: :error, line: 5, message: message}]}} =
+             Step.check(Camel.step(), settings(text), tenant.id)
+
+    assert message =~ "{{secret.PARTNER_KEY}} is in an address's path"
+  end
+
+  test "what a server echoes back is scrubbed from the body and the headers", %{tenant: tenant} do
+    text = echoing(echo_server(), "/echo", "PARTNER_KEY")
+    result = run(settings(text), tenant.id)
+
+    assert result.status == :cont
+    assert result.exchange.vars["answer"] == "you sent key={{secret.PARTNER_KEY}}"
+    assert result.exchange.vars["headers"]["x-echo"] == "key={{secret.PARTNER_KEY}}"
+    refute inspect(result.exchange.vars) =~ @secret
+    refute inspect(summary(result)) =~ @secret
+
+    assert {:ok, %{body: "you sent key={{secret.PARTNER_KEY}}", trace: trace}} =
+             Step.try_call(Camel.step(), settings(text), %{"name" => "Bea"}, nil, tenant.id)
+
+    refute inspect(trace) =~ @secret
+  end
+
+  test "an endpoint's error quotes no secret", %{tenant: tenant} do
+    text = echoing(echo_server(), "/fail", "PARTNER_KEY")
+
+    assert %Result{status: :error, error: %Error{} = error} = run(settings(text), tenant.id)
+    assert error.message =~ "{{secret.PARTNER_KEY}}"
+    refute inspect(error) =~ @secret
   end
 
   test "a reference the tenant does not define fails the step before anything is sent",
@@ -225,7 +292,7 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
 
     text = String.replace(@document, "{{GREETING}}", "{{NO_SUCH}}")
 
-    assert {:ok, %{diagnostics: [proxy, %{severity: :error, line: 10, message: message}]}} =
+    assert {:ok, %{diagnostics: [proxy, %{severity: :error, line: 7, message: message}]}} =
              Step.check(Camel.step(), settings(text), tenant.id)
 
     # Why it did not resolve, from the proxy; where, from the host.
@@ -242,19 +309,16 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
         from:
           uri: direct:main
           steps:
-            - to: "log:k-{{secret.SPACED_KEY}}"
-            - setHeader:
-                name: X-Partner
-                simple: "{{secret.SPACED_KEY}}"
-            - setBody:
-                simple: "{{GREETING}} ${body[name]}"
+            - to: "http://127.0.0.1:#{echo_server()}/echo?key=RAW({{secret.SPACED_KEY}})"
+            - convertBodyTo: String
     """
 
     result = run(settings(text), tenant.id)
     assert result.status == :cont
-    assert result.exchange.vars["headers"]["x-partner"] == "{{secret.SPACED_KEY}}"
+    assert result.exchange.vars["answer"] == "you sent key={{secret.SPACED_KEY}}"
+    assert result.exchange.vars["headers"]["x-echo"] == "key={{secret.SPACED_KEY}}"
 
-    shown = inspect(summary(result))
+    shown = inspect(summary(result)) <> inspect(result.exchange.vars)
 
     for form <- ["two words/and+more", "two+words%2Fand%2Bmore", "two%20words%2Fand%2Bmore"] do
       refute shown =~ form
@@ -303,12 +367,10 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
   end
 
   test "Try sends the values too, and its trace quotes no secret", %{tenant: tenant} do
-    assert {:ok, %{body: "Hello Bea", headers: headers, trace: trace}} =
+    assert {:ok, %{body: "Hello Bea", trace: trace}} =
              Step.try_call(Camel.step(), settings(@document), %{"name" => "Bea"}, nil, tenant.id)
 
-    assert headers["X-Partner"] == "key {{secret.PARTNER_KEY}}" or
-             headers["x-partner"] == "key {{secret.PARTNER_KEY}}"
-
+    assert inspect(trace) =~ "{{secret.PARTNER_KEY}}"
     refute inspect(trace) =~ @secret
   end
 end

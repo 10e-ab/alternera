@@ -1399,7 +1399,9 @@ Two steps read a secret's value. An
 access key, exactly one `{{secret.NAME}}`, signs its calls and is never
 sent, recorded or output. A [Camel](plugin-camel.md#variables-and-secrets)
 step's written routes go to the Camel host with the values of the
-variables and secrets they name, and the host resolves them there.
+variables and secrets they name, and the host resolves them there. A
+route may use a secret only to connect, in the settings of an address
+or of a connection it defines, never as a body or a header it sets.
 
 **Where the value goes in.** Only the bytes the proxy writes to the
 upstream carry the value: the request head and body it forwards for the

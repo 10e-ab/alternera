@@ -130,7 +130,8 @@ a step works on the real request, so someone who writes steps can copy
 a masked value to a place that is not masked, or send it on. That holds
 for the traffic a saved pipeline handles and what it records, for a
 request sent again with [Replay](replay.md), for the token an Authorize
-step fetched, and for a secret a route written in a Camel step reads.
+step fetched, and for a secret a route written in a Camel step connects
+with, since the route's author chooses the server it connects to.
 Give the Developer role to people the tenant trusts with the traffic their
 pipelines handle. A Developer also makes
 [releases](pipelines.md#releases) and puts them live, so release
