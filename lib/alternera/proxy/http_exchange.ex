@@ -142,6 +142,7 @@ defmodule Alternera.Proxy.HttpExchange do
         :request_is_truncated,
         :request_body_decompressed,
         :original_request,
+        :dropped_request_headers,
         :original_response,
         :forwarded_url,
         :forwarded_host,
@@ -257,7 +258,7 @@ defmodule Alternera.Proxy.HttpExchange do
       end
 
       argument :headers_contain, :string do
-        description "Filter by headers content (searches both request and response)"
+        description "Filter by headers content (searches request and response headers, and the headers a reverse site dropped from the request)"
       end
 
       argument :body_contains, :string do
@@ -358,7 +359,7 @@ defmodule Alternera.Proxy.HttpExchange do
       end
 
       argument :headers_contain, :string do
-        description "Filter by headers content (searches both request and response)"
+        description "Filter by headers content (searches request and response headers, and the headers a reverse site dropped from the request)"
       end
 
       argument :body_contains, :string do
@@ -537,7 +538,17 @@ defmodule Alternera.Proxy.HttpExchange do
       resp =
         MaskedSearch.ash_json_ilike(masked, Ash.Expr.ref(:response_headers), :headers, pattern)
 
-      Ash.Query.filter(query, ^req or ^resp)
+      # The headers a reverse site dropped from the request were the
+      # client's too: "who sent X-Original-URL" is a headers question.
+      dropped =
+        MaskedSearch.ash_json_ilike(
+          masked,
+          Ash.Expr.ref(:dropped_request_headers),
+          :headers,
+          pattern
+        )
+
+      Ash.Query.filter(query, ^req or ^resp or ^dropped)
     end
 
     defp apply_body_filter(query, nil, _masked), do: query
@@ -876,6 +887,12 @@ defmodule Alternera.Proxy.HttpExchange do
       allow_nil? true
 
       description ~s{The request head as the client sent it, when a pipeline changed it: "method", "url" and "headers" (redacted like request_headers). Nil when no pipeline changed the head; then request_headers, url and method are the original. The request_* columns record the head as forwarded.}
+    end
+
+    attribute :dropped_request_headers, :map do
+      allow_nil? true
+
+      description ~s{The forwarding headers a reverse site with forward_headers on dropped from the client's request before sign-in and the pipelines (X-Forwarded-* other than -For, -Proto and -Host, X-Original-URL, X-Original-Host, X-Rewrite-URL, and their _ and . spellings): lower-case name => value, redacted like request_headers. No pipeline and no upstream saw them, and neither request_headers nor original_request holds them. Nil when the site dropped none.}
     end
 
     attribute :original_response, :map do

@@ -395,6 +395,10 @@ connection id finds inbound or outbound. A field that does not parse
 disables **Search** with "Fix validation errors first". The label of a
 field with a value turns amber and the action bar counts them.
 
+**Headers** also matches the forwarding headers a
+[reverse site](reverse-proxy.md) dropped from the request, which the
+exchange lists under **Headers dropped by the site**.
+
 A value the tenant masks is not matched by **Headers**, **Query
 Params**, **Body** or any other text search while **Allow filtering on
 masked data** is off, its default: searching for a hidden token finds
@@ -616,6 +620,7 @@ is ignored.
 | **Outcome Phase**, **Outcome Reason**   | equals, not equals, in, not in — where a terminated exchange ended (Request body, Awaiting response head, Response body) and the bounded reason the exchange row shows. A completed exchange has neither, so not equals and not in keep it |
 | **Direction**                           | equals or not equals Forward or Reverse              |
 | **Trailers**                            | the same operators and key/value rules as **Headers**, over the request and response trailer sections instead of the headers; a **Headers** condition never sees a trailer |
+| **Dropped Headers**                     | the same operators and key/value rules as **Headers**, over the forwarding headers a reverse site with **Forward headers** on dropped from the client's request (`X-Original-URL`, `X-Forwarded-Prefix` and the like). The key alone finds every client that sent one. A **Headers** condition here reads the headers as recorded and never sees a dropped one |
 | **Time To First Byte (ms)**, **Retry Count**, **Response Delivered Bytes**, **Response Advertised Bytes** | equals, not equals, greater/less than (or equal). Time to first byte is in milliseconds like **Response Time**; delivered is what reached the client, advertised is the declared `Content-Length` |
 | **Test Assertion Failed**, **Protocol Negotiated**, **HTTP/2 Multiplexed** | equals true or false                 |
 | **Reverse Site ID**                     | contains, does not contain, equals, not equals — the reverse-proxy site an exchange came through. The negative operators keep forward exchanges, which have no site |

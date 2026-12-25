@@ -370,6 +370,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabFiltersTest do
              )
     end
 
+    # What a reverse site dropped from the request was the client's too.
+    test "matches the headers a reverse site dropped" do
+      exchange = make_exchange(%{dropped_request_headers: %{"x-original-url" => "/admin"}})
+
+      assert passes?(exchange, %{"headers" => "X-Original-URL"})
+      assert passes?(exchange, %{"headers" => "/admin"})
+    end
+
     test "rejects when no header matches" do
       refute passes?(make_exchange(), %{"headers" => "nonexistent"})
     end

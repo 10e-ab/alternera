@@ -996,7 +996,8 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
             dynamic(
               [e],
               ^acc or ^MaskedSearch.ecto_json_ilike(masked, :request_headers, :headers, p) or
-                ^MaskedSearch.ecto_json_ilike(masked, :response_headers, :headers, p)
+                ^MaskedSearch.ecto_json_ilike(masked, :response_headers, :headers, p) or
+                ^MaskedSearch.ecto_json_ilike(masked, :dropped_request_headers, :headers, p)
             )
           end)
 

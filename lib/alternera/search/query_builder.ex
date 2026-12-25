@@ -40,7 +40,14 @@ defmodule Alternera.Search.QueryBuilder do
   # The two jsonb header columns the simple `headers` filter and the
   # all-fields scan read. The advanced builder's header fields live in
   # `Alternera.Search.Fields.HttpExchange`.
-  @header_columns {Ash.Expr.ref(:request_headers), Ash.Expr.ref(:response_headers)}
+  # What the quick Headers and All filters read: the headers as recorded and
+  # those a reverse site dropped from the client's request, which are the
+  # client's headers too (`http_exchanges.dropped_request_headers`).
+  @header_columns [
+    Ash.Expr.ref(:request_headers),
+    Ash.Expr.ref(:response_headers),
+    Ash.Expr.ref(:dropped_request_headers)
+  ]
 
   @doc """
   The load-test correlation tag fields of the HTTP exchange catalogue, as
@@ -722,15 +729,13 @@ defmodule Alternera.Search.QueryBuilder do
   defp like_term(term, true), do: "%#{String.downcase(escape_like_pattern(term))}%"
   defp like_term(term, false), do: "%#{escape_like_pattern(term)}%"
 
-  # Either column of a header-shaped pair ILIKE the pattern, matched against
-  # its masked form (MaskedSearch).
-  defp headers_ilike(query, {req, resp}, pattern) do
+  # Any of the header-shaped columns ILIKE the pattern, matched against its
+  # masked form (MaskedSearch).
+  defp headers_ilike(query, [first | rest], pattern) do
     cfg = masked_config(query)
+    match = &MaskedSearch.ash_json_ilike(cfg, &1, :headers, pattern)
 
-    expr(
-      ^MaskedSearch.ash_json_ilike(cfg, req, :headers, pattern) or
-        ^MaskedSearch.ash_json_ilike(cfg, resp, :headers, pattern)
-    )
+    Enum.reduce(rest, match.(first), fn column, acc -> expr(^acc or ^match.(column)) end)
   end
 
   # `query_params` ILIKE the pattern, matched against its masked form.

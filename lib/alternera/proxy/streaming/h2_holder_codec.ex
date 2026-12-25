@@ -1557,7 +1557,16 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # F14. On the reverse door, a stream that has been round the proxy
   # `Hops.limit/0` times is refused 508 (`Proxy.Hops`); the count it came
   # with rides in its arrival to the upstream open (`apply_reverse_hops/3`).
+  #
+  # Before either, a site that states the forwarded headers drops the
+  # client's word about the rest of that family
+  # (`ReverseHeaders.client_forwarding?/1`), so no condition or step reads
+  # it and a step may set one itself. What was dropped rides in the
+  # stream's arrival and pending meta (`dropped_forwarding`) to the
+  # recording, which keeps it apart from the request's headers
+  # (`Recording.start_stream/1`'s `:dropped_request_headers`).
   defp hop_checked_stream(%{reverse: %{}} = state, sid, decoded, end_stream?, arrival) do
+    {decoded, arrival} = drop_client_forwarding(decoded, arrival, state.reverse)
     hops = Hops.inbound(decoded)
 
     if Hops.loop?(hops) do
@@ -1591,13 +1600,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # (`AuthRateLimiter.site_key/2`), and a stream from an address blocked for
   # too many is answered 429 unless its credential signs in
   # (`ReverseSignIn.check_blocked/3`), as at the HTTP/1.1 door.
-  #
-  # Before any of it, a site that states the forwarded headers drops the
-  # client's word about the rest of that family
-  # (`ReverseHeaders.client_forwarding?/1`), so no condition, step or
-  # recording reads it and a step may set one itself.
   defp sign_in_stream(state, sid, decoded, end_stream?, arrival) do
-    decoded = drop_client_forwarding(decoded, state.reverse)
     client_ip = sign_in_address(state)
     limiter_key = sign_in_limiter_key(state.reverse, client_ip)
 
@@ -1731,18 +1734,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp drop_client_forwarding(decoded, %{forward_headers: true} = reverse) do
+  defp drop_client_forwarding(decoded, arrival, %{forward_headers: true} = reverse) do
     case ReverseHeaders.drop_client_forwarding(decoded) do
-      {:ok, headers} ->
-        ReverseHeaders.log_dropped_forwarding(decoded, reverse)
-        headers
+      {:ok, headers, dropped} ->
+        # A key header named as one of the family is not recorded.
+        dropped = ReverseSignIn.strip_key_header(reverse, dropped)
+        {headers, Map.put(arrival, :dropped_forwarding, dropped)}
 
       :unchanged ->
-        decoded
+        {decoded, arrival}
     end
   end
 
-  defp drop_client_forwarding(decoded, _reverse), do: decoded
+  defp drop_client_forwarding(decoded, arrival, _reverse), do: {decoded, arrival}
 
   # The address a failed sign-in counts against: the reverse context's
   # client, else the connection's.
@@ -2259,6 +2263,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     Recording.start_stream(
       request_headers: decoded,
       record_id: arrival.record_id,
+      dropped_request_headers: Map.get(arrival, :dropped_forwarding),
       trace_id: Map.get(arrival, :trace_id),
       url: build_request_url_from_headers(decoded, state.upstream_scheme),
       on_overflow: :truncate,
@@ -4061,7 +4066,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       tracestate: Map.get(arrival, :tracestate),
       auth_info: Map.get(arrival, :auth_info),
       client_limit_fields: Map.get(arrival, :client_limit_fields),
-      alternera_hops: Map.get(arrival, :alternera_hops, 0)
+      alternera_hops: Map.get(arrival, :alternera_hops, 0),
+      dropped_forwarding: Map.get(arrival, :dropped_forwarding)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -4355,6 +4361,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   # The stream's trace when it is not its own id, for its recording.
   defp stream_trace_id(state, sid), do: Map.get(pending_meta_for(state, sid), :trace_id)
+
+  # The forwarding headers the reverse site dropped from the stream's
+  # request (`drop_client_forwarding/3`), for its recording.
+  defp stream_dropped_forwarding(state, sid),
+    do: Map.get(pending_meta_for(state, sid), :dropped_forwarding)
 
   # The trace a stream joins: an internal sender's (`InternalAuth`), else
   # the client's valid `traceparent` with its `tracestate`; else none. An
@@ -7662,6 +7673,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             started_at: arrived_at,
             started_mono: arrived_mono,
             record_id: record_id,
+            dropped_request_headers: stream_dropped_forwarding(state, sid),
             trace_id: stream_trace_id(state, sid),
             url: url,
             on_overflow:
@@ -10322,6 +10334,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           [
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            dropped_request_headers: stream_dropped_forwarding(state, inbound_sid),
             trace_id: stream_trace_id(state, inbound_sid),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
@@ -11150,6 +11163,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           [
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            dropped_request_headers: stream_dropped_forwarding(state, inbound_sid),
             trace_id: stream_trace_id(state, inbound_sid),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
@@ -11328,6 +11342,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       Recording.start_stream(
         request_headers: refusal.decoded_headers,
         record_id: recording_id(pending_meta_for(state, inbound_sid)),
+        dropped_request_headers: stream_dropped_forwarding(state, inbound_sid),
         trace_id: stream_trace_id(state, inbound_sid),
         url: url,
         on_overflow:

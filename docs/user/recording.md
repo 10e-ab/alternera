@@ -261,7 +261,7 @@ once. The label of a field with a value turns amber.
 | **Methods**          | Any of the ticked methods                                           |
 | **URL**              | A substring of the URL's path, up to the first `?` (use **Query Params** for the query string) |
 | **Body**             | Text in a request or response body stored inline                    |
-| **Headers**          | Text in a header name or value                                      |
+| **Headers**          | Text in a header name or value, including the headers a reverse site dropped from the request |
 | **Query Params**     | Text in the query string                                            |
 | **Status**           | Exact codes or a class, e.g. `200|404|5xx`; `5xx` has no upper bound, and any other word matches nothing |
 | **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
@@ -365,7 +365,14 @@ spins until the response arrives.
   each with "N passed, M failed" and the expected and actual values; the
   **Test ID** with **Edit**, and the **Execution ID** with **Show**.
 - **Request Content** — **Headers**, **Trailing Headers**, **Query
-  Parameters** and the request body.
+  Parameters** and the request body. On a
+  [reverse site with **Forward headers** on](reverse-proxy.md),
+  **Headers dropped by the site** lists the forwarding headers the client
+  sent and the site removed before sign-in and the pipelines
+  (`X-Forwarded-Prefix`, `X-Original-URL` and the like): no step and no
+  upstream saw them, and they are not among **Headers**. The **Headers**
+  filter matches them all the same, so `x-original-url` there finds the
+  clients that sent one.
 - **Response Summary** — **Status**, **Responded At**, **Body Size**.
 - **Timing** — **Response Time** (request arrival to the start of the
   response); **Time To First Byte** (arrival to the moment the proxy had

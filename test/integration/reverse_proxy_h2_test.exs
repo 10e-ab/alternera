@@ -366,6 +366,147 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     end
   end
 
+  # No step and no upstream sees them, and the monitor still has to answer
+  # who sent `x-original-url: /admin`: the exchange records them apart
+  # (`http_exchanges.dropped_request_headers`), whatever became of the
+  # stream. The H2 door's own carrier: the stream's arrival and pending meta.
+  describe "the recording of the forwarding headers a site dropped" do
+    @dropped %{"x-forwarded-prefix" => "//evil.example", "x-original-url" => "/admin"}
+
+    defp spoofed_get(ctx, path, extra \\ []) do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(
+          sock,
+          pair,
+          1,
+          [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path},
+            {"x-forwarded-prefix", "//evil.example"},
+            {"x-original-url", "/admin"},
+            {"x-kept", "1"}
+          ] ++ extra
+        )
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+      status
+    end
+
+    defp refute_recorded_as_sent(headers) do
+      names = for {name, _value} <- headers || %{}, do: String.downcase(name)
+      refute "x-forwarded-prefix" in names
+      refute "x-original-url" in names
+    end
+
+    test "a stream no pipeline changed", ctx do
+      assert spoofed_get(ctx, "/h2-dropped-plain") == "200"
+
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/h2-dropped-plain")
+
+      assert row.dropped_request_headers == @dropped
+      refute_recorded_as_sent(row.request_headers)
+      # No pipeline changed the head: the drop alone leaves no original.
+      assert row.original_request == nil
+    end
+
+    test "a stream a step changed: the head before the pipelines is without them", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "prefix for the upstream",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Forwarded-Prefix"},
+                  "value" => "/shop"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        path = "/h2-dropped-step-#{System.unique_integer([:positive])}"
+        assert spoofed_get(ctx, path) == "200"
+
+        row = RP.await_recorded_exchange(ctx.tenant.id, path)
+
+        assert row.dropped_request_headers == @dropped
+        assert %{"headers" => original} = row.original_request
+        refute_recorded_as_sent(original)
+
+        # The step's own header is the forwarded one.
+        assert [{_name, "/shop"}] =
+                 Enum.filter(row.request_headers, fn {name, _value} ->
+                   String.downcase(name) == "x-forwarded-prefix"
+                 end)
+      end)
+    end
+
+    test "a stream a pipeline answered", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answer",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        on_receive: [
+          %{
+            "plugin" => "respond",
+            "settings" => %{"status" => 418, "body" => "short", "content_type" => "text/plain"}
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        path = "/h2-dropped-answered-#{System.unique_integer([:positive])}"
+        assert spoofed_get(ctx, path) == "418"
+
+        row = RP.await_recorded_exchange(ctx.tenant.id, path)
+        assert row.status == 418
+        assert row.dropped_request_headers == @dropped
+        refute_recorded_as_sent(row.request_headers)
+      end)
+    end
+
+    test "a stream the door refused", ctx do
+      assert spoofed_get(ctx, "/h2-dropped-refused", [{"alternera-hops", "8"}]) == "508"
+
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/h2-dropped-refused")
+      assert row.status == 508
+      assert row.dropped_request_headers == @dropped
+      refute_recorded_as_sent(row.request_headers)
+    end
+
+    test "a site that does not state the forwarded headers drops and records none", ctx do
+      RP.update_reverse_site!(ctx.site_a, %{forward_headers: false})
+      RP.refresh_site_cache()
+
+      assert spoofed_get(ctx, "/h2-dropped-off") == "200"
+
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/h2-dropped-off")
+      assert row.dropped_request_headers == nil
+      assert row.request_headers["x-original-url"] == "/admin"
+    end
+  end
+
   # F14: the round count (`Proxy.Hops`) at the H2 door.
   describe "the round count (alternera-hops)" do
     test "a stream goes upstream with its count plus one", ctx do
@@ -509,6 +650,19 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     test "a stream that has been round the proxy 8 times is 508, never sent", ctx do
       assert {"508", _body} = hops_h2_get(ctx, "/h2-h2-hops-loop", "8")
       refute_receive {:hops_upstream, _protocol, _values}, 200
+    end
+
+    # The holder opens its own recording, apart from the bridge's.
+    test "the forwarding headers the site dropped are recorded", ctx do
+      spoofed = [{"x-forwarded-prefix", "//evil.example"}, {"x-original-url", "/admin"}]
+      assert {"200", "HTTP/2 3"} = hops_h2_get(ctx, "/h2-h2-dropped", "2", spoofed)
+
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/h2-h2-dropped")
+
+      assert row.dropped_request_headers ==
+               %{"x-forwarded-prefix" => "//evil.example", "x-original-url" => "/admin"}
+
+      refute Map.has_key?(row.request_headers, "x-original-url")
     end
   end
 
@@ -2140,18 +2294,23 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   end
 
   # One GET to the HTTP/2 upstream's site carrying `hops`; `{status, body}`.
-  defp hops_h2_get(ctx, path, hops) do
+  defp hops_h2_get(ctx, path, hops, extra \\ []) do
     {sock, ps} = h2_connect(ctx.tls_port, ctx.h2_host)
     pair = H2HpackCodecPair.new(4096, 4096)
 
     pair =
-      send_request(sock, pair, 1, [
-        {":method", "GET"},
-        {":scheme", "https"},
-        {":authority", ctx.h2_host},
-        {":path", path},
-        {"alternera-hops", hops}
-      ])
+      send_request(
+        sock,
+        pair,
+        1,
+        [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.h2_host},
+          {":path", path},
+          {"alternera-hops", hops}
+        ] ++ extra
+      )
 
     {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
     :ssl.close(sock)

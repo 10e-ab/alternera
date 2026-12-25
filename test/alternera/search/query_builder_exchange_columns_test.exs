@@ -120,6 +120,8 @@ defmodule Alternera.Search.QueryBuilderExchangeColumnsTest do
       assert matching(tenant, "trailers", "contains", "grpc-status") == ["trailered"]
       assert matching(tenant, "trailers", "contains", "x-not-a-trailer") == []
       assert matching(tenant, "headers", "contains", "abc123") == []
+      # A row without trailers holds no match either.
+      assert matching(tenant, "trailers", "not_contains", "abc123") == @all -- ["trailered"]
     end
 
     test "eq takes a key and value, key alone for presence", %{tenant: tenant} do

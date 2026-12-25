@@ -114,6 +114,12 @@ defmodule Alternera.Proxy.Streaming.Recording do
               forwarded_url: nil,
               forwarded_host: nil,
               record_id: nil,
+              # The forwarding headers a reverse site dropped from the
+              # client's request before sign-in and the pipelines
+              # (`ReverseHeaders.drop_client_forwarding/1`), lower-case
+              # names: set at `start_stream/1`, recorded in a column of
+              # their own and read by nothing else.
+              dropped_request_headers: [],
               # The stream's trace when it is not its own id
               # (`Proxy.TraceContext`): set at `start_stream/1` by a door
               # that knows it per stream (HTTP/2); the HTTP/1.1 door puts it
@@ -261,6 +267,11 @@ defmodule Alternera.Proxy.Streaming.Recording do
     * `:request_names_lower?` — `true` when every name of
        `:request_headers` is lower case already (the HTTP/1.1 parser's
        list), so the recorder does not lower-case them again.
+    * `:dropped_request_headers` — the forwarding headers a reverse site
+       dropped from the client's request
+       (`ReverseHeaders.drop_client_forwarding/1`), which
+       `:request_headers` therefore lacks; recorded apart, redacted as the
+       request headers are.
 
   Body-storage opts (all optional; pass them when the codec wants
   inline body bytes recorded for small bodies and a truncation marker
@@ -291,6 +302,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
       forwarded_url: Keyword.get(opts, :forwarded_url),
       forwarded_host: Keyword.get(opts, :forwarded_host),
       record_id: Keyword.get(opts, :record_id),
+      dropped_request_headers: Keyword.get(opts, :dropped_request_headers) || [],
       trace_id: Keyword.get(opts, :trace_id),
       body_storage_config: build_body_storage_config(opts),
       directives: Keyword.get(opts, :directives) || %{},
@@ -1883,6 +1895,10 @@ defmodule Alternera.Proxy.Streaming.Recording do
         end)
         |> redact_original_url(scope)
       )
+      # The forwarding headers the reverse site dropped from the client's
+      # request, which neither `headers` nor `original_request` holds: the
+      # pipelines never saw them. Redacted as the request headers are.
+      |> maybe_put(:dropped_request_headers, dropped_request_headers(acc, scope, ctx))
       # The response headers as the upstream sent them, when a pipeline's
       # response step changed them (`Proxy.OriginalResponse`); redacted as
       # the recorded response headers are.
@@ -2295,6 +2311,26 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # An auth-profile token fetch (`ctx.redact_credentials`, carried on its
   # internal token) has its credentials redacted before the row is stored,
   # whatever the tenant's own redaction settings say.
+  @doc """
+  The stored form of the forwarding headers a reverse site dropped from a
+  request (`http_exchanges.dropped_request_headers`): a map by name, a
+  name sent twice folded as a request header is, redacted under `scope`
+  (`DataRedactor.scope/2`, or a tenant id). nil when none was dropped. The
+  names are lower case: the doors drop from the parsed list.
+  """
+  @spec dropped_headers_for_storage([{String.t(), String.t()}] | nil, term()) :: map() | nil
+  def dropped_headers_for_storage(dropped, _scope) when dropped in [nil, []], do: nil
+
+  def dropped_headers_for_storage(dropped, scope) when is_list(dropped),
+    do: dropped |> headers_to_map(:lower) |> DataRedactor.redact_headers(scope)
+
+  defp dropped_request_headers(%Accumulator{dropped_request_headers: dropped}, scope, ctx) do
+    case dropped_headers_for_storage(dropped, scope) do
+      nil -> nil
+      headers -> redact_credential_headers(headers, ctx)
+    end
+  end
+
   defp redact_credential_headers(headers, %{redact_credentials: true}),
     do: CredentialRedaction.redact_headers(headers)
 

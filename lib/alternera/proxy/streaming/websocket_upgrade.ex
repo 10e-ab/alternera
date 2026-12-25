@@ -2259,7 +2259,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         request_trailing_headers: [],
         # The handshake's trace when it is not its own id: the client's valid
         # `traceparent`, read by the HTTP/1.1 door (`Proxy.TraceContext`).
-        trace_id: Map.get(parsed, :trace_id)
+        trace_id: Map.get(parsed, :trace_id),
+        # The forwarding headers the reverse site dropped from the handshake
+        # (`H1PoolForwarder`'s `parsed.dropped_forwarding`); nil when none.
+        dropped_request_headers:
+          Recording.dropped_headers_for_storage(
+            Map.get(parsed, :dropped_forwarding),
+            state.tenant_id
+          )
       }
       |> Map.merge(RecordedClient.fields(Map.get(state, :auth_info)))
       |> put_request_environment(Map.get(state, :auth_info))

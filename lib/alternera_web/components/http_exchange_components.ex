@@ -1195,6 +1195,39 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               peek_ref={@peek && http_peek_ref(@full_exchange, "request_header")}
             />
 
+            <%!-- What a reverse site that states the forwarded headers took out
+                  of the client's request before sign-in and the pipelines
+                  (`http_exchanges.dropped_request_headers`): not among the
+                  headers above, which are the request as forwarded. --%>
+            <div
+              :if={
+                is_map(Map.get(@request, :dropped_headers)) && map_size(@request.dropped_headers) > 0
+              }
+              id={"#{@dom_id_prefix}request-dropped-headers-note-#{@request.id}"}
+            >
+              <.details_kv_list
+                items={
+                  mask_sensitive_data_with_list(
+                    @request.dropped_headers,
+                    @masking_enabled,
+                    @mask_headers,
+                    :headers
+                  )
+                }
+                id={"#{@dom_id_prefix}request-dropped-headers-#{@request.id}"}
+                label="Headers dropped by the site"
+                region_label="Request headers dropped by the site"
+                show_filter_buttons={false}
+                value_class_fn={&masked_value_class/1}
+                peek={@peek}
+                peek_ref={@peek && http_peek_ref(@full_exchange, "dropped_request_header")}
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                The client sent these. The site states the forwarded headers itself, so it
+                dropped them before sign-in and the pipelines: no step and no upstream saw them.
+              </p>
+            </div>
+
             <.details_kv_list
               :if={
                 Map.has_key?(@request, :trailing_headers) &&
@@ -2730,6 +2763,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       user_agent: ex.user_agent,
       headers: ex.request_headers || %{},
       trailing_headers: Map.get(ex, :request_trailing_headers) || %{},
+      dropped_headers: Map.get(ex, :dropped_request_headers),
       query_params: ex.query_params || %{},
       body_size: ex.request_body_size || 0,
       storage_type: ex.request_storage_type,
@@ -2771,6 +2805,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       user_agent: Map.get(ex, :user_agent),
       headers: Map.get(ex, :request_headers, %{}),
       trailing_headers: Map.get(ex, :request_trailing_headers, %{}),
+      dropped_headers: Map.get(ex, :dropped_request_headers),
       query_params: Map.get(ex, :query_params, %{}),
       body_size: Map.get(ex, :request_body_size, 0),
       storage_type: Map.get(ex, :request_storage_type),

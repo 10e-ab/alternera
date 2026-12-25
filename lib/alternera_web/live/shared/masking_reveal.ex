@@ -429,6 +429,7 @@ defmodule AlterneraWeb.Live.Shared.MaskingReveal do
     "request_header" => :request_headers,
     "response_header" => :response_headers,
     "request_trailer" => :request_trailing_headers,
+    "dropped_request_header" => :dropped_request_headers,
     "response_trailer" => :response_trailing_headers,
     "query_param" => :query_params
   }
