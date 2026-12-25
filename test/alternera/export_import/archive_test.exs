@@ -53,6 +53,20 @@ defmodule Alternera.ExportImport.ArchiveTest do
       assert contents.meta["exported_at"] != nil
     end
 
+    # The import would refuse it (`read_files/1`), so the export says so
+    # instead of writing a file that cannot be read back.
+    test "refuses resource records over the import's limit", %{tenant: tenant} do
+      record = %{"id" => "x", "code" => String.duplicate("a", 1024)}
+      records = List.duplicate(record, div(Archive.max_resource_records_size(), 1024) + 1)
+      doc = %{"resource" => "finance.currency", "records" => records}
+
+      assert {:error, {:too_large, message}} =
+               Archive.create_archive([], [], tenant, resource_records: [doc])
+
+      assert message =~ "could not be imported again"
+      assert message =~ "resource records are too large"
+    end
+
     test "resources whose names sanitise alike get distinct entries", %{
       tenant: tenant,
       user: user
@@ -255,6 +269,41 @@ defmodule Alternera.ExportImport.ArchiveTest do
         assert {:error, message} = Archive.extract_archive(zip), name
         assert message =~ name
       end
+    end
+
+    test "refuses resource records over 32 MB on the declared size, before inflating" do
+      zip =
+        zip!([{~c"resources/finance.currency.json", ~s({"records": []})}])
+        |> declare_size(33 * 1024 * 1024)
+
+      assert {:error, message} = Archive.extract_archive(zip)
+      assert message =~ "resource records are too large"
+      assert message =~ "32 MB"
+    end
+
+    # Many files each under any one-file cap could still fill the archive,
+    # so the limit is on the files together.
+    test "holds the resource records to 32 MB together, not each file" do
+      padding = String.duplicate(" ", 17 * 1024 * 1024)
+      json = ~s({"records": []}) <> padding
+
+      one = zip!([{~c"resources/a.b.json", json}])
+      assert {:ok, %{resource_records: [%{"records" => []}]}} = Archive.extract_archive(one)
+
+      two = zip!([{~c"resources/a.b.json", json}, {~c"resources/a.c.json", json}])
+      assert {:error, message} = Archive.extract_archive(two)
+      assert message =~ "resource records are too large"
+    end
+
+    # Each under its own 1 MB, together over 50 MB: refused before any is
+    # inflated or parsed.
+    test "holds the YAML entries to 50 MB together" do
+      entry = "key: " <> String.duplicate("a", 1024 * 1024 - 100)
+      entries = for n <- 1..51, do: {~c"pipelines/p#{n}.yaml", entry}
+
+      assert {:error, message} = Archive.extract_archive(zip!(entries))
+      assert message =~ "YAML entries are too large"
+      assert message =~ "50 MB"
     end
 
     test "a body file is not held to the YAML limit" do

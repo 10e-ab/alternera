@@ -615,7 +615,11 @@ also refused, naming the entry, when an entry unpacks to more than the
 directory says, is encrypted, uses a compression other than deflate, or
 fails its checksum. A YAML file is read up to 10 MB, and a YAML entry
 inside a ZIP up to 1 MB, so a test whose inline body takes a
-single-file export past 10 MB has to travel in a ZIP.
+single-file export past 10 MB has to travel in a ZIP. The resource
+records of a ZIP (its `resources/*.json` files) may hold 32 MB together,
+and its YAML entries 50 MB together. An export that would break one of
+these limits is refused with the reason, since it could not be imported
+again.
 
 ### The preview
 
