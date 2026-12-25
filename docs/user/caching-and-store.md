@@ -180,9 +180,12 @@ them. The settings are the same in every environment.
 Opening a named store lists its keys and looks a key up (a secret
 store's value is never shown); **Find in value** marks every match in
 the value looked up. A tenant admin or a developer can also delete a
-key, clear the store, and set its lifetime, limits, description,
-**Secret** flag and **Kind** ([synchronized](#synchronized-stores) or
-[persistent](#persistent-stores) stores). **New store** creates a store by name with any of those
+key, clear the store, and set its lifetime, limits, description and
+**Kind** ([synchronized](#synchronized-stores) or
+[persistent](#persistent-stores) stores). The **Secret** flag is a
+tenant admin's alone: a developer sees it ticked or not and cannot
+change it, mark a new store secret, or delete the settings of a store
+that is. **New store** creates a store by name with any of those
 settings (a blank one keeps the tenant's default), its Kind included, so
 a store meant to be synchronized or persistent starts as one instead of
 being changed later, which starts it empty; it opens empty, and a name

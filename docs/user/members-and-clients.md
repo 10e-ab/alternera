@@ -113,6 +113,29 @@ Where the table says "Any" for the JSON:API, a key of any role is let
 through; where it names a role, the key's effective role has to reach
 it.
 
+### What a Developer does not see
+
+A Developer builds pipelines but reads recorded traffic as a Log Viewer
+does: what the tenant [masks](recording.md#masking) is shown masked,
+unless **May see masked values** below is given. The value of a
+[secret variable](variables-and-auth-profiles.md#secrets) never reaches a step,
+a preview or a recording, whoever wrote the pipeline (the routes
+written in a Camel step are the exception: they connect with it), and
+whether a
+[store is secret](caching-and-store.md#secret-stores) is an
+Administrator's to decide.
+
+Masking hides values from view. It does not keep them from a pipeline:
+a step works on the real request, so someone who writes steps can copy
+a masked value to a place that is not masked, or send it on. That holds
+for the traffic a saved pipeline handles and what it records, for a
+request sent again with [Replay](replay.md), for the token an Authorize
+step fetched, and for a secret a route written in a Camel step reads.
+Give the Developer role to people the tenant trusts with the traffic their
+pipelines handle. A Developer also makes
+[releases](pipelines.md#releases) and puts them live, so release
+control is not a second pair of eyes on what a Developer wrote.
+
 ### May see masked values [pro]
 
 With the `masking_access` gate an Administrator can let a member or an

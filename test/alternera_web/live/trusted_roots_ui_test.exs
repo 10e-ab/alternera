@@ -357,6 +357,38 @@ defmodule AlterneraWeb.TrustedRootsUiTest do
       refute MapSet.member?(TrustStore.distrusted(nil), c.fingerprint_sha256)
     end
 
+    # A developer writes pipelines, not the tenant's trust. The role changes
+    # without the reload a real demotion sends: the handler's own check.
+    test "a tenant admin made a developer while the page is open changes nothing", %{
+      conn: conn,
+      tenant: tenant,
+      user: user,
+      a: a,
+      c: c
+    } do
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=ssl_verification")
+
+      Alternera.MaskingFixtures.set_role_unannounced(user, tenant, "developer")
+
+      view |> element("#{section()}-toggle-#{a.fingerprint_sha256}") |> render_click()
+
+      view
+      |> form("#{section()}-block-form", block: %{certificate: c.cert_pem})
+      |> render_submit()
+
+      view
+      |> with_target(section())
+      |> render_hook("set_dropped_policy", %{"policy" => "disable"})
+
+      assert render(view) =~
+               "You don&#39;t have permission to change this tenant&#39;s trusted roots"
+
+      assert a.der in TrustStore.anchor_ders(tenant.id)
+      refute MapSet.member?(TrustStore.distrusted(tenant.id), c.fingerprint_sha256)
+      assert {:ok, []} = TrustStore.list_tenant_distrusts(tenant.id)
+      assert has_element?(view, "#{section()}-toggle-#{a.fingerprint_sha256}[aria-checked=true]")
+    end
+
     test "a root the installation turned off cannot be switched on here", %{
       conn: conn,
       tenant: tenant,

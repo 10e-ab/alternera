@@ -18,6 +18,7 @@ defmodule AlterneraWeb.TenantShow.SslVerificationTab do
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.Live.Shared.ViewerModalParam
   alias AlterneraWeb.PipelineWriteAccess
+  alias AlterneraWeb.TenantAdminAccess
 
   # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
   # attribute by the formatter, which renders the backslash-n verbatim, so
@@ -180,29 +181,32 @@ defmodule AlterneraWeb.TenantShow.SslVerificationTab do
 
   # Extracting opens a connection from the proxy host to a host and port the
   # user names, and its result is only of use to someone who may save an
-  # upstream CA certificate, so it needs the role that save needs. The role
-  # is read again rather than taken from the assigns: leaving the form out
-  # stops nobody from pushing its event, and a role can change while the page
-  # is open. Nothing is dialled before it is granted.
+  # upstream CA certificate, so it needs the role that save needs: tenant
+  # admin (`UpstreamCaCertificate`'s policy), not the developer role that
+  # writes pipelines. The role is read again rather than taken from the
+  # assigns: leaving the form out stops nobody from pushing its event, and a
+  # role can change while the page is open. Nothing is dialled before it is
+  # granted. A membership that could not be read refuses too, in other
+  # words (`TenantAdminAccess.check/2`).
   def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
     %{current_user: user, tenant: tenant} = socket.assigns
 
-    case PipelineWriteAccess.check(user, tenant.id) do
+    case TenantAdminAccess.check(user, tenant.id) do
       :granted ->
         extract_certificate_from_host(socket, params)
 
       access ->
-        PipelineWriteAccess.log_refusal(
-          "SslVerificationTab extract_certificate_from_host",
-          user,
-          tenant.id,
-          access
+        Logger.warning(
+          "SslVerificationTab extract_certificate_from_host refused for user " <>
+            "#{inspect(user && user.id)} in tenant #{inspect(tenant.id)}: " <>
+            TenantAdminAccess.reason(access)
         )
 
-        message =
-          PipelineWriteAccess.refusal_message(access, "extract a certificate from a host")
+        notify_parent(
+          {:error,
+           PipelineWriteAccess.refusal_message(access, "extract a certificate from a host")}
+        )
 
-        notify_parent({:error, message})
         {:noreply, socket}
     end
   end

@@ -5342,6 +5342,16 @@ exchange, no execution, no preview and no recording ever holds a
 secret's value. The value goes in where the request is written to a
 socket (`Pipelines.WireSecrets`, below).
 
+A field a plugin declares `reveal: true` is the exception: the step is
+handed the value, because what uses it is not a write the proxy makes.
+An Amazon SQS step signs with its key in-process and writes it nowhere.
+The routes written in a plugin host's step (a Camel step's `definition`)
+go to the host with the values they read, since the route opens its own
+connections; the host and `PluginHosts.Step` take those values out of
+the trace, the errors, the answer's headers and the host's log, and
+leave the answer's body as the route made it, so a route that puts a
+secret in its body hands it to the pipeline as data.
+
 *Which settings.* A plugin lists the texts that take references with the
 optional `templates/1`, each with the kind it allows: `:secret` where
 the text may feed a request (Rewrite request header and query values,
@@ -6024,7 +6034,20 @@ failed condition is `false, err`. A real failure raises
 step error of that type. `env_state/4` gives each run
 `%{tenant_id, dry_run?}` through a private slot.
 
-*Secret stores.* A get, a list or an update on a store whose StoreConfig
+*Secret stores.* Whether a store is secret is a tenant admin's to
+write: tenant admins and developers write `StoreConfig` rows, and a
+second policy, on `StoreConfig.ChangesSecret`, asks for a tenant
+admin when a write moves the mark or removes a marked row. The check is
+true for an update whose `secret` differs from the row's, a create or
+upsert whose `secret` differs from the stored row of that name (none
+counts as not secret; a row that cannot be read counts as a change) and
+a destroy of a row marked secret. A developer reads masked, and
+without the mark `get_store_entry` and the Stores tab show a value.
+`Mcp.StoreTools` refuses such an `update_store_config` in words before
+the write, and the Stores tab disables the checkbox and leaves `secret`
+out of what a member below tenant admin saves.
+
+A get, a list or an update on a store whose StoreConfig
 says `secret` (`Provisional.Store.secret?/2`) marks the variables,
 context names and outer parameters its To rows write with `"$secret"`
 (`Provisional.Store.secret_mark/0`) in `header_vars`, keyed by

@@ -22,8 +22,9 @@ defmodule AlterneraWeb.TenantShow.TrustedRootsSection do
 
   A tenant can only take trust away; adding a root is what its custom CA
   certificates are for. Writes need the tenant-admin role
-  (`PipelineWriteAccess.check/2`), read again on every event; without it
-  the section is read-only.
+  (`TenantAdminAccess.check/2`; the developer role that writes pipelines
+  is not enough), read again on every event; without it the section is
+  read-only.
   """
 
   use AlterneraWeb, :live_component
@@ -35,6 +36,7 @@ defmodule AlterneraWeb.TenantShow.TrustedRootsSection do
   alias Alternera.SSL.TrustStore
   alias AlterneraWeb.Components.TrustedRoots
   alias AlterneraWeb.PipelineWriteAccess
+  alias AlterneraWeb.TenantAdminAccess
 
   @impl true
   def mount(socket) do
@@ -208,15 +210,22 @@ defmodule AlterneraWeb.TenantShow.TrustedRootsSection do
   def handle_event("block_change", %{"block" => params}, socket),
     do: {:noreply, assign(socket, :block_form, TrustedRoots.block_form(params))}
 
+  # Every write. `TrustStore` writes without an actor, so this is the only
+  # check: the tenant-admin role, read at the event, since the page stays
+  # connected after a demotion until it reloads. A membership that could
+  # not be read refuses too, in other words (`TenantAdminAccess.check/2`).
   def handle_event(event, params, socket) do
     %{current_user: user, tenant: tenant} = socket.assigns
 
-    case PipelineWriteAccess.check(user, tenant.id) do
+    case TenantAdminAccess.check(user, tenant.id) do
       :granted ->
         write(event, params, socket)
 
       access ->
-        PipelineWriteAccess.log_refusal("TrustedRootsSection #{event}", user, tenant.id, access)
+        Logger.warning(
+          "TrustedRootsSection #{event} refused for user #{inspect(user && user.id)} in " <>
+            "tenant #{inspect(tenant.id)}: #{TenantAdminAccess.reason(access)}"
+        )
 
         notify_parent(
           {:error,

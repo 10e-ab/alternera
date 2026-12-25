@@ -145,6 +145,56 @@ defmodule Alternera.Pipelines.StoreConfigTest do
       assert :ok = StoreConfig.destroy(config, actor: user, tenant: config.tenant_id)
     end
 
+    test "only a tenant admin moves the secret mark", %{tenant: tenant} do
+      developer = member(tenant, "developer")
+      admin = member(tenant, "tenant_admin")
+      as = fn user -> [actor: user, tenant: tenant.id] end
+
+      # Marking: a create, an update and an upsert.
+      assert {:error, %Ash.Error.Forbidden{}} =
+               make(tenant, "new-secret", %{secret: true}, actor: developer)
+
+      {:ok, plain} = make(tenant, "plain")
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               StoreConfig.update(plain, %{secret: true}, as.(developer))
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               StoreConfig.upsert(tenant.id, "plain", %{secret: true}, as.(developer))
+
+      # Unmarking: an update, an upsert over the row, and deleting the row.
+      {:ok, creds} = make(tenant, "creds", %{secret: true})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               StoreConfig.update(creds, %{secret: false}, as.(developer))
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               StoreConfig.upsert(tenant.id, "creds", %{description: "x"}, as.(developer))
+
+      assert {:error, %Ash.Error.Forbidden{}} = StoreConfig.destroy(creds, as.(developer))
+      assert {:ok, %{secret: true}} = StoreConfig.get_by_name(tenant.id, "creds", as.(admin))
+
+      # What leaves the mark alone is still a developer's.
+      assert {:ok, %{secret: true, description: "kept"}} =
+               StoreConfig.update(creds, %{description: "kept"}, as.(developer))
+
+      assert {:ok, %{secret: true, max_entries: 9}} =
+               StoreConfig.upsert(
+                 tenant.id,
+                 "creds",
+                 %{secret: true, max_entries: 9},
+                 as.(developer)
+               )
+
+      assert {:ok, %{secret: false}} =
+               StoreConfig.update(plain, %{secret: false, description: "y"}, as.(developer))
+
+      # A tenant admin moves it both ways and deletes a secret store's config.
+      assert {:ok, %{secret: false}} = StoreConfig.update(creds, %{secret: false}, as.(admin))
+      assert {:ok, marked} = StoreConfig.update(plain, %{secret: true}, as.(admin))
+      assert :ok = StoreConfig.destroy(marked, as.(admin))
+    end
+
     test "a log viewer cannot write but can read", %{tenant: tenant} do
       {:ok, config} = make(tenant, "r")
 

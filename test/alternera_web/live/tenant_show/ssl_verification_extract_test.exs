@@ -142,6 +142,32 @@ defmodule AlterneraWeb.TenantShow.SslVerificationExtractTest do
     refute_receive :tls_connection_accepted, 200
   end
 
+  # A developer writes pipelines, not the tenant's trust: the event asks for
+  # tenant admin. The role changes without the reload a real demotion
+  # sends, which is the moment the handler's own check is for.
+  test "a tenant admin made a developer while the page is open cannot extract", %{
+    conn: conn,
+    tenant: tenant,
+    port: port
+  } do
+    member = MaskingFixtures.member(tenant, "tenant_admin")
+    conn = log_in_user(conn, member)
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=ssl_verification")
+
+    MaskingFixtures.set_role_unannounced(member, tenant, "developer")
+
+    view
+    |> form(@extract_form, %{
+      "extract" => %{"host" => "localhost", "port" => Integer.to_string(port)}
+    })
+    |> render_submit()
+
+    refute_receive :tls_connection_accepted, 200
+    refute has_element?(view, "#extracted-cert-form")
+    assert render(view) =~ "You don&#39;t have permission to extract a certificate from a host"
+    assert [] = Ash.read!(UpstreamCaCertificate, tenant: tenant.id, authorize?: false)
+  end
+
   test "the extract form is not rendered for a user who may not manage the tenant", %{
     tenant: tenant
   } do
