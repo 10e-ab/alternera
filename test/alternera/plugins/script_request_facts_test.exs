@@ -59,11 +59,16 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
     )
   end
 
-  # The timestamp moves; the rest must match exactly.
-  defp assert_facts(value, expected_path) do
+  setup do
+    %{started: System.system_time(:second)}
+  end
+
+  # The timestamp is the clock's while the test ran, however long that took;
+  # the rest must match exactly.
+  defp assert_facts(value, expected_path, started) do
     assert [path, "POST", "req-7", "integer:" <> ts, "10.0.0.9"] = String.split(value, "|")
     assert path == expected_path
-    assert_in_delta String.to_integer(ts), System.system_time(:second), 2
+    assert String.to_integer(ts) in started..System.system_time(:second)//1
   end
 
   defp same_but_time(a, b) do
@@ -71,7 +76,7 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
     assert strip.(a) == strip.(b)
   end
 
-  test "a request script reads the facts, the path as a template gives it after a Rewrite" do
+  test "a request script reads the facts, the path as a template gives it after a Rewrite", ctx do
     p =
       pipeline(%{
         on_receive: [
@@ -85,7 +90,7 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
     assert Enum.all?(outcomes, &(&1.outcome == :applied))
 
     facts = request.pipeline_vars["facts"]
-    assert_facts(facts, "/v2/orders")
+    assert_facts(facts, "/v2/orders", ctx.started)
     same_but_time(facts, request.headers["X-Facts"])
   end
 
@@ -126,7 +131,7 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
     refute ScriptStep.flag(:keeps_request_body?, response)
   end
 
-  test "a response script reads the request's facts as forwarded, as a Respond there does" do
+  test "a response script reads the request's facts as forwarded, as a Respond there does", ctx do
     p =
       pipeline(%{
         on_receive: [new_path("/v2/orders")],
@@ -149,11 +154,11 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
     assert %{answer: %{body: answered}} = Runner.run_response([p], response, exchange)
 
     [from_script, from_template] = String.split(answered, "~")
-    assert_facts(from_script, "/v2/orders")
+    assert_facts(from_script, "/v2/orders", ctx.started)
     same_but_time(from_script, from_template)
   end
 
-  test "an On error script reads the facts" do
+  test "an On error script reads the facts", ctx do
     p =
       pipeline(%{
         on_receive: [
@@ -174,7 +179,7 @@ defmodule Alternera.Plugins.ScriptRequestFactsTest do
 
     assert %{status: :respond, answer: %{body: body}} = request.pipeline_result
     [from_script, from_template] = String.split(body, "~")
-    assert_facts(from_script, "/v2/orders")
+    assert_facts(from_script, "/v2/orders", ctx.started)
     same_but_time(from_script, from_template)
   end
 
