@@ -508,13 +508,13 @@ When the Phoenix server is started with `./scripts/start_server.sh iex` (node `a
 
 ```bash
 # Run a command via RPC
-elixir --name debug@127.0.0.1 --cookie alternera_secret -e ':rpc.call(:"alternera@127.0.0.1", ModuleName, :function_name, [args])'
+elixir --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e ':rpc.call(:"alternera@127.0.0.1", ModuleName, :function_name, [args])'
 
 # Example: Clear the certificate cache
-elixir --name debug@127.0.0.1 --cookie alternera_secret -e ':rpc.call(:"alternera@127.0.0.1", Alternera.SSL.CertificateManager, :clear_cache, [])'
+elixir --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e ':rpc.call(:"alternera@127.0.0.1", Alternera.SSL.CertificateManager, :clear_cache, [])'
 ```
 
-This is useful for running maintenance commands or debugging without restarting the server.
+This is useful for running maintenance commands or debugging without restarting the server. Keep the `--erl` flag on such a helper node: for as long as it runs, it too accepts connections with that cookie.
 
 ## Spec-Kit Workflow
 

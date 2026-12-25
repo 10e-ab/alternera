@@ -73,6 +73,11 @@ defmodule Alternera.Proxy.Connect do
 
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
+
+    # A tunnel serves what goes through it as the client that opened it: a
+    # change to that client closes it (`ConnectionTracker.close_client_connections/2`).
+    ConnectionTracker.tag_current_client(Map.get(auth_info, :client_id))
+
     {host, port} = parse_connect_target(request_data.uri)
 
     # The host is dialed, resolved and minted a certificate for, and each of

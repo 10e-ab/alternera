@@ -7,7 +7,7 @@
 # Run over RPC against the LIVE container — never via host `mix`, which writes
 # the shared _build volume and takes the running server down:
 #
-#   elixir --name mig@127.0.0.1 --cookie alternera_secret \
+#   elixir --name mig@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
 #     scripts/reencrypt_vault_rows.exs [--apply]
 #
 # Scope note: `tenant_certificates.ca_key_pem_encrypted` IS now covered, by a

@@ -32,6 +32,8 @@ defmodule Alternera.Proxy.ReverseHeaders do
   Pure functions.
   """
 
+  require Logger
+
   alias Alternera.Proxy.TraceContext
 
   @doc """
@@ -86,6 +88,105 @@ defmodule Alternera.Proxy.ReverseHeaders do
       end
     end
   end
+
+  # The trio the proxy states itself: the client's copies stay on the
+  # request (a condition and the recording read them) and are replaced on
+  # the wire.
+  @stated_fields ~w(x-forwarded-for x-forwarded-proto x-forwarded-host)
+
+  @doc """
+  Whether `name`, a lower-case request header name, is one a site with
+  `forward_headers` on takes from no client: any other `X-Forwarded-*`
+  (`-Port`, `-Prefix`, `-Scheme`, `-Ssl`, `-Server`), `X-Original-URL`,
+  `X-Rewrite-URL` and `X-Original-Host`, each with `_` or `.` for `-` too.
+
+  Frameworks build redirects and links from the first group and route on
+  the last three, and the proxy states none of them, so a copy that
+  arrives is the client's word about the hop in front of the upstream.
+  The doors drop them before any step runs (`drop_client_forwarding/1`),
+  so a step may still set one for the upstream. The three names the proxy
+  states are not among them: they are replaced on the wire.
+  """
+  @spec client_forwarding?(String.t()) :: boolean()
+  def client_forwarding?(<<"x", s1, "forwarded", s2, _rest::binary>> = name)
+      when s1 in [?-, ?_, ?.] and s2 in [?-, ?_, ?.],
+      do: name not in @stated_fields
+
+  def client_forwarding?(<<"x", s1, "original", s2, rest::binary>>)
+      when s1 in [?-, ?_, ?.] and s2 in [?-, ?_, ?.],
+      do: rest in ["url", "host"]
+
+  def client_forwarding?(<<"x", s1, "rewrite", s2, "url">>)
+      when s1 in [?-, ?_, ?.] and s2 in [?-, ?_, ?.],
+      do: true
+
+  def client_forwarding?(_name), do: false
+
+  @doc """
+  `headers` (lower-case names) without the ones `client_forwarding?/1`
+  names, or `:unchanged` when it holds none: the common request is one
+  scan and no new list.
+  """
+  @spec drop_client_forwarding([{String.t(), String.t()}]) ::
+          {:ok, [{String.t(), String.t()}]} | :unchanged
+  def drop_client_forwarding(headers) when is_list(headers) do
+    if Enum.any?(headers, fn {name, _value} -> client_forwarding?(name) end),
+      do: {:ok, Enum.reject(headers, fn {name, _value} -> client_forwarding?(name) end)},
+      else: :unchanged
+  end
+
+  @doc """
+  Logs the headers `drop_client_forwarding/1` took from a request of
+  `reverse`'s site: their names, the site and the client's address. The
+  recording shows the request as the door admitted it, without them (as
+  without a credential header removed at sign-in), so this line is where
+  a client that sent `X-Original-URL: /admin` can be found.
+  """
+  @spec log_dropped_forwarding([{String.t(), String.t()}], map()) :: :ok
+  def log_dropped_forwarding(headers, reverse) do
+    names = for {name, _value} <- headers, client_forwarding?(name), uniq: true, do: name
+
+    Logger.info(
+      "[ReverseHeaders] dropped the client's forwarding headers (#{Enum.join(names, ", ")}) " <>
+        "at site #{Map.get(reverse, :site_id)}, client #{inspect(Map.get(reverse, :client_ip))}"
+    )
+  end
+
+  # The fields that frame a message. A twin of one is dropped whether or
+  # not the field itself is there: an upstream that folds the names would
+  # read a length the proxy did not frame by.
+  @framing_fields ~w(content-length transfer-encoding)
+
+  @doc """
+  The names in `headers` (lower-case names) that are twins of another
+  header: the same name with `_` or `.` where the other has `-`, when the
+  other is in `headers` too or frames the message (`Content-Length`,
+  `Transfer-Encoding`). `[]` for the common request, after one scan of the
+  names.
+
+  A header a step set for the upstream (`X-Authenticated-Client`) and a
+  client's `X_Authenticated_Client` are two headers to the proxy and one
+  variable to an upstream that hands headers to its application CGI-style
+  (`HTTP_X_AUTHENTICATED_CLIENT`), and which line wins is the server's
+  choice. A reverse site sends the upstream the header and not its twin.
+  A twin whose `-` form is not in the request passes: it shadows nothing.
+  """
+  @spec shadowing_twins([{String.t(), String.t()}]) :: [String.t()]
+  def shadowing_twins(headers) when is_list(headers) do
+    case for {name, _value} <- headers, twin_bytes?(name), do: name do
+      [] ->
+        []
+
+      candidates ->
+        for name <- Enum.uniq(candidates),
+            folded = fold_twin(name),
+            folded in @framing_fields or List.keymember?(headers, folded, 0),
+            do: name
+    end
+  end
+
+  defp twin_bytes?(name) when is_binary(name), do: :binary.match(name, ["_", "."]) != :nomatch
+  defp twin_bytes?(_name), do: false
 
   @doc """
   Whether an exchange's response carries the proxy's `Server-Timing`: a

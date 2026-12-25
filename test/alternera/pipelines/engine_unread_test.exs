@@ -22,6 +22,7 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
 
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Engine
+  alias Alternera.Pipelines.ReadFailures
 
   # The time box is the wait for another's build, 2 000 ms: shorter here,
   # still long enough for a read that is not held to finish on a loaded
@@ -81,7 +82,69 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
     assert :ets.lookup(:pipelines_cache, unread_key(ctx)) == []
   end
 
+  # A step whose read fails (an API definition, a registry schema) is
+  # prepared as unavailable, as one that names something that does not
+  # exist. Kept, the list failed every request through the step until the
+  # next save. The failed read is stood in for by a note made during the
+  # reads of the preparation (`Pipelines.ReadFailures`), where the reads
+  # themselves note it.
+  test "a list prepared on a read that failed is not kept", ctx do
+    insert_pipeline(%{
+      tenant_id: ctx.tenant_id,
+      name: "Added",
+      host_pattern: "added.example.com",
+      enabled: true
+    })
+
+    Cache.clear(ctx.tenant_id)
+
+    served = failing_reads(fn -> names(ctx.tenant_id) end)
+
+    assert served == ["Served"]
+    assert [{_key, _retry_at}] = :ets.lookup(:pipelines_cache, unread_key(ctx))
+
+    # Past the retry a read that succeeds is kept.
+    :ets.insert(:pipelines_cache, {unread_key(ctx), System.monotonic_time(:millisecond) - 1})
+    assert Enum.sort(names(ctx.tenant_id)) == ["Added", "Served"]
+    assert :ets.lookup(:pipelines_cache, unread_key(ctx)) == []
+  end
+
+  # A read that fails every time is not a database that is away: the list
+  # is kept in the end, or the tenant's saves would never be served.
+  test "a list is kept once its reads have failed more than three times in a row", ctx do
+    insert_pipeline(%{
+      tenant_id: ctx.tenant_id,
+      name: "Added",
+      host_pattern: "added.example.com",
+      enabled: true
+    })
+
+    Cache.clear(ctx.tenant_id)
+
+    for _try <- 1..3 do
+      assert failing_reads(fn -> names(ctx.tenant_id) end) == ["Served"]
+      :ets.insert(:pipelines_cache, {unread_key(ctx), System.monotonic_time(:millisecond) - 1})
+    end
+
+    assert Enum.sort(failing_reads(fn -> names(ctx.tenant_id) end)) == ["Added", "Served"]
+    assert :ets.lookup(:pipelines_cache, unread_key(ctx)) == []
+  end
+
   defp names(tenant_id), do: Enum.map(Engine.tenant_pipelines(tenant_id), & &1.name)
+
+  # Runs `fun` with every query of this test's processes noted as a read
+  # that failed; outside a preparation the note does nothing.
+  defp failing_reads(fun) do
+    test_pid = self()
+
+    with_handler(
+      fn ->
+        if self() == test_pid or test_pid in Process.get(:"$callers", []),
+          do: ReadFailures.note("a test read", :down)
+      end,
+      fun
+    )
+  end
 
   defp unread_key(ctx), do: {ctx.tenant_id, :pipelines_unread}
 

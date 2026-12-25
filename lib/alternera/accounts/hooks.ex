@@ -38,6 +38,13 @@ defmodule Alternera.Accounts.Hooks do
   @doc "Drops what is cached for a client whose record or IP allowlist changed."
   @callback client_changed(client_id :: String.t()) :: term()
 
+  @doc """
+  Closes the connections a client signed in to before a change that may have
+  taken its access away: an update or a removal of the client or of one of
+  its credentials. Not called for a credential that was added.
+  """
+  @callback client_access_changed(client_id :: String.t()) :: term()
+
   @doc "Drops what is cached for a trusted issuer that changed: its settings and key set."
   @callback trusted_issuer_changed(issuer_id :: String.t()) :: term()
 
@@ -77,6 +84,9 @@ defmodule Alternera.Accounts.Hooks do
 
   @doc "See `c:client_changed/1`."
   def client_changed(client_id), do: impl().client_changed(client_id)
+
+  @doc "See `c:client_access_changed/1`."
+  def client_access_changed(client_id), do: impl().client_access_changed(client_id)
 
   @doc "See `c:trusted_issuer_changed/1`."
   def trusted_issuer_changed(issuer_id), do: impl().trusted_issuer_changed(issuer_id)

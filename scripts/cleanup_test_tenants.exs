@@ -2,7 +2,7 @@
 # Script to delete test tenants and their partition tables
 #
 # Usage:
-#   elixir --name cleanup@127.0.0.1 --cookie alternera_secret scripts/cleanup_test_tenants.exs [--dry-run]
+#   elixir --name cleanup@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" scripts/cleanup_test_tenants.exs [--dry-run]
 #
 # Or connect to running node:
 #   This script connects to the running Phoenix server via RPC

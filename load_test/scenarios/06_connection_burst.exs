@@ -12,7 +12,7 @@
 #
 # Usage:
 #   LOAD_TEST_TENANT_ID=<id> \
-#     elixir --name lt_$$@127.0.0.1 --cookie alternera_secret \
+#     elixir --name lt_$$@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
 #     load_test/scenarios/06_connection_burst.exs \
 #     --mode byte_faithful [--concurrency 1000] [--requests 1000]
 

@@ -26,7 +26,7 @@ defmodule Alternera.SSL.TenantCaBackfill do
   This is a plain function, meant to be invoked against a running node (no
   extra OS process, no port conflict) — e.g.:
 
-      elixir --name debug@127.0.0.1 --cookie alternera_secret -e \\
+      elixir --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e \\
         ':rpc.call(:"alternera@127.0.0.1", Alternera.SSL.TenantCaBackfill, :run, [[]])'
 
   Options:

@@ -129,8 +129,18 @@ each: whatever the client sent under those names is replaced, an
 `X-Real-IP` headers are removed, so the upstream can trust what it reads
 there. So are the same names spelled with `_` or `.` for `-`
 (`X_Forwarded_For`), which a server that turns headers into CGI-style
-variables reads as the header itself. A pipeline cannot set these five headers on such a site. With
-forwarding off the proxy adds nothing and removes nothing; use that for
+variables reads as the header itself. A pipeline cannot set these five headers on such a site.
+
+The client's other forwarding headers are removed as well, before the
+pipelines run: every other `X-Forwarded-…` header (`X-Forwarded-Prefix`,
+`X-Forwarded-Port`), `X-Original-URL`, `X-Original-Host` and
+`X-Rewrite-URL`. A pipeline step may set one, and the upstream then gets
+the step's value. A header spelled with `_` or `.` is removed when the
+request the upstream gets also has the same header spelled with `-`, so a
+header a pipeline sets cannot be shadowed by the client's
+`X_Authenticated_Client`; `Content_Length` and `Transfer_Encoding` are
+always removed. That last rule holds with forwarding off too. Otherwise,
+with forwarding off the proxy adds nothing and removes nothing; use that for
 a site that sits behind another proxy whose `X-Forwarded-For` chain the
 upstream needs. Recording always attributes the exchange to the observed
 peer address, never to a client-supplied header.

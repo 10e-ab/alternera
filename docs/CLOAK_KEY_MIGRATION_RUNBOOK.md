@@ -173,7 +173,7 @@ Do this **before** migrating. It is the check that catches step 3 or 4 having
 gone wrong.
 
 ```bash
-elixir --name chk@127.0.0.1 --cookie alternera_secret -e '
+elixir --name chk@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e '
 cfg = :rpc.call(:"alternera@127.0.0.1", Application, :get_env, [:alternera, Alternera.Vault])
 Keyword.get(cfg, :ciphers) |> Enum.each(fn {label, {_mod, opts}} ->
   sha = :crypto.hash(:sha256, opts[:key]) |> Base.encode16(case: :lower) |> String.slice(0, 12)
@@ -201,10 +201,10 @@ inherited. For a native instance you can also confirm inside the node:
 Dry run first; it writes nothing.
 
 ```bash
-elixir --name mig@127.0.0.1 --cookie alternera_secret \
+elixir --name mig@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
   scripts/reencrypt_vault_rows.exs
 
-elixir --name mig@127.0.0.1 --cookie alternera_secret \
+elixir --name mig@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
   scripts/reencrypt_vault_rows.exs --apply
 ```
 
@@ -420,9 +420,9 @@ as the script does. A bare `mix phx.server` has no node name and the script
 cannot connect.
 
 ```bash
-elixir --name recover@127.0.0.1 --cookie alternera_secret \
+elixir --name recover@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
   scripts/recover_tenant_ca_keys.exs            # dry run
-elixir --name recover@127.0.0.1 --cookie alternera_secret \
+elixir --name recover@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
   scripts/recover_tenant_ca_keys.exs --apply
 ```
 

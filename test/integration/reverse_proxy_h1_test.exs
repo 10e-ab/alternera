@@ -665,6 +665,141 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
       assert header_value(headers, "x-forwarded-for") == "127.0.0.1"
       assert header_value(headers, "x-forwarded-proto") == "http"
     end
+
+    # Frameworks build redirects from `X-Forwarded-Prefix` and route on
+    # `X-Original-URL`. The proxy states neither, so one that arrives is
+    # the client's word about the hop in front of the upstream.
+    test "the client's other forwarding headers never reach the upstream", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-family", [
+                 {"Host", ctx.host},
+                 {"X-Forwarded-Prefix", "//evil.example"},
+                 {"X-Forwarded-Port", "8443"},
+                 {"X_Forwarded_Scheme", "https"},
+                 {"X-Original-URL", "/admin"},
+                 {"X-Rewrite-URL", "/admin"},
+                 {"X-Kept", "1"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+      names = for {k, _v} <- headers, do: String.downcase(k)
+
+      for name <- ~w(x-forwarded-prefix x-forwarded-port x_forwarded_scheme x-original-url
+                     x-rewrite-url) do
+        refute name in names, name
+      end
+
+      assert header_value(headers, "x-kept") == "1"
+      assert header_value(headers, "x-forwarded-for") == "127.0.0.1"
+    end
+
+    # They leave before the steps run, so a step states one for the
+    # upstream and the client's copy does not ride along.
+    test "a step sets a forwarding header the client may not", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "prefix for the upstream",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Forwarded-Prefix"},
+                  "value" => "/shop"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/fwd-step", [
+                   {"Host", ctx.host},
+                   {"X-Forwarded-Prefix", "//evil.example"}
+                 ])
+
+        raw = List.last(upstream_requests(ctx.upstream))
+        {_line, headers} = parse_h1_head(raw)
+        values = fn name -> for {k, v} <- headers, String.downcase(k) == name, do: v end
+
+        assert values.("x-forwarded-prefix") == ["/shop"]
+      end)
+    end
+  end
+
+  # A step's `X-Authenticated-Client` and a client's `X_Authenticated_Client`
+  # are one variable to an upstream that maps headers CGI-style.
+  describe "a header's `_` and `.` twins" do
+    test "do not reach the upstream beside a header a step set", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "identity for the upstream",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Authenticated-Client"},
+                  "value" => "client-7"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/twins", [
+                   {"Host", ctx.host},
+                   {"X_Authenticated_Client", "forged"},
+                   {"x.authenticated.client", "forged"},
+                   {"X_Kept", "1"}
+                 ])
+
+        raw = List.last(upstream_requests(ctx.upstream))
+        {_line, headers} = parse_h1_head(raw)
+        values = fn name -> for {k, v} <- headers, String.downcase(k) == name, do: v end
+
+        assert values.("x-authenticated-client") == ["client-7"]
+        assert values.("x_authenticated_client") == []
+        assert values.("x.authenticated.client") == []
+        assert values.("x_kept") == ["1"]
+      end)
+    end
+
+    test "do not reach the upstream for a framing field", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/twins-framing", [
+                 {"Host", ctx.host},
+                 {"Content_Length", "40"},
+                 {"Transfer.Encoding", "chunked"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+      names = for {k, _v} <- headers, do: String.downcase(k)
+
+      refute "content_length" in names
+      refute "transfer.encoding" in names
+    end
   end
 
   # The shared head checks at the reverse door, on the request that opens
@@ -862,6 +997,30 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
         assert values.("x_real_ip") == []
         assert values.("x_kept") == ["1"]
         assert values.("x-forwarded-for") == ["127.0.0.1"]
+      end)
+    end
+
+    test "the client's other forwarding headers and a header's twin never reach the upstream",
+         ctx do
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: body}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-family", [
+                   {"Host", ctx.host},
+                   {"X-Forwarded-Prefix", "//evil.example"},
+                   {"X-Original-URL", "/admin"},
+                   {"X-Tenant", "a"},
+                   {"X_Tenant", "b"},
+                   {"Content_Length", "40"}
+                 ])
+
+        assert {"HTTP/2", headers} = echoed(body)
+        values = fn name -> for {k, v} <- headers, k == name, do: v end
+
+        assert values.("x-forwarded-prefix") == []
+        assert values.("x-original-url") == []
+        assert values.("x-tenant") == ["a"]
+        assert values.("x_tenant") == []
+        assert values.("content_length") == []
       end)
     end
 

@@ -36,6 +36,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.PipelineRelease
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.SchemaRegistry.Closure
@@ -356,6 +357,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, Map.new(rows, fn [name, body, source] -> {name, %{body: body, source: source}} end)}
 
       {:error, error} ->
+        ReadFailures.note("the schemas", error)
         Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
         :error
     end
@@ -371,6 +373,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, Map.new(rows, fn [name, body] -> {name, body} end)}
 
       {:error, error} ->
+        ReadFailures.note("the schemas", error)
         Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
         :error
     end
@@ -398,6 +401,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, Map.new(rows, fn [name, body] -> {name, body} end), pins}
 
       {:error, error} ->
+        ReadFailures.note("the released schema revisions", error)
+
         Logger.error(
           "Failed to read the released schema revisions of tenant #{tenant_id}: " <>
             inspect(error)
@@ -442,6 +447,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         :error
 
       {:error, error} ->
+        ReadFailures.note("schema", error)
         Logger.error("Failed to read schema #{name} of tenant #{tenant_id}: #{inspect(error)}")
         :error
     end
@@ -472,6 +478,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, pins}
 
       {:error, error} ->
+        ReadFailures.note("the active release", error)
+
         Logger.error(
           "Failed to read the active release of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -540,6 +548,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, for([name, %{} = changes] <- rows, into: %{}, do: {name, changes})}
 
       {:error, error} ->
+        ReadFailures.note("schema revisions", error)
         Logger.error("Failed to read schema revisions of tenant #{tenant_id}: #{inspect(error)}")
         :error
     end
@@ -573,6 +582,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         :error
 
       {:error, error} ->
+        ReadFailures.note("revision", error)
+
         Logger.error(
           "Failed to read revision #{revision} of schema #{name} of tenant #{tenant_id}: " <>
             inspect(error)
@@ -597,6 +608,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         {:ok, Map.new(rows, fn [name, revision] -> {name, revision} end)}
 
       {:error, error} ->
+        ReadFailures.note("the schemas", error)
         Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
         {:error, error}
     end
@@ -624,6 +636,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
         max + 1
 
       {:error, error} ->
+        ReadFailures.note("the revisions of schema", error)
+
         Logger.error(
           "Failed to read the revisions of schema #{name} of tenant #{tenant_id}: " <>
             inspect(error)

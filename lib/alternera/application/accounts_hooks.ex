@@ -23,7 +23,9 @@ defmodule Alternera.Application.AccountsHooks do
       connections comes last and on disable only, so a client that reconnects
       at once is refused.
     * Client changed: runs from `after_transaction`, so a request racing
-      the write cannot put the old decision back.
+      the write cannot put the old decision back. An update or a removal
+      then closes the connections the client signed in to before, on
+      every node.
     * Membership changed: runs from `after_action`, inside the transaction.
     * Tenant created: runs from `after_transaction`, once the tenant is
       committed; a failure is logged and the tenant stays.
@@ -113,6 +115,45 @@ defmodule Alternera.Application.AccountsHooks do
   @impl true
   def client_changed(client_id),
     do: Authenticator.invalidate_client_cache(client_id)
+
+  # Every connected node is told, as `Accounts.ApiKeyCache.invalidate_user/1`
+  # tells them: a cast, since the write does not wait on them. A node that
+  # runs no proxy has no tracker tables and closes nothing.
+  #
+  # A write made inside a surrounding transaction runs its
+  # `after_transaction` hook before that transaction commits, so a client
+  # closed now can come back and sign in on the row as it still stands.
+  # Such a write closes a second time, `@close_again_ms` later, when the
+  # transaction has committed or rolled back.
+  @close_again_ms 5_000
+
+  @impl true
+  def client_access_changed(client_id) do
+    close_client_connections(client_id)
+
+    if Alternera.Repo.in_transaction?() do
+      case Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
+             Process.sleep(@close_again_ms)
+             close_client_connections(client_id)
+           end) do
+        {:ok, _pid} ->
+          :ok
+
+        other ->
+          Logger.error(
+            "[AccountsHooks] could not schedule the second close of client #{client_id}'s " <>
+              "connections after its transaction: #{inspect(other)}"
+          )
+      end
+    end
+
+    :ok
+  end
+
+  defp close_client_connections(client_id) do
+    :erpc.multicast(Node.list(), ConnectionTracker, :close_client_connections, [client_id])
+    ConnectionTracker.close_client_connections(client_id)
+  end
 
   @impl true
   def trusted_issuer_changed(issuer_id), do: JwtSignIn.forget_issuer(issuer_id)

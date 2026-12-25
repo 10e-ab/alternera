@@ -555,7 +555,7 @@ If the Phoenix server is running with distributed Erlang:
 ./scripts/start_server.sh iex
 
 # Setup tenant via RPC
-elixir --name setup@127.0.0.1 --cookie alternera_secret -e '
+elixir --name setup@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e '
   Node.connect(:"alternera@127.0.0.1")
   :rpc.call(:"alternera@127.0.0.1", Alternera.Testing.LoadTestSetup, :ensure_setup, [])
 '

@@ -19,6 +19,10 @@ defmodule Alternera.Accounts.Changes.InvalidateClientAuthCache do
   committed row, and the stale entry then outlives the change. Mirrors
   `Alternera.Pipelines.Changes.ClearCacheAfterChange`.
 
+  The cache covers the next sign-in. A forward connection, a tunnel and a
+  WebSocket session signed in once, so an update or a removal also closes
+  what the client has open (`Hooks.client_access_changed/1`).
+
   Accepts `field:` naming the attribute holding the client id — `:id` on
   `Client` itself (the default), `:client_id` on `ProxyIpAddress`.
   """
@@ -64,6 +68,10 @@ defmodule Alternera.Accounts.Changes.InvalidateClientAuthCache do
 
       id ->
         Hooks.client_changed(id)
+
+        # A connection that signed in before this write is not asked again.
+        # A credential that was added takes nothing away.
+        if changeset.action_type != :create, do: Hooks.client_access_changed(id)
     end
   end
 

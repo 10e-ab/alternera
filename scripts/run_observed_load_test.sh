@@ -12,7 +12,7 @@ export ERL_FLAGS="+sbt ts"
 
 # Start the observer on the running server
 echo "Starting LoadTestObserver on server..."
-elixir --name debug@127.0.0.1 --cookie alternera_secret -e '
+elixir --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e '
   :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :start_link, [[]])
 ' 2>/dev/null || echo "Note: Could not start observer (server may not be running with distributed mode)"
 
@@ -23,7 +23,7 @@ echo "Running load test..."
 # Get final stats and stop observer
 echo ""
 echo "Final observer stats:"
-elixir --name debug2@127.0.0.1 --cookie alternera_secret -e '
+elixir --name debug2@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e '
   stats = :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :get_stats, [])
   IO.inspect(stats, label: "Stats", limit: :infinity)
   :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :stop, [])

@@ -183,6 +183,8 @@ defmodule Alternera.Proxy.Http2Handler do
       # of them pass a quota claim — so the tag that lets disabling the
       # tenant close this connection is set here, once for all of them.
       ConnectionTracker.set_tenant(connection_id, tenant_id)
+      # Its client is resolved once too: a change to it closes the connection.
+      ConnectionTracker.set_client(connection_id, Map.get(auth_info, :client_id))
     end
 
     Logger.debug(fn ->
@@ -331,6 +333,12 @@ defmodule Alternera.Proxy.Http2Handler do
       # tenant close this connection, and what takes it out of the node's
       # count of unauthenticated ones.
       ConnectionTracker.set_tenant(Keyword.get(opts, :connection_id), tenant_id)
+
+      ConnectionTracker.set_client(
+        Keyword.get(opts, :connection_id),
+        Map.get(auth_info, :client_id)
+      )
+
       correct_advertised_max_streams(inbound_sock, transport, tenant_id)
 
       inbound_connection_id =

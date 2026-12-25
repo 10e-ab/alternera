@@ -724,7 +724,7 @@ PROXY_COOKIE="${PROXY_COOKIE:-alternera_secret}"
 #   indefinitely. Work around by writing to file + `tail -f` for live display.
 if [[ "$(uname)" == "Darwin" ]]; then
     touch "$REPORT_FILE"
-    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
         load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS >> "$REPORT_FILE" 2>&1 &
     ELIXIR_PID=$!
     tail -f "$REPORT_FILE" &
@@ -739,7 +739,7 @@ if [[ "$(uname)" == "Darwin" ]]; then
     kill "$TAIL_PID" 2>/dev/null
     wait "$TAIL_PID" 2>/dev/null || true
 else
-    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
         load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
     # Safe under `set -e` only because pipefail is off: the pipeline's status is
     # tee's 0, so a failing load test does not abort before this capture. Adding
