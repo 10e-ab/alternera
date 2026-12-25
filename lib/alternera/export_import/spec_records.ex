@@ -77,6 +77,7 @@ defmodule Alternera.ExportImport.SpecRecords do
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.FlowDocs
+  alias Alternera.ExportImport.Format
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.FlowRows
   alias Alternera.Pipelines.ApiDefinition
@@ -132,6 +133,12 @@ defmodule Alternera.ExportImport.SpecRecords do
 
       {:ok, %{specs: docs}}
     end
+  end
+
+  @doc "A spec's document (`export/2`) as a file of its own, which names its kind."
+  @spec document(map()) :: map()
+  def document(doc) do
+    Map.merge(doc, %{"format_version" => Format.current_version(), "resource_type" => "spec"})
   end
 
   defp spec_doc(%{spec: spec} = entry, state) do
@@ -418,7 +425,13 @@ defmodule Alternera.ExportImport.SpecRecords do
 
         changes =
           for {doc, {action, _}, _warnings} when action in [:create, :update] <- plan,
-              do: %{resource_type: "spec", name: name(doc), action: action, diff: %{}, errors: []}
+              do: %{
+                resource_type: "spec",
+                name: doc["name"],
+                action: action,
+                diff: %{},
+                errors: []
+              }
 
         warnings =
           role_warnings(ctx) ++

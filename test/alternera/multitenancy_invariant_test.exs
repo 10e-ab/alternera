@@ -115,7 +115,7 @@ defmodule Alternera.MultitenancyInvariantTest do
       all_resources()
       |> Enum.reject(&(&1 in @global_resource_exceptions))
       |> Enum.filter(&has_tenant_id_attribute?/1)
-      |> Enum.reject(&tenant_id_multitenant?/1)
+      |> Enum.reject(&(tenant_id_multitenant?(&1) or operations_only?(&1)))
       |> Enum.sort()
 
     assert offenders == [],
@@ -247,5 +247,14 @@ defmodule Alternera.MultitenancyInvariantTest do
       )
 
       false
+  end
+
+  # An MCP tool module with routes (`Alternera.Mcp.ApiRoutes`) carries a
+  # `tenant_id` only so that a route's path may name it. It has no table and
+  # no action that reads or writes records of its own, so there are no rows
+  # to leak; one that gains such an action is checked as any resource is.
+  defp operations_only?(resource) do
+    Ash.DataLayer.data_layer(resource) == Ash.DataLayer.Simple and
+      Enum.all?(Ash.Resource.Info.actions(resource), &(&1.type == :action))
   end
 end

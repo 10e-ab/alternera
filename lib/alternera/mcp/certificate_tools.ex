@@ -8,6 +8,7 @@ defmodule Alternera.Mcp.CertificateTools do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.ErrorMessage
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.SSL.CertificateExtractor
   alias Alternera.SSL.ProxyClientCertificate
   alias Alternera.SSL.TenantCertificate
@@ -945,7 +946,10 @@ defmodule Alternera.Mcp.CertificateTools do
   defp ensure_secure_ingress_enabled! do
     unless Alternera.Licensing.feature_enabled?(:secure_ingress) do
       Logger.warning("Proxy client certificate MCP action blocked: :secure_ingress not enabled")
-      raise "Proxy client certificates require a license"
+
+      raise FeatureNotLicensed,
+        feature: :secure_ingress,
+        sentence: "Proxy client certificates require a license"
     end
   end
 

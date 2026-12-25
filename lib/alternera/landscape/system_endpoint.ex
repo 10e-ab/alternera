@@ -24,7 +24,7 @@ defmodule Alternera.Landscape.SystemEndpoint do
     domain: Alternera.Landscape,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource],
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource],
     notifiers: [Alternera.Landscape.ChangedNotifier]
 
   postgres do
@@ -42,6 +42,18 @@ defmodule Alternera.Landscape.SystemEndpoint do
     custom_indexes do
       index [:tenant_id, :host_pattern]
       index [:external_system_id]
+    end
+  end
+
+  json_api do
+    type "system_endpoint"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/system-endpoints"
+      index :api_read
+      get :read
     end
   end
 
@@ -65,6 +77,18 @@ defmodule Alternera.Landscape.SystemEndpoint do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The endpoints of the systems."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [external_system_id: :asc, host_pattern: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -119,6 +143,12 @@ defmodule Alternera.Landscape.SystemEndpoint do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [{Alternera.Landscape.ExternalSystem, :external_system_id}]},
+           on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -136,7 +166,8 @@ defmodule Alternera.Landscape.SystemEndpoint do
                     "optional :port."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

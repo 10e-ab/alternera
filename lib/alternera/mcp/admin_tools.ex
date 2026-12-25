@@ -3,7 +3,10 @@ defmodule Alternera.Mcp.AdminTools do
   MCP tools for client management, tenant membership, and variables.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.Client
   alias Alternera.Accounts.ClientApiKey
@@ -11,6 +14,8 @@ defmodule Alternera.Mcp.AdminTools do
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Licensing.FeatureNotLicensed
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.Conventions
   alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Testing.AuthProfile
@@ -60,6 +65,54 @@ defmodule Alternera.Mcp.AdminTools do
     mock: :mock_version,
     spy: :spy_version
   }
+
+  json_api do
+    type "admin-operation"
+
+    routes do
+      route :patch, "/users/:user_id/admin-status", :update_user_admin_status
+      route :get, "/tenants/:tenant_id/clients/:client_id/api-keys", :list_client_api_keys
+      route :post, "/tenants/:tenant_id/clients/:client_id/api-keys", :create_client_api_key
+      route :patch, "/tenants/:tenant_id/client-api-keys/:api_key_id", :update_client_api_key
+      route :delete, "/tenants/:tenant_id/client-api-keys/:api_key_id", :delete_client_api_key
+      route :get, "/tenants/:tenant_id/trusted-issuers", :list_trusted_issuers
+      route :post, "/tenants/:tenant_id/trusted-issuers", :create_trusted_issuer
+
+      route :patch,
+            "/tenants/:tenant_id/trusted-issuers/:trusted_issuer_id",
+            :update_trusted_issuer
+
+      route :delete,
+            "/tenants/:tenant_id/trusted-issuers/:trusted_issuer_id",
+            :delete_trusted_issuer
+
+      route :get, "/tenants/:tenant_id/token-signing-keys", :get_token_signing_keys
+      route :post, "/tenants/:tenant_id/token-signing-keys/rotate", :rotate_token_signing_key
+      route :get, "/tenants/:tenant_id/clients/:client_id/jwt-subjects", :list_client_jwt_subjects
+
+      route :post,
+            "/tenants/:tenant_id/clients/:client_id/jwt-subjects",
+            :create_client_jwt_subject
+
+      route :delete,
+            "/tenants/:tenant_id/client-jwt-subjects/:subject_id",
+            :delete_client_jwt_subject
+
+      route :get, "/tenants/:tenant_id/auth-profiles", :list_auth_profiles
+      route :post, "/tenants/:tenant_id/auth-profiles", :create_auth_profile
+      route :get, "/tenants/:tenant_id/auth-profiles/:auth_profile_id", :get_auth_profile
+      route :patch, "/tenants/:tenant_id/auth-profiles/:auth_profile_id", :update_auth_profile
+      route :delete, "/tenants/:tenant_id/auth-profiles/:auth_profile_id", :delete_auth_profile
+
+      route :post,
+            "/tenants/:tenant_id/auth-profiles/:auth_profile_id/token",
+            :set_auth_profile_token
+
+      route :post,
+            "/tenants/:tenant_id/auth-profiles/:auth_profile_id/fetch-token",
+            :fetch_auth_profile_token
+    end
+  end
 
   actions do
     # --- User Lookup ---
@@ -345,7 +398,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_clients: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -524,7 +577,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_client: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -733,7 +786,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_client: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -774,7 +827,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_client: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -823,7 +876,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in regenerate_client: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -861,7 +914,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_client_api_keys: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -909,7 +962,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_client_api_key: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -963,7 +1016,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_client_api_key: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1003,7 +1056,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_client_api_key: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1037,7 +1090,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_trusted_issuers: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1130,7 +1183,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_trusted_issuer: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1221,7 +1274,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_trusted_issuer: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1254,7 +1307,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in get_token_signing_keys: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1277,7 +1330,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in rotate_token_signing_key: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1318,7 +1371,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_trusted_issuer: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1353,7 +1406,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_client_jwt_subjects: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1399,7 +1452,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_client_jwt_subject: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1440,7 +1493,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_client_jwt_subject: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1477,7 +1530,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_tenant_members: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1533,7 +1586,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in add_tenant_member: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1596,7 +1649,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_member_role: #{Exception.message(error)}")
-            {:error, "Error processing request"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1638,7 +1691,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in remove_tenant_member: #{Exception.message(error)}")
-            {:error, "Error processing request"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1681,7 +1734,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_variables: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1712,7 +1765,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in get_variable: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1779,7 +1832,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_variable: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1840,7 +1893,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_variable: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1878,7 +1931,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_variable: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1926,7 +1979,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in list_auth_profiles: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -1971,7 +2024,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in get_auth_profile: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2044,7 +2097,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_auth_profile: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2120,7 +2173,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in update_auth_profile: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2158,7 +2211,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in delete_auth_profile: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2218,7 +2271,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in set_auth_profile_token: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2269,7 +2322,7 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in fetch_auth_profile_token: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -2395,7 +2448,10 @@ defmodule Alternera.Mcp.AdminTools do
   defp ensure_multi_tenant_enabled! do
     unless Alternera.Licensing.feature_enabled?(:multi_tenant) do
       Logger.warning("Tenant-membership MCP action blocked: :multi_tenant not enabled")
-      raise "Managing tenant members requires a license"
+
+      raise FeatureNotLicensed,
+        feature: :multi_tenant,
+        sentence: "Managing tenant members requires a license"
     end
   end
 
@@ -2407,7 +2463,10 @@ defmodule Alternera.Mcp.AdminTools do
   defp ensure_masking_access_enabled!(true) do
     unless Alternera.Licensing.feature_enabled?(:masking_access) do
       Logger.warning("Tenant-membership MCP action blocked: :masking_access not enabled")
-      raise "Granting unmasked viewing requires a license for masking_access"
+
+      raise FeatureNotLicensed,
+        feature: :masking_access,
+        sentence: "Granting unmasked viewing requires a license for masking_access"
     end
   end
 
@@ -2446,7 +2505,12 @@ defmodule Alternera.Mcp.AdminTools do
             )
 
             {:halt,
-             {:error, "Pinning a compiled client version requires a license for compiled_clients"}}
+             {:error,
+              FeatureNotLicensed.exception(
+                feature: :compiled_clients,
+                sentence:
+                  "Pinning a compiled client version requires a license for compiled_clients"
+              )}}
           end
       end
     end)

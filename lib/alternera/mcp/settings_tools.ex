@@ -3,9 +3,14 @@ defmodule Alternera.Mcp.SettingsTools do
   MCP tools for reading and updating tenant settings.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Licensing.FeatureNotLicensed
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Policies.SuperAdminCheck
   alias Ash.Resource.Info
   require Logger
@@ -15,6 +20,19 @@ defmodule Alternera.Mcp.SettingsTools do
   # settings surface (export/import, these MCP tools, guard tests) reads
   # from, so this module can never drift from the Tenant resource's actual
   # field groups the way the old hand-copied lists did.
+
+  json_api do
+    type "settings-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/settings", :get_tenant_settings
+      route :patch, "/tree-views", :update_tenant_tree_views
+      route :patch, "/triggers", :update_tenant_triggers
+      route :patch, "/async", :update_tenant_async
+      route :patch, "/store", :update_tenant_store
+    end
+  end
 
   actions do
     action :get_tenant_settings, :map do
@@ -43,7 +61,7 @@ defmodule Alternera.Mcp.SettingsTools do
         rescue
           error ->
             Logger.error("Error in get_tenant_settings: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
+            ToolFailure.rescued(error)
         end
       end
     end
@@ -812,7 +830,7 @@ defmodule Alternera.Mcp.SettingsTools do
   rescue
     error ->
       Logger.error("Error in #{action_name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   # Disabling a tenant suspends it: the flag is a super admin's
@@ -887,7 +905,12 @@ defmodule Alternera.Mcp.SettingsTools do
 
       {_kept, _stripped} when action_name == :update_rate_limits ->
         Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
-        {:error, "Rate limiting requires a license"}
+
+        {:error,
+         FeatureNotLicensed.exception(
+           feature: :rate_limiting,
+           sentence: "Rate limiting requires a license"
+         )}
 
       {kept, stripped} ->
         Enum.each(stripped, fn {feature, fields} ->

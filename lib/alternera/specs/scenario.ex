@@ -27,7 +27,7 @@ defmodule Alternera.Specs.Scenario do
     domain: Alternera.Specs,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   @parts [:text, :given, :when, :then, :question]
 
@@ -45,6 +45,18 @@ defmodule Alternera.Specs.Scenario do
 
     custom_indexes do
       index [:spec_id]
+    end
+  end
+
+  json_api do
+    type "spec_scenario"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/spec-scenarios"
+      index :api_read
+      get :read
     end
   end
 
@@ -69,6 +81,18 @@ defmodule Alternera.Specs.Scenario do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The scenarios of the tenant's specs, spec by spec in their order."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [spec_id: :asc, position: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :add do
       primary? true
@@ -131,6 +155,9 @@ defmodule Alternera.Specs.Scenario do
   end
 
   changes do
+    change {Alternera.Changes.TouchParent, parents: [{Alternera.Specs.Spec, :spec_id}]},
+      on: [:create, :update, :destroy]
+
     change Alternera.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
@@ -200,7 +227,8 @@ defmodule Alternera.Specs.Scenario do
       description "The version of the spec the scenario came with; nil until a release says."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

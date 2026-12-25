@@ -21,7 +21,14 @@ defmodule AlterneraWeb.OpenApiPlug do
              Alternera.Proxy,
              Alternera.Testing,
              Alternera.Accounts,
-             Alternera.SSL
+             Alternera.SSL,
+             Alternera.Specs,
+             Alternera.Intakes,
+             Alternera.Work,
+             Alternera.Conversations,
+             Alternera.Landscape,
+             Alternera.Alerts,
+             Alternera.Mcp
            ] ++ Alternera.Resources.Registry.domains()
 
   @impl true

@@ -20,13 +20,17 @@ defmodule Alternera.Mcp.SpecTools do
   they read on their own.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
   alias Alternera.Landscape.FlowPath
   alias Alternera.Landscape.FlowRows
   alias Alternera.Mcp.SpecRefs
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Specs.History
   alias Alternera.Specs.Library
   alias Alternera.Specs.Targets
@@ -42,6 +46,30 @@ defmodule Alternera.Mcp.SpecTools do
   @flow_texts [:name, :starts_when, :does]
   @flow_ends [:from, :to, :comes_through, :goes_through]
   @data_parts [:what, :from, :to, :sensitivity, :note]
+
+  json_api do
+    type "spec-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/specs/:spec/details", :get_spec
+      route :post, "/specs", :save_spec
+      route :delete, "/specs/:spec", :delete_spec
+      route :get, "/specs/:spec/history", :get_spec_history
+      route :post, "/specs/:spec/history/:entry/undo", :undo_spec_change
+      route :post, "/specs/:spec/links", :link_spec
+      route :delete, "/specs/:spec/links", :unlink_spec, query_params: [:kind, :target, :confirm]
+      route :post, "/specs/:spec/flows", :save_spec_flow
+      route :delete, "/specs/:spec/flows/:flow", :remove_spec_flow
+      route :post, "/specs/:spec/data", :save_spec_data
+      route :delete, "/specs/:spec/data/:data", :remove_spec_data
+      route :post, "/spec-scenarios", :save_spec_scenario
+      route :delete, "/spec-scenarios/:scenario", :remove_spec_scenario
+      route :post, "/spec-scenarios/:scenario/question", :ask_about_spec_scenario
+      route :post, "/spec-scenarios/:scenario/tests", :link_scenario_test
+      route :delete, "/spec-scenarios/:scenario/tests/:test", :unlink_scenario_test
+    end
+  end
 
   actions do
     action :list_specs, :map do
@@ -125,6 +153,24 @@ defmodule Alternera.Mcp.SpecTools do
           with {:ok, document} <- document(tenant_id, actor, input.arguments),
                {:ok, view} <- library(Library.write_document(tenant_id, actor, document)) do
             {:ok, full(view)}
+          end
+        end)
+      end
+    end
+
+    action :delete_spec, :map do
+      description "Deletes a spec with its scenarios and links; what it points at stays."
+
+      argument :spec, :string do
+        description @spec_doc
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        with_context(context, "delete_spec", fn tenant_id, actor ->
+          with {:ok, view} <- view_of(tenant_id, actor, input.arguments.spec),
+               :ok <- library(Library.delete(tenant_id, actor, view.spec.id)) do
+            {:ok, %{deleted: true, spec_id: view.spec.id, name: view.spec.name}}
           end
         end)
       end
@@ -614,6 +660,7 @@ defmodule Alternera.Mcp.SpecTools do
              :remove_spec_flow,
              :save_spec_data,
              :remove_spec_data,
+             :delete_spec,
              :link_scenario_test,
              :unlink_scenario_test,
              :undo_spec_change
@@ -628,7 +675,7 @@ defmodule Alternera.Mcp.SpecTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   # `Specs.Library` logged the error; the caller gets it as a sentence.

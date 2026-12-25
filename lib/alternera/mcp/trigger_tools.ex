@@ -10,17 +10,34 @@ defmodule Alternera.Mcp.TriggerTools do
   whether triggers run on this installation.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers
   alias Alternera.Pipelines.Triggers.Lease
 
   @fields Trigger.writable_fields()
+
+  json_api do
+    type "pipeline-trigger"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/pipeline-triggers", :list_pipeline_triggers
+      route :post, "/pipeline-triggers", :save_pipeline_trigger
+      route :get, "/pipeline-triggers/:trigger_id", :get_pipeline_trigger
+      route :delete, "/pipeline-triggers/:trigger_id", :delete_pipeline_trigger
+      route :post, "/pipeline-triggers/:trigger_id/run", :run_pipeline_trigger_now
+    end
+  end
 
   actions do
     action :list_pipeline_triggers, :map do
@@ -315,6 +332,6 @@ defmodule Alternera.Mcp.TriggerTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 end

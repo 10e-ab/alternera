@@ -22,12 +22,26 @@ defmodule Alternera.Mcp.TestExploreTools do
   environments' ids, and counts of the recorded executions per test.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Testing.Explore
   alias Alternera.Testing.Explore.Lint
 
   @max_limit 1_000
+
+  json_api do
+    type "test-exploration"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/tests/grep", :grep_tests
+      route :get, "/tests/references", :find_test_references
+      route :get, "/tests/lint", :lint_tests
+    end
+  end
 
   actions do
     action :grep_tests, :map do

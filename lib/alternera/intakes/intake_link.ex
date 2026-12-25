@@ -18,7 +18,8 @@ defmodule Alternera.Intakes.IntakeLink do
     otp_app: :alternera,
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @kinds [:pipeline, :api_definition, :reverse_site, :client, :intake]
 
@@ -40,8 +41,26 @@ defmodule Alternera.Intakes.IntakeLink do
     end
   end
 
+  json_api do
+    type "request_link"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/request-links"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "What came of the requests: pipelines, API definitions, reverse sites, clients, other requests."
+      prepare build(sort: [inserted_at: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -115,6 +134,11 @@ defmodule Alternera.Intakes.IntakeLink do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent, parents: [{Alternera.Intakes.Intake, :intake_id}]},
+      on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -157,7 +181,7 @@ defmodule Alternera.Intakes.IntakeLink do
       description "The version of the request the object is built against: the request's version when it was linked, moved on when the builder brings it up to a newer one. Nil when it was linked before the first submit."
     end
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
   end
 
   relationships do

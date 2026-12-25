@@ -26,7 +26,10 @@ defmodule Alternera.Mcp.PipelinePerformanceTools do
   given instead.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Ash.Query
 
@@ -44,6 +47,17 @@ defmodule Alternera.Mcp.PipelinePerformanceTools do
   @follow_max 10
   @top 5
   @not_run ~w(skipped disabled)
+
+  json_api do
+    type "pipeline-performance"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/pipelines/performance", :get_pipeline_performance
+      route :get, "/http-exchanges/costly", :find_costly_exchanges
+      route :get, "/http-exchanges/:exchange_id/performance", :explain_exchange_performance
+    end
+  end
 
   actions do
     action :explain_exchange_performance, :map do

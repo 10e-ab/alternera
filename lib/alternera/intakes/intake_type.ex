@@ -17,7 +17,10 @@ defmodule Alternera.Intakes.IntakeType do
     otp_app: :alternera,
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
+
+  alias Alternera.Intakes.Types
 
   @fields [:key, :name, :description]
 
@@ -33,8 +36,39 @@ defmodule Alternera.Intakes.IntakeType do
     end
   end
 
+  json_api do
+    type "request_type"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/request-types"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's request types, archived ones included."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [name: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      # The shipped types are copied to a tenant the first time they are
+      # listed, here as on the pages and by the tools.
+      prepare before_action(fn query, _context ->
+                _ = Types.ensure_defaults(query.tenant)
+                query
+              end)
+
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -156,7 +190,8 @@ defmodule Alternera.Intakes.IntakeType do
       description "When the type was archived; nil while new intakes may use it."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

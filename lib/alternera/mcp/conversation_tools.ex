@@ -14,7 +14,10 @@ defmodule Alternera.Mcp.ConversationTools do
   marked as the assistant's and its page as drafted.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -23,9 +26,24 @@ defmodule Alternera.Mcp.ConversationTools do
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
 
   @on_doc "request, system or person"
   @members [:tenant_admin, :developer, :log_viewer]
+
+  json_api do
+    type "conversation-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/messages/search", :list_messages
+      route :post, "/messages", :add_message
+      route :post, "/messages/:message/suggestions", :suggest_answers
+      route :get, "/documents/search", :list_documents
+      route :get, "/documents/:document/content", :read_document
+      route :post, "/documents/pages", :write_page
+    end
+  end
 
   actions do
     action :list_messages, :map do
@@ -213,7 +231,7 @@ defmodule Alternera.Mcp.ConversationTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

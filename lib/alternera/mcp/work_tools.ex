@@ -21,7 +21,10 @@ defmodule Alternera.Mcp.WorkTools do
   Each tool runs as the key's user under the records' policies.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -32,11 +35,32 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
 
   @members [:tenant_admin, :developer, :log_viewer]
   @sections ~w(request systems technical files)
+
+  json_api do
+    type "task-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/tasks/search", :list_tasks
+      route :post, "/tasks", :add_task
+      route :patch, "/tasks/:task", :update_task
+      route :post, "/tasks/:task/start", :start_task
+      route :post, "/tasks/:task/finish", :finish_task
+      route :get, "/pipeline-changes", :list_pipeline_changes
+      route :post, "/tasks/:task/pipeline-changes", :link_pipeline_change
+
+      route :delete, "/tasks/:task/pipeline-changes", :unlink_pipeline_change,
+        query_params: [:pipeline, :from, :to]
+
+      route :post, "/requests/:request/plan", :plan_request
+    end
+  end
 
   actions do
     action :list_tasks, :map do
@@ -405,7 +429,7 @@ defmodule Alternera.Mcp.WorkTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

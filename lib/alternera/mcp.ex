@@ -34,7 +34,7 @@ defmodule Alternera.Mcp do
     exports: :all
 
   use Ash.Domain,
-    extensions: [AshAi],
+    extensions: [AshAi, AshJsonApi.Domain],
     validate_config_inclusion?: false
 
   alias Alternera.Mcp.PipelineGuide
@@ -1441,6 +1441,10 @@ defmodule Alternera.Mcp do
       description "Create a spec, or bring one up to a document of topics and scenarios; its links stay."
     end
 
+    tool :delete_spec, Alternera.Mcp.SpecTools, :delete_spec do
+      description "Delete a spec with its scenarios and links."
+    end
+
     tool :save_spec_scenario, Alternera.Mcp.SpecTools, :save_spec_scenario do
       description "Add a scenario to a spec, or change one: its sentence, Given, When, Then, topic or place."
     end
@@ -1554,6 +1558,10 @@ defmodule Alternera.Mcp do
 
     tool :update_request, Alternera.Mcp.IntakeTools, :update_request do
       description "Fill in or change a request, written at once (a coming change with starts_on): merge answers and see which required fields are missing. Never submits."
+    end
+
+    tool :delete_request, Alternera.Mcp.IntakeTools, :delete_request do
+      description "Delete a request with its conversation, documents and tasks."
     end
 
     tool :submit_request, Alternera.Mcp.IntakeTools, :submit_request do
@@ -2766,6 +2774,10 @@ defmodule Alternera.Mcp do
 
     tool :export_test, Alternera.Mcp.VersionTools, :export_test do
       description "Export a single test as YAML."
+    end
+
+    tool :export_record, Alternera.Mcp.VersionTools, :export_record do
+      description "Export one recipe, schema, API definition, spec, request, system or person."
     end
 
     tool :export_pipeline, Alternera.Mcp.VersionTools, :export_pipeline do

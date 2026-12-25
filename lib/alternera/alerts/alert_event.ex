@@ -10,7 +10,8 @@ defmodule Alternera.Alerts.AlertEvent do
     otp_app: :alternera,
     domain: Alternera.Alerts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
 
@@ -28,8 +29,26 @@ defmodule Alternera.Alerts.AlertEvent do
     end
   end
 
+  json_api do
+    type "alert_event"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/alert-events"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The timeline of the alerts, the oldest first."
+      prepare build(sort: [at: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :add do
       primary? true

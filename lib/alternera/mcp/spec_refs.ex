@@ -4,9 +4,8 @@ defmodule Alternera.Mcp.SpecRefs do
   system, a pipeline, an API definition or a pipeline test, by id or by
   name, found within the tenant as the acting user.
 
-  An id wins. A name is matched exactly, then ignoring case; a system
-  also by its key. A name that fits several is refused with their ids,
-  never guessed at.
+  `RecordRef` says how a name is matched; a system is also found by its
+  key.
   """
 
   require Ash.Query
@@ -15,11 +14,9 @@ defmodule Alternera.Mcp.SpecRefs do
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.RecordRef
   alias Alternera.Specs.Spec
   alias Alternera.Testing.PipelineTest
-
-  @typedoc "A row to choose among: an id, a name and for a system its key."
-  @type row :: %{required(:id) => String.t(), required(:name) => term(), optional(:key) => term()}
 
   @doc "The id of the tenant's spec `value` names."
   @spec spec(String.t(), term(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
@@ -51,41 +48,12 @@ defmodule Alternera.Mcp.SpecRefs do
          do: {:ok, row.id}
   end
 
-  @doc """
-  The one of `rows` that `value` names: by id, else by exact name or key,
-  else by name or key ignoring case. An error in words when none or
-  several fit.
-  """
-  @spec pick([row()], String.t(), String.t()) :: {:ok, row()} | {:error, String.t()}
+  @doc "`RecordRef.pick/3`, its refusal as the sentence a tool answers."
+  @spec pick([RecordRef.row()], String.t(), String.t()) ::
+          {:ok, RecordRef.row()} | {:error, String.t()}
   def pick(rows, value, what) do
-    value = String.trim(value)
-    folded = String.downcase(value)
-
-    [
-      &(to_string(&1.id) == folded),
-      &(value in names(&1)),
-      &(folded in Enum.map(names(&1), fn name -> String.downcase(name) end))
-    ]
-    |> Enum.find_value([], fn match ->
-      case Enum.filter(rows, match) do
-        [] -> nil
-        found -> found
-      end
-    end)
-    |> one(value, what)
+    with {:error, {_reason, message}} <- RecordRef.pick(rows, value, what), do: {:error, message}
   end
-
-  defp one([row], _value, _what), do: {:ok, row}
-  defp one([], value, what), do: {:error, "No #{what} has the id or name #{inspect(value)}"}
-
-  defp one(rows, value, what) do
-    {:error,
-     "#{length(rows)} #{what}s are named #{inspect(value)}: name one by its id (" <>
-       Enum.map_join(rows, ", ", &to_string(&1.id)) <> ")"}
-  end
-
-  defp names(row),
-    do: for(key <- [:name, :key], value = Map.get(row, key), do: to_string(value))
 
   defp word(:system), do: "system"
   defp word(:pipeline), do: "pipeline"

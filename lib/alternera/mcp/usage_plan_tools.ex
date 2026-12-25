@@ -5,13 +5,17 @@ defmodule Alternera.Mcp.UsagePlanTools do
   client, trusted issuer and reverse site tools.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
   alias Alternera.Proxy.ClientLimits
 
   @limit_fields UsagePlan.limit_fields()
@@ -21,6 +25,20 @@ defmodule Alternera.Mcp.UsagePlanTools do
   reads it: client:<client_id>, subject:<trusted_issuer_id>:<subject>, or
   address:<ip> for an anonymous one.
   """
+
+  json_api do
+    type "usage-plan"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/usage-plans", :list_usage_plans
+      route :post, "/usage-plans", :create_usage_plan
+      route :patch, "/usage-plans/:usage_plan_id", :update_usage_plan
+      route :delete, "/usage-plans/:usage_plan_id", :delete_usage_plan
+      route :get, "/client-usage", :get_client_usage
+      route :post, "/client-usage/reset", :reset_client_usage
+    end
+  end
 
   actions do
     action :list_usage_plans, :map do
@@ -277,7 +295,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   # An argument left out is not in `arguments`; an explicit null is left

@@ -28,11 +28,27 @@ defmodule Alternera.Mcp.TestRefactorTools do
   `updated_at`.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Mcp.TestChangePlans
   alias Alternera.Mcp.TestChangeSet
   alias Alternera.Mcp.TestReplay
+
+  json_api do
+    type "test-change-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :post, "/tests/changes", :save_test_changes
+      route :post, "/tests/changes/check", :check_test_changes
+      route :post, "/tests/changes/rename", :rename_in_tests
+      route :post, "/tests/changes/replace", :replace_in_tests
+      route :post, "/tests/changes/replay", :replay_test_changes
+    end
+  end
 
   actions do
     action :check_test_changes, :map do

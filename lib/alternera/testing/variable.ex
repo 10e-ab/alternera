@@ -218,9 +218,14 @@ defmodule Alternera.Testing.Variable do
     end
 
     read :api_read do
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [key: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
@@ -369,7 +374,8 @@ defmodule Alternera.Testing.Variable do
       description "Whether this variable is available in all environments"
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

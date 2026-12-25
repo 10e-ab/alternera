@@ -126,6 +126,7 @@ defmodule Alternera.Pipelines.ApiDefinition do
       :base_path,
       :labels,
       :revision,
+      :changed_at,
       :updated_at
     ]
   end
@@ -145,7 +146,7 @@ defmodule Alternera.Pipelines.ApiDefinition do
       allow_nil?: true
     )
 
-    ignore_attributes([:inserted_at, :updated_at])
+    ignore_attributes([:inserted_at, :updated_at, :changed_at])
   end
 
   @doc """
@@ -184,9 +185,14 @@ defmodule Alternera.Pipelines.ApiDefinition do
 
     # The JSON:API index: paginated, as every collection route is.
     read :api_read do
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [name: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :changed_at}
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
@@ -446,7 +452,20 @@ defmodule Alternera.Pipelines.ApiDefinition do
                     "the reverse site, the base path or the namespace."
     end
 
-    timestamps()
+    # When the record or a part of it last changed (`Changes.TouchParent`);
+    # `updated_at` is the record's own row alone, and a save checks it.
+    attribute :changed_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      writable? false
+      default &DateTime.utc_now/0
+      update_default &DateTime.utc_now/0
+      match_other_defaults? true
+      description "When the record or a part of it last changed: an example or a release."
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -439,7 +439,7 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
     assert preview.summary.conversation_files == %{create: 0, update: 1, skip: 1}
     assert preview.summary.conversation_messages == %{create: 1, update: 0, skip: 3}
 
-    assert [%{action: :update, name: "file ERP runbook"}] =
+    assert [%{action: :update, name: "ERP runbook"}] =
              Enum.filter(preview.changes, &(&1.resource_type == "file"))
 
     {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)

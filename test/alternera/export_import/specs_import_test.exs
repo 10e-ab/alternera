@@ -221,7 +221,12 @@ defmodule Alternera.ExportImport.SpecsImportTest do
     assert preview.summary.specs == %{create: 1, update: 0, skip: 0}
     assert results.specs.created == 1
     assert results.specs.warnings == []
-    assert Enum.any?(preview.changes, &(&1.resource_type == "spec" and &1.action == :create))
+
+    assert Enum.any?(
+             preview.changes,
+             &match?(%{resource_type: "spec", action: :create, name: "Sales" <> _}, &1)
+           )
+
     assert :specs in preview.work_groups
 
     view = view!(ctx.target, ctx.target_admin)
@@ -749,7 +754,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       |> Ash.run_action()
     end
 
-    test "export_all carries the specs, and the import tools take include_specs", ctx do
+    test "export_all carries the specs, and the import tools leave out a group named", ctx do
       source_key = TestHelpers.member_with_key(ctx.source, :tenant_admin)
       target_key = TestHelpers.member_with_key(ctx.target, :tenant_admin)
 
@@ -757,10 +762,25 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       {:ok, contents} = Archive.extract_archive(Base.decode64!(data))
       assert [%{"name" => "Sales quotations"}] = contents.specs
 
-      args = %{data: data, mode: "create_only", include_settings: false}
+      args = %{data: data, mode: "create_only", leave_out_groups: ["settings"]}
 
       assert {:ok, without} =
-               run(:import_validate, Map.put(args, :include_specs, false), ctx.target, target_key)
+               run(
+                 :import_validate,
+                 %{args | leave_out_groups: ["settings", "specs"]},
+                 ctx.target,
+                 target_key
+               )
+
+      assert {:error, error} =
+               run(
+                 :import_validate,
+                 %{args | leave_out_groups: ["proxy_users"]},
+                 ctx.target,
+                 target_key
+               )
+
+      assert inspect(error) =~ "proxy_users"
 
       refute Map.has_key?(without.summary, :specs)
 

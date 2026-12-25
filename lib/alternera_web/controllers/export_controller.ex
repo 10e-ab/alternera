@@ -3,58 +3,56 @@ defmodule AlterneraWeb.ExportController do
 
   require Logger
 
-  require Ash.Query
-
-  alias Alternera.Accounts.EffectiveRole
-
   alias Alternera.ExportImport.{
     AlertRecords,
     Archive,
     ConversationRecords,
     Exporter,
     IntakeRecords,
+    Picks,
     ResourceRecords,
     SpecRecords,
-    StepFiles,
     TenantResources,
     WorkRecords
   }
 
-  alias Alternera.Intakes.Intake
-  alias Alternera.Landscape.ExternalSystem
-  alias Alternera.Landscape.Person
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Recipes
   alias Alternera.Pipelines.Schema
-  alias Alternera.Specs.Spec
   alias Alternera.Testing.Test, as: TestResource
-  alias Alternera.Testing.TestMasking
 
   plug AlterneraWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests"
 
   # API-authenticated actions (tenant API key auth handled by pipeline)
 
   @doc """
-  Export a single test as YAML, masked
-  (`Alternera.Testing.TestMasking.mask/2`) for an actor who may not see
-  this tenant's recorded data unmasked (`Alternera.MaskingAccess`).
+  Export one record (`ExportImport.Picks.record/4`), `id` its id or its
+  name: YAML for a pipeline, test, recipe, schema, API definition or spec,
+  ZIP for a request, system or person. The route names the `kind`.
+
+  A name no record has, or one the actor may not read, is a 404; a name
+  several have is a 422 that lists their ids.
   """
-  def export_test(conn, %{"tenant_id" => tenant_id, "id" => test_id}) do
-    actor = get_actor(conn)
+  def export_record(conn, %{"tenant_id" => tenant_id, "id" => ref}) do
+    kind = conn.private.export_kind
 
-    case Ash.get(TestResource, test_id, actor: actor, tenant: tenant_id) do
-      {:ok, test} ->
-        scope = MaskingAccess.scope(actor, tenant_id)
-        masked_test = mask_test(test, scope)
-        yaml = masked_test |> Exporter.export_test(scope: scope) |> Exporter.to_yaml()
-        send_yaml(conn, yaml, "test-#{sanitize(test.name)}.yaml")
+    case Picks.record(tenant_id, get_actor(conn), kind, ref) do
+      {:ok, {:yaml, name, yaml}} ->
+        send_yaml(conn, yaml, "#{file_word(kind)}-#{sanitize(name)}.yaml")
 
-      {:error, _} ->
-        conn |> put_status(404) |> json(%{error: "Test not found"})
+      {:ok, {:zip, name, zip}} ->
+        send_zip(conn, zip, "#{file_word(kind)}-#{sanitize(name)}.zip")
+
+      {:error, reason} ->
+        refuse(conn, tenant_id, reason)
     end
   end
+
+  defp file_word("people"), do: "person"
+  defp file_word("api_definitions"), do: "api-definition"
+  defp file_word(kind), do: String.trim_trailing(kind, "s")
 
   @doc """
   Export all tests as ZIP (no settings.yaml: importing it leaves tenant
@@ -75,31 +73,6 @@ defmodule AlterneraWeb.ExportController do
       {:error, error} ->
         Logger.error("Failed to export tests for tenant #{tenant_id}: #{inspect(error)}")
         conn |> put_status(500) |> json(%{error: "Failed to load data for export"})
-    end
-  end
-
-  @doc "Export a single pipeline as YAML."
-  def export_pipeline(conn, %{"tenant_id" => tenant_id, "id" => pipeline_id}) do
-    actor = get_actor(conn)
-
-    case Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
-      {:ok, pipeline} ->
-        # Its tests hold recorded values: masked as a test's export is.
-        scope = MaskingAccess.scope(actor, tenant_id)
-
-        exported = Exporter.export_pipeline(pipeline, nil, nil, scope: scope, triggers: :read)
-
-        yaml =
-          exported
-          |> Exporter.with_requires(Exporter.with_triggers([pipeline], [exported]), tenant_id)
-          |> StepFiles.put_files([pipeline], tenant_id)
-          |> Exporter.to_yaml()
-
-        send_yaml(conn, yaml, "pipeline-#{sanitize(pipeline.name)}.yaml")
-
-      {:error, error} ->
-        Logger.warning("Pipeline export: #{pipeline_id} not readable: #{inspect(error)}")
-        conn |> put_status(404) |> json(%{error: "Pipeline not found"})
     end
   end
 
@@ -169,8 +142,8 @@ defmodule AlterneraWeb.ExportController do
            ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
          {:ok, resources} <-
            TenantResources.export(tenant_id,
-             clients: reads_clients?(actor, tenant_id),
-             trusted_issuers: reads_trusted_issuers?(actor, tenant_id)
+             clients: Picks.reads_clients?(actor, tenant_id),
+             trusted_issuers: Picks.reads_trusted_issuers?(actor, tenant_id)
            ),
          {:ok, records} <- ResourceRecords.export(tenant_id),
          {:ok, intake_records} <- IntakeRecords.export(tenant_id, requests: true),
@@ -189,7 +162,7 @@ defmodule AlterneraWeb.ExportController do
         recipes: recipes,
         schemas: schemas,
         api_definitions: definitions,
-        clients: reads_clients?(actor, tenant_id),
+        clients: Picks.reads_clients?(actor, tenant_id),
         tenant_resources: resources,
         resource_records: records,
         intake_records: intake_records
@@ -202,248 +175,76 @@ defmodule AlterneraWeb.ExportController do
     end
   end
 
-  # The groups the Export page ticks as a whole (`groups[]`), by the name
-  # it posts: `TenantResources`' groups, the resource packages' records,
-  # every request type, the alerts with their Solved before entries, and
-  # the alert rules' settings.
-  @resource_groups %{
-    "environments" => :environments,
-    "variables" => :tenant_variables,
-    "usage_plans" => :usage_plans,
-    "trusted_issuers" => :trusted_issuers,
-    "reverse_sites" => :reverse_sites,
-    "clients" => :clients,
-    "dismissed_hosts" => :dismissed_hosts
-  }
-  @selection_groups Map.keys(@resource_groups) ++
-                      ~w(resources request_types other_tasks alerts alert_rules)
-
   @doc """
-  Export what the Export page (`ExportLive`) ticked as ZIP: the pipelines,
-  tests, recipes, registry schemas and API definitions by id
-  (`pipelines[]`, `tests[]`, `recipes[]`, `schemas[]`,
-  `api_definitions[]`), the
-  settings sections by name (`settings[]`; none writes no
-  `settings.yaml`), and `variable_values=false` to leave the plain
-  variables' values out of `requires`. Each is read as the actor may read
-  it: an id the actor cannot read, or that is not this tenant's, is not
-  exported. The tests are masked as Export all masks them. The page
-  already added the pipelines the ticked ones call; nothing is added here.
+  Export chosen records as ZIP (`ExportImport.Picks`), the body a JSON
+  object: `pipelines`, `tests`, `recipes`, `schemas`, `api_definitions`,
+  `specs`, `requests`, `systems` and `people`, each a list of ids or names;
+  `groups`, the groups exported whole (`Picks.groups/0`); `settings`, the
+  tenant settings' sections, or `true` for all of them; `variable_values:
+  false` to leave the plain variables' values out of `requires`; and
+  `linked_pipelines: false` to leave out the pipelines the chosen ones call
+  and the chosen requests link to.
 
-  The requests, systems and people travel by id too (`requests[]`,
-  `systems[]`, `people[]`), each with what belongs to it and nothing
-  else: a request with its conversation, documents, tasks and its request
-  type (`IntakeRecords.export/2`, `ConversationRecords.export/2` and
-  `WorkRecords.export/2` with `only:`), a system with its conversation,
-  documents and the tasks set on the system itself, a person with their
-  conversation and documents. A task, message or document on a record
-  that is not ticked is not exported.
-
-  The specs travel by id as well (`specs[]`), each with its scenarios,
-  its links and the tests that prove its scenarios, all by name
-  (`SpecRecords.export/2` with `only:`); what a spec links to is exported
-  only when it is ticked itself.
-
-  `groups[]` names the groups exported whole, gathered as Export all
-  gathers them: `environments`, `variables`, `usage_plans`,
-  `trusted_issuers` (only for a tenant admin, as the clients' JWT
-  subjects), `reverse_sites`, `clients`
-  (only for an actor who may read them), `dismissed_hosts`, `resources`
-  (the resource packages' records), `request_types` (every type),
-  `other_tasks` (the tasks on neither a request nor a system),
-  `alerts` (the alerts and Solved before entries) and `alert_rules`. A
-  name that is none of these is ignored.
+  Unlike the Export page's form, it refuses what it cannot follow: 400 for
+  a key, group or section that does not exist and for an empty selection,
+  404 for a record that is not found, 422 for a name several records have,
+  403 for a group the role may not read.
   """
-  def export_selection(conn, %{"tenant_id" => tenant_id} = params) do
+  def export_selection(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
-    ids = fn key -> params |> Map.get(key, []) |> List.wrap() |> Enum.filter(&is_binary/1) end
-    groups = Enum.filter(ids.("groups"), &(&1 in @selection_groups))
+
+    case Picks.resolve(tenant_id, actor, conn.body_params) do
+      {:ok, picks} -> send_picks(conn, tenant_id, picks)
+      {:error, reason} -> refuse(conn, tenant_id, reason)
+    end
+  end
+
+  defp send_picks(conn, tenant_id, picks) do
+    actor = get_actor(conn)
 
     with {:ok, tenant} <- Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: actor),
-         {:ok, pipelines} <- read_ids(Pipeline, ids.("pipelines"), actor, tenant_id),
-         {:ok, tests} <- read_ids(TestResource, ids.("tests"), actor, tenant_id),
-         {:ok, recipes} <- selected_recipes(tenant_id, ids.("recipes")),
-         {:ok, schemas} <- read_ids(Schema, ids.("schemas"), actor, tenant_id),
-         {:ok, definitions} <-
-           read_ids(ApiDefinition, ids.("api_definitions"), actor, tenant_id),
-         {:ok, requests} <-
-           read_ids(Ash.Query.select(Intake, [:id]), ids.("requests"), actor, tenant_id),
-         {:ok, systems} <-
-           read_ids(
-             Ash.Query.select(ExternalSystem, [:id, :key]),
-             ids.("systems"),
-             actor,
-             tenant_id
-           ),
-         {:ok, people} <-
-           read_ids(Ash.Query.select(Person, [:id, :name]), ids.("people"), actor, tenant_id),
-         {:ok, resources} <- selected_resources(tenant_id, groups, systems, people, actor),
-         {:ok, records} <- selected_records(tenant_id, groups),
-         {:ok, intake_records} <- selected_requests(tenant_id, groups, requests),
-         {:ok, conversations} <-
-           selected_conversations(tenant_id, requests, systems, people, groups),
-         {:ok, alerts} <- selected_alerts(tenant_id, groups),
-         {:ok, specs} <- read_ids(Ash.Query.select(Spec, [:id]), ids.("specs"), actor, tenant_id),
-         {:ok, spec_records} <- selected_specs(tenant_id, specs) do
-      sections = ids.("settings")
-      scope = MaskingAccess.scope(actor, tenant_id)
-
-      opts = [
-        scope: scope,
-        recipes: recipes,
-        schemas: schemas,
-        api_definitions: definitions,
-        clients: reads_clients?(actor, tenant_id),
-        include_settings: sections != [],
-        settings_sections: sections,
-        variable_values: params["variable_values"] != "false",
-        tenant_resources: resources,
-        resource_records: records,
-        intake_records:
-          intake_records
-          |> Map.merge(conversations)
-          |> Map.merge(alerts)
-          |> Map.merge(spec_records)
-      ]
-
-      tests |> Archive.create_archive(pipelines, tenant, opts) |> send_archive(conn, tenant)
+         {:ok, zip} <- Picks.export(tenant_id, actor, picks) do
+      send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
     else
-      {:error, error} ->
-        Logger.error("Failed to export a selection for tenant #{tenant_id}: #{inspect(error)}")
-        conn |> put_status(500) |> json(%{error: "Failed to load data for export"})
+      {:error, reason} -> refuse(conn, tenant_id, reason)
     end
   end
 
-  # The ticked groups of `TenantResources`, with the ticked systems (by
-  # key) and people (by name, each unique in a tenant). The export reads
-  # without policies, so the clients go in only for an actor who may read
-  # them, and the systems and people are the ones read as the actor.
-  defp selected_resources(tenant_id, groups, systems, people, actor) do
-    picked = for name <- groups, group = @resource_groups[name], do: group
+  @statuses %{invalid: 400, forbidden: 403, not_found: 404, ambiguous: 422, too_large: 422}
 
-    if picked == [] and systems == [] and people == [] do
-      {:ok, %{}}
-    else
-      clients = :clients in picked and reads_clients?(actor, tenant_id)
-      keys = MapSet.new(systems, & &1.key)
-      names = MapSet.new(people, & &1.name)
-
-      with {:ok, resources} <-
-             TenantResources.export(tenant_id,
-               clients: clients,
-               trusted_issuers: reads_trusted_issuers?(actor, tenant_id)
-             ) do
-        {:ok,
-         resources
-         |> Map.take(picked)
-         |> Map.put(:systems, Enum.filter(resources.systems, &(&1["key"] in keys)))
-         |> Map.put(:people, Enum.filter(resources.people, &(&1["name"] in names)))}
-      end
-    end
+  defp refuse(conn, tenant_id, {reason, message}) when is_map_key(@statuses, reason) do
+    Logger.warning("Export refused for tenant #{tenant_id} (#{conn.request_path}): #{message}")
+    conn |> put_status(@statuses[reason]) |> json(%{error: message})
   end
 
-  defp selected_records(tenant_id, groups) do
-    if "resources" in groups, do: ResourceRecords.export(tenant_id), else: {:ok, []}
-  end
+  defp refuse(conn, tenant_id, error) do
+    Logger.error(
+      "Export failed for tenant #{tenant_id} (#{conn.request_path}): #{inspect(error)}"
+    )
 
-  # The ticked requests, and their request types: every type when the
-  # group is ticked, else the types of the ticked requests, since the
-  # import refuses a request whose type the target lacks.
-  defp selected_requests(tenant_id, groups, requests) do
-    all_types = "request_types" in groups
-
-    if requests == [] and not all_types do
-      {:ok, %{}}
-    else
-      only = Enum.map(requests, & &1.id)
-
-      with {:ok, records} <- IntakeRecords.export(tenant_id, requests: true, only: only) do
-        used = MapSet.new(records.requests, & &1["type"])
-
-        {:ok,
-         if(all_types,
-           do: records,
-           else:
-             Map.update!(records, :request_types, &Enum.filter(&1, fn t -> t["key"] in used end))
-         )}
-      end
-    end
-  end
-
-  # What belongs to the ticked requests, systems and people: their
-  # conversations and documents, and the tasks of the requests and of the
-  # systems themselves.
-  # The tasks on neither travel with the Other tasks group.
-  defp selected_conversations(tenant_id, requests, systems, people, groups) do
-    other? = "other_tasks" in groups
-
-    if requests == [] and systems == [] and people == [] and not other? do
-      {:ok, %{}}
-    else
-      selected_conversations(tenant_id, requests, systems, people, other?, :read)
-    end
-  end
-
-  defp selected_conversations(tenant_id, requests, systems, people, other?, :read) do
-    ids = fn records -> Enum.map(records, & &1.id) end
-
-    only = %{
-      requests: ids.(requests),
-      systems: ids.(systems),
-      people: ids.(people),
-      other: other?
-    }
-
-    with {:ok, conversations} <- ConversationRecords.export(tenant_id, only: only),
-         {:ok, tasks} <- WorkRecords.export(tenant_id, only: only) do
-      {:ok, Map.merge(conversations, tasks)}
-    end
-  end
-
-  # The alerts with their Solved before entries, and the rules' settings,
-  # each only when ticked.
-  defp selected_alerts(tenant_id, groups) do
-    alerts? = "alerts" in groups
-    rules? = "alert_rules" in groups
-
-    if alerts? or rules? do
-      with {:ok, records} <- AlertRecords.export(tenant_id, alerts: alerts?) do
-        {:ok, if(rules?, do: records, else: Map.delete(records, :alert_rules))}
-      end
-    else
-      {:ok, %{}}
-    end
-  end
-
-  # The ticked specs, read as the actor above.
-  defp selected_specs(_tenant_id, []), do: {:ok, %{}}
-
-  defp selected_specs(tenant_id, specs),
-    do: SpecRecords.export(tenant_id, only: Enum.map(specs, & &1.id))
-
-  defp read_ids(_resource, [], _actor, _tenant_id), do: {:ok, []}
-
-  defp read_ids(resource, ids, actor, tenant_id) do
-    # A text that is no UUID names no record.
-    valid = Enum.filter(ids, &match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
-
-    resource
-    |> Ash.Query.filter(id in ^valid)
-    |> Ash.read(actor: actor, tenant: tenant_id)
-  end
-
-  defp selected_recipes(_tenant_id, []), do: {:ok, []}
-
-  defp selected_recipes(tenant_id, ids) do
-    with {:ok, recipes} <- Recipes.list(tenant_id) do
-      {:ok, Enum.filter(recipes, &(to_string(&1.id) in ids))}
-    end
+    conn |> put_status(500) |> json(%{error: "Failed to load data for export"})
   end
 
   # Browser-authenticated actions (use current_user from session)
 
+  @doc """
+  Export what the Export page (`ExportLive`) ticked as ZIP: ids by kind
+  (`pipelines[]`, `requests[]`, …), `groups[]`, `settings[]` and
+  `variable_values=false`. The page already added the pipelines the ticked
+  ones call, and showed which records there are, so an id that names
+  nothing is left out rather than refused.
+  """
   def export_selection_browser(conn, params) do
-    export_selection(conn, Map.put(params, "tenant_id", get_tenant_id(conn)))
+    tenant_id = get_tenant_id(conn)
+
+    picks =
+      Map.new(Picks.kinds() ++ ["groups", "settings"], fn key ->
+        {key, params |> Map.get(key, []) |> List.wrap() |> Enum.filter(&is_binary/1)}
+      end)
+
+    picks = Map.put(picks, "variable_values", params["variable_values"] != "false")
+
+    send_picks(conn, tenant_id, picks)
   end
 
   def export_all_browser(conn, params) do
@@ -455,7 +256,7 @@ defmodule AlterneraWeb.ExportController do
   end
 
   def export_test_browser(conn, %{"id" => id}) do
-    export_test(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
+    export_record(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
   end
 
   def export_pipelines_browser(conn, _params) do
@@ -463,7 +264,7 @@ defmodule AlterneraWeb.ExportController do
   end
 
   def export_pipeline_browser(conn, %{"id" => id}) do
-    export_pipeline(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
+    export_record(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
   end
 
   def export_settings_browser(conn, _params) do
@@ -471,9 +272,6 @@ defmodule AlterneraWeb.ExportController do
   end
 
   defp get_actor(conn), do: conn.assigns.current_user
-
-  defp mask_test(test, :unmasked), do: test
-  defp mask_test(test, scope), do: TestMasking.mask(test, scope)
 
   defp get_tenant_id(conn) do
     conn.params["tenant_id"] || conn.assigns.current_user.current_tenant_id
@@ -525,15 +323,4 @@ defmodule AlterneraWeb.ExportController do
     |> String.replace(~r/[^\w\-.]/, "_")
     |> String.downcase()
   end
-
-  # `TenantResources.export/2` reads without policies: the clients go
-  # in only for an actor their own read policy admits
-  # (`Accounts.Client`: tenant_admin or developer).
-  defp reads_clients?(actor, tenant_id),
-    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :developer])
-
-  # The trusted issuers and the clients' JWT subjects likewise, for a
-  # tenant admin alone (`Accounts.TrustedIssuer`, `Accounts.ClientJwtSubject`).
-  defp reads_trusted_issuers?(actor, tenant_id),
-    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin])
 end

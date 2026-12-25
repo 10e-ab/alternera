@@ -3,9 +3,13 @@ defmodule Alternera.Mcp.VersionTools do
   MCP tools for version history, export, and import operations.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.EffectiveRole
+  alias Alternera.Licensing.FeatureNotLicensed
 
   alias Alternera.ExportImport.{
     AlertRecords,
@@ -14,6 +18,7 @@ defmodule Alternera.Mcp.VersionTools do
     Exporter,
     Importer,
     IntakeRecords,
+    Picks,
     ResourceRecords,
     SpecRecords,
     StepFiles,
@@ -34,11 +39,28 @@ defmodule Alternera.Mcp.VersionTools do
   require Logger
 
   # Shared by import_validate and import_apply, so the two read alike.
+  @leave_out_groups "Groups of the file not to import: " <>
+                      Enum.map_join(Importer.groups(), ", ", &to_string/1) <>
+                      ". Empty imports whatever the file holds"
   @leave_out_schemas "Names of the file's registry schemas not to import; a preview still " <>
                        "lists each, marked left_out. A pipeline or definition referring to " <>
                        "one then needs the tenant to have it"
   @leave_out_api_definitions "Names of the file's API definitions not to import; a preview " <>
                                "still lists each, marked left_out"
+
+  @record_kinds ~w(recipes schemas api_definitions specs requests systems people)
+
+  json_api do
+    type "version-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/schemas/:schema_id/versions", :list_schema_versions
+      route :get, "/api-definitions/:api_definition_id/versions", :list_api_definition_versions
+      route :get, "/settings/versions", :list_settings_versions
+      route :get, "/versions/compare", :compare_versions
+    end
+  end
 
   actions do
     action :list_test_versions, :map do
@@ -250,6 +272,43 @@ defmodule Alternera.Mcp.VersionTools do
       end
     end
 
+    action :export_record, :map do
+      description "Export one record on its own, for import_apply here or elsewhere: a recipe, schema, API definition or spec as YAML, a request, system or person as a base64 ZIP archive with its tasks, conversation and documents."
+
+      argument :kind, :string do
+        allow_nil? false
+        description "recipes, schemas, api_definitions, specs, requests, systems or people"
+      end
+
+      argument :record, :string do
+        allow_nil? false
+        description "Its id or its name"
+      end
+
+      run fn input, context ->
+        %{kind: kind, record: record} = input.arguments
+
+        if kind in @record_kinds do
+          case Picks.record(context.tenant, context.actor, kind, record) do
+            {:ok, {:yaml, name, yaml}} ->
+              {:ok, %{yaml: yaml, name: name}}
+
+            {:ok, {:zip, name, zip}} ->
+              {:ok, %{data: Base.encode64(zip), name: name}}
+
+            {:error, {_reason, message}} when is_binary(message) ->
+              {:error, message}
+
+            {:error, error} ->
+              Logger.error("MCP export_record failed: #{inspect(error)}")
+              {:error, "Could not export #{inspect(record)}"}
+          end
+        else
+          {:error, "Unknown kind #{inspect(kind)}: use one of #{Enum.join(@record_kinds, ", ")}"}
+        end
+      end
+    end
+
     action :export_pipeline, :map do
       description "Export a single pipeline as YAML. The uploaded files its steps pin (WebAssembly modules) are not in the text: files_left_out names them by digest, and export_all carries them."
 
@@ -398,59 +457,9 @@ defmodule Alternera.Mcp.VersionTools do
       end
 
       # The same choices as `import_apply`, so the preview is of that import.
-      # Absent means yes.
-      argument :include_tests, :boolean do
-        default true
-        description "Preview the tests the file contains (default true)"
-      end
-
-      argument :include_pipelines, :boolean do
-        default true
-        description "Preview the pipelines the file contains (default true)"
-      end
-
-      argument :include_settings, :boolean do
-        default true
-        description "Preview the tenant settings the file contains (default true)"
-      end
-
-      argument :include_recipes, :boolean do
-        default true
-        description "Preview the pipeline recipes the file contains (default true)"
-      end
-
-      argument :include_schemas, :boolean do
-        default true
-
-        description "Preview the registry schemas the file contains (default true); they are written before the pipelines that refer to them"
-      end
-
-      argument :include_api_definitions, :boolean do
-        default true
-
-        description "Preview the file's API definitions (default true)"
-      end
-
-      argument :include_resources, :boolean do
-        default true
-        description "Preview the file's resource records (default true)"
-      end
-
-      argument :include_alerts, :boolean do
-        default true
-        description "Preview the file's alerts and Solved before entries (default true)"
-      end
-
-      argument :include_alert_rules, :boolean do
-        default true
-
-        description "Preview the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
-      end
-
-      argument :include_specs, :boolean do
-        default true
-
-        description "Preview the file's specs with their scenarios, links and proving tests (default true). They are written only for a tenant admin or a developer; for anyone else they are skipped with a warning"
+      argument :leave_out_groups, {:array, :string} do
+        default []
+        description @leave_out_groups
       end
 
       argument :leave_out_schemas, {:array, :string} do
@@ -466,17 +475,13 @@ defmodule Alternera.Mcp.VersionTools do
       run fn input, context ->
         tenant_id = context.tenant
 
-        case Base.decode64(input.arguments.data) do
-          {:ok, data} ->
-            Importer.validate(
-              data,
-              tenant_id,
-              [mode: import_mode(input.arguments.mode), actor: Map.get(context, :actor)] ++
-                import_choices(input.arguments)
-            )
-
-          :error ->
-            {:error, "Invalid base64-encoded data"}
+        with {:ok, choices} <- import_choices(input.arguments),
+             {:ok, data} <- decode(input.arguments.data) do
+          Importer.validate(
+            data,
+            tenant_id,
+            [mode: import_mode(input.arguments.mode), actor: Map.get(context, :actor)] ++ choices
+          )
         end
       end
     end
@@ -497,59 +502,9 @@ defmodule Alternera.Mcp.VersionTools do
         default "create_only"
       end
 
-      # Absent means yes: apply whatever the file contains.
-      argument :include_tests, :boolean do
-        default true
-        description "Apply the tests the file contains (default true)"
-      end
-
-      argument :include_pipelines, :boolean do
-        default true
-        description "Apply the pipelines the file contains (default true)"
-      end
-
-      argument :include_settings, :boolean do
-        default true
-        description "Apply the tenant settings the file contains (default true)"
-      end
-
-      argument :include_recipes, :boolean do
-        default true
-        description "Apply the pipeline recipes the file contains (default true)"
-      end
-
-      argument :include_schemas, :boolean do
-        default true
-
-        description "Apply the registry schemas the file contains (default true); they are written before the pipelines that refer to them"
-      end
-
-      argument :include_api_definitions, :boolean do
-        default true
-
-        description "Apply the file's API definitions (default true)"
-      end
-
-      argument :include_resources, :boolean do
-        default true
-        description "Apply the file's resource records (default true)"
-      end
-
-      argument :include_alerts, :boolean do
-        default true
-        description "Apply the file's alerts and Solved before entries (default true)"
-      end
-
-      argument :include_alert_rules, :boolean do
-        default true
-
-        description "Apply the file's alert rules: the watched rules' settings and the own rules (default true). They are written only for a tenant admin; for anyone else they are skipped with a warning"
-      end
-
-      argument :include_specs, :boolean do
-        default true
-
-        description "Apply the file's specs with their scenarios, links and proving tests (default true). They are written only for a tenant admin or a developer; for anyone else they are skipped with a warning"
+      argument :leave_out_groups, {:array, :string} do
+        default []
+        description @leave_out_groups
       end
 
       argument :leave_out_schemas, {:array, :string} do
@@ -574,18 +529,14 @@ defmodule Alternera.Mcp.VersionTools do
         mode = import_mode(input.arguments.mode)
         actor = Map.get(context, :actor)
 
-        case Base.decode64(input.arguments.data) do
-          {:ok, data} ->
-            Importer.apply_import(
-              data,
-              tenant_id,
-              mode,
-              [actor: actor, variables: input.arguments[:variables]] ++
-                import_choices(input.arguments)
-            )
-
-          :error ->
-            {:error, "Invalid base64-encoded data"}
+        with {:ok, choices} <- import_choices(input.arguments),
+             {:ok, data} <- decode(input.arguments.data) do
+          Importer.apply_import(
+            data,
+            tenant_id,
+            mode,
+            [actor: actor, variables: input.arguments[:variables]] ++ choices
+          )
         end
       end
     end
@@ -610,6 +561,7 @@ defmodule Alternera.Mcp.VersionTools do
              :compare_versions,
              :export_test,
              :export_pipeline,
+             :export_record,
              :export_settings,
              :export_all,
              :import_validate
@@ -632,11 +584,29 @@ defmodule Alternera.Mcp.VersionTools do
   # What of the file an import takes, the same for `import_validate` and
   # `import_apply`: a preview made with other choices than the apply is of
   # another import.
-  @import_choices ~w(include_tests include_pipelines include_settings include_recipes
-                     include_schemas include_api_definitions include_resources include_alerts
-                     include_alert_rules include_specs leave_out_schemas leave_out_api_definitions)a
+  defp import_choices(arguments) do
+    groups = Importer.groups()
+    left_out = arguments.leave_out_groups || []
 
-  defp import_choices(arguments), do: Enum.map(@import_choices, &{&1, Map.get(arguments, &1)})
+    case Enum.uniq(left_out) -- Enum.map(groups, &to_string/1) do
+      [] ->
+        {:ok,
+         Enum.map(groups, &{:"include_#{&1}", to_string(&1) not in left_out}) ++
+           [
+             leave_out_schemas: arguments.leave_out_schemas,
+             leave_out_api_definitions: arguments.leave_out_api_definitions
+           ]}
+
+      unknown ->
+        {:error,
+         "Unknown group #{Enum.map_join(unknown, ", ", &inspect/1)} in leave_out_groups: " <>
+           "expected #{Enum.join(groups, ", ")}"}
+    end
+  end
+
+  defp decode(data) do
+    with :error <- Base.decode64(data), do: {:error, "Invalid base64-encoded data"}
+  end
 
   # Clients go into an export only for an actor their own read policy
   # admits (`Accounts.Client`: tenant_admin or developer), since
@@ -662,7 +632,11 @@ defmodule Alternera.Mcp.VersionTools do
   end
 
   defp version_history_unlicensed do
-    {:error, "feature_not_licensed: version history requires a PRO license"}
+    {:error,
+     FeatureNotLicensed.exception(
+       feature: :version_history,
+       sentence: "feature_not_licensed: version history requires a PRO license"
+     )}
   end
 
   # A test's versions hold what it stored, recorded values included: shown

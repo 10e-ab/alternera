@@ -17,7 +17,8 @@ defmodule Alternera.Intakes.IntakeEvent do
     otp_app: :alternera,
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @kinds [:created, :status, :answers_changed, :assigned, :linked, :unlinked]
 
@@ -39,8 +40,26 @@ defmodule Alternera.Intakes.IntakeEvent do
     end
   end
 
+  json_api do
+    type "request_event"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/request-events"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The history of the requests: status changes, assignments and links, the oldest first."
+      prepare build(sort: [inserted_at: :asc, id: :asc])
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -82,6 +101,11 @@ defmodule Alternera.Intakes.IntakeEvent do
     policy action_type([:create, :destroy]) do
       forbid_if always()
     end
+  end
+
+  changes do
+    change {Alternera.Changes.TouchParent, parents: [{Alternera.Intakes.Intake, :intake_id}]},
+      on: [:create, :update, :destroy]
   end
 
   multitenancy do

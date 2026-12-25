@@ -228,8 +228,11 @@ defmodule Alternera.Assistant.ContextBudget do
     # update_request's flows and data rows carry their ids, and
     # get_spec_history says the request a change came from; about 140
     # bytes (212,947 and 251,352 measured).
-    config_only: %{tools: 213_000, count: 298},
-    masked: %{tools: 251_400, count: 340},
+    # 213,600 and 252,000, 300 and 342 on 2026-12-25: delete_spec and
+    # delete_request at config_only, what the pages delete and no tool did;
+    # about 490 bytes (213,485 and 251,889 measured).
+    config_only: %{tools: 213_600, count: 300},
+    masked: %{tools: 252_000, count: 342},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

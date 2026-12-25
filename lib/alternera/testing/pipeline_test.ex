@@ -392,6 +392,10 @@ defmodule Alternera.Testing.PipelineTest do
   end
 
   changes do
+    change {Alternera.Changes.TouchParent,
+            parents: [{Alternera.Pipelines.Pipeline, :pipeline_id}]},
+           on: [:create, :update, :destroy]
+
     change Alternera.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
 
     # Header names lower-case and once each, `owner/<step>` keyed by the

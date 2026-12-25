@@ -27,7 +27,8 @@ defmodule Alternera.Alerts.Entry do
     otp_app: :alternera,
     domain: Alternera.Alerts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
   @sections [:recognise, :why, :todo, :not_to_do, :over_when]
@@ -54,8 +55,32 @@ defmodule Alternera.Alerts.Entry do
     end
   end
 
+  json_api do
+    type "solved_before_entry"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/solved-before"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "What solved an alert before, the newest first."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [number: :desc, id: :desc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :write do
       primary? true
@@ -217,7 +242,7 @@ defmodule Alternera.Alerts.Entry do
     attribute :history, {:array, :map}, allow_nil?: false, public?: true, default: []
     attribute :checked_at, :utc_datetime_usec, public?: true
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at
   end
 

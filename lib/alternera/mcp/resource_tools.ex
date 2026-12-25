@@ -22,7 +22,10 @@ defmodule Alternera.Mcp.ResourceTools do
   `not_exposed`, `not_found`, `invalid`, `restricted`, `forbidden`.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Resource.Info, as: ResourceSdkInfo
@@ -54,6 +57,16 @@ defmodule Alternera.Mcp.ResourceTools do
   @doc "The names of the eight tools."
   @spec tools() :: [atom()]
   def tools, do: @tools
+
+  json_api do
+    type "resource-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/resources", :list_resources
+      route :get, "/resources/changes", :list_resource_changes
+    end
+  end
 
   actions do
     action :list_resources, {:array, :map} do

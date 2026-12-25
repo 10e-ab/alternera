@@ -287,7 +287,7 @@ defmodule Alternera.ExportImport.ConversationRecords do
               action in [:create, :update] do
             %{
               resource_type: if(Map.has_key?(doc, "name"), do: "file", else: "message"),
-              name: name(doc),
+              name: label(doc),
               action: action,
               diff: %{},
               errors: []
@@ -318,8 +318,12 @@ defmodule Alternera.ExportImport.ConversationRecords do
     }
   end
 
-  defp name(%{"name" => name}), do: "file #{name}"
-  defp name(doc), do: "message from #{doc["author"] || "someone"} (#{doc["said_at"]})"
+  defp name(%{"name" => _} = doc), do: "file #{label(doc)}"
+  defp name(doc), do: "message #{label(doc)}"
+
+  # What follows the kind, which a preview's change states beside it.
+  defp label(%{"name" => name}), do: name
+  defp label(doc), do: "from #{doc["author"] || "someone"} (#{doc["said_at"]})"
 
   # Subjects the same file brings: they will exist when the import reaches
   # the conversations. One the tenant already has keeps its id.

@@ -63,6 +63,8 @@ A missing, unknown, expired or revoked key gets `401`
 key's owner still has to replace a temporary password (one set at setup,
 by an administrator or from the console), `/api`, `/mcp` and the export
 and import routes answer `403` `{"error":"Password change required"}`.
+The key the in-app assistant works with is refused on all of `/api`
+(`403`): it is for `/mcp`, where the tenant's data access level applies.
 Session cookies do not work on `/api`; on `/api/json` the signed-in
 browser session works only with its CSRF token, which is how the
 interactive browser under [JSON:API](#jsonapi) calls it. An
@@ -247,7 +249,9 @@ Writes use the JSON:API shape, `{"data": {"type": "test",
 Tenant-scoped resources live under `/tenants/:tenant_id/...`: tests,
 test executions, test versions, pipelines, clients, variables,
 environments, auth profiles, the four certificate kinds, reverse sites,
-exchanges, connections, WebSocket sessions and messages, and more. The
+exchanges, connections, WebSocket sessions and messages, specs, requests,
+tasks, messages, documents, systems, people, alerts, schemas, recipes and
+more. The
 router reads the tenant id from the path and checks that the key may
 act in that tenant: a tenant-bound key only in its own, even in a super
 admin's hands; a tenant-less key wherever its owner has an enabled
@@ -281,6 +285,78 @@ rows block deleting the tenant. The built-in Saved environment
 (`builtin: true`) cannot be deleted at all, and goes with its tenant.
 Gated tenant settings follow the rule under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
+
+### What changed since
+
+A script that keeps another installation in step asks each list for what
+changed, instead of reading everything again:
+
+```bash
+curl -H "Authorization: Bearer $API_KEY" \
+     -H "Accept: application/vnd.api+json" \
+     "http://localhost:4000/api/json/tenants/$TENANT_ID/specs?updated_since=2026-12-24T08:00:00Z"
+```
+
+`updated_since` takes a time with its zone and keeps the records changed
+at or after it. It works on every kind an export holds one of:
+`pipelines`, `tests`, `recipes`, `schemas`, `api-definitions`, `specs`,
+`requests`, `systems` and `people`; and on `clients`, `reverse-sites`,
+`environments`, `variables`, `request-types`, `tasks`, `messages`,
+`documents`, `alerts`, `own-alert-rules`, `solved-before`,
+`spec-scenarios`, `spec-links`, `system-endpoints` and `system-roles`.
+
+- A change to a part counts as a change of its record: a scenario of its
+  spec; a message, document or task of its request, system or person; an
+  endpoint of its system; a pipeline test or a trigger of its pipeline; an
+  example or a release of its API definition. Removing the part counts too. Such a
+  record has `changed_at`, the time the filter compares, beside its own
+  `updated_at`, which stays the value a save checks. The one exception is
+  a part that goes along with something else that was deleted: deleting a
+  pipeline test that proves a scenario leaves the spec's `changed_at`.
+- A deleted record is not reported. Read the list without the filter now
+  and then, and compare the ids: the ones missing are gone.
+- Note the time before you ask, and send that one next time. Ask from a
+  minute earlier than that, so that a save under way while you read is not
+  missed; importing a record twice changes nothing.
+- Ids differ between installations; names do not. Export the changed
+  records ([one at a time or together](import-export.md#exporting)) and
+  import them there: links between records are held by name.
+
+### Operations
+
+What the [MCP tools](mcp.md) do beyond reading and writing one record is a
+route as well, running the same operation with the same roles, licence
+gates and masking: saving a whole spec with its scenarios, submitting a
+request, finishing a task, searching the traffic, checking a set of
+pipeline changes. The [route list](reference-json-api.md) has them under
+**Operations**, each with its tool's description.
+
+```bash
+curl -X POST -H "Authorization: Bearer $API_KEY" \
+     -H "Content-Type: application/vnd.api+json" \
+     -d '{"data": {"title": "Map the fields", "system": "erp"}}' \
+     "http://localhost:4000/api/json/tenants/$TENANT_ID/tasks"
+```
+
+- The arguments go flat under `data`; those of a `GET` or a `DELETE` go in
+  the query. One the operation does not have is refused with `400`, in
+  either place.
+- Where a path names a record (`/specs/:spec/details`), it takes the id or
+  the name, encoded (`shop%2FOrder`).
+- The answer is the tool's, as plain JSON, `201` for a `POST`.
+- What an operation refuses answers `422` with the code `refused` and the
+  reason in words; a role that is too low `403`, a missing licence `403`
+  with the code `feature_not_licensed`, and an operation of a feature or
+  plugin that is off `404`.
+- A tool the tenant [turned off](assistant.md#context-and-notes) is off for
+  the models that read the tool list; its route still works for a program.
+- These routes take an API key only, not a signed-in browser session, so
+  the interactive browser's **Try it out** is refused on them.
+
+Reading is better done on the record's own list (`/specs`, `/requests`),
+which filters, sorts and pages; the operations beside it (`…/search`,
+`…/details`) answer as the tools do, worked out for a reader: names
+instead of ids, and a record with its parts.
 
 ### Custom actions
 
@@ -467,6 +543,9 @@ leave the OpenAPI document, unlike the gated resources above, which answer
 ### Export and import
 
 A few controllers sit beside the JSON:API and take the same key:
-`/api/tenants/:tenant_id/export`, the per-object export routes and
-`/import/validate` and `/import/apply`; see
-[import and export](import-export.md#importing).
+`/api/tenants/:tenant_id/export`, `/export/selection` for records you
+choose, one record's `/<kind>/:id/export` (by id or name), and
+`/import/validate`, `/import/apply` and `/import/groups`; see
+[every export](import-export.md#every-export),
+[exporting a selection](import-export.md#exporting-a-selection-over-the-api)
+and [importing over the API](import-export.md#importing-over-the-api).

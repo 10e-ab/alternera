@@ -20,7 +20,10 @@ defmodule Alternera.Mcp.StoreTools do
   (`Store.Readable.json/2`), a cache container's `$cache/` entry included.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -28,6 +31,7 @@ defmodule Alternera.Mcp.StoreTools do
   alias Alternera.ErrorMessage
   alias Alternera.InstanceIdentity
   alias Alternera.Licensing
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Limits
@@ -40,6 +44,23 @@ defmodule Alternera.Mcp.StoreTools do
   @synchronized "A synchronized store: one value per key across the cluster's instances, kept in memory on the instance that owns the key and lost when it restarts."
   @persistent "A persistent store: its entries are in the database, shared by every instance and kept through restarts."
   @list_note "A local store keeps its entries in memory on this proxy instance only, and loses them when it restarts. Each store's own note says how its entries are kept."
+
+  json_api do
+    type "store-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/stores", :list_stores
+      route :patch, "/stores/:store", :update_store_config
+      route :get, "/stores/:store/keys", :list_store_keys
+      route :get, "/stores/:store/entries/:key", :get_store_entry
+
+      route :delete, "/stores/:store/entries/:key", :delete_store_entry,
+        query_params: [:environment_id]
+
+      route :post, "/stores/:store/clear", :clear_store
+    end
+  end
 
   actions do
     action :list_stores, :map do
@@ -408,7 +429,12 @@ defmodule Alternera.Mcp.StoreTools do
 
   defp refuse_unlicensed(kind, feature) do
     Logger.warning("update_store_config refused: a #{kind} store needs the #{feature} licence")
-    {:error, "A #{kind} store needs the #{feature} licence"}
+
+    {:error,
+     FeatureNotLicensed.exception(
+       feature: feature,
+       sentence: "A #{kind} store needs the #{feature} licence"
+     )}
   end
 
   # -- helpers --

@@ -31,7 +31,10 @@ defmodule Alternera.Mcp.AlertTools do
   Each tool runs as the key's user under the alerts' policies.
   """
 
-  use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
+  use Ash.Resource,
+    domain: Alternera.Mcp,
+    authorizers: [Ash.Policy.Authorizer],
+    fragments: [Alternera.Mcp.ApiRoutes]
 
   require Logger
 
@@ -40,8 +43,27 @@ defmodule Alternera.Mcp.AlertTools do
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.ToolFailure
 
   @members [:tenant_admin, :developer, :log_viewer]
+
+  json_api do
+    type "alert-operation"
+
+    routes do
+      base "/tenants/:tenant_id"
+      route :get, "/alerts/search", :list_alerts
+      route :get, "/alerts/:alert/details", :get_alert
+      route :post, "/alerts", :raise_alert
+      route :patch, "/alerts/:alert", :update_alert
+      route :post, "/alert-rules", :alert_rules
+      route :post, "/own-alert-rules/manage", :own_alert_rules
+      route :post, "/own-alert-rules", :save_own_alert_rule
+      route :get, "/solved-before/search", :search_solved_before
+      route :get, "/solved-before/:entry/details", :get_solved_before
+      route :post, "/solved-before", :draft_solved_before
+    end
+  end
 
   actions do
     action :list_alerts, :map do
@@ -434,7 +456,7 @@ defmodule Alternera.Mcp.AlertTools do
   rescue
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
-      {:error, "Error processing request: #{Exception.message(error)}"}
+      ToolFailure.rescued(error)
   end
 
   defp failed(what, error) do

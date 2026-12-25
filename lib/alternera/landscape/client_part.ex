@@ -106,6 +106,11 @@ defmodule Alternera.Landscape.ClientPart do
     end
   end
 
+  changes do
+    change {Alternera.Changes.TouchParent, parents: [{Alternera.Landscape.Person, :person_id}]},
+      on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id

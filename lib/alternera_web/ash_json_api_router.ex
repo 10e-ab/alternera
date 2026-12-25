@@ -5,12 +5,24 @@ defmodule AlterneraWeb.AshJsonApiRouter do
   use AshJsonApi.Router,
     domains:
       [
+        # The MCP tools' own actions, on the routes their modules list. First,
+        # because the first match wins: `/pipelines/grep` is theirs, and
+        # `/pipelines/:id` below would take "grep" for an id.
+        Alternera.Mcp,
         Alternera.Pipelines,
-        Alternera.Proxy,
+        # Before `Proxy`, which lists `Testing.Test` too: its `/tests/:id`
+        # would take "compilation-status" for an id.
         Alternera.Testing,
+        Alternera.Proxy,
         Alternera.Accounts,
         Alternera.SSL,
-        Alternera.Observatory
+        Alternera.Observatory,
+        Alternera.Specs,
+        Alternera.Intakes,
+        Alternera.Work,
+        Alternera.Conversations,
+        Alternera.Landscape,
+        Alternera.Alerts
         # The resource packages' domains (spec 069): each resource that
         # exposes `api:` routes under /tenants/:tenant_id/resources/<package>/<id>.
       ] ++ Alternera.Resources.Registry.domains(),
@@ -18,6 +30,7 @@ defmodule AlterneraWeb.AshJsonApiRouter do
 
   require Logger
 
+  alias AlterneraWeb.Plugs.McpNormalizeInput
   alias AlterneraWeb.TenantAccess
 
   # This callback is called by AshJsonApi to get the tenant for the current request
@@ -42,7 +55,10 @@ defmodule AlterneraWeb.AshJsonApiRouter do
     # reason; nothing may reach a `:tenant_id` route without these checks.
     with {:ok, tenant_id} <- tenant_from_path(conn.path_info),
          {:ok, _} <- validate_tenant_access(conn, tenant_id),
-         :ok <- validate_tenant_enabled(conn, tenant_id) do
+         :ok <- validate_tenant_enabled(conn, tenant_id),
+         tool_route = tool_route(conn.method, conn.path_info),
+         :ok <- validate_tool(tool_route),
+         :ok <- validate_query(conn, tool_route) do
       # Set tenant context and continue
       conn =
         if tenant_id && is_binary(tenant_id) && tenant_id != "" do
@@ -61,6 +77,39 @@ defmodule AlterneraWeb.AshJsonApiRouter do
           errors: [
             %{status: "403", title: "Forbidden", detail: "You do not have access to this tenant"}
           ]
+        })
+        |> Plug.Conn.halt()
+
+      {:error, {:tool_not_available, name}} ->
+        Logger.warning(
+          "[AshJsonApiRouter] refused #{conn.method} #{conn.request_path}: #{name} belongs to a " <>
+            "feature or a plugin that is off"
+        )
+
+        conn
+        |> Plug.Conn.put_status(:not_found)
+        |> Phoenix.Controller.json(%{
+          errors: [%{status: "404", title: "Not Found", detail: "Not found"}]
+        })
+        |> Plug.Conn.halt()
+
+      {:error, {:unknown_parameters, names}} ->
+        Logger.warning(
+          "[AshJsonApiRouter] refused unknown query parameters #{inspect(names)} on #{conn.request_path}"
+        )
+
+        conn
+        |> Plug.Conn.put_status(:bad_request)
+        |> Phoenix.Controller.json(%{
+          errors:
+            for name <- names do
+              %{
+                status: "400",
+                title: "Bad Request",
+                detail: "The route has no query parameter #{inspect(name)}",
+                source: %{parameter: name}
+              }
+            end
         })
         |> Plug.Conn.halt()
 
@@ -105,6 +154,67 @@ defmodule AlterneraWeb.AshJsonApiRouter do
         |> Plug.Conn.halt()
     end
   end
+
+  # A tool whose feature or plugin is off is not offered over MCP; its route
+  # reads as absent too. What a tenant turned off for the models that read the
+  # tool list (`Assistant.ContextSwitch`) stays: a program reads no such list.
+  defp validate_tool(nil), do: :ok
+
+  defp validate_tool({resource, route}) do
+    names =
+      for tool <- AshAi.Info.tools(Alternera.Mcp),
+          tool.resource == resource,
+          action_name(tool.action) == route.action,
+          do: tool.name
+
+    case names -- McpNormalizeInput.available_tools(names) do
+      [] -> :ok
+      [name | _] -> {:error, {:tool_not_available, name}}
+    end
+  end
+
+  defp action_name(%{name: name}), do: name
+  defp action_name(name), do: name
+
+  # AshJsonApi drops a query parameter a generic action has no argument for,
+  # so a misspelled filter answered with the whole list. On the tools' routes
+  # it is refused, as an unknown key of a body is.
+  defp validate_query(_conn, nil), do: :ok
+
+  defp validate_query(conn, {resource, route}) do
+    conn = Plug.Conn.fetch_query_params(conn)
+
+    with true <- conn.query_params != %{},
+         [_ | _] = names <- Map.keys(conn.query_params) -- query_names(resource, route) do
+      {:error, {:unknown_parameters, Enum.sort(names)}}
+    else
+      _ -> :ok
+    end
+  end
+
+  defp tool_route(method, path_info) do
+    Alternera.Mcp
+    |> Ash.Domain.Info.resources()
+    |> Enum.filter(&(AshJsonApi.Resource in Spark.extensions(&1)))
+    |> Enum.find_value(fn resource ->
+      case resource.json_api_match_route(method, path_info) do
+        {:ok, route, _params} -> {resource, route}
+        :error -> nil
+      end
+    end)
+  end
+
+  defp query_names(resource, %{method: :get} = route) do
+    in_path = for ":" <> name <- String.split(route.route, "/"), do: name
+
+    arguments =
+      for argument <- Ash.Resource.Info.action(resource, route.action).arguments,
+          do: to_string(argument.name)
+
+    arguments -- in_path
+  end
+
+  defp query_names(_resource, route), do: Enum.map(route.query_params || [], &to_string/1)
 
   defp tenant_from_path(["tenants", segment | _rest]) do
     with 36 <- byte_size(segment),

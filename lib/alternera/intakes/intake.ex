@@ -56,7 +56,8 @@ defmodule Alternera.Intakes.Intake do
     otp_app: :alternera,
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   alias Alternera.Intakes.Changes
   alias Alternera.Intakes.Flow
@@ -91,8 +92,32 @@ defmodule Alternera.Intakes.Intake do
     end
   end
 
+  json_api do
+    type "request"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/requests"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's requests, the newest first."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [inserted_at: :desc, id: :desc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :changed_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :start do
       description "Start an intake of an active type, as its requester; it starts as a draft."
@@ -625,7 +650,21 @@ defmodule Alternera.Intakes.Intake do
       description "When the intake was last submitted."
     end
 
-    timestamps()
+    # When the record or a part of it last changed (`Changes.TouchParent`);
+    # `updated_at` is the record's own row alone, and a save checks it.
+    attribute :changed_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      writable? false
+      default &DateTime.utc_now/0
+      update_default &DateTime.utc_now/0
+      match_other_defaults? true
+
+      description "When the record or a part of it last changed: its history, a link, a message, a document or a task."
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

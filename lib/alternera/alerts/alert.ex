@@ -23,7 +23,8 @@ defmodule Alternera.Alerts.Alert do
     otp_app: :alternera,
     domain: Alternera.Alerts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @members [:tenant_admin, :developer, :log_viewer]
 
@@ -44,8 +45,32 @@ defmodule Alternera.Alerts.Alert do
     end
   end
 
+  json_api do
+    type "alert"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/alerts"
+      index :api_read
+      get :read
+    end
+  end
+
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "The tenant's alerts, the newest first."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [opened_at: :desc, id: :desc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :raise do
       primary? true
@@ -303,7 +328,7 @@ defmodule Alternera.Alerts.Alert do
 
     attribute :quiet_until, :utc_datetime_usec, public?: true
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at
   end
 

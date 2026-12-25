@@ -78,15 +78,17 @@ alternera --context test export -O acme.zip
 alternera --context prod import acme.zip --mode update_existing --secrets prod.secrets
 ```
 
-`export` writes the tenant's **Export all** archive: tests, pipelines,
-recipes, schemas, API definitions, settings, environments, variables,
-reverse sites and clients ([what the files hold](import-export.md#what-the-files-hold)).
+`export` writes the tenant's **Export all** archive: the configuration,
+and the requests with their tasks and conversations, specs, systems,
+people and alerts ([what the files hold](import-export.md#what-the-files-hold)).
 `import` shows the installation's own preview, asks, and applies:
 
 - `--mode` is the [import mode](import-export.md#choosing-an-import-mode):
   `create_only` (the default), `update_existing` or `overwrite_all`;
 - `--only` and `--skip` pick groups (`pipelines`, `variables`,
-  `reverse_sites` …);
+  `reverse_sites` …). The client asks the installation which groups there
+  are: `import --groups` lists them, and a name that is none of them is
+  refused before anything is sent;
 - `--dry-run` stops after the preview.
 
 Secret variables travel without their values. `--secrets` names a file
@@ -95,6 +97,89 @@ of `KEY=value` lines, a variable of an environment as
 missing. A variable the target has keeps its stored value. Clients
 travel without their credentials, so one created in the target gets a
 new username and password there.
+
+### Moving chosen records
+
+`pipelines`, `tests`, `recipes`, `schemas`, `apis`, `specs`, `requests`,
+`systems` and `people` each have the same four commands:
+
+```bash
+alternera pipelines list
+alternera pipelines get orders-to-erp
+alternera pipelines export orders-to-erp -O orders.yaml
+alternera --context prod pipelines import orders.yaml
+```
+
+- `list` shows each record's id and name; `-o json` or `-o yaml` shows all
+  of it. `get` and `export` take either. A name is the same in every
+  installation, an id is not, so a script that works against several uses
+  names; a name that several records have is refused with their ids.
+- `export` writes one record to a file (`-O -` for standard output): YAML,
+  or for a request, system or person a ZIP archive, since their tasks,
+  conversation and documents are files beside them. Several names go in
+  one archive.
+- `export --linked`, on `pipelines` and `requests`, brings along the
+  pipelines the record calls or links to. Without it, a call finds the
+  target's pipeline of that name.
+- `import FILE` (`-` for standard input) previews, asks and applies as
+  `alternera import` does, and takes only that kind from the file, with
+  what travels with it: a request's type, the requests, tasks and
+  conversations the file holds for `requests`, `systems` and `people`, and
+  for `requests` the pipelines `export --linked` brought.
+
+Move what a record names before the record: a spec's links to systems,
+pipelines and API definitions the target has not got are left out, each
+with a warning, and importing the spec again with `--mode update_existing`
+once they are there puts them back. A new schema makes the API definition
+of its namespace when there is none, so import that definition with
+`--mode update_existing` after its schemas.
+
+`export` picks records of several kinds into one archive, as the
+[Export page](app:/export) does:
+
+```bash
+alternera export --spec "Sales quotations" --pipeline orders-to-erp \
+  --group environments -O quotations.zip
+```
+
+`--pipeline`, `--test`, `--recipe`, `--schema`, `--api`, `--spec`,
+`--request`, `--system` and `--person` name a record and can be repeated.
+`--group` adds a whole group of the rest, `--settings` the tenant's
+settings and `--settings-section` one section of them. The pipelines the
+chosen ones call come along unless `--no-linked` says otherwise, and
+`--no-variable-values` leaves out the values of the variables they need.
+
+### Keeping two installations in step
+
+The lists of the kinds that move, and of `tasks`, `sites`, `envs` and
+`clients`, take `--updated-since`, a time with its zone or a duration back
+from now (`24h`), and show what changed since: the record itself or a part
+of it, as [the API](api.md#what-changed-since) counts it. Exporting those
+and importing them in the other installation brings it up to date:
+
+```bash
+alternera specs list --updated-since 24h -o json \
+  | jq -r '.[].name' \
+  | while read -r name; do
+      alternera specs export "$name" -O - \
+        | alternera --context prod specs import - --mode update_existing --yes
+    done
+```
+
+A deleted record is in neither list: compare the names of two whole
+lists to find it.
+
+### Any other route
+
+`call METHOD PATH` sends a request to any
+[route of the API](reference-json-api.md) and prints the answer, for what
+no other command does. PATH is below the tenant, or with `--outside` below
+the API's root. A file (`-f`) holds what goes under `data`: an operation's
+arguments, or a record's `type` and `attributes`:
+
+```bash
+alternera call GET '/tasks/search?open=true' -o json
+```
 
 ## Working with one kind of record
 
@@ -108,8 +193,13 @@ new username and password there.
 | `envs` | environments: list, get, create, update, save, delete, and `reorder NAME...` |
 | `vars` | variables: list, get, set, unset (`--env` for an environment's) |
 | `clients` | clients; create prints the new password once |
-| `apis` | API definitions: list, get, import, update, release, releases, activate, delete |
-| `pipelines`, `tests` | list, get, create, update, save, delete |
+| `apis` | API definitions: list, get, export, import, import-openapi, update, release, releases, activate, delete |
+| `pipelines`, `tests` | list, get, export, import, create, update, save, delete |
+| `schemas`, `systems`, `people` | list, get, export, import, create, update, save, delete |
+| `specs`, `requests` | list, get, export, import, create, update, save, delete |
+| `recipes` | list, get, export, import, delete |
+| `tasks` | tasks: list, get, create, update, save |
+| `usage-plans` | how many requests a client may make: list, get, create, update, save, delete |
 | `releases` | pipeline releases: list, get, create, activate, promote, rollback, environments, export, and `control on\|off` |
 | `server-certs` | server certificates the reverse door presents |
 | `client-certs` | upstream client certificates; activate, deactivate |
@@ -160,8 +250,8 @@ when `--secret` is left out; `--secret=false` makes it plain.
 when the command line gives none, and `--description` says what the
 variable is for; left out, the variable keeps the description it has.
 
-`auth-profiles`, `issuers`, `stores`, `triggers`, `settings` and the
-`apis` commands beyond list, get and delete use the installation's
+`auth-profiles`, `issuers`, `stores`, `triggers`, `settings` and
+the `apis` commands that import OpenAPI, update and release use the installation's
 [MCP tools](mcp.md), which act in the tenant the API key
 belongs to: the client refuses when that is not the `--tenant` one,
 so use a key made for the tenant. A trigger file names its pipeline
@@ -170,7 +260,7 @@ client looks up their ids. `settings get GROUP` shows a group as
 `settings set GROUP -f FILE` takes it; a setting the file leaves out
 keeps its value.
 
-`apis import NAME -f openapi.yaml --namespace orders --host api.example.com`
+`apis import-openapi NAME -f openapi.yaml --namespace orders --host api.example.com`
 stores an OpenAPI file as the definition NAME, or over the one of that
 name; a new definition needs `--namespace`, the registry namespace its
 schemas go under. `--base-path` is the path it is served under, and

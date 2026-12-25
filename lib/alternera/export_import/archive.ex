@@ -146,7 +146,7 @@ defmodule Alternera.ExportImport.Archive do
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
 
     api_definitions =
-      export_api_definitions(
+      api_definition_documents(
         Keyword.get(opts, :api_definitions, []),
         tenant.id,
         Keyword.get(opts, :clients, true)
@@ -388,9 +388,15 @@ defmodule Alternera.ExportImport.Archive do
   # A definition's reverse site is written by its name; without the names
   # (logged) it keeps the id, which an import then reports as unknown. Its
   # releases and examples go with it; without them (logged) it goes alone.
-  defp export_api_definitions([], _tenant_id, _clients?), do: []
+  @doc """
+  The export documents of `definitions`, each with its reverse site's name,
+  its releases and its examples; `clients?` false leaves out the names of
+  the clients its scopes name (`ApiDefinitionImport.document/5`).
+  """
+  @spec api_definition_documents([map()], String.t(), boolean()) :: [map()]
+  def api_definition_documents([], _tenant_id, _clients?), do: []
 
-  defp export_api_definitions(definitions, tenant_id, clients?) do
+  def api_definition_documents(definitions, tenant_id, clients?) do
     names =
       case ApiDefinitionImport.site_names(tenant_id) do
         {:ok, names} -> names

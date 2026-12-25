@@ -5,14 +5,21 @@ defmodule Alternera.Licensing.FeatureNotLicensed do
   `feature_not_licensed` instead of the generic `forbidden` code. Returned
   by a policy `error_message` override (the licensing-gate `policy` block
   on `Alternera.SSL.ProxyClientCertificate`) and by an action that checks
-  the licence itself (`Pipelines.ReleaseApi` for a named environment).
+  the licence itself (`Pipelines.ReleaseApi` for a named environment, the MCP
+  tools). `sentence` says it in the words of what was asked for.
   """
   use Splode.Error,
-    fields: [:feature],
+    fields: [:feature, :sentence],
     class: :forbidden
+
+  def message(%{sentence: sentence}) when is_binary(sentence), do: sentence
 
   def message(error) do
     "feature #{inspect(error.feature)} is not licensed for this installation"
+  end
+
+  defimpl AshAi.ToToolError do
+    def to_tool_error(error), do: Exception.message(error)
   end
 
   defimpl AshJsonApi.ToJsonApiError do

@@ -352,9 +352,14 @@ defmodule Alternera.Testing.Test do
     end
 
     read :api_read do
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [priority: :asc, inserted_at: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
       pagination offset?: true, default_limit: 100, max_page_size: 1000
 
       # JSON:API only: masks the response for a caller who may not see the
@@ -1369,7 +1374,8 @@ defmodule Alternera.Testing.Test do
       description "Timestamp when the source exchange snapshot was captured"
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

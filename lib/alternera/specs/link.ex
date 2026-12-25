@@ -27,7 +27,7 @@ defmodule Alternera.Specs.Link do
     domain: Alternera.Specs,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   @kinds [:system, :pipeline, :api_definition]
 
@@ -45,6 +45,18 @@ defmodule Alternera.Specs.Link do
 
     custom_indexes do
       index [:kind, :target_id]
+    end
+  end
+
+  json_api do
+    type "spec_link"
+
+    # The reads; what changes one is in the MCP tools' module, which has a
+    # route per operation (`Alternera.Mcp.ApiRoutes`).
+    routes do
+      base "/tenants/:tenant_id/spec-links"
+      index :api_read
+      get :read
     end
   end
 
@@ -73,6 +85,18 @@ defmodule Alternera.Specs.Link do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      description "What the tenant's specs point at: systems, pipelines and API definitions."
+
+      argument :updated_since, :utc_datetime_usec do
+        description "Only the ones changed at or after this time"
+      end
+
+      prepare build(sort: [spec_id: :asc, inserted_at: :asc, id: :asc])
+      prepare {Alternera.Preparations.UpdatedSince, field: :updated_at}
+      pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true
@@ -131,6 +155,9 @@ defmodule Alternera.Specs.Link do
   end
 
   changes do
+    change {Alternera.Changes.TouchParent, parents: [{Alternera.Specs.Spec, :spec_id}]},
+      on: [:create, :update, :destroy]
+
     change Alternera.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
@@ -171,7 +198,8 @@ defmodule Alternera.Specs.Link do
       description "What a system does in the spec: sends, receives, sends_receives, looked_up, between or other."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do
