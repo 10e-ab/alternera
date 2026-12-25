@@ -735,6 +735,14 @@ const BodyDisplay = {
   },
 
   mounted() {
+    // Alpine watches the whole document and, for every node a batch of
+    // changes removed, asks every node the batch added whether it holds it:
+    // removed × added. Colouring writes one span per token, and a patch
+    // that puts the plain text back takes them all out again, so a long
+    // assistant transcript (a thousand tool cards, 46 000 spans) froze the
+    // page for half a minute on one sidebar update. The spans carry no
+    // Alpine directive: Alpine skips changes inside an element marked so.
+    this.el._x_ignoreMutationObserver = true;
 
     // Check if content is already prettified from server-side render
     const isPrettifiedAttr = this.el.dataset.isPrettified;

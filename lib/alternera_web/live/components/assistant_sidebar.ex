@@ -24,7 +24,8 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
 
   * `assistant_event: {conversation_id, event}` — from the LiveView's
     `:assistant_info` hook; rows are upserted by id, the permission card and
-    the running turn are tracked. Streamed text never comes here: the hook
+    the running turn are tracked (the rows are drawn through a stream, see
+    "The transcript's rows" below). Streamed text never comes here: the hook
     pushes it straight to the `AssistantTranscript` JS hook on the
     `phx-update="ignore"` element, which renders the text of the current
     turn until the `:assistant` row replaces it.
@@ -43,6 +44,28 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   The suggested next message the conversation's server sends
   (`{:suggestion, text}`, in the snapshot too) goes to the AssistantInput
   hook as `assistant:suggestion`; a turn that starts drops it.
+
+  ## The transcript's rows
+
+  `@messages` holds the conversation's rows for what needs the list (the
+  context meter, the upsert), but the template never iterates it: the rows
+  are drawn through the stream `:rows`, in `#assistant-rows`. The client
+  merges a LiveComponent's diff so that every function component inside the
+  component renders again, whatever the server sent; rows drawn with a
+  `:for`, keyed or not, were therefore built and morphed again, all of
+  them, on every update of the sidebar (an upload's progress, the
+  conversation list opening), which took a second with a long conversation.
+  Only a stream keeps the rows that did not change out of a patch.
+
+  Which rows show is `show_row?/3`: a tool card follows the user's "Show
+  tool calls", and a permission row is not drawn while its card is the
+  pending one. Whatever changes `:messages`, `:pending`, the flag, or the
+  conversation and its tenant (a row's links are made for the tenant) goes
+  through `put_transcript/2` or `sync_rows/1`, which compares the rows to
+  show with the ones drawn (`:drawn`) and sends the stream the difference:
+  a reset for another conversation, tenant or flag, otherwise a delete for
+  a row that left, an insert in its place for one that came and an update
+  for one that changed.
   """
 
   use AlterneraWeb, :live_component
@@ -87,6 +110,9 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
      |> assign(:show_list?, false)
      |> assign(:new_conversation_at, nil)
      |> assign(:suggestion, nil)
+     |> stream_configure(:rows, dom_id: &"assistant-msg-#{&1.id}")
+     |> stream(:rows, [])
+     |> assign(:drawn, {nil, []})
      |> reset_conversation()
      |> assign(:form, to_form(%{"text" => ""}, as: :assistant))
      |> assign(:held_attachments, [])
@@ -103,11 +129,10 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     socket
     |> assign(:conversation, nil)
     |> assign(:server, nil)
-    |> assign(:messages, [])
+    |> put_transcript(messages: [], pending: nil)
     |> assign(:turn_id, nil)
     |> assign(:stopping?, false)
     |> assign(:streamed_text, "")
-    |> assign(:pending, nil)
     |> assign(:queue, %{items: [], held?: false})
     |> assign(:background, [])
     |> assign(:next_model, nil)
@@ -133,10 +158,16 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     user = assigns.current_user
     open? = Map.get(user, :assistant_sidebar_open) == true
 
+    # A parent's re-render comes here with the same user: the rows are
+    # drawn again only when "Show tool calls" itself changed.
+    tools_before = show_tools?(socket)
+
     socket =
       socket
       |> assign(:current_user, user)
       |> assign(:open?, open?)
+
+    socket = if show_tools?(socket) == tools_before, do: socket, else: sync_rows(socket)
 
     socket =
       cond do
@@ -237,11 +268,10 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       socket
       |> assign(:conversation, conversation)
       |> assign(:server, server)
-      |> assign(:messages, messages)
+      |> put_transcript(messages: messages, pending: snapshot.pending_permission)
       |> assign(:turn_id, snapshot.turn_id)
       |> assign(:stopping?, snapshot.stopping?)
       |> assign(:streamed_text, snapshot.streamed_text)
-      |> assign(:pending, snapshot.pending_permission)
       |> assign(:queue, snapshot.queue)
       |> assign(:background, Map.get(snapshot, :background, []))
       |> put_suggestion(Map.get(snapshot, :suggestion))
@@ -277,16 +307,14 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
   defp apply_event(socket, {:suggestion, text}), do: put_suggestion(socket, text)
   defp apply_event(socket, {:message_updated, _turn_id, row}), do: upsert(socket, row)
 
-  defp apply_event(socket, {:permission_requested, card}), do: assign(socket, :pending, card)
+  defp apply_event(socket, {:permission_requested, card}),
+    do: put_transcript(socket, pending: card)
 
   defp apply_event(socket, {:permission_resolved, req_id, _outcome, row}) do
-    socket =
-      case socket.assigns.pending do
-        %{req_id: ^req_id} -> assign(socket, :pending, nil)
-        _ -> socket
-      end
-
-    upsert(socket, row)
+    case socket.assigns.pending do
+      %{req_id: ^req_id} -> put_transcript(socket, pending: nil, row: row)
+      _ -> upsert(socket, row)
+    end
   end
 
   defp apply_event(socket, {:turn_stopping, turn_id}) do
@@ -297,9 +325,8 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     socket
     |> assign(:turn_id, nil)
     |> assign(:stopping?, false)
-    |> assign(:pending, nil)
     |> assign(:background, [])
-    |> upsert(row)
+    |> put_transcript(pending: nil, row: row)
   end
 
   # The turn's subagents still running in the background
@@ -317,9 +344,12 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
         other -> other
       end)
 
+    # A row's links are made for the conversation's tenant, so a move to
+    # another tenant draws the rows again (`sync_rows/1`).
     socket
     |> assign(:conversation, conversation)
     |> assign(:conversations, conversations)
+    |> sync_rows()
   end
 
   defp apply_event(socket, _event), do: socket
@@ -347,17 +377,84 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     end
   end
 
-  defp upsert(socket, nil), do: socket
+  defp upsert(socket, row), do: put_transcript(socket, row: row)
 
-  defp upsert(socket, %Message{} = row) do
-    messages = socket.assigns.messages
+  # The one place `:messages` and `:pending` are assigned, so the stream
+  # follows them: `messages:` replaces the rows, `row:` upserts one by its
+  # id (nil is no row), `pending:` sets the open permission card. The
+  # stream is told once, after all of them.
+  defp put_transcript(socket, changes) do
+    changes
+    |> Enum.reduce(socket, fn
+      {:messages, messages}, acc -> assign(acc, :messages, messages)
+      {:pending, pending}, acc -> assign(acc, :pending, pending)
+      {:row, nil}, acc -> acc
+      {:row, %Message{} = row}, acc -> assign(acc, :messages, upserted(acc.assigns.messages, row))
+    end)
+    |> sync_rows()
+  end
 
-    messages =
-      if Enum.any?(messages, &(&1.id == row.id)),
-        do: Enum.map(messages, &if(&1.id == row.id, do: row, else: &1)),
-        else: messages ++ [row]
+  defp upserted(messages, row) do
+    if Enum.any?(messages, &(&1.id == row.id)),
+      do: Enum.map(messages, &if(&1.id == row.id, do: row, else: &1)),
+      else: messages ++ [row]
+  end
 
-    assign(socket, :messages, messages)
+  # Brings the `:rows` stream to the rows that show now (`show_row?/3`),
+  # from the ones drawn last (`:drawn`, with what they were drawn for).
+  # Another conversation, tenant or "Show tool calls" draws them all again;
+  # otherwise only the difference is sent: a row that no longer shows is
+  # deleted, a new one is inserted where it stands among the rows that show
+  # (a permission row whose card closed is not the last one), and a changed
+  # one is updated where it is. The inserts go in the rows' order, so each
+  # index is right when the client reaches it.
+  defp sync_rows(socket) do
+    %{messages: messages, pending: pending, conversation: conversation, drawn: drawn} =
+      socket.assigns
+
+    show_tools = show_tools?(socket)
+
+    drawn_for =
+      {conversation && conversation.id, conversation && conversation.tenant_id, show_tools}
+
+    rows = Enum.filter(messages, &show_row?(&1, pending, show_tools))
+    {was_for, was} = drawn
+    socket = assign(socket, :drawn, {drawn_for, rows})
+
+    cond do
+      was_for != drawn_for and rows == [] and was == [] -> socket
+      was_for != drawn_for -> stream(socket, :rows, rows, reset: true)
+      true -> stream_changes(socket, was, rows)
+    end
+  end
+
+  defp stream_changes(socket, was, rows) do
+    before = Map.new(was, &{&1.id, &1})
+    ids = MapSet.new(rows, & &1.id)
+    last = length(rows) - 1
+
+    socket =
+      Enum.reduce(was, socket, fn row, acc ->
+        if MapSet.member?(ids, row.id), do: acc, else: stream_delete(acc, :rows, row)
+      end)
+
+    rows
+    |> Enum.with_index()
+    |> Enum.reduce(socket, fn {row, index}, acc ->
+      case Map.fetch(before, row.id) do
+        {:ok, ^row} -> acc
+        {:ok, _changed} -> stream_insert(acc, :rows, row)
+        :error -> stream_insert(acc, :rows, row, at: if(index == last, do: -1, else: index))
+      end
+    end)
+  end
+
+  # Before the first `update/2` there is no user yet (`mount/1`).
+  defp show_tools?(socket) do
+    case socket.assigns[:current_user] do
+      nil -> true
+      user -> Map.get(user, :assistant_show_tools) != false
+    end
   end
 
   # --- Sending ------------------------------------------------------------------
@@ -1230,16 +1327,26 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
             works through the proxy's own tools at your role in the current tenant.
           </p>
 
-          <%!-- A keyed :for, so an event (a tool call, a streamed answer's
-               row) renders and sends only the rows that changed, not the
-               whole transcript with every answer's markdown again. --%>
-          <.transcript_row
-            :for={row <- @messages}
-            :if={show_row?(row, @pending, @current_user.assistant_show_tools)}
-            :key={row.id}
-            row={row}
-            tenant_id={@conversation && @conversation.tenant_id}
-          />
+          <%!-- A stream, not a :for over @messages (keyed or not): the
+               client renders every function component of a LiveComponent
+               again on each of its diffs, so rows in a :for were all built
+               and morphed again on any update of the sidebar. Only a
+               stream keeps the rows that did not change out of a patch.
+               The rows that show are chosen in sync_rows/1; each row's
+               root carries the stream's DOM id, assistant-msg-<id>.
+               The tags touch (phx-no-format keeps them so): white space
+               inside would keep an empty container from being :empty, and
+               it would add a gap above what follows. --%>
+          <div
+            id="assistant-rows"
+            phx-update="stream"
+            class="space-y-3 empty:hidden"
+            phx-no-format
+          ><.transcript_row
+              :for={{_dom_id, row} <- @streams.rows}
+              row={row}
+              tenant_id={@conversation && @conversation.tenant_id}
+            /></div>
 
           <div
             :if={@conversation}
@@ -1677,7 +1784,9 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
         class="max-w-[85%] truncate font-mono"
         title="The assistant was told you were here"
       >
-        <.icon name="hero-map-pin" class="w-3 h-3 mr-0.5" />{@row.place}
+        <%!-- A literal span rather than <.icon>: this renders inside a
+             stream row, where a static class is shared across the diff. --%>
+        <span class="hero-map-pin w-3 h-3 mr-0.5" />{@row.place}
       </.alternera_badge>
     </div>
     """
@@ -1742,13 +1851,13 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       ]}
     >
       <div class="flex items-center gap-1.5 font-medium text-gray-800 dark:text-gray-200">
-        <.icon
-          name={if @row.is_error, do: "hero-exclamation-circle", else: "hero-wrench-screwdriver"}
-          class={[
-            "w-3.5 h-3.5",
-            if(@row.is_error, do: "text-red-600 dark:text-red-400", else: "text-gray-500")
-          ]}
+        <%!-- Literal spans rather than <.icon>: this renders inside a
+             stream row, where a static class is shared across the diff. --%>
+        <span
+          :if={@row.is_error}
+          class="hero-exclamation-circle w-3.5 h-3.5 text-red-600 dark:text-red-400"
         />
+        <span :if={!@row.is_error} class="hero-wrench-screwdriver w-3.5 h-3.5 text-gray-500" />
         <span class="font-mono">{tool_label(@row.tool_name)}</span>
         <span :if={@row.is_error} class="text-red-600 dark:text-red-400">failed</span>
       </div>
@@ -1817,7 +1926,9 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       data-outcome={@row.outcome}
       class="text-xs text-gray-600 dark:text-gray-400 flex items-center gap-1.5"
     >
-      <.icon name="hero-shield-check" class="w-3.5 h-3.5" />
+      <%!-- A literal span rather than <.icon>: this renders inside a
+           stream row, where a static class is shared across the diff. --%>
+      <span class="hero-shield-check w-3.5 h-3.5" />
       <span>
         <span class="font-mono">{tool_label(@row.tool_name)}</span>
         <span :if={@row.input_summary} class="font-mono">{@row.input_summary}</span>
@@ -1839,7 +1950,10 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       class="rounded-md border border-gray-200 dark:border-gray-700 border-l-4 border-l-violet-500 bg-white dark:bg-gray-900/60 px-3 py-2 text-xs"
     >
       <div class="flex items-center gap-1.5 font-medium text-gray-800 dark:text-gray-200">
-        <.icon name="hero-pencil-square" class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+        <%!-- Literal spans rather than <.icon>, here and below: this
+             renders inside a stream row, where a static class is shared
+             across the diff. --%>
+        <span class="hero-pencil-square w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
         <span>Prepared: {@row.result_preview || @row.tool_name}</span>
       </div>
       <ul class="mt-1 space-y-0.5 font-mono text-gray-700 dark:text-gray-300">
@@ -1850,7 +1964,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
         id={"assistant-proposal-opened-#{@row.id}"}
         class="mt-2 inline-flex items-center gap-1 text-gray-600 dark:text-gray-400"
       >
-        <.icon name="hero-check" class="w-3 h-3" />
+        <span class="hero-check w-3 h-3" />
         {if @row.input_preview, do: "Opened in the picture dialog", else: "Opened in the form"}
       </p>
       <.link
@@ -1861,7 +1975,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
       >
         {if @row.input_preview,
           do: "Open the picture with these values",
-          else: "Open the form with these values"} <.icon name="hero-arrow-right" class="w-3 h-3" />
+          else: "Open the form with these values"} <span class="hero-arrow-right w-3 h-3" />
       </.link>
       <p :if={@row.outcome != :opened} class="mt-1 text-gray-500 dark:text-gray-400">
         {if @row.input_preview,
@@ -2151,7 +2265,10 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
         <%= cond do %>
           <% attachment["id"] == nil -> %>
             <span class="alternera-pill alternera-pill-gray inline-flex items-center gap-1">
-              <.icon name="hero-paper-clip" class="w-3 h-3" />{attachment["name"]}
+              <%!-- A literal span rather than <.icon>: this renders inside
+                   a stream row, where a static class is shared across the
+                   diff. --%>
+              <span class="hero-paper-clip w-3 h-3" />{attachment["name"]}
             </span>
           <% attachment["kind"] == "image" -> %>
             <a
@@ -2172,9 +2289,15 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
               href={~p"/assistant/attachments/#{attachment["id"]}"}
               class="flex items-center gap-1 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 hover:underline"
             >
-              <.icon
-                name={file_icon(attachment["media_type"])}
-                class="w-4 h-4 shrink-0 text-gray-500"
+              <%!-- The two icons of file_icon/1, as literal spans rather
+                   than <.icon> (a stream row, as above). --%>
+              <span
+                :if={attachment["media_type"] == "application/pdf"}
+                class="hero-document w-4 h-4 shrink-0 text-gray-500"
+              />
+              <span
+                :if={attachment["media_type"] != "application/pdf"}
+                class="hero-document-text w-4 h-4 shrink-0 text-gray-500"
               />
               <span class="truncate max-w-[12rem]">{attachment["name"]}</span>
             </a>

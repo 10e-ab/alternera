@@ -137,6 +137,27 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     )
   end
 
+  # A row written as the conversation's server writes it.
+  defp append_row(conversation, attrs) do
+    {:ok, row} =
+      Message.append(Map.put(attrs, :conversation_id, conversation.id), authorize?: false)
+
+    row
+  end
+
+  # The DOM ids of the rows drawn, in the order they stand in the stream's
+  # container.
+  defp drawn_rows(view) do
+    view
+    |> element("#assistant-rows")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#assistant-rows > *")
+    |> LazyHTML.attribute("id")
+  end
+
+  defp row_ids(rows), do: Enum.map(rows, &"assistant-msg-#{&1.id}")
+
   defp await_turn(timeout \\ 10_000) do
     receive do
       {:assistant, _, {:turn_finished, _turn, row}} -> row
@@ -1282,6 +1303,215 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       refute message =~ "was last at"
       await_turn()
       refute has_element?(view, "#assistant-transcript [data-kind='user'] [id$='-place']")
+    end
+  end
+
+  # The rows are drawn through a stream (the sidebar's moduledoc, "The
+  # transcript's rows"): what shows, and where, is kept right by the
+  # component rather than by a comprehension over the list.
+  describe "the transcript's rows, a stream" do
+    setup ctx do
+      %{admin: open_sidebar!(ctx.admin)}
+    end
+
+    test "the rows are the children of a stream container, in the transcript's order", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      rows = [
+        append_row(conversation, %{kind: :user, text: "first"}),
+        append_row(conversation, %{kind: :tool_call, tool_name: "Read", input_summary: "a.ex"}),
+        append_row(conversation, %{kind: :assistant, text: "answer"})
+      ]
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      assert has_element?(view, "#assistant-transcript > #assistant-rows[phx-update='stream']")
+      assert drawn_rows(view) == row_ids(rows)
+      # Nothing but the rows in the container, and no row outside it.
+      refute has_element?(view, "#assistant-transcript > [data-kind]")
+    end
+
+    test "Show tool calls takes the tool rows out and puts them back in their places", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      [user, tool, answer] =
+        rows = [
+          append_row(conversation, %{kind: :user, text: "first"}),
+          append_row(conversation, %{kind: :tool_call, tool_name: "Read", input_summary: "a.ex"}),
+          append_row(conversation, %{kind: :assistant, text: "answer"})
+        ]
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert drawn_rows(view) == row_ids(rows)
+
+      view |> element("#assistant-show-tools") |> render_click()
+      assert drawn_rows(view) == row_ids([user, answer])
+
+      # A tool row that arrives while they are hidden is not drawn, and one
+      # that changes does not come back.
+      late = append_row(conversation, %{kind: :tool_call, tool_name: "Grep"})
+      send(view.pid, {:assistant, conversation.id, {:message, nil, late}})
+
+      send(
+        view.pid,
+        {:assistant, conversation.id, {:message_updated, nil, %{tool | result_preview: "done"}}}
+      )
+
+      _ = render(view)
+      assert drawn_rows(view) == row_ids([user, answer])
+
+      view |> element("#assistant-show-tools") |> render_click()
+      assert drawn_rows(view) == row_ids([user, tool, answer, late])
+      assert has_element?(view, "#assistant-result-#{tool.id}")
+    end
+
+    test "a permission row is not drawn while its card is open, and returns to its place", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      [user, permission, answer] =
+        rows = [
+          append_row(conversation, %{kind: :user, text: "first"}),
+          append_row(conversation, %{kind: :permission, tool_name: "Edit", outcome: :pending}),
+          append_row(conversation, %{kind: :assistant, text: "answer"})
+        ]
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert drawn_rows(view) == row_ids(rows)
+
+      card = %{
+        req_id: "req-1",
+        tool: "Edit",
+        title: "Edit a file",
+        target: "/tmp/a.ex",
+        change: nil,
+        expires_at: DateTime.add(DateTime.utc_now(), 60, :second),
+        message_id: permission.id,
+        questions: nil
+      }
+
+      send(view.pid, {:assistant, conversation.id, {:permission_requested, card}})
+      eventually(view, "#assistant-permission-card")
+      assert drawn_rows(view) == row_ids([user, answer])
+
+      # The row changing meanwhile does not draw it.
+      send(
+        view.pid,
+        {:assistant, conversation.id, {:message_updated, nil, %{permission | input_summary: "a"}}}
+      )
+
+      _ = render(view)
+      assert drawn_rows(view) == row_ids([user, answer])
+
+      resolved = %{permission | outcome: :allowed}
+
+      send(
+        view.pid,
+        {:assistant, conversation.id, {:permission_resolved, "req-1", :allowed, resolved}}
+      )
+
+      refute_eventually(view, "#assistant-permission-card")
+      # Between the rows it stood between, not after the last one.
+      assert drawn_rows(view) == row_ids([user, permission, answer])
+      assert has_element?(view, "#assistant-msg-#{permission.id}[data-outcome='allowed']")
+    end
+
+    test "a turn's end closes the card and draws its row in its place", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      permission =
+        append_row(conversation, %{kind: :permission, tool_name: "Edit", outcome: :pending})
+
+      answer = append_row(conversation, %{kind: :assistant, text: "answer"})
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      card = %{
+        req_id: "req-1",
+        tool: "Edit",
+        title: nil,
+        target: nil,
+        change: nil,
+        expires_at: DateTime.add(DateTime.utc_now(), 60, :second),
+        message_id: permission.id,
+        questions: nil
+      }
+
+      send(view.pid, {:assistant, conversation.id, {:permission_requested, card}})
+      eventually(view, "#assistant-permission-card")
+      assert drawn_rows(view) == row_ids([answer])
+
+      result = append_row(conversation, %{kind: :result, outcome: :stopped})
+      send(view.pid, {:assistant, conversation.id, {:turn_finished, "turn-1", result}})
+
+      refute_eventually(view, "#assistant-permission-card")
+      assert drawn_rows(view) == row_ids([permission, answer, result])
+    end
+
+    test "a row that is updated changes where it is, once", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      [first, _second] =
+        rows = [
+          append_row(conversation, %{kind: :user, text: "first"}),
+          append_row(conversation, %{kind: :user, text: "second"})
+        ]
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-msg-#{first.id}", "first")
+
+      send(
+        view.pid,
+        {:assistant, conversation.id, {:message_updated, nil, %{first | text: "rewritten"}}}
+      )
+
+      eventually(view, "#assistant-msg-#{first.id}", "rewritten")
+      assert drawn_rows(view) == row_ids(rows)
+
+      # A new row goes after the last one.
+      third = append_row(conversation, %{kind: :user, text: "third"})
+      send(view.pid, {:assistant, conversation.id, {:message, nil, third}})
+      eventually(view, "#assistant-msg-#{third.id}", "third")
+      assert drawn_rows(view) == row_ids(rows ++ [third])
+    end
+
+    test "another conversation shows its own rows only, and a new one none", ctx do
+      {older, _server} = conversation_with_server(ctx, "simple_text")
+      older_row = append_row(older, %{kind: :user, text: "in the older one"})
+      {newer, _server} = conversation_with_server(ctx, "simple_text")
+      newer_row = append_row(newer, %{kind: :user, text: "in the newer one"})
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      # Whichever was used last shows first; the other is opened from the list.
+      {shown, shown_row, other, other_row} =
+        if has_element?(view, "#assistant-stream-#{newer.id}"),
+          do: {newer, newer_row, older, older_row},
+          else: {older, older_row, newer, newer_row}
+
+      assert drawn_rows(view) == row_ids([shown_row])
+
+      view |> element("#assistant-conversations-toggle") |> render_click()
+      view |> element("#assistant-conversation-#{other.id}") |> render_click()
+      assert has_element?(view, "#assistant-stream-#{other.id}")
+      assert drawn_rows(view) == row_ids([other_row])
+
+      # An event of the conversation left behind draws nothing here.
+      late = append_row(shown, %{kind: :user, text: "late"})
+      send(view.pid, {:assistant, shown.id, {:message, nil, late}})
+      _ = render(view)
+      assert drawn_rows(view) == row_ids([other_row])
+
+      view |> element("#assistant-new-conversation") |> render_click()
+      assert has_element?(view, "#assistant-empty")
+      assert drawn_rows(view) == []
+      # Nothing at all inside, so `empty:hidden` takes it out of the column.
+      assert view |> element("#assistant-rows") |> render() =~ ~r{^<div[^>]*></div>$}
     end
   end
 end
