@@ -24,6 +24,7 @@ defmodule Alternera.Mcp.StoreTools do
 
   require Logger
 
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.ErrorMessage
   alias Alternera.InstanceIdentity
   alias Alternera.Licensing
@@ -317,20 +318,35 @@ defmodule Alternera.Mcp.StoreTools do
          {:ok, _ref} <- ref(arguments.store),
          :ok <- kind_licensed(arguments) do
       attrs = Map.take(arguments, @config_fields)
-      opts = [actor: Map.get(context, :actor), tenant: tenant]
+      actor = Map.get(context, :actor)
+      opts = [actor: actor, tenant: tenant]
 
       # Only the arguments passed change: an existing row is updated, not
       # replaced (the upsert action writes every field).
       result =
         case StoreConfig.get_by_name(tenant, arguments.store, opts) do
-          {:ok, nil} -> StoreConfig.upsert(tenant, arguments.store, attrs, opts)
-          {:ok, config} -> StoreConfig.update(config, attrs, opts)
-          {:error, error} -> {:error, error}
+          {:ok, config} ->
+            if secret_refused?(config, attrs, actor, tenant),
+              do: {:refused, :secret},
+              else: write_config(config, tenant, arguments.store, attrs, opts)
+
+          {:error, error} ->
+            {:error, error}
         end
 
       case result do
         {:ok, config} ->
           {:ok, %{store: arguments.store, config: config_map(config)}}
+
+        {:refused, :secret} ->
+          Logger.warning(
+            "update_store_config refused in tenant #{tenant}: the secret mark of store " <>
+              "#{arguments.store} is a tenant admin's to change"
+          )
+
+          {:error,
+           "Only a tenant admin changes whether store #{arguments.store} is secret. " <>
+             "Leave `secret` out to change its other settings."}
 
         {:error, error} ->
           ErrorLog.log("update store config", error)
@@ -338,6 +354,32 @@ defmodule Alternera.Mcp.StoreTools do
           {:error,
            "Failed to update the settings of store #{arguments.store}: #{ErrorMessage.human(error)}"}
       end
+    end
+  end
+
+  defp write_config(nil, tenant, store, attrs, opts),
+    do: StoreConfig.upsert(tenant, store, attrs, opts)
+
+  defp write_config(config, _tenant, _store, attrs, opts),
+    do: StoreConfig.update(config, attrs, opts)
+
+  # Whether the call moves the store's secret mark and the caller is below
+  # tenant admin: the StoreConfig policy refuses that write
+  # (`StoreConfig.ChangesSecret`), and this says why in words. The
+  # system actor passes, as it passes the policy.
+  defp secret_refused?(config, attrs, actor, tenant) do
+    stored = is_map(config) and config.secret == true
+
+    case attrs do
+      %{secret: secret} ->
+        wanted = secret == true
+
+        wanted != stored and
+          not (match?(%{system: true}, actor) or
+                 EffectiveRole.at_least?(actor, tenant, :tenant_admin))
+
+      _not_given ->
+        false
     end
   end
 

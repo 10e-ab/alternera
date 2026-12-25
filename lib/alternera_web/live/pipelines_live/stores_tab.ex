@@ -17,9 +17,20 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   entries or counters for and the StoreConfig rows. Opening one lists its
   keys (`Store.list_keys/3`, a page at a time), looks a key up and shows
   the value as JSON, never for a secret store (`Store.Limits.secret?/2`:
-  only "secret" and the size), and offers, to a tenant admin only, delete
-  key, clear store and the settings form. A blank settings field stores
-  nil, which falls back to the tenant's Store and cache settings.
+  only "secret" and the size), and offers, to a tenant admin or a
+  developer (`PipelineWriteAccess`), delete key, clear store and the
+  settings form. A blank settings field stores nil, which falls back to
+  the tenant's Store and cache settings.
+
+  The Secret mark is a tenant admin's alone: it decides who reads a
+  store's values, and a developer reads masked. For a writer below tenant
+  admin both Secret checkboxes are disabled (`:can_mark_secret`, read in
+  `update/2` when the tenant, the environment or the write access
+  changes), and `save_config` and `create_store` read the role again
+  (`EffectiveRole.at_least?/3`) and never send `secret` for them: a save
+  keeps the stored mark, a new store is not secret, and a posted value
+  that differs is ignored and logged. The resource's policy
+  (`Alternera.Pipelines.StoreConfig.ChangesSecret`) refuses the same change.
 
   The settings form also picks the store's `kind` (Local / Synchronized /
   Persistent), for a synchronized store its `on_unavailable` (Fail / Keep
@@ -32,7 +43,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   a notice, and a store that already has a licensed kind can still be set
   back to Local, which the resource's policy allows.
 
-  New store (tenant admins only) creates a StoreConfig row by name, with
+  New store (tenant admins and developers) creates a StoreConfig row by name, with
   the same settings fields and the same Kind control (`kind_fields/1`,
   whose buttons post `form` so `set_config_choice` sets the right form),
   before anything writes to the store, so a store is made with its kind
@@ -49,8 +60,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   tenant's, the same in every environment. The lists load when the
   component first renders and when the tenant or the environment changes; the Refresh button and every write reload them, a
   parent re-render does not. Writes are checked in every `handle_event`
-  with `AlterneraWeb.PipelineWriteAccess` (tenant admin or licensed
-  super admin), and the StoreConfig writes also carry the user as the
+  with `AlterneraWeb.PipelineWriteAccess` (tenant admin, developer or
+  licensed super admin), and the StoreConfig writes also carry the user as the
   actor for the resource's policies. Private stores of cache containers
   are listed read-only with their counters, each under its pipeline's name
   (one read of the tenant's pipelines by id, as the user, for all rows)
@@ -70,6 +81,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
   require Ash.Query
 
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.InstanceIdentity
   alias Alternera.Pipelines.DeletedNames
   alias Alternera.Pipelines.Pipeline
@@ -134,6 +146,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
      socket
      |> assign(:tenant_id, :unset)
      |> assign(:store_key, :unset)
+     |> assign(:write_access, :unset)
+     |> assign(:can_mark_secret, false)
      |> assign(:instance_id, InstanceIdentity.id())
      |> assign(:tenant_stats, @empty_stats)
      |> assign(:stores, [])
@@ -148,10 +162,22 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     store_key = Scope.environment(assigns.tenant_id, environment && environment.id)
     tenant_changed? = store_key != socket.assigns.store_key
     access = assigns.write_access
+    role_stale? = tenant_changed? or access != socket.assigns.write_access
 
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
+      |> then(fn socket ->
+        if role_stale? do
+          assign(
+            socket,
+            :can_mark_secret,
+            may_mark_secret?(access, assigns.current_user, assigns.tenant_id)
+          )
+        else
+          socket
+        end
+      end)
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
@@ -382,7 +408,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     {:noreply, socket}
   end
 
-  # Every write runs only for a tenant admin, whatever the tab showed.
+  # Every write runs only for a tenant admin or a developer, whatever the
+  # tab showed.
   defp with_write(socket, action, fun) do
     %{write_access: access, current_user: user, tenant_id: tenant_id} = socket.assigns
 
@@ -400,12 +427,20 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     case config_attrs(params) do
       {:ok, attrs} ->
         opts = [actor: user, tenant: tenant_id]
+        mark? = may_mark_secret?(socket)
 
         result =
           case StoreConfig.get_by_name(tenant_id, name, opts) do
-            {:ok, nil} -> StoreConfig.upsert(tenant_id, name, attrs, opts)
-            {:ok, config} -> StoreConfig.update(config, attrs, opts)
-            {:error, error} -> {:error, error}
+            {:ok, nil} ->
+              attrs = own_secret(attrs, mark?, false, params, socket, name)
+              StoreConfig.upsert(tenant_id, name, attrs, opts)
+
+            {:ok, config} ->
+              attrs = own_secret(attrs, mark?, config.secret == true, params, socket, name)
+              StoreConfig.update(config, attrs, opts)
+
+            {:error, error} ->
+              {:error, error}
           end
 
         case result do
@@ -445,6 +480,11 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
       with {:name, true} <- {:name, Store.valid_name?(name)},
            {:ok, attrs} <- config_attrs(params),
            {:ok, nil} <- StoreConfig.get_by_name(tenant_id, name, opts) do
+        attrs =
+          attrs
+          |> own_secret(may_mark_secret?(socket), false, params, socket, name)
+          |> Map.put_new(:secret, false)
+
         StoreConfig.create(Map.merge(attrs, %{tenant_id: tenant_id, name: name}), opts)
       else
         {:name, false} -> {:refused, @name_rule}
@@ -481,6 +521,44 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
         |> assign(:new_form, new_form(params))
         |> assign(:new_error, Alternera.ErrorMessage.human(error))
     end
+  end
+
+  # The Secret mark is a tenant admin's. The role is read at the event:
+  # the assign says what the form offered when the tab last loaded, and a
+  # page opened before a demotion is still connected until it reloads.
+  defp may_mark_secret?(socket) do
+    %{write_access: access, current_user: user, tenant_id: tenant_id} = socket.assigns
+    may_mark_secret?(access, user, tenant_id)
+  end
+
+  defp may_mark_secret?(access, user, tenant_id) do
+    PipelineWriteAccess.granted?(access) and
+      EffectiveRole.at_least?(user, tenant_id, :tenant_admin)
+  end
+
+  # What a writer below tenant admin sends: never `secret`, so an update
+  # keeps the stored mark. A posted value that differs from `stored` did
+  # not come from the form, whose checkbox is disabled for them.
+  defp own_secret(attrs, true, _stored, _params, _socket, _name), do: attrs
+
+  defp own_secret(attrs, false, stored, params, socket, name) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    kept = to_string(stored)
+
+    case Map.fetch(params, "secret") do
+      {:ok, posted} when posted != kept ->
+        Logger.warning(
+          "StoresTab ignored secret=#{inspect(posted)} for store #{inspect(name)} in tenant " <>
+            "#{tenant_id} from user #{inspect(user && user.id)}: only a tenant admin " <>
+            "changes a store's Secret mark (stored: #{stored})"
+        )
+
+      _same_or_absent ->
+        :ok
+    end
+
+    Map.delete(attrs, :secret)
   end
 
   # Blank numbers are nil (the tenant default); anything else must be a

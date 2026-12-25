@@ -173,6 +173,41 @@ defmodule Alternera.Mcp.StoreToolsTest do
              run(:update_store_config, %{store: "s", secret: true}, admin, t)
   end
 
+  test "only a tenant admin moves a store's secret mark", %{admin: admin, tenant: t} do
+    developer = member_with_key(t, :developer)
+
+    {:ok, _} =
+      StoreConfig.upsert(t.id, "tokens", %{secret: true}, authorize?: false, tenant: t.id)
+
+    assert {:ok, %{secret: true} = hidden} =
+             run(:get_store_entry, %{store: "tokens", key: "partner"}, developer, t)
+
+    refute Map.has_key?(hidden, :value)
+
+    assert {:error, error} =
+             run(:update_store_config, %{store: "tokens", secret: false}, developer, t)
+
+    assert Exception.message(error) =~
+             "Only a tenant admin changes whether store tokens is secret"
+
+    assert {:error, _refused} =
+             run(:update_store_config, %{store: "fresh", secret: true}, developer, t)
+
+    # The other settings of a secret store stay a developer's, and the
+    # mark stays on.
+    assert {:ok, %{config: %{max_entries: 4, secret: true}}} =
+             run(:update_store_config, %{store: "tokens", max_entries: 4}, developer, t)
+
+    assert {:ok, %{config: %{secret: true}}} =
+             run(:update_store_config, %{store: "tokens", secret: true}, developer, t)
+
+    assert {:ok, %{secret: true}} =
+             run(:get_store_entry, %{store: "tokens", key: "partner"}, developer, t)
+
+    assert {:ok, %{config: %{secret: false}}} =
+             run(:update_store_config, %{store: "tokens", secret: false}, admin, t)
+  end
+
   test "another tenant's stores are not visible", %{tenant: t} do
     other = create_tenant()
     other_admin = member_with_key(other, :tenant_admin)

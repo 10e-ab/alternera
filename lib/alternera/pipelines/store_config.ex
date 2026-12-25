@@ -193,6 +193,23 @@ defmodule Alternera.Pipelines.StoreConfig do
                      )
                    )
     end
+
+    # The secret mark is a tenant admin's: a developer reads masked, and
+    # taking the mark off (an update, an upsert over the row, deleting
+    # the row) would show them the store's values.
+    policy [
+      action_type([:create, :update, :destroy]),
+      {Alternera.Pipelines.StoreConfig.ChangesSecret, []}
+    ] do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
   end
 
   multitenancy do

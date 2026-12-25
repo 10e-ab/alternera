@@ -794,6 +794,122 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
     end
   end
 
+  describe "a developer" do
+    setup %{conn: conn, tenant: tenant} do
+      developer = MaskingFixtures.member(tenant, "developer")
+      {:ok, conn: log_in_user(conn, developer)}
+    end
+
+    defp stored_config(tenant, name) do
+      assert {:ok, config} =
+               StoreConfig.get_by_name(tenant.id, name, authorize?: false, tenant: tenant.id)
+
+      config
+    end
+
+    defp secret_store!(tenant, name) do
+      assert {:ok, _config} =
+               StoreConfig.upsert(tenant.id, name, %{secret: true},
+                 authorize?: false,
+                 tenant: tenant.id
+               )
+    end
+
+    test "writes stores but sees both Secret checkboxes disabled, with the reason", ctx do
+      secret_store!(ctx.tenant, "creds")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-stores-new") |> render_click()
+      assert has_element?(view, "#pipelines-store-new_secret[disabled]")
+      assert has_element?(view, "#pipelines-store-new-secret-hint", "Only a tenant admin")
+
+      open(view, "creds")
+      assert has_element?(view, "#pipelines-store-config-save")
+      assert has_element?(view, "#pipelines-store-config_secret[disabled][checked]")
+      assert has_element?(view, "#pipelines-store-config-secret-hint", "Only a tenant admin")
+    end
+
+    test "saving other settings of a secret store leaves it secret", ctx do
+      secret_store!(ctx.tenant, "creds")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "creds")
+
+      view
+      |> form("#pipelines-store-config-form", config: %{max_entries: "7"})
+      |> render_submit()
+
+      config = stored_config(ctx.tenant, "creds")
+      assert config.max_entries == 7
+      assert config.secret
+      assert has_element?(view, "#pipelines-store-config_secret[disabled][checked]")
+    end
+
+    test "a secret=false pushed by hand is ignored and the rest is saved", ctx do
+      secret_store!(ctx.tenant, "creds")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "creds")
+
+      view
+      |> with_target(@tab)
+      |> render_hook("save_config", %{
+        "config" => %{"max_entries" => "9", "secret" => "false"}
+      })
+
+      config = stored_config(ctx.tenant, "creds")
+      assert config.max_entries == 9
+      assert config.secret
+    end
+
+    test "a secret=true pushed by hand does not mark a store", ctx do
+      put!(ctx.tenant, "plain", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "plain")
+
+      view
+      |> with_target(@tab)
+      |> render_hook("save_config", %{"config" => %{"max_entries" => "3", "secret" => "true"}})
+
+      config = stored_config(ctx.tenant, "plain")
+      assert config.max_entries == 3
+      refute config.secret
+    end
+
+    test "creates a store that is not secret, whatever is pushed", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      view |> element("#pipelines-stores-new") |> render_click()
+
+      view
+      |> with_target(@tab)
+      |> render_hook("create_store", %{
+        "new_store" => %{"name" => "sneaky", "secret" => "true", "max_entries" => "4"}
+      })
+
+      config = stored_config(ctx.tenant, "sneaky")
+      assert config.max_entries == 4
+      refute config.secret
+      refute has_element?(view, "#pipelines-store-secret-#{StoresTab.dom_key("sneaky")}")
+    end
+  end
+
+  describe "a tenant admin and the Secret mark" do
+    test "the checkboxes are enabled, with no hint", ctx do
+      put!(ctx.tenant, "cfg", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      view |> element("#pipelines-stores-new") |> render_click()
+      assert has_element?(view, "#pipelines-store-new_secret:not([disabled])")
+      refute has_element?(view, "#pipelines-store-new-secret-hint")
+
+      open(view, "cfg")
+      assert has_element?(view, "#pipelines-store-config_secret:not([disabled])")
+      refute has_element?(view, "#pipelines-store-config-secret-hint")
+    end
+  end
+
   describe "the tab" do
     test "the pipelines page has a Stores tab and no Stores header link", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines")

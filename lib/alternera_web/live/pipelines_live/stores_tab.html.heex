@@ -179,15 +179,35 @@
           for={@new_form[:secret].id}
           class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
         >
-          <input type="hidden" name={@new_form[:secret].name} value="false" />
+          <%!-- A disabled checkbox posts nothing: below tenant admin the hidden
+               field carries the mark the form was loaded with, which the server
+               ignores anyway. --%>
+          <input
+            type="hidden"
+            name={@new_form[:secret].name}
+            value={
+              if(@can_mark_secret,
+                do: "false",
+                else: to_string(@new_form[:secret].value in [true, "true"])
+              )
+            }
+          />
           <input
             type="checkbox"
             id={@new_form[:secret].id}
             name={@new_form[:secret].name}
             value="true"
             checked={Phoenix.HTML.Form.normalize_value("checkbox", @new_form[:secret].value)}
+            disabled={not @can_mark_secret}
             class="alternera-check"
           /> Secret: never show or record this store's values
+          <span
+            :if={not @can_mark_secret}
+            id="pipelines-store-new-secret-hint"
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            Only a tenant admin changes this
+          </span>
         </label>
         <.kind_fields
           form={@new_form}
@@ -594,7 +614,19 @@
                 for={@config_form[:secret].id}
                 class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
               >
-                <input type="hidden" name={@config_form[:secret].name} value="false" />
+                <%!-- A disabled checkbox posts nothing: below tenant admin the hidden
+                     field carries the mark the form was loaded with, which the server
+                     ignores anyway. --%>
+                <input
+                  type="hidden"
+                  name={@config_form[:secret].name}
+                  value={
+                    if(@can_mark_secret,
+                      do: "false",
+                      else: to_string(@config_form[:secret].value in [true, "true"])
+                    )
+                  }
+                />
                 <input
                   type="checkbox"
                   id={@config_form[:secret].id}
@@ -603,8 +635,16 @@
                   checked={
                     Phoenix.HTML.Form.normalize_value("checkbox", @config_form[:secret].value)
                   }
+                  disabled={not @can_mark_secret}
                   class="alternera-check"
                 /> Secret: never show or record this store's values
+                <span
+                  :if={@can_write and not @can_mark_secret}
+                  id="pipelines-store-config-secret-hint"
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  Only a tenant admin changes this
+                </span>
               </label>
               <.kind_fields
                 form={@config_form}
