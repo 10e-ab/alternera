@@ -290,14 +290,19 @@ defmodule Alternera.Pipelines.GuardsTest do
         "steps" => [%{"id" => "call", "plugin" => "request", "settings" => settings()}]
       }
 
+      started = System.monotonic_time(:millisecond)
+
       results =
         1..4
         |> Enum.map(fn _ -> Task.async(fn -> run([node]) end) end)
         |> Enum.map(&Task.await(&1, 5_000))
 
       assert Enum.all?(results, &(&1.status == :cont))
-      [a, b, c, d] = Enum.sort(calls_made())
-      assert c - a >= 95 and d - b >= 95
+
+      # Measured from before the first turn, not from the first call: a call
+      # is timed after its turn, and a slow machine may time the first one late.
+      [_first, _second, third, fourth] = Enum.sort(calls_made())
+      assert third - started >= 100 and fourth - started >= 100
     end
 
     test "every retry passes the throttle, and the step's retry waits out Retry-After" do
