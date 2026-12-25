@@ -239,6 +239,123 @@ defmodule Alternera.Testing.PipelineTestsTest do
       assert result.outcome == :passed
       assert result.observed.upstream_request.headers["Authorization"] == "Bearer t1"
     end
+
+    # A test of a pipeline whose `token` step has `retry`, saved from an
+    # exchange on which the step made `attempts`: `{status, body}` for an
+    # attempt that was answered, nil for one that left no exchange.
+    defp saved_with_attempts(tenant, admin, retry, attempts) do
+      client =
+        TestHelpers.create_client(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      token = %{
+        "id" => "token",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "https://auth.example/token",
+          "method" => "POST",
+          "target" => %{"in" => "vars", "name" => "token"},
+          "as_client_id" => client.id,
+          "retry" => retry
+        }
+      }
+
+      pipeline =
+        add_pipeline(tenant, %{
+          before: [token, set_header("auth", "Authorization", "Bearer ${var.token.access_token}")]
+        })
+
+      ex = exchange(tenant, pipeline)
+
+      calls =
+        attempts
+        |> Enum.with_index(1)
+        |> Enum.map(fn
+          {nil, attempt} ->
+            %{"exchange_id" => nil, "attempt" => attempt, "status" => nil}
+
+          {{status, body}, attempt} ->
+            call =
+              create_http_exchange(tenant, %{
+                method: "POST",
+                url: "https://auth.example/token",
+                parent_exchange_id: ex.id,
+                status_code: status,
+                response_headers: %{"content-type" => "application/json"},
+                response_storage_type: :inline_text,
+                response_text_body: body,
+                response_body_size: byte_size(body)
+              })
+
+            %{"exchange_id" => call.id, "attempt" => attempt, "status" => status}
+        end)
+
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: ex.id,
+        summary: %{
+          "steps" => [
+            %{
+              "id" => "token",
+              "plugin" => "request",
+              "summary" => %{"attempts" => length(calls), "calls" => calls}
+            }
+          ]
+        }
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+      test
+    end
+
+    defp call_stubs(test),
+      do:
+        test.stubs |> Enum.filter(&(&1.kind == :call)) |> Enum.map(&{&1.ordinal, &1.status_code})
+
+    @retry_5xx %{"max_attempts" => 3, "delay_ms" => 5000, "on" => ["5xx"]}
+
+    test "a step that retried keeps each attempt's answer, and the test replays the retry",
+         %{tenant: tenant, admin: admin} do
+      test =
+        saved_with_attempts(tenant, admin, @retry_5xx, [
+          {500, ~s({"error":"down"})},
+          {200, ~s({"access_token":"t2"})}
+        ])
+
+      assert call_stubs(test) == [{0, 500}, {1, 200}]
+
+      result = PipelineTests.run(test, tenant.id)
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["Authorization"] == "Bearer t2"
+    end
+
+    # Live, a step stops retrying when its time left is shorter than the
+    # retry's delay; a run takes a stub per attempt, so the answer it ended
+    # on stands in for the attempts it had left.
+    test "a retry the step's time cut short is filled out with its last answer",
+         %{tenant: tenant, admin: admin} do
+      test = saved_with_attempts(tenant, admin, @retry_5xx, [{500, ~s({"error":"down"})}])
+
+      assert call_stubs(test) == [{0, 500}, {1, 500}, {2, 500}]
+
+      result = PipelineTests.run(test, tenant.id)
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request == nil
+    end
+
+    test "an attempt that left no exchange leaves the last answer, filled out the same way",
+         %{tenant: tenant, admin: admin} do
+      test = saved_with_attempts(tenant, admin, @retry_5xx, [nil, {503, ~s({"error":"busy"})}])
+
+      assert call_stubs(test) == [{0, 503}, {1, 503}, {2, 503}]
+      assert PipelineTests.run(test, tenant.id).outcome == :passed
+    end
   end
 
   describe "an Async step's run" do

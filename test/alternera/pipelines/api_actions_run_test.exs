@@ -448,6 +448,33 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
       assert outputs(pipeline, tenant) == %{}
     end
 
+    # A preview shows what the recorded exchange did with the call it made,
+    # whatever its status: only a pipeline test's stub fails the step.
+    test "a recorded call the step would not take is replayed all the same",
+         %{pipeline: pipeline, tenant: tenant, exchange: exchange, context: context} do
+      call =
+        exchange(tenant, @url, ~s({"ok":"refused"}), %{
+          response_storage_type: :inline_text,
+          status_code: 500
+        })
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: exchange.id,
+        summary: %{steps: [%{id: "call-1", summary: %{calls: [%{exchange_id: call.id}]}}]}
+      })
+
+      assert {:ok, result} = ApiActions.preview(%{pipeline_id: pipeline.id}, context)
+      refute_received {:called, _}
+
+      outcome = step_outcome(result, "call-1")
+      assert to_string(outcome.outcome) == "applied"
+      assert outcome.summary.saved_output.status == 500
+      refute Map.has_key?(outcome.summary, :attempts)
+      assert Jason.decode!(result.variables.vars["checked"]) == %{"ok" => "refused"}
+    end
+
     test "a called pipeline's step takes the call it made inside the Call",
          %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})

@@ -444,6 +444,11 @@ defmodule Alternera.Pipelines.TestRun do
   # pipeline id => step id => outputs in call order.
   # A step's stubs are served by position, so their ordinals must be 0, 1,
   # 2, …: a gap or a duplicate is the first call left without its own stub.
+  # A stub whose answer the step does not take (a status outside a Request
+  # step's `success_statuses`) carries the failure a live call would give
+  # under `"failure"` (`ApiActions.call_failure/4`): the runner fails the
+  # step with it, or takes the step's next stub when its retry covers it
+  # (`Runner`'s `recorded_output/3`).
   defp call_outputs(calls, pipelines, tenant_id, prepared) do
     sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
 
@@ -495,6 +500,13 @@ defmodule Alternera.Pipelines.TestRun do
                meta,
                steps[call.pipeline_id]
              ) do
+        failure =
+          ApiActions.call_failure(pipeline, call.step_id, call,
+            steps: steps[call.pipeline_id],
+            tenant_id: tenant_id
+          )
+
+        output = if failure, do: Map.put(output, "failure", failure), else: output
         by_step = Map.get(acc, call.pipeline_id, %{})
         outputs = Map.get(by_step, call.step_id, []) ++ [output]
         {:cont, {:ok, Map.put(acc, call.pipeline_id, Map.put(by_step, call.step_id, outputs))}}

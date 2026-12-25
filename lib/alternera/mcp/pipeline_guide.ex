@@ -1815,7 +1815,21 @@ defmodule Alternera.Mcp.PipelineGuide do
       Camel step's call is answered by {kind: call, step_id, status_code,
       response_headers: [{name, value}], response_body} in answers
       (ordinal 1, 2... for its later calls), a step of the pipeline under
-      test without naming the pipeline. A mock or a
+      test without naming the pipeline. An answer is one attempt of the
+      step: one stub per attempt, ordinals from 0. A status outside a
+      Request step's success_statuses fails it with http_status
+      (error.status, error.response with the body) as on live traffic;
+      when its retry's on covers the status, the next attempt takes the
+      next ordinal, up to max_attempts, with no wait. So 500 then 200
+      with max_attempts 2 is ordinal 0 = 500, ordinal 1 = 200; an attempt
+      with no answer left is the error no_stub, and a later run of the
+      step (a For each) goes on from the next unused ordinal. A 401 to a
+      step with authorize takes the next ordinal as the call made with a
+      renewed token (once), so a 401 that should fail it needs two. A
+      test saved from an exchange holds a stub for every attempt the step
+      asks for, the last answer repeated when the step gave up early. The step's
+      summary holds attempts and calls (step_summary, field attempts);
+      step_called counts runs of the step, not attempts. A mock or a
       spy (create_test) is not a pipeline test and never stands in for
       the upstream here.
     - Write the upstream's answer as the real upstream sends it: read a

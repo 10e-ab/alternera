@@ -201,6 +201,48 @@ expectations and ignores are then edited in place
 ([tests in the flow](pipelines.md#tests-in-the-flow)). Both are for
 tenant admins and developers.
 
+## Failed calls and retries
+
+A call's answer is one **attempt** of its Request step, and the step
+judges it as it judges a live call. A status among the step's
+`success_statuses` is the step's result. Any other status fails the step
+with `http_status`: `error.status` holds the status and `error.response`
+the answer's status, headers and body, so an **On error**, a catch and a
+script's `err.response.body` see what they would see on live traffic.
+
+When the step has a `retry` whose `on` covers the status, the run makes
+the next attempt and takes the step's next answer, up to `max_attempts`,
+without waiting out `delay_ms`. So a step's answers are numbered per
+attempt, from 0: a step with two attempts that should succeed on the
+second has the answers 0 (say a 500) and 1 (a 200). An attempt with no
+answer left stops the run with an error naming the call; an answer is
+never used twice. A later run of the same step (in a **For each**, or in
+a pipeline called several times) goes on from the next unused answer.
+
+The step's summary holds `attempts` and, under `calls`, each attempt's
+status, so a **Step summary** expectation on the field `attempts` checks
+that a retry ran. **Step called** counts runs of the step, not attempts:
+a step that retried was called once.
+
+A step that authorizes with an auth profile renews its token after a
+401 and calls once more, as on live traffic, so a 401 to such a step
+takes the next answer as that renewed call: 401 then 200 succeeds, and a
+401 that should fail the step needs a second 401 after it. The renewed
+call starts the step's retry afresh, and the token is renewed once.
+
+A test saved from an exchange whose step retried or renewed its token
+keeps every attempt's answer. When the step gave up with attempts left
+(its time ran out before the next one, or an attempt never reached the
+service), the test holds the last answer again for each attempt the step
+still asks for, so it ends on the failure the exchange ended on, with
+more attempts than were recorded. A redirect the step follows is not
+replayed: the answer is taken as it stands.
+
+A failed call's answer reaches the pipeline as the tenant's recording
+would keep it: redacted headers, query parameters and body patterns show
+the redaction marker, and the body is cut at the tenant's body
+inspection limit.
+
 ## Call tests
 
 A [private pipeline](pipelines.md#private-pipelines) takes no request

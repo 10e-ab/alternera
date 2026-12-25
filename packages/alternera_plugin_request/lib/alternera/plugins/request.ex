@@ -745,6 +745,92 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
+  @doc """
+  What a live call answered as `exchange` fails the step with, or nil when
+  the step takes the answer: a status outside `success_statuses` (and no
+  redirect the step would follow) is the `http_status` failure a live call
+  gives, `extra` the map that failure carries (the status, the outputs
+  the rows pick from, `request` and `response`, its body within the error
+  body cap). `retry?` says whether the step's `retry` covers the status,
+  `max_attempts` how many attempts it allows, and `renews?` whether a live
+  step would renew its token and call once more (a 401 to a step that
+  authorizes, `renewed/8`).
+
+  A pipeline test's run asks it of each call stub
+  (`Pipelines.ApiActions.call_failure/4`) and takes the step's next stub
+  for each attempt; `replay_recorded/2`, which the editor's preview and
+  "Use the recorded call" share, replays any status as it was recorded. No
+  token is fetched and no redirect is followed.
+  """
+  @spec replay_failure(map(), map()) ::
+          nil
+          | %{
+              type: String.t(),
+              message: String.t(),
+              extra: map(),
+              retry?: boolean(),
+              max_attempts: pos_integer(),
+              renews?: boolean()
+            }
+  def replay_failure(opts, exchange) do
+    status = Map.get(exchange, :status_code)
+
+    cond do
+      not is_integer(status) -> nil
+      success?(status, opts.success_statuses) -> nil
+      status in @redirect_statuses and opts.follow_redirects -> nil
+      true -> replayed_failure(opts, exchange, status)
+    end
+  end
+
+  defp replayed_failure(opts, exchange, status) do
+    body =
+      case recorded_body(exchange, :response) do
+        {:ok, body} -> body
+        {:error, _reason} -> <<>>
+      end
+
+    response =
+      keep_error_body(
+        %{
+          status: status,
+          headers: header_list(Map.get(exchange, :response_headers)),
+          body: body,
+          exchange_id: with(id when not is_nil(id) <- Map.get(exchange, :id), do: to_string(id))
+        },
+        opts
+      )
+
+    result = {:error, "http_status", "the call answered #{status}", status, response}
+
+    extra =
+      opts
+      |> failed_outputs(status, response)
+      |> Map.put(:response, response_details(response))
+      |> with_replayed_request(exchange)
+
+    %{
+      type: "http_status",
+      message: "the call answered #{status}",
+      extra: extra,
+      retry?: retry?(result, opts.retry.on),
+      max_attempts: opts.retry.max_attempts,
+      renews?: status == 401 and Map.get(opts, :authorize) == true
+    }
+  end
+
+  # The call as the stub holds it, when it holds one (`error.request`).
+  defp with_replayed_request(extra, exchange) do
+    case {Map.get(exchange, :method), Map.get(exchange, :url)} do
+      {method, url} when not is_nil(method) and is_binary(url) and url != "" ->
+        request = %{method: method |> to_string() |> String.upcase(), url: url}
+        Map.put(extra, :request, call_details(request))
+
+      _no_call ->
+        extra
+    end
+  end
+
   # A step no row of which takes the body replays without it when the
   # recorded body cannot be read.
   defp replayed_body(opts, exchange) do

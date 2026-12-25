@@ -52,7 +52,14 @@ SDK writes the status and headers rows from them (`extras.targets`), as
 for Transform; a routed write to a place the step wrote itself is
 dropped. `replay_recorded/2` makes the same writes from a recorded
 exchange and, without a body row, replays a body it cannot read as
-empty. The summary marks the variables its header rows write
+empty, whatever status it answered. `replay_failure/2` says what a live
+call answered as that exchange fails the step with: nil for a status in
+`success_statuses` or a redirect the step follows, else the
+`http_status` failure with the map `run/3` gives it (`status`,
+`outputs`, `request`, `response`), whether `retry.on` covers the status,
+`retry.max_attempts`, and whether a live step would renew its token (a
+401 with `authorize`). It is no callback of the SDK: a pipeline
+test's run calls it when the plugin exports it, once per call stub. The summary marks the variables its header rows write
 (`header_vars`: variable name to header name, `"*"` for all of them) for
 redaction. The phase follows from the signature: the step runs in its
 direction's body phase when the source or the body row names that body,

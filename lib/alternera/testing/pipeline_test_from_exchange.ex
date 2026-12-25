@@ -19,7 +19,11 @@ defmodule Alternera.Testing.PipelineTestFromExchange do
     * **Call stubs** — every call the applied pipelines' Request steps
       made, read from their executions (`summary.calls`, a Call step's
       callee under its own pipeline id) and the child exchanges, one per
-      run of the step in recorded order (`ordinal`).
+      attempt of the step in recorded order (`ordinal`): a step that
+      retried keeps each attempt's answer, as the run takes one stub per
+      attempt (`ApiActions.attempt_call_ids/1`). A run that ended on a
+      failure the step's retry covers, with attempts left, holds that
+      answer again for each of them.
 
   A pipeline a step called, and no request matched (a private one above
   all), has a row of its own on the exchange (`PipelineExecution.called?/1`)
@@ -363,36 +367,84 @@ defmodule Alternera.Testing.PipelineTestFromExchange do
     end
   end
 
+  # One stub per attempt of each run of a step, numbered per step in
+  # recorded order. A run the recording cut short is filled out
+  # (`fill_attempts/2`).
   defp call_stubs(pipeline_ids, exchange, actor, tenant_id) do
-    pipeline_ids
-    |> List.wrap()
-    |> Enum.flat_map(&recorded_calls(to_string(&1), exchange, actor, tenant_id))
-    |> number_calls()
-    |> Enum.reduce_while({:ok, []}, fn {pipeline_id, step_id, ordinal, call_id}, {:ok, acc} ->
-      case call_stub(call_id, actor, tenant_id) do
-        {:ok, stub} ->
-          stub =
-            Map.merge(stub, %{
-              kind: :call,
-              pipeline_id: pipeline_id,
-              step_id: step_id,
-              ordinal: ordinal
-            })
+    runs =
+      pipeline_ids
+      |> List.wrap()
+      |> Enum.flat_map(&recorded_calls(to_string(&1), exchange, actor, tenant_id))
 
-          {:cont, {:ok, [stub | acc]}}
+    judges =
+      runs
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.uniq()
+      |> Map.new(&{&1, ApiActions.call_judge(&1, actor, tenant_id)})
+
+    runs
+    |> Enum.reduce_while({:ok, []}, fn {pipeline_id, step_id, call_ids}, {:ok, acc} ->
+      case run_stubs(call_ids, actor, tenant_id) do
+        {:ok, stubs} ->
+          judge = &judges[pipeline_id].(step_id, &1)
+          filled = Enum.map(fill_attempts(stubs, judge), &{pipeline_id, step_id, &1})
+          {:cont, {:ok, acc ++ filled}}
 
         {:error, message} ->
-          {:halt, {:error, "step #{step_id}'s call #{ordinal + 1}: #{message}"}}
+          {:halt, {:error, "a call of step #{step_id}: #{message}"}}
       end
     end)
     |> case do
-      {:ok, stubs} -> {:ok, Enum.reverse(stubs)}
+      {:ok, stubs} -> {:ok, number_calls(stubs)}
       error -> error
     end
   end
 
-  # `{pipeline_id, step_id, call_id}` for every run of a step that made a
-  # call, in recorded order, a Call step's callee under its own id.
+  defp run_stubs(call_ids, actor, tenant_id) do
+    Enum.reduce_while(call_ids, {:ok, []}, fn call_id, {:ok, acc} ->
+      case call_stub(call_id, actor, tenant_id) do
+        {:ok, stub} -> {:cont, {:ok, acc ++ [stub]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  # A test run takes one stub per attempt and never the same one twice
+  # (`Runner`'s `next_attempt/5`), so a run of a step must hold a stub for
+  # every attempt its settings ask for. The recording may hold fewer: the
+  # step ran out of time before its next attempt, an attempt left no
+  # exchange (a connection that failed), or no new token came after a 401.
+  # The run is then filled out with its last answer again, until the step
+  # as saved gives up: the test ends on the failure the exchange ended on,
+  # with more attempts than were recorded. `judge` is the step's verdict on
+  # one stub (`ApiActions.call_failure/4`); the walk is the runner's.
+  @most_filled 12
+
+  defp fill_attempts([], _judge), do: []
+  defp fill_attempts(stubs, judge), do: fill(stubs, nil, judge, {1, false}, [], 0)
+
+  defp fill(rest, last, judge, {round, renewed?}, acc, filled) do
+    {stub, rest, filled} =
+      case rest do
+        [stub | rest] -> {stub, rest, filled}
+        [] -> {last, [], filled + 1}
+      end
+
+    case judge.(stub) do
+      %{retry?: true, max_attempts: most} when round < most and filled < @most_filled ->
+        fill(rest, stub, judge, {round + 1, renewed?}, [stub | acc], filled)
+
+      %{renews?: true} when not renewed? and filled < @most_filled ->
+        fill(rest, stub, judge, {1, true}, [stub | acc], filled)
+
+      _the_step_ends_here ->
+        Enum.reverse([stub | acc]) ++ rest
+    end
+  end
+
+  # `{pipeline_id, step_id, call_ids}` for every run of a step that made a
+  # call, in recorded order, a Call step's callee under its own id: the
+  # exchange of each attempt of the run (`ApiActions.attempt_call_ids/1`).
   defp recorded_calls(pipeline_id, exchange, actor, tenant_id) do
     read = &recorded_steps(&1, &2, actor, tenant_id)
     pipeline_id |> read.(to_string(exchange.id)) |> calls_in(pipeline_id, read)
@@ -417,11 +469,11 @@ defmodule Alternera.Testing.PipelineTestFromExchange do
         get(entry, :plugin) == "async" ->
           async_calls(get(entry, :summary), pipeline_id, read)
 
-        is_binary(call_id = ApiActions.last_call_id(entry)) ->
-          [{pipeline_id, get(entry, :id), call_id}]
-
         true ->
-          []
+          case ApiActions.attempt_call_ids(entry) do
+            [] -> []
+            call_ids -> [{pipeline_id, get(entry, :id), call_ids}]
+          end
       end
     end)
   end
@@ -444,11 +496,15 @@ defmodule Alternera.Testing.PipelineTestFromExchange do
     end
   end
 
-  defp number_calls(calls) do
+  defp number_calls(stubs) do
     {numbered, _counts} =
-      Enum.map_reduce(calls, %{}, fn {pipeline_id, step_id, call_id}, counts ->
+      Enum.map_reduce(stubs, %{}, fn {pipeline_id, step_id, stub}, counts ->
         n = Map.get(counts, {pipeline_id, step_id}, 0)
-        {{pipeline_id, step_id, n, call_id}, Map.put(counts, {pipeline_id, step_id}, n + 1)}
+
+        numbered =
+          Map.merge(stub, %{kind: :call, pipeline_id: pipeline_id, step_id: step_id, ordinal: n})
+
+        {numbered, Map.put(counts, {pipeline_id, step_id}, n + 1)}
       end)
 
     numbered

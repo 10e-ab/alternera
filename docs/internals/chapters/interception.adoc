@@ -4617,11 +4617,54 @@ was most of a run's time for a pipeline whose steps make several calls,
 and preparing a call test's owner twice was half its setup.
 A stub the replay cannot use fails the run before it
 starts, as `no_stub_for_call` naming the step. A test run holds them
-as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,
+as a list per step, one per attempt in order. Each run of the step takes the next (`call_ordinals`,
 which ride the runner's state across phases). A step with none left
 fails with the type `no_stub`, and the run reports it as an error rather
 than calling (`TestRun.no_stub/1`, which reads called pipelines' outcomes
-at any depth). An Async step's `calls` are not read for it: the run in
+at any depth).
+
+A stub is one attempt's answer, judged as a live call's. `TestRun`'s
+`outputs_of/4` asks the step's plugin what a live call answered that way
+fails the step with (`ApiActions.call_failure/4`, the plugin's
+`replay_failure/2`, which only the Request plugin has: a status outside
+`success_statuses` that is no redirect the step follows) and keeps the
+answer on the stub's entry under `"failure"`: the `http_status` failure
+with the map a live one carries (`status`, `outputs`, `request`,
+`response` with the body within the error body cap), whether the step's
+`retry` covers the status (`retry?`), its `max_attempts`, and whether a
+live step would renew its token (`renews?`: a 401 to a step that
+authorizes).
+`Runner`'s `next_attempt/5` takes the step's next stub while the entry it
+holds has `retry?` and fewer than `max_attempts` were taken in the
+round, with no pause; a round that ends on an entry with `renews?` is
+followed, once, by the next stub as the renewed call, which starts a new
+round, as `Plugins.Request`'s `renewed/8` does. It puts the stubs it
+passed on the last under `"attempted"`; an attempt with no stub left is
+`no_stub`, as no stub answers twice. In
+`outside/3` an entry with a `"failure"` replaces the dry run's result
+with `{:error, "http_status", message, extra}` (`stub_failure/3`: the
+outputs the To rows pick, `calls` with one entry per attempt, and
+`attempts` in the failed step's summary), which goes through
+`plugin_error/5` as a live failure does, so a catch, On error and a
+script read `error.status` and `error.response`. An entry the step
+takes is written as before, and its summary gets `attempts` and `calls`
+(`with_attempts/2`). A preview's saved or recorded output has neither
+key and replays whatever it answered. No token is fetched and no
+redirect is followed. `call_failure/4` is given the run's tenant: the stub's
+response headers, URL query and text body are redacted for it first
+(`DataRedactor`), as the entry a step takes on success is, and the
+plugin cuts the body at that tenant's error body cap.
+
+`PipelineTestFromExchange` saves one stub per recorded attempt of each
+run of a step, the last call of each attempt
+(`ApiActions.attempt_call_ids/1`), or the run's last call alone when an
+attempt left no exchange. A run the recording cut short (the step's time
+ran out before its next attempt, an attempt left no exchange, no new
+token came after a 401) would leave the test run without a stub for an
+attempt the step's settings still ask for, so `fill_attempts/2` walks the
+run's stubs as `next_attempt/5` does, with the saved pipeline's verdict
+on each (`ApiActions.call_judge/3`), and repeats the last stub until the
+step gives up, at most 12 times. An Async step's `calls` are not read for it: the run in
 place never reaches the answer, so a missing answer there stays under the
 step as its `run_error` and the test goes on.
 

@@ -535,6 +535,70 @@ defmodule Alternera.Plugins.RequestRunTest do
     end
   end
 
+  describe "replay_failure/2" do
+    defp answered(status, body \\ ~s({"reason":"taken"})) do
+      %{
+        id: "rec-9",
+        method: "POST",
+        url: "https://api.example.com/v2/translate?lang=sv",
+        status_code: status,
+        request_headers: %{},
+        response_headers: %{"content-type" => "application/json", "retry-after" => "7"},
+        response_storage_type: "inline_text",
+        response_text_body: body
+      }
+    end
+
+    defp opts(overrides \\ %{}) do
+      {:ok, opts} = Request.init(settings(Map.put(overrides, "direction", "request")))
+      opts
+    end
+
+    @retry %{"max_attempts" => 3, "delay_ms" => 5000, "on" => ["5xx"]}
+
+    test "a status the step takes is no failure" do
+      assert Request.replay_failure(opts(), answered(201)) == nil
+
+      assert Request.replay_failure(opts(%{"success_statuses" => ["2xx", "409"]}), answered(409)) ==
+               nil
+    end
+
+    test "a redirect the step would follow is no failure" do
+      assert Request.replay_failure(opts(%{"follow_redirects" => true}), answered(302)) == nil
+    end
+
+    test "any other status is the live call's http_status failure, the response on it" do
+      assert %{type: "http_status", message: "the call answered 409", extra: extra} =
+               failure = Request.replay_failure(opts(), answered(409))
+
+      assert extra.status == 409
+      assert extra.response["status"] == 409
+      assert plain(extra.response["body"]) == %{"reason" => "taken"}
+      assert extra.response["headers"]["content-type"] == "application/json"
+      assert extra.request["method"] == "POST"
+      assert extra.request["url"] == "https://api.example.com:443/v2/translate"
+      assert extra.outputs["status"] == 409
+      assert {failure.retry?, failure.max_attempts} == {false, 1}
+    end
+
+    test "says whether the step's retry covers the status, and its attempts" do
+      opts = opts(%{"retry" => @retry})
+
+      assert %{retry?: true, max_attempts: 3} = Request.replay_failure(opts, answered(503))
+      assert %{retry?: false, max_attempts: 3} = Request.replay_failure(opts, answered(409))
+    end
+
+    test "says when the step would renew its token: a 401 to a step that authorizes" do
+      assert %{renews?: true} =
+               Request.replay_failure(opts(%{"authorize" => true}), answered(401))
+
+      assert %{renews?: false} =
+               Request.replay_failure(opts(%{"authorize" => true}), answered(403))
+
+      assert %{renews?: false} = Request.replay_failure(opts(), answered(401))
+    end
+  end
+
   describe "the To list" do
     defp rows_settings(rows),
       do: settings() |> Map.delete("target") |> Map.put("targets", rows)

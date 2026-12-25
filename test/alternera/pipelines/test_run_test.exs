@@ -12,11 +12,14 @@ defmodule Alternera.Pipelines.TestRunTest do
 
   import Alternera.TenantVarFixtures
 
+  alias Alternera.DataRedactor
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Pipelines.TestRun
   alias Alternera.Pipelines.TestRun.Compare
   alias Alternera.TestHelpers
+  alias Alternera.Testing.Assertions.StepRuns
+  alias Alternera.Testing.Assertions.StepSummaryAssertion
 
   defmodule RefusingCall do
     @moduledoc false
@@ -428,6 +431,401 @@ defmodule Alternera.Pipelines.TestRunTest do
       assert result.outcome == :error
       assert result.detail.reason == :no_stub_for_call
       assert result.detail.step_id == "token"
+      refute_received {:called, _}
+    end
+  end
+
+  # ── answers the step does not take ─────────────────────────────────────
+
+  describe "a stub whose status the step does not take" do
+    @retry %{"max_attempts" => 2, "delay_ms" => 5000, "on" => ["4xx", "5xx"]}
+
+    defp with_settings(step, settings),
+      do: Map.update!(step, "settings", &Map.merge(&1, settings))
+
+    defp answered(step_id, ordinal, status, body),
+      do: step_id |> call_stub(ordinal, body) |> Map.put(:status_code, status)
+
+    # Every outcome of step `id`, a container's steps included, in run order.
+    defp outcomes_of(result, id) do
+      result.observed.pipeline_steps["endpoint"]
+      |> nested_outcomes()
+      |> Enum.filter(&(&1.id == id))
+    end
+
+    defp nested_outcomes(outcomes) do
+      Enum.flat_map(List.wrap(outcomes), fn
+        %{} = outcome -> [outcome | nested_outcomes(Map.get(outcome, :calls))]
+        _other -> []
+      end)
+    end
+
+    defp caught(steps, catch_steps),
+      do: %{
+        "id" => "guard",
+        "type" => "try",
+        "steps" => steps,
+        "catches" => [%{"steps" => catch_steps, "then" => "continue"}]
+      }
+
+    test "500 then 200 with two attempts succeeds on the second stub",
+         %{tenant: t, client: user} do
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            with_settings(token_step(user), %{"retry" => @retry}),
+            set_header("auth", "Authorization", "Bearer ${var.token.access_token}")
+          ]
+        })
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 500, ~s({"error":"down"})),
+            answered("token", 1, 200, ~s({"access_token":"t2"}))
+          ]
+        })
+
+      started = System.monotonic_time(:millisecond)
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      # The retry's five seconds are not waited out.
+      assert System.monotonic_time(:millisecond) - started < 4000
+      assert result.observed.upstream_request.headers["Authorization"] == "Bearer t2"
+
+      assert [%{outcome: :applied, summary: summary}] = outcomes_of(result, "token")
+      assert summary.attempts == 2
+      assert [%{attempt: 1, status: 500}, %{attempt: 2, status: 200}] = summary.calls
+
+      # A retry is the step's one call, and its attempts can be asserted.
+      config = %{"pipeline_id" => "endpoint", "step_id" => "token"}
+      response = %{pipeline_steps: result.observed.pipeline_steps}
+      assert StepRuns.calls(config, response) == 1
+
+      assert {:ok, _} =
+               StepSummaryAssertion.evaluate(
+                 Map.merge(config, %{
+                   "field" => "attempts",
+                   "operator" => "equals",
+                   "value" => "2"
+                 }),
+                 nil,
+                 response
+               )
+
+      refute_received {:called, _}
+    end
+
+    test "409, 409, 200 with two attempts fails on the second 409, its body kept",
+         %{tenant: t, client: user} do
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            caught(
+              [with_settings(token_step(user), %{"retry" => @retry})],
+              [
+                set_header("why", "X-Reason", "${error.response.body.reason}"),
+                set_header("what", "X-Status", "${error.status}")
+              ]
+            )
+          ]
+        })
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 409, ~s({"reason":"first"})),
+            answered("token", 1, 409, ~s({"reason":"second"})),
+            answered("token", 2, 200, ~s({"access_token":"unused"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Reason"] == "second"
+      assert result.observed.upstream_request.headers["X-Status"] == "409"
+
+      assert [%{outcome: :failed, error_type: "http_status", summary: summary}] =
+               outcomes_of(result, "token")
+
+      assert summary.attempts == 2
+      assert [%{attempt: 1, status: 409}, %{attempt: 2, status: 409}] = summary.calls
+    end
+
+    test "409 with no retry fails, and a catch reads the answer's body",
+         %{tenant: t, client: user} do
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            caught(
+              [token_step(user)],
+              [set_header("why", "X-Reason", "${error.response.body.reason}")]
+            )
+          ]
+        })
+
+      test = test_case(%{calls: [answered("token", 0, 409, ~s({"reason":"taken"}))]})
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Reason"] == "taken"
+
+      assert [%{outcome: :failed, error_type: "http_status", summary: %{attempts: 1}}] =
+               outcomes_of(result, "token")
+    end
+
+    test "409 with a retry on 5xx alone fails with no second attempt",
+         %{tenant: t, client: user} do
+      step = with_settings(token_step(user), %{"retry" => %{@retry | "on" => ["5xx"]}})
+      endpoint = pipeline("endpoint", %{before: [step]})
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 409, ~s({"reason":"taken"})),
+            answered("token", 1, 200, ~s({"access_token":"unused"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request == nil
+
+      assert [%{outcome: :failed, error_type: "http_status", summary: summary}] =
+               outcomes_of(result, "token")
+
+      assert summary.attempts == 1
+      assert [%{attempt: 1, status: 409}] = summary.calls
+    end
+
+    test "409 among the step's success statuses succeeds", %{tenant: t, client: user} do
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            with_settings(token_step(user), %{"success_statuses" => ["2xx", "409"]}),
+            set_header("why", "X-Reason", "${var.token.reason}")
+          ]
+        })
+
+      test = test_case(%{calls: [answered("token", 0, 409, ~s({"reason":"taken"}))]})
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Reason"] == "taken"
+      assert [%{outcome: :applied, summary: %{attempts: 1}}] = outcomes_of(result, "token")
+    end
+
+    test "500 with one stub and two attempts has no answer for call 2",
+         %{tenant: t, client: user} do
+      step = with_settings(token_step(user), %{"retry" => @retry})
+      endpoint = pipeline("endpoint", %{before: [step]})
+      test = test_case(%{calls: [answered("token", 0, 500, ~s({"error":"down"}))]})
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :error
+      assert result.detail.reason == :no_stub_for_call
+      assert result.detail.step_id == "token"
+      assert result.detail.message =~ "call 2 of step token"
+      refute_received {:called, _}
+    end
+
+    # A live step that authorizes renews its token after a 401 and calls
+    # once more, a fresh round of its retry: the next stub is that call.
+    test "401 to a step that authorizes takes the next stub as the renewed call",
+         %{tenant: t, client: user} do
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            with_settings(token_step(user), %{"authorize" => true}),
+            set_header("auth", "Authorization", "Bearer ${var.token.access_token}")
+          ]
+        })
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 401, ~s({"error":"expired"})),
+            answered("token", 1, 200, ~s({"access_token":"t3"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["Authorization"] == "Bearer t3"
+
+      assert [%{outcome: :applied, summary: summary}] = outcomes_of(result, "token")
+      assert summary.attempts == 2
+      assert [%{attempt: 1, status: 401}, %{attempt: 2, status: 200}] = summary.calls
+      refute_received {:called, _}
+    end
+
+    test "401 to the renewed call fails the step, and the token is renewed once",
+         %{tenant: t, client: user} do
+      step = with_settings(token_step(user), %{"authorize" => true})
+      endpoint = pipeline("endpoint", %{before: [step]})
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 401, ~s({"error":"expired"})),
+            answered("token", 1, 401, ~s({"error":"revoked"})),
+            answered("token", 2, 200, ~s({"access_token":"unused"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+
+      assert [%{outcome: :failed, error_type: "http_status", summary: summary}] =
+               outcomes_of(result, "token")
+
+      assert summary.attempts == 2
+      assert [%{attempt: 1, status: 401}, %{attempt: 2, status: 401}] = summary.calls
+    end
+
+    test "401 to a step that does not authorize fails with no second call",
+         %{tenant: t, client: user} do
+      endpoint = pipeline("endpoint", %{before: [token_step(user)]})
+
+      test =
+        test_case(%{
+          calls: [
+            answered("token", 0, 401, ~s({"error":"expired"})),
+            answered("token", 1, 200, ~s({"access_token":"unused"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert [%{outcome: :failed, error_type: "http_status", summary: %{attempts: 1}}] =
+               outcomes_of(result, "token")
+    end
+
+    defp tenant_with_client(attrs) do
+      tenant = TestHelpers.create_tenant(attrs)
+
+      client =
+        TestHelpers.create_client(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      {tenant, client}
+    end
+
+    test "the failure's body is cut at the tenant's error body cap, as a live one is" do
+      {tenant, user} = tenant_with_client(%{body_inspect_max_bytes: 65_536})
+
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            caught(
+              [token_step(user)],
+              [set_header("cut", "X-Cut", "${error.response.body_truncated}")]
+            )
+          ]
+        })
+
+      long = ~s({"reason":"taken","pad":") <> String.duplicate("x", 70_000) <> ~s("})
+      test = test_case(%{calls: [answered("token", 0, 409, long)]})
+      result = run(test, [endpoint], tenant.id)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Cut"] == "true"
+    end
+
+    test "the failure holds the answer as the tenant's recording would keep it" do
+      {tenant, user} = tenant_with_client(%{})
+
+      tenant =
+        TestHelpers.update_tenant_and_sync(tenant, %{
+          redaction_enabled: true,
+          redact_headers: ["x-secret"]
+        })
+
+      endpoint =
+        pipeline("endpoint", %{
+          before: [
+            caught(
+              [token_step(user)],
+              [
+                set_header("leak", "X-Leak", "${error.response.headers.x-secret}"),
+                set_header("why", "X-Reason", "${error.response.body.reason}")
+              ]
+            )
+          ]
+        })
+
+      stub =
+        "token"
+        |> answered(0, 409, ~s({"reason":"taken"}))
+        |> Map.put(:response_headers, %{
+          "content-type" => "application/json",
+          "x-secret" => "s3cret"
+        })
+
+      result = run(test_case(%{calls: [stub]}), [endpoint], tenant.id)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Leak"] == DataRedactor.redacted_value()
+      assert result.observed.upstream_request.headers["X-Reason"] == "taken"
+    end
+
+    test "a For each whose first item retries gives the second item the next stub",
+         %{tenant: t, client: user} do
+      loop = %{
+        "id" => "loop",
+        "type" => "for_each",
+        "steps" => [
+          with_settings(token_step(user), %{"retry" => @retry}),
+          %{
+            "id" => "done",
+            "plugin" => "return",
+            "settings" => %{"value" => "${var.token.access_token}"}
+          }
+        ],
+        "settings" => %{
+          "each" => %{"in" => "request_body", "path" => "$.items"},
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+        }
+      }
+
+      endpoint = pipeline("endpoint", %{before: [loop]})
+
+      input =
+        Map.merge(input(), %{
+          method: "POST",
+          headers: %{"content-type" => "application/json"},
+          body: ~s({"items":[1,2]})
+        })
+
+      test =
+        test_case(%{
+          input: input,
+          calls: [
+            answered("token", 0, 500, ~s({"error":"down"})),
+            answered("token", 1, 200, ~s({"access_token":"first"})),
+            answered("token", 2, 200, ~s({"access_token":"second"}))
+          ]
+        })
+
+      result = run(test, [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+
+      assert [%{outcome: :applied, summary: first}, %{outcome: :applied, summary: second}] =
+               outcomes_of(result, "token")
+
+      assert {first.attempts, second.attempts} == {2, 1}
+      assert first.saved_output.record["response"]["body"]["text"] =~ "first"
+      assert second.saved_output.record["response"]["body"]["text"] =~ "second"
       refute_received {:called, _}
     end
   end

@@ -676,6 +676,11 @@ defmodule Alternera.Pipelines.Runner do
   # A pipeline test run (spec 067) holds a list per step too, one stub
   # per call; there a run with none left, or a step with no list at all,
   # is `{:missing, ordinal}`: the step fails `no_stub` rather than calling.
+  # A stub is one attempt's answer: one the step does not take, which its
+  # retry covers (`"failure"`, `TestRun`'s `outputs_of/4`), is followed by
+  # the step's next stub, up to the retry's attempts and with no pause, and
+  # the entry the step ends on carries the ones before it (`"attempted"`).
+  # An attempt with no stub left is `no_stub` too: no stub answers twice.
   defp recorded_output(%{side_effect?: true} = step, context, frame)
        when not is_map_key(step, :saved) do
     pipeline_id = Map.get(context, :pipeline_id)
@@ -692,8 +697,11 @@ defmodule Alternera.Pipelines.Runner do
       %{} = entry ->
         {{:entry, entry}, frame}
 
-      entries when is_list(entries) or test_run? ->
-        next_output(entries, pipeline_id, step, frame, test_run?)
+      entries when test_run? ->
+        next_attempt(entries, pipeline_id, step, frame, {[], 1, false})
+
+      entries when is_list(entries) ->
+        next_output(entries, pipeline_id, step, frame, false)
 
       _none ->
         {:none, frame}
@@ -713,6 +721,29 @@ defmodule Alternera.Pipelines.Runner do
       {%{} = entry, _test_run?} -> {{:entry, entry}, frame}
       {nil, true} -> {{:missing, ordinal}, frame}
       {nil, false} -> last_output(entries, frame)
+    end
+  end
+
+  # A test run's next stub for the step, and the stubs after it while the
+  # step's retry asks for another attempt. A 401 a round ends on, to a step
+  # that authorizes (`renews?`), is followed once by the next stub, the
+  # call a live step makes with a renewed token, which starts a fresh round
+  # of the retry (`Plugins.Request`'s `renewed/8`). `round` counts the
+  # attempts of the round, `failed` every stub passed.
+  defp next_attempt(entries, pipeline_id, step, frame, {failed, round, renewed?}) do
+    case next_output(entries, pipeline_id, step, frame, true) do
+      {{:entry, %{"failure" => %{retry?: true, max_attempts: most}} = entry}, frame}
+      when round < most ->
+        next_attempt(entries, pipeline_id, step, frame, {[entry | failed], round + 1, renewed?})
+
+      {{:entry, %{"failure" => %{renews?: true}} = entry}, frame} when not renewed? ->
+        next_attempt(entries, pipeline_id, step, frame, {[entry | failed], 1, true})
+
+      {{:entry, entry}, frame} ->
+        {{:entry, Map.put(entry, "attempted", Enum.reverse(failed))}, frame}
+
+      missing ->
+        missing
     end
   end
 
@@ -6478,12 +6509,24 @@ defmodule Alternera.Pipelines.Runner do
   defp outside(result, %{side_effect?: true} = step, %{play?: true}),
     do: played(result, step)
 
+  # A pipeline test's stub the step does not take (`"failure"`) fails the
+  # step as the live call would, in place of the dry run's result; a dry
+  # run that itself failed (a variable it could not resolve) keeps its own
+  # failure.
+  defp outside(
+         result,
+         %{side_effect?: true, saved: %{"failure" => %{} = failure} = entry} = step,
+         %{dry_run?: true}
+       )
+       when elem(result, 0) in [:cont, :ok],
+       do: stub_failure(failure, entry, step)
+
   defp outside(
          result,
          %{side_effect?: true, saved: %{} = entry} = step,
          %{dry_run?: true} = context
        ),
-       do: with_saved(result, entry, step, Map.get(context, :tenant_id))
+       do: result |> with_saved(entry, step, Map.get(context, :tenant_id)) |> with_attempts(entry)
 
   defp outside(result, _step, _context), do: result
 
@@ -6513,6 +6556,66 @@ defmodule Alternera.Pipelines.Runner do
       summary: summary,
       record: record
     }
+  end
+
+  # The failure a stub stands for (`Plugins.Request.replay_failure/2`), as
+  # the step's own `{:error, type, message, extra}` leaves the call adapter:
+  # the outputs its To rows pick, every attempt's call, and the attempts in
+  # the step's summary.
+  defp stub_failure(%{type: type, message: message, extra: extra}, entry, step) do
+    calls = attempt_calls(entry)
+
+    rows =
+      case step do
+        %{adapter: %{targets: rows}} when is_list(rows) -> rows
+        _no_rows -> []
+      end
+
+    extra =
+      case Targets.selected(rows, Map.get(extra, :outputs) || %{}) do
+        selected when selected == %{} -> Map.delete(extra, :outputs)
+        selected -> Map.put(extra, :outputs, selected)
+      end
+
+    {:error, type, message,
+     Map.merge(extra, %{calls: calls, summary: %{attempts: length(calls)}})}
+  end
+
+  # A pipeline test's stubbed step says how many attempts it took and what
+  # each was answered, as a live step's summary does. A preview's saved or
+  # recorded output is one call, shown under `saved_output`.
+  defp with_attempts({:cont, message, %{} = extras}, %{"attempted" => _} = entry),
+    do: {:cont, message, Map.put(extras, :summary, put_attempts(extras[:summary] || %{}, entry))}
+
+  defp with_attempts({:ok, body, %{} = summary}, %{"attempted" => _} = entry),
+    do: {:ok, body, put_attempts(summary, entry)}
+
+  defp with_attempts({:ok, body, %{} = summary, %{} = extras}, %{"attempted" => _} = entry),
+    do: {:ok, body, put_attempts(summary, entry), extras}
+
+  defp with_attempts(result, _entry), do: result
+
+  defp put_attempts(summary, entry) do
+    calls = attempt_calls(entry)
+    Map.merge(summary, %{attempts: length(calls), calls: calls})
+  end
+
+  # One call per attempt: the stubs the step's retry passed, then the one
+  # it ended on.
+  defp attempt_calls(entry) do
+    (Map.get(entry, "attempted") || [])
+    |> Kernel.++([entry])
+    |> Enum.with_index(1)
+    |> Enum.map(fn {stub, attempt} ->
+      request = get_in(stub, ["record", "request"]) || %{}
+
+      %{
+        attempt: attempt,
+        method: Map.get(request, "method"),
+        url: Map.get(request, "url"),
+        status: get_in(stub, ["record", "response", "status"])
+      }
+    end)
   end
 
   defp with_saved({:cont, message, %{} = extras}, entry, step, tenant_id) do

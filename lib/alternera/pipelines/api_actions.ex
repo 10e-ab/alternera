@@ -824,6 +824,82 @@ defmodule Alternera.Pipelines.ApiActions do
     end
   end
 
+  @doc """
+  What a live call answered as `call` fails step `step_id` with, as its
+  plugin judges it against the step's settings (`replay_failure/2`: a
+  Request step's `success_statuses` and `retry`), or nil when the step
+  takes the answer or its plugin has no such rule. For a pipeline test's
+  call stubs (`Pipelines.TestRun`); a preview replays a recorded call
+  whatever it answered.
+
+  `opts`: `:steps` as in `output_from_call/6`, and `:tenant_id`, the tenant
+  the run is for. With it the failure is cut at that tenant's error body
+  cap, as a live one is, and is built from the call as the tenant's
+  recording would keep it (`DataRedactor`: header values by name, the URL's
+  query, a text body by the body patterns), as the output the step takes
+  on success is (`SavedStepOutputs.entry/2`).
+  """
+  @spec call_failure(map(), String.t(), map(), keyword()) :: map() | nil
+  def call_failure(pipeline, step_id, call, opts \\ []) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    steps = Keyword.get(opts, :steps) || prepared_steps(pipeline)
+
+    with {:ok, module} <- outside_step(pipeline, step_id),
+         true <- function_exported?(module, :replay_failure, 2),
+         {:ok, step_opts} <- step_opts(module, steps, step_id) do
+      module.replay_failure(
+        Map.put(step_opts, :tenant_id, tenant_id),
+        redacted_call(call, tenant_id)
+      )
+    else
+      _no_rule -> nil
+    end
+  end
+
+  defp redacted_call(call, nil), do: call
+
+  defp redacted_call(call, tenant_id) do
+    call
+    |> redact_field(:response_headers, &is_map/1, &DataRedactor.redact_headers(&1, tenant_id))
+    |> redact_field(:url, &is_binary/1, &DataRedactor.redact_url_query(&1, tenant_id))
+    |> redact_field(
+      :response_text_body,
+      &is_binary/1,
+      &DataRedactor.redact_body(&1, tenant_id, :response)
+    )
+  end
+
+  defp redact_field(call, key, fits?, redact) do
+    case Map.get(call, key) do
+      nil -> call
+      value -> if fits?.(value), do: Map.put(call, key, redact.(value)), else: call
+    end
+  end
+
+  @doc """
+  A function that judges a call of a stored pipeline's step
+  (`call_failure/4`), `fn step_id, call -> failure | nil end`: the pipeline
+  is read and prepared once, at the first call. A pipeline that cannot be
+  read judges every call as taken (nil), logged.
+  """
+  @spec call_judge(String.t(), term(), String.t()) :: (String.t(), map() -> map() | nil)
+  def call_judge(pipeline_id, actor, tenant_id) do
+    case Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
+      {:ok, %Pipeline{} = stored} ->
+        pipeline = preview_pipeline(stored, %{}, tenant_id)
+        steps = prepared_steps(pipeline)
+        &call_failure(pipeline, &1, &2, steps: steps, tenant_id: tenant_id)
+
+      other ->
+        Logger.warning(
+          "Pipeline #{inspect(pipeline_id)} could not be read to judge its steps' " <>
+            "recorded calls: #{inspect(other)}"
+        )
+
+        fn _step_id, _call -> nil end
+    end
+  end
+
   defp run_play(pipeline, exchange, source, step_id, tenant_id) do
     {:ok, Preview.run(pipeline, exchange, play: step_id)}
   rescue
@@ -1291,6 +1367,32 @@ defmodule Alternera.Pipelines.ApiActions do
   # `response_body`, `body.request`, `body.response`).
   @doc false
   def last_call_id(step) do
+    step
+    |> step_calls()
+    |> Enum.map(&detail(&1, :exchange_id))
+    |> Enum.filter(&is_binary/1)
+    |> List.last()
+  end
+
+  # The exchange ids of a recorded step entry's attempts, in order: of each
+  # attempt its last call (a redirect followed is the same attempt), for a
+  # pipeline test's stubs, which answer one attempt each. An attempt that
+  # left no exchange (a connection that failed) has no answer to keep, so
+  # the step is then its last call alone, as a preview takes it.
+  @doc false
+  def attempt_call_ids(step) do
+    ids =
+      step
+      |> step_calls()
+      |> Enum.chunk_by(&detail(&1, :attempt))
+      |> Enum.map(&(&1 |> List.last() |> detail(:exchange_id)))
+
+    if ids != [] and Enum.all?(ids, &is_binary/1),
+      do: ids,
+      else: List.wrap(last_call_id(step))
+  end
+
+  defp step_calls(step) do
     [
       step,
       detail(step, :response),
@@ -1304,9 +1406,6 @@ defmodule Alternera.Pipelines.ApiActions do
       _other -> []
     end)
     |> Enum.filter(&is_map/1)
-    |> Enum.map(&detail(&1, :exchange_id))
-    |> Enum.filter(&is_binary/1)
-    |> List.last()
   end
 
   defp detail(%{} = map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
