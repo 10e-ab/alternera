@@ -108,9 +108,7 @@ defmodule Alternera.Mcp.StoreTools do
 
       argument :max_value_bytes, :integer, description: "Largest value a step may write"
       argument :max_bytes, :integer, description: "Memory budget of the store"
-
       argument :secret, :boolean, description: "Never record or show its values"
-
       argument :description, :string, description: "What the store is for (max 500 characters)"
 
       argument :kind, :atom,
@@ -373,11 +371,14 @@ defmodule Alternera.Mcp.StoreTools do
     stored = is_map(config) and config.secret == true
 
     case attrs do
-      %{secret: secret} when secret == true != stored ->
-        not (match?(%{system: true}, actor) or
-               EffectiveRole.at_least?(actor, tenant, :tenant_admin))
+      %{secret: secret} ->
+        wanted = secret == true
 
-      _unchanged ->
+        wanted != stored and
+          not (match?(%{system: true}, actor) or
+                 EffectiveRole.at_least?(actor, tenant, :tenant_admin))
+
+      _not_given ->
         false
     end
   end
