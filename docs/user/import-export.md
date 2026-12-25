@@ -338,7 +338,7 @@ it with every pipeline or every test ticked; the tenant page's
   exported as they are, and the page says so: the import refuses that
   person unless the target has a system of that key.
 - **Specs** are ticked one by one as well. A ticked [spec](specs.md)
-  brings its summary, its headings, its scenarios, its links and the
+  brings its summary, its features, its scenarios, its links and the
   tests that prove its scenarios, each by name. What it links to does
   not come along: tick the systems, pipelines and API definitions
   yourself. The page names each one a ticked spec links to that is not
@@ -905,11 +905,11 @@ found.
   links and tests of the file that the target lacks are added. A flow
   of the file replaces the target's flow of that name and a data row
   the target's row of the same "what"; the others are added last. Nothing
-  is removed: a heading, scenario, link or test only the target has
-  stays, the target's own headings after the file's and its own
-  scenarios after the file's under each heading.
+  is removed: a feature, scenario, link or test only the target has
+  stays, the target's own features after the file's and its own
+  scenarios after the file's under each feature.
 - **Overwrite all** makes the spec the file: it also removes the
-  headings, scenarios, links, flows and data rows the file does not
+  features, scenarios, links, flows and data rows the file does not
   list, and takes the tests the file does not list off its scenarios.
 
 A [request that changes a spec](requests.md#a-request-that-changes-a-spec)
@@ -1249,9 +1249,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 29`. A file without the field is read as
+A file carries `format_version: 30`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 29. Please upgrade." An older file
+N. This system supports up to version 30. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -1345,7 +1345,7 @@ is brought up to date as it is read, one version at a time:
   `work_tasks/`, each with where it comes from (a request, or a system by
   key), who does it (a user by email, a person by name, or the
   assistant) and the minutes people recorded; and each request carries
-  the builder's review, estimate, what was decided, a hand-over message
+  the builder's section checks, estimate, what was agreed, a hand-over message
   written but not sent yet, and the owners' yeses by system key. The
   assistant's time is not carried: it is read from its conversation,
   which an export does not hold. A file of an older
@@ -1403,6 +1403,16 @@ is brought up to date as it is read, one version at a time:
   with its scenarios, its links and the tests that prove its scenarios,
   by name. A file of an older version carries none: the target's specs
   stay as they are.
+- Version 30 carries a request's [scenario changes](requests.md#features),
+  the scenarios it adds to, rewords in and removes from its spec, in
+  place of its checks, and a spec's `features` where version 29 said
+  `headings`. A version 29 file still imports: each of a request's
+  checks becomes a scenario the request adds, not placed under a feature
+  yet, and a spec's headings become its features. A request's builder's
+  checks of its sections are `section_checks` where version 29 said
+  `review`, and a request says whether its requester asked for an
+  estimate before the build (`estimate_wanted`; a file without it asks
+  for none).
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

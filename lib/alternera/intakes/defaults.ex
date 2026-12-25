@@ -12,7 +12,7 @@ defmodule Alternera.Intakes.Defaults do
 
   The fields of "New integration" follow what integration intake forms ask
   in practice: requester's side, business purpose and what should happen
-  (the lines Hand over checks the result against), the providing and
+  (the lines the builder turns into scenarios under Features), the providing and
   consuming systems, direction and initiating side, trigger, frequency and
   volume, data objects and their classification, format and protocol,
   authentication, environments, error handling, desired date, priority and
@@ -54,7 +54,7 @@ defmodule Alternera.Intakes.Defaults do
         ),
         f("what_should_happen", "What should happen", "long_text", "The request",
           help:
-            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
+            "Step by step, one line each: what happens when it works and when something fails. The builder turns the lines into scenarios under Features."
         ),
         f("desired_date", "Desired date", "date", "The request"),
         f("priority", "Priority", "single_choice", "The request",
@@ -145,7 +145,7 @@ defmodule Alternera.Intakes.Defaults do
         f("business_purpose", "Business purpose", "long_text", "The request", required: true),
         f("what_should_happen", "What should happen", "long_text", "The request",
           help:
-            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
+            "Step by step, one line each: what happens when it works and when something fails. The builder turns the lines into scenarios under Features."
         ),
         f("api_definition", "API", "api_definition", "Landscape",
           required: true,
@@ -196,7 +196,7 @@ defmodule Alternera.Intakes.Defaults do
         f("reason", "Why", "long_text", "The request", required: true),
         f("what_should_happen", "What should happen", "long_text", "The request",
           help:
-            "Step by step, one line each: what happens when it works and when something fails. Hand over checks the result against each line."
+            "Step by step, one line each: what happens when it works and when something fails. The builder turns the lines into scenarios under Features."
         ),
         f("affected_system", "Affected system", "system", "Landscape",
           help: "The system most affected, when one is."

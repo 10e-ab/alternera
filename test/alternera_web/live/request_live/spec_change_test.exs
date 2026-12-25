@@ -13,6 +13,7 @@ defmodule AlterneraWeb.RequestLive.SpecChangeTest do
 
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
   alias Alternera.Specs.Library
 
@@ -85,6 +86,36 @@ defmodule AlterneraWeb.RequestLive.SpecChangeTest do
     refute has_element?(view, "#request-data-0-spec-change")
     refute has_element?(view, "#request-system-cards [id$=-spec-change]")
     refute has_element?(view, "#request-spec-removed")
+  end
+
+  test "Check request asks about Landscape only once the request changes the spec's", ctx do
+    {:ok, submitted} = Submissions.submit(request(ctx), ctx.admin, %{})
+    # Built by someone else than its requester, so it is checked.
+    {:ok, _} = Submissions.assign(submitted, ctx.admin, member(ctx.tenant, "developer").id)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=check")
+    assert has_element?(view, "#check-request")
+    refute has_element?(view, "#check-systems")
+    assert has_element?(view, "#request-tabs button[phx-value-tab=check]", "0 of 1")
+
+    assert has_element?(
+             view,
+             "#request-check-left-out",
+             "Landscape, which it leaves as the spec has it"
+           )
+
+    # A flow of its own is a change on top of the spec: Landscape is asked about.
+    request = request(ctx)
+
+    {:ok, _} =
+      Versions.write(request, ctx.admin, %{
+        "_flows" => request.flows ++ [%{"name" => "Web orders"}]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=check")
+    assert has_element?(view, "#check-systems")
+    assert has_element?(view, "#request-tabs button[phx-value-tab=check]", "0 of 2")
+    refute has_element?(view, "#request-check-left-out", "Landscape")
   end
 
   test "a request without a spec says nothing of one", ctx do

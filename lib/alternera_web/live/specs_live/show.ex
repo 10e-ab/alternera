@@ -2,7 +2,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   @moduledoc """
   One spec, `/specs/:id` (`Alternera.Specs`), laid out as a document in a
   centred container: the name and the summary, then a card with the counts
-  and the topics as headings with their scenarios as lines. From the `xl`
+  and the features as features with their scenarios as lines. From the `xl`
   breakpoint up a side column that stays while the scenarios scroll has
   the systems that take part and what the spec is built with; below it
   those are a quiet line at the top of the card. Both are in the page
@@ -27,8 +27,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   **Edit** (for who may edit) is a mode held in the address, `?edit=1`, so
   a reload keeps it: only then are the name and summary edited in place
-  and do the controls show (a topic's buttons, a scenario's edit, move
-  and remove, the lists of links with their Link buttons, Add a topic,
+  and do the controls show (a feature's buttons, a scenario's edit, move
+  and remove, the lists of links with their Link buttons, Add a feature,
   Delete). The address gets nobody into it who may not edit.
 
   Every member reads. A tenant admin or a developer
@@ -50,9 +50,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
   to the request's Landscape belongs in those components, so that both
   pages get it.
 
-  A person reads **topic** where the code and the tools say `heading`: the
-  page's own words say topic, and a refusal from the Library is reworded
-  (`SpecsLive.Components.page_message/1`). A topic's actions are buttons
+  A refusal from the Library is shown as its own sentence
+  (`SpecsLive.Components.page_message/1`). A feature's actions are buttons
   from the `md` breakpoint up and an Actions menu below it.
 
   Nothing is broadcast when a spec changes, so another session's edit
@@ -69,6 +68,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.SpecsLive.Components
 
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.SpecChange
   alias Alternera.Landscape.Avatar
   alias Alternera.Landscape.People
@@ -76,21 +76,20 @@ defmodule AlterneraWeb.SpecsLive.Show do
   alias Alternera.Specs.Library
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
-  alias AlterneraWeb.ObservatoryLive.StatusColours
   alias AlterneraWeb.RequestLive.Components, as: RequestComponents
   alias AlterneraWeb.SpecsLive.Choices
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @write_events ~w(inline_save open_delete delete_spec open_heading save_heading move_heading
-    remove_heading open_scenario save_scenario move_scenario remove_scenario open_question
+  @write_events ~w(inline_save open_delete delete_spec open_feature save_feature move_feature
+    remove_feature open_scenario save_scenario move_scenario remove_scenario open_question
     save_question clear_question open_link save_link unlink confirm open_test save_test
     unlink_test add_line remove_line open_undo open_add open_edit add_flow add_data
     remove_flow remove_data add_system remove_system)
 
   # The page opens on the landscape, as a request does on its systems.
-  @sections ~w(landscape does requests history)
+  @sections ~w(landscape features requests history)
   @landing "landscape"
 
   @kinds %{"system" => :system, "pipeline" => :pipeline, "api_definition" => :api_definition}
@@ -438,65 +437,65 @@ defmodule AlterneraWeb.SpecsLive.Show do
     end
   end
 
-  # ── headings ───────────────────────────────────────────────────────
+  # ── features ───────────────────────────────────────────────────────
 
-  defp write_event("open_heading", params, socket) do
-    heading = params["heading"]
+  defp write_event("open_feature", params, socket) do
+    feature = params["feature"]
 
     {:noreply,
      socket
      |> close_modal()
      |> assign(
-       modal: :heading,
-       editing: heading,
-       form: to_form(%{"name" => heading || ""}, as: :f)
+       modal: :feature,
+       editing: feature,
+       form: to_form(%{"name" => feature || ""}, as: :f)
      )}
   end
 
-  defp write_event("save_heading", %{"f" => %{"name" => name}}, socket) do
+  defp write_event("save_feature", %{"f" => %{"name" => name}}, socket) do
     spec_id = socket.assigns.view.spec.id
 
     result =
       case socket.assigns.editing do
-        nil -> call(socket, :add_heading, [spec_id, name])
+        nil -> call(socket, :add_feature, [spec_id, name])
         ^name -> {:ok, :unchanged}
-        from -> call(socket, :rename_heading, [spec_id, from, name])
+        from -> call(socket, :rename_feature, [spec_id, from, name])
       end
 
     finish(result, socket)
   end
 
-  defp write_event("move_heading", %{"heading" => heading, "dir" => dir}, socket) do
+  defp write_event("move_feature", %{"feature" => feature, "dir" => dir}, socket) do
     spec = socket.assigns.view.spec
 
-    case shifted(spec.headings, heading, dir) do
+    case shifted(spec.features, feature, dir) do
       nil -> {:noreply, socket}
-      names -> finish(call(socket, :reorder_headings, [spec.id, names]), socket)
+      names -> finish(call(socket, :reorder_features, [spec.id, names]), socket)
     end
   end
 
-  # A topic with scenarios is not removed (the Library refuses it): the
+  # A feature with scenarios is not removed (the Library refuses it): the
   # dialog says so and offers only Cancel.
-  defp write_event("remove_heading", %{"heading" => heading}, socket) do
-    count = length(sibling_ids(socket.assigns.view, heading))
+  defp write_event("remove_feature", %{"feature" => feature}, socket) do
+    count = length(sibling_ids(socket.assigns.view, feature))
 
     confirm =
       if count == 0 do
         %{
-          title: "Remove the topic #{heading}?",
+          title: "Remove the feature #{feature}?",
           lead: "It has no scenarios, so nothing else goes with it.",
           action: "Remove"
         }
       else
         %{
-          title: "The topic #{heading} cannot be removed yet",
+          title: "The feature #{feature} cannot be removed yet",
           lead:
-            "It has #{plural(count, "scenario")}. Move them to another topic or remove them first: a topic is removed only when it is empty.",
+            "It has #{plural(count, "scenario")}. Move them to another feature or remove them first: a feature is removed only when it is empty.",
           action: nil
         }
       end
 
-    {:noreply, ask(socket, {:remove_heading, heading}, confirm)}
+    {:noreply, ask(socket, {:remove_feature, feature}, confirm)}
   end
 
   # ── scenarios ──────────────────────────────────────────────────────
@@ -508,7 +507,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
       %{scenario: scenario} ->
         form = %{
-          "heading" => scenario.heading,
+          "feature" => scenario.feature,
           "text" => scenario.text,
           "given" => at_least_one(scenario.given),
           "when" => scenario.when || "",
@@ -525,7 +524,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   defp write_event("open_scenario", params, socket) do
     form = %{
-      "heading" => params["heading"] || "",
+      "feature" => params["feature"] || "",
       "text" => "",
       "given" => [""],
       "when" => "",
@@ -554,13 +553,13 @@ defmodule AlterneraWeb.SpecsLive.Show do
       when: blank_to_nil(params["when"]),
       then: lines(params["then"]),
       question: blank_to_nil(params["question"]),
-      heading: params["heading"]
+      feature: params["feature"]
     }
 
     spec_id = socket.assigns.view.spec.id
 
     # One call each way, so nothing is half saved: the content, the
-    # question and the topic go in together or not at all.
+    # question and the feature go in together or not at all.
     result =
       cond do
         String.trim(params["text"] || "") == "" -> {:error, :no_sentence}
@@ -576,7 +575,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   defp write_event("move_scenario", %{"id" => id, "dir" => dir}, socket) do
     with %{scenario: scenario} <- find_scenario(socket.assigns.view, id),
-         ids = sibling_ids(socket.assigns.view, scenario.heading),
+         ids = sibling_ids(socket.assigns.view, scenario.feature),
          index when is_integer(index) <- moved_index(ids, id, dir) do
       finish(call(socket, :move_scenario, [id, nil, index]), socket)
     else
@@ -785,8 +784,8 @@ defmodule AlterneraWeb.SpecsLive.Show do
       {:unlink_test, scenario, test} ->
         finish(call(socket, :unlink_test, [scenario, test]), socket)
 
-      {:remove_heading, heading} ->
-        finish(call(socket, :remove_heading, [spec_id, heading]), socket)
+      {:remove_feature, feature} ->
+        finish(call(socket, :remove_feature, [spec_id, feature]), socket)
 
       {:remove_scenario, id} ->
         finish(call(socket, :remove_scenario, [id]), socket)
@@ -1012,15 +1011,15 @@ defmodule AlterneraWeb.SpecsLive.Show do
   defp gone(socket),
     do: socket |> put_flash(:error, "That scenario is not there any more.") |> reload()
 
-  # An edit of a scenario's words, then its move when the heading changed.
+  # An edit of a scenario's words, then its move when the feature changed.
   defp find_scenario(view, id) do
-    view.headings
+    view.features
     |> Enum.flat_map(& &1.scenarios)
     |> Enum.find(&(&1.scenario.id == id))
   end
 
-  defp sibling_ids(view, heading) do
-    case Enum.find(view.headings, &(&1.name == heading)) do
+  defp sibling_ids(view, feature) do
+    case Enum.find(view.features, &(&1.name == feature)) do
       nil -> []
       %{scenarios: scenarios} -> Enum.map(scenarios, & &1.scenario.id)
     end
@@ -1111,7 +1110,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     end
   end
 
-  @scenario_fields ~w(text given when then question heading)a
+  @scenario_fields ~w(text given when then question feature)a
 
   defp field_errors(%{errors: errors}) when is_list(errors) do
     named = for %{field: field} = error <- errors, field in @scenario_fields, do: error
@@ -1200,59 +1199,59 @@ defmodule AlterneraWeb.SpecsLive.Show do
   end
 
   attr :index, :integer, required: true
-  attr :heading, :map, required: true
-  attr :count, :integer, required: true, doc: "how many topics the spec has"
+  attr :feature, :map, required: true
+  attr :count, :integer, required: true, doc: "how many features the spec has"
 
-  # A topic's actions: buttons in its header row from `md` up, the same
+  # A feature's actions: buttons in its header row from `md` up, the same
   # actions in a menu below it, where the row has no room.
-  defp topic_actions(assigns) do
+  defp feature_actions(assigns) do
     ~H"""
-    <div class="hidden md:flex items-center gap-1.5" id={"spec-heading-#{@index}-buttons"}>
+    <div class="hidden md:flex items-center gap-1.5" id={"spec-feature-#{@index}-buttons"}>
       <button
         type="button"
-        id={"spec-heading-#{@index}-add-scenario"}
+        id={"spec-feature-#{@index}-add-scenario"}
         class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         phx-click="open_scenario"
-        phx-value-heading={@heading.name}
+        phx-value-feature={@feature.name}
       >
         <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add a scenario
       </button>
       <button
         :for={
           {action, event, dir, icon, label, disabled} <- [
-            {"rename", "open_heading", nil, "hero-pencil", "Rename the topic", false},
-            {"up", "move_heading", "up", "hero-arrow-up", "Move the topic up", @index == 0},
-            {"down", "move_heading", "down", "hero-arrow-down", "Move the topic down",
+            {"rename", "open_feature", nil, "hero-pencil", "Rename the feature", false},
+            {"up", "move_feature", "up", "hero-arrow-up", "Move the feature up", @index == 0},
+            {"down", "move_feature", "down", "hero-arrow-down", "Move the feature down",
              @index == @count - 1}
           ]
         }
         type="button"
-        id={"spec-heading-#{@index}-#{action}"}
+        id={"spec-feature-#{@index}-#{action}"}
         class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         phx-click={event}
-        phx-value-heading={@heading.name}
+        phx-value-feature={@feature.name}
         phx-value-dir={dir}
         disabled={disabled}
-        aria-label={"#{label}: #{@heading.name}"}
+        aria-label={"#{label}: #{@feature.name}"}
         title={label}
       >
         <.icon name={icon} class="w-3.5 h-3.5" />
       </button>
       <button
         type="button"
-        id={"spec-heading-#{@index}-remove"}
+        id={"spec-feature-#{@index}-remove"}
         class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-        phx-click="remove_heading"
-        phx-value-heading={@heading.name}
-        aria-label={"Remove the topic: #{@heading.name}"}
-        title="Remove the topic"
+        phx-click="remove_feature"
+        phx-value-feature={@feature.name}
+        aria-label={"Remove the feature: #{@feature.name}"}
+        title="Remove the feature"
       >
         <.icon name="hero-trash" class="w-3.5 h-3.5" />
       </button>
     </div>
     <.actions_menu
-      id={"spec-heading-actions-#{@index}"}
-      palette_scope={@heading.name}
+      id={"spec-feature-actions-#{@index}"}
+      palette_scope={@feature.name}
       class="relative md:hidden"
     >
       <:group>
@@ -1260,47 +1259,47 @@ defmodule AlterneraWeb.SpecsLive.Show do
           type="button"
           class="alternera-menu-item"
           phx-click="open_scenario"
-          phx-value-heading={@heading.name}
+          phx-value-feature={@feature.name}
         >
           Add a scenario
         </button>
         <button
           type="button"
           class="alternera-menu-item"
-          phx-click="open_heading"
-          phx-value-heading={@heading.name}
+          phx-click="open_feature"
+          phx-value-feature={@feature.name}
         >
-          Rename the topic
+          Rename the feature
         </button>
         <button
           :if={@index > 0}
           type="button"
           class="alternera-menu-item"
-          phx-click="move_heading"
-          phx-value-heading={@heading.name}
+          phx-click="move_feature"
+          phx-value-feature={@feature.name}
           phx-value-dir="up"
         >
-          Move the topic up
+          Move the feature up
         </button>
         <button
           :if={@index < @count - 1}
           type="button"
           class="alternera-menu-item"
-          phx-click="move_heading"
-          phx-value-heading={@heading.name}
+          phx-click="move_feature"
+          phx-value-feature={@feature.name}
           phx-value-dir="down"
         >
-          Move the topic down
+          Move the feature down
         </button>
       </:group>
       <:group>
         <button
           type="button"
           class="alternera-menu-item alternera-menu-item-danger"
-          phx-click="remove_heading"
-          phx-value-heading={@heading.name}
+          phx-click="remove_feature"
+          phx-value-feature={@feature.name}
         >
-          Remove the topic
+          Remove the feature
         </button>
       </:group>
     </.actions_menu>
@@ -1319,14 +1318,14 @@ defmodule AlterneraWeb.SpecsLive.Show do
       :scenario_reworded ->
         "The scenario reads \"#{change.before}\" again."
 
-      :heading_added ->
-        "The topic #{change.after} is removed."
+      :feature_added ->
+        "The feature #{change.after} is removed."
 
-      :heading_removed ->
-        "The topic #{change.before} comes back."
+      :feature_removed ->
+        "The feature #{change.before} comes back."
 
-      :heading_renamed ->
-        "The topic #{change.after} is called #{change.before} again."
+      :feature_renamed ->
+        "The feature #{change.after} is called #{change.before} again."
 
       :linked ->
         "#{change.data.name} is unlinked."
@@ -1353,23 +1352,6 @@ defmodule AlterneraWeb.SpecsLive.Show do
   end
 
   defp history_day(%DateTime{} = at), do: Calendar.strftime(at, "%-d %b %Y, %H:%M")
-
-  # A scenario's leading mark: a shape of its own for each state, so no
-  # reading depends on its colour.
-  defp proof_icon(:proven), do: "hero-check"
-  defp proof_icon(:failing), do: "hero-x-circle"
-  defp proof_icon(:not_run), do: "hero-clock"
-  defp proof_icon(:no_test), do: "hero-minus-circle"
-  defp proof_icon(:question), do: "hero-question-mark-circle"
-
-  defp proof_note(:failing), do: "Failing"
-  defp proof_note(:not_run), do: "Test not run"
-  defp proof_note(:no_test), do: "No test yet"
-  defp proof_note(:question), do: "Has a question"
-
-  # A failure is the Observatory's orange, never red.
-  defp proof_tone(:proven), do: StatusColours.direction_text(:improved)
-  defp proof_tone(_not_proven), do: StatusColours.direction_text(:regressed)
 
   defp shown(scenarios, false), do: scenarios
   defp shown(scenarios, true), do: Enum.reject(scenarios, &(&1.proof == :proven))
@@ -1400,6 +1382,49 @@ defmodule AlterneraWeb.SpecsLive.Show do
   defp request_day(%{status: :draft, inserted_at: at}), do: "started #{changed_day(at)}"
   defp request_day(%{submitted_at: %DateTime{} = at}), do: "submitted #{changed_day(at)}"
   defp request_day(%{inserted_at: at}), do: "started #{changed_day(at)}"
+
+  # What a request would still change in the spec's scenarios
+  # (`ScenarioChanges.summary/1`, which reads nothing), as the lines of
+  # its card: `words` ("Adds 4 scenarios, rewords 1", nil when it changes
+  # none), the first five sentences as `{word, text}` and how many more
+  # there are.
+  @listed_scenarios 5
+
+  defp feature_changes(request) do
+    summary = ScenarioChanges.summary(request)
+
+    parts =
+      for {rows, verb} <- [
+            {summary.added, "adds"},
+            {summary.reworded, "rewords"},
+            {summary.removed, "removes"}
+          ],
+          rows != [],
+          do: {verb, length(rows)}
+
+    lines =
+      for {rows, word} <- [
+            {summary.added, "Added"},
+            {summary.reworded, "Reworded"},
+            {summary.removed, "Removed"}
+          ],
+          text <- rows,
+          do: {word, text}
+
+    %{
+      words: feature_words(parts),
+      lines: Enum.take(lines, @listed_scenarios),
+      more: max(length(lines) - @listed_scenarios, 0)
+    }
+  end
+
+  # The first part names what is counted, the others only count.
+  defp feature_words([]), do: nil
+
+  defp feature_words([{verb, count} | rest]) do
+    first = "#{String.capitalize(verb)} #{plural(count, "scenario")}"
+    Enum.join([first | Enum.map(rest, fn {verb, count} -> "#{verb} #{count}" end)], ", ")
+  end
 
   # The first two long answers that are filled in, in the order of the
   # request's form: `{key, label, text}`.

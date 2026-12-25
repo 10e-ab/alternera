@@ -543,63 +543,58 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-brief-text-code", "Order queue")
   end
 
-  test "the builder's flow table adds and links flows the same way", ctx do
+  test "a request being built has its flows added and linked on Landscape", ctx do
     {:ok, request} =
-      Submissions.save(request!(ctx), ctx.admin, %{
-        systems: [
-          %{"id" => ctx.shop.id, "role" => "sends"},
-          %{"id" => ctx.erp.id, "role" => "receives"}
-        ]
-      })
-
-    # The builder's tabs open once the request is being built.
-    {:ok, request} =
-      request
+      submitted!(ctx)
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
       |> Ash.Changeset.force_change_attribute(:status, :in_progress)
+      |> Ash.Changeset.force_change_attribute(:systems, [
+        %{"id" => ctx.shop.id, "role" => "sends"},
+        %{"id" => ctx.erp.id, "role" => "receives"}
+      ])
       |> Ash.update(authorize?: false)
 
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
 
     # The picture zooms and goes fullscreen in the browser: its controls are there.
     for control <- ~w(zoom-out zoom-actual zoom-in zoom-fit fullscreen) do
-      assert has_element?(view, "#scope-picture-#{control}")
+      assert has_element?(view, "#request-picture-#{control}")
     end
 
-    view |> element("#scope-add-flow-button") |> render_click()
+    view |> element("#add-flow") |> render_click()
 
     view
-    |> form("#scope-add-flow-form",
+    |> form("#request-add-flow-form",
       flow: %{name: "Order to ERP", from: ctx.shop.id, to: ctx.erp.id, pipeline_id: ""}
     )
     |> render_submit()
 
     assert [%{"from" => [_], "to" => [_]}] = reload(ctx, request).flows
-    assert has_element?(view, "#scope-flow-0", "New")
+    assert has_element?(view, "#request-flow-0", "New")
 
     # The pipeline is picked by its name in the flow's edit modal; a name
     # that names no pipeline is refused and the modal stays open.
-    view |> element("#scope-flow-0-edit") |> render_click()
+    view |> element("#request-flow-0-edit") |> render_click()
 
     view
-    |> form("#scope-add-flow-form", flow: %{pipeline_id: "orders-to"})
+    |> form("#request-add-flow-form", flow: %{pipeline_id: "orders-to"})
     |> render_submit()
 
-    assert has_element?(view, "#scope-add-flow-error", "No pipeline is named orders-to.")
-    assert has_element?(view, "#scope-flow-0", "New")
+    assert has_element?(view, "#request-add-flow-error", "No pipeline is named orders-to.")
+    assert has_element?(view, "#request-flow-0", "New")
 
     view
-    |> form("#scope-add-flow-form", flow: %{pipeline_id: pipeline.name})
+    |> form("#request-add-flow-form", flow: %{pipeline_id: pipeline.name})
     |> render_submit()
 
     assert [%{"pipeline_id" => pipeline_id}] = reload(ctx, request).flows
     assert pipeline_id == to_string(pipeline.id)
-    assert has_element?(view, "#scope-flow-0", "Built")
-    assert has_element?(view, "#scope-picture svg[aria-label$='1 flow built']")
+    assert has_element?(view, "#request-flow-0", "Built")
+    assert has_element?(view, "#request-picture svg[aria-label$='1 flow built']")
   end
 
-  test "after the submit the builder's flow table writes each change at once", ctx do
+  test "after the submit Landscape's flow table writes each change at once", ctx do
     {:ok, request} =
       submitted!(ctx)
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
@@ -607,21 +602,23 @@ defmodule AlterneraWeb.RequestLiveTest do
       |> Ash.Changeset.force_change_attribute(:flows, [%{"name" => "Orders"}])
       |> Ash.update(authorize?: false)
 
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=scope")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=systems")
 
     # Each change is written as it is made, and the table shows the
     # request as it stands.
-    view |> element("#scope-add-flow-button") |> render_click()
+    view |> element("#add-flow") |> render_click()
 
     view
-    |> form("#scope-add-flow-form", flow: %{name: "Invoices", from: "", to: "", pipeline_id: ""})
+    |> form("#request-add-flow-form",
+      flow: %{name: "Invoices", from: "", to: "", pipeline_id: ""}
+    )
     |> render_submit()
 
-    view |> element("#scope-flow-0 button[phx-click=plan_remove_flow]") |> render_click()
+    view |> element("#request-flow-0 button[phx-click=remove_flow]") |> render_click()
 
     assert [%{"name" => "Invoices"}] = reload(ctx, request).flows
-    assert has_element?(view, "#scope-flow-0", "Invoices")
-    refute has_element?(view, "#scope-flow-1")
+    assert has_element?(view, "#request-flow-0", "Invoices")
+    refute has_element?(view, "#request-flow-1")
   end
 
   test "a change planned for a later day is coming until then, and can be withdrawn", ctx do
@@ -878,20 +875,10 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert reload(ctx, request).answers["breaking_details"] == "The shop reads the new field."
   end
 
-  test "Hand over checks each line asked for and lists what was built with its tests", ctx do
-    request = request!(ctx)
-
+  test "Result and history lists where each built thing runs, with the pipelines' tests", ctx do
     {:ok, request} =
-      Submissions.save(request, ctx.admin, %{
-        answers: %{
-          "business_purpose" => "Stop typing orders.",
-          "what_should_happen" =>
-            "- The web shop sends the order to Alternera\n\n2. A sales order is created"
-        }
-      })
-
-    {:ok, request} =
-      request
+      ctx
+      |> request!()
       |> Ash.Changeset.for_update(:plan, %{}, authorize?: false)
       |> Ash.Changeset.force_change_attribute(:status, :in_progress)
       |> Ash.update(authorize?: false)
@@ -901,7 +888,7 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, pipeline.id)
 
-    [passing, failing, never_ran] =
+    [passing, failing, _never_ran] =
       for name <- ["accepts a paid order", "answers with the number", "keeps the order"] do
         Ash.create!(
           PipelineTest,
@@ -935,108 +922,36 @@ defmodule AlterneraWeb.RequestLiveTest do
       )
     end
 
+    # Hand over is gone from the menu, and its address opens Landscape.
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=handover")
+    refute has_element?(view, "#request-tabs-handover")
+    assert has_element?(view, "#request-systems")
 
-    assert view |> element("#handover-asked-0") |> render() =~
-             "The web shop sends the order to Alternera"
-
-    assert view |> element("#handover-asked-1") |> render() =~ "A sales order is created"
-    refute has_element?(view, "#handover-asked-2")
-    assert view |> element("#handover-asked-0") |> render() =~ "Not checked"
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=result")
 
     [link] = reload(ctx, request).links
-    built = view |> element("#handover-built-#{link.id}") |> render()
-    assert built =~ "orders-to-erp"
-    assert built =~ "/pipelines/#{pipeline.id}/flow"
-    assert built =~ "Live"
-
-    tests = view |> element("#handover-built-tests") |> render()
-    assert tests =~ "3 tests"
-    assert tests =~ "Pipeline tests"
-    assert tests =~ "1 passes, 1 fails, 1 not run yet"
-    assert tests =~ "/pipelines/#{pipeline.id}/flow?pipeline_tab=tests"
-
-    # The builder sets what checks each line, in a modal: its tests are
-    # picked from a search and show as chips, then a note and a verdict.
-    assert has_element?(view, "#handover-asked-0-edit", "Add check")
-    view |> element("#handover-asked-0-edit") |> render_click()
-    assert has_element?(view, "#handover-check-line", "The web shop sends the order to Alternera")
-    assert has_element?(view, "#handover-check-option-#{passing.id}", "orders-to-erp · passes")
-
-    view
-    |> element("#handover-check-form")
-    |> render_change(%{"check" => %{"test_ids" => ["", passing.id]}})
-
-    assert has_element?(view, "#handover-check-chip-#{passing.id}", "accepts a paid order")
-    refute has_element?(view, "#handover-check-option-#{passing.id}")
-
-    # A refused Save says why inside the modal, not behind it.
-    view
-    |> element("#handover-check-form")
-    |> render_submit(%{
-      "check" => %{
-        "line" => "The web shop sends the order to Alternera",
-        "test_ids" => [Ecto.UUID.generate()],
-        "holds" => "true"
-      }
-    })
-
-    assert has_element?(view, "#handover-check-modal #handover-check-error")
-
-    # Cancel keeps nothing.
-    view |> element("#handover-check-modal button", "Cancel") |> render_click()
-    refute has_element?(view, "#handover-check-modal")
-    assert has_element?(view, "#handover-asked-0-result", "Not checked")
-
-    set_check(view, 0, "The web shop sends the order to Alternera", %{
-      "test_ids" => ["", passing.id]
-    })
-
-    assert has_element?(view, "#handover-asked-0-edit", "Edit check")
-    refute has_element?(view, "#handover-check-modal")
-
-    assert has_element?(view, "#handover-asked-0 td", ~s(Test "accepts a paid order"))
-    assert has_element?(view, "#handover-asked-0-result.alternera-pill-sky", "Passes")
-
-    set_check(view, 1, "A sales order is created", %{
-      "test_ids" => ["", failing.id, never_ran.id],
-      "note" => "Read by Anna on 10 Jan"
-    })
+    assert has_element?(view, "#request-where-#{link.id}", "orders-to-erp")
 
     assert has_element?(
              view,
-             "#handover-asked-1 td",
-             ~s(Tests "answers with the number", "keeps the order"; Read by Anna on 10 Jan)
+             "#request-where-#{link.id} a[href*='/pipelines/#{pipeline.id}/flow']"
            )
 
-    assert has_element?(view, "#handover-asked-1-result.alternera-pill-orange", "Fails")
+    assert has_element?(view, "#request-where-#{link.id}", "Live")
 
-    # A written verdict that falls short, with no failing test.
-    set_check(view, 0, "The web shop sends the order to Alternera", %{
-      "test_ids" => [""],
-      "verdict" => "Not on Sundays 02 to 04",
-      "holds" => "false"
-    })
+    assert has_element?(view, "#request-where-tests", "3 tests")
+    assert has_element?(view, "#request-where-tests", "Pipeline tests")
+    assert has_element?(view, "#request-where-tests", "1 passes, 1 fails, 1 not run yet")
 
     assert has_element?(
              view,
-             "#handover-asked-0-result.alternera-pill-orange",
-             "Not on Sundays 02 to 04"
+             "#request-where-tests a[href='/pipelines/#{pipeline.id}/flow?pipeline_tab=tests']"
            )
 
-    assert [%{"line" => "A sales order is created"}, %{"holds" => false}] =
-             reload(ctx, request).checks
+    refute has_element?(view, "#request-built-done")
   end
 
-  defp set_check(view, index, line, fields) do
-    view |> element("#handover-asked-#{index}-edit") |> render_click()
-
-    view
-    |> element("#handover-check-form")
-    |> render_submit(%{"check" => Map.merge(%{"line" => line, "holds" => "true"}, fields)})
-  end
-
-  test "Hand over says when nothing is built yet", ctx do
+  test "Result and history says when nothing is built yet", ctx do
     {:ok, request} =
       ctx
       |> request!()
@@ -1044,11 +959,15 @@ defmodule AlterneraWeb.RequestLiveTest do
       |> Ash.Changeset.force_change_attribute(:status, :in_progress)
       |> Ash.update(authorize?: false)
 
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=handover")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=result")
 
-    assert view |> element("#handover-asked") |> render() =~ "says nothing under"
-    assert view |> element("#handover-built") |> render() =~ "Nothing yet."
-    refute has_element?(view, "#handover-built-tests")
+    assert has_element?(view, "#request-where", "Nothing yet.")
+    refute has_element?(view, "#request-where-tests")
+
+    # With no scenario changes the build step says so, and offers the build.
+    assert has_element?(view, "#request-build-headline", "No scenario changes yet")
+    assert has_element?(view, "#request-build-open", "Build version 1")
+    refute has_element?(view, "#request-proof")
   end
 
   # Answers for the required questions not on The request tab.

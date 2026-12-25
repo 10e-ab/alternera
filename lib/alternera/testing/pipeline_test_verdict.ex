@@ -1,9 +1,9 @@
 defmodule Alternera.Testing.PipelineTestVerdict do
   @moduledoc """
   What a set of pipeline tests comes to by their latest stored outcomes
-  (`Testing.PipelineTests.latest_results/2`): the one rule behind a line's
-  check on a request's Hand over (`Intakes.Built.result/2`) and a
-  scenario's proof in a spec (`Specs.Proof`).
+  (`Testing.PipelineTests.latest_results/2`): the one rule behind a
+  scenario's proof, in a spec and on a request that changes one
+  (`Specs.Proof`).
 
   An outcome is a `Testing.PipelineTestResult` outcome, or `nil` for a
   test that never ran. A failure is `:failed`, `:stopped_matching`,

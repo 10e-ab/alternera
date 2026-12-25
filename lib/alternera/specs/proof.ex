@@ -15,8 +15,8 @@ defmodule Alternera.Specs.Proof do
   Only enabled tests count: a disabled test proves nothing and fails
   nothing, so a scenario whose linked tests are all disabled is
   `:no_test`. The rule over the outcomes is
-  `Testing.PipelineTestVerdict.of/1`, the same one a request's Hand over
-  uses.
+  `Testing.PipelineTestVerdict.of/1`. A request's scenario changes are
+  judged by this module too (`Intakes.ScenarioChanges`).
   """
 
   alias Alternera.Testing.PipelineTestVerdict

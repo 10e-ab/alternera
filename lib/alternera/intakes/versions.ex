@@ -64,7 +64,9 @@ defmodule Alternera.Intakes.Versions do
     "_description" => :description,
     "_systems" => :systems,
     "_flows" => :flows,
-    "_data_rows" => :data_rows
+    "_data_rows" => :data_rows,
+    "_scenario_changes" => :scenario_changes,
+    "_estimate_wanted" => :estimate_wanted
   }
 
   @part_labels %{
@@ -72,7 +74,9 @@ defmodule Alternera.Intakes.Versions do
     "_description" => "What it is for",
     "_systems" => "Systems",
     "_flows" => "What happens",
-    "_data_rows" => "Data that moves"
+    "_data_rows" => "Data that moves",
+    "_scenario_changes" => "Scenarios",
+    "_estimate_wanted" => "An estimate before the build"
   }
 
   @ahead_days 14
@@ -796,10 +800,13 @@ defmodule Alternera.Intakes.Versions do
           into: %{},
           do: {key, change(Map.get(old_answers, key), Map.get(answers, key), marks, key)}
 
+    # A part is compared once it has a value on both sides; a yes or no
+    # (`_estimate_wanted`) always has one.
     part_changes =
       for {key, attribute} <- @parts,
-          from = Map.get(before, attribute),
-          to = Ash.Changeset.get_attribute(changeset, attribute),
+          {from, to} =
+            {Map.get(before, attribute), Ash.Changeset.get_attribute(changeset, attribute)},
+          (is_boolean(from) or from) && (is_boolean(to) or to),
           not same?(from, to),
           into: %{},
           do: {key, change(from, to, marks, key)}

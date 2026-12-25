@@ -1,7 +1,7 @@
 defmodule Alternera.Specs.Scenario do
   @moduledoc """
   One scenario of a spec (`Specs.Spec`): something that happens, as a plain
-  sentence (`text`) under one of the spec's headings (`heading`, at
+  sentence (`text`) under one of the spec's features (`feature`, at
   `position` within it, from 0).
 
   Behind the sentence sit its parts, all optional because a scenario is
@@ -68,6 +68,9 @@ defmodule Alternera.Specs.Scenario do
     public_timestamps?(true)
     create_version_on_destroy?(true)
     metadata :api_key_name, :string, allow_nil?: true
+    # A change a built request brought (`Specs.ScenarioChange`) names it.
+    metadata :request_id, :uuid, allow_nil?: true
+    metadata :request_name, :string, allow_nil?: true
 
     version_extensions(authorizers: [Ash.Policy.Authorizer])
 
@@ -96,9 +99,9 @@ defmodule Alternera.Specs.Scenario do
 
     create :add do
       primary? true
-      description "Add a scenario to a spec, under one of its headings."
-      accept [:spec_id, :heading, :position, :added_in_version] ++ @parts
-      validate Alternera.Specs.Validations.HeadingOfSpec
+      description "Add a scenario to a spec, under one of its features."
+      accept [:spec_id, :feature, :position, :added_in_version] ++ @parts
+      validate Alternera.Specs.Validations.FeatureOfSpec
     end
 
     update :edit do
@@ -109,10 +112,10 @@ defmodule Alternera.Specs.Scenario do
     end
 
     update :move do
-      description "Put the scenario under another heading of its spec, or at another place."
-      accept [:heading, :position]
+      description "Put the scenario under another feature of its spec, or at another place."
+      accept [:feature, :position]
       require_atomic? false
-      validate Alternera.Specs.Validations.HeadingOfSpec
+      validate Alternera.Specs.Validations.FeatureOfSpec
     end
 
     destroy :destroy do
@@ -169,11 +172,11 @@ defmodule Alternera.Specs.Scenario do
   attributes do
     uuid_v7_primary_key :id
 
-    attribute :heading, :string do
+    attribute :feature, :string do
       allow_nil? false
       public? true
       constraints max_length: 120
-      description "The heading of its spec it sits under."
+      description "The feature of its spec it sits under."
     end
 
     attribute :position, :integer do
@@ -181,7 +184,7 @@ defmodule Alternera.Specs.Scenario do
       default 0
       public? true
       constraints min: 0
-      description "Its place under the heading, from 0."
+      description "Its place under the feature, from 0."
     end
 
     attribute :text, :string do

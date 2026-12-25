@@ -9,6 +9,14 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
     * `kind: :answers_changed`: the answers changed outside draft, each
       with its value before and after; nothing while a draft.
     * `kind: :assigned`: the assignee changed.
+    * `kind: :estimate`: the builder's estimate (`Intakes.Estimate`) was
+      given (an `:estimated` entry with the estimate) or changed (an
+      `:estimate_changed` entry with it before and after); nothing when
+      its values are the same.
+    * `kind: :estimate_accepted`: the requester accepted the estimate,
+      with the estimate accepted.
+    * `kind: :confirmed`: the requester confirmed what was built, with the
+      revision it was built as of.
 
   A failed write fails the action, so no change goes unrecorded.
   """
@@ -19,6 +27,7 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
 
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.Answers
+  alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.IntakeEvent
 
   @impl true
@@ -70,6 +79,28 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
       do: [],
       else: [%{kind: :assigned, details: %{"assignee_id" => intake.assignee_id}}]
   end
+
+  defp entries(changeset, :estimate, intake) do
+    before = changeset.data.estimate || %{}
+    now = intake.estimate || %{}
+
+    cond do
+      Estimate.values(before) == Estimate.values(now) ->
+        []
+
+      Estimate.given?(before) ->
+        [%{kind: :estimate_changed, details: %{"from" => before, "to" => now}}]
+
+      true ->
+        [%{kind: :estimated, details: now}]
+    end
+  end
+
+  defp entries(_changeset, :estimate_accepted, intake),
+    do: [%{kind: :estimate_accepted, details: intake.estimate || %{}}]
+
+  defp entries(_changeset, :confirmed, intake),
+    do: [%{kind: :confirmed, details: %{"version" => intake.built_version}}]
 
   defp answers_entries(changeset, intake) do
     before = changeset.data.answers || %{}

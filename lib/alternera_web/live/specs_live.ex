@@ -116,7 +116,7 @@ defmodule AlterneraWeb.SpecsLive do
     attrs = %{
       name: params["name"],
       summary: blank_to_nil(params["summary"]),
-      headings: lines(params["headings"])
+      features: lines(params["features"])
     }
 
     # The Library logs a refusal or a failure before it gives it back.
@@ -138,7 +138,7 @@ defmodule AlterneraWeb.SpecsLive do
     end
   end
 
-  defp new_form, do: to_form(%{"name" => "", "summary" => "", "headings" => ""}, as: :spec)
+  defp new_form, do: to_form(%{"name" => "", "summary" => "", "features" => ""}, as: :spec)
 
   defp blank_to_nil(text) do
     case String.trim(text || "") do
@@ -344,10 +344,10 @@ defmodule AlterneraWeb.SpecsLive do
               phx-debounce="300"
             />
             <.input
-              field={@form[:headings]}
+              field={@form[:features]}
               type="textarea"
               rows="4"
-              label="Topics, one on each line"
+              label="Features, one on each line"
               placeholder="Create a quotation"
               phx-debounce="300"
             />

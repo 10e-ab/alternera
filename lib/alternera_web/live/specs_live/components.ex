@@ -18,6 +18,7 @@ defmodule AlterneraWeb.SpecsLive.Components do
   alias Alternera.Intakes.Submissions
   alias Alternera.Specs.Library
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.ObservatoryLive.StatusColours
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
@@ -137,6 +138,29 @@ defmodule AlterneraWeb.SpecsLive.Components do
   def proof_words(:no_test, _tests), do: "No test yet"
   def proof_words(:question, _tests), do: "Has a question"
 
+  @doc """
+  A scenario's leading mark: a shape of its own for each state, so no
+  reading depends on its colour.
+  """
+  @spec proof_icon(atom()) :: String.t()
+  def proof_icon(:proven), do: "hero-check"
+  def proof_icon(:failing), do: "hero-x-circle"
+  def proof_icon(:not_run), do: "hero-clock"
+  def proof_icon(:no_test), do: "hero-minus-circle"
+  def proof_icon(:question), do: "hero-question-mark-circle"
+
+  @doc "A proof state that is not proven, in the words beside its mark."
+  @spec proof_note(atom()) :: String.t()
+  def proof_note(:failing), do: "Failing"
+  def proof_note(:not_run), do: "Test not run"
+  def proof_note(:no_test), do: "No test yet"
+  def proof_note(:question), do: "Has a question"
+
+  @doc "The text colour of a proof mark: a failure is the Observatory's orange, never red."
+  @spec proof_tone(atom()) :: String.t()
+  def proof_tone(:proven), do: StatusColours.direction_text(:improved)
+  def proof_tone(_not_proven), do: StatusColours.direction_text(:regressed)
+
   @doc "The pill colour of a proof state."
   @spec proof_color(atom()) :: String.t()
   def proof_color(:proven), do: "sky"
@@ -201,15 +225,10 @@ defmodule AlterneraWeb.SpecsLive.Components do
   end
 
   @doc """
-  A refusal as the Specs pages say it: the Library's sentence, with its
-  "heading" said as the pages' "topic" (the code and the tools keep
-  heading).
+  A refusal as the Specs pages say it: the Library's sentence.
   """
   @spec page_message(term()) :: String.t()
   def page_message(error) do
-    error
-    |> Library.error_message()
-    |> String.replace(~r/\bheading(s?)\b/, "topic\\1")
-    |> String.replace(~r/\bHeading(s?)\b/, "Topic\\1")
+    Library.error_message(error)
   end
 end

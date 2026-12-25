@@ -231,7 +231,7 @@ defmodule AlterneraWeb.WorkLive do
           else: "#{requester} is writing it"
 
       :submitted ->
-        "Review it · submitted #{ago(request.submitted_at)}"
+        "Check it · submitted #{ago(request.submitted_at)}"
 
       :approved ->
         "Start building"

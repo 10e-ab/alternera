@@ -48,7 +48,7 @@ defmodule Alternera.Specs.Reading do
 
       {:ok,
        Map.merge(view, %{
-         headings: headings(spec, parts),
+         features: features(spec, parts),
          systems: systems(view.participants),
          flows: spec.flows,
          data_rows: spec.data_rows
@@ -252,15 +252,15 @@ defmodule Alternera.Specs.Reading do
     end
   end
 
-  # The spec's headings in order, each with its scenarios in order. A
-  # scenario under a heading the spec does not list (no write here leaves
-  # one) is shown under that heading, last, rather than hidden.
-  defp headings(spec, parts) do
-    by_heading = parts.scenarios |> Map.get(spec.id, []) |> Enum.group_by(& &1.heading)
-    names = Enum.uniq(spec.headings ++ Enum.sort(Map.keys(by_heading)))
+  # The spec's features in order, each with its scenarios in order. A
+  # scenario under a feature the spec does not list (no write here leaves
+  # one) is shown under that feature, last, rather than hidden.
+  defp features(spec, parts) do
+    by_feature = parts.scenarios |> Map.get(spec.id, []) |> Enum.group_by(& &1.feature)
+    names = Enum.uniq(spec.features ++ Enum.sort(Map.keys(by_feature)))
 
     for name <- names do
-      %{name: name, scenarios: Enum.map(Map.get(by_heading, name, []), &scenario(&1, parts))}
+      %{name: name, scenarios: Enum.map(Map.get(by_feature, name, []), &scenario(&1, parts))}
     end
   end
 

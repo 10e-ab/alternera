@@ -2944,13 +2944,12 @@ html:has([data-modal-panel]) {
   .alternera-open-link { color: #0369a1; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; font-weight: 500; overflow-wrap: anywhere; }
   .alternera-open-link:hover { color: #075985; text-decoration-thickness: 2px; }
   [data-theme="dark"] .alternera-open-link { color: #38bdf8; }
-  /* Hand over's table of checks: fixed columns (set on its colgroup), so
-     a long note cannot squeeze what was asked; the note shows three lines
-     until Show all, and a written result wraps inside its pill. */
-  .alternera-handover-table { table-layout: fixed; width: 100%; }
+  /* A long note shows three lines until Show all; a written result wraps
+     inside its pill. */
   .alternera-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .alternera-pill-wrap { white-space: normal; line-height: 1.3; }
-  /* The check modal: the line it is for, each field's label, the picker's offers. */
+  /* A scenario's dialog on a request: the sentence it is about, a field's
+     label, the test picker's offers. */
   .alternera-check-line { margin: 0 0 1.25rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--color-blue-500); background: var(--alternera-page-soft); border-radius: 4px; font-size: 0.875rem; }
   .alternera-check-label { display: block; font-size: 0.875rem; font-weight: 600; margin-bottom: 0.125rem; }
   .alternera-check-option { display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; border-radius: 4px; padding: 0.125rem 0.25rem; font-size: 0.8125rem; }
@@ -3306,11 +3305,11 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
 
   /* Work: tasks and the builder's view of a request (plan 072 phase 5) */
   .alternera-row-group td { background: var(--alternera-page-soft); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--alternera-page-muted); }
-  .alternera-review-card { padding: 16px 18px; margin-bottom: 14px; }
-  .alternera-review-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .alternera-review-card > header b { font-size: 15.5px; }
-  .alternera-review-card > header .alternera-pill { margin-left: auto; }
-  .alternera-review-card p { font-size: 14.5px; line-height: 1.6; margin: 0 0 8px; max-width: 74ch; }
+  .alternera-check-card { padding: 16px 18px; margin-bottom: 14px; }
+  .alternera-check-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .alternera-check-card > header b { font-size: 15.5px; }
+  .alternera-check-card > header .alternera-pill { margin-left: auto; }
+  .alternera-check-card p { font-size: 14.5px; line-height: 1.6; margin: 0 0 8px; max-width: 74ch; }
   .alternera-facts { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: 13.5px; }
   .alternera-facts li { display: flex; gap: 8px; align-items: baseline; }
   .alternera-facts li::before { content: "\2713"; flex: none; width: 1em; font-weight: 700; color: var(--color-sky-600); }
@@ -3336,17 +3335,18 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-time-bar { height: 6px; border-radius: 3px; background: var(--alternera-page-soft); border: 1px solid var(--alternera-page-line); overflow: hidden; margin: 8px 0 4px; }
   .alternera-time-bar i { display: block; height: 100%; background: var(--alternera-page-accent); }
   .alternera-time-bar[data-over] i { background: var(--color-orange-500); }
-  /* Three across where they fit, else one under the other: a typed
-     length needs room. */
-  .alternera-estimate { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-top: 6px; }
-  .alternera-estimate label { display: block; font-size: 12.5px; color: var(--alternera-page-muted); margin-bottom: 4px; }
+  /* One of the estimate's typed lengths. */
   .alternera-estimate-field { min-width: 0; }
   .alternera-estimate-field input[type=text] { font-size: 15px; font-weight: 600; }
   .alternera-estimate-note, .alternera-estimate-error { display: block; font-size: 12px; margin-top: 4px; min-height: 1.25em; }
   .alternera-estimate-note { color: var(--alternera-page-muted); }
   .alternera-estimate-error { color: rgb(220 38 38); }
   [data-theme=dark] .alternera-estimate-error { color: rgb(248 113 113); }
-  @media (max-width: 640px) { .alternera-estimate { grid-template-columns: 1fr; } }
+  /* The estimate's three lengths on the Plan tab
+     (`RequestLive.EstimateCard`): across where they fit, else one under
+     the other: a typed length needs room. */
+  .alternera-estimate-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-top: 6px; }
+  .alternera-estimate-fields label { display: block; font-size: 12.5px; color: var(--alternera-page-muted); margin-bottom: 4px; }
   .alternera-group-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 22px 0 8px; }
   /* A card's header (`RecordPage.card_head/1`): the label, intro and
      controls that would otherwise sit above the card and push its column
@@ -3677,8 +3677,8 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-page-grid .alternera-page-h2,
   .alternera-prose-card h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   .alternera-page-grid .alternera-page-h2 { margin: 28px 0 10px; }
-  /* A spec's topic: a real heading over its scenarios, not a card label. */
-  .alternera-page-grid .alternera-page-h2.alternera-spec-topic { font-size: 18px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; }
+  /* A spec's feature: a real heading over its scenarios, not a card label. */
+  .alternera-page-grid .alternera-page-h2.alternera-spec-feature { font-size: 18px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; }
   .alternera-picture-head h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0; }
   .alternera-picture-head p { margin: 2px 0 0; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-picture-head .alternera-segmented { margin-left: auto; flex-shrink: 0; }

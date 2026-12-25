@@ -78,8 +78,8 @@ defmodule Alternera.Specs.UnlinkEffect do
   defp found(result), do: result
 
   defp rows(view, pipeline_id) do
-    for heading <- view.headings,
-        %{scenario: scenario, tests: tests} <- heading.scenarios,
+    for feature <- view.features,
+        %{scenario: scenario, tests: tests} <- feature.scenarios,
         going = Enum.count(tests, &(&1.pipeline_id == pipeline_id)),
         going > 0 do
       %{

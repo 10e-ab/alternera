@@ -992,7 +992,7 @@ and by other people's assistants still raise their notification.
 ## Specs
 
 A [spec](specs.md) says what happens today for one thing that flows
-between systems: topics, and under each topic scenarios, each a plain
+between systems: features, and under each feature scenarios, each a plain
 sentence with its Given, When and Then, proven by the pipeline tests
 linked to it. The assistant is given the specs of what it works on
 without asking for them:

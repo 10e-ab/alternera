@@ -1554,7 +1554,7 @@ session must stick to one node.
   written with the intakes: `work_tasks/<id>.yaml`, each task with its
   time entries, imported after the conversations and the alerts (a task
   names the alert it is about), and the intake
-  documents gain `review`, `estimate`, `decisions`, `handover_draft`
+  documents gain `section_checks` (`review` before format 30), `estimate`, `decisions`, `handover_draft`
   (the hand-over message not sent yet), `yeses` (by system key) and
   `yes_waived` (<<work>>); `Format.migrate/2` from 23 changes
   nothing. Format version 25 adds `ExportImport.AlertRecords`:
@@ -1686,8 +1686,8 @@ session must stick to one node.
   groups are `usage_plans` and `trusted_issuers`.
   Format version 29 adds `ExportImport.SpecRecords`, the group `:specs`:
   `specs/<name>.yaml` with every Export all, one document per
-  `Specs.Spec` with its `name`, `summary`, `version`, `headings`, its
-  `scenarios` in heading order (each with `heading`, `position`, `text`,
+  `Specs.Spec` with its `name`, `summary`, `version`, `features`, its
+  `scenarios` in feature order (each with `feature`, `position`, `text`,
   `given`, `when`, `then`, `question`, `added_in_version` and its
   `tests`, pairs of `pipeline` and `test` by name), its `links`
   (`kind`, a system's `key`, `name`, a system's `role`) and its `flows`
@@ -1708,14 +1708,14 @@ session must stick to one node.
   tests) and resolves against the tenant as it will be, so the two
   count alike. A link or test whose target is in neither is left out
   with a warning in the preview and under `results.specs.warnings`; a
-  spec without a name, a scenario without a text or heading, and a
+  spec without a name, a scenario without a text or feature, and a
   second spec of a name in one file are refused. Create only skips a
   spec the tenant has. Update existing writes the file's name, summary,
   version, scenario fields (a field the file lacks is cleared) and a
   system link's role, adds what the tenant lacks and removes nothing:
-  the tenant's own headings follow the file's and its own scenarios
-  move behind the file's under a heading. Overwrite all also removes
-  the headings, scenarios, links and scenario tests the file does not
+  the tenant's own features follow the file's and its own scenarios
+  move behind the file's under a feature. Overwrite all also removes
+  the features, scenarios, links and scenario tests the file does not
   list. One spec is one transaction, written through the resources'
   actions as the importing actor (the system actor when there is none),
   so the policies apply and the versions name the importer; `version`
@@ -1740,6 +1740,13 @@ session must stick to one node.
   whether a request is unchanged reads `flows` and `data_rows` without
   their ids and compares the spec by name; a document without `spec` is
   no difference.
+  Format version 30 replaces a request's `checks` with
+  `scenario_changes` (<<intakes-scenario-changes>>):
+  `Format.migrate/2` from 29 renames a spec's `headings` to `features`
+  and its scenarios' `heading` to `feature`, and `IntakeRecords` reads a
+  document's `checks` as added scenarios that are not placed.
+  The `plan_request` tool writes its plan and its `scenarios` in one
+  transaction, so a refused scenario leaves the plan as it was.
   `include_specs` leaves the group out (the import API, `specs` in MCP's
   `leave_out_groups`, the import page's Specs box).
   An import that writes pipelines replaces their tests

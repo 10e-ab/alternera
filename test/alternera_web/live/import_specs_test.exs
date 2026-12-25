@@ -21,11 +21,11 @@ defmodule AlterneraWeb.ImportSpecsTest do
     admin = MaskingFixtures.member(source, "tenant_admin")
 
     {:ok, spec} =
-      Library.create(source.id, admin, %{name: "Sales quotations", headings: ["Accepting"]})
+      Library.create(source.id, admin, %{name: "Sales quotations", features: ["Accepting"]})
 
     {:ok, _} =
       Library.add_scenario(source.id, admin, spec.id, %{
-        heading: "Accepting",
+        feature: "Accepting",
         text: "An accepted quotation becomes a sales order"
       })
 

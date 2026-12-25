@@ -119,6 +119,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Intakes.Links
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Repo
+  alias Alternera.Specs.ScenarioRows
   alias Alternera.Testing.PipelineTest
 
   @groups [:request_types, :requests]
@@ -166,7 +167,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
         |> Map.new(&{&1.id, &1.key})
         |> Map.put(:pipelines, flow_pipelines(tenant_id, requests))
 
-      tests = checked_tests(tenant_id, requests)
+      tests = proving_tests(tenant_id, requests)
+      scenarios = changed_scenarios(tenant_id, requests)
       # The spec a request changes travels by name.
       specs = if requests == [], do: %{}, else: RequestSpecs.names(tenant_id)
 
@@ -177,7 +179,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
            requests
            |> Enum.map(
              &(&1
-               |> intake_doc(emails, keys, tests)
+               |> intake_doc(emails, keys, tests, scenarios)
                |> Map.merge(RequestSpecs.doc(&1, specs, keys)))
            )
            |> Enum.sort_by(& &1["id"])
@@ -267,7 +269,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   # A request's systems travel by key, its flows with the pipeline that
   # runs them by name and the systems they name by key too.
-  defp intake_doc(intake, emails, keys, tests) do
+  defp intake_doc(intake, emails, keys, tests, scenarios) do
     compact(%{
       "id" => intake.id,
       "title" => intake.title,
@@ -282,8 +284,14 @@ defmodule Alternera.ExportImport.IntakeRecords do
       "flows" => keyed_value("_flows", intake.flows, keys),
       "data_rows" => intake.data_rows,
       # The builder's plan (format 24): the owners' yeses by system key.
-      "review" => empty_map(intake.review),
+      # `confirmed` (the requester's word that what was built works) is not
+      # exported: it names a user by id. Its `:confirmed` history entry is,
+      # with the history.
+      "section_checks" => empty_map(intake.section_checks),
       "estimate" => empty_map(intake.estimate),
+      # Whether the requester asked for an estimate before the build; who
+      # accepted it (`estimate_accepted`) names a user and is not exported.
+      "estimate_wanted" => intake.estimate_wanted == true,
       "decisions" => intake.decisions,
       # The hand-over message not sent yet: sent, it is in the conversation.
       "handover_draft" => intake.handover_draft,
@@ -292,20 +300,22 @@ defmodule Alternera.ExportImport.IntakeRecords do
           for {id, yes} <- intake.yeses || %{}, key = Map.get(keys, id), into: %{}, do: {key, yes}
         ),
       "yes_waived" => intake.yes_waived,
-      # What checks each line of What should happen: its tests by pipeline
-      # and test name, since ids mean nothing in another tenant.
-      "checks" =>
-        case intake.checks do
+      # The scenarios the request changes in its spec: a row's tests by
+      # pipeline and test name and the spec's scenario by its sentence,
+      # since ids mean nothing in another tenant.
+      "scenario_changes" =>
+        case intake.scenario_changes do
           [] ->
             nil
 
-          checks ->
-            Enum.map(checks, fn check ->
-              check
-              |> Map.delete("test_ids")
-              |> Map.put(
+          rows ->
+            Enum.map(rows, fn row ->
+              row
+              |> Map.drop(["test_ids", "scenario_id"])
+              |> put_present("scenario", Map.get(scenarios, row["scenario_id"]))
+              |> put_present(
                 "tests",
-                for(id <- check["test_ids"] || [], test = Map.get(tests, id), do: test)
+                for(id <- row["test_ids"] || [], test = Map.get(tests, id), do: test)
               )
             end)
         end,
@@ -1445,6 +1455,13 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp same_field?(key, stored, wanted) when key in [:flows, :data_rows],
     do: same?(without_ids(Map.get(stored, key)), without_ids(wanted))
 
+  # The spec's scenario a row changes is named after the specs are
+  # written (`RequestSpecs.link/6`), so the rows are compared without it.
+  defp same_field?(:scenario_changes, stored, wanted) do
+    bare = fn rows -> for row <- List.wrap(rows), do: Map.delete(row, "scenario_id") end
+    same?(bare.(stored.scenario_changes), bare.(wanted))
+  end
+
   defp same_field?(key, stored, wanted), do: same?(Map.get(stored, key), wanted)
 
   defp without_ids(rows), do: for(row <- List.wrap(rows), do: without_id(row))
@@ -1611,13 +1628,14 @@ defmodule Alternera.ExportImport.IntakeRecords do
          systems: request_systems(doc["systems"], tenant_id),
          flows: local_value("_flows", List.wrap(doc["flows"]), system_ids(tenant_id)),
          data_rows: List.wrap(doc["data_rows"]),
-         review: doc["review"] || %{},
+         section_checks: doc["section_checks"] || %{},
          estimate: doc["estimate"] || %{},
+         estimate_wanted: doc["estimate_wanted"] == true,
          decisions: doc["decisions"],
          handover_draft: prose(doc["handover_draft"]),
          yeses: request_yeses(doc["yeses"], tenant_id),
          yes_waived: doc["yes_waived"],
-         checks: request_checks(doc["checks"], tenant_id),
+         scenario_changes: request_scenarios(doc, tenant_id),
          intake_type_id: version.intake_type_id,
          intake_type_version_id: version.id,
          answers: answers(version.fields, doc["answers"] || %{}, tenant_id),
@@ -2016,10 +2034,12 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp request_yeses(_yeses, _tenant_id), do: %{}
 
-  # The tests the checks of the requests name, by id: their pipeline's name
-  # and their own.
-  defp checked_tests(tenant_id, requests) do
-    case requests |> Enum.flat_map(& &1.checks) |> Enum.flat_map(&(&1["test_ids"] || [])) do
+  # The tests the scenario changes of the requests name, by id: their
+  # pipeline's name and their own.
+  defp proving_tests(tenant_id, requests) do
+    case requests
+         |> Enum.flat_map(& &1.scenario_changes)
+         |> Enum.flat_map(&(&1["test_ids"] || [])) do
       [] ->
         %{}
 
@@ -2037,7 +2057,36 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
           {:error, error} ->
             Logger.error(
-              "Export: failed to read the tests the requests of #{tenant_id} check with: " <>
+              "Export: failed to read the tests the requests of #{tenant_id} prove their " <>
+                "scenarios with: #{inspect(error)}"
+            )
+
+            %{}
+        end
+    end
+  end
+
+  # The spec scenarios the requests' scenario changes name, id to sentence.
+  defp changed_scenarios(tenant_id, requests) do
+    case for request <- requests,
+             %{"scenario_id" => id} <- request.scenario_changes,
+             uniq: true,
+             do: id do
+      [] ->
+        %{}
+
+      ids ->
+        Alternera.Specs.Scenario
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.Query.select([:id, :text])
+        |> Ash.read(tenant: tenant_id, authorize?: false)
+        |> case do
+          {:ok, scenarios} ->
+            Map.new(scenarios, &{to_string(&1.id), &1.text})
+
+          {:error, error} ->
+            Logger.error(
+              "Export: failed to read the scenarios the requests of #{tenant_id} change: " <>
                 inspect(error)
             )
 
@@ -2046,32 +2095,65 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  # A check's tests by pipeline and test name: the tenant's test of that
-  # name on the pipeline of that name; one the tenant lacks is left out.
-  defp request_checks(checks, tenant_id) when is_list(checks) and checks != [] do
-    named = Enum.flat_map(checks, &List.wrap(&1["tests"]))
-    ids = test_ids(named, tenant_id)
+  # A request's scenario changes as the tenant holds them: a row's tests
+  # by pipeline and test name (one the tenant lacks is left out). The
+  # spec's scenario a row changes is named once the specs are written
+  # (`RequestSpecs.link/6`). A row the request cannot hold (no sentence,
+  # no kind) is left out, and that is logged.
+  defp request_scenarios(%{"scenario_changes" => rows}, tenant_id)
+       when is_list(rows) and rows != [] do
+    rows = Enum.filter(rows, &is_map/1)
+    ids = test_ids(Enum.flat_map(rows, &List.wrap(&1["tests"])), tenant_id)
 
-    for %{"line" => line} = check <- checks, is_binary(line) do
-      %{
-        "line" => line,
-        "test_ids" =>
+    rows =
+      for row <- rows do
+        row
+        |> Map.drop(["tests", "scenario", "scenario_id"])
+        |> Map.put(
+          "test_ids",
           for(
-            %{"pipeline" => pipeline, "test" => test} <- List.wrap(check["tests"]),
+            %{"pipeline" => pipeline, "test" => test} <- List.wrap(row["tests"]),
             id = Map.get(ids, {pipeline, test}),
             do: id
-          ),
-        "note" => text_or_nil(check["note"]),
-        "verdict" => text_or_nil(check["verdict"]),
-        "holds" => check["holds"] != false
-      }
+          )
+        )
+      end
+
+    case ScenarioRows.normalize(rows, [], import: true) do
+      {:ok, rows} ->
+        rows
+
+      {:error, message} ->
+        Logger.warning(
+          "Import: the scenario changes of a request of #{tenant_id} are left out: #{message}"
+        )
+
+        []
     end
-    |> Enum.uniq_by(& &1["line"])
   end
 
-  defp request_checks(_checks, _tenant_id), do: []
-  defp text_or_nil(text) when is_binary(text), do: text
-  defp text_or_nil(_other), do: nil
+  # A file from before scenario changes (format 29): each check with a
+  # test, a note or a verdict is a scenario the request adds, not placed.
+  defp request_scenarios(%{"checks" => checks}, tenant_id) when is_list(checks) do
+    rows =
+      for %{"line" => line} = check <- checks,
+          is_binary(line),
+          note = check_note(check),
+          List.wrap(check["tests"]) != [] or note != nil do
+        %{"kind" => "added", "text" => line, "tests" => check["tests"], "note" => note}
+      end
+
+    request_scenarios(%{"scenario_changes" => rows}, tenant_id)
+  end
+
+  defp request_scenarios(_doc, _tenant_id), do: []
+
+  defp check_note(check) do
+    case Enum.filter([check["verdict"], check["note"]], &(is_binary(&1) and &1 != "")) do
+      [] -> nil
+      parts -> Enum.join(parts, "\n")
+    end
+  end
 
   defp test_ids([], _tenant_id), do: %{}
 
@@ -2085,7 +2167,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
       {:error, error} ->
         Logger.error(
-          "Import: failed to read the tests of #{tenant_id} for the requests' checks: " <>
+          "Import: failed to read the tests of #{tenant_id} for the requests' scenarios: " <>
             inspect(error)
         )
 

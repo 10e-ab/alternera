@@ -4,11 +4,6 @@ defmodule Alternera.Mcp.SpecTools do
   thing that flows between a tenant's systems, its scenarios, the pipeline
   tests that prove them, what a spec points at, and its history.
 
-  A person reads **topic** where the code, the stored field and the
-  tools' arguments say heading: every description and every error
-  sentence a tool returns says topic (`topic_words/1` for the sentences
-  `Specs.Library` makes).
-
   Each tool runs as the key's user through `Specs.Library`, as the Specs
   pages do, under the resources' own policies: every role reads, a tenant
   admin or a developer writes (as pipeline tests are written), capped at
@@ -91,7 +86,7 @@ defmodule Alternera.Mcp.SpecTools do
 
     action :get_spec, :map do
       description """
-      One spec. format brief (default): short Markdown, its topics and
+      One spec. format brief (default): short Markdown, its features and
       under each the scenarios' sentences with their Given, When, Then,
       open question and one word of proof, and its landscape (flows and
       data that moves). format json: the same with the ids of the
@@ -124,12 +119,12 @@ defmodule Alternera.Mcp.SpecTools do
       description """
       Writes a whole spec in one go. Without spec: creates it (name
       needed). With spec: updates it; name and summary left out stay.
-      headings is the document, the spec's topics in order (a topic is
-      the argument heading): [{name, scenarios: [{text, given: [..], when,
+      features is the document, the spec's features in order (a feature is
+      the argument feature): [{name, scenarios: [{text, given: [..], when,
       then: [..], question, id}]}]. A scenario with an id is
       that one; without, one whose text is exactly the same is that one,
       any other is new. Unless replace is true nothing is removed:
-      topics and scenarios left out stay, after the document's. With
+      features and scenarios left out stay, after the document's. With
       replace true the document is the whole spec and every scenario it
       leaves out is deleted. Links to systems, pipelines, API definitions
       are not touched (link_spec). Returns the spec as get_spec json.
@@ -139,8 +134,8 @@ defmodule Alternera.Mcp.SpecTools do
       argument :name, :string, description: "What flows, not the systems (Sales quotations)"
       argument :summary, :string, description: "One or two sentences"
 
-      argument :headings, {:array, :map} do
-        description "The topics: [{name, scenarios: [{text, given, when, then, question, id}]}]"
+      argument :features, {:array, :map} do
+        description "The features: [{name, scenarios: [{text, given, when, then, question, id}]}]"
       end
 
       argument :replace, :boolean do
@@ -178,23 +173,23 @@ defmodule Alternera.Mcp.SpecTools do
 
     action :save_spec_scenario, :map do
       description """
-      Adds a scenario to a spec (spec, heading and text) or changes one
+      Adds a scenario to a spec (spec, feature and text) or changes one
       (scenario; what is left out stays). text is one plain sentence of
-      what happens; given and then are lists, when one line. heading is
-      the topic it sits under (say topic to people), one of the spec's;
+      what happens; given and then are lists, when one line. feature is
+      the feature it sits under, one of the spec's;
       position counts from 0 under it (default: last).
       """
 
       argument :scenario, :uuid, description: @scenario_doc <> "; leave out to add"
       argument :spec, :string, description: @spec_doc <> "; to add"
-      argument :heading, :string, description: "The topic: one of the spec's"
+      argument :feature, :string, description: "The feature: one of the spec's"
       argument :text, :string, description: "One plain sentence"
       argument :given, {:array, :string}, description: "What holds before"
       argument :when, :string, description: "What happens"
       argument :then, {:array, :string}, description: "What must then be true"
 
       argument :position, :integer do
-        description "Place under the topic, from 0"
+        description "Place under the feature, from 0"
         constraints min: 0
       end
 
@@ -573,7 +568,7 @@ defmodule Alternera.Mcp.SpecTools do
 
     action :get_spec_history, :map do
       description """
-      What changed on a spec, newest first: its name and summary, topics,
+      What changed on a spec, newest first: its name and summary, features,
       scenarios (wording, Given, When, Then, questions, places), links,
       flows and data rows.
       Each entry: id, at, who, undoable, its changes (what, before,
@@ -679,16 +674,8 @@ defmodule Alternera.Mcp.SpecTools do
   end
 
   # `Specs.Library` logged the error; the caller gets it as a sentence.
-  defp library({:error, error}), do: {:error, topic_words(Library.error_message(error))}
+  defp library({:error, error}), do: {:error, Library.error_message(error)}
   defp library(result), do: result
-
-  # A sentence of `Specs.Library` with heading said as topic, as the
-  # Specs pages say it (`SpecsLive.Components`).
-  defp topic_words(sentence) do
-    sentence
-    |> String.replace(~r/\bheading(s?)\b/, "topic\\1")
-    |> String.replace(~r/\bHeading(s?)\b/, "Topic\\1")
-  end
 
   defp found({:ok, nil}), do: {:error, Library.error_message(:not_found)}
   defp found(result), do: library(result)
@@ -755,7 +742,7 @@ defmodule Alternera.Mcp.SpecTools do
   # The tests linked to a scenario of the spec; nil when it has no such
   # scenario.
   defp tests_of(view, scenario_id) do
-    view.headings
+    view.features
     |> Enum.flat_map(& &1.scenarios)
     |> Enum.find_value(&if(&1.scenario.id == scenario_id, do: &1.tests))
   end
@@ -831,7 +818,7 @@ defmodule Alternera.Mcp.SpecTools do
   defp document(tenant_id, actor, args) do
     document =
       args
-      |> Map.take([:name, :summary, :headings, :replace])
+      |> Map.take([:name, :summary, :features, :replace])
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
     case args[:spec] do
@@ -845,10 +832,10 @@ defmodule Alternera.Mcp.SpecTools do
   end
 
   defp save_spec_scenario(tenant_id, actor, %{scenario: id} = args) when is_binary(id) do
-    # What the scenario says and its topic in one transaction
-    # (`Library.revise_scenario/4`); a place under the topic is a move
+    # What the scenario says and its feature in one transaction
+    # (`Library.revise_scenario/4`); a place under the feature is a move
     # after it.
-    form = args |> Map.take([:heading | @scenario_parts]) |> Map.reject(&is_nil(elem(&1, 1)))
+    form = args |> Map.take([:feature | @scenario_parts]) |> Map.reject(&is_nil(elem(&1, 1)))
 
     with false <- form == %{} and is_nil(args[:position]),
          {:ok, revised} <- library(Library.revise_scenario(tenant_id, actor, id, form)),
@@ -856,16 +843,16 @@ defmodule Alternera.Mcp.SpecTools do
       {:ok, scenario(placed)}
     else
       true ->
-        {:error, "Give what to change: text, given, when, then, heading (the topic) or position."}
+        {:error, "Give what to change: text, given, when, then, feature or position."}
 
       {:error, error} ->
         {:error, error}
     end
   end
 
-  defp save_spec_scenario(tenant_id, actor, %{spec: spec, heading: heading, text: text} = args)
-       when is_binary(spec) and is_binary(heading) and is_binary(text) do
-    attrs = Map.take(args, [:heading, :position | @scenario_parts])
+  defp save_spec_scenario(tenant_id, actor, %{spec: spec, feature: feature, text: text} = args)
+       when is_binary(spec) and is_binary(feature) and is_binary(text) do
+    attrs = Map.take(args, [:feature, :position | @scenario_parts])
 
     with {:ok, spec_id} <- SpecRefs.spec(tenant_id, actor, spec),
          {:ok, scenario} <- library(Library.add_scenario(tenant_id, actor, spec_id, attrs)) do
@@ -874,7 +861,7 @@ defmodule Alternera.Mcp.SpecTools do
   end
 
   defp save_spec_scenario(_tenant_id, _actor, _args),
-    do: {:error, "Give scenario to change one, or spec, heading (the topic) and text to add one."}
+    do: {:error, "Give scenario to change one, or spec, feature and text to add one."}
 
   defp place(_tenant_id, _actor, scenario, nil), do: {:ok, scenario}
 
@@ -1013,13 +1000,13 @@ defmodule Alternera.Mcp.SpecTools do
     view
     |> summary()
     |> Map.merge(%{
-      headings: Enum.map(view.headings, &heading/1),
+      features: Enum.map(view.features, &feature/1),
       flows: Enum.map(view.flows, &flow(&1, view)),
       data_rows: view.data_rows
     })
   end
 
-  defp heading(%{name: name, scenarios: scenarios}) do
+  defp feature(%{name: name, scenarios: scenarios}) do
     %{
       name: name,
       scenarios:
@@ -1031,7 +1018,7 @@ defmodule Alternera.Mcp.SpecTools do
     }
   end
 
-  @scenario_fields [:id, :spec_id, :heading, :position, :text, :given, :when, :then, :question]
+  @scenario_fields [:id, :spec_id, :feature, :position, :text, :given, :when, :then, :question]
 
   defp scenario(scenario), do: Map.take(scenario, @scenario_fields)
 

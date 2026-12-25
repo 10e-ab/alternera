@@ -4,10 +4,10 @@ defmodule Alternera.Specs do
   today, kept where they are built.
 
     * `Spec`: one specification ("Sales quotations"), named for what
-      flows and never for the systems. Its name, a summary, its headings
+      flows and never for the systems. Its name, a summary, its features
       in order and the number of its last release.
     * `Scenario`: something that happens, as a plain sentence under one
-      of the spec's headings, with its Given, When and Then behind it and
+      of the spec's features, with its Given, When and Then behind it and
       a question while one is open.
     * `ScenarioTest`: a pipeline test that proves a scenario.
     * `Link`: what a spec points at and does not own: the systems that

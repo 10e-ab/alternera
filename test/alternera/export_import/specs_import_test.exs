@@ -59,16 +59,16 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       Library.create(source.id, admin, %{
         name: "Sales quotations",
         summary: "An accepted quotation becomes a sales order.",
-        headings: ["Accepting", "Changing", "Empty"]
+        features: ["Accepting", "Changing", "Empty"]
       })
 
-    add = fn heading, text, attrs ->
+    add = fn feature, text, attrs ->
       {:ok, scenario} =
         Library.add_scenario(
           source.id,
           admin,
           spec.id,
-          Map.merge(%{heading: heading, text: text}, attrs)
+          Map.merge(%{feature: feature, text: text}, attrs)
         )
 
       scenario
@@ -137,14 +137,14 @@ defmodule Alternera.ExportImport.SpecsImportTest do
   end
 
   defp scenarios(view) do
-    for heading <- view.headings, row <- heading.scenarios do
-      {heading.name, row.scenario.position, row.scenario.text,
+    for feature <- view.features, row <- feature.scenarios do
+      {feature.name, row.scenario.position, row.scenario.text,
        Enum.map(row.tests, &{&1.pipeline, &1.name})}
     end
   end
 
   defp scenario(view, text) do
-    view.headings
+    view.features
     |> Enum.flat_map(& &1.scenarios)
     |> Enum.find(&(&1.scenario.text == text))
   end
@@ -177,7 +177,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
              "name" => "Sales quotations",
              "summary" => "An accepted quotation becomes a sales order.",
              "version" => 0,
-             "headings" => ["Accepting", "Changing", "Empty"],
+             "features" => ["Accepting", "Changing", "Empty"],
              "scenarios" => [first, second, third],
              "links" => links
            } = doc
@@ -185,7 +185,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
     refute Map.has_key?(doc, "id")
 
     assert first == %{
-             "heading" => "Accepting",
+             "feature" => "Accepting",
              "position" => 0,
              "text" => @accepts,
              "given" => ["a quotation in the CRM"],
@@ -196,7 +196,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
            }
 
     assert %{"position" => 1, "question" => "What does the CRM show?"} = second
-    assert third == %{"heading" => "Changing", "position" => 0, "text" => @changed}
+    assert third == %{"feature" => "Changing", "position" => 0, "text" => @changed}
 
     assert Enum.sort_by(links, & &1["kind"]) == [
              %{"kind" => "api_definition", "name" => "Quotations API"},
@@ -205,7 +205,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
            ]
 
     {:ok, contents} = Archive.extract_archive(export!(ctx.source, :specs))
-    assert contents.meta["format_version"] == 29
+    assert contents.meta["format_version"] == 30
     assert contents.meta["resource_counts"]["specs"] == 1
     assert [%{"name" => "Sales quotations"}] = contents.specs
 
@@ -231,7 +231,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
 
     view = view!(ctx.target, ctx.target_admin)
     assert view.spec.summary == "An accepted quotation becomes a sales order."
-    assert view.spec.headings == ["Accepting", "Changing", "Empty"]
+    assert view.spec.features == ["Accepting", "Changing", "Empty"]
 
     assert scenarios(view) == [
              {"Accepting", 0, @accepts, [{"quotations-to-erp", "accepts a quotation"}]},
@@ -473,20 +473,20 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       {:ok, _} = Importer.apply_import(export!(ctx.source), tenant, :create_only, actor: admin)
       view = view!(ctx.target, admin)
 
-      # The target moves on: a summary of its own, a heading and a scenario
+      # The target moves on: a summary of its own, a feature and a scenario
       # of its own, a question the source does not have, another system,
       # another test on a scenario, and its name in other letters.
       {:ok, _} =
         Library.update(tenant, admin, view.spec.id, %{name: "SALES quotations", summary: "Ours."})
 
-      {:ok, _} = Library.add_heading(tenant, admin, view.spec.id, "Local")
+      {:ok, _} = Library.add_feature(tenant, admin, view.spec.id, "Local")
 
       {:ok, _} =
-        Library.add_scenario(tenant, admin, view.spec.id, %{heading: "Local", text: "Only here"})
+        Library.add_scenario(tenant, admin, view.spec.id, %{feature: "Local", text: "Only here"})
 
       {:ok, _} =
         Library.add_scenario(tenant, admin, view.spec.id, %{
-          heading: "Accepting",
+          feature: "Accepting",
           text: "Also only here",
           position: 0
         })
@@ -530,11 +530,11 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       view = view!(ctx.target, ctx.target_admin)
       assert view.spec.name == "Sales quotations"
       assert view.spec.summary == "An accepted quotation becomes a sales order."
-      assert view.spec.headings == ["Accepting", "Changing", "Empty", "Local"]
+      assert view.spec.features == ["Accepting", "Changing", "Empty", "Local"]
 
       # The file's scenarios first, in its order; the tenant's own after.
-      assert Enum.map(scenarios(view), fn {heading, position, text, _tests} ->
-               {heading, position, text}
+      assert Enum.map(scenarios(view), fn {feature, position, text, _tests} ->
+               {feature, position, text}
              end) == [
                {"Accepting", 0, @accepts},
                {"Accepting", 1, @expired},
@@ -558,7 +558,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       assert results.specs.unchanged == 1
     end
 
-    test "Overwrite all removes the scenarios, headings, links and tests the file does not list",
+    test "Overwrite all removes the scenarios, features, links and tests the file does not list",
          ctx do
       zip = export!(ctx.source, :specs)
       {preview, results} = import!(zip, ctx.target, :overwrite_all, actor: ctx.target_admin)
@@ -567,7 +567,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
       assert results.specs.updated == 1
 
       view = view!(ctx.target, ctx.target_admin)
-      assert view.spec.headings == ["Accepting", "Changing", "Empty"]
+      assert view.spec.features == ["Accepting", "Changing", "Empty"]
 
       assert scenarios(view) == [
                {"Accepting", 0, @accepts, [{"quotations-to-erp", "accepts a quotation"}]},
@@ -647,10 +647,10 @@ defmodule Alternera.ExportImport.SpecsImportTest do
         include_settings: false,
         intake_records: %{
           specs: [
-            %{"name" => "Orders", "headings" => ["A"]},
+            %{"name" => "Orders", "features" => ["A"]},
             %{"name" => "orders "},
             %{"summary" => "Nameless"},
-            %{"name" => "Broken", "scenarios" => [%{"heading" => "A"}]}
+            %{"name" => "Broken", "scenarios" => [%{"feature" => "A"}]}
           ]
         }
       )
@@ -733,7 +733,7 @@ defmodule Alternera.ExportImport.SpecsImportTest do
     entries =
       Enum.map(entries, fn
         {~c"meta.yaml", yaml} ->
-          {~c"meta.yaml", String.replace(yaml, ~r/format_version: 29/, "format_version: 28")}
+          {~c"meta.yaml", String.replace(yaml, ~r/format_version: 30/, "format_version: 28")}
 
         entry ->
           entry

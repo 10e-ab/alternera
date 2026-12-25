@@ -236,7 +236,7 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
-  test "a request's checks name their tests by pipeline and test name", ctx do
+  test "a request's scenario changes name their tests by pipeline and test name", ctx do
     source_test =
       pipeline_test!(ctx.source, pipeline_id(ctx.source, "Orders"), "accepts an order")
 
@@ -247,34 +247,50 @@ defmodule Alternera.ExportImport.IntakesImportTest do
 
     {:ok, _} =
       Submissions.plan(intake, ctx.source_admin, %{
-        checks: [
+        scenario_changes: [
           %{
-            "line" => "The order is sent",
+            "kind" => "added",
+            "feature" => "Orders",
+            "text" => "The order is sent",
+            "then" => ["The ERP has it"],
             "test_ids" => [source_test.id, Ecto.UUID.generate()],
-            "note" => "Read by Anna",
-            "verdict" => nil,
-            "holds" => true
+            "note" => "Read by Anna"
           }
         ]
       })
 
     {:ok, %{requests: [doc]}} = IntakeRecords.export(ctx.source.id, requests: true)
 
-    assert [%{"line" => "The order is sent", "tests" => [%{"pipeline" => "Orders"}]}] =
-             doc["checks"]
+    assert [%{"text" => "The order is sent", "tests" => [%{"pipeline" => "Orders"}]} = row] =
+             doc["scenario_changes"]
 
-    {:ok, results} =
-      Importer.apply_import(export!(ctx.source, requests: true), ctx.target.id, :create_only)
+    refute Map.has_key?(row, "test_ids")
 
+    zip = export!(ctx.source, requests: true)
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :create_only)
     assert results.requests.created == 1, inspect(results.requests)
 
     {:ok, [listed]} = Submissions.list(ctx.target.id, ctx.target_admin, %{})
     {:ok, imported} = Submissions.get(ctx.target.id, ctx.target_admin, listed.id)
 
-    assert [%{"line" => "The order is sent", "test_ids" => [id], "note" => "Read by Anna"}] =
-             imported.checks
+    assert [
+             %{
+               "id" => id,
+               "kind" => "added",
+               "feature" => "Orders",
+               "text" => "The order is sent",
+               "then" => ["The ERP has it"],
+               "test_ids" => [test_id],
+               "note" => "Read by Anna"
+             }
+           ] = imported.scenario_changes
 
-    assert id == to_string(target_test.id)
+    assert id == row["id"]
+    assert test_id == to_string(target_test.id)
+
+    # The same file again writes nothing.
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :overwrite_all)
+    assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
   test "a flow names its systems by key, and the target's systems of those keys", ctx do

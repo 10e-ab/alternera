@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.SpecsLive.ShowTest do
   @moduledoc """
-  One spec's page, `/specs/:id`: topics and scenarios in order, the proof
-  pills, a scenario opened in place, every edit (the spec, topics,
+  One spec's page, `/specs/:id`: features and scenarios in order, the proof
+  pills, a scenario opened in place, every edit (the spec, features,
   scenarios as a whole form, questions, links picked by name, tests), the
   question before anything is unlinked or removed, the history and its
   undo, who may edit, and the tenant boundary.
@@ -13,6 +13,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   import Alternera.SpecsFixtures
   import Alternera.TestHelpers
 
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.Systems
@@ -27,7 +28,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       Library.create(tenant.id, admin, %{
         name: "Sales quotations",
         summary: "A quotation becomes an order.",
-        headings: ["Accepting", "Changing"]
+        features: ["Accepting", "Changing"]
       })
 
     %{conn: log_in_user(conn, admin), tenant: tenant, admin: admin, spec: spec}
@@ -45,23 +46,23 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
 
   defp as(tenant, role), do: log_in_user(build_conn(), signed_in(tenant, role))
 
-  defp scenario!(ctx, heading, text, attrs \\ %{}) do
+  defp scenario!(ctx, feature, text, attrs \\ %{}) do
     {:ok, scenario} =
       Library.add_scenario(
         ctx.tenant.id,
         ctx.admin,
         ctx.spec.id,
-        Map.merge(%{heading: heading, text: text}, attrs)
+        Map.merge(%{feature: feature, text: text}, attrs)
       )
 
     scenario
   end
 
-  # The page on "What it does", where the scenarios are: most tests read
+  # The page on "Features", where the scenarios are: most tests read
   # those. The page itself opens on the landscape (`landscape/1`).
   defp open(ctx), do: open(ctx.conn, ctx.spec)
 
-  defp open(conn, spec, section \\ "does") do
+  defp open(conn, spec, section \\ "features") do
     {:ok, view, _html} = live(conn, "/specs/#{spec.id}?section=#{section}")
     view
   end
@@ -69,7 +70,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   # The page in Edit mode, as the address keeps it.
   defp edit(ctx), do: edit(ctx.conn, ctx.spec)
 
-  defp edit(conn, spec, section \\ "does") do
+  defp edit(conn, spec, section \\ "features") do
     {:ok, view, _html} = live(conn, "/specs/#{spec.id}?section=#{section}&edit=1")
     view
   end
@@ -92,9 +93,9 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
     view
   end
 
-  defp texts(ctx, heading) do
-    view!(ctx).headings
-    |> Enum.find(&(&1.name == heading))
+  defp texts(ctx, feature) do
+    view!(ctx).features
+    |> Enum.find(&(&1.name == feature))
     |> Map.fetch!(:scenarios)
     |> Enum.map(& &1.scenario.text)
   end
@@ -116,7 +117,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   end
 
   defp scenario_of(ctx, id) do
-    view!(ctx).headings
+    view!(ctx).features
     |> Enum.flat_map(& &1.scenarios)
     |> Enum.find(&(&1.scenario.id == id))
     |> Map.fetch!(:scenario)
@@ -136,7 +137,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   end
 
   describe "reading" do
-    test "shows the headings and their scenarios in order, with the counts", ctx do
+    test "shows the features and their scenarios in order, with the counts", ctx do
       scenario!(ctx, "Changing", "A quotation is changed")
       scenario!(ctx, "Accepting", "Second")
       scenario!(ctx, "Accepting", "First", %{position: 0})
@@ -151,29 +152,29 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       # Built as a request's page: the side menu, the section, the rail.
       assert has_element?(
                view,
-               "#spec-page[data-mode=read][data-section=does] .alternera-page-grid #spec-main #spec-today"
+               "#spec-page[data-mode=read][data-section=features] .alternera-page-grid #spec-main #spec-today"
              )
 
       assert has_element?(view, "#spec-page .alternera-page-grid aside.alternera-rail#spec-rail")
-      assert has_element?(view, "#spec-nav button[aria-current=page]", "What it does")
-      assert has_element?(view, "#spec-nav button[phx-value-tab=does]", "3")
-      # The topics under the open section jump to their place.
+      assert has_element?(view, "#spec-nav button[aria-current=page]", "Features")
+      assert has_element?(view, "#spec-nav button[phx-value-tab=features]", "3")
+      # The features under the open section jump to their place.
       assert has_element?(
                view,
-               "#spec-nav a#spec-nav-topic-0[href='#spec-heading-0']",
+               "#spec-nav a#spec-nav-feature-0[href='#spec-feature-0']",
                "Accepting"
              )
 
-      assert has_element?(view, "#spec-nav-topic-0", "0 of 2")
-      assert has_element?(view, "#spec-nav-topic-1[href='#spec-heading-1']", "0 of 1")
-      assert has_element?(view, "#spec-heading-0-proven", "0 of 2 proven")
+      assert has_element?(view, "#spec-nav-feature-0", "0 of 2")
+      assert has_element?(view, "#spec-nav-feature-1[href='#spec-feature-1']", "0 of 1")
+      assert has_element?(view, "#spec-feature-0-proven", "0 of 2 proven")
 
       assert has_element?(view, "#spec-counts", "0 of 3 scenarios proven")
       # Help for starting: not shown on a spec that has its scenarios.
       refute has_element?(view, "#spec-explained")
-      assert has_element?(view, "#spec-heading-0 h2", "Accepting")
-      assert has_element?(view, "#spec-heading-0 h2", "Accepting")
-      assert has_element?(view, "#spec-heading-1 h2", "Changing")
+      assert has_element?(view, "#spec-feature-0 h2", "Accepting")
+      assert has_element?(view, "#spec-feature-0 h2", "Accepting")
+      assert has_element?(view, "#spec-feature-1 h2", "Changing")
 
       assert render(view) =~ ~r/Accepting.*First.*Second.*Changing.*A quotation is changed/s
     end
@@ -249,11 +250,11 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
 
       assert has_element?(view, "#spec-filter-toggle[aria-checked=true]")
       refute has_element?(view, "#scenario-#{proven.id}")
-      refute has_element?(view, "#spec-heading-0")
-      assert has_element?(view, "#spec-heading-1 #scenario-#{open_one.id}")
+      refute has_element?(view, "#spec-feature-0")
+      assert has_element?(view, "#spec-feature-1 #scenario-#{open_one.id}")
 
       view |> element("#spec-filter-toggle") |> render_click()
-      assert has_element?(view, "#spec-heading-0 #scenario-#{proven.id}")
+      assert has_element?(view, "#spec-feature-0 #scenario-#{proven.id}")
     end
 
     test "with everything proven there is no breakdown and no filter", ctx do
@@ -267,7 +268,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#spec-reasons")
       refute has_element?(view, "#spec-filter-toggle")
       # Few scenarios: the line that says what a scenario is shows.
-      assert has_element?(view, "#spec-explained", "Topics group them.")
+      assert has_element?(view, "#spec-explained", "Features group them.")
     end
 
     test "reading shows no editing controls until Edit; the address keeps the mode", ctx do
@@ -278,13 +279,13 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#spec-title")
       assert has_element?(view, "#spec-read-title")
       refute has_element?(view, "#spec-add-system")
-      refute has_element?(view, "#spec-heading-0-buttons")
+      refute has_element?(view, "#spec-feature-0-buttons")
       refute has_element?(view, "#scenario-actions-#{scenario.id}")
-      refute has_element?(view, "#spec-add-topic")
+      refute has_element?(view, "#spec-add-feature")
       refute has_element?(view, "#spec-open-delete")
 
       view |> element("#spec-edit-toggle") |> render_click()
-      assert_patch(view, "/specs/#{ctx.spec.id}?edit=1&section=does")
+      assert_patch(view, "/specs/#{ctx.spec.id}?edit=1&section=features")
 
       assert has_element?(view, "#spec-page[data-mode=edit]")
       assert has_element?(view, "#spec-edit-toggle[aria-pressed=true]", "Done")
@@ -292,9 +293,9 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       # The rail stays read only in both modes.
       refute has_element?(view, "#spec-rail [phx-click=open_link]")
       refute has_element?(view, "#spec-rail [data-action=unlink]")
-      assert has_element?(view, "#spec-heading-0-buttons")
+      assert has_element?(view, "#spec-feature-0-buttons")
       assert has_element?(view, "#scenario-actions-#{scenario.id} [data-action=remove]")
-      assert has_element?(view, "#spec-edit-foot #spec-add-topic")
+      assert has_element?(view, "#spec-edit-foot #spec-add-feature")
       assert has_element?(view, "#spec-edit-foot #spec-open-delete.alternera-btn-danger-outline")
       assert has_element?(view, "#spec-explained")
 
@@ -305,7 +306,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#scenario-detail-#{scenario.id}")
 
       view |> element("#spec-edit-toggle") |> render_click()
-      assert_patch(view, "/specs/#{ctx.spec.id}?section=does")
+      assert_patch(view, "/specs/#{ctx.spec.id}?section=features")
       assert has_element?(view, "#spec-page[data-mode=read]")
     end
 
@@ -335,19 +336,19 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-nav button[aria-current=page]", "Landscape")
       refute has_element?(view, "#spec-today")
       refute has_element?(view, "#spec-history")
-      # The topics list only under the open "What it does".
-      refute has_element?(view, "#spec-nav-topic-0")
+      # The features list only under the open "Features".
+      refute has_element?(view, "#spec-nav-feature-0")
       # The rail is the same in every section.
       assert has_element?(view, "#spec-rail #spec-proof")
       assert has_element?(view, "#spec-last-changed", "Date")
 
       assert view |> element("#spec-nav") |> render() =~
-               ~r/Landscape.*What it does.*History/s
+               ~r/Landscape.*Features.*History/s
 
-      view |> element("#spec-nav button[phx-value-tab=does]") |> render_click()
-      assert_patch(view, "/specs/#{ctx.spec.id}?section=does")
+      view |> element("#spec-nav button[phx-value-tab=features]") |> render_click()
+      assert_patch(view, "/specs/#{ctx.spec.id}?section=features")
       assert has_element?(view, "#spec-today")
-      assert has_element?(view, "#spec-nav-topic-0", "Accepting")
+      assert has_element?(view, "#spec-nav-feature-0", "Accepting")
       refute has_element?(view, "#spec-landscape")
 
       view |> element("#spec-nav button[phx-value-tab=landscape]") |> render_click()
@@ -759,9 +760,9 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       view = edit(as(ctx.tenant, "log_viewer"), ctx.spec)
       assert has_element?(view, "#spec-page[data-mode=read]")
       refute has_element?(view, "#spec-add-system")
-      refute has_element?(view, "#spec-heading-actions-0")
-      refute has_element?(view, "#spec-heading-0-buttons")
-      refute has_element?(view, "#spec-heading-0-new-scenario")
+      refute has_element?(view, "#spec-feature-actions-0")
+      refute has_element?(view, "#spec-feature-0-buttons")
+      refute has_element?(view, "#spec-feature-0-new-scenario")
       refute has_element?(view, "#spec-add-system")
       refute has_element?(view, "#spec-add-pipeline")
 
@@ -824,104 +825,105 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
     end
   end
 
-  describe "editing topics" do
-    test "the page's and a topic's actions are buttons, with a menu for a narrow page", ctx do
+  describe "editing features" do
+    test "the page's and a feature's actions are buttons, with a menu for a narrow page", ctx do
       view = edit(ctx)
 
-      buttons = "#spec-heading-0-buttons.hidden.md\\:flex"
-      assert has_element?(view, "#{buttons} #spec-heading-0-add-scenario", "Add a scenario")
+      buttons = "#spec-feature-0-buttons.hidden.md\\:flex"
+      assert has_element?(view, "#{buttons} #spec-feature-0-add-scenario", "Add a scenario")
 
       assert has_element?(
                view,
-               "#{buttons} #spec-heading-0-rename[aria-label='Rename the topic: Accepting']"
+               "#{buttons} #spec-feature-0-rename[aria-label='Rename the feature: Accepting']"
              )
 
-      assert has_element?(view, "#{buttons} #spec-heading-0-up[disabled]")
-      assert has_element?(view, "#{buttons} #spec-heading-1-down[disabled]") == false
-      assert has_element?(view, "#spec-heading-1-buttons #spec-heading-1-down[disabled]")
-      assert has_element?(view, "#{buttons} #spec-heading-0-remove.alternera-btn-danger-outline")
-      assert has_element?(view, "#spec-heading-actions-0.md\\:hidden", "Remove the topic")
+      assert has_element?(view, "#{buttons} #spec-feature-0-up[disabled]")
+      assert has_element?(view, "#{buttons} #spec-feature-1-down[disabled]") == false
+      assert has_element?(view, "#spec-feature-1-buttons #spec-feature-1-down[disabled]")
+      assert has_element?(view, "#{buttons} #spec-feature-0-remove.alternera-btn-danger-outline")
+      assert has_element?(view, "#spec-feature-actions-0.md\\:hidden", "Remove the feature")
     end
 
-    test "a spec without topics says what to do first; an empty topic offers a scenario", ctx do
-      assert has_element?(open(ctx), "#spec-heading-0-empty", "No scenario yet in this topic.")
-      refute has_element?(open(ctx), "#spec-heading-0-new-scenario")
-      assert has_element?(edit(ctx), "#spec-heading-0-empty #spec-heading-0-new-scenario")
+    test "a spec without features says what to do first; an empty feature offers a scenario",
+         ctx do
+      assert has_element?(open(ctx), "#spec-feature-0-empty", "No scenario yet in this feature.")
+      refute has_element?(open(ctx), "#spec-feature-0-new-scenario")
+      assert has_element?(edit(ctx), "#spec-feature-0-empty #spec-feature-0-new-scenario")
 
       {:ok, bare} = Library.create(ctx.tenant.id, ctx.admin, %{name: "Bare"})
       view = edit(ctx.conn, bare)
-      assert has_element?(view, "#spec-no-headings", "Start with a topic")
-      assert has_element?(open(ctx.conn, bare), "#spec-no-headings", "Press Edit to start")
-      view |> element("#spec-add-topic") |> render_click()
-      assert has_element?(view, "#spec-heading-modal", "Add a topic")
+      assert has_element?(view, "#spec-no-features", "Start with a feature")
+      assert has_element?(open(ctx.conn, bare), "#spec-no-features", "Press Edit to start")
+      view |> element("#spec-add-feature") |> render_click()
+      assert has_element?(view, "#spec-feature-modal", "Add a feature")
     end
 
-    test "a topic is added, renamed, moved and, after a question, removed", ctx do
+    test "a feature is added, renamed, moved and, after a question, removed", ctx do
       scenario!(ctx, "Accepting", "A quotation is accepted")
       view = edit(ctx)
 
-      view |> element("#spec-add-topic") |> render_click()
-      view |> form("#spec-heading-form", %{"f" => %{"name" => "Cancelling"}}) |> render_submit()
-      assert view!(ctx).spec.headings == ["Accepting", "Changing", "Cancelling"]
-      assert has_element?(view, "#spec-heading-2 h2", "Cancelling")
-      refute has_element?(view, "#spec-heading-form")
+      view |> element("#spec-add-feature") |> render_click()
+      view |> form("#spec-feature-form", %{"f" => %{"name" => "Cancelling"}}) |> render_submit()
+      assert view!(ctx).spec.features == ["Accepting", "Changing", "Cancelling"]
+      assert has_element?(view, "#spec-feature-2 h2", "Cancelling")
+      refute has_element?(view, "#spec-feature-form")
 
-      view |> element("#spec-heading-0-rename") |> render_click()
-      assert has_element?(view, "#spec-heading-modal", "Rename the topic")
-      assert has_element?(view, "#spec-heading-form input[value=Accepting]")
-      view |> form("#spec-heading-form", %{"f" => %{"name" => "Accepted"}}) |> render_submit()
-      assert view!(ctx).spec.headings == ["Accepted", "Changing", "Cancelling"]
+      view |> element("#spec-feature-0-rename") |> render_click()
+      assert has_element?(view, "#spec-feature-modal", "Rename the feature")
+      assert has_element?(view, "#spec-feature-form input[value=Accepting]")
+      view |> form("#spec-feature-form", %{"f" => %{"name" => "Accepted"}}) |> render_submit()
+      assert view!(ctx).spec.features == ["Accepted", "Changing", "Cancelling"]
       assert texts(ctx, "Accepted") == ["A quotation is accepted"]
 
-      view |> element("#spec-heading-2-up") |> render_click()
-      assert view!(ctx).spec.headings == ["Accepted", "Cancelling", "Changing"]
-      view |> element("#spec-heading-0-down") |> render_click()
-      assert view!(ctx).spec.headings == ["Cancelling", "Accepted", "Changing"]
+      view |> element("#spec-feature-2-up") |> render_click()
+      assert view!(ctx).spec.features == ["Accepted", "Cancelling", "Changing"]
+      view |> element("#spec-feature-0-down") |> render_click()
+      assert view!(ctx).spec.features == ["Cancelling", "Accepted", "Changing"]
 
       # Removing asks first: Cancel changes nothing, Remove removes.
-      view |> element("#spec-heading-0-remove") |> render_click()
-      assert has_element?(view, "#spec-confirm-modal", "Remove the topic Cancelling?")
+      view |> element("#spec-feature-0-remove") |> render_click()
+      assert has_element?(view, "#spec-confirm-modal", "Remove the feature Cancelling?")
       assert has_element?(view, "#spec-confirm-lead", "It has no scenarios")
-      assert view!(ctx).spec.headings == ["Cancelling", "Accepted", "Changing"]
+      assert view!(ctx).spec.features == ["Cancelling", "Accepted", "Changing"]
       cancel(view)
       refute has_element?(view, "#confirm-spec")
-      assert view!(ctx).spec.headings == ["Cancelling", "Accepted", "Changing"]
+      assert view!(ctx).spec.features == ["Cancelling", "Accepted", "Changing"]
 
-      view |> element("#spec-heading-0-remove") |> render_click()
+      view |> element("#spec-feature-0-remove") |> render_click()
       confirm(view)
-      assert view!(ctx).spec.headings == ["Accepted", "Changing"]
+      assert view!(ctx).spec.features == ["Accepted", "Changing"]
     end
 
-    test "a refusal is shown: a topic twice in the dialog, one with scenarios is not removable",
+    test "a refusal is shown: a feature twice in the dialog, one with scenarios is not removable",
          ctx do
       scenario!(ctx, "Accepting", "A quotation is accepted")
       view = edit(ctx)
 
-      view |> element("#spec-add-topic") |> render_click()
-      view |> form("#spec-heading-form", %{"f" => %{"name" => "changing"}}) |> render_submit()
-      assert has_element?(view, "#spec-heading-error", "a topic is there twice")
-      refute render(view) =~ "heading is there"
-      view |> element("#spec-heading-modal button", "Cancel") |> render_click()
+      view |> element("#spec-add-feature") |> render_click()
+      view |> form("#spec-feature-form", %{"f" => %{"name" => "changing"}}) |> render_submit()
+      assert has_element?(view, "#spec-feature-error", "a feature is there twice")
+      refute render(view) =~ ~r/heading|topic is there/
+      view |> element("#spec-feature-modal button", "Cancel") |> render_click()
 
-      view |> element("#spec-heading-0-remove") |> render_click()
+      view |> element("#spec-feature-0-remove") |> render_click()
 
       assert has_element?(
                view,
                "#spec-confirm-modal",
-               "The topic Accepting cannot be removed yet"
+               "The feature Accepting cannot be removed yet"
              )
 
       assert has_element?(view, "#spec-confirm-lead", "It has 1 scenario.")
       refute has_element?(view, "#confirm-spec")
       cancel(view)
-      assert view!(ctx).spec.headings == ["Accepting", "Changing"]
+      assert view!(ctx).spec.features == ["Accepting", "Changing"]
     end
   end
 
   describe "editing scenarios" do
     test "the form shows the whole scenario and says what a scenario is", ctx do
       view = edit(ctx)
-      view |> element("#spec-heading-1-add-scenario") |> render_click()
+      view |> element("#spec-feature-1-add-scenario") |> render_click()
 
       assert has_element?(view, "#spec-scenario-form option[value=Changing][selected]")
       assert has_element?(view, "#spec-scenario-hint", "The sentence is all it needs")
@@ -932,24 +934,24 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
              )
 
       assert has_element?(view, "#spec-scenario-form textarea[name='f[text]']")
-      assert has_element?(view, "#spec-scenario-form select[name='f[heading]']")
+      assert has_element?(view, "#spec-scenario-form select[name='f[feature]']")
       assert has_element?(view, "#spec-scenario-given-0[name='f[given][]']")
       assert has_element?(view, "#spec-scenario-form input[name='f[when]']")
       assert has_element?(view, "#spec-scenario-then-0[name='f[then][]']")
       assert has_element?(view, "#spec-scenario-form textarea[name='f[question]']")
     end
 
-    test "a scenario is added to a topic with its Given, When, Then and question", ctx do
+    test "a scenario is added to a feature with its Given, When, Then and question", ctx do
       view = edit(ctx)
 
-      view |> element("#spec-heading-1-add-scenario") |> render_click()
+      view |> element("#spec-feature-1-add-scenario") |> render_click()
       view |> element("#spec-scenario-given-add") |> render_click()
       assert has_element?(view, "#spec-scenario-given-1")
 
       view
       |> form("#spec-scenario-form", %{
         "f" => %{
-          "heading" => "Changing",
+          "feature" => "Changing",
           "text" => "A quotation is changed",
           "given" => ["a quotation exists", "it is not released"],
           "when" => "the CRM sends it again",
@@ -959,7 +961,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       })
       |> render_submit()
 
-      assert [%{scenario: scenario}] = Enum.at(view!(ctx).headings, 1).scenarios
+      assert [%{scenario: scenario}] = Enum.at(view!(ctx).features, 1).scenarios
       assert scenario.text == "A quotation is changed"
       assert scenario.given == ["a quotation exists", "it is not released"]
       assert scenario.when == "the CRM sends it again"
@@ -971,10 +973,10 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
     test "a scenario without a sentence is refused under the field", ctx do
       view = edit(ctx)
 
-      view |> element("#spec-heading-0-add-scenario") |> render_click()
+      view |> element("#spec-feature-0-add-scenario") |> render_click()
 
       view
-      |> form("#spec-scenario-form", %{"f" => %{"heading" => "Accepting", "text" => "  "}})
+      |> form("#spec-scenario-form", %{"f" => %{"feature" => "Accepting", "text" => "  "}})
       |> render_submit()
 
       assert has_element?(view, "#spec-scenario-form", "Say what happens, in a sentence.")
@@ -1067,22 +1069,22 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#scenario-understood-#{scenario.id}")
     end
 
-    test "goes to another topic when one is picked", ctx do
+    test "goes to another feature when one is picked", ctx do
       scenario = scenario!(ctx, "Accepting", "A quote is accepted")
       view = edit(ctx)
       view |> element("#scenario-toggle-#{scenario.id}") |> render_click()
       view |> element("#scenario-actions-#{scenario.id} [data-action=edit]") |> render_click()
 
       view
-      |> form("#spec-scenario-form", %{"f" => %{"heading" => "Changing", "text" => "Moved"}})
+      |> form("#spec-scenario-form", %{"f" => %{"feature" => "Changing", "text" => "Moved"}})
       |> render_submit()
 
       assert texts(ctx, "Accepting") == []
       assert texts(ctx, "Changing") == ["Moved"]
-      assert has_element?(view, "#spec-heading-1 #scenario-#{scenario.id}")
+      assert has_element?(view, "#spec-feature-1 #scenario-#{scenario.id}")
     end
 
-    test "moves up and down within its topic, and is removed after a question", ctx do
+    test "moves up and down within its feature, and is removed after a question", ctx do
       [a, b, c] = for text <- ["A", "B", "C"], do: scenario!(ctx, "Accepting", text)
       pipeline = proving_pipeline!(ctx)
       prove!(ctx, a, pipeline, "one", :passed)
@@ -1566,7 +1568,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#confirm-spec")
       # The rail counts again at once; the scenarios say it on their section.
       assert has_element?(view, "#spec-reasons [data-reason=no_test]")
-      view |> element("#spec-nav button[phx-value-tab=does]") |> render_click()
+      view |> element("#spec-nav button[phx-value-tab=features]") |> render_click()
       assert has_element?(view, "#scenario-#{ctx.only.id}[data-proof=no_test]")
       assert has_element?(view, "#scenario-#{ctx.shared.id}[data-proof=proven]")
     end
@@ -1631,7 +1633,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-history-list [data-kind=scenario_added]")
       assert has_element?(view, "#spec-history-list [data-kind=spec_created]")
 
-      view |> element("#spec-nav button[phx-value-tab=does]") |> render_click()
+      view |> element("#spec-nav button[phx-value-tab=features]") |> render_click()
       refute has_element?(view, "#spec-history-list")
     end
 
@@ -1906,6 +1908,40 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, line, "Flow")
       assert has_element?(view, line, "Retry")
       refute has_element?(view, "#spec-request-#{adds.id}-landscape", "Changes nothing")
+    end
+
+    test "In the features says which scenarios a request would write, the first five by name",
+         ctx do
+      refused = scenario!(ctx, "Accepting", "A quotation without rows is refused")
+
+      rows =
+        [%{kind: "reworded", scenario: refused.id, text: "A quotation without rows gets 400"}] ++
+          for(n <- 1..6, do: %{feature: "Accepting", text: "Line #{n} is saved"})
+
+      none = request!(ctx, "No scenario")
+      some = request!(ctx, "Scenarios")
+
+      {:ok, _} = ScenarioChanges.put_all(some, ctx.admin, rows)
+
+      view = requests(ctx)
+
+      assert has_element?(view, "#spec-request-#{none.id}-features", "Changes no scenario.")
+
+      card = "#spec-request-#{some.id}-features"
+      assert has_element?(view, card, "Adds 6 scenarios, rewords 1")
+      assert has_element?(view, "#{card} li[data-change=Added]", "Line 1 is saved")
+      assert has_element?(view, "#{card} li[data-change=Added]", "Line 5 is saved")
+      refute has_element?(view, card, "Line 6 is saved")
+      assert has_element?(view, "#{card} li[data-more]", "and 2 more")
+
+      # The rail says the count beside the request, in every section.
+      assert has_element?(
+               open(ctx),
+               "#spec-rail-request-#{some.id}-features",
+               "Adds 6 scenarios, rewords 1"
+             )
+
+      refute has_element?(view, "#spec-rail-request-#{none.id}-features")
     end
 
     test "a built or declined request is not listed", ctx do

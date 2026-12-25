@@ -4,7 +4,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   task under `work_tasks/<id>.yaml` with the time people recorded on it,
   written only when the export carries the requests (`requests: true`),
   since tasks are the record of the work that followed them. The
-  builder's plan of a request (review, estimate, decisions, owners' yeses)
+  builder's plan of a request (section checks, estimate, decisions, owners' yeses)
   travels on the request itself (`IntakeRecords`).
 
   What a task comes from travels by name: a request by its id with its type

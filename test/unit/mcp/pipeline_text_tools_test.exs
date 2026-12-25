@@ -73,7 +73,7 @@ defmodule Alternera.Mcp.PipelineTextToolsTest do
       Library.write_document(ctx.tenant.id, ctx.actor, %{
         name: "Orders",
         summary: "An order reaches the warehouse.",
-        headings: [
+        features: [
           %{name: "Sending", scenarios: [%{text: "A paid order is sent", question: "How fast?"}]}
         ]
       })

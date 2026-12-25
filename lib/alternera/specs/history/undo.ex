@@ -6,7 +6,7 @@ defmodule Alternera.Specs.History.Undo do
 
   The whole entry is put back in one transaction or not at all. A change
   is put back only while the spec still is as that change left it: a
-  scenario that was changed again, a topic that is gone or a link whose
+  scenario that was changed again, a feature that is gone or a link whose
   target no longer exists refuses the undo with a sentence, and the later
   change is undone first.
 
@@ -31,13 +31,13 @@ defmodule Alternera.Specs.History.Undo do
   alias Alternera.Specs.Targets
   alias Alternera.Specs.Writing
 
-  # What is put back first: topics that return, then scenarios, then what
-  # is removed, a topic last (it must be empty). A system is linked again
+  # What is put back first: features that return, then scenarios, then what
+  # is removed, a feature last (it must be empty). A system is linked again
   # before the flows that name it return, and a flow that was added goes
   # before the system it names is unlinked.
-  @order ~w(heading_removed heading_renamed headings_reordered name_changed summary_changed
+  @order ~w(feature_removed feature_renamed features_reordered name_changed summary_changed
     scenario_removed scenario_moved scenarios_reordered scenario_reworded scenario_detail_changed
-    question_asked question_cleared question_changed scenario_added heading_added unlinked
+    question_asked question_cleared question_changed scenario_added feature_added unlinked
     flow_removed data_row_removed flow_changed data_row_changed flow_added data_row_added linked
     role_changed spec_created)a
 
@@ -69,7 +69,7 @@ defmodule Alternera.Specs.History.Undo do
     end
   end
 
-  # ── the spec and its topics ────────────────────────────────────────
+  # ── the spec and its features ────────────────────────────────────────
 
   defp back(kind, %{from: from, to: to}, context)
        when kind in [:name_changed, :summary_changed] do
@@ -81,33 +81,32 @@ defmodule Alternera.Specs.History.Undo do
     end
   end
 
-  defp back(:heading_added, %{name: name}, context),
+  defp back(:feature_added, %{name: name}, context),
     do:
       context.tenant_id
-      |> Writing.remove_heading(context.actor, context.spec_id, name)
-      |> topic_words()
+      |> Writing.remove_feature(context.actor, context.spec_id, name)
       |> done()
 
-  defp back(:heading_removed, %{name: name, index: index}, context) do
+  defp back(:feature_removed, %{name: name, index: index}, context) do
     with {:ok, spec} <- spec(context),
-         :ok <- still(name not in spec.headings, "The topic #{name} is there again.") do
-      at = min(index || length(spec.headings), length(spec.headings))
-      done(Writing.add_heading(context.tenant_id, context.actor, spec.id, name, at))
+         :ok <- still(name not in spec.features, "The feature #{name} is there again.") do
+      at = min(index || length(spec.features), length(spec.features))
+      done(Writing.add_feature(context.tenant_id, context.actor, spec.id, name, at))
     end
   end
 
-  defp back(:heading_renamed, %{from: from, to: to}, context) do
+  defp back(:feature_renamed, %{from: from, to: to}, context) do
     with {:ok, spec} <- spec(context),
-         :ok <- still(to in spec.headings, "The topic #{to} is gone or was renamed again."),
-         :ok <- still(from not in spec.headings, "There is a topic #{from} again.") do
-      done(Writing.rename_heading(context.tenant_id, context.actor, spec.id, to, from))
+         :ok <- still(to in spec.features, "The feature #{to} is gone or was renamed again."),
+         :ok <- still(from not in spec.features, "There is a feature #{from} again.") do
+      done(Writing.rename_feature(context.tenant_id, context.actor, spec.id, to, from))
     end
   end
 
-  defp back(:headings_reordered, %{from: from, to: to}, context) do
+  defp back(:features_reordered, %{from: from, to: to}, context) do
     with {:ok, spec} <- spec(context),
-         :ok <- still(spec.headings == to, "The topics were changed again since.") do
-      done(Writing.reorder_headings(context.tenant_id, context.actor, spec.id, from))
+         :ok <- still(spec.features == to, "The features were changed again since.") do
+      done(Writing.reorder_features(context.tenant_id, context.actor, spec.id, from))
     end
   end
 
@@ -122,7 +121,7 @@ defmodule Alternera.Specs.History.Undo do
 
   defp back(:scenario_removed, %{snapshot: snapshot}, context) do
     with {:ok, spec} <- spec(context),
-         :ok <- still(snapshot.heading in spec.headings, topic_gone(snapshot.heading)),
+         :ok <- still(snapshot.feature in spec.features, feature_gone(snapshot.feature)),
          {:ok, _scenario} <-
            Writing.add_scenario(context.tenant_id, context.actor, spec.id, snapshot) do
       {:ok,
@@ -135,10 +134,10 @@ defmodule Alternera.Specs.History.Undo do
   defp back(:scenario_moved, %{id: id, from: from, to: to}, context) do
     with {:ok, spec} <- spec(context),
          {:ok, scenario} <- scenario(context, id),
-         :ok <- still(scenario.heading == to.heading, "The scenario was moved again since."),
-         :ok <- still(from.heading in spec.headings, topic_gone(from.heading)) do
+         :ok <- still(scenario.feature == to.feature, "The scenario was moved again since."),
+         :ok <- still(from.feature in spec.features, feature_gone(from.feature)) do
       context.tenant_id
-      |> Writing.move_scenario(context.actor, scenario.id, from.heading, from.position)
+      |> Writing.move_scenario(context.actor, scenario.id, from.feature, from.position)
       |> done()
     end
   end
@@ -286,15 +285,7 @@ defmodule Alternera.Specs.History.Undo do
   defp changed_again,
     do: "The scenario was changed again since: undo the later change first."
 
-  defp topic_gone(name), do: "The topic #{name} is gone: add it again first."
-
-  # `Writing` says heading; what a person reads says topic.
-  defp topic_words({:error, sentence}) when is_binary(sentence),
-    do:
-      {:error,
-       sentence |> String.replace("heading", "topic") |> String.replace("Heading", "Topic")}
-
-  defp topic_words(result), do: result
+  defp feature_gone(name), do: "The feature #{name} is gone: add it again first."
 
   defp done(:ok), do: {:ok, []}
   defp done({:ok, _record}), do: {:ok, []}

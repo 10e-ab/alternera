@@ -22,12 +22,23 @@ defmodule Alternera.ExportImport.RequestSpecs do
   one the request added. Two rows of a spec with one name cannot be told
   apart this way; the second keeps its token and counts as added.
 
+  A request's `scenario_changes` name the spec's scenario a row changes
+  by that scenario's sentence, under `scenario` (a spec's scenarios do not
+  travel with their ids either). `link/6` makes it the id of the spec's
+  scenario here with that sentence, each scenario taken once; a row
+  without `scenario` is tried by the sentence its scenario should have
+  (what it `was` for a change still to be written, its own `text` for one
+  that landed). A row no scenario answers to has no scenario: built, a
+  reworded one comes back as the request has it and a removed one has
+  nothing to remove (`Alternera.Specs.ScenarioChange`).
+
   A spec the tenant has not got (it was left out of the import) leaves the
   request without a spec, and that is said among the import's errors for
   the request. A document without `spec` leaves the request's spec here as
   it is.
   """
 
+  require Ash.Query
   require Logger
 
   alias Alternera.ExportImport.FlowDocs
@@ -147,7 +158,11 @@ defmodule Alternera.ExportImport.RequestSpecs do
 
     with {:ok, request} <- Ash.get(Intake, here, opts),
          {:ok, now} <- Library.landscape(tenant_id, spec_id),
-         attrs = attrs(request, doc["spec_base"], now, ids),
+         {:ok, scenarios} <- scenario_changes(request, doc, spec_id, tenant_id),
+         attrs =
+           request
+           |> attrs(doc["spec_base"], now, ids)
+           |> Map.put(:scenario_changes, scenarios),
          {:ok, _request} <-
            request
            |> Ash.Changeset.for_update(:import_update, Map.put(attrs, :spec_id, spec_id), opts)
@@ -163,6 +178,46 @@ defmodule Alternera.ExportImport.RequestSpecs do
         {:error, "the spec it changes was not named: #{Library.error_message(error)}"}
     end
   end
+
+  # The request's scenario changes with the spec's scenario each names by
+  # its sentence made that scenario's id here (see the module doc).
+  defp scenario_changes(%Intake{scenario_changes: []}, _doc, _spec_id, _tenant_id), do: {:ok, []}
+
+  defp scenario_changes(request, doc, spec_id, tenant_id) do
+    named =
+      for %{"id" => id, "scenario" => text} <- List.wrap(doc["scenario_changes"]),
+          is_binary(id) and is_binary(text),
+          into: %{},
+          do: {id, text}
+
+    with {:ok, scenarios} <-
+           Alternera.Specs.Scenario
+           |> Ash.Query.filter(spec_id == ^spec_id)
+           |> Ash.Query.select([:id, :text])
+           |> Ash.Query.sort(position: :asc, inserted_at: :asc, id: :asc)
+           |> Ash.read(tenant: tenant_id, authorize?: false) do
+      {rows, _taken} =
+        Enum.map_reduce(request.scenario_changes, MapSet.new(), fn row, taken ->
+          text = Map.get(named, row["id"]) || expected_text(row)
+          match = text && Enum.find(scenarios, &(&1.text == text and &1.id not in taken))
+
+          case match do
+            nil -> {Map.delete(row, "scenario_id"), taken}
+            scenario -> {Map.put(row, "scenario_id", scenario.id), MapSet.put(taken, scenario.id)}
+          end
+        end)
+
+      {:ok, rows}
+    end
+  end
+
+  # The sentence the spec's scenario of a row should have, when the file
+  # does not say: a row that landed wrote its own (a removed one left
+  # none), a change still to be written meets what the scenario was.
+  defp expected_text(%{"kind" => "removed", "landed_build" => _build}), do: nil
+  defp expected_text(%{"landed_build" => _build, "text" => text}), do: text
+  defp expected_text(%{"kind" => "added"}), do: nil
+  defp expected_text(row), do: get_in(row, ["was", "text"])
 
   # The request's rows and its base with the file's row ids made the
   # spec's (see the module doc).

@@ -16,8 +16,9 @@ defmodule Alternera.Intakes.IntakeVersion do
 
   `changes` is what it changed: a key to `%{"from", "to", "by"}`, the key
   an answer's or one of `Intakes.Versions.parts/0` (`_title`,
-  `_description`, `_systems`, `_flows`, `_data_rows`); `by` names who
-  changed it. `decision_keys` are the changed keys
+  `_description`, `_systems`, `_flows`, `_data_rows`,
+  `_scenario_changes`); `by` names who changed it. `decision_keys` are
+  the changed keys
   the request type marks "changes the decision": a version with any asks
   the deciders for a fresh yes. `why` and `source` (`%{"kind" =>
   "message" | "assistant" | "submit" | "person" | "import",

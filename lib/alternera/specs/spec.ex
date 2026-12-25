@@ -5,9 +5,9 @@ defmodule Alternera.Specs.Spec do
   name still holds when a system joins or leaves.
 
   `name` is unique in the tenant, whatever its case. `summary` says in a
-  sentence or two what it does. `headings` is the ordered list of the
-  headings its scenarios (`Specs.Scenario`) sit under, kept here so that
-  an empty heading and the order survive; a heading is unique in its spec,
+  sentence or two what it does. `features` is the ordered list of the
+  features its scenarios (`Specs.Scenario`) sit under, kept here so that
+  an empty feature and the order survive; a feature is unique in its spec,
   whatever its case. `version` is the number of the last release of the
   spec: 0 until one is released, and no action here raises it yet.
 
@@ -104,16 +104,16 @@ defmodule Alternera.Specs.Spec do
 
     create :create do
       primary? true
-      accept [:name, :summary, :headings]
-      change Alternera.Specs.Changes.TidyHeadings
+      accept [:name, :summary, :features]
+      change Alternera.Specs.Changes.TidyFeatures
     end
 
     update :update do
       primary? true
-      description "Change the name, the summary or the headings (their names and order)."
-      accept [:name, :summary, :headings]
+      description "Change the name, the summary or the features (their names and order)."
+      accept [:name, :summary, :features]
       require_atomic? false
-      change Alternera.Specs.Changes.TidyHeadings
+      change Alternera.Specs.Changes.TidyFeatures
     end
 
     update :set_landscape do
@@ -190,13 +190,13 @@ defmodule Alternera.Specs.Spec do
       description "What it does, in a sentence or two."
     end
 
-    attribute :headings, {:array, :string} do
+    attribute :features, {:array, :string} do
       allow_nil? false
       default []
       public? true
-      # As given: `Changes.TidyHeadings` trims them and names what is wrong.
+      # As given: `Changes.TidyFeatures` trims them and names what is wrong.
       constraints items: [trim?: false, allow_empty?: true]
-      description "The headings its scenarios sit under, in order; an empty heading is kept."
+      description "The features its scenarios sit under, in order; an empty feature is kept."
     end
 
     attribute :flows, {:array, :map} do

@@ -3,7 +3,7 @@ defmodule Alternera.ExportImport.WorkImportTest do
   Tasks and the builder's plan travel with the requests (format version
   23, plan 072 phase 5): a task lands on the target's request or system
   with who does it and the minutes people recorded; the request keeps its
-  review, estimate, decisions and the owners' yeses by system key; an
+  section checks, estimate, decisions and the owners' yeses by system key; an
   import run twice leaves the tasks; one whose request is nowhere is
   refused, not the import.
   """
@@ -30,12 +30,13 @@ defmodule Alternera.ExportImport.WorkImportTest do
       Types.create(source.id, source_admin, %{key: "request", name: "Request"}, @fields)
 
     {:ok, request} = Submissions.start(source.id, source_admin, type.id, "Orders to ERP", %{})
+    {:ok, request} = Submissions.save(request, source_admin, %{estimate_wanted: true})
     {:ok, erp} = Systems.create(source.id, source_admin, %{key: "erp", name: "ERP"})
     {:ok, sam} = People.create(source.id, source_admin, %{name: "Sam Cole"})
 
     {:ok, request} =
       Submissions.plan(request, source_admin, %{
-        review: %{"request" => %{"state" => "checked", "by" => "Admin"}},
+        section_checks: %{"request" => %{"state" => "checked", "by" => "Admin"}},
         estimate: %{"agent" => 240, "until" => "5 working days"},
         decisions: "Orders wait while the ERP is down.",
         handover_draft: "Orders now reach the ERP.",
@@ -117,7 +118,10 @@ defmodule Alternera.ExportImport.WorkImportTest do
     # The hand-over message not sent yet travels as it was written.
     assert request.handover_draft == "Orders now reach the ERP."
     assert %{"note" => "On the phone"} = request.yeses[erp.id]
-    assert request.review["request"]["state"] == "checked"
+    assert request.section_checks["request"]["state"] == "checked"
+    # That its requester asked for an estimate travels; who accepted one does not.
+    assert request.estimate_wanted
+    assert request.estimate_accepted == nil
 
     {:ok, tasks} = Tasks.list(ctx.target.id, ctx.target_admin, %{intake_id: request.id})
     mapped = Enum.find(tasks, &(&1.title == "Map the fields"))

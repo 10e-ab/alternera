@@ -179,17 +179,27 @@ defmodule Alternera.ExportImport.Format do
       the groups are empty and a client's subjects stay as they are,
       nothing to convert.
     * 29 — an archive carries the tenant's specs under `specs/`, each
-      with its headings, scenarios, links, the tests that prove its
+      with its features, scenarios, links, the tests that prove its
       scenarios and its flows and data rows, all by name
       (`ExportImport.SpecRecords`), and a request names the spec it
       changes under `spec` with `spec_base`, the landscape it last met the
       spec at (`ExportImport.RequestSpecs`). A version 28
       document has none: nothing to convert.
+    * 30 — a request carries `scenario_changes`, the scenarios it adds
+      to, rewords in and removes from its spec, each with the tests that
+      prove it by pipeline and test name and the spec's scenario it
+      changes by that scenario's sentence, in place of `checks`
+      (`ExportImport.IntakeRecords`, `ExportImport.RequestSpecs`). A
+      version 29 document's `checks` are read as scenarios the request
+      adds, not placed under a feature yet, and its specs' `headings`
+      and their scenarios' `heading` as `features` and `feature`. A
+      request's `review` (the builder's check of each section) is its
+      `section_checks`.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 29
+  @current_version 30
 
   # The names a document from before version 20 gives the client, whole
   # words, wherever they stand: a key, a plugin id, a condition type, a
@@ -320,6 +330,29 @@ defmodule Alternera.ExportImport.Format do
   # A version 28 archive has no specs: nothing to convert (see the
   # moduledoc).
   def migrate(data, 28), do: migrate(data, 29)
+
+  # A version 29 request's `checks` are read by `IntakeRecords` (see the
+  # moduledoc). A version 29 spec says `headings` where it now says
+  # `features`, and each of its scenarios `heading` where it says
+  # `feature`, and a request `review` where it says `section_checks`.
+  def migrate(data, 29) do
+    specs =
+      for spec <- List.wrap(Map.get(data, :specs)) do
+        if is_map(spec),
+          do: spec |> renamed("headings", "features") |> spec_scenarios_renamed(),
+          else: spec
+      end
+
+    requests =
+      for request <- List.wrap(Map.get(data, :requests)) do
+        if is_map(request), do: renamed(request, "review", "section_checks"), else: request
+      end
+
+    data
+    |> then(&if(Map.has_key?(&1, :specs), do: Map.put(&1, :specs, specs), else: &1))
+    |> then(&if(Map.has_key?(&1, :requests), do: Map.put(&1, :requests, requests), else: &1))
+    |> migrate(30)
+  end
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
@@ -517,5 +550,24 @@ defmodule Alternera.ExportImport.Format do
 
   def validate_version(_) do
     {:error, "Missing format_version field"}
+  end
+
+  defp spec_scenarios_renamed(%{"scenarios" => scenarios} = spec) when is_list(scenarios) do
+    scenarios =
+      for scenario <- scenarios do
+        if is_map(scenario), do: renamed(scenario, "heading", "feature"), else: scenario
+      end
+
+    Map.put(spec, "scenarios", scenarios)
+  end
+
+  defp spec_scenarios_renamed(spec), do: spec
+
+  # The value under `from` moved to `to`, unless `to` is there already.
+  defp renamed(map, from, to) do
+    case Map.pop(map, from) do
+      {nil, map} -> map
+      {value, map} -> Map.put_new(map, to, value)
+    end
   end
 end

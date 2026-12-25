@@ -8,7 +8,8 @@ defmodule AlterneraWeb.RequestLive.SpecMarks do
   `read/1` gives what the page keeps (`%{spec:, changes:}`); `marks/2` a
   part's rows as `%{id => :added | :changed}` for the badges; `summary/1`
   the one line at the top of Landscape; `removed/1` the rows the request
-  takes out of the spec; `landed/2` the sentence after Mark as built.
+  takes out of the spec; `landed/2` the sentences after a build: what it
+  wrote into the spec's landscape and into its scenarios.
   """
 
   use Phoenix.Component
@@ -107,17 +108,47 @@ defmodule AlterneraWeb.RequestLive.SpecMarks do
 
         named = if spec_name, do: "the spec #{spec_name}", else: "the spec"
 
-        lead =
-          if counts == [],
-            do: "Built. Nothing changed in #{named}.",
-            else: "Built. In #{named}: #{Enum.join(counts, ", ")}."
+        scenarios = scenarios_landed(change[:scenarios])
 
-        Enum.join([lead | Map.get(change, :kept, [])], " ")
+        lead =
+          cond do
+            counts != [] -> "Built. In #{named}: #{Enum.join(counts, ", ")}."
+            scenarios == [] -> "Built. Nothing changed in #{named}."
+            true -> "Built. The landscape of #{named} is as it was."
+          end
+
+        Enum.join(
+          [lead] ++ scenarios ++ Map.get(change, :kept, []),
+          " "
+        )
 
       _none ->
         nil
     end
   end
+
+  # The scenarios a build wrote (`Alternera.Specs.ScenarioChange`): how
+  # many it added, reworded and removed, the features it added, and a
+  # sentence for each row that went another way than it said.
+  defp scenarios_landed(%{} = scenarios) do
+    counts =
+      for {key, verb} <- [added: "added", reworded: "reworded", removed: "removed"],
+          rows = Map.get(scenarios, key, []),
+          rows != [],
+          do: "#{length(rows)} #{verb}"
+
+    features =
+      case Map.get(scenarios, :features, []) do
+        [] -> []
+        [name] -> ["The feature #{name} is new."]
+        names -> ["The features #{Enum.join(names, ", ")} are new."]
+      end
+
+    if(counts == [], do: [], else: ["Its scenarios: #{Enum.join(counts, ", ")}."]) ++
+      features ++ Map.get(scenarios, :kept, [])
+  end
+
+  defp scenarios_landed(_none), do: []
 
   @doc "The badge on a row this request adds to its spec or changes there, in words."
   attr :change, :atom, default: nil
