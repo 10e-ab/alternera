@@ -71,8 +71,12 @@ defmodule Alternera.Observatory.TestResult do
       authorize_if always()
     end
 
+    # Runs hold the runner's raw output and the target's hosts and ports,
+    # installation-wide: as `Target`, a super admin is the only person who
+    # reads them directly. The Observatory's pages read as the system, behind
+    # `Features.observatory_enabled?/0`; this holds the JSON:API to it.
     policy action_type(:read) do
-      authorize_if always()
+      authorize_if actor_attribute_equals(:is_super_admin, true)
     end
   end
 

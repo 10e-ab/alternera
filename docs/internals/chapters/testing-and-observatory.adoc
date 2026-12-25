@@ -1060,7 +1060,13 @@ and `list_observatory_schedules` tools require a `super_admin` key, and a
 run tool refuses a non-local `target` to any other key, so a tenant's
 `developer` or `tenant_admin` key can start runs against the local
 target only. A manual run records who started it under
-`config["triggered_by"]`.
+`config["triggered_by"]`. Runs, their results and their metrics are
+installation-level too, since a run holds the runner's raw output and its
+target's hosts and ports: `TestRun`, `TestResult` and `PerformanceMetric`,
+like `Target`, are readable by a super admin and the system actor only.
+The Observatory's pages read them as the system, behind
+`Features.observatory_enabled?/0`, so the policy holds their JSON:API
+routes (`/observatory/test-runs` and its siblings) to super admins.
 
 Pinning starts once a run has an owner. A *scheduled* trigger is
 deliberately left on the shared `observatory` queue: it has no watcher,
