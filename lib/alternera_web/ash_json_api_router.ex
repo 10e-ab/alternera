@@ -184,11 +184,9 @@ defmodule AlterneraWeb.AshJsonApiRouter do
   defp validate_query(conn, {resource, route}) do
     conn = Plug.Conn.fetch_query_params(conn)
 
-    with true <- conn.query_params != %{},
-         [_ | _] = names <- Map.keys(conn.query_params) -- query_names(resource, route) do
-      {:error, {:unknown_parameters, Enum.sort(names)}}
-    else
-      _ -> :ok
+    case Map.keys(conn.query_params) -- query_names(resource, route) do
+      [] -> :ok
+      unknown -> {:error, {:unknown_parameters, Enum.sort(unknown)}}
     end
   end
 
