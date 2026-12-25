@@ -2308,9 +2308,6 @@ defmodule Alternera.Proxy.Streaming.Recording do
     end
   end
 
-  # An auth-profile token fetch (`ctx.redact_credentials`, carried on its
-  # internal token) has its credentials redacted before the row is stored,
-  # whatever the tenant's own redaction settings say.
   @doc """
   The stored form of the forwarding headers a reverse site dropped from a
   request (`http_exchanges.dropped_request_headers`): a map by name, a
@@ -2331,6 +2328,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
     end
   end
 
+  # An auth-profile token fetch (`ctx.redact_credentials`, carried on its
+  # internal token) has its credentials redacted before the row is stored,
+  # whatever the tenant's own redaction settings say.
   defp redact_credential_headers(headers, %{redact_credentials: true}),
     do: CredentialRedaction.redact_headers(headers)
 
