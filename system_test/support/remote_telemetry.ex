@@ -75,7 +75,7 @@ defmodule Alternera.SystemTest.RemoteTelemetry do
         raise """
         Cannot reach proxy node #{inspect(proxy_node())}. Start the proxy with:
 
-            iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+            ./scripts/start_server.sh iex
         """
     end
   end
