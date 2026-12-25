@@ -367,6 +367,9 @@ defmodule Alternera.Mcp.VersionTools do
                  requests: length(intake_records.requests)
                }}
 
+            {:error, {:too_large, message}} ->
+              {:error, "Export failed: #{message}"}
+
             {:error, reason} ->
               {:error, "Export failed: #{reason}"}
           end

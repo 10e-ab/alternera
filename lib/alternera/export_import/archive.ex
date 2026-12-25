@@ -123,7 +123,9 @@ defmodule Alternera.ExportImport.Archive do
   settings hold no recorded values, so `scope` never changes them. Under
   `:unmasked` the archive is byte for byte what it was before `scope` existed.
 
-  Returns `{:ok, zip_binary}` or `{:error, reason}`.
+  Returns `{:ok, zip_binary}`, `{:error, {:too_large, message}}` when the
+  import would refuse the archive (`read_files/1`), its message for the
+  user, or `{:error, reason}`.
   """
   def create_archive(tests, pipelines, tenant, opts \\ []) do
     tenant_name = opts[:tenant_name] || tenant.name
@@ -294,8 +296,11 @@ defmodule Alternera.ExportImport.Archive do
     case files
          |> Enum.map(fn {name, content} -> {name, byte_size(content)} end)
          |> check_sizes() do
-      :ok -> :ok
-      {:error, message} -> {:error, "This export could not be imported again. #{message}"}
+      :ok ->
+        :ok
+
+      {:error, message} ->
+        {:error, {:too_large, "This export could not be imported again. #{message}"}}
     end
   end
 

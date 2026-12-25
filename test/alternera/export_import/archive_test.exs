@@ -60,7 +60,7 @@ defmodule Alternera.ExportImport.ArchiveTest do
       records = List.duplicate(record, div(Archive.max_resource_records_size(), 1024) + 1)
       doc = %{"resource" => "finance.currency", "records" => records}
 
-      assert {:error, message} =
+      assert {:error, {:too_large, message}} =
                Archive.create_archive([], [], tenant, resource_records: [doc])
 
       assert message =~ "could not be imported again"

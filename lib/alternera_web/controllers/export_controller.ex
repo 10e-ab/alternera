@@ -68,10 +68,9 @@ defmodule AlterneraWeb.ExportController do
          {:ok, tenant} <- Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: actor) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
-      case Archive.create_archive(tests, [], tenant, include_settings: false, scope: scope) do
-        {:ok, zip} -> send_zip(conn, zip, "tests-export.zip")
-        {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
-      end
+      tests
+      |> Archive.create_archive([], tenant, include_settings: false, scope: scope)
+      |> send_archive(conn, tenant, "tests-export.zip")
     else
       {:error, error} ->
         Logger.error("Failed to export tests for tenant #{tenant_id}: #{inspect(error)}")
@@ -110,10 +109,9 @@ defmodule AlterneraWeb.ExportController do
 
     with {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive([], pipelines, tenant, include_settings: false) do
-        {:ok, zip} -> send_zip(conn, zip, "pipelines-export.zip")
-        {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
-      end
+      []
+      |> Archive.create_archive(pipelines, tenant, include_settings: false)
+      |> send_archive(conn, tenant, "pipelines-export.zip")
     else
       {:error, error} ->
         Logger.error("Failed to export pipelines for tenant #{tenant_id}: #{inspect(error)}")
@@ -497,12 +495,20 @@ defmodule AlterneraWeb.ExportController do
     end
   end
 
-  defp send_archive({:ok, zip}, conn, tenant),
-    do: send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
+  defp send_archive(result, conn, tenant),
+    do: send_archive(result, conn, tenant, "export-#{sanitize(tenant.name)}.zip")
 
-  defp send_archive({:error, reason}, conn, tenant) do
+  defp send_archive({:ok, zip}, conn, _tenant, filename), do: send_zip(conn, zip, filename)
+
+  # An export the import would refuse: the user can act on the reason.
+  defp send_archive({:error, {:too_large, message}}, conn, tenant, _filename) do
+    Logger.warning("Refused the export archive of tenant #{tenant.id}: #{message}")
+    conn |> put_status(422) |> json(%{error: message})
+  end
+
+  defp send_archive({:error, reason}, conn, tenant, _filename) do
     Logger.error("Failed to build the export archive of tenant #{tenant.id}: #{inspect(reason)}")
-    conn |> put_status(500) |> json(%{error: reason})
+    conn |> put_status(500) |> json(%{error: "Failed to build the export archive"})
   end
 
   defp send_zip(conn, zip, filename) do
