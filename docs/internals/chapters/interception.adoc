@@ -5347,10 +5347,15 @@ handed the value, because what uses it is not a write the proxy makes.
 An Amazon SQS step signs with its key in-process and writes it nowhere.
 The routes written in a plugin host's step (a Camel step's `definition`)
 go to the host with the values they read, since the route opens its own
-connections; the host and `PluginHosts.Step` take those values out of
-the trace, the errors, the answer's headers and the host's log, and
-leave the answer's body as the route made it, so a route that puts a
-secret in its body hands it to the pipeline as data.
+connections. The host refuses a document that writes a secret anywhere
+but an option's value in the address of a `to` or `toD` or a bean's
+`properties`, so a route cannot make one its data. The host and
+`PluginHosts.Step` also take the values out of the trace, the errors, the
+answer's headers and the host's log, and out of the answer's body when
+the secret is at least 8 characters long, for a server that sends back
+what it was sent. A value a server transformed (base64, a hash) is not
+found, and a route that calls a server its author controls hands that
+server the value.
 
 *Which settings.* A plugin lists the texts that take references with the
 optional `templates/1`, each with the kind it allows: `:secret` where
