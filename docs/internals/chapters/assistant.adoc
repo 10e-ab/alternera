@@ -1695,7 +1695,14 @@ LiveView does both:
   sidebar that opens mid-answer catches up on the next batch. An
   `:assistant` row also pushes `"assistant:reset"`, since the row replaces
   the streamed text. Every other event goes to the component by
-  `send_update/3`. The same JS hook ticks the permission card's countdown.
+  `send_update/3`. The component draws the rows through a stream (`:rows`,
+  in `#assistant-rows`), not a comprehension over its list: the client
+  renders every function component of a LiveComponent again on each of its
+  diffs, so only a stream keeps the rows that did not change out of a
+  patch. `sync_rows/1` sends the stream the difference whenever the rows
+  that show change (a row, the pending card, "Show tool calls", the
+  conversation or its tenant). The same JS hook ticks the permission card's
+  countdown.
 * The page shows what a turn changed. The conversation's server notes,
   in the turn's `wrote?`, a tool result without an error for a tool
   `ToolScope.write_tool?/1` takes for a write (any tool but the reading
@@ -1713,7 +1720,10 @@ LiveView does both:
   write, and the list of resources reads its counts again); any other page
   gets `push_event("assistant:refresh", …)`, and `app.js` navigates it to
   its own URL, which mounts it again, unless an `UnsavedGuard` is drawn
-  (one marked `data-reload-only` aside). `WorkbenchLive` subscribes too and
+  (one marked `data-reload-only` aside). While attachments wait above the
+  message box (`[data-attachment-entry]`) the navigation is held, since a
+  mount drops the upload's entries, and runs after the next
+  `"assistant:sent"`. `WorkbenchLive` subscribes too and
   reads each of that tenant's tabs again whose item would close without
   asking (`Item.request_close/1`), so a tab with unsaved changes keeps
   them; a flow tab is left to follow the pipeline's saves itself.
@@ -1768,7 +1778,8 @@ LiveView does both:
   (`.alternera-suggestion-hint`) hides while the box holds text.
 * [[assistant-sidebar-attachments]]Attachments are a LiveView upload of
   the component's own, `:assistant_attachments` (`auto_upload`, ten
-  entries, 10 MB each), in a hidden form of its own with `phx-target` on the
+  entries, 10 MB each, sent in chunks of 512,000 bytes: each chunk is a
+  progress update and so a patch of the sidebar), in a hidden form of its own with `phx-target` on the
   component, since the message form goes to the LiveView. Its writer,
   `AlterneraWeb.Assistant.AttachmentWriter`, keeps the bytes in memory,
   stops a file past its kind's size from the first chunk's signature (one

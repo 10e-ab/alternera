@@ -45,7 +45,9 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
   returning its socket) reads again what it shows, keeping what the user
   has open; any other page gets `"assistant:refresh"`, and `app.js` navigates
   it to its own URL, which mounts it again, unless something on it holds
-  unsaved changes (an `UnsavedGuard` is drawn). The page refreshes once a
+  unsaved changes (an `UnsavedGuard` is drawn), and not before the
+  attachments waiting above the message box have gone with a message (a
+  mount drops them). The page refreshes once a
   turn, at its end, so a turn of many writes does not reload it each time.
 
   The conversation topic is subscribed by the sidebar through

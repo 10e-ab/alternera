@@ -760,31 +760,39 @@ const BodyDisplay = {
     const isHTMLAttr = this.el.dataset.isHtml;
     this.isHTML = isHTMLAttr === 'true';
 
-    if (this.isPrettified) {
-      // The raw body is NOT shipped alongside the prettified one — doing that
-      // doubled the wire cost of every expanded row (a 75 KB body cost 150 KB).
-      // "Raw" asks the server for it (show_raw_body answers with `content`);
-      // this is only the fallback for when that round-trip fails.
-      this.originalContent = this.el.textContent;
-
-      // Apply syntax highlighting if it's JSON, XML, or HTML
+    // A body inside a closed <details> (an assistant tool card's Input and
+    // Result) is coloured when the details first opens: a long transcript
+    // holds a thousand of them, and colouring them all on mount added tens
+    // of thousands of spans nobody saw, which every later patch of the
+    // sidebar then had to walk.
+    //
+    // The raw body is NOT shipped alongside the prettified one — doing that
+    // doubled the wire cost of every expanded row (a 75 KB body cost 150 KB).
+    // "Raw" asks the server for it (show_raw_body answers with `content`);
+    // `originalContent` is only the fallback for when that round-trip fails.
+    this.originalContent = this.el.textContent;
+    this.prettifiedContent = null;
+    this.paint = () => {
+      this.painted = true;
       const colorized = this.colorizeFor(this.el.textContent);
       if (colorized !== null) {
         this.el.innerHTML = colorized;
-        this.prettifiedContent = colorized;
-      } else {
+        if (this.isPrettified) this.prettifiedContent = colorized;
+      } else if (this.isPrettified) {
         this.prettifiedContent = this.el.innerHTML;
       }
+    };
+    this.closedDetails = this.el.closest("details:not([open])");
+    if (this.closedDetails) {
+      this.painted = false;
+      this.onDetailsToggle = () => {
+        if (!this.closedDetails.open || this.painted) return;
+        this.paint();
+        this.originalTextContent = this.el.textContent;
+      };
+      this.closedDetails.addEventListener("toggle", this.onDetailsToggle);
     } else {
-      // Content is raw, store it as original
-      this.originalContent = this.el.textContent;
-      this.prettifiedContent = null;
-
-      // Even if not prettified initially, if it's JSON, XML, or HTML we should apply colors
-      const colorized = this.colorizeFor(this.el.textContent);
-      if (colorized !== null) {
-        this.el.innerHTML = colorized;
-      }
+      this.paint();
     }
 
     this.originalTextContent = this.el.textContent;
@@ -1042,9 +1050,14 @@ const BodyDisplay = {
   },
   
   destroyed() {
+    if (this.closedDetails) this.closedDetails.removeEventListener("toggle", this.onDetailsToggle);
   },
   
   updated() {
+    // Not coloured yet (a closed <details>, see mounted): it is when it opens.
+    if (this.closedDetails && !this.painted && !this.closedDetails.open) return;
+    this.painted = true;
+
     // Check if prettified state changed in data attribute
     const isPrettifiedAttr = this.el.dataset.isPrettified;
     const isJSONAttr = this.el.dataset.isJson;
@@ -2494,9 +2507,27 @@ function scrollToWhenDrawn(selector, flash) {
 // unless something on it holds unsaved changes (an `UnsavedGuard` is drawn
 // only then). A guard marked `data-reload-only` (a Workbench tab's changes,
 // which outlive a navigation) does not hold it back.
-window.addEventListener("phx:assistant:refresh", () => {
+//
+// Attachments waiting above the assistant's message box (a screenshot pasted
+// while the turn ran) live in this page's upload, and mounting the page
+// again drops them: the refresh waits until they have gone with a message
+// (`assistant:sent`).
+let assistantRefreshHeld = false;
+
+function assistantRefresh() {
   if (document.querySelector('[phx-hook="UnsavedGuard"]:not([data-reload-only])')) return;
+  if (document.querySelector("#assistant-sidebar [data-attachment-entry]")) {
+    assistantRefreshHeld = true;
+    return;
+  }
+  assistantRefreshHeld = false;
   liveSocket.js().navigate(window.location.href, { replace: true });
+}
+
+window.addEventListener("phx:assistant:refresh", assistantRefresh);
+window.addEventListener("phx:assistant:sent", () => {
+  // After the patch that takes the sent attachments out of the box.
+  if (assistantRefreshHeld) setTimeout(assistantRefresh, 0);
 });
 
 // A request page's link to a place on a tab (Before you approve): the

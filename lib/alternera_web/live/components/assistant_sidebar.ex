@@ -121,6 +121,11 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
        max_entries: Attachments.max_count(),
        max_file_size: Attachments.max_file_bytes(),
        auto_upload: true,
+       # Each chunk that arrives is a progress update, and each update a
+       # patch of the sidebar, which costs the browser time in proportion
+       # to the transcript: at the default 64 kB a pasted screenshot was
+       # some forty patches in a row.
+       chunk_size: 512_000,
        writer: fn _name, entry, _socket -> {AttachmentWriter, name: entry.client_name} end
      )}
   end
