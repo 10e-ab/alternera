@@ -36,7 +36,7 @@ HTTP/2 path and the bridges have no slow-peer scenario yet.
 
 ## Prerequisites
 
-- Proxy running with distribution: `iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server`
+- Proxy running with distribution: `./scripts/start_server.sh iex`
 - `LOAD_TEST_TENANT_ID` set to a tenant whose upstream points to a known
   HTTP/1.1 endpoint
 - For scenario 7: that endpoint must serve a large body (the default target is

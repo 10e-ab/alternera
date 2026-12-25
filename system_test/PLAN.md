@@ -78,8 +78,8 @@ protocol, and the row is in the test name.
 - `setup_all` switches the System Test tenant's evaluation mode and puts it
   back on exit. Pipeline matrix files must stay `async: false`.
 - The large-body files read the proxy node over distributed Erlang
-  (`ProxyProbe`): start the proxy with `--name alternera@127.0.0.1
-  --cookie alternera_secret` (or set `PROXY_NODE`) and
+  (`ProxyProbe`): start the proxy with `./scripts/start_server.sh` (node
+  `alternera@127.0.0.1`, distribution on loopback; or set `PROXY_NODE`) and
   `TEST_MODE_ENABLED=true`.
 
 ---

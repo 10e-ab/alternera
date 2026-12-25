@@ -550,8 +550,9 @@ sudo launchctl load -w /Library/LaunchDaemons/limit.maxfiles.plist
 If the Phoenix server is running with distributed Erlang:
 
 ```bash
-# Start server with distributed node name
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+# Start server with distributed node name (the script keeps the
+# distribution port on loopback; the cookie is public)
+./scripts/start_server.sh iex
 
 # Setup tenant via RPC
 elixir --name setup@127.0.0.1 --cookie alternera_secret -e '
@@ -720,8 +721,8 @@ The Phoenix server isn't running on port 8888.
 
 ```bash
 ./scripts/start_server.sh
-# or
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+# or, with a shell
+./scripts/start_server.sh iex
 ```
 
 ### "Could not connect to Phoenix server"
@@ -729,8 +730,10 @@ iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 The server wasn't started with distributed Erlang.
 
 ```bash
-# Use the start script or start manually with:
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+# Use the start script. It names the node and keeps the distribution
+# port on loopback: the cookie is public, so do not start the node by hand
+# without `--erl "-kernel inet_dist_use_interface {127,0,0,1}"`.
+./scripts/start_server.sh iex
 ```
 
 ### Viewing Load Test Traffic

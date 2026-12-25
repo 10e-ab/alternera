@@ -18,7 +18,7 @@ defmodule Alternera.SystemTest.H1PoolInterceptionPortTest do
   Requires distributed Erlang to attach to the proxy node for the cleanup
   RPCs. The proxy must be started with:
 
-      iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+      ./scripts/start_server.sh iex
 
   (or the equivalent rp024 worktree node — `PROXY_NODE` env overrides).
   """
@@ -51,7 +51,7 @@ defmodule Alternera.SystemTest.H1PoolInterceptionPortTest do
       Test requires distributed Erlang to attach to the proxy node. Start
       the proxy with:
 
-        iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+        ./scripts/start_server.sh iex
       """
     end
 

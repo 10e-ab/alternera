@@ -240,12 +240,12 @@ Start with IEx to access PerformanceMetrics, and inline env vars for easy tuning
 
 # With custom parameters inline
 ALTERNERA_ACCEPT_WORKERS=20 \
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+./scripts/start_server.sh iex
 
 # Example: a longer pool checkout wait (the pool size itself is the
 # tenant's streaming_h1_pool_size setting)
 ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS=10000 \
-iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
+./scripts/start_server.sh iex
 ```
 
 This allows you to:

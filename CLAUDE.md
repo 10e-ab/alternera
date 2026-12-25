@@ -504,7 +504,7 @@ the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
 matter). Never run `.specify/scripts/bash/update-agent-context.sh`.
 
 ## Connecting to Running Instance
-When the Phoenix server is started with `iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server`, you can connect to it remotely and run commands:
+When the Phoenix server is started with `./scripts/start_server.sh iex` (node `alternera@127.0.0.1`, cookie `alternera_secret`), you can connect to it from the same machine and run commands. Start it with the script, not with a hand-typed `iex --name … --cookie alternera_secret`: the script keeps the distribution port on loopback, and without that the port is open on every interface with a cookie that is printed in this repository.
 
 ```bash
 # Run a command via RPC

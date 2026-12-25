@@ -18,7 +18,7 @@ node = :"alternera@127.0.0.1"
 unless Node.connect(node) do
   IO.puts("ERROR: Cannot connect to #{node}")
   IO.puts("Make sure the Phoenix server is running with:")
-  IO.puts("  iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server")
+  IO.puts("  ./scripts/start_server.sh iex")
   System.halt(1)
 end
 
