@@ -458,6 +458,20 @@ defmodule Alternera.Proxy.ReverseSignIn do
   end
 
   @doc """
+  `headers` (lower-case names) without every copy of the header the site
+  reads its API key from: what the recording keeps of the forwarding
+  headers a site dropped (`ReverseHeaders.drop_client_forwarding/1`). A
+  site may name its key header as one of that family (`X-Forwarded-Key`);
+  the drop then takes the key before sign-in reads it, and it must not be
+  stored with the rest.
+  """
+  @spec strip_key_header(map(), [{String.t(), String.t()}]) :: [{String.t(), String.t()}]
+  def strip_key_header(reverse, headers) do
+    key_header = ApiKeySignIn.key_header(reverse)
+    Enum.reject(headers, fn {name, _value} -> name == key_header end)
+  end
+
+  @doc """
   `headers` without the credentials the request presents to the site's
   accepted methods: what a refused request is recorded with, so a key or
   token that did not sign in, perhaps one character off a real one, is never

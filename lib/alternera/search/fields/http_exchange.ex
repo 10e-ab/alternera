@@ -76,9 +76,15 @@ defmodule Alternera.Search.Fields.HttpExchange do
   # for `headers`, the trailer maps for `trailers`. Trailers are stored apart
   # from the headers they follow (RFC 9110 §6.5), so a `headers` condition
   # never sees them and they need a field of their own.
-  @header_columns {Ash.Expr.ref(:request_headers), Ash.Expr.ref(:response_headers)}
-  @trailer_columns {Ash.Expr.ref(:request_trailing_headers),
-                    Ash.Expr.ref(:response_trailing_headers)}
+  @header_columns [Ash.Expr.ref(:request_headers), Ash.Expr.ref(:response_headers)]
+  @trailer_columns [
+    Ash.Expr.ref(:request_trailing_headers),
+    Ash.Expr.ref(:response_trailing_headers)
+  ]
+  # The forwarding headers a reverse site dropped from the client's request
+  # (`ReverseHeaders.drop_client_forwarding/1`), stored apart from the
+  # request headers, which are the head as forwarded: `dropped_headers`.
+  @dropped_columns [Ash.Expr.ref(:dropped_request_headers)]
 
   # Load-test correlation tags, as search field -> the request-header keys
   # that carry them.
@@ -308,6 +314,9 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   def apply_condition(query, "trailers", operator, value, negate),
     do: apply_headers_field(query, operator, value, negate, @trailer_columns)
+
+  def apply_condition(query, "dropped_headers", operator, value, negate),
+    do: apply_headers_field(query, operator, value, negate, @dropped_columns)
 
   # Time to first byte is labelled in milliseconds like the total, and
   # converted the same way.
@@ -673,26 +682,31 @@ defmodule Alternera.Search.Fields.HttpExchange do
   end
 
   defp apply_headers_contains(query, columns, needle, should_negate) do
-    matches = headers_ilike(query, columns, "%#{String.downcase(needle)}%")
-
-    if should_negate do
-      filter(query, not (^matches))
-    else
-      filter(query, ^matches)
-    end
-  end
-
-  # Either column of a header-shaped pair ILIKE the pattern, matched against
-  # its masked form (MaskedSearch). Trailers are header fields and are masked
-  # by the same list.
-  defp headers_ilike(query, {req, resp}, pattern) do
-    cfg = QueryBuilder.masked_config(query)
-
-    expr(
-      ^MaskedSearch.ash_json_ilike(cfg, req, :headers, pattern) or
-        ^MaskedSearch.ash_json_ilike(cfg, resp, :headers, pattern)
+    filter_matches(
+      query,
+      headers_ilike(query, columns, "%#{String.downcase(needle)}%"),
+      should_negate
     )
   end
+
+  # Any of the header-shaped columns ILIKE the pattern, matched against its
+  # masked form (MaskedSearch). Trailers and dropped headers are header
+  # fields and are masked by the same list.
+  defp headers_ilike(query, columns, pattern) do
+    cfg = QueryBuilder.masked_config(query)
+    any_column(columns, &MaskedSearch.ash_json_ilike(cfg, &1, :headers, pattern))
+  end
+
+  # `build` for each column, joined by OR.
+  defp any_column([first | rest], build),
+    do: Enum.reduce(rest, build.(first), fn column, acc -> expr(^acc or ^build.(column)) end)
+
+  # A column that is NULL (no trailers, nothing dropped) makes the match
+  # NULL, not false: the negation keeps such a row, which holds no match.
+  defp filter_matches(query, matches, true),
+    do: filter(query, is_nil(^matches) or not (^matches))
+
+  defp filter_matches(query, matches, false), do: filter(query, ^matches)
 
   # Headers equality - handles key/value combinations. A value compared
   # under a masked key never matches (the screen cannot confirm it); key
@@ -735,82 +749,39 @@ defmodule Alternera.Search.Fields.HttpExchange do
   # `lower(key)` (the search `key` is already lowercased by the caller). This
   # also matches legacy rows whose keys were stored lowercased. Header VALUES
   # remain matched exactly, preserving prior semantics.
-  defp apply_headers_key_value_filter(query, {req, resp}, key, val, true) do
-    filter(
-      query,
-      not (fragment(
-             "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-             ^req,
-             ^key,
-             ^val
-           ) or
-             fragment(
-               "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-               ^resp,
-               ^key,
-               ^val
-             ))
-    )
-  end
-
-  defp apply_headers_key_value_filter(query, {req, resp}, key, val, false) do
-    filter(
-      query,
-      fragment(
-        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-        ^req,
-        ^key,
-        ^val
-      ) or
-        fragment(
-          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-          ^resp,
-          ^key,
-          ^val
+  defp apply_headers_key_value_filter(query, columns, key, val, negate) do
+    matches =
+      any_column(columns, fn column ->
+        expr(
+          fragment(
+            "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
+            ^column,
+            ^key,
+            ^val
+          )
         )
-    )
+      end)
+
+    filter_matches(query, matches, negate)
   end
 
-  defp apply_headers_key_exists_filter(query, {req, resp}, key, true) do
-    filter(
-      query,
-      not (fragment(
-             "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-             ^req,
-             ^key
-           ) or
-             fragment(
-               "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-               ^resp,
-               ^key
-             ))
-    )
-  end
-
-  defp apply_headers_key_exists_filter(query, {req, resp}, key, false) do
-    filter(
-      query,
-      fragment(
-        "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-        ^req,
-        ^key
-      ) or
-        fragment(
-          "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-          ^resp,
-          ^key
+  defp apply_headers_key_exists_filter(query, columns, key, negate) do
+    matches =
+      any_column(columns, fn column ->
+        expr(
+          fragment(
+            "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
+            ^column,
+            ^key
+          )
         )
-    )
+      end)
+
+    filter_matches(query, matches, negate)
   end
 
   defp apply_headers_value_search(query, columns, val, negate) do
-    matches = headers_ilike(query, columns, "%#{val}%")
-
-    if negate do
-      filter(query, not (^matches))
-    else
-      filter(query, ^matches)
-    end
+    filter_matches(query, headers_ilike(query, columns, "%#{val}%"), negate)
   end
 
   # ============================================================================
@@ -1142,6 +1113,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
       "termination_reason",
       "direction",
       "trailers",
+      "dropped_headers",
       "first_byte_response_time_us",
       "retry_count",
       "response_delivered_bytes",
@@ -1356,6 +1328,11 @@ defmodule Alternera.Search.Fields.HttpExchange do
         type: :json,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "Trailers"
+      },
+      "dropped_headers" => %{
+        type: :json,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Dropped Headers"
       },
       "first_byte_response_time_us" => %{
         type: :integer,

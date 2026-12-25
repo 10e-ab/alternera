@@ -66,7 +66,10 @@ defmodule Alternera.Mcp.ProxyTools do
 
       Each result carries `forwarded_url` / `forwarded_host` when a pipeline sent the
       request somewhere other than the URL / Host the client asked for (`url` keeps the
-      client's).
+      client's), and `dropped_request_headers` when a reverse site that states the
+      forwarded headers dropped forwarding headers the client sent (`X-Forwarded-Prefix`,
+      `X-Original-URL` and the like) before sign-in and the pipelines: no step and no
+      upstream saw them, and `headers` does not hold them.
       """
 
       argument :methods, {:array, :string} do
@@ -87,7 +90,7 @@ defmodule Alternera.Mcp.ProxyTools do
       end
 
       argument :headers_contain, :string do
-        description "Filter by headers content (supports | for OR)"
+        description "Filter by headers content, dropped ones too (supports | for OR)"
       end
 
       argument :body_contains, :string do
@@ -230,7 +233,7 @@ defmodule Alternera.Mcp.ProxyTools do
       end
 
       argument :headers_contain, :string do
-        description "Filter by headers content (supports | for OR)"
+        description "Filter by headers content, dropped ones too (supports | for OR)"
       end
 
       argument :body_contains, :string do
@@ -681,6 +684,18 @@ defmodule Alternera.Mcp.ProxyTools do
       # (`Proxy.ForwardedTarget`); omitted when NULL. The query is masked as
       # `url`'s is.
       result = put_forwarded_target(result, exchange, scope)
+
+      # The forwarding headers a reverse site dropped from the client's
+      # request (`http_exchanges.dropped_request_headers`); omitted when
+      # NULL, masked as `headers` are.
+      result =
+        case Map.get(exchange, :dropped_request_headers) do
+          %{} = dropped when map_size(dropped) > 0 ->
+            Map.put(result, :dropped_request_headers, DataMasker.mask_headers(dropped, scope))
+
+          _ ->
+            result
+        end
 
       # The exchange whose pipeline's Request step made this call; omitted
       # when this row is not such a call.

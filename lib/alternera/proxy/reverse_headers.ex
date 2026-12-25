@@ -32,8 +32,6 @@ defmodule Alternera.Proxy.ReverseHeaders do
   Pure functions.
   """
 
-  require Logger
-
   alias Alternera.Proxy.TraceContext
 
   @doc """
@@ -123,33 +121,29 @@ defmodule Alternera.Proxy.ReverseHeaders do
   def client_forwarding?(_name), do: false
 
   @doc """
-  `headers` (lower-case names) without the ones `client_forwarding?/1`
-  names, or `:unchanged` when it holds none: the common request is one
-  scan and no new list.
+  `headers` (lower-case names) split into the ones kept and the ones
+  `client_forwarding?/1` names, each in the order they came, or
+  `:unchanged` when it holds none: the common request is one scan and no
+  new list.
+
+  The doors hand the dropped ones to the recording
+  (`Streaming.Recording.start_stream/1`'s `:dropped_request_headers`,
+  `http_exchanges.dropped_request_headers`), so a client that sent
+  `X-Original-URL: /admin` is found in the monitor; nothing else reads
+  them.
   """
   @spec drop_client_forwarding([{String.t(), String.t()}]) ::
-          {:ok, [{String.t(), String.t()}]} | :unchanged
+          {:ok, kept :: [{String.t(), String.t()}], dropped :: [{String.t(), String.t()}]}
+          | :unchanged
   def drop_client_forwarding(headers) when is_list(headers) do
-    if Enum.any?(headers, fn {name, _value} -> client_forwarding?(name) end),
-      do: {:ok, Enum.reject(headers, fn {name, _value} -> client_forwarding?(name) end)},
-      else: :unchanged
-  end
+    if Enum.any?(headers, fn {name, _value} -> client_forwarding?(name) end) do
+      {dropped, kept} =
+        Enum.split_with(headers, fn {name, _value} -> client_forwarding?(name) end)
 
-  @doc """
-  Logs the headers `drop_client_forwarding/1` took from a request of
-  `reverse`'s site: their names, the site and the client's address. The
-  recording shows the request as the door admitted it, without them (as
-  without a credential header removed at sign-in), so this line is where
-  a client that sent `X-Original-URL: /admin` can be found.
-  """
-  @spec log_dropped_forwarding([{String.t(), String.t()}], map()) :: :ok
-  def log_dropped_forwarding(headers, reverse) do
-    names = for {name, _value} <- headers, client_forwarding?(name), uniq: true, do: name
-
-    Logger.info(
-      "[ReverseHeaders] dropped the client's forwarding headers (#{Enum.join(names, ", ")}) " <>
-        "at site #{Map.get(reverse, :site_id)}, client #{inspect(Map.get(reverse, :client_ip))}"
-    )
+      {:ok, kept, dropped}
+    else
+      :unchanged
+    end
   end
 
   # The fields that frame a message. A twin of one is dropped whether or

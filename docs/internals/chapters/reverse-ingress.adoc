@@ -417,14 +417,48 @@ The rest of the family is the client's to lose and a pipeline's to set.
 Every other `X-Forwarded-*` name (`-Port`, `-Prefix`, `-Scheme`),
 `X-Original-URL`, `X-Original-Host` and `X-Rewrite-URL`, and their `_`
 and `.` twins (`ReverseHeaders.client_forwarding?/1`), leave the request
-where the door admits it, before sign-in and before the pipelines
-(`drop_client_forwarding/2` in `H1PoolForwarder.forward_admitted_request/2`
-and in `H2HolderCodec.sign_in_stream/5`): an upstream framework that
+where the door admits it, before the round count, sign-in and the
+pipelines (`drop_client_forwarding/2` in
+`H1PoolForwarder.forward_admitted_request/2` and `drop_client_forwarding/3`
+in `H2HolderCodec.hop_checked_stream/5`): an upstream framework that
 builds links or routes from one of them would otherwise take the client's
 word. The pipelines never see the client's copy, and one a step sets
-reaches the upstream. Neither does the recording, which shows the request
-as the door admitted it; the names dropped, the site and the client's
-address are logged at info (`ReverseHeaders.log_dropped_forwarding/2`).
+reaches the upstream.
+
+The recording keeps what was dropped, apart from the request.
+`ReverseHeaders.drop_client_forwarding/1` returns the dropped headers
+beside the kept ones; the HTTP/1.1 door carries them in
+`parsed.dropped_forwarding`, the HTTP/2 door in the stream's arrival and
+from there its pending meta, and each hands them to
+`Recording.start_stream/1` as `:dropped_request_headers` wherever it opens
+a recording: a forwarded request, a mock's or a pipeline's answer, a
+refusal (the 508 of the round count, a sign-in's 401 or 429). The
+WebSocket handshake's row takes them from `parsed` the same way
+(`Recording.dropped_headers_for_storage/2`). The row stores them in
+`http_exchanges.dropped_request_headers`, a map by lower-case name with a
+name sent twice folded as a request header is, redacted and masked as
+`request_headers` are, nil when nothing was dropped. They are in neither
+`request_headers` (the request as forwarded) nor `original_request` (the
+head before the pipelines, which never had them), so a request no
+pipeline changed still has no `original_request`, and a preview or a test
+made from the exchange starts from what the pipelines saw. The monitor's
+expanded row lists them under **Headers dropped by the site**, and the
+`search_http_proxy_logs` MCP tool returns them as `dropped_request_headers`.
+They are searched as headers: the quick Headers and All filters
+(`QueryBuilder.apply_headers_filter/2`, `apply_all_filter/2`), the
+timeline's Ecto copy, the `headers_contain` argument of `HttpExchange`'s
+read actions and of the MCP tools, and the monitor's live Headers filter
+match the column with `request_headers` and `response_headers`, masked by
+the same header list. The advanced search reads it alone, as the
+`dropped_headers` field (**Dropped Headers**); its `headers` field stays
+the two recorded maps. A pending row's broadcast does not carry the
+dropped headers, so the live filter matches them once the exchange
+completes.
+Nothing is logged per request. A credential header removed at sign-in is
+not kept anywhere, and neither is the site's API key header when it is
+named as one of the dropped family (`X-Forwarded-Key`): the doors take
+every copy of it out of the dropped list
+(`ReverseSignIn.strip_key_header/2`).
 
 A twin of any other header is dropped only where it shadows something,
 on the way out, after the pipelines and whatever `forward_headers` says

@@ -190,6 +190,20 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
     assert ReverseSignIn.strip_credentials(ctx.reverse, bearer("other")) == bearer("other")
   end
 
+  test "strip_key_header/2 drops every copy of the site's key header and nothing else", ctx do
+    reverse = Map.put(ctx.reverse, :api_key_header, "x-forwarded-key")
+
+    headers = [
+      {"x-forwarded-key", "first"},
+      {"x-original-url", "/admin"},
+      {"x-forwarded-key", "second"}
+    ]
+
+    assert ReverseSignIn.strip_key_header(reverse, headers) == [{"x-original-url", "/admin"}]
+    # The default key header, Authorization, is none of the dropped family.
+    assert ReverseSignIn.strip_key_header(ctx.reverse, headers) == headers
+  end
+
   describe "the lookup gate of a blocked address (check_blocked/4)" do
     # A drop anywhere in the table (another async test's write) while the
     # key is read throws away the row it stores (`TtlCache`'s generation),

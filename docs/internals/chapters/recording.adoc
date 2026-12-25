@@ -94,7 +94,10 @@ exchange); both first hold the codec's process at `ExchangeBuffer`'s
 watermark (<<recording-backpressure>>). Building includes redaction (below) and deciding where each
 body lives. The row's `url` and `Host` are the client's on every path;
 where a pipeline sent the request goes into `forwarded_url` and
-`forwarded_host`, nil unless a pipeline moved it (<<interception>>). A
+`forwarded_host`, nil unless a pipeline moved it (<<interception>>). The
+forwarding headers a reverse site dropped from the client's request go
+into `dropped_request_headers`, nil unless it dropped any
+(<<reverse-ingress>>). A
 Request step's call is recorded like any forward exchange, with
 `auth_method` `"pipeline"`, the client it was made as and
 `parent_exchange_id`, the exchange whose pipeline made it (the ctx key

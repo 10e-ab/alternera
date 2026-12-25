@@ -112,28 +112,11 @@ defmodule Alternera.Proxy.ReverseHeadersTest do
       kept = [{"host", "a"}, {"x-forwarded-for", "1.1.1.1"}, {"accept", "*/*"}]
       assert ReverseHeaders.drop_client_forwarding(kept) == :unchanged
 
-      assert ReverseHeaders.drop_client_forwarding(
-               kept ++ [{"x-forwarded-prefix", "//evil"}, {"x_original_url", "/admin"}]
-             ) == {:ok, kept}
-    end
-  end
+      dropped = [{"x-forwarded-prefix", "//evil"}, {"x_original_url", "/admin"}]
 
-  describe "log_dropped_forwarding/2" do
-    test "names the headers, the site and the client, and no value" do
-      Alternera.LogLevelHelpers.raise_module_level(ReverseHeaders, :info)
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          ReverseHeaders.log_dropped_forwarding(
-            [{"host", "a"}, {"x-original-url", "/admin"}, {"x-forwarded-prefix", "/p"}],
-            %{site_id: "site-1", client_ip: "203.0.113.9"}
-          )
-        end)
-
-      assert log =~ "x-original-url, x-forwarded-prefix"
-      assert log =~ "site-1"
-      assert log =~ "203.0.113.9"
-      refute log =~ "/admin"
+      # Kept and dropped, each in the order they came.
+      assert ReverseHeaders.drop_client_forwarding([hd(dropped) | kept] ++ tl(dropped)) ==
+               {:ok, kept, dropped}
     end
   end
 

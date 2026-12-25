@@ -2429,12 +2429,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   defp exchange_headers_matches?(_exchange, nil), do: true
 
   defp exchange_headers_matches?(exchange, headers_terms) do
-    request_headers = map_to_search_string(Map.get(exchange, :request_headers))
-    response_headers = map_to_search_string(Map.get(exchange, :response_headers))
+    # The headers a reverse site dropped from the request are the client's
+    # too, and match as the stored rows do (`HttpExchange`'s
+    # `headers_contain`). A pending row does not carry them yet.
+    headers =
+      [:request_headers, :response_headers, :dropped_request_headers]
+      |> Enum.map(&(exchange |> Map.get(&1) |> map_to_search_string() |> String.downcase()))
 
     Enum.any?(headers_terms, fn term ->
-      String.contains?(String.downcase(request_headers), term) or
-        String.contains?(String.downcase(response_headers), term)
+      Enum.any?(headers, &String.contains?(&1, term))
     end)
   end
 

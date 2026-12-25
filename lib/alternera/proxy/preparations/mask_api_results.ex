@@ -47,6 +47,9 @@ defmodule Alternera.Proxy.Preparations.MaskApiResults do
     |> mask_field(:request_text_body, &DataMasker.mask_body(&1, scope))
     |> mask_field(:response_text_body, &DataMasker.mask_body(&1, scope))
     |> mask_field(:original_request, &mask_original_request(&1, scope))
+    # The forwarding headers a reverse site dropped: private today, masked
+    # all the same, as the trailers are.
+    |> mask_field(:dropped_request_headers, &DataMasker.mask_headers(&1, scope))
     |> mask_field(:original_response, &mask_original_response(&1, scope))
   end
 

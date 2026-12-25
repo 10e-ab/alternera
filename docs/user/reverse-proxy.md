@@ -135,7 +135,14 @@ The client's other forwarding headers are removed as well, before the
 pipelines run: every other `X-Forwarded-…` header (`X-Forwarded-Prefix`,
 `X-Forwarded-Port`), `X-Original-URL`, `X-Original-Host` and
 `X-Rewrite-URL`. A pipeline step may set one, and the upstream then gets
-the step's value. A header spelled with `_` or `.` is removed when the
+the step's value. The recorded exchange keeps what the client sent: its
+detail lists them under
+[**Headers dropped by the site**](recording.md#exchange-detail), apart from
+the request's own headers, also when the request was refused or answered
+by a mock or a pipeline, so a client that sent `X-Original-URL: /admin`
+can be found: the **Headers** filter of the monitor and of
+[Search](search.md) matches them, and advanced search has a
+**Dropped Headers** field for them alone. A header spelled with `_` or `.` is removed when the
 request the upstream gets also has the same header spelled with `-`, so a
 header a pipeline sets cannot be shadowed by the client's
 `X_Authenticated_Client`; `Content_Length` and `Transfer_Encoding` are

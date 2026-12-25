@@ -861,6 +861,39 @@ defmodule Alternera.ReverseProxyTestHelpers do
     {first_line, parse_header_lines(header_lines)}
   end
 
+  @doc """
+  The recorded exchange of `tenant_id` whose URL ends in `path`, once the
+  recorder has written it: its status, its request headers as forwarded,
+  the head before the pipelines (`original_request`, nil when none changed
+  it) and the forwarding headers the site dropped
+  (`dropped_request_headers`).
+  """
+  def await_recorded_exchange(tenant_id, path, attempts \\ 250) do
+    result =
+      Alternera.TrafficRepo.query(
+        "SELECT status_code, request_headers, original_request, dropped_request_headers " <>
+          "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2 AND status_code IS NOT NULL",
+        [Ecto.UUID.dump!(tenant_id), "%" <> path]
+      )
+
+    case result do
+      {:ok, %{rows: [[status, headers, original, dropped]]}} ->
+        %{
+          status: status,
+          request_headers: headers,
+          original_request: original,
+          dropped_request_headers: dropped
+        }
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_recorded_exchange(tenant_id, path, attempts - 1)
+
+      other ->
+        ExUnit.Assertions.flunk("no recorded exchange for #{path}: #{inspect(other)}")
+    end
+  end
+
   @doc "Case-insensitive single-header lookup; returns the value or nil."
   def header_value(headers, name) do
     down = String.downcase(name)

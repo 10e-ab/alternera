@@ -615,6 +615,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       tenant_id: tenant_id,
       request_headers: exchange.request_headers,
       response_headers: exchange.response_headers,
+      # What a reverse site dropped from the request: the live Headers
+      # filter matches it, and an expanded live row lists it.
+      dropped_request_headers: Map.get(exchange, :dropped_request_headers),
       query_params: exchange.query_params,
       request_body_preview: Map.get(exchange, :request_body_preview),
       response_body_preview: Map.get(exchange, :response_body_preview),

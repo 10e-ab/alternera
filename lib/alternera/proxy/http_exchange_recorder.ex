@@ -316,6 +316,12 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
             # forwarded headers; nil unless a pipeline changed the head.
             |> Map.put(:original_request, Map.get(prepared_request, :original_request))
             |> Map.put(:original_response, Map.get(prepared_request, :original_response))
+            # The forwarding headers a reverse site dropped from the
+            # client's request, redacted by the caller; nil when none.
+            |> Map.put(
+              :dropped_request_headers,
+              Map.get(prepared_request, :dropped_request_headers)
+            )
             # Where a pipeline sent the request, nil unless that is not the
             # client's URL / Host (`Proxy.ForwardedTarget`).
             |> Map.put(:forwarded_url, Map.get(prepared_request, :forwarded_url))
@@ -392,6 +398,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       method: prepared_request.method,
       url: prepared_request.url,
       request_headers: prepared_request.headers,
+      dropped_request_headers: Map.get(prepared_request, :dropped_request_headers),
       query_params: prepared_request.query_params,
       client_ip: prepared_request.client_ip,
       user_agent: prepared_request.user_agent,

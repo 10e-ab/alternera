@@ -759,8 +759,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # Before any of it, a site that states the forwarded headers drops the
   # client's word about the rest of that family (`X-Forwarded-Prefix`,
   # `X-Original-URL`: `ReverseHeaders.client_forwarding?/1`), so no
-  # condition, step or recording reads it and a step may set one itself.
-  # What was dropped is logged (`ReverseHeaders.log_dropped_forwarding/2`).
+  # condition or step reads it and a step may set one itself. What was
+  # dropped rides in `parsed.dropped_forwarding` to the recording, which
+  # keeps it apart from the request's headers
+  # (`Recording.start_stream/1`'s `:dropped_request_headers`).
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
     parsed = drop_client_forwarding(parsed, reverse)
     hops = Hops.inbound(parsed.headers)
@@ -777,9 +779,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp drop_client_forwarding(parsed, %{forward_headers: true} = reverse) do
     case ReverseHeaders.drop_client_forwarding(parsed.headers) do
-      {:ok, headers} ->
-        ReverseHeaders.log_dropped_forwarding(parsed.headers, reverse)
-        put_request_head(parsed, headers)
+      {:ok, headers, dropped} ->
+        # A key header named as one of the family is not recorded.
+        parsed
+        |> put_request_head(headers)
+        |> Map.put(:dropped_forwarding, ReverseSignIn.strip_key_header(reverse, dropped))
 
       :unchanged ->
         parsed
@@ -3669,6 +3673,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       request_headers: pseudo ++ recorded_request_headers(parsed),
       # `parsed.headers`: the parser's list, lower case already.
       request_names_lower?: true,
+      dropped_request_headers: Map.get(parsed, :dropped_forwarding),
       # Anchor to arrival, not to now: a mock's response delay was already
       # slept by the time this runs, and without these the exchange would be
       # stamped after the sleep and report only the tail.
@@ -12303,6 +12308,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       request_headers: pseudo ++ recorded_request_headers(parsed),
       # `parsed.headers`: the parser's list, lower case already.
       request_names_lower?: true,
+      dropped_request_headers: Map.get(parsed, :dropped_forwarding),
       # Same anchor as the mock path, so both kinds of exchange measure from
       # the same instant rather than from wherever their recording happened
       # to start.

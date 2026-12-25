@@ -737,6 +737,171 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
     end
   end
 
+  # No step and no upstream sees them, and the monitor still has to answer
+  # who sent `X-Original-URL: /admin`: the exchange records them apart
+  # (`http_exchanges.dropped_request_headers`), whatever became of it.
+  describe "the recording of the forwarding headers a site dropped" do
+    # The recorder's processes write through `TrafficRepo`.
+    @describetag :use_traffic_repo
+
+    @dropped %{"x-forwarded-prefix" => "//evil.example", "x-original-url" => "/admin"}
+
+    defp spoofed(ctx, extra \\ []) do
+      [
+        {"Host", ctx.host},
+        {"X-Forwarded-Prefix", "//evil.example"},
+        {"X-Original-URL", "/admin"},
+        {"X-Kept", "1"}
+      ] ++ extra
+    end
+
+    defp refute_recorded_as_sent(headers) do
+      names = for {name, _value} <- headers || %{}, do: String.downcase(name)
+      refute "x-forwarded-prefix" in names
+      refute "x-original-url" in names
+    end
+
+    test "a request no pipeline changed", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/dropped-plain", spoofed(ctx))
+
+      row = await_recorded_exchange(ctx.tenant.id, "/dropped-plain")
+
+      assert row.dropped_request_headers == @dropped
+      refute_recorded_as_sent(row.request_headers)
+      # No pipeline changed the head: the drop alone leaves no original.
+      assert row.original_request == nil
+    end
+
+    test "a header sent twice is recorded as a request header sent twice is", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(
+                 ctx.http_port,
+                 "GET",
+                 "/dropped-twice",
+                 spoofed(ctx, [{"x-original-url", "/internal"}])
+               )
+
+      row = await_recorded_exchange(ctx.tenant.id, "/dropped-twice")
+      assert row.dropped_request_headers["x-original-url"] == "/admin, /internal"
+    end
+
+    test "a request a step changed: the head before the pipelines is without them", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "prefix for the upstream",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        continue: true,
+        on_receive: [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "to" => %{"in" => "request_headers", "name" => "X-Forwarded-Prefix"},
+                  "value" => "/shop"
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        path = "/dropped-step-#{System.unique_integer([:positive])}"
+        assert {:ok, %{status: 200}} = h1_request(ctx.http_port, "GET", path, spoofed(ctx))
+
+        row = await_recorded_exchange(ctx.tenant.id, path)
+
+        assert row.dropped_request_headers == @dropped
+        # The step's own header is the forwarded one.
+        assert header_value(Map.to_list(row.request_headers), "x-forwarded-prefix") == "/shop"
+        assert %{"headers" => original} = row.original_request
+        refute_recorded_as_sent(original)
+      end)
+    end
+
+    test "a request a pipeline answered", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answer",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        on_receive: [
+          %{
+            "plugin" => "respond",
+            "settings" => %{"status" => 418, "body" => "short", "content_type" => "text/plain"}
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert_eventually(fn ->
+        path = "/dropped-answered-#{System.unique_integer([:positive])}"
+        assert {:ok, %{status: 418}} = h1_request(ctx.http_port, "GET", path, spoofed(ctx))
+
+        row = await_recorded_exchange(ctx.tenant.id, path)
+        assert row.status == 418
+        assert row.dropped_request_headers == @dropped
+        refute_recorded_as_sent(row.request_headers)
+      end)
+
+      assert upstream_requests(ctx.upstream) == []
+    end
+
+    test "a request the door refused", ctx do
+      assert {:ok, %{status: 508}} =
+               h1_request(
+                 ctx.http_port,
+                 "GET",
+                 "/dropped-refused",
+                 spoofed(ctx, [{"Alternera-Hops", "8"}])
+               )
+
+      row = await_recorded_exchange(ctx.tenant.id, "/dropped-refused")
+      assert row.status == 508
+      assert row.dropped_request_headers == @dropped
+      refute_recorded_as_sent(row.request_headers)
+    end
+
+    # A key header named as one of the family leaves with it, before
+    # sign-in reads it, and is not stored with the rest.
+    test "the site's API key header is never among them", ctx do
+      update_reverse_site!(ctx.site, %{api_key_header: "x-forwarded-key"})
+      refresh_site_cache()
+
+      assert {:ok, %{status: 200}} =
+               h1_request(
+                 ctx.http_port,
+                 "GET",
+                 "/dropped-key",
+                 spoofed(ctx, [{"X-Forwarded-Key", "secret-key"}])
+               )
+
+      row = await_recorded_exchange(ctx.tenant.id, "/dropped-key")
+      assert row.dropped_request_headers == @dropped
+      refute inspect(row) =~ "secret-key"
+    end
+
+    test "a site that does not state the forwarded headers drops and records none", ctx do
+      update_reverse_site!(ctx.site, %{forward_headers: false})
+      refresh_site_cache()
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/dropped-off", spoofed(ctx))
+
+      row = await_recorded_exchange(ctx.tenant.id, "/dropped-off")
+      assert row.dropped_request_headers == nil
+      assert header_value(Map.to_list(row.request_headers), "x-original-url") == "/admin"
+    end
+  end
+
   # A step's `X-Authenticated-Client` and a client's `X_Authenticated_Client`
   # are one variable to an upstream that maps headers CGI-style.
   describe "a header's `_` and `.` twins" do
