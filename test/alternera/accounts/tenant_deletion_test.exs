@@ -129,89 +129,43 @@ defmodule Alternera.Accounts.TenantDeletionTest do
     end
   end
 
-  describe "purge_rows/1" do
-    test "deletes the rows neither a cascade nor a blocker covers, including global-default-partition rows" do
+  describe "purge_rows/1 and purge_unlinked_rows/1" do
+    test "delete a row in every purged table, and global-default-partition rows" do
       tenant = create_tenant()
       other = create_tenant()
-      tenant_bin = Ecto.UUID.dump!(tenant.id)
-      now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+      tables = TenantDeletion.purged_tables()
 
-      # scenario + execution, reverse site + hostname (FK parents are blockers,
-      # children are purged)
-      seed_blocker!(:scenarios, tenant.id)
-
-      %{rows: [[scenario_id]]} =
-        Repo.query!("SELECT id FROM scenarios WHERE tenant_id = $1", [tenant_bin])
-
-      seed_row!("scenario_executions", tenant.id, %{
-        "execution_result" => "passed",
-        "started_at" => now,
-        "scenario_id" => scenario_id
-      })
-
-      seed_blocker!(:reverse_sites, tenant.id)
-
-      %{rows: [[site_id]]} =
-        Repo.query!("SELECT id FROM reverse_sites WHERE tenant_id = $1", [tenant_bin])
-
-      seed_row!("reverse_site_hostnames", tenant.id, %{
-        "hostname" => "h-#{System.unique_integer([:positive])}.example",
-        "reverse_site_id" => site_id
-      })
-
-      seed_row!("cleanup_stats", tenant.id, %{"cleanup_date" => Date.utc_today()})
-
-      seed_row!("pipeline_metric_snapshots", tenant.id, %{
-        "pipeline_id" => Ecto.UUID.dump!(Ecto.UUID.generate()),
-        "node" => "test@127.0.0.1",
-        "snapshot_at" => DateTime.utc_now()
-      })
-
-      for table <- ~w(pipelines_versions tests_versions) do
-        seed_row!(table, tenant.id, %{
-          "version_action_type" => "create",
-          "version_action_name" => "create",
-          "version_source_id" => Ecto.UUID.dump!(Ecto.UUID.generate())
-        })
-      end
+      for table <- tables, id <- [tenant.id, other.id], do: seed_purged!(table, id)
 
       # Creating the tenant already wrote a tenants_versions row.
       assert count("tenants_versions", tenant.id, "version_source_id") >= 1
 
-      # No tenant partition exists under the sandbox, so this lands in the
+      # No tenant partition exists under the sandbox, so these land in the
       # global default partition of http_exchanges.
-      Repo.query!(
-        "INSERT INTO http_exchanges (tenant_id, method, url) VALUES ($1, 'GET', 'http://x/')",
-        [tenant_bin]
-      )
-
-      Repo.query!(
-        "INSERT INTO http_exchanges (tenant_id, method, url) VALUES ($1, 'GET', 'http://y/')",
-        [Ecto.UUID.dump!(other.id)]
-      )
+      for id <- [tenant.id, other.id] do
+        Repo.query!(
+          "INSERT INTO http_exchanges (tenant_id, method, url) VALUES ($1, 'GET', 'http://x/')",
+          [Ecto.UUID.dump!(id)]
+        )
+      end
 
       default = Naming.default_partition(:http_exchanges)
       assert count(default, tenant.id) == 1
 
-      assert {:ok, purged} = TenantDeletion.purge_rows(tenant.id)
+      assert {:ok, before} = TenantDeletion.purge_rows(tenant.id)
+      assert {:ok, unlinked} = TenantDeletion.purge_unlinked_rows(tenant.id)
+      purged = Map.merge(before, unlinked)
 
-      assert purged["scenario_executions"] == 1
-      assert purged["reverse_site_hostnames"] == 1
-      assert purged["cleanup_stats"] == 1
-      assert purged["pipelines_versions"] == 1
-      assert purged["tests_versions"] == 1
-      assert purged["pipeline_metric_snapshots"] == 1
-      assert purged["tenants_versions"] >= 1
-      assert purged[default] == 1
-
-      for table <-
-            ~w(scenario_executions reverse_site_hostnames cleanup_stats pipelines_versions tests_versions pipeline_metric_snapshots) do
+      for table <- tables do
+        assert purged[table] == 1, table
         assert count(table, tenant.id) == 0, table
+        assert count(table, other.id) == 1, table
       end
 
+      assert purged["tenants_versions"] >= 1
+      assert purged[default] == 1
       assert count("tenants_versions", tenant.id, "version_source_id") == 0
       assert count(default, tenant.id) == 0
-      # The other tenant's misrouted row is untouched.
       assert count(default, other.id) == 1
 
       # Blocker parents were deliberately left alone.
@@ -233,5 +187,76 @@ defmodule Alternera.Accounts.TenantDeletionTest do
       assert {:ok, _} = TenantDeletion.purge_rows(tenant.id)
       assert count("http_exchanges", tenant.id) == 1
     end
+  end
+
+  # A new table with a tenant_id must say what a tenant's deletion does with
+  # it. Nothing else notices: the destroy succeeds and leaves the rows.
+  describe "every public table with a tenant_id" do
+    test "is purged, partitioned, a blocker, kept on purpose or cascaded by a foreign key" do
+      listed =
+        TenantDeletion.purged_tables() ++
+          TenantDeletion.blocker_tables() ++
+          TenantDeletion.kept_tables() ++
+          Enum.map(Naming.table_types(), &Naming.parent_table/1)
+
+      # Empty once the tenant row goes, so what cascades from them goes too.
+      emptied = MapSet.new(["tenants" | TenantDeletion.blocker_tables()])
+      uncovered = (tenant_tables() -- listed) -- cascaded(emptied)
+
+      assert uncovered == [],
+             "a deleted tenant leaves its rows in #{Enum.join(uncovered, ", ")}: give the table a " <>
+               "foreign key to tenants with ON DELETE CASCADE, or list it in " <>
+               "Alternera.Accounts.TenantDeletion (see its moduledoc)"
+    end
+
+    test "the lists name only tables that exist" do
+      listed =
+        TenantDeletion.purged_tables() ++
+          TenantDeletion.blocker_tables() ++ TenantDeletion.kept_tables()
+
+      assert listed -- tenant_tables() == []
+    end
+  end
+
+  defp tenant_tables do
+    %{rows: rows} =
+      Repo.query!("""
+      SELECT c.relname::text
+      FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped
+      WHERE c.relnamespace = 'public'::regnamespace
+        AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+      ORDER BY 1
+      """)
+
+    List.flatten(rows)
+  end
+
+  # Tables whose every row for the tenant goes by ON DELETE CASCADE: through
+  # tenant_id itself, or through a NOT NULL key to a table that is emptied.
+  defp cascaded(emptied) do
+    %{rows: rows} =
+      Repo.query!("""
+      SELECT c.relname::text, p.relname::text
+      FROM pg_constraint f
+      JOIN pg_class c ON c.oid = f.conrelid
+      JOIN pg_class p ON p.oid = f.confrelid
+      WHERE f.contype = 'f' AND f.confdeltype = 'c'
+        AND c.relnamespace = 'public'::regnamespace
+        AND (
+          (p.relname = 'tenants' AND f.conkey = ARRAY[(
+            SELECT attnum FROM pg_attribute WHERE attrelid = c.oid AND attname = 'tenant_id')])
+          OR (p.relname <> 'tenants' AND NOT EXISTS (
+            SELECT 1 FROM pg_attribute a
+            WHERE a.attrelid = c.oid AND a.attnum = ANY (f.conkey) AND NOT a.attnotnull))
+        )
+      """)
+
+    follow(rows, emptied)
+  end
+
+  defp follow(edges, reached) do
+    next = for [child, parent] <- edges, parent in reached, into: reached, do: child
+    if next == reached, do: MapSet.to_list(reached), else: follow(edges, next)
   end
 end

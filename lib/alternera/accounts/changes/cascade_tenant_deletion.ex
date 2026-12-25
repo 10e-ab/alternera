@@ -14,11 +14,15 @@ defmodule Alternera.Accounts.Changes.CascadeTenantDeletion do
       arrive afterwards are swept from the global default partitions by
       `PartitionMaintenanceWorker`.
     * `before_action` (inside the transaction): remember the client ids
-      (the FK cascade deletes the rows), and purge every row that neither a
-      cascade nor a blocker covers. The blocker check itself runs as
-      `TenantDeletable`'s own before_action hook, registered first, so it
-      still guards the purge from inside the transaction.
+      (the FK cascade deletes the rows), and purge the rows that would
+      refuse the delete (`TenantDeletion.purge_rows/1`). The blocker check
+      itself runs as `TenantDeletable`'s own before_action hook, registered
+      first, so it still guards the purge from inside the transaction.
     * The tenant row delete then fires the DB cascades.
+    * `after_action` (still inside the transaction): purge the rows no
+      foreign key ties to the tenant, version rows above all
+      (`TenantDeletion.purge_unlinked_rows/1`, which says why this waits
+      for the cascades).
     * `after_transaction` on success: drop the tenant's partitions, remove
       its files, evict caches, cancel pending jobs. Partition DDL is done
       AFTER commit on purpose — inside the transaction every `DROP` would
@@ -52,22 +56,27 @@ defmodule Alternera.Accounts.Changes.CascadeTenantDeletion do
             purged: purged
           })
 
-        {:error, {table, reason}} ->
+        {:error, failure} ->
           # An error (never a raise): an exception here would propagate out of
           # `Ash.destroy/2` instead of being returned to the caller.
-          Ash.Changeset.add_error(
-            changeset,
-            InvalidChanges.exception(
-              message:
-                "could not purge #{table} for this tenant (#{inspect(reason)}); nothing was deleted"
-            )
-          )
+          Ash.Changeset.add_error(changeset, purge_error(failure))
+      end
+    end)
+    |> Ash.Changeset.after_action(fn _changeset, tenant ->
+      case TenantDeletion.purge_unlinked_rows(tenant.id) do
+        # On the record: `after_transaction` does not see a context set here.
+        {:ok, purged} -> {:ok, Ash.Resource.put_metadata(tenant, :purged, purged)}
+        {:error, failure} -> {:error, purge_error(failure)}
       end
     end)
     |> Ash.Changeset.after_transaction(fn changeset, result ->
       case result do
-        {:ok, _} = ok ->
-          info = Map.get(changeset.context, :tenant_deletion, %{})
+        {:ok, tenant} = ok ->
+          info =
+            changeset.context
+            |> Map.get(:tenant_deletion, %{client_ids: [], purged: %{}})
+            |> Map.update!(:purged, &Map.merge(&1, tenant.__metadata__[:purged] || %{}))
+
           TenantDeletion.finalize(changeset.data.id, info, actor)
           ok
 
@@ -75,5 +84,12 @@ defmodule Alternera.Accounts.Changes.CascadeTenantDeletion do
           other
       end
     end)
+  end
+
+  defp purge_error({table, reason}) do
+    InvalidChanges.exception(
+      message:
+        "could not purge #{table} for this tenant (#{inspect(reason)}); nothing was deleted"
+    )
   end
 end

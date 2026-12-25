@@ -495,7 +495,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTerminationTest do
         :gen_tcp.close(client)
 
         row = fetch_row(spy_tenant.id)
-        finish(task)
+        # Awaited, not `finish/1`: the warning is logged after the row is
+        # recorded, and killing the forwarder on the row could come between.
+        Task.await(task, 5_000)
         row
       end)
 

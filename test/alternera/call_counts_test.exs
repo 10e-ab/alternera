@@ -10,8 +10,9 @@ defmodule Alternera.CallCountsTest do
 
   alias Alternera.Alerts.{Live, Settings}
   alias Alternera.CallCounts
-  alias Alternera.Landscape.Systems
+  alias Alternera.Landscape.{Matcher, Systems}
   alias Alternera.Proxy.Streaming.Recording
+  alias Alternera.TenantDeletionFixtures
   alias Alternera.TestHelpers
   alias Alternera.Testing.Environment
 
@@ -294,9 +295,19 @@ defmodule Alternera.CallCountsTest do
     assert counts == %{}
   end
 
-  test "a finished minute is written to the database", ctx do
+  # One test, because a flush moves the node's one "written through" mark: a
+  # second flush of the same minutes would write nothing.
+  test "a finished minute is written to the database, but not for a deleted tenant", ctx do
     :ok = Live.refresh(ctx.tenant.id)
     CallCounts.count(ctx.tenant.id, "https://api.erp.example/x", fn -> %{} end, 502, 12_000)
+
+    gone = Ecto.UUID.generate()
+    on_exit(fn -> CallCounts.put_live(gone, nil) end)
+    index = [] |> Systems.matcher_of() |> Matcher.ranked_index()
+    CallCounts.put_live(gone, %{index: index, rules: %{}, apis: %{}})
+    CallCounts.count(gone, "https://api.erp.example/x", fn -> %{} end, 502, 12_000)
+    assert {counts, _} = CallCounts.rows(gone, since())
+    assert counts != %{}
 
     assert Live.flush(CallCounts.minute_now() + 3) >= 1
 
@@ -308,6 +319,7 @@ defmodule Alternera.CallCountsTest do
 
     assert {calls, s5xx} == {1, 1}
     assert Enum.sum(latency) == 1
+    assert TenantDeletionFixtures.count("alert_call_minutes", gone) == 0
   end
 
   test "hosts and ports from a URL or an authority" do

@@ -169,8 +169,9 @@ defmodule Alternera.Alerts.Live do
 
   @doc """
   Writes this node's minutes that are over to `alert_call_minutes`, up to
-  `now_minute - 2`, and drops what is too old to keep in memory. Returns
-  how many rows were written.
+  `now_minute - 2`, and drops what is too old to keep in memory. Minutes of
+  a tenant that no longer exists are left out. Returns how many rows were
+  written.
   """
   def flush(now_minute \\ CallCounts.minute_now()) do
     to = now_minute - 2
@@ -178,16 +179,7 @@ defmodule Alternera.Alerts.Live do
 
     written =
       if from <= to do
-        rows = Enum.map(CallCounts.minutes(from, to), &row/1)
-
-        written =
-          rows
-          |> Enum.chunk_every(1000)
-          |> Enum.reduce(0, fn chunk, acc ->
-            {n, _} = Repo.insert_all("alert_call_minutes", chunk)
-            acc + n
-          end)
-
+        written = write(CallCounts.minutes(from, to))
         CallCounts.put_flushed_through(to)
         written
       else
@@ -203,6 +195,36 @@ defmodule Alternera.Alerts.Live do
       )
 
       0
+  end
+
+  # The table has no foreign key to `tenants`, and a tenant can be deleted
+  # while its last minutes are still in memory: writing them would leave rows
+  # behind it. The lock is the one a foreign key would take: a delete under
+  # way is waited for and its tenant left out, and a later one waits for these
+  # rows and purges them. A failure raises, so `flush/1` keeps the minutes.
+  defp write([]), do: 0
+
+  defp write(minutes) do
+    ids = minutes |> Enum.map(& &1.tenant) |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
+
+    {:ok, written} =
+      Repo.transaction(fn ->
+        %{rows: rows} =
+          Repo.query!("SELECT id FROM tenants WHERE id = ANY($1) FOR KEY SHARE", [ids])
+
+        existing = MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
+
+        minutes
+        |> Enum.filter(&(&1.tenant in existing))
+        |> Enum.map(&row/1)
+        |> Enum.chunk_every(1000)
+        |> Enum.reduce(0, fn chunk, acc ->
+          {n, _} = Repo.insert_all("alert_call_minutes", chunk)
+          acc + n
+        end)
+      end)
+
+    written
   end
 
   defp row(m) do

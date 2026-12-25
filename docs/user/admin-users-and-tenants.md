@@ -280,7 +280,7 @@ first":
 Remove those first. Deleting the
 tenant also removes its clients and their IP addresses,
 memberships, all recorded traffic (its partitions are dropped), version
-history, notifications, rate-limit state, compiled pipeline modules,
+history, call counts, notifications, rate-limit state, compiled pipeline modules,
 stored body files, leftover SSL files on disk and pending background
 jobs. User accounts are never touched.
 

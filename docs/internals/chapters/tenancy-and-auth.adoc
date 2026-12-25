@@ -1829,8 +1829,18 @@ after the transaction commits, never inside it, because a `DROP` there
 would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's
 traffic would stall behind one deletion; rows in the default partitions
-deleted), notifications, compiled modules,
-body files and pending jobs. Users, the Observatory tables and the Oban
+deleted), notifications, compiled modules, version rows,
+body files and pending jobs. The tables no foreign key ties to the tenant
+(`@unlinked_purge_tables`: the paper-trail versions,
+`pipeline_metric_snapshots`, `alert_call_minutes`) and the tenant's own
+versions are purged in the same transaction but after the tenant row is
+deleted, by `purge_unlinked_rows/1`: an update of a child row locks nothing
+an earlier purge waits for, so its version could commit behind it, while the
+cascade waits for the child row itself. `proxy_client_certificate_tombstones`
+is the one table whose rows are kept (`kept_tables/0`).
+`tenant_deletion_test.exs` reads the database's catalogue and fails on a
+table with a `tenant_id` that is neither listed there, partitioned nor
+cascaded. Users, the Observatory tables and the Oban
 history are never touched. The admin UI, the MCP tool and the JSON:API
 route all run the same code.
 
