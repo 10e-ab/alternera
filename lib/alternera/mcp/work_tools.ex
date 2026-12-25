@@ -354,12 +354,12 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :plan_request, :map do
-      description "The builder's plan of a request: check sections, add flows, set the estimate and decisions, and the scenarios it changes in its spec with what proves each. Tenant admin, developer or builder; the requester may change the scenarios."
+      description "The builder's plan of a request: check sections, add flows, set the estimate and decisions, and the scenarios it changes in its spec with their proof. Tenant admin, developer or builder; the requester may change scenarios."
 
       argument :request, :string, allow_nil?: false, description: "The request's id"
 
       argument :checked, {:array, :string},
-        description: "Sections that look right: request, systems, features, technical, files"
+        description: "Sections checked: request, systems, features, technical, files"
 
       argument :flows, {:array, :map}, description: "As update_request's flows"
 
@@ -374,7 +374,7 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :scenarios, {:array, :map},
         description:
-          "What the request changes in its spec's scenarios, written to the spec when built. " <>
+          "What the request changes in its spec's scenarios, written there when built. " <>
             "Each: {kind: added | reworded | removed, scenario (the spec scenario's id, for reworded " <>
             "and removed), feature (the spec's or a new one; an added one without it stops the " <>
             "build), text (one sentence), given, then (lists), when, question, why, tests (ids of " <>
