@@ -40,6 +40,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
   alias Alternera.Pipelines.ApiDefinitionRelease
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiExamples
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
@@ -171,6 +172,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
         {:error, "there is no such API definition"}
 
       {:error, error} ->
+        ReadFailures.note("API definition", error)
+
         Logger.error(
           "Failed to read API definition #{definition_id} of tenant #{tenant_id} to release " <>
             "it: #{inspect(error)}"
@@ -555,6 +558,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
          end)}
 
       {:error, error} ->
+        ReadFailures.note("the API definition releases", error)
+
         Logger.error(
           "Failed to read the API definition releases of tenant #{tenant_id}: " <>
             inspect(error)
@@ -669,6 +674,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
         {:ok, nil}
 
       {:error, error} ->
+        ReadFailures.note("the active release", error)
+
         Logger.error(
           "Failed to read the active release of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -714,6 +721,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
         {:error, "the release is gone"}
 
       {:error, error} ->
+        ReadFailures.note("API definition release", error)
+
         Logger.error(
           "Failed to read API definition release #{id} of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -741,6 +750,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
         :error
 
       {:error, error} ->
+        ReadFailures.note("schema", error)
+
         Logger.error(
           "Failed to read schema #{name} of release #{release_id} of tenant #{tenant_id}: " <>
             inspect(error)
@@ -776,6 +787,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
         {:ok, Enum.sort_by(releases, &Semver.sort_key(&1.version), :desc)}
 
       {:error, error} ->
+        ReadFailures.note("the releases of API definition", error)
+
         Logger.error(
           "Failed to list the releases of API definition #{definition_id} of tenant " <>
             "#{tenant_id}: #{inspect(error)}"

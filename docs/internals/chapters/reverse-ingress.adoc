@@ -409,11 +409,35 @@ for `-` in any case (`X_Forwarded_For`, `X.Real.IP`:
 `ReverseHeaders.forwarded_twin?/1`), on every protocol and on the
 WebSocket handshake: both bytes are legal in a field name, and an upstream
 that hands headers to its application as CGI variables
-(`HTTP_X_FORWARDED_FOR`) reads a twin and the proxy's header as one. Other
-`X-Forwarded-*` names (`-Port`, `-Prefix`), `X-Original-URL` and the
-underscore twins of other headers pass as they arrived. These
+(`HTTP_X_FORWARDED_FOR`) reads a twin and the proxy's header as one. These
 run after the pipelines, so a pipeline cannot set any of the five names
-on such a site. The proxy has no notion of a trusted hop in front of the reverse
+on such a site.
+
+The rest of the family is the client's to lose and a pipeline's to set.
+Every other `X-Forwarded-*` name (`-Port`, `-Prefix`, `-Scheme`),
+`X-Original-URL`, `X-Original-Host` and `X-Rewrite-URL`, and their `_`
+and `.` twins (`ReverseHeaders.client_forwarding?/1`), leave the request
+where the door admits it, before sign-in and before the pipelines
+(`drop_client_forwarding/2` in `H1PoolForwarder.forward_admitted_request/2`
+and in `H2HolderCodec.sign_in_stream/5`): an upstream framework that
+builds links or routes from one of them would otherwise take the client's
+word. The pipelines never see the client's copy, and one a step sets
+reaches the upstream. Neither does the recording, which shows the request
+as the door admitted it; the names dropped, the site and the client's
+address are logged at info (`ReverseHeaders.log_dropped_forwarding/2`).
+
+A twin of any other header is dropped only where it shadows something,
+on the way out, after the pipelines and whatever `forward_headers` says
+(`ReverseHeaders.shadowing_twins/1`):
+a name with `_` or `.` whose `-` form is `Content-Length` or
+`Transfer-Encoding`, or is another name of the same head. So a client's
+`X_Authenticated_Client` is gone when a step set
+`X-Authenticated-Client`, and a `Content_Length` never reaches an
+upstream that would read it as the length. A twin whose `-` form is not
+in the head passes as it arrived: a pipeline that sets an identity header
+only on some requests leaves the client's twin on the others, and an
+upstream that reads headers as CGI variables should be given the header
+on every request, empty where there is nothing to say. The proxy has no notion of a trusted hop in front of the reverse
 door: a site that sits behind another proxy and needs that proxy's chain
 turns `forward_headers` off, which leaves every one of these headers as it
 arrived and adds none. Client-supplied values are never used for

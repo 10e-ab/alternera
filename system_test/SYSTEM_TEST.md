@@ -282,7 +282,7 @@ iex -S mix phx.server
 
 3. Refresh auth cache (if server was already running):
    ```bash
-   elixir --name debug@127.0.0.1 --cookie alternera_secret \
+   elixir --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
      -e ':rpc.call(:"alternera@127.0.0.1", Alternera.Proxy.Authenticator, :init_cache, [])'
    ```
 

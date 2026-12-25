@@ -188,6 +188,22 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
       assert head_values(head, "x.forwarded.proto") == []
       assert head_values(head, "x_real_ip") == []
       assert head_values(head, "x_kept") == ["1"]
+    end
+
+    test "the client's other forwarding headers and a header's twin never reach the upstream",
+         ctx do
+      head =
+        ws_upgrade_head(ctx, [
+          {"X-Forwarded-Prefix", "//evil.example"},
+          {"X-Original-URL", "/admin"},
+          {"X-Tenant", "a"},
+          {"X_Tenant", "b"}
+        ])
+
+      assert head_values(head, "x-forwarded-prefix") == []
+      assert head_values(head, "x-original-url") == []
+      assert head_values(head, "x-tenant") == ["a"]
+      assert head_values(head, "x_tenant") == []
       assert head_values(head, "x-forwarded-for") == ["127.0.0.1"]
     end
 
@@ -268,6 +284,81 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
       RP.set_reverse_site_enabled!(ctx.site, false)
 
       assert closed_within?(sock, 8_000)
+    end
+  end
+
+  # A request signs in each time; a WebSocket signs in once, at its handshake.
+  # Removing the key or switching the client off refused the next handshake
+  # and left the open session relaying.
+  describe "a client that signed in to a WebSocket" do
+    setup ctx do
+      Alternera.SecureIngressTestHelpers.start_forward_proxy!()
+
+      site = RP.update_reverse_site!(ctx.site, %{sign_in: :required})
+
+      client =
+        create_client(ctx.tenant, %{auth_methods: [:api_key], reverse_site_ids: [site.id]})
+
+      %{site: site, client: client}
+    end
+
+    defp mint_key_record!(client, tenant) do
+      record =
+        Alternera.Accounts.ClientApiKey
+        |> Ash.Changeset.for_create(:create, %{
+          client_id: client.id,
+          tenant_id: tenant.id,
+          name: "test key"
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {record.__metadata__.plaintext_key, record}
+    end
+
+    defp signed_in_session(ctx, key) do
+      {:ok, sock} =
+        :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+      upgrade =
+        "GET /ws/live HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Authorization: Bearer #{key}\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+
+      :ok = :gen_tcp.send(sock, upgrade)
+      {:ok, head, _buf} = read_head_keep_rest(sock, 5_000)
+      assert head =~ "HTTP/1.1 101"
+      sock
+    end
+
+    test "has the session closed when its key is removed", ctx do
+      {key, record} = mint_key_record!(ctx.client, ctx.tenant)
+      sock = signed_in_session(ctx, key)
+
+      Ash.destroy!(record, authorize?: false)
+
+      assert closed_within?(sock, 8_000)
+    end
+
+    test "has the session closed when the client is switched off", ctx do
+      {key, _record} = mint_key_record!(ctx.client, ctx.tenant)
+      sock = signed_in_session(ctx, key)
+
+      Ash.update!(ctx.client, %{active: false}, authorize?: false)
+
+      assert closed_within?(sock, 8_000)
+    end
+
+    test "keeps the session when the client gets another key", ctx do
+      {key, _record} = mint_key_record!(ctx.client, ctx.tenant)
+      sock = signed_in_session(ctx, key)
+
+      mint_key_record!(ctx.client, ctx.tenant)
+
+      refute closed_within?(sock, 1_000)
     end
   end
 

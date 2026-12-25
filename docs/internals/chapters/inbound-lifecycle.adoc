@@ -974,7 +974,30 @@ followed by `close_disabled_tenants/0`. A companion table,
 `:proxy_connection_tenants`, holds `{conn_id, pid, tenant_id}` for every
 connection whose identity has resolved, and is deleted wherever the
 connection's row is; it is what lets disabling a tenant close that
-tenant's connections (<<tenancy-and-auth>>).
+tenant's connections (<<tenancy-and-auth>>). Two more of the same shape
+hang off the row: `:proxy_connection_sites` for a reverse connection's
+site, and `:proxy_connection_clients`, `{conn_id, pid, client_id}`, for a
+connection whose client was resolved once and is not asked again
+(`set_client/2`, `tag_current_client/1`). That is a forward connection,
+tagged where its streaming forwarder starts (`H1PoolForwarder`), where
+`Http2Handler` hands it to the HTTP/2 codec and where `Connect` takes a
+`CONNECT`; and a WebSocket session at either door, tagged in
+`WebSocketUpgrade.upgrade_and_relay/2` before the upstream is dialed, so
+that a change made while the handshake is in flight reaches it. A plain
+request at a reverse site signs in each time and is not tagged. An
+update or a removal of a client, or of one of its API keys, reserved
+addresses or JWT subjects (`Accounts.Changes.InvalidateClientAuthCache`,
+through `Accounts.Hooks.client_access_changed/1`), calls
+`close_client_connections/2` on this node and casts it to every connected
+one: each tagged connection gets the signal `close_tenant/2` gives it,
+and its handler is killed after 5 s if it is still there. The hook knows
+that something changed, not which credential a connection signed in
+with, so a connection whose client may still sign in is closed too and
+the client connects again; a credential that was added closes nothing. A
+write made inside a surrounding transaction runs the hook before the
+commit, so it closes a second time 5 s later
+(`AccountsHooks.client_access_changed/1`). There is no maximum age for a
+connection.
 It is not only a backstop for rows whose handler died: any row whose
 `last_activity` is older than `connection_idle_timeout_s` (300 by default)
 has its handler killed with `Process.exit(pid, :timeout)` and its row

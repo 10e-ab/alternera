@@ -257,7 +257,7 @@ This allows you to:
 
 Connect with a remote shell (recommended):
 ```bash
-iex --name debug@127.0.0.1 --cookie alternera_secret --remsh alternera@127.0.0.1
+iex --name debug@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" --remsh alternera@127.0.0.1
 ```
 
 This gives you a shell directly on the running node where you can run:

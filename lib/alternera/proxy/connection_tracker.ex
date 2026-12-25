@@ -44,6 +44,19 @@ defmodule Alternera.Proxy.ConnectionTracker do
   or deleted drops out of the vhost table, which refuses new connections,
   and a site whose sign-in settings changed has a new policy; this is what
   reaches the connections already pinned to the old one.
+
+  ## Client tags
+
+  A connection whose client was resolved once and is not asked again is
+  tagged with it in a third companion table, `{conn_id, pid, client_id}`
+  (`set_client/2`, `tag_current_client/1`): a forward connection, whose
+  streaming forwarder, HTTP/2 codec or CONNECT tunnel carries the identity
+  it started with, and a WebSocket session at either door, which signed in
+  at its handshake. A plain request at a reverse site signs in each time
+  and needs no tag. The table exists for `close_client_connections/2`: a
+  change to a client or to one of its credentials drops its cached
+  sign-ins, and this is what reaches the connections that signed in before
+  the change.
   """
 
   require Logger
@@ -55,6 +68,8 @@ defmodule Alternera.Proxy.ConnectionTracker do
   @table :proxy_connections
   @tenant_table :proxy_connection_tenants
   @site_table :proxy_connection_sites
+  @client_table :proxy_connection_clients
+  @tag_tables [@tenant_table, @site_table, @client_table]
   # How long `close_tenant/2` lets an HTTP/2 GOAWAY or a WebSocket
   # Close(1001) drain before the connection is killed outright.
   @tenant_close_grace_ms 5_000
@@ -84,7 +99,7 @@ defmodule Alternera.Proxy.ConnectionTracker do
       :ets.new(@table, [:named_table, :public, :set, {:write_concurrency, true}])
     end
 
-    for table <- [@tenant_table, @site_table], :ets.info(table, :name) == :undefined do
+    for table <- @tag_tables, :ets.info(table, :name) == :undefined do
       :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}])
     end
 
@@ -299,7 +314,7 @@ defmodule Alternera.Proxy.ConnectionTracker do
   @spec cleanup_by_pid(pid()) :: true
   def cleanup_by_pid(pid) do
     if table_exists?() do
-      for table <- [@tenant_table, @site_table], tag_table_exists?(table) do
+      for table <- @tag_tables, tag_table_exists?(table) do
         :ets.match_delete(table, {:_, pid, :_})
       end
 
@@ -465,6 +480,75 @@ defmodule Alternera.Proxy.ConnectionTracker do
     end
   end
 
+  @doc """
+  Tags a connection with the client it serves without asking again. A
+  `nil` client (nobody signed in), a `nil` or unknown connection, or a
+  missing table is a no-op.
+  """
+  @spec set_client(term(), String.t() | nil) :: true
+  def set_client(_conn_id, nil), do: true
+  def set_client(nil, _client_id), do: true
+
+  def set_client(conn_id, client_id) when is_binary(client_id) do
+    cond do
+      # A node that runs no forward listener tracks no connections.
+      not tag_table_exists?(@client_table) ->
+        true
+
+      # A keep-alive connection is tagged again for every request.
+      match?([{_, _, ^client_id}], :ets.lookup(@client_table, conn_id)) ->
+        true
+
+      true ->
+        case :ets.lookup(@table, conn_id) do
+          [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
+            :ets.insert(@client_table, {conn_id, pid, client_id})
+
+          [] ->
+            Logger.debug(
+              "[ConnectionTracker] no row for #{inspect(conn_id)}; client #{client_id} " <>
+                "not tagged, so a change to it will not close this connection"
+            )
+
+            true
+        end
+    end
+  end
+
+  @doc """
+  `set_client/2` for the calling handler, whose connection id every door
+  stamps into Logger metadata as `:con_id`.
+  """
+  @spec tag_current_client(String.t() | nil) :: true
+  def tag_current_client(client_id), do: set_client(Logger.metadata()[:con_id], client_id)
+
+  @doc """
+  Closes every connection on this node tagged with `client_id`
+  (`set_client/2`), as `close_tenant/2` closes a tenant's. A connection
+  whose client may still sign in is closed too: the caller knows that the
+  client or one of its credentials changed, not which credential a
+  connection signed in with, and a client that is still allowed in
+  connects again.
+
+  Node-local. Returns the number of connections signalled.
+  """
+  @spec close_client_connections(String.t(), non_neg_integer()) :: non_neg_integer()
+  def close_client_connections(client_id, grace_ms \\ @tenant_close_grace_ms)
+      when is_binary(client_id) do
+    rows = tagged_rows(@client_table, client_id)
+
+    if rows != [] do
+      Logger.warning(
+        "[ConnectionTracker] client #{client_id} or a credential of it changed — closing " <>
+          "#{length(rows)} connection(s) that signed in before"
+      )
+
+      close_rows(rows, grace_ms)
+    end
+
+    length(rows)
+  end
+
   defp close_rows(rows, grace_ms) do
     Enum.each(rows, &signal_close/1)
     kill_after_grace(Enum.map(rows, fn {_id, pid, _, _, _} -> pid end), grace_ms)
@@ -557,7 +641,7 @@ defmodule Alternera.Proxy.ConnectionTracker do
     do: table_exists?() and :ets.match(@table, {:_, pid, :_, :_, :_}) != []
 
   defp delete_tags(conn_id) do
-    for table <- [@tenant_table, @site_table], tag_table_exists?(table) do
+    for table <- @tag_tables, tag_table_exists?(table) do
       :ets.delete(table, conn_id)
     end
 

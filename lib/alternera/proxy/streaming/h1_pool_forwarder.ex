@@ -386,6 +386,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           Keyword.get(opts, :upstream_scheme, default_upstream)
       end
 
+    # A forward connection serves every request on it as the client it
+    # started with: a change to that client closes it
+    # (`ConnectionTracker.close_client_connections/2`). A reverse site signs
+    # each request in, and a pipeline's own call is no client's connection.
+    if is_nil(reverse) and is_nil(Keyword.get(opts, :forward_call)) do
+      case Keyword.get(opts, :auth_info) do
+        %{client_id: client_id} -> ConnectionTracker.tag_current_client(client_id)
+        _none -> true
+      end
+    end
+
     # One settings lookup; both timeout fields below start from it. A
     # `:read_timeout_ms` option wins, as `:head_deadline_ms` does (tests).
     read_timeout_ms =
@@ -744,7 +755,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   #
   # A client that goes on is counted against its usage plan
   # (`limited_request/3`) before anything else runs.
+  #
+  # Before any of it, a site that states the forwarded headers drops the
+  # client's word about the rest of that family (`X-Forwarded-Prefix`,
+  # `X-Original-URL`: `ReverseHeaders.client_forwarding?/1`), so no
+  # condition, step or recording reads it and a step may set one itself.
+  # What was dropped is logged (`ReverseHeaders.log_dropped_forwarding/2`).
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
+    parsed = drop_client_forwarding(parsed, reverse)
     hops = Hops.inbound(parsed.headers)
 
     if Hops.loop?(hops),
@@ -756,6 +774,19 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # `forward` bucket (`Proxy.ClientLimits`).
   defp forward_admitted_request(state, parsed),
     do: limited_request(state, parsed, state.client_ip)
+
+  defp drop_client_forwarding(parsed, %{forward_headers: true} = reverse) do
+    case ReverseHeaders.drop_client_forwarding(parsed.headers) do
+      {:ok, headers} ->
+        ReverseHeaders.log_dropped_forwarding(parsed.headers, reverse)
+        put_request_head(parsed, headers)
+
+      :unchanged ->
+        parsed
+    end
+  end
+
+  defp drop_client_forwarding(parsed, _reverse), do: parsed
 
   defp sign_in_request(state, parsed, reverse) do
     state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
@@ -6480,6 +6511,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           |> Enum.split_while(&(&1 != ""))
 
         header_lines
+        |> reverse_drop_shadowing_twins(parsed)
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
         |> reverse_apply_trace_headers(parsed, reverse)
@@ -6525,6 +6557,19 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp reverse_default_port(:https), do: 443
   defp reverse_default_port(_), do: 80
+
+  # A header's `_` or `.` twin (`ReverseHeaders.shadowing_twins/1`) does not
+  # reach a site's upstream beside the header: a step's
+  # `X-Authenticated-Client` and a client's `X_Authenticated_Client` are one
+  # variable to an upstream that maps headers CGI-style. `parsed.headers`
+  # is the block's own list, so the common head costs one scan of its names
+  # and its lines are not read.
+  defp reverse_drop_shadowing_twins(lines, parsed) do
+    case ReverseHeaders.shadowing_twins(parsed.headers) do
+      [] -> lines
+      twins -> Enum.reject(lines, &header_line_named?(&1, twins))
+    end
+  end
 
   # `forward_headers: true` — the proxy states the standard X-Forwarded-*
   # trio itself. What the client sent under those names is unauthenticated
@@ -6636,6 +6681,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp reverse_forwarded_header_list(headers, _state, _parsed, _reverse), do: headers
+
+  # `reverse_drop_shadowing_twins/2` on the bridge's header list (lower-case
+  # names), for any reverse site.
+  defp reverse_twinless_header_list(headers, %{}) do
+    case ReverseHeaders.shadowing_twins(headers) do
+      [] -> headers
+      twins -> Enum.reject(headers, fn {name, _value} -> name in twins end)
+    end
+  end
+
+  defp reverse_twinless_header_list(headers, _reverse), do: headers
 
   # The same two on the H1→H2 bridge's header list (lowercased names), for
   # a reverse site whose upstream speaks HTTP/2.
@@ -7637,6 +7693,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           reserved_headers(state, parsed),
           headers
           |> bridge_connection_headers(parsed)
+          |> reverse_twinless_header_list(Map.get(state, :reverse))
           |> reverse_forwarded_header_list(state, parsed, Map.get(state, :reverse))
           |> reverse_trace_header_list(parsed, Map.get(state, :reverse))
         ),

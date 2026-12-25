@@ -2,7 +2,7 @@
 # optionally, by return value. For answering "does this path ever run, and who
 # calls it?" on a running server instead of inferring it from a log line:
 #
-#     elixir --name "trace_$$@127.0.0.1" --cookie alternera_secret \
+#     elixir --name "trace_$$@127.0.0.1" --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
 #       scripts/live_trace_calls.exs \
 #       Alternera.Proxy.Streaming.H2HolderCodec.kill_bridge_translator/1 \
 #       Alternera.Proxy.Streaming.H2ConnectionHolder.open_stream/3:return

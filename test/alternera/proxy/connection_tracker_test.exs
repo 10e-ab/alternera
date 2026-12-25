@@ -11,7 +11,11 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
       :ets.delete(:proxy_connections)
     end
 
-    for table <- [:proxy_connection_tenants, :proxy_connection_sites] do
+    for table <- [
+          :proxy_connection_tenants,
+          :proxy_connection_sites,
+          :proxy_connection_clients
+        ] do
       if :ets.info(table, :name) != :undefined, do: :ets.delete(table)
     end
 
@@ -119,6 +123,46 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
       ConnectionTracker.cleanup_stale()
 
       assert :ets.tab2list(:proxy_connection_tenants) == []
+    end
+  end
+
+  describe "close_client_connections/2" do
+    # The handler's own connection, as a door stamps it.
+    defp session_of(client_id, parent) do
+      id = unique_id()
+
+      pid =
+        spawn(fn ->
+          Logger.metadata(con_id: id)
+          ConnectionTracker.register(id, self())
+          ConnectionTracker.tag_current_client(client_id)
+          send(parent, {:tagged, self()})
+          Process.sleep(:infinity)
+        end)
+
+      assert_receive {:tagged, ^pid}
+      pid
+    end
+
+    test "closes the sessions of the named client only" do
+      mine = session_of("client-a", self())
+      other = session_of("client-b", self())
+      anonymous = session_of(nil, self())
+      ref = Process.monitor(mine)
+
+      assert ConnectionTracker.close_client_connections("client-a", 60_000) == 1
+
+      assert_receive {:DOWN, ^ref, :process, ^mine, :killed}
+      assert Process.alive?(other)
+      assert Process.alive?(anonymous)
+      assert ConnectionTracker.close_client_connections("client-a", 60_000) == 0
+    end
+
+    test "a connection that is gone leaves no tag" do
+      pid = session_of("client-a", self())
+      ConnectionTracker.cleanup_by_pid(pid)
+
+      assert :ets.tab2list(:proxy_connection_clients) == []
     end
   end
 

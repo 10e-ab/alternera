@@ -13,7 +13,7 @@
 # Run over RPC against the LIVE container — never via host `mix`, which writes
 # the shared _build volume and takes the running server down:
 #
-#   elixir --name recover@127.0.0.1 --cookie alternera_secret \
+#   elixir --name recover@127.0.0.1 --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
 #     scripts/recover_tenant_ca_keys.exs [--apply]
 #
 # On a production release there is no `scripts/` directory and no distribution

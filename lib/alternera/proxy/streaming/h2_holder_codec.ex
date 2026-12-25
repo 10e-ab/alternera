@@ -1591,7 +1591,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # (`AuthRateLimiter.site_key/2`), and a stream from an address blocked for
   # too many is answered 429 unless its credential signs in
   # (`ReverseSignIn.check_blocked/3`), as at the HTTP/1.1 door.
+  #
+  # Before any of it, a site that states the forwarded headers drops the
+  # client's word about the rest of that family
+  # (`ReverseHeaders.client_forwarding?/1`), so no condition, step or
+  # recording reads it and a step may set one itself.
   defp sign_in_stream(state, sid, decoded, end_stream?, arrival) do
+    decoded = drop_client_forwarding(decoded, state.reverse)
     client_ip = sign_in_address(state)
     limiter_key = sign_in_limiter_key(state.reverse, client_ip)
 
@@ -1724,6 +1730,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       _ -> decoded
     end
   end
+
+  defp drop_client_forwarding(decoded, %{forward_headers: true} = reverse) do
+    case ReverseHeaders.drop_client_forwarding(decoded) do
+      {:ok, headers} ->
+        ReverseHeaders.log_dropped_forwarding(decoded, reverse)
+        headers
+
+      :unchanged ->
+        decoded
+    end
+  end
+
+  defp drop_client_forwarding(decoded, _reverse), do: decoded
 
   # The address a failed sign-in counts against: the reverse context's
   # client, else the connection's.
@@ -11920,11 +11939,23 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     original_authority = find_pseudo(decoded_headers, ":authority")
 
     decoded_headers
+    |> drop_shadowing_twins()
     |> inject_reverse_forwarded_headers(reverse, state, original_authority)
     |> apply_reverse_host_policy(reverse)
   end
 
   defp apply_reverse_request_headers(decoded_headers, _state), do: decoded_headers
+
+  # A header's `_` or `.` twin does not reach a site's upstream beside the
+  # header (`ReverseHeaders.shadowing_twins/1`): a step's
+  # `x-authenticated-client` and a client's `x_authenticated_client` are one
+  # variable to an upstream that maps headers CGI-style.
+  defp drop_shadowing_twins(headers) do
+    case ReverseHeaders.shadowing_twins(headers) do
+      [] -> headers
+      twins -> Enum.reject(headers, fn {name, _value} -> name in twins end)
+    end
+  end
 
   # `forward_headers: true` — the proxy states the standard reverse-proxy
   # trio itself. What the client sent under those names is unauthenticated

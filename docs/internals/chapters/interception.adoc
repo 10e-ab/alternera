@@ -299,13 +299,22 @@ phase of the pipelines does not run on the upstream's answer (a mock's
 answer to a handshake is an ordinary response and goes through it), the
 spy's result headers are not
 added to the response (a `101` head goes to the client as the upstream
-wrote it), the handoff claims no `StreamBudget` slot (the session holds a
+wrote it; a declined upgrade is the exception below), the handoff claims no `StreamBudget` slot (the session holds a
 tenant connection slot for its whole life, and the budget is sized for
 HTTP/2 streams), and `WebSocketRelay` copies frames without consulting
 either family (<<streaming-path>>). The upgrade's exchange row records the
-request as it was dialed, and when the upstream declines the upgrade the
-bytes of its answer that were relayed are recorded as the response body
-(`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
+request as it was dialed. When the upstream declines the upgrade, what
+the client gets depends on whether a pipeline is on the request
+(`WebSocketUpgrade.declined_answer/2`), because any client can dress a
+plain `GET` as a handshake and the response phase would not run on the
+answer. With no pipeline, the upstream's head and the bytes that came with
+it are relayed as received and recorded as the response body
+(`declined_body/2`). With one, a 2xx, the upstream serving the request as
+the plain one it is, is answered `502` and recorded as
+`upstream_protocol_error`; any other status goes out as the upstream's
+status line with `WWW-Authenticate`, `Location`, `Retry-After`,
+`Sec-WebSocket-Version` and `Date` only, and no body (`declined_head/1`).
+The connection closes after either. Reading `H1PoolForwarder` top to bottom after the
 request head is parsed and the h2c upgrade check has passed:
 
 ifdef::env-github[]
@@ -6907,7 +6916,25 @@ then killed and taken for failed, logged; with neither, the
 request has nothing else to run on and waits for the read. A failed read
 writes that row with a retry time `@unread_retry_ms` (5,000 ms) ahead,
 and until then a miss takes the list last served at once without reading
-(`Engine.recently_unread/1`); a read that succeeds deletes it. During an
+(`Engine.recently_unread/1`); a read that succeeds deletes it. A list
+is also not kept when its build succeeded on a read that failed inside it:
+the readers of API definitions, examples and schemas a step's settings
+come from log a failure and go on with nothing, so the steps would be
+prepared without, say, a validation's schema. Each such branch calls
+`Pipelines.ReadFailures.note/2`, the engine builds a list inside
+`ReadFailures.watch/1` (`Engine.prepared_on_good_reads/2`), and a build
+with a note counts as a failed read: logged, not stored, the list last
+served stays and the read is retried after the same five seconds. A
+definition that does not exist is not a failed read, and neither is a
+read refused for what it asked or for who asked (an `Ash.Error.Invalid`
+or `Ash.Error.Forbidden`): asked again, it is refused again. The check
+gives up after three builds in a row (`@poor_read_tries`, counted in
+`{tenant_id, :pipelines_poor_reads}` and reset by a build with no note):
+a read that fails every time is not a database that is away, so the
+fourth build is kept as it is, logged at error, with the steps that
+needed the read unavailable. Without that bound the tenant's saves would
+never be served, and a node with no list from before would refuse all of
+its traffic. During an
 outage one request per tenant every five seconds pays at most the two
 seconds. `Pipelines.Cache.clear/2` deletes the lock, then the row, the
 unread row (a save reached the database), the environments' kept sets

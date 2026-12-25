@@ -526,7 +526,12 @@ saving. Removing **Client certificate**
 releases every certificate bound to the client. Removing **IP address**
 hides the address list but keeps it, so the same addresses are live
 again if the method is re-ticked later. **Deactivate** (or the editor's **Active** switch) refuses the
-client's connections on the next request. A client that served a
+client's connections on the next request. Any change to a client or
+to one of its credentials (a key removed or switched off, an address
+deleted) also closes what the client has open that signed in before the
+change: its connections to the forward proxy, tunnels included, and its
+WebSocket sessions. A client that may still sign in connects again.
+Adding a credential closes nothing. A client that served a
 request in the last 24 hours — the same window as **Requests (24h)** —
 cannot be deleted: "Cannot delete client that served traffic in the
 last 24 hours. Please disable it instead." Deactivate it, and it can be

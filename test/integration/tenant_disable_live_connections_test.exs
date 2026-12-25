@@ -101,7 +101,41 @@ defmodule Alternera.Integration.TenantDisableLiveConnectionsTest do
         "CONNECT 127.0.0.1:#{upstream.port} HTTP/1.1\r\n" <>
           "Host: 127.0.0.1:#{upstream.port}\r\n#{auth}\r\n\r\n"
 
-      %{port: port, tenant: tenant, request: request, connect_request: connect_request}
+      %{
+        port: port,
+        tenant: tenant,
+        client: client,
+        request: request,
+        connect_request: connect_request
+      }
+    end
+
+    # The connection carries the client it started with. Switching the
+    # client off dropped its cached sign-in and left the connection served.
+    test "switching the client off closes an established keep-alive connection", ctx do
+      sock = connect!(ctx.port)
+      assert {:ok, first} = send_recv(sock, ctx.request.("/before"))
+      assert first =~ "HTTP/1.1 200"
+
+      Ash.update!(ctx.client, %{active: false}, authorize?: false)
+
+      assert {:closed, _} = await_tcp_close(sock, 8_000)
+
+      fresh = connect!(ctx.port)
+      assert {:ok, control} = send_recv(fresh, ctx.request.("/fresh"))
+      assert control =~ "HTTP/1.1 407"
+      :gen_tcp.close(fresh)
+    end
+
+    test "switching the client off closes an established CONNECT tunnel", ctx do
+      sock = connect!(ctx.port)
+      assert {:ok, established} = send_recv(sock, ctx.connect_request)
+      assert established =~ ~r/^HTTP\/1\.1 200/
+      assert {:error, :timeout} = :gen_tcp.recv(sock, 0, 500), "the tunnel must be open"
+
+      Ash.update!(ctx.client, %{active: false}, authorize?: false)
+
+      assert {:closed, _} = await_tcp_close(sock, 8_000)
     end
 
     test "disabling the tenant closes an established keep-alive connection", ctx do

@@ -28,6 +28,7 @@ defmodule Alternera.Pipelines.ApiDefinitions do
   alias Alternera.Pipelines.ApiExamples
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.PipelineRelease
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.SchemaRegistry
@@ -290,6 +291,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         |> Enum.sort()
 
       {:error, error} ->
+        ReadFailures.note("the schemas", error)
+
         Logger.error(
           "Failed to read the schemas under #{namespace} in tenant #{tenant_id}: " <>
             inspect(error)
@@ -455,6 +458,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         {:ok, definition}
 
       {:error, error} ->
+        ReadFailures.note("the definition of namespace", error)
+
         Logger.error(
           "Failed to read the definition of namespace #{namespace} in tenant #{tenant_id}: " <>
             inspect(error)
@@ -571,6 +576,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         end)
 
       {:error, error} ->
+        ReadFailures.note("the schemas of definition", error)
+
         Logger.error(
           "Failed to read the schemas of definition #{definition.name} to delete: " <>
             inspect(error)
@@ -637,6 +644,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         {:ok, Map.new(rows, fn [id, revision] -> {Ecto.UUID.load!(id), revision} end)}
 
       {:error, error} ->
+        ReadFailures.note("the API definitions", error)
+
         Logger.error(
           "Failed to read the API definitions of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -670,6 +679,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         {:ok, pins}
 
       {:error, error} ->
+        ReadFailures.note("the active release", error)
+
         Logger.error(
           "Failed to read the active release of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -705,6 +716,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         :error
 
       {:error, error} ->
+        ReadFailures.note("revision", error)
+
         Logger.error(
           "Failed to read revision #{revision} of API definition #{id} of tenant " <>
             "#{tenant_id}: #{inspect(error)}"
@@ -785,6 +798,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         {:ok, values}
 
       {:error, error} ->
+        ReadFailures.note("API definition revisions", error)
+
         Logger.error(
           "Failed to read API definition revisions of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -806,6 +821,8 @@ defmodule Alternera.Pipelines.ApiDefinitions do
         {:ok, definitions}
 
       {:error, error} ->
+        ReadFailures.note("the API definitions", error)
+
         Logger.error(
           "Failed to list the API definitions of tenant #{tenant_id}: #{inspect(error)}"
         )

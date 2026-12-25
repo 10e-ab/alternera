@@ -141,7 +141,7 @@ setup_tenant() {
         exit 1
     fi
 
-    elixir --name "loadtest_setup_$$@127.0.0.1" --cookie alternera_secret -e '
+    elixir --name "loadtest_setup_$$@127.0.0.1" --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" -e '
       case Node.connect(:"alternera@127.0.0.1") do
         true ->
           IO.puts("Connected to Phoenix server")

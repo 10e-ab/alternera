@@ -2,7 +2,7 @@
 # under load, bucketed by name. A quick "where is the node's demand going?"
 # for a running server, over distribution, without touching its code:
 #
-#     elixir --name "busy_$$@127.0.0.1" --cookie alternera_secret \
+#     elixir --name "busy_$$@127.0.0.1" --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
 #       scripts/live_busy_processes.exs
 #
 # Start it, then start the load (`./load_test/run_load_test.sh http2 -s 3 -m 5 -n`).

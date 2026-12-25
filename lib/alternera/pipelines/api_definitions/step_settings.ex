@@ -60,6 +60,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PluginRegistry
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Refs.Walk
   alias Alternera.Pipelines.Revisions
   alias Alternera.Pipelines.SchemaRegistry
@@ -591,6 +592,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:error, "there is no API definition named #{name}"}
 
       {:error, error} ->
+        ReadFailures.note("API definition", error)
+
         Logger.error(
           "Failed to read API definition #{inspect(name)} of tenant #{tenant_id}: " <>
             inspect(error)
@@ -832,6 +835,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:ok, uses}
 
       {:error, error} ->
+        ReadFailures.note("the pipelines", error)
+
         Logger.error(
           "Failed to read the pipelines of tenant #{tenant_id} for API definition " <>
             "#{inspect(name)}'s uses: #{inspect(error)}"
@@ -923,6 +928,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:ok, Map.new(definitions, &{&1.name, &1.id})}
 
       {:error, error} ->
+        ReadFailures.note("the API definition names", error)
+
         Logger.error(
           "Failed to read the API definition names of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -976,6 +983,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:ok, definitions}
 
       {:error, error} ->
+        ReadFailures.note("the API definitions", error)
+
         Logger.error(
           "Failed to list the API definitions of tenant #{tenant_id}: #{inspect(error)}"
         )

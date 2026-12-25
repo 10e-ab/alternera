@@ -57,6 +57,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.AuthRenewal
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
+  alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.Hops
   alias Alternera.Proxy.HttpExchangeRecorder
@@ -110,6 +111,12 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   """
   @spec upgrade_and_relay(state(), parsed()) :: :ok | {:error, term()}
   def upgrade_and_relay(state, parsed) do
+    # The session signs in here and is not asked again: a change to its
+    # client closes it (`ConnectionTracker.close_client_connections/2`).
+    # Tagged before the upstream is dialed, so a change made while the
+    # handshake is in flight reaches it too.
+    ConnectionTracker.tag_current_client(auth_info_field(state, :client_id))
+
     # Capture timing up-front so every terminal arm can emit an
     # http_exchange row for the upgrade attempt (FR-019k contract:
     # every WS upgrade — success OR failure — leaves an http_exchange
@@ -529,6 +536,24 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_recv, reason}}
   end
 
+  # The upstream was reached and answered, but not with a 101.
+  #
+  # With no pipeline on the request, its answer is the client's as it is:
+  # the head and the bytes that came with it go out as received, so the
+  # client sees a 401 with its `WWW-Authenticate`, a 403, a 429, a redirect.
+  #
+  # With a pipeline on the request it is not. The response steps do not run
+  # on a handshake, and any client can dress a plain GET as one (four
+  # headers), so relayed as received the answer would reach the client
+  # around the steps that remove a header or rewrite a body on the way out:
+  #
+  #   * A 2xx is no answer to a handshake at all: the upstream served the
+  #     request as the plain one it is. The client gets a 502.
+  #   * Any other status goes out with the fields a WebSocket client acts on
+  #     (`@declined_fields`) and no body.
+  #
+  # The exchange is recorded as the client got it, then the connection
+  # closes.
   defp do_handle_upgrade_error(
          {:error, {:upstream_status, status, head_bytes, rest}},
          state,
@@ -536,33 +561,73 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
          requested_at,
          started_us
        ) do
-    # Upstream was reached and responded, but with a non-101 status — it
-    # declined the upgrade (401 + WWW-Authenticate, 403, 429, a 3xx redirect,
-    # ...). Forward its ACTUAL response head + carryover verbatim so the
-    # client can complete the auth/redirect flow, instead of hiding it behind
-    # a synthetic 500. Record the real status, then close.
-    Logger.info(
-      "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
-    )
+    case declined_answer(parsed, status) do
+      :as_received ->
+        Logger.info(
+          "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
+        )
 
-    _ = send_to_inbound(state, head_bytes)
-    _ = maybe_send_carryover(state, rest)
+        _ = send_to_inbound(state, head_bytes)
+        _ = maybe_send_carryover(state, rest)
 
-    response_headers = parse_response_headers(head_bytes)
+        response_headers = parse_response_headers(head_bytes)
 
-    # What the client received is recorded with it. Any client can dress a
-    # plain request as an upgrade, and an upstream that does not speak
-    # WebSocket answers it in full: without the body the exchange row says a
-    # 200 came back and not what was in it.
-    safe_record_upgrade_exchange(
-      state,
-      parsed,
-      status,
-      response_headers,
-      requested_at,
-      started_us,
-      declined_body(response_headers, rest)
-    )
+        # What the client received is recorded with it. Any client can dress a
+        # plain request as an upgrade, and an upstream that does not speak
+        # WebSocket answers it in full: without the body the exchange row says a
+        # 200 came back and not what was in it.
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          status,
+          response_headers,
+          requested_at,
+          started_us,
+          declined_body(response_headers, rest)
+        )
+
+      :head_only ->
+        Logger.info(
+          "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding its status " <>
+            "without the body (the request has pipelines), refusing upgrade"
+        )
+
+        head = declined_head(head_bytes)
+        _ = send_to_inbound(state, head)
+
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          status,
+          parse_response_headers(head),
+          requested_at,
+          started_us,
+          <<>>
+        )
+
+      :refused ->
+        Logger.warning(
+          "[WebSocketUpgrade] upstream answered the handshake with #{status}, as a plain " <>
+            "request#{reverse_log_suffix(state)}: answering 502"
+        )
+
+        failure_body =
+          "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - the upstream " <>
+            "answered #{status}, not as a WebSocket server"
+
+        send_error(state, 502, failure_body)
+
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          502,
+          %{},
+          requested_at,
+          started_us,
+          failure_body,
+          termination: {:upstream_aborted, :upstream_protocol_error}
+        )
+    end
 
     {:error, {:upstream_status, status}}
   end
@@ -605,6 +670,50 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     )
 
     err
+  end
+
+  defp declined_answer(parsed, status) do
+    case Map.get(parsed, :metadata) do
+      %ExchangeMetadata{pipelines: [_ | _]} when status in 200..299 -> :refused
+      %ExchangeMetadata{pipelines: [_ | _]} -> :head_only
+      _no_pipeline -> :as_received
+    end
+  end
+
+  # What a declined upgrade's head keeps for the client when the request
+  # has pipelines: how to sign in, where to go, when to come back, which
+  # version to speak.
+  @declined_fields ~w(www-authenticate location retry-after sec-websocket-version date)
+
+  # The upstream's status line and its `@declined_fields` lines as it wrote
+  # them (a folded line stays with its field), then a body of no length on
+  # a connection that closes.
+  defp declined_head(head_bytes) do
+    [status_line | lines] = :binary.split(head_bytes, HeaderUtils.crlf(), [:global])
+
+    {kept, _keeping?} =
+      Enum.reduce(lines, {[], false}, fn
+        "", {acc, _keeping?} ->
+          {acc, false}
+
+        <<c, _::binary>> = line, {acc, keeping?} when c in [?\s, ?\t] ->
+          if keeping?, do: {[line | acc], true}, else: {acc, false}
+
+        line, {acc, _keeping?} ->
+          if declined_field?(line), do: {[line | acc], true}, else: {acc, false}
+      end)
+
+    Enum.join(
+      [status_line | Enum.reverse(kept)] ++ ["Content-Length: 0", "Connection: close", "", ""],
+      "\r\n"
+    )
+  end
+
+  defp declined_field?(line) do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [name, _value] -> HeaderUtils.lower_in?(HeaderUtils.trim(name), @declined_fields)
+      _ -> false
+    end
   end
 
   # ── metrics telemetry (feature 033, contract C1) ──────────────────────
@@ -983,6 +1092,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
           |> Enum.split_while(&(&1 != ""))
 
         header_lines
+        |> reverse_drop_shadowing_twins(parsed)
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
         |> reverse_put_traceparent(parsed, reverse)
@@ -1111,6 +1221,19 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
   defp drop_header_lines(lines, lname),
     do: Enum.reject(lines, &reverse_header_line_parts(&1, lname))
+
+  # A header's `_` or `.` twin does not reach the upstream beside the
+  # header (`ReverseHeaders.shadowing_twins/1`), as `H1PoolForwarder` drops
+  # it from a plain request.
+  defp reverse_drop_shadowing_twins(lines, parsed) do
+    case ReverseHeaders.shadowing_twins(parsed.headers) do
+      [] ->
+        lines
+
+      twins ->
+        Enum.reject(lines, fn line -> Enum.any?(twins, &reverse_header_line_parts(line, &1)) end)
+    end
+  end
 
   defp reverse_replace_or_append(lines, _lname, _canonical, value)
        when not is_binary(value) or value == "" do

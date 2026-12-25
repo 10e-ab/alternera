@@ -309,6 +309,37 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       :ssl.close(sock)
     end
 
+    test "the client's other forwarding headers and a header's twin never reach the upstream",
+         ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-fwd-family"},
+          {"x-forwarded-prefix", "//evil.example"},
+          {"x-original-url", "/admin"},
+          {"x-tenant", "a"},
+          {"x_tenant", "b"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+      names = for line <- String.split(head, "\r\n"), do: line |> String.split(":") |> hd()
+
+      refute "x-forwarded-prefix" in names
+      refute "x-original-url" in names
+      refute "x_tenant" in names
+      assert raw_head_value(head, "x-tenant") == "a"
+
+      :ssl.close(sock)
+    end
+
     test "injects the forwarded trio when the client sent none", ctx do
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)

@@ -48,7 +48,7 @@ HTTP/2 path and the bridges have no slow-peer scenario yet.
 
 ```bash
 # Distribution is what lets scenarios 7 and 8 sample the proxy node.
-elixir --name "lt_$$@127.0.0.1" --cookie alternera_secret \
+elixir --name "lt_$$@127.0.0.1" --cookie alternera_secret --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
   load_test/scenarios/07_slow_client_backpressure.exs --mode byte_faithful
 ```
 

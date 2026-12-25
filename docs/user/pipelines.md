@@ -2063,7 +2063,12 @@ A WebSocket handshake is a request too: request Rewrite steps apply to
 it before the upgrade, so a pipeline can add a header to it or send it
 to another host. On a [reverse site](reverse-proxy.md) the WebSocket
 always goes to the site's upstream. Response steps do not apply to a
-WebSocket.
+WebSocket. For that reason an upstream's answer to a handshake that is
+not an upgrade is not passed on whole when a pipeline matched the
+request: a `2xx`, the upstream answering it as a plain request, becomes
+a `502`, and any other status reaches the client without its body and
+with only `WWW-Authenticate`, `Location`, `Retry-After`,
+`Sec-WebSocket-Version` and `Date` of its headers.
 
 **Response Rewrite transformations** offer Header Manipulation only,
 applied to the header list as it arrives so duplicate headers such as

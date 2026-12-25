@@ -16,6 +16,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Pipelines.CalledExecutions
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Hooks
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.SchemaRegistry
@@ -482,12 +483,14 @@ defmodule Alternera.Pipelines.Engine do
   defp saved_set(tenant_id) do
     kept_set({tenant_id, :saved_pipelines}, fn ->
       with {:ok, pipelines} <- Pipelines.Releases.candidate_pipelines(tenant_id) do
-        SchemaRegistry.with_snapshot(tenant_id, :newest, fn lookup ->
-          # In priority order, as Live's list (`read_now/1`).
-          {:ok,
-           pipelines
-           |> Enum.map(&compile_pipeline(&1, :newest, lookup, nil))
-           |> Enum.sort_by(& &1.priority)}
+        prepared_on_good_reads(tenant_id, fn ->
+          SchemaRegistry.with_snapshot(tenant_id, :newest, fn lookup ->
+            # In priority order, as Live's list (`read_now/1`).
+            {:ok,
+             pipelines
+             |> Enum.map(&compile_pipeline(&1, :newest, lookup, nil))
+             |> Enum.sort_by(& &1.priority)}
+          end)
         end)
       end
     end)
@@ -528,16 +531,18 @@ defmodule Alternera.Pipelines.Engine do
         with {:ok, pipelines} <- Pipelines.EnvironmentReleases.pipelines(tenant_id, active) do
           source = {:release, active.release}
 
-          SchemaRegistry.with_snapshot(tenant_id, source, fn lookup ->
-            # In priority order, as Live's list (`read_now/1`).
-            {:ok,
-             %{
-               pipelines:
-                 pipelines
-                 |> Enum.map(&compile_pipeline(&1, source, lookup, active.release.api_versions))
-                 |> Enum.sort_by(& &1.priority),
-               compiled_version: compiled_version(active.activation)
-             }}
+          prepared_on_good_reads(tenant_id, fn ->
+            SchemaRegistry.with_snapshot(tenant_id, source, fn lookup ->
+              # In priority order, as Live's list (`read_now/1`).
+              {:ok,
+               %{
+                 pipelines:
+                   pipelines
+                   |> Enum.map(&compile_pipeline(&1, source, lookup, active.release.api_versions))
+                   |> Enum.sort_by(& &1.priority),
+                 compiled_version: compiled_version(active.activation)
+               }}
+            end)
           end)
         end
 
@@ -1058,21 +1063,84 @@ defmodule Alternera.Pipelines.Engine do
       # The API versions live traffic reads, read once for the whole list
       # (`ApiDefinitions.ApiVersions.live/1`); a failed read (logged) leaves
       # each step to read them itself.
-      api_versions =
-        case ApiVersions.live(tenant_id) do
-          {:ok, versions} -> versions
-          :error -> :unset
-        end
+      prepared_on_good_reads(tenant_id, fn ->
+        api_versions =
+          case ApiVersions.live(tenant_id) do
+            {:ok, versions} -> versions
+            :error -> :unset
+          end
 
-      SchemaRegistry.with_snapshot(tenant_id, :live, fn lookup ->
-        # In priority order, as the cascade tries them, so it need not sort
-        # the list again for every request (`Evaluator`'s check).
-        {:ok,
-         pipelines
-         |> Enum.map(&compile_pipeline(&1, :live, lookup, api_versions))
-         |> Enum.sort_by(& &1.priority)}
+        SchemaRegistry.with_snapshot(tenant_id, :live, fn lookup ->
+          # In priority order, as the cascade tries them, so it need not sort
+          # the list again for every request (`Evaluator`'s check).
+          {:ok,
+           pipelines
+           |> Enum.map(&compile_pipeline(&1, :live, lookup, api_versions))
+           |> Enum.sort_by(& &1.priority)}
+        end)
       end)
     end
+  end
+
+  # A list prepared while a read of what its steps name failed (an API
+  # definition, a release, a registry schema: `Pipelines.ReadFailures`) is
+  # not a list to keep: the step was prepared as unavailable, as one that
+  # names a definition that does not exist, and kept that way it failed
+  # every request through it until the next save. `:error` instead, as when
+  # the list itself cannot be read: the callers keep nothing and read again.
+  #
+  # Only `@poor_read_tries` times in a row, counted per tenant
+  # (`{tenant_id, :pipelines_poor_reads}`). A read that fails every time is
+  # not a database that is away: not kept for ever, the tenant's saves would
+  # never be served, and a node with no list from before would refuse all
+  # of its traffic. Past the count the list is kept as it is, the step
+  # unavailable, as before there was this check.
+  @poor_read_tries 3
+
+  defp prepared_on_good_reads(tenant_id, prepare) do
+    case ReadFailures.watch(prepare) do
+      {{:ok, _prepared} = result, [_ | _] = failures} ->
+        names = failures |> Enum.uniq() |> Enum.join(", ")
+
+        if poor_reads(tenant_id) > @poor_read_tries do
+          Logger.error(
+            "The pipelines of tenant #{tenant_id} were prepared on reads that failed " <>
+              "(#{names}) more than #{@poor_read_tries} times in a row: kept, " <>
+              "with the steps that needed them unavailable"
+          )
+
+          result
+        else
+          Logger.error(
+            "The pipelines of tenant #{tenant_id} were prepared on reads that failed " <>
+              "(#{names}): not kept"
+          )
+
+          :error
+        end
+
+      {{:ok, _prepared} = result, []} ->
+        forget_poor_reads(tenant_id)
+        result
+
+      {result, _failures} ->
+        result
+    end
+  end
+
+  # How many lists in a row, this one included, were prepared on a failed
+  # read. Without the table there is nothing to count in: never past the
+  # limit.
+  defp poor_reads(tenant_id) do
+    :ets.update_counter(:pipelines_cache, {tenant_id, :pipelines_poor_reads}, 1, {nil, 0})
+  rescue
+    ArgumentError -> 0
+  end
+
+  defp forget_poor_reads(tenant_id) do
+    :ets.delete(:pipelines_cache, {tenant_id, :pipelines_poor_reads})
+  rescue
+    ArgumentError -> true
   end
 
   defp read_within(tenant_id, ms) do

@@ -37,6 +37,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
   alias Alternera.Pipelines.ApiDefinitionRelease
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.PipelineRelease
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Releases
   alias Alternera.SystemActor
 
@@ -58,6 +59,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
         {:ok, Map.new(definitions, &{&1.id, &1.active_version})}
 
       {:error, error} ->
+        ReadFailures.note("the Active API versions", error)
+
         Logger.error(
           "Failed to read the Active API versions of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -93,6 +96,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
         {:ok, versions}
 
       {:error, error} ->
+        ReadFailures.note("the API versions", error)
+
         Logger.error(
           "Failed to read the API versions of tenant #{tenant_id}'s active release: " <>
             inspect(error)
@@ -173,6 +178,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
         {:ok, Map.new(definitions, &{&1.id, &1.name})}
 
       {:error, error} ->
+        ReadFailures.note("the API definition names", error)
+
         Logger.error(
           "Failed to read the API definition names of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -187,6 +194,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
         {:ok, definitions}
 
       {:error, error} ->
+        ReadFailures.note("the API definitions", error)
+
         Logger.error(
           "Failed to list the API definitions of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -245,6 +254,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
         {:ok, Map.new(releases, &{&1.api_definition_id, &1})}
 
       {:error, error} ->
+        ReadFailures.note("the Active API releases", error)
+
         Logger.error(
           "Failed to read the Active API releases of tenant #{tenant_id}: #{inspect(error)}"
         )

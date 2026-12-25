@@ -35,6 +35,7 @@ defmodule Alternera.Pipelines.ApiExamples do
   alias Alternera.Pipelines.ApiDefinitions.Examples
   alias Alternera.Pipelines.ApiExample
   alias Alternera.Pipelines.PipelineRelease
+  alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
   alias Alternera.SystemActor
@@ -67,6 +68,8 @@ defmodule Alternera.Pipelines.ApiExamples do
         {:ok, rows}
 
       {:error, error} ->
+        ReadFailures.note("the examples of API definition", error)
+
         Logger.error(
           "Failed to read the examples of API definition #{definition_id} of tenant " <>
             "#{tenant_id}: #{inspect(error)}"
@@ -151,6 +154,7 @@ defmodule Alternera.Pipelines.ApiExamples do
          end)}
 
       {:error, error} ->
+        ReadFailures.note("the API examples", error)
         Logger.error("Failed to read the API examples of tenant #{tenant_id}: #{inspect(error)}")
         {:error, error}
     end
@@ -181,6 +185,8 @@ defmodule Alternera.Pipelines.ApiExamples do
         {:ok, pins}
 
       {:error, error} ->
+        ReadFailures.note("the active release", error)
+
         Logger.error(
           "Failed to read the active release of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -235,6 +241,8 @@ defmodule Alternera.Pipelines.ApiExamples do
          |> Enum.map(fn {_id, _pin, changes} -> changes end)}
 
       {:error, error} ->
+        ReadFailures.note("the pinned API examples", error)
+
         Logger.error(
           "Failed to read the pinned API examples of tenant #{tenant_id}: #{inspect(error)}"
         )
@@ -365,6 +373,8 @@ defmodule Alternera.Pipelines.ApiExamples do
         false
 
       {:error, error} ->
+        ReadFailures.note("an example", error)
+
         Logger.error(
           "Failed to read an example of #{operation} of API definition #{definition_id} of " <>
             "tenant #{tenant_id} to move one: #{inspect(error)}"
@@ -470,6 +480,7 @@ defmodule Alternera.Pipelines.ApiExamples do
          end)}
 
       {:error, error} ->
+        ReadFailures.note("the API examples", error)
         Logger.error("Failed to read the API examples of tenant #{tenant_id}: #{inspect(error)}")
         :error
     end

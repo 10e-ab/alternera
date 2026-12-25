@@ -24,9 +24,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
 
   @upstream_body ~s({"from":"upstream"})
 
+  @plain_answer "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
+                  "Content-Length: #{byte_size(@upstream_body)}\r\nConnection: close\r\n\r\n" <>
+                  @upstream_body
+
   # An upstream that hands the request head it received to the test and
-  # answers a plain 200.
-  defp start_capturing_upstream do
+  # answers a plain 200, or `answer`.
+  defp start_capturing_upstream(answer \\ @plain_answer) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     parent = self()
@@ -36,13 +40,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
       :gen_tcp.close(listener)
       send(parent, {:upstream_head, read_head(sock, <<>>)})
 
-      :gen_tcp.send(
-        sock,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
-          "Content-Length: #{byte_size(@upstream_body)}\r\nConnection: close\r\n\r\n" <>
-          @upstream_body
-      )
-
+      :gen_tcp.send(sock, answer)
       :gen_tcp.close(sock)
     end)
 
@@ -162,7 +160,76 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
 
     assert_receive {:upstream_head, head}, 5_000
     assert "X-Rule: applied" in String.split(head, "\r\n")
-    assert response =~ "HTTP/1.1 200 OK"
+    assert response =~ "HTTP/1.1 502"
+  end
+
+  # The response steps do not run on a handshake. Relayed as received, the
+  # answer to any GET reached a client that added four headers around the
+  # steps that remove a header or rewrite a body on the way out.
+  @tag :capture_log
+  test "with a pipeline on the request, a plain answer is not relayed" do
+    tenant = create_tenant()
+    upstream_port = start_capturing_upstream()
+
+    rule!(tenant, "127.0.0.1", upstream_port, [
+      %{"type" => "headers", "add" => %{"X-Rule" => "applied"}}
+    ])
+
+    response = exchange(tenant, "127.0.0.1:#{upstream_port}")
+
+    assert response =~ "HTTP/1.1 502"
+    assert response =~ "the upstream answered 200, not as a WebSocket server"
+    refute response =~ @upstream_body
+
+    assert {:ok, [502, body]} = await_recorded(tenant.id)
+    assert body =~ "the upstream answered 200"
+  end
+
+  @tag :capture_log
+  test "with a pipeline on the request, a refusal goes out as its status and what a client acts on" do
+    tenant = create_tenant()
+    refusal = ~s({"error":"internal detail"})
+
+    upstream_port =
+      start_capturing_upstream(
+        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"api\"\r\n" <>
+          "X-Internal-Node: node-7\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(refusal)}\r\nConnection: close\r\n\r\n" <> refusal
+      )
+
+    rule!(tenant, "127.0.0.1", upstream_port, [
+      %{"type" => "headers", "add" => %{"X-Rule" => "applied"}}
+    ])
+
+    response = exchange(tenant, "127.0.0.1:#{upstream_port}")
+    lines = String.split(response, "\r\n")
+
+    assert hd(lines) == "HTTP/1.1 401 Unauthorized"
+    assert ~s(WWW-Authenticate: Bearer realm="api") in lines
+    assert "Content-Length: 0" in lines
+    refute response =~ "X-Internal-Node"
+    refute response =~ "internal detail"
+
+    assert {:ok, [401, nil]} = await_recorded(tenant.id)
+  end
+
+  @tag :capture_log
+  test "with no pipeline on the request, a refusal goes out as the upstream wrote it" do
+    tenant = create_tenant()
+    refusal = ~s({"error":"detail"})
+
+    upstream_port =
+      start_capturing_upstream(
+        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"api\"\r\n" <>
+          "X-Node: node-7\r\nContent-Length: #{byte_size(refusal)}\r\n" <>
+          "Connection: close\r\n\r\n" <> refusal
+      )
+
+    response = exchange(tenant, "127.0.0.1:#{upstream_port}")
+
+    assert response =~ "HTTP/1.1 401 Unauthorized"
+    assert response =~ "X-Node: node-7"
+    assert response =~ refusal
   end
 
   @tag :capture_log
@@ -178,7 +245,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
 
     assert_receive {:upstream_head, head}, 5_000
     assert head =~ "GET /data HTTP/1.1"
-    assert response =~ @upstream_body
+    # The upstream served it as a plain request: not relayed past the
+    # pipeline's response steps.
+    assert response =~ "HTTP/1.1 502"
   end
 
   @tag :capture_log

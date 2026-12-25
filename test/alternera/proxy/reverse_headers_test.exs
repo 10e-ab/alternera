@@ -90,4 +90,77 @@ defmodule Alternera.Proxy.ReverseHeadersTest do
       end
     end
   end
+
+  describe "client_forwarding?/1" do
+    test "the rest of the forwarded family, with `_` or `.` for `-` too" do
+      for name <- ~w(x-forwarded-port x-forwarded-prefix x-forwarded-scheme x-forwarded-ssl
+                     x-forwarded-server x_forwarded_prefix x.forwarded.port x_forwarded_for
+                     x-original-url x_original_url x-rewrite-url x.rewrite.url x-original-host) do
+        assert ReverseHeaders.client_forwarding?(name), name
+      end
+    end
+
+    test "not the three the proxy states, nor another header" do
+      for name <- ~w(x-forwarded-for x-forwarded-proto x-forwarded-host forwarded x-real-ip
+                     x-forwardedfor x-original-urls x-rewrite x-original x-client-ip
+                     ax-forwarded-port) do
+        refute ReverseHeaders.client_forwarding?(name), name
+      end
+    end
+
+    test "drop_client_forwarding/1 says when it left the list as it was" do
+      kept = [{"host", "a"}, {"x-forwarded-for", "1.1.1.1"}, {"accept", "*/*"}]
+      assert ReverseHeaders.drop_client_forwarding(kept) == :unchanged
+
+      assert ReverseHeaders.drop_client_forwarding(
+               kept ++ [{"x-forwarded-prefix", "//evil"}, {"x_original_url", "/admin"}]
+             ) == {:ok, kept}
+    end
+  end
+
+  describe "log_dropped_forwarding/2" do
+    test "names the headers, the site and the client, and no value" do
+      Alternera.LogLevelHelpers.raise_module_level(ReverseHeaders, :info)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ReverseHeaders.log_dropped_forwarding(
+            [{"host", "a"}, {"x-original-url", "/admin"}, {"x-forwarded-prefix", "/p"}],
+            %{site_id: "site-1", client_ip: "203.0.113.9"}
+          )
+        end)
+
+      assert log =~ "x-original-url, x-forwarded-prefix"
+      assert log =~ "site-1"
+      assert log =~ "203.0.113.9"
+      refute log =~ "/admin"
+    end
+  end
+
+  describe "shadowing_twins/1" do
+    test "a twin of a header that is in the list" do
+      headers = [
+        {"x-authenticated-client", "client-7"},
+        {"x_authenticated_client", "forged"},
+        {"x.authenticated.client", "forged"},
+        {"x_kept", "1"}
+      ]
+
+      assert ReverseHeaders.shadowing_twins(headers) ==
+               ["x_authenticated_client", "x.authenticated.client"]
+    end
+
+    test "a twin of a framing field, whether or not the field is there" do
+      assert ReverseHeaders.shadowing_twins([{"host", "a"}, {"content_length", "40"}]) ==
+               ["content_length"]
+
+      assert ReverseHeaders.shadowing_twins([{"transfer.encoding", "chunked"}]) ==
+               ["transfer.encoding"]
+    end
+
+    test "nothing for a twin that shadows no header, or a list with none" do
+      assert ReverseHeaders.shadowing_twins([{"x_kept", "1"}, {"x-other", "2"}]) == []
+      assert ReverseHeaders.shadowing_twins([{"host", "a"}, {"accept", "*/*"}]) == []
+    end
+  end
 end

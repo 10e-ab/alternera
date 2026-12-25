@@ -96,6 +96,7 @@ defmodule Alternera.Pipelines.Cache do
   def forget_tenant(tenant_id) when is_binary(tenant_id) do
     clear(tenant_id, :tenant_deleted)
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_served})
+    :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_poor_reads})
     AccessTable.forget(tenant_id)
     Engine.erase_pipelines(tenant_id)
   end
