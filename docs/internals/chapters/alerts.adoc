@@ -188,7 +188,9 @@ published APIs by reverse site) for every tenant at start, on `{:landscape_chang
 tenant}` from `Live.changed/1` (topic `"alerts:live"`) and hourly. Every
 60 seconds it writes the minutes that are over, all but the last two, to
 `alert_call_minutes` with `Repo.insert_all/2` in chunks of 1,000, and
-drops minutes older than 90 from memory. On the hour it resets the
+drops minutes older than 90 from memory. Minutes of a tenant that no longer
+exists are left out: the table has no foreign key to `tenants`, and a
+tenant can be deleted while a node still holds its last minutes. On the hour it resets the
 count of unnamed hosts. Hourly, on the node that leads
 (`Oban.Peer.leader?/1`), it deletes history older than 31 days.
 

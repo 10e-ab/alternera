@@ -169,8 +169,9 @@ defmodule Alternera.Alerts.Live do
 
   @doc """
   Writes this node's minutes that are over to `alert_call_minutes`, up to
-  `now_minute - 2`, and drops what is too old to keep in memory. Returns
-  how many rows were written.
+  `now_minute - 2`, and drops what is too old to keep in memory. Minutes of
+  a tenant that no longer exists are left out. Returns how many rows were
+  written.
   """
   def flush(now_minute \\ CallCounts.minute_now()) do
     to = now_minute - 2
@@ -178,10 +179,10 @@ defmodule Alternera.Alerts.Live do
 
     written =
       if from <= to do
-        rows = Enum.map(CallCounts.minutes(from, to), &row/1)
-
         written =
-          rows
+          CallCounts.minutes(from, to)
+          |> of_existing_tenants()
+          |> Enum.map(&row/1)
           |> Enum.chunk_every(1000)
           |> Enum.reduce(0, fn chunk, acc ->
             {n, _} = Repo.insert_all("alert_call_minutes", chunk)
@@ -203,6 +204,17 @@ defmodule Alternera.Alerts.Live do
       )
 
       0
+  end
+
+  # The table has no foreign key to `tenants`, and a tenant can be deleted
+  # while its last minutes are still in memory: writing them would leave rows
+  # behind it. A failed read raises, so `flush/1` keeps the minutes for later.
+  defp of_existing_tenants([]), do: []
+
+  defp of_existing_tenants(minutes) do
+    %{rows: rows} = Repo.query!("SELECT id FROM tenants")
+    existing = MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
+    Enum.filter(minutes, &(&1.tenant in existing))
   end
 
   defp row(m) do

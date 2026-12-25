@@ -35,15 +35,21 @@ owns:
   are dropped and its rows in the global default partitions deleted;
 * memberships, notifications, rate-limit counters/events, compiled
   pipeline/test modules and compilation status, test-update candidates, scenario
-  executions, cleanup stats, reverse-site hostnames;
-* paper-trail version rows of the tenant's pipelines, tests and of the tenant
-  itself (no destroy version is written);
+  executions, cleanup stats, metric snapshots, the call counts behind alert
+  rules, reverse-site hostnames;
+* paper-trail version rows of everything the tenant held (pipelines, tests,
+  API definitions, schemas, systems, people, client keys and the rest) and of
+  the tenant itself (no destroy version is written);
 * files on disk: body storage (`<body_storage_dir>/tenants/<id>` and the
   legacy `<body_storage_dir>/<id>`) and leftover SSL material under
   `<ssl base dir>/tenants/<id>` (`priv/ssl/tenants/<id>` by default; see
   `docs/STORAGE_CONFIGURATION.md`);
 * per-node caches (settings, auth, rate limits, pipelines, tests, certificates,
   reverse sites) and pending Oban jobs carrying the tenant id.
+
+Kept on purpose: the fingerprints of client certificates the tenant deleted,
+which stop another tenant from registering a certificate its old holder may
+still present.
 
 Never touched: user accounts (only their membership goes), Observatory targets,
 runs and results (their tenant ids may refer to a remote instance), Oban job
@@ -72,6 +78,16 @@ history.
   Success returns `200` with the deleted resource.
 * MCP `delete_tenant` (`super_admin` key): returns the same sentence as the
   tool error, or `{deleted: true, tenant_id}`.
+
+## Adding a table
+
+A new table with a `tenant_id` needs a foreign key to `tenants` with
+`ON DELETE CASCADE`, or a place in one of the lists of
+`Alternera.Accounts.TenantDeletion` (purged, blocker, kept). Paper-trail
+version tables have no such key and go in `@unlinked_purge_tables`. The test
+"every public table with a tenant_id" in
+`test/alternera/accounts/tenant_deletion_test.exs` reads the database's
+catalogue and fails on a table that is in none of them.
 
 ## Operations notes
 

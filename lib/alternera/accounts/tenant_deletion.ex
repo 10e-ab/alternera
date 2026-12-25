@@ -18,13 +18,21 @@ defmodule Alternera.Accounts.TenantDeletion do
     * What goes WITH the tenant: its Saved environment, clients (+ IP
       addresses), memberships, all recorded traffic (the tenant's partitions
       are dropped and its rows in the global default partitions deleted),
-      paper-trail version rows,
-      notifications, rate-limit state, compiled modules, scenario executions,
-      cleanup stats, body files and leftover SSL material on disk, pending
-      Oban jobs. The per-client "preserve audit trail" rule is a
+      the version rows of everything it held and of the tenant itself,
+      call counts and metric snapshots, notifications, rate-limit state,
+      compiled modules, scenario executions, cleanup stats, body files and
+      leftover SSL material on disk, pending Oban jobs. The per-client "preserve audit trail" rule is a
       within-tenant rule; deleting the tenant is the decision to discard it.
+    * Kept on purpose (`kept_tables/0`): the tombstones of deleted client
+      certificates, which stop another tenant from registering them.
     * Never touched: `users`, `observatory_*` (tenant ids there may point at a
       remote instance), Oban history.
+
+  A new table with a `tenant_id` has to land in one of these groups: give it
+  a foreign key to `tenants` with `ON DELETE CASCADE`, or list it here. A
+  paper-trail version table has no such key and goes in
+  `@unlinked_purge_tables`. `tenant_deletion_test.exs` reads the database's
+  catalogue and fails on a table that is in none.
 
   Everything here runs on `Alternera.Repo` — never `TrafficRepo` — so
   it is sandbox-visible in tests and transactional where it should be.
@@ -82,11 +90,45 @@ defmodule Alternera.Accounts.TenantDeletion do
     reverse_sites: "reverse_sites"
   }
 
-  # Tables with tenant_id but no cascading FK that are NOT blockers: purged
-  # inside the destroy transaction before the tenant row goes.
+  # Every table with a tenant_id is a blocker, cascaded by a foreign key,
+  # partitioned traffic, or in one of the three lists below;
+  # `tenant_deletion_test.exs` fails on one that is none of them.
   # (`environments` is not here: its FK cascades, and by now it holds only
   # the built-in Saved one, the one environment that is not a blocker.)
-  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions pipeline_recipes_versions assistant_tenant_settings_versions pipeline_metric_snapshots specs_versions spec_scenarios_versions spec_links_versions)
+
+  # Purged before the tenant row goes, because a foreign key without a cascade
+  # (their own, or their parent's) would refuse the delete.
+  @linked_purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats)
+
+  # No foreign key to follow: purged after the tenant row is deleted, in the
+  # same transaction (`purge_unlinked_rows/1`).
+  @unlinked_purge_tables ~w(
+    alert_call_minutes
+    api_definitions_versions
+    assistant_tenant_settings_versions
+    client_api_keys_versions
+    client_parts_versions
+    external_system_endpoints_versions
+    external_systems_versions
+    people_versions
+    pipeline_api_examples_versions
+    pipeline_conventions_versions
+    pipeline_metric_snapshots
+    pipeline_recipes_versions
+    pipeline_schemas_versions
+    pipeline_tests_versions
+    pipelines_versions
+    spec_links_versions
+    spec_scenarios_versions
+    specs_versions
+    system_roles_versions
+    tests_versions
+  )
+
+  # Outlive the tenant on purpose: a tombstone keeps another tenant from
+  # registering a client certificate this one deleted
+  # (`Alternera.SSL.ProxyClientCertificateTombstone`).
+  @kept_tables ~w(proxy_client_certificate_tombstones)
 
   @recording_buffers [
     Alternera.Proxy.ExchangeBuffer,
@@ -120,6 +162,23 @@ defmodule Alternera.Accounts.TenantDeletion do
 
     not_disabled ++ found
   end
+
+  @doc "The tables whose rows the destroy deletes itself."
+  @spec purged_tables() :: [String.t()]
+  def purged_tables, do: @linked_purge_tables ++ @unlinked_purge_tables
+
+  @doc "The tables whose rows refuse the delete until they are removed by hand."
+  @spec blocker_tables() :: [String.t()]
+  def blocker_tables,
+    do: [
+      "user_tenant_memberships",
+      "environments",
+      "api_keys" | Map.values(@simple_blocker_tables)
+    ]
+
+  @doc "The tables whose rows outlive the tenant on purpose."
+  @spec kept_tables() :: [String.t()]
+  def kept_tables, do: @kept_tables
 
   @doc "Ids of the tenant's clients (collect BEFORE the row delete cascades them away)."
   @spec client_ids(String.t()) :: [String.t()]
@@ -174,39 +233,45 @@ defmodule Alternera.Accounts.TenantDeletion do
   end
 
   @doc """
-  Deletes the rows that neither a DB cascade nor a blocker covers. Meant to
-  run INSIDE the destroy transaction, before the tenant row is deleted.
+  Deletes the rows that would refuse the tenant row's delete, and the
+  tenant's rows in the global default partitions. Meant to run INSIDE the
+  destroy transaction, before the tenant row is deleted;
+  `purge_unlinked_rows/1` does the rest after it.
 
-  Returns `{:ok, %{table => deleted_rows}}`, or `{:error, reason}` when a
-  default-partition purge fails — the caller turns that into a changeset
-  error so the destroy rolls back and the operator gets a message. It must
-  NOT raise: an exception in an Ash transaction hook propagates out of
-  `Ash.destroy/2` instead of becoming `{:error, _}`, which crashes the
-  LiveView and bypasses the MCP/JSON:API error paths.
+  Returns `{:ok, %{table => deleted_rows}}`, or `{:error, {table, reason}}`,
+  logged, when a delete fails — the caller turns that into an error so the
+  destroy rolls back and the operator gets a message. It must NOT raise: an
+  exception in an Ash transaction hook propagates out of `Ash.destroy/2`
+  instead of becoming `{:error, _}`, which crashes the LiveView and bypasses
+  the MCP/JSON:API error paths.
   """
-  @spec purge_rows(String.t()) :: {:ok, %{String.t() => non_neg_integer()}} | {:error, term()}
+  @spec purge_rows(String.t()) ::
+          {:ok, %{String.t() => non_neg_integer()}} | {:error, {String.t(), term()}}
   def purge_rows(tenant_id) do
-    by_tenant =
-      Map.new(@purge_tables, fn table ->
-        {table, delete_where_tenant(table, tenant_id)}
-      end)
-
-    {versions, _} =
-      from(v in "tenants_versions", where: v.version_source_id == type(^tenant_id, Ecto.UUID))
-      |> Repo.delete_all()
-
-    case purge_default_partitions(tenant_id) do
-      {:ok, defaults} ->
-        purged =
-          by_tenant
-          |> Map.put("tenants_versions", versions)
-          |> Map.merge(defaults)
-
-        {:ok, purged}
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, linked} <- delete_from(tenant_columns(@linked_purge_tables), tenant_id),
+         {:ok, defaults} <- purge_default_partitions(tenant_id) do
+      {:ok, Map.merge(linked, defaults)}
     end
+  end
+
+  @doc """
+  Deletes the rows no foreign key ties to the tenant: the paper-trail
+  versions (the tenant's own included), metric snapshots and call counts.
+  Meant to run INSIDE the destroy transaction, AFTER the tenant row is
+  deleted. Before it, a concurrent update of, say, a person could still
+  commit a version behind the purge: the version locks nothing the destroy
+  waits for. Once the cascade has run, every such writer has either
+  committed, and its version is seen here, or finds its row gone.
+
+  Returns as `purge_rows/1` does.
+  """
+  @spec purge_unlinked_rows(String.t()) ::
+          {:ok, %{String.t() => non_neg_integer()}} | {:error, {String.t(), term()}}
+  def purge_unlinked_rows(tenant_id) do
+    delete_from(
+      [{"tenants_versions", :version_source_id} | tenant_columns(@unlinked_purge_tables)],
+      tenant_id
+    )
   end
 
   defp purge_default_partitions(tenant_id) do
@@ -387,12 +452,27 @@ defmodule Alternera.Accounts.TenantDeletion do
 
   # --- purge ----------------------------------------------------------------
 
-  defp delete_where_tenant(table, tenant_id) do
+  defp tenant_columns(tables), do: Enum.map(tables, &{&1, :tenant_id})
+
+  defp delete_from(tables, tenant_id) do
+    Enum.reduce_while(tables, {:ok, %{}}, fn {table, column}, {:ok, acc} ->
+      case delete_where(table, column, tenant_id) do
+        {:ok, count} -> {:cont, {:ok, Map.put(acc, table, count)}}
+        {:error, reason} -> {:halt, {:error, {table, reason}}}
+      end
+    end)
+  end
+
+  defp delete_where(table, column, tenant_id) do
     {count, _} =
-      from(r in table, where: r.tenant_id == type(^tenant_id, Ecto.UUID))
+      from(r in table, where: field(r, ^column) == type(^tenant_id, Ecto.UUID))
       |> Repo.delete_all()
 
-    count
+    {:ok, count}
+  rescue
+    error in [Postgrex.Error, DBConnection.ConnectionError] ->
+      Logger.error("Tenant #{tenant_id}: failed to purge #{table}: #{Exception.message(error)}")
+      {:error, error}
   end
 
   # --- files ----------------------------------------------------------------

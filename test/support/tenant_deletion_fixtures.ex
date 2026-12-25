@@ -11,6 +11,16 @@ defmodule Alternera.TenantDeletionFixtures do
 
   alias Alternera.Repo
 
+  # The source's foreign keys a paper-trail table copies and requires.
+  @version_columns %{
+    "client_api_keys_versions" => ~w(client_id),
+    "client_parts_versions" => ~w(person_id client_id),
+    "external_system_endpoints_versions" => ~w(external_system_id),
+    "spec_links_versions" => ~w(spec_id),
+    "spec_scenarios_versions" => ~w(spec_id),
+    "system_roles_versions" => ~w(person_id external_system_id)
+  }
+
   @doc "Inserts one row into `table` for `tenant_id` with the given extra columns."
   @spec seed_row!(String.t(), String.t(), map()) :: :ok
   def seed_row!(table, tenant_id, cols \\ %{}) do
@@ -129,6 +139,70 @@ defmodule Alternera.TenantDeletionFixtures do
        "upstream_host" => "up-#{n}.example",
        "upstream_port" => 80
      }}
+  end
+
+  @doc """
+  Seeds one row in a table of `TenantDeletion.purged_tables/0`. A new
+  paper-trail table needs nothing here unless it requires a column of its
+  source (`@version_columns`); any other new table needs a clause of its own.
+  """
+  @spec seed_purged!(String.t(), String.t()) :: :ok
+  def seed_purged!("scenario_executions" = table, tenant_id) do
+    seed_blocker!(:scenarios, tenant_id)
+
+    seed_row!(table, tenant_id, %{
+      "execution_result" => "passed",
+      "started_at" => NaiveDateTime.utc_now(),
+      "scenario_id" => seeded_id("scenarios", tenant_id)
+    })
+  end
+
+  def seed_purged!("reverse_site_hostnames" = table, tenant_id) do
+    seed_blocker!(:reverse_sites, tenant_id)
+
+    seed_row!(table, tenant_id, %{
+      "hostname" => "h-#{System.unique_integer([:positive])}.example",
+      "reverse_site_id" => seeded_id("reverse_sites", tenant_id)
+    })
+  end
+
+  def seed_purged!("cleanup_stats" = table, tenant_id),
+    do: seed_row!(table, tenant_id, %{"cleanup_date" => Date.utc_today()})
+
+  def seed_purged!("pipeline_metric_snapshots" = table, tenant_id) do
+    seed_row!(table, tenant_id, %{
+      "pipeline_id" => Ecto.UUID.dump!(Ecto.UUID.generate()),
+      "node" => "test@127.0.0.1",
+      "snapshot_at" => DateTime.utc_now()
+    })
+  end
+
+  def seed_purged!("alert_call_minutes" = table, tenant_id) do
+    seed_row!(table, tenant_id, %{
+      "minute" => NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second),
+      "node" => "test@127.0.0.1"
+    })
+  end
+
+  def seed_purged!(table, tenant_id) do
+    if not String.ends_with?(table, "_versions"),
+      do: raise(ArgumentError, "add a seed_purged!/2 clause for #{table}")
+
+    cols =
+      for column <- ["version_source_id" | Map.get(@version_columns, table, [])],
+          into: %{"version_action_type" => "create", "version_action_name" => "create"},
+          do: {column, Ecto.UUID.dump!(Ecto.UUID.generate())}
+
+    seed_row!(table, tenant_id, cols)
+  end
+
+  defp seeded_id(table, tenant_id) do
+    %{rows: [[id] | _]} =
+      Repo.query!(~s|SELECT id FROM "#{table}" WHERE tenant_id = $1|, [
+        Ecto.UUID.dump!(tenant_id)
+      ])
+
+    id
   end
 
   @doc "Counts rows in `table` for the tenant (or by `column`)."

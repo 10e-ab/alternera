@@ -164,7 +164,7 @@ defmodule Alternera.Specs.LibraryTest do
     pipeline = pipeline!(ctx.tenant, "quotations-to-erp")
     {:ok, link} = Library.link(ctx.tenant.id, ctx.admin, spec.id, :pipeline, pipeline.id)
 
-    assert {:ok, purged} = TenantDeletion.purge_rows(ctx.tenant.id)
+    assert {:ok, purged} = TenantDeletion.purge_unlinked_rows(ctx.tenant.id)
 
     assert purged["specs_versions"] == 1
     assert purged["spec_scenarios_versions"] == 1

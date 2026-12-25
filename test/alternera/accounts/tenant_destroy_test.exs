@@ -9,6 +9,7 @@ defmodule Alternera.Accounts.TenantDestroyTest do
 
   alias Alternera.Accounts.Errors.TenantHasDependents
   alias Alternera.Accounts.Tenant
+  alias Alternera.Accounts.TenantDeletion
   alias Alternera.Partition.FileCleanup
   alias Alternera.Partition.Manager
   alias Alternera.Partition.Naming
@@ -136,5 +137,39 @@ defmodule Alternera.Accounts.TenantDestroyTest do
     refute File.dir?(Path.join([tmp, "tenants", tenant.id]))
 
     assert Alternera.ObanRepo.get!(Oban.Job, job.id).state == "cancelled"
+  end
+
+  test "leaves no row in any purged table", %{admin: admin} do
+    tenant = create_tenant() |> disable!()
+    # Their parents are blockers, so a deletable tenant cannot have a row.
+    tables = TenantDeletion.purged_tables() -- ~w(reverse_site_hostnames scenario_executions)
+    for table <- tables, do: seed_purged!(table, tenant.id)
+
+    assert :ok = Ash.destroy(tenant, actor: admin)
+
+    assert Enum.reject(tables, &(count(&1, tenant.id) == 0)) == []
+  end
+
+  test "removes a version row written while the destroy runs", %{admin: admin} do
+    tenant = create_tenant() |> disable!()
+
+    # Stands in for an update of a child row that commits after the first
+    # purge and before the cascade reaches that row.
+    Repo.query!("""
+    CREATE FUNCTION late_version() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      INSERT INTO people_versions
+        (tenant_id, version_action_type, version_action_name, version_source_id)
+      VALUES (OLD.id, 'update', 'update', gen_random_uuid());
+      RETURN OLD;
+    END $$
+    """)
+
+    Repo.query!(
+      "CREATE TRIGGER late_version BEFORE DELETE ON tenants FOR EACH ROW EXECUTE FUNCTION late_version()"
+    )
+
+    assert :ok = Ash.destroy(tenant, actor: admin)
+    assert count("people_versions", tenant.id) == 0
   end
 end
