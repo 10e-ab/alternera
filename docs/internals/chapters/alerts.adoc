@@ -190,7 +190,9 @@ tenant}` from `Live.changed/1` (topic `"alerts:live"`) and hourly. Every
 `alert_call_minutes` with `Repo.insert_all/2` in chunks of 1,000, and
 drops minutes older than 90 from memory. Minutes of a tenant that no longer
 exists are left out: the table has no foreign key to `tenants`, and a
-tenant can be deleted while a node still holds its last minutes. On the hour it resets the
+tenant can be deleted while a node still holds its last minutes. The write
+locks the tenant rows it goes by (`FOR KEY SHARE`), so a delete running at
+the same time either is waited for or purges what was written. On the hour it resets the
 count of unnamed hosts. Hourly, on the node that leads
 (`Oban.Peer.leader?/1`), it deletes history older than 31 days.
 

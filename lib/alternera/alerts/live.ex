@@ -179,16 +179,7 @@ defmodule Alternera.Alerts.Live do
 
     written =
       if from <= to do
-        written =
-          CallCounts.minutes(from, to)
-          |> of_existing_tenants()
-          |> Enum.map(&row/1)
-          |> Enum.chunk_every(1000)
-          |> Enum.reduce(0, fn chunk, acc ->
-            {n, _} = Repo.insert_all("alert_call_minutes", chunk)
-            acc + n
-          end)
-
+        written = write(CallCounts.minutes(from, to))
         CallCounts.put_flushed_through(to)
         written
       else
@@ -208,13 +199,32 @@ defmodule Alternera.Alerts.Live do
 
   # The table has no foreign key to `tenants`, and a tenant can be deleted
   # while its last minutes are still in memory: writing them would leave rows
-  # behind it. A failed read raises, so `flush/1` keeps the minutes for later.
-  defp of_existing_tenants([]), do: []
+  # behind it. The lock is the one a foreign key would take: a delete under
+  # way is waited for and its tenant left out, and a later one waits for these
+  # rows and purges them. A failure raises, so `flush/1` keeps the minutes.
+  defp write([]), do: 0
 
-  defp of_existing_tenants(minutes) do
-    %{rows: rows} = Repo.query!("SELECT id FROM tenants")
-    existing = MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
-    Enum.filter(minutes, &(&1.tenant in existing))
+  defp write(minutes) do
+    ids = minutes |> Enum.map(& &1.tenant) |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
+
+    {:ok, written} =
+      Repo.transaction(fn ->
+        %{rows: rows} =
+          Repo.query!("SELECT id FROM tenants WHERE id = ANY($1) FOR KEY SHARE", [ids])
+
+        existing = MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
+
+        minutes
+        |> Enum.filter(&(&1.tenant in existing))
+        |> Enum.map(&row/1)
+        |> Enum.chunk_every(1000)
+        |> Enum.reduce(0, fn chunk, acc ->
+          {n, _} = Repo.insert_all("alert_call_minutes", chunk)
+          acc + n
+        end)
+      end)
+
+    written
   end
 
   defp row(m) do
