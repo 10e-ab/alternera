@@ -35,8 +35,10 @@ defmodule Alternera.Intakes.Submissions do
   @doc """
   The tenant's intakes, newest first, filtered by `filters` (all optional):
   `:status` (or `"open"`: not yet built or declined, or built and changed
-  since), `:intake_type_id`, `:requester_id`, `:assignee_id` (`"none"` for
-  unassigned), `:system_id`, `:search`, `:whose`, `:wanted`, `:limit`.
+  since; or a list of statuses, any of which matches), `:intake_type_id`,
+  `:requester_id`, `:assignee_id` (`"none"` for unassigned), `:system_id`,
+  `:spec_id` (the spec the request changes), `:search`, `:whose`,
+  `:wanted`, `:limit`.
 
   `:whose` is `{:mine, user_id, can_build}` (asked for or built by the
   user, and, for a tenant admin or a developer, who may take one, the
@@ -73,6 +75,7 @@ defmodule Alternera.Intakes.Submissions do
     |> filter_by(:requester_id, filters[:requester_id])
     |> filter_by(:assignee_id, filters[:assignee_id])
     |> filter_by(:system_id, filters[:system_id])
+    |> filter_by(:spec_id, filters[:spec_id])
     |> filter_by(:search, filters[:search])
     |> filter_by(:whose, filters[:whose])
     |> filter_by(:wanted, filters[:wanted])
@@ -89,6 +92,11 @@ defmodule Alternera.Intakes.Submissions do
           (status == :built and (is_nil(built_version) or version > built_version))
       )
 
+  defp filter_by(query, :status, statuses) when is_list(statuses) do
+    statuses = statuses |> Enum.map(&Flow.parse/1) |> Enum.reject(&is_nil/1)
+    Ash.Query.filter(query, status in ^statuses)
+  end
+
   defp filter_by(query, :status, status) do
     case Flow.parse(status) do
       nil -> Ash.Query.filter(query, false)
@@ -99,7 +107,7 @@ defmodule Alternera.Intakes.Submissions do
   defp filter_by(query, :assignee_id, "none"), do: Ash.Query.filter(query, is_nil(assignee_id))
 
   defp filter_by(query, key, id)
-       when key in [:intake_type_id, :requester_id, :assignee_id, :system_id] do
+       when key in [:intake_type_id, :requester_id, :assignee_id, :system_id, :spec_id] do
     case Ecto.UUID.cast(id) do
       {:ok, id} -> filter_id(query, key, id)
       :error -> Ash.Query.filter(query, false)
@@ -174,6 +182,7 @@ defmodule Alternera.Intakes.Submissions do
   defp filter_id(query, :intake_type_id, id), do: Ash.Query.filter(query, intake_type_id == ^id)
   defp filter_id(query, :requester_id, id), do: Ash.Query.filter(query, requester_id == ^id)
   defp filter_id(query, :assignee_id, id), do: Ash.Query.filter(query, assignee_id == ^id)
+  defp filter_id(query, :spec_id, id), do: Ash.Query.filter(query, spec_id == ^id)
 
   defp filter_id(query, :system_id, id),
     do: Ash.Query.filter(query, fragment("? @> ARRAY[?]::uuid[]", system_ids, type(^id, :uuid)))

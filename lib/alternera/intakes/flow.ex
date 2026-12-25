@@ -21,6 +21,8 @@ defmodule Alternera.Intakes.Flow do
 
   @statuses [:draft, :submitted, :approved, :in_progress, :built, :declined]
 
+  @open [:draft, :submitted, :approved, :in_progress]
+
   @next %{
     draft: [:submitted],
     submitted: [:approved, :declined],
@@ -42,6 +44,10 @@ defmodule Alternera.Intakes.Flow do
   @doc "Every status, in flow order."
   @spec statuses() :: [atom()]
   def statuses, do: @statuses
+
+  @doc "The statuses of a request still on its way: neither built nor declined."
+  @spec open() :: [atom()]
+  def open, do: @open
 
   @doc "The statuses a request may move to from `status`."
   @spec next(atom()) :: [atom()]

@@ -42,6 +42,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     specs: {"specs", nil},
     spec_page: {"specs", "a-specs-page"},
     spec_landscape: {"specs", "landscape"},
+    spec_requests: {"specs", "open-requests"},
     spec_history: {"specs", "history"},
     requests: {"requests", nil},
     request_page: {"requests", "a-requests-page"},

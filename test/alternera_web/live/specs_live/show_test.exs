@@ -13,6 +13,8 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   import Alternera.SpecsFixtures
   import Alternera.TestHelpers
 
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
   alias Alternera.Landscape.Systems
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Specs.Library
@@ -1767,6 +1769,192 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       render_hook(view, "open_undo", %{"id" => entry.id})
       assert render(view) =~ "Only a tenant admin or a developer can change specs."
       assert texts(ctx, "Accepting") == ["First"]
+    end
+  end
+
+  describe "open requests" do
+    setup ctx do
+      {:ok, crm} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "crm", name: "CRM"})
+      {:ok, erp} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "erp", name: "ERP"})
+
+      {:ok, _} =
+        Library.link(ctx.tenant.id, ctx.admin, ctx.spec.id, :system, crm.id, role: "sends")
+
+      {:ok, _} =
+        Library.link(ctx.tenant.id, ctx.admin, ctx.spec.id, :system, erp.id, role: "receives")
+
+      {:ok, type} =
+        Types.create(
+          ctx.tenant.id,
+          ctx.admin,
+          %{key: "change", name: "Change to an existing flow"},
+          [
+            %{
+              "key" => "change_description",
+              "label" => "What should change",
+              "type" => "long_text"
+            },
+            %{"key" => "reason", "label" => "Why", "type" => "long_text"},
+            %{
+              "key" => "what_should_happen",
+              "label" => "What should happen",
+              "type" => "long_text"
+            },
+            %{
+              "key" => "priority",
+              "label" => "Priority",
+              "type" => "single_choice",
+              "options" => ["Low", "Normal", "High"]
+            }
+          ]
+        )
+
+      %{crm: crm, erp: erp, type: type}
+    end
+
+    defp request!(ctx, title, answers \\ %{}) do
+      {:ok, request} =
+        Submissions.start(ctx.tenant.id, ctx.admin, ctx.type.id, title, answers,
+          spec_id: ctx.spec.id
+        )
+
+      request
+    end
+
+    defp requests(ctx), do: open(ctx.conn, ctx.spec, "requests")
+
+    test "without one: the menu counts none, the section says so, the rail has no card", ctx do
+      view = requests(ctx)
+
+      assert has_element?(view, "#spec-nav button[aria-current=page]", "Open requests")
+      assert has_element?(view, "#spec-nav-requests span.tabular-nums", "0")
+      assert has_element?(view, "#spec-requests-none", "No open requests. Request a change")
+      assert has_element?(view, "#spec-requests-note", "not built yet, newest first")
+      refute has_element?(view, "#spec-open-requests")
+
+      assert has_element?(
+               view,
+               "#spec-requests-request-change[href='/requests/new?spec=#{ctx.spec.id}']",
+               "Request a change"
+             )
+
+      refute has_element?(edit(ctx.conn, ctx.spec, "requests"), "#spec-requests-request-change")
+    end
+
+    test "a card for each: title, status, who and when, the first two long answers", ctx do
+      draft =
+        request!(ctx, "Retry a failed quotation", %{
+          "change_description" => "Send it **again** after a failure.",
+          "reason" => "Quotations are lost today.",
+          "what_should_happen" => "Three tries, then an alert.",
+          "priority" => "High"
+        })
+
+      {:ok, submitted} = Submissions.submit(request!(ctx, "Plain"), ctx.admin, %{})
+
+      view = requests(ctx)
+      card = "#spec-request-#{draft.id}"
+
+      assert has_element?(view, "#spec-nav-requests span.tabular-nums", "2")
+
+      assert has_element?(view, "#{card}-title[href='/requests/#{draft.id}']", "Retry a failed")
+      assert has_element?(view, "#{card}-open[href='/requests/#{draft.id}']", "Open the request")
+      assert has_element?(view, "#{card}-status.alternera-pill-gray", "Draft")
+      assert has_element?(view, "#{card}-meta", "Change to an existing flow")
+      assert has_element?(view, "#{card}-meta", "started")
+      assert has_element?(view, "#{card}-priority", "Priority High")
+
+      assert has_element?(view, "#{card} dt", "What should change")
+      assert has_element?(view, "#{card}-answer-change_description strong", "again")
+      assert has_element?(view, "#{card} dt", "Why")
+      assert has_element?(view, "#{card}-answer-reason", "Quotations are lost today.")
+      refute has_element?(view, "#{card} dt", "What should happen")
+
+      other = "#spec-request-#{submitted.id}"
+      assert has_element?(view, "#{other}-status.alternera-pill-blue", "Submitted")
+      assert has_element?(view, "#{other}-meta", "submitted")
+      refute has_element?(view, "#{other}-priority")
+      refute has_element?(view, "#{other} dt", "Why")
+
+      # Newest first.
+      html = render(element(view, "#spec-requests-list"))
+      {newest, _} = :binary.match(html, "spec-request-#{submitted.id}")
+      {oldest, _} = :binary.match(html, "spec-request-#{draft.id}")
+      assert newest < oldest
+    end
+
+    test "In the Landscape says what a request would change, or that it changes nothing", ctx do
+      same = request!(ctx, "Nothing in the landscape")
+      adds = request!(ctx, "A flow more")
+
+      {:ok, _} =
+        Submissions.save(adds, ctx.admin, %{
+          flows:
+            adds.flows ++ [%{"name" => "Retry", "from" => [ctx.crm.id], "to" => [ctx.erp.id]}]
+        })
+
+      view = requests(ctx)
+
+      assert has_element?(
+               view,
+               "#spec-request-#{same.id}-landscape",
+               "Changes nothing: the same systems, flows and data."
+             )
+
+      line = "#spec-request-#{adds.id}-landscape li[data-change=Added]"
+      assert has_element?(view, line, "Added")
+      assert has_element?(view, line, "Flow")
+      assert has_element?(view, line, "Retry")
+      refute has_element?(view, "#spec-request-#{adds.id}-landscape", "Changes nothing")
+    end
+
+    test "a built or declined request is not listed", ctx do
+      {:ok, declined} = Submissions.submit(request!(ctx, "Declined"), ctx.admin, %{})
+      {:ok, _} = Submissions.transition(declined, ctx.admin, :declined)
+
+      {:ok, built} = Submissions.submit(request!(ctx, "Built"), ctx.admin, %{})
+      {:ok, built} = Submissions.transition(built, ctx.admin, :approved)
+      {:ok, _} = Submissions.transition(built, ctx.admin, :built)
+
+      view = requests(ctx)
+
+      assert has_element?(view, "#spec-requests-none")
+      refute has_element?(view, "#spec-request-#{declined.id}")
+      refute has_element?(view, "#spec-request-#{built.id}")
+      refute has_element?(view, "#spec-open-requests")
+    end
+
+    test "the rail says so in every section, and See them all opens the section", ctx do
+      first = request!(ctx, "Retry a failed quotation")
+      view = landscape(ctx)
+
+      assert has_element?(view, "#spec-rail #spec-open-requests h4", "Changes on the way")
+      assert has_element?(view, "#spec-open-requests-count", "1 open request")
+      refute render(element(view, "#spec-open-requests-count")) =~ "open requests"
+
+      assert has_element?(
+               view,
+               "#spec-rail-request-#{first.id} a[href='/requests/#{first.id}']",
+               "Retry a failed quotation"
+             )
+
+      assert has_element?(view, "#spec-rail-request-#{first.id} .alternera-pill", "Draft")
+      refute has_element?(view, "#spec-requests")
+
+      view |> element("#spec-open-requests-all", "See them all") |> render_click()
+      assert_patch(view, "/specs/#{ctx.spec.id}?section=requests")
+      assert has_element?(view, "#spec-page[data-section=requests] #spec-request-#{first.id}")
+
+      request!(ctx, "A second one")
+      assert has_element?(history(ctx), "#spec-open-requests-count", "2 open requests")
+      assert has_element?(open(ctx), "#spec-open-requests-count", "2 open requests")
+    end
+
+    test "a log viewer reads them too", ctx do
+      request = request!(ctx, "Retry a failed quotation")
+      view = open(as(ctx.tenant, "log_viewer"), ctx.spec, "requests")
+
+      assert has_element?(view, "#spec-request-#{request.id}-title", "Retry a failed quotation")
     end
   end
 end

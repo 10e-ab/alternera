@@ -524,4 +524,79 @@ defmodule Alternera.Intakes.SpecChangeTest do
       assert entry.reason.request_id == request.id
     end
   end
+
+  describe "open_requests/3" do
+    test "the spec's requests that are neither built nor declined, newest first", ctx do
+      draft = request!(ctx, "A draft")
+      {:ok, submitted} = Submissions.submit(request!(ctx, "Submitted"), ctx.admin, %{})
+
+      {:ok, approved} = Submissions.submit(request!(ctx, "Approved"), ctx.admin, %{})
+      {:ok, approved} = Submissions.transition(approved, ctx.admin, :approved)
+
+      {:ok, working} = Submissions.submit(request!(ctx, "In progress"), ctx.admin, %{})
+      {:ok, working} = Submissions.transition(working, ctx.admin, :approved)
+      {:ok, working} = Submissions.transition(working, ctx.admin, :in_progress)
+
+      _built = build!(ctx, request!(ctx, "Built"))
+
+      {:ok, declined} = Submissions.submit(request!(ctx, "Declined"), ctx.admin, %{})
+      {:ok, _declined} = Submissions.transition(declined, ctx.admin, :declined)
+
+      assert {:ok, requests} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, ctx.spec.id)
+
+      assert Enum.map(requests, & &1.id) == [working.id, approved.id, submitted.id, draft.id]
+      assert Enum.map(requests, & &1.status) == [:in_progress, :approved, :submitted, :draft]
+    end
+
+    test "comes with what a card needs: the type, its version's fields and the requester", ctx do
+      request!(ctx)
+
+      assert {:ok, [request]} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, ctx.spec.id)
+      assert request.intake_type.name == "Request"
+      assert [%{"key" => "purpose"}] = request.intake_type_version.fields
+      assert request.requester.id == ctx.admin.id
+    end
+
+    test "a built request changed since is not open here", ctx do
+      built = build!(ctx, request!(ctx))
+      {:ok, _} = Versions.write(built, ctx.admin, %{title: "Changed after it was built"}, [])
+
+      assert {:ok, []} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, ctx.spec.id)
+    end
+
+    test "leaves out another spec's requests and those that name no spec", ctx do
+      {:ok, other} = Library.create(ctx.tenant.id, ctx.admin, %{name: "Customer master data"})
+      mine = request!(ctx)
+
+      {:ok, theirs} =
+        Submissions.start(ctx.tenant.id, ctx.admin, ctx.type.id, "For the other", %{},
+          spec_id: other.id
+        )
+
+      {:ok, _none} = Submissions.start(ctx.tenant.id, ctx.admin, ctx.type.id, "For no spec")
+
+      assert {:ok, [%{id: id}]} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, ctx.spec.id)
+      assert id == mine.id
+
+      assert {:ok, [%{id: id}]} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, other.id)
+      assert id == theirs.id
+    end
+
+    test "is read as the actor, within the tenant", ctx do
+      request!(ctx)
+      reader = member(ctx.tenant, "log_viewer")
+      assert {:ok, [_one]} = SpecChange.open_requests(ctx.tenant.id, reader, ctx.spec.id)
+
+      elsewhere = TestHelpers.create_tenant()
+      stranger = member(elsewhere, "tenant_admin")
+
+      # Another tenant has no such requests, and a stranger reads none here.
+      assert {:ok, []} = SpecChange.open_requests(elsewhere.id, stranger, ctx.spec.id)
+      assert {:ok, []} = SpecChange.open_requests(ctx.tenant.id, stranger, ctx.spec.id)
+    end
+
+    test "something that is no id reads nothing", ctx do
+      assert {:ok, []} = SpecChange.open_requests(ctx.tenant.id, ctx.admin, "not-an-id")
+    end
+  end
 end

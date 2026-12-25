@@ -432,7 +432,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :spec_page,
       "specs_live/show.html.heex"
     ),
-    # The three sections of a spec's side menu; Landscape is the landing one.
+    # The four sections of a spec's side menu; Landscape is the landing one.
     tab.(
       :spec_landscape,
       "specs_live/show.html.heex",
@@ -447,6 +447,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "does",
       "/specs/:id?section=does",
       :spec_page,
+      "specs_live/show.html.heex"
+    ),
+    tab.(
+      :spec_requests,
+      "specs_live/show.html.heex",
+      "requests",
+      "/specs/:id?section=requests",
+      :spec_requests,
       "specs_live/show.html.heex"
     ),
     tab.(

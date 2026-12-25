@@ -88,6 +88,7 @@
         >
           <:tab id="landscape" label="Landscape" group="" count={length(@view.participants)} />
           <:tab id="does" label="What it does" group="" count={totals.total} />
+          <:tab id="requests" label="Open requests" group="" count={length(@open_requests)} />
           <:tab id="history" label="History" group="" />
           <:under for="does">
             <a
@@ -599,6 +600,106 @@
             </div>
           </section>
 
+          <%!-- THE REQUESTS ON THEIR WAY: what will change this spec and
+               is not built yet. A built one is in History. --%>
+          <div :if={@section == "requests"} class="alternera-card" id="spec-requests">
+            <.card_head title="Open requests" help={:spec_requests}>
+              <:actions>
+                <.link
+                  :if={!@edit}
+                  id="spec-requests-request-change"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  navigate={href(@tenant_query, "/requests/new", %{"spec" => @view.spec.id})}
+                >
+                  <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Request a change
+                </.link>
+              </:actions>
+            </.card_head>
+            <div class="grid gap-3.5 p-4" id="spec-requests-list">
+              <p class="alternera-page-note" id="spec-requests-note">
+                Requests that change this spec and are not built yet, newest first. A request that is built has written its changes into the spec and is in History.
+              </p>
+              <.callout :if={@open_requests_error} kind={:error} id="spec-requests-error">
+                The open requests could not be read.
+              </.callout>
+              <p
+                :if={@open_requests == [] and not @open_requests_error}
+                class="alternera-page-note"
+                id="spec-requests-none"
+              >
+                No open requests. Request a change to start one.
+              </p>
+              <article
+                :for={request <- @open_requests}
+                class="alternera-card p-4"
+                id={"spec-request-#{request.id}"}
+                data-status={request.status}
+              >
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <.link
+                    id={"spec-request-#{request.id}-title"}
+                    class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    navigate={href(@tenant_query, "/requests/#{request.id}")}
+                  >
+                    {request.title}
+                  </.link>
+                  <.request_status request={request} id={"spec-request-#{request.id}-status"} />
+                  <span class="grow"></span>
+                  <.link
+                    id={"spec-request-#{request.id}-open"}
+                    class="alternera-row-link text-sm"
+                    navigate={href(@tenant_query, "/requests/#{request.id}")}
+                  >
+                    Open the request
+                  </.link>
+                </div>
+                <p class="alternera-page-note mt-1" id={"spec-request-#{request.id}-meta"}>
+                  {request.intake_type.name} · {RequestComponents.person_name(
+                    request.requester,
+                    "Unknown"
+                  )} · {request_day(request)}
+                  <% priority = RequestComponents.answer_text(request, "priority") %>
+                  <span :if={priority} id={"spec-request-#{request.id}-priority"}>
+                    · Priority {priority}
+                  </span>
+                </p>
+                <.alternera_detail_list layout="rows" class="mt-3">
+                  <:item
+                    :for={{key, label, text} <- long_answers(request)}
+                    label={label}
+                    label_class="w-36 shrink-0"
+                    class="min-w-0 grow"
+                  >
+                    <div
+                      id={"spec-request-#{request.id}-answer-#{key}"}
+                      class="alternera-md line-clamp-4"
+                    >
+                      {AlterneraWeb.Markdown.prose(text)}
+                    </div>
+                  </:item>
+                  <:item label="In the Landscape" label_class="w-36 shrink-0" class="min-w-0 grow">
+                    <div id={"spec-request-#{request.id}-landscape"}>
+                      <%= case Map.get(@request_changes, request.id) do %>
+                        <% {:ok, []} -> %>
+                          Changes nothing: the same systems, flows and data.
+                        <% {:ok, lines} -> %>
+                          <ul class="space-y-0.5">
+                            <li :for={{word, kind, name} <- lines} data-change={word}>
+                              <span class="font-medium">{word}</span>
+                              <span class="alternera-page-note">{kind}</span>
+                              {name}
+                            </li>
+                          </ul>
+                        <% _unread -> %>
+                          Could not be read.
+                      <% end %>
+                    </div>
+                  </:item>
+                </.alternera_detail_list>
+              </article>
+            </div>
+          </div>
+
           <%!-- THE CHANGES. As a request's Changes: who, when, and what was
                before and after. --%>
           <div :if={@section == "history" and @history} class="alternera-card" id="spec-history">
@@ -691,6 +792,41 @@
             owner="spec"
             planned="Not built"
           />
+          <%!-- Only while a request is on its way. --%>
+          <.rail_card
+            :if={@open_requests != []}
+            title="Changes on the way"
+            id="spec-open-requests"
+          >
+            <p
+              class="text-base font-semibold text-gray-900 dark:text-white"
+              id="spec-open-requests-count"
+            >
+              {plural(length(@open_requests), "open request")}
+            </p>
+            <ul class="mt-2 space-y-2 text-sm">
+              <li
+                :for={request <- @open_requests}
+                id={"spec-rail-request-#{request.id}"}
+                class="break-words"
+              >
+                <.link
+                  class="alternera-row-link"
+                  navigate={href(@tenant_query, "/requests/#{request.id}")}
+                >
+                  {request.title}
+                </.link>
+                <span class="mt-0.5 block"><.request_status request={request} /></span>
+              </li>
+            </ul>
+            <.link
+              id="spec-open-requests-all"
+              class="alternera-row-link mt-3 inline-block text-sm"
+              patch={page_path(assigns, "requests", @edit)}
+            >
+              See them all
+            </.link>
+          </.rail_card>
           <.rail_card title="Proof" id="spec-proof">
             <p class="text-base font-semibold text-gray-900 dark:text-white" id="spec-counts">
               {totals.proven} of {plural(totals.total, "scenario")} proven
