@@ -1670,7 +1670,18 @@ session must stick to one node.
   directory to the same limit (`Archive.max_yaml_entry_size/0`), for
   the git poll's read of a branch, which reaches it without an archive. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`, and a step's file to
-  `files/`. Both mount
+  `files/`. The `resources/*.json` entries are decoded whole and every
+  decoded file is held until the import ends, at some five times its
+  JSON for a record list and some thirteen for a file of empty objects,
+  so `Archive` refuses an archive whose resource records are declared
+  over 32 MB together (`Archive.max_resource_records_size/0`); the limit
+  is on the files together because a cap on each would still let many of
+  them fill the 100 MB. The YAML entries are held to 50 MB together
+  (`Archive.max_yaml_total_size/0`) for the same reason: each is parsed
+  whole and kept until the import ends, at up to some ten times its
+  size. `create_archive/4` runs the same checks on the files it is about
+  to write and refuses an export the import would refuse, saying why,
+  rather than handing over a file that cannot be read back. Both mount
   `Plugs.AuthorizeTenant`, which answers through
   `TenantAccess` like the webhook above and then refuses a disabled
   tenant: the `:tenant_api` pipeline authenticates the key but says

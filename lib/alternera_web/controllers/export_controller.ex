@@ -502,7 +502,7 @@ defmodule AlterneraWeb.ExportController do
 
   defp send_archive({:error, reason}, conn, tenant) do
     Logger.error("Failed to build the export archive of tenant #{tenant.id}: #{inspect(reason)}")
-    conn |> put_status(500) |> json(%{error: "Failed to build the export archive"})
+    conn |> put_status(500) |> json(%{error: reason})
   end
 
   defp send_zip(conn, zip, filename) do

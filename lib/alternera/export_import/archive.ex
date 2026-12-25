@@ -285,7 +285,21 @@ defmodule Alternera.ExportImport.Archive do
     # The files the pipelines' steps pin (`StepFiles`), by digest.
     files = StepFiles.archive_entries(pipelines, tenant.id) ++ files
 
-    # Create ZIP
+    with :ok <- check_export(files), do: zip(files)
+  end
+
+  # An archive the import would refuse is not written: the export says why
+  # instead of handing over a file that cannot be read back.
+  defp check_export(files) do
+    case files
+         |> Enum.map(fn {name, content} -> {name, byte_size(content)} end)
+         |> check_sizes() do
+      :ok -> :ok
+      {:error, message} -> {:error, "This export could not be imported again. #{message}"}
+    end
+  end
+
+  defp zip(files) do
     zip_entries = Enum.map(files, fn {name, content} -> {String.to_charlist(name), content} end)
 
     case :zip.create(~c"export.zip", zip_entries, [:memory]) do
@@ -445,8 +459,20 @@ defmodule Alternera.ExportImport.Archive do
   # entries small (a text body over 64 KB and every binary body travel in
   # `bodies/`), so the limit costs a real archive nothing.
   @max_yaml_entry_size 1024 * 1024
+  # Most bytes the `resources/*.json` entries of one archive may hold
+  # together. They are decoded whole and every decoded file is held until
+  # the import ends: a record list costs some five times its JSON in
+  # memory, and a file of empty objects some thirteen times. The limit is
+  # on the entries together because a cap on each would still let many of
+  # them fill the 100 MB archive.
+  @max_resource_records_size 32 * 1024 * 1024
+  # Most bytes the YAML entries of one archive may hold together: each is
+  # parsed whole and held until the import ends, at up to some ten times
+  # its size, and the limit on each would still let a hundred of them fill
+  # the archive.
+  @max_yaml_total_size 50 * 1024 * 1024
 
-  # Both limits are checked against the archive's directory, which
+  # The limits are checked against the archive's directory, which
   # `:zip.table/1` reads without inflating anything. The sizes in it are what
   # the archive claims, so each entry is then inflated here with its claimed
   # size as a ceiling: `:zip.unzip/2` inflates whatever the data expands to
@@ -464,8 +490,10 @@ defmodule Alternera.ExportImport.Archive do
   @spec read_files(binary()) :: {:ok, [{String.t(), binary()}]} | {:error, String.t()}
   def read_files(zip_binary) when is_binary(zip_binary) do
     with {:ok, entries} <- list_entries(zip_binary),
-         :ok <- check_declared(entries),
-         :ok <- check_yaml_entries(entries),
+         :ok <-
+           entries
+           |> Enum.map(&{to_string(zip_file(&1, :name)), declared_size(&1)})
+           |> check_sizes(),
          {:ok, files} <- read_entries(zip_binary, entries) do
       {:ok, files |> Enum.reverse() |> Enum.map(fn {name, bytes} -> {to_string(name), bytes} end)}
     end
@@ -486,9 +514,21 @@ defmodule Alternera.ExportImport.Archive do
     end
   end
 
-  defp check_declared(entries) do
-    entry_count = length(entries)
-    total_size = entries |> Enum.map(&declared_size/1) |> Enum.sum()
+  # The limits on what an import reads, over each entry's name and size:
+  # the sizes an archive declares on import (`read_files/1`), the bytes
+  # about to be written on export (`create_archive/4`), so an export is
+  # never one the import refuses.
+  defp check_sizes(sizes) do
+    with :ok <- check_declared(sizes),
+         :ok <- check_yaml_entries(sizes),
+         :ok <- check_yaml_total(sizes) do
+      check_resource_entries(sizes)
+    end
+  end
+
+  defp check_declared(sizes) do
+    entry_count = length(sizes)
+    total_size = sizes |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
     cond do
       entry_count > @max_entry_count ->
@@ -517,25 +557,18 @@ defmodule Alternera.ExportImport.Archive do
   @spec max_yaml_entry_size() :: pos_integer()
   def max_yaml_entry_size, do: @max_yaml_entry_size
 
-  # On the declared size, like the limits above: an entry cannot inflate past
-  # it (`read_entry/2`).
-  defp check_yaml_entries(entries) do
+  defp check_yaml_entries(sizes) do
     oversized =
-      Enum.find(entries, fn zip_file(name: name) = entry ->
-        name = to_string(name)
-
-        (yaml_entry?(name) or foldered_yaml_entry?(name)) and
-          declared_size(entry) > @max_yaml_entry_size
-      end)
+      Enum.find(sizes, fn {name, size} -> parsed_yaml?(name) and size > @max_yaml_entry_size end)
 
     case oversized do
       nil ->
         :ok
 
-      zip_file(name: name) = entry ->
+      {name, size} ->
         Logger.error(
           "ZIP archive entry #{name} exceeds the YAML entry size: " <>
-            "#{declared_size(entry)} bytes (max #{@max_yaml_entry_size})"
+            "#{size} bytes (max #{@max_yaml_entry_size})"
         )
 
         {:error,
@@ -543,6 +576,53 @@ defmodule Alternera.ExportImport.Archive do
            "#{div(@max_yaml_entry_size, 1024 * 1024)} MB"}
     end
   end
+
+  @doc "The most bytes the YAML entries of one archive may hold together."
+  @spec max_yaml_total_size() :: pos_integer()
+  def max_yaml_total_size, do: @max_yaml_total_size
+
+  defp check_yaml_total(sizes) do
+    total = for {name, size} <- sizes, parsed_yaml?(name), reduce: 0, do: (sum -> sum + size)
+
+    if total > @max_yaml_total_size do
+      Logger.error(
+        "ZIP archive YAML entries exceed their size: #{total} bytes (max #{@max_yaml_total_size})"
+      )
+
+      {:error,
+       "Archive's YAML entries are too large: they may hold at most " <>
+         "#{div(@max_yaml_total_size, 1024 * 1024)} MB together"}
+    else
+      :ok
+    end
+  end
+
+  defp parsed_yaml?(name), do: yaml_entry?(name) or foldered_yaml_entry?(name)
+
+  @doc "The most bytes the `resources/*.json` entries of one archive may hold together."
+  @spec max_resource_records_size() :: pos_integer()
+  def max_resource_records_size, do: @max_resource_records_size
+
+  defp check_resource_entries(sizes) do
+    total = for {name, size} <- sizes, resource_entry?(name), reduce: 0, do: (sum -> sum + size)
+
+    if total > @max_resource_records_size do
+      Logger.error(
+        "ZIP archive resource records exceed their size: " <>
+          "#{total} bytes (max #{@max_resource_records_size})"
+      )
+
+      {:error,
+       "Archive's resource records are too large: the resources/*.json entries may hold " <>
+         "at most #{div(@max_resource_records_size, 1024 * 1024)} MB together"}
+    else
+      :ok
+    end
+  end
+
+  # The entries `classify_and_parse/3` decodes as resource records.
+  defp resource_entry?("resources/" <> name), do: String.ends_with?(name, ".json")
+  defp resource_entry?(_name), do: false
 
   # The directories whose `.yaml` entries `classify_and_parse/3` parses,
   # and the key each goes under. `yaml_entry?/1` size-checks exactly these,
@@ -727,10 +807,10 @@ defmodule Alternera.ExportImport.Archive do
     %{acc | bodies: Map.put(acc.bodies, hash, content)}
   end
 
-  # A resource package's records (`ResourceRecords`), JSON. Read whole as
-  # the other entries are; the archive's limits bound its size.
-  defp classify_and_parse("resources/" <> name = filename, content, acc) do
-    if String.ends_with?(name, ".json") do
+  # A resource package's records (`ResourceRecords`), JSON, read whole:
+  # `check_resource_entries/1` bounds the entries together.
+  defp classify_and_parse("resources/" <> _ = filename, content, acc) do
+    if resource_entry?(filename) do
       case Jason.decode(content) do
         {:ok, %{} = parsed} ->
           %{acc | resource_records: [parsed | acc.resource_records]}
