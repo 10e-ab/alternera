@@ -4,10 +4,9 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
   (`{{NAME}}`, `{{secret.NAME}}`): resolved for the tenant and sent beside
   the text (`PluginHosts.Definition`), against a real plugin host over its
   port, and the secrets taken out of what comes back (`Plugin.Secret.scrub/2`).
-  A secret is written only where a route connects, an option of an
-  address: anywhere else the host refuses it, and what a server echoes back is scrubbed from
-  the answer's headers, body and errors.
-  The rest of written routes is `CamelWrittenTest`.
+  A secret is written only where a route connects, an option of an address:
+  anywhere else the host refuses it, and what a server echoes back is
+  scrubbed from the answer's headers, body and errors. The rest of written routes is `CamelWrittenTest`.
 
   async: false — the hosts are configured through the application env.
   """
