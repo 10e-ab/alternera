@@ -32,13 +32,16 @@ defmodule AlterneraWeb.RequestLive.Show do
       gets from `get_request` and the Markdown export.
     * **Rail**: what is still missing, the details, the people.
 
-  The answers are never locked. The requester, the builder and a tenant
-  admin change them in any status (the resource's policies decide again),
+  The answers are never locked. The requester, the builder, a tenant admin
+  and a developer change them in any status (the resource's policies decide
+  again),
   and each change is saved as it is made: while the request is a draft
   without a history, after its first submit through
   `Intakes.Versions.write/4`, which keeps it on the Changes tab. A tenant
-  admin moves its status and picks its builder. Every write is logged
-  when it fails.
+  admin or a developer moves its status, picks its builder and deletes it
+  (`:can_build`); deleting someone else's message or file stays the tenant
+  admin's (`:can_admin`, passed to the panels). Every write is logged when
+  it fails.
   """
 
   use AlterneraWeb, :live_view
@@ -81,7 +84,7 @@ defmodule AlterneraWeb.RequestLive.Show do
                      ask_yes waive_yes approve start_building handover check_line)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version)
-  @admin_events ~w(move assign delete_request)
+  @build_events ~w(move assign delete_request)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
   # or for a system its id): the modal closes once the row is saved, and
@@ -106,6 +109,10 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(
        :can_admin,
        SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
+     )
+     |> assign(
+       :can_build,
+       SystemsComponents.can_build?(user, tenant_id, socket.assigns[:mount_memberships])
      )
      |> assign(:request, nil)
      |> assign(:registry, [])
@@ -192,9 +199,9 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp default_tab(_socket), do: @default_tab
 
   defp builder_here?(%{
-         assigns: %{request: %{} = request, current_user: user, can_admin: can_admin}
+         assigns: %{request: %{} = request, current_user: user, can_build: can_build}
        }),
-       do: Builder.builder?(request, user, can_admin)
+       do: Builder.builder?(request, user, can_build)
 
   defp builder_here?(_socket), do: false
 
@@ -412,14 +419,18 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
 
       {:noreply,
-       put_flash(socket, :error, "Only the request's builder or a tenant admin can do that.")}
+       put_flash(
+         socket,
+         :error,
+         "Only the request's builder, a tenant admin or a developer can do that."
+       )}
     end
   end
 
   def handle_event(event, params, socket) when event in @write_events do
-    %{request: request, current_user: user, can_admin: can_admin} = socket.assigns
+    %{request: request, current_user: user, can_build: can_build} = socket.assigns
 
-    if write_allowed?(event, request, user, can_admin) do
+    if write_allowed?(event, request, user, can_build) do
       if event in @add_events,
         do: event |> write_event(params, clear_flash(socket, :error)) |> close_added(),
         else: write_event(event, params, socket)
@@ -429,15 +440,15 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  def handle_event(event, params, socket) when event in @admin_events do
-    if socket.assigns.can_admin do
-      admin_event(event, params, socket)
+  def handle_event(event, params, socket) when event in @build_events do
+    if socket.assigns.can_build do
+      build_event(event, params, socket)
     else
       Logger.error(
-        "Requests: #{event} refused for user #{socket.assigns.current_user.id}: not a tenant admin"
+        "Requests: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
 
-      {:noreply, put_flash(socket, :error, "Only a tenant admin can do that.")}
+      {:noreply, put_flash(socket, :error, "Only a tenant admin or a developer can do that.")}
     end
   end
 
@@ -449,10 +460,10 @@ defmodule AlterneraWeb.RequestLive.Show do
       else: {:noreply, assign(socket, adding: nil, edit_at: nil)}
   end
 
-  defp write_allowed?("submit", request, user, can_admin),
-    do: Flow.submittable?(request.status) and (can_admin or requester?(request, user))
+  defp write_allowed?("submit", request, user, can_build),
+    do: Flow.submittable?(request.status) and (can_build or requester?(request, user))
 
-  defp write_allowed?(_event, request, user, can_admin), do: can_edit?(request, user, can_admin)
+  defp write_allowed?(_event, request, user, can_build), do: can_edit?(request, user, can_build)
 
   # ---- Writes -------------------------------------------------------------
 
@@ -1004,7 +1015,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     })
   end
 
-  defp admin_event("move", %{"to" => to} = params, socket) do
+  defp build_event("move", %{"to" => to} = params, socket) do
     request = socket.assigns.request
     note = blank(params["note"])
 
@@ -1021,7 +1032,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  defp admin_event("assign", %{"value" => value}, socket) do
+  defp build_event("assign", %{"value" => value}, socket) do
     request = socket.assigns.request
     assignee = if value in ["", "none"], do: nil, else: value
 
@@ -1038,7 +1049,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  defp admin_event("delete_request", _params, socket) do
+  defp build_event("delete_request", _params, socket) do
     request = socket.assigns.request
 
     case Submissions.delete(request, socket.assigns.current_user) do
@@ -1254,7 +1265,7 @@ defmodule AlterneraWeb.RequestLive.Show do
       end
 
     estimate_from =
-      if Builder.builder?(request, user, socket.assigns.can_admin) and
+      if Builder.builder?(request, user, socket.assigns.can_build) and
            request.status == :submitted,
          do:
            Tasks.suggest_estimate(tenant_id, user, Enum.map(request.systems, & &1["id"]))

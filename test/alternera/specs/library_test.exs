@@ -1231,9 +1231,9 @@ defmodule Alternera.Specs.LibraryTest do
   end
 
   describe "who may do what" do
-    test "a test admin writes, as for tests", ctx do
+    test "a developer writes, as for tests", ctx do
       spec = spec!(ctx)
-      writer = member(ctx.tenant, "test_admin")
+      writer = member(ctx.tenant, "developer")
       tenant = ctx.tenant.id
 
       assert {:ok, _} = Library.update(tenant, writer, spec.id, %{summary: "Mine"})

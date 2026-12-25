@@ -23,8 +23,8 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
   alias Alternera.Testing.Test
 
   setup do
-    # A tenant that masks nothing: a test admin reads such a tenant's data
-    # as it is, so may join a test's draft (see "a test admin who reads
+    # A tenant that masks nothing: a developer reads such a tenant's data
+    # as it is, so may join a test's draft (see "a developer who reads
     # masked" below for one that masks).
     tenant =
       create_tenant(%{
@@ -38,7 +38,7 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
     ada = create_user(%{name: "Ada"})
     create_membership(ada, tenant, "tenant_admin")
     bob = create_user(%{name: "Bob"})
-    create_membership(bob, tenant, "test_admin")
+    create_membership(bob, tenant, "developer")
 
     rec =
       Test
@@ -72,7 +72,7 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
     {:ok, %{tenant: tenant, ada: ada, bob: bob, rec: rec, session: session}}
   end
 
-  defp agent(user, role \\ :test_admin),
+  defp agent(user, role \\ :developer),
     do: %{
       user
       | __metadata__:
@@ -189,12 +189,12 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
                ctx.tenant
              )
 
-    assert message =~ "denied" and message =~ "test_admin"
+    assert message =~ "denied" and message =~ "developer"
   end
 
   # A test's draft holds the values the test recorded, which the editor
   # masks for such a reader and this tool would hand over as they are.
-  test "a test admin who reads masked does not join a test's draft", ctx do
+  test "a developer who reads masked does not join a test's draft", ctx do
     tenant = %{ctx.tenant | mask_headers: ["authorization"]}
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
@@ -224,7 +224,7 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
     {:ok, 1} =
       Session.apply(ctx.session, a, %{"type" => "set_field", "field" => "name", "value" => "Mine"})
 
-    actor = with_api_key(ctx.bob, :test_admin)
+    actor = with_api_key(ctx.bob, :developer)
 
     warnings(fn ->
       assert {:error, message} =
@@ -253,7 +253,7 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
   end
 
   test "update_test with an old expected_updated_at is stale", ctx do
-    actor = with_api_key(ctx.bob, :test_admin)
+    actor = with_api_key(ctx.bob, :developer)
     old = ctx.rec.updated_at |> DateTime.add(-5, :second) |> DateTime.to_iso8601()
 
     assert {:error, message} =

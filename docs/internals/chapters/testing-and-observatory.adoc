@@ -1058,7 +1058,7 @@ Targets and schedules are installation-level data: a target holds another
 environment's hosts and stored keys. The MCP `list_observatory_targets`
 and `list_observatory_schedules` tools require a `super_admin` key, and a
 run tool refuses a non-local `target` to any other key, so a tenant's
-`test_admin` or `tenant_admin` key can start runs against the local
+`developer` or `tenant_admin` key can start runs against the local
 target only. A manual run records who started it under
 `config["triggered_by"]`.
 

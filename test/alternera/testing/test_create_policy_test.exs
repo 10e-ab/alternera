@@ -5,7 +5,7 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
 
   Before this fix, `:create` was `authorize_if actor_present()` — any
   authenticated actor, including a bare `log_viewer`, could create a mock or
-  spy. Creating a test now requires `tenant_admin` or `test_admin`, the same
+  spy. Creating a test now requires `tenant_admin` or `developer`, the same
   floor `Alternera.Pipelines.Pipeline`'s create policy already
   enforces, via the same `Alternera.Checks.ActorTenantMembership` +
   `Alternera.Checks.ApiKeyInsufficientRole` pair.
@@ -27,10 +27,10 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
     user
   end
 
-  # A `test_admin` member whose membership has since been disabled.
+  # A `developer` member whose membership has since been disabled.
   defp disabled_member(tenant) do
     user = create_user()
-    membership = create_membership(user, tenant, "test_admin")
+    membership = create_membership(user, tenant, "developer")
 
     {:ok, _} =
       membership
@@ -106,8 +106,8 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
       assert forbidden?(create_as(tenant, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is allowed", %{tenant: tenant} do
-      assert {:ok, %Test{}} = create_as(tenant, member(tenant, "test_admin"))
+    test "developer is allowed", %{tenant: tenant} do
+      assert {:ok, %Test{}} = create_as(tenant, member(tenant, "developer"))
     end
 
     test "tenant_admin is allowed", %{tenant: tenant} do
@@ -118,7 +118,7 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
       assert forbidden?(create_as(tenant, create_user()))
     end
 
-    test "a disabled test_admin membership is refused", %{tenant: tenant} do
+    test "a disabled developer membership is refused", %{tenant: tenant} do
       assert forbidden?(create_as(tenant, disabled_member(tenant)))
     end
 
@@ -148,11 +148,11 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
       assert forbidden?(create_from_exchange_as(tenant, exchange, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is allowed", %{tenant: tenant} do
+    test "developer is allowed", %{tenant: tenant} do
       exchange = create_exchange!(tenant)
 
       assert {:ok, %Test{}} =
-               create_from_exchange_as(tenant, exchange, member(tenant, "test_admin"))
+               create_from_exchange_as(tenant, exchange, member(tenant, "developer"))
     end
 
     test "tenant_admin is allowed", %{tenant: tenant} do
@@ -162,7 +162,7 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
                create_from_exchange_as(tenant, exchange, member(tenant, "tenant_admin"))
     end
 
-    test "a disabled test_admin membership is refused", %{tenant: tenant} do
+    test "a disabled developer membership is refused", %{tenant: tenant} do
       exchange = create_exchange!(tenant)
       assert forbidden?(create_from_exchange_as(tenant, exchange, disabled_member(tenant)))
     end
@@ -174,8 +174,8 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
       assert {:ok, %Test{}} = create_as(tenant, creator)
     end
 
-    test "a test_admin API key can create", %{tenant: tenant} do
-      creator = member_with_key(tenant, :test_admin)
+    test "a developer API key can create", %{tenant: tenant} do
+      creator = member_with_key(tenant, :developer)
       assert {:ok, %Test{}} = create_as(tenant, creator)
     end
 
@@ -195,8 +195,8 @@ defmodule Alternera.Testing.TestCreatePolicyTest do
 
     test "a key whose role exceeds its owner's current membership is refused", %{tenant: tenant} do
       user = create_user()
-      membership = create_membership(user, tenant, "test_admin")
-      creator = with_api_key(user, :test_admin)
+      membership = create_membership(user, tenant, "developer")
+      creator = with_api_key(user, :developer)
 
       # Owner is demoted to log_viewer after the key was minted.
       membership

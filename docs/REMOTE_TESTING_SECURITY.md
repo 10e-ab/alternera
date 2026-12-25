@@ -61,7 +61,7 @@ parameter):
   user's *current* enabled membership role in that tenant, so a key stops
   working when its user is demoted, disabled or removed. Changing tenant
   settings, compiling pipelines and pausing rate limiting need `tenant_admin`;
-  minting test identities and reading the tenant CA need `test_admin`; reads
+  minting test identities and reading the tenant CA need `developer`; reads
   need any role.
 - **Test-mode allowance.** While `test_mode_enabled` is true, a tenant-bound
   key may also reach another tenant where its user holds the required role

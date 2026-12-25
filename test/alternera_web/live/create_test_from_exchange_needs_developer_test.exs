@@ -1,9 +1,9 @@
-defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
+defmodule AlterneraWeb.CreateTestFromExchangeNeedsDeveloperTest do
   @moduledoc """
   "Create Mock" and "Create Spy" on a recorded exchange create a test, which
-  needs the tenant admin or test admin role. In the monitor's HTTP tab and on
+  needs the tenant admin or developer role. In the monitor's HTTP tab and on
   the Search page a `log_viewer` gets a row menu without those items, and
-  the events are refused when they are pushed by hand. A test admin and a
+  the events are refused when they are pushed by hand. A developer and a
   tenant admin get the items, and the click takes them to the editor, where
   saving creates the test.
   """
@@ -209,7 +209,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
     end
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     describe "a #{role}" do
       setup %{conn: conn, tenant: tenant} do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}
@@ -265,7 +265,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
 
   describe "a member demoted while the page is open" do
     test "is refused by the monitor, whatever the menu still shows", ctx do
-      user = MaskingFixtures.member(ctx.tenant, "test_admin")
+      user = MaskingFixtures.member(ctx.tenant, "developer")
       view = open_monitor_row(log_in_user(ctx.conn, user), ctx.exchange)
       assert has_element?(view, menu_item(ctx.exchange, "create_mock"))
 

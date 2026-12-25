@@ -10,8 +10,10 @@ defmodule Alternera.Pipelines.ReleaseApi do
   the JSON:API renders.
 
     * **Roles.** As the tab: reading is for members of the tenant, every
-      write for a tenant admin, and an API key needs that role too (the
-      actions' policies, then the resources' through the actor).
+      write for a tenant admin or a developer, and an API key needs one of
+      those roles too (the actions' policies, then the resources' through
+      the actor). Switching release control is a tenant setting and takes
+      a tenant admin.
     * **Release control.** Activating in the default environment needs it
       on, as the tab offers it only then: without it a save is live already.
       Activating in a named environment (`environment_id`) does not. `set_control/2` switches it, as the

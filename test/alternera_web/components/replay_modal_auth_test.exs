@@ -144,11 +144,11 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
              |> element("#replay-auth-manage-link")
              |> render() =~ "tenants_tab=authorization"
 
-      # A test admin may replay but is no tenant admin: they see the
+      # A developer may replay but is no tenant admin: they see the
       # indicator but no link (the Authorization tab's page would bounce them
       # at mount).
-      viewer = create_user(%{name: "Replay Test Admin"})
-      create_membership(viewer, tenant, "test_admin")
+      viewer = create_user(%{name: "Replay Developer"})
+      create_membership(viewer, tenant, "developer")
 
       {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
       assert has_element?(viewer_view, "#replay-auth-indicator")
@@ -215,8 +215,8 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
     } do
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      viewer = create_user(%{name: "Replay Test Admin"})
-      create_membership(viewer, tenant, "test_admin")
+      viewer = create_user(%{name: "Replay Developer"})
+      create_membership(viewer, tenant, "developer")
 
       {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
       assert has_element?(viewer_view, "#replay-modal-form")

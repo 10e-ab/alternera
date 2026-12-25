@@ -46,8 +46,10 @@ defmodule Alternera.Intakes.VersionsTest do
 
     tenant = create_tenant()
     admin = member(tenant, "tenant_admin", "Tom Baker")
-    anna = member(tenant, "test_admin", "Anna Reed")
-    lee = member(tenant, "test_admin", "Lee Park")
+    anna = member(tenant, "developer", "Anna Reed")
+    # A member who is neither an admin nor a developer: one who only reads
+    # the requests of others.
+    lee = member(tenant, "log_viewer", "Lee Park")
 
     {:ok, erp} = Systems.create(tenant.id, admin, %{key: "erp", name: "ERP"})
 

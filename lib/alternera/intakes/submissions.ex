@@ -38,11 +38,11 @@ defmodule Alternera.Intakes.Submissions do
   since), `:intake_type_id`, `:requester_id`, `:assignee_id` (`"none"` for
   unassigned), `:system_id`, `:search`, `:whose`, `:wanted`, `:limit`.
 
-  `:whose` is `{:mine, user_id, can_admin}` (asked for or built by the
-  user, and, for a tenant admin, the submitted ones nobody builds) or
-  `{:waiting, user_id, can_admin}` (what waits for the user: their
-  drafts, and what they build that is submitted, approved or built and
-  changed since). `:wanted` is `{"overdue" | "week" | "month" |
+  `:whose` is `{:mine, user_id, can_build}` (asked for or built by the
+  user, and, for a tenant admin or a developer, who may take one, the
+  submitted ones nobody builds) or `{:waiting, user_id, can_build}` (what
+  waits for the user: their drafts, and what they build that is submitted,
+  approved or built and changed since). `:wanted` is `{"overdue" | "week" | "month" |
   "none", today}`: before today and still open, in today and the 6 or 29
   days after, or no date.
 
@@ -124,7 +124,8 @@ defmodule Alternera.Intakes.Submissions do
   defp filter_by(query, :whose, {:mine, user_id, false}),
     do: Ash.Query.filter(query, requester_id == ^user_id or assignee_id == ^user_id)
 
-  # The builder is the assignee, or a tenant admin while nobody is.
+  # The builder is the assignee, or a tenant admin or a developer while
+  # nobody is.
   defp filter_by(query, :whose, {:waiting, user_id, true}),
     do:
       Ash.Query.filter(
@@ -331,13 +332,13 @@ defmodule Alternera.Intakes.Submissions do
   The builder's work on a request (plan 072 phase 5): `review` (section =>
   %{"state" => "checked" | "asked", "by", "at", "question"}), `flows`,
   `estimate` (%{"agent", "people", "until"}), `decisions`, `yeses` and
-  `yes_waived`. A tenant admin or the request's builder.
+  `yes_waived`. A tenant admin, a developer or the request's builder.
   """
   @spec plan(Intake.t(), term(), map()) :: {:ok, Intake.t()} | {:error, term()}
   def plan(%Intake{} = intake, actor, attrs),
     do: Ash.update(intake, attrs, action: :plan, actor: actor, tenant: intake.tenant_id)
 
-  @doc "Moves an intake to `to` with an optional note (a tenant admin)."
+  @doc "Moves an intake to `to` with an optional note (a tenant admin or a developer)."
   @spec transition(Intake.t(), term(), atom(), String.t() | nil) ::
           {:ok, Intake.t()} | {:error, term()}
   def transition(%Intake{} = intake, actor, to, note \\ nil) do
@@ -348,7 +349,7 @@ defmodule Alternera.Intakes.Submissions do
     )
   end
 
-  @doc "Assigns the builder, or unassigns with nil (a tenant admin)."
+  @doc "Assigns the builder, or unassigns with nil (a tenant admin or a developer)."
   @spec assign(Intake.t(), term(), String.t() | nil) :: {:ok, Intake.t()} | {:error, term()}
   def assign(%Intake{} = intake, actor, assignee_id) do
     assignee_id = if assignee_id in ["", "none"], do: nil, else: assignee_id
@@ -404,7 +405,7 @@ defmodule Alternera.Intakes.Submissions do
     end
   end
 
-  @doc "Deletes an intake (its requester's draft, or any as a tenant admin)."
+  @doc "Deletes an intake (its requester's draft, or any as a tenant admin or a developer)."
   @spec delete(Intake.t(), term()) :: :ok | {:error, term()}
   def delete(%Intake{} = intake, actor),
     do: Ash.destroy(intake, actor: actor, tenant: intake.tenant_id)
@@ -463,7 +464,7 @@ defmodule Alternera.Intakes.Submissions do
     end
   end
 
-  @doc "Removes a link (a tenant admin); the object itself is untouched."
+  @doc "Removes a link (a tenant admin or a developer); the object itself is untouched."
   @spec unlink(IntakeLink.t(), term()) :: :ok | {:error, term()}
   def unlink(%IntakeLink{} = link, actor),
     do: Ash.destroy(link, actor: actor, tenant: link.tenant_id)

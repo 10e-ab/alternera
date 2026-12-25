@@ -4,9 +4,9 @@ defmodule Alternera.Testing.Changes.ForgetMovedTokenUrlSecrets do
   decides where the profile's client secret, password or refresh token is
   sent (`Testing.AuthTokenFetcher` resolves it for the environment it
   fetches for). Auth profiles are written by tenant admins only, because
-  they hold live credentials; variables are written by test admins too.
+  they hold live credentials; variables are written by developers too.
 
-  A test admin may still change such a variable, but a write below
+  A developer may still change such a variable, but a write below
   `tenant_admin` that can move the token URL to another scheme, host or
   port makes every profile naming it forget its stored secrets and switches
   it off (`AuthProfile`'s `:forget_secrets`), in the same transaction: the

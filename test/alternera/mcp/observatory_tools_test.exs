@@ -52,7 +52,7 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
 
   defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
 
-  defp run_tool(action, args, role \\ :test_admin) do
+  defp run_tool(action, args, role \\ :developer) do
     ObservatoryTools
     |> Ash.ActionInput.for_action(action, args, actor: actor(role))
     |> Ash.run_action()
@@ -72,7 +72,7 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
 
   describe "list_targets" do
     test "requires super_admin (option B: operator-level data)" do
-      for role <- [:log_viewer, :test_admin, :tenant_admin] do
+      for role <- [:log_viewer, :developer, :tenant_admin] do
         assert {:error, %Ash.Error.Forbidden{}} = run_tool(:list_targets, %{}, role)
         assert {:error, %Ash.Error.Forbidden{}} = run_tool(:list_schedules, %{}, role)
       end
@@ -185,7 +185,7 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
       target = create_target(%{})
 
       assert {:error, message} =
-               run_tool(:run_system_tests, %{mode: :all, target: target.name}, :test_admin)
+               run_tool(:run_system_tests, %{mode: :all, target: target.name}, :developer)
 
       assert to_string_error(message) =~ "super_admin"
     end
@@ -208,13 +208,13 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
       end)
     end
 
-    test "a named LOCAL target is allowed for test_admin (equivalent to the default)" do
+    test "a named LOCAL target is allowed for developer (equivalent to the default)" do
       local =
         create_target(%{name: "local-#{System.unique_integer([:positive])}", is_local: true})
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, %{status: "queued"}} =
-                 run_tool(:run_system_tests, %{mode: :all, target: local.name}, :test_admin)
+                 run_tool(:run_system_tests, %{mode: :all, target: local.name}, :developer)
 
         assert_enqueued(worker: PullWorker, args: %{"target_id" => local.id})
       end)
@@ -234,7 +234,7 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
         assert {:ok, %{status: "queued"}} = run_tool(:run_system_tests, %{mode: :all})
 
         assert [job] = all_enqueued(worker: PullWorker)
-        assert %{"via" => "mcp", "api_key_role" => "test_admin"} = job.args["triggered_by"]
+        assert %{"via" => "mcp", "api_key_role" => "developer"} = job.args["triggered_by"]
       end)
     end
   end

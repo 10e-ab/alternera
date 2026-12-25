@@ -6,7 +6,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   response header added above a row the other edits, a condition, the
   Activity and Changes panels, Discard draft, and watching: a log viewer
   always, a second editor without the `:collaborative_editing` gate; and
-  masked values for Tess, a test admin shown them masked. The setup is
+  masked values for Tess, a developer shown them masked. The setup is
   `AlterneraWeb.TestsEditorCollabHelpers`.
 
   Ada and Bob are tenant admins, Vic a log viewer. Focus is what the
@@ -483,7 +483,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   # Renders until `selector` shows (up to two seconds): a session's message
   # reaches the view, and through `send_update` its component, after the
   # call that caused it returns.
-  # Tess is a test admin, shown the tenant's masked values masked: a masked
+  # Tess is a developer, shown the tenant's masked values masked: a masked
   # value she does not touch stays real in the draft and the save, and a
   # masked header she renames does not take its hidden value along.
   describe "masking" do

@@ -5,7 +5,7 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
   that user's tenant. Who may claim:
 
     * the licensed super admin and the system actor, always;
-    * a `tenant_admin` / `test_admin` member only on a single-tenant
+    * a `tenant_admin` / `developer` member only on a single-tenant
       installation, where there is no other tenant's address to claim.
 
   Updating (`active`, `description`) and releasing an address stay with the
@@ -73,9 +73,9 @@ defmodule Alternera.Accounts.ProxyIpAddressClaimPolicyTest do
       assert row_count(ip) == 0
     end
 
-    test "a test admin member cannot claim an address", ctx do
+    test "a developer member cannot claim an address", ctx do
       tester = create_user(%{})
-      create_membership(tester, ctx.tenant, "test_admin")
+      create_membership(tester, ctx.tenant, "developer")
       ip = unique_ip()
 
       assert {:error, %Ash.Error.Forbidden{}} = claim(tester, ctx.client, ctx.tenant, ip)

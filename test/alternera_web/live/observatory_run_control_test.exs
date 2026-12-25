@@ -3,7 +3,7 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
   Who may start and abort runs from the Observatory run list.
 
   A run is installation-wide work, so the Run and Abort events take the role
-  the MCP run tools ask for: a super admin, or a tenant admin or test admin of
+  the MCP run tools ask for: a super admin, or a tenant admin or developer of
   the tenant the tab works in. The page itself opens for any signed-in user,
   so the events are pushed by hand here, as a hand-crafted LiveView message
   would be: hiding the buttons is not the gate.
@@ -24,7 +24,7 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
   alias Alternera.Observatory.TestRun
 
   @actor Alternera.SystemActor.new()
-  @refusal %{type: "error", message: "Test admin access required"}
+  @refusal %{type: "error", message: "Developer access required"}
 
   setup do
     features = Application.get_env(:alternera, :features, %{})
@@ -128,11 +128,11 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
     end
   end
 
-  describe "a test admin" do
+  describe "a developer" do
     # An abort event stands in for the trigger events here: Oban runs inline
     # in tests, so an allowed `trigger_system` would start the real suite.
     test "is not refused abort_queued pushed by hand", %{conn: conn, tenant: tenant} do
-      {:ok, view, _} = live(member(conn, tenant, "test_admin"), "/observatory?tab=system")
+      {:ok, view, _} = live(member(conn, tenant, "developer"), "/observatory?tab=system")
 
       render_hook(view, "abort_queued", %{})
 
@@ -145,7 +145,7 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
     # an enqueued run is a real one).
     test "passes the gate on trigger_system and reaches the handler's own checks",
          %{conn: conn, tenant: tenant} do
-      {:ok, view, _} = live(member(conn, tenant, "test_admin"), "/observatory?tab=system")
+      {:ok, view, _} = live(member(conn, tenant, "developer"), "/observatory?tab=system")
 
       :sys.replace_state(view.pid, fn state ->
         put_in(state.socket.assigns.runner_available?, false)
@@ -160,7 +160,7 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
 
     test "aborts the running run with the button", %{conn: conn, tenant: tenant} do
       run = running_run()
-      {:ok, view, _} = live(member(conn, tenant, "test_admin"), "/observatory?tab=download")
+      {:ok, view, _} = live(member(conn, tenant, "developer"), "/observatory?tab=download")
 
       assert has_element?(view, "#run-download-button")
       view |> element("button[phx-click=abort_current]") |> render_click()
@@ -173,7 +173,7 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
       tenant: tenant
     } do
       run = running_run()
-      {:ok, view, _} = live(member(conn, tenant, "test_admin"), "/observatory?tab=download")
+      {:ok, view, _} = live(member(conn, tenant, "developer"), "/observatory?tab=download")
 
       # Straight in the table: the role is what the event reads back, and a
       # membership write would also reload the page (`:access_changed`).
@@ -201,9 +201,9 @@ defmodule AlterneraWeb.ObservatoryRunControlTest do
       assert Ash.get!(TestRun, run.id, actor: @actor).status == :running
     end
 
-    test "a test admin aborts the run", ctx do
+    test "a developer aborts the run", ctx do
       run = running_run()
-      conn = member(ctx.conn, ctx.tenant, "test_admin")
+      conn = member(ctx.conn, ctx.tenant, "developer")
 
       {:ok, view, _html} = live(conn, "/observatory/runs/#{run.id}")
       render_hook(view, "abort_run", %{})

@@ -24,7 +24,7 @@ defmodule AlterneraWeb.SystemsLive do
 
   The figures are read once connected, off the process
   (`Landscape.Overview`); a failed read says so and shows no figures. A
-  tenant admin writes; everyone else reads.
+  tenant admin or a developer writes (`can_build?/3`); everyone else reads.
   """
 
   use AlterneraWeb, :live_view
@@ -75,7 +75,7 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
-     |> assign(:can_admin, can_admin?(user, tenant_id, socket.assigns[:mount_memberships]))
+     |> assign(:can_build, can_build?(user, tenant_id, socket.assigns[:mount_memberships]))
      |> assign(:systems, [])
      |> assign(:dismissed_hosts, [])
      |> assign(:people_count, 0)
@@ -267,14 +267,15 @@ defmodule AlterneraWeb.SystemsLive do
   end
 
   def handle_event(event, params, socket) when event in @write_events do
-    if socket.assigns.can_admin do
+    if socket.assigns.can_build do
       write_event(event, params, socket)
     else
       Logger.error(
-        "Systems: #{event} refused for user #{socket.assigns.current_user.id}: not a tenant admin"
+        "Systems: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
 
-      {:noreply, put_flash(socket, :error, "Only a tenant admin can change systems.")}
+      {:noreply,
+       put_flash(socket, :error, "Only a tenant admin or a developer can change systems.")}
     end
   end
 

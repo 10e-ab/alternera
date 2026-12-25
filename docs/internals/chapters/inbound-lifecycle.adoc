@@ -399,7 +399,7 @@ A request with no credential is still attributed by address alone, so who
 may register an address decides whose traffic that is. The `:create`
 policy of `Accounts.ProxyIpAddress` admits the licensed super admin
 (`Policies.SuperAdminCheck`) and the system actor; a tenant's
-`tenant_admin` and `test_admin` members are admitted only where
+`tenant_admin` members are admitted only where
 `Policies.SingleTenantInstallation` holds, which is the `:multi_tenant`
 feature being off and at most one tenant row existing (a count of the
 `tenants` table, not a read through `Tenant`, which reaches back to

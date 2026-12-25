@@ -375,7 +375,7 @@ defmodule AlterneraWeb.ExportControllerTest do
       assert (contents.tenant_resources[:usage_plans] || []) == []
 
       # Only a tenant admin reads trusted issuers and JWT subjects.
-      tester = MaskingFixtures.member(ctx.tenant, "test_admin")
+      tester = MaskingFixtures.member(ctx.tenant, "developer")
 
       contents =
         select(tester, ctx.tenant, %{"groups" => ["usage_plans", "trusted_issuers", "clients"]})

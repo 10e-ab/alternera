@@ -665,25 +665,26 @@ defmodule Alternera.Pipelines.Pipeline do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # API-key actors need an effective tenant_admin role
-    # (ApiKeyInsufficientRole); session actors need an enabled tenant_admin
-    # membership in the target tenant. (relates_to_actor_via doesn't work for
+    # API-key actors need an effective tenant_admin or developer role
+    # (ApiKeyInsufficientRole); session actors need an enabled membership in
+    # one of those roles in the target tenant. (relates_to_actor_via doesn't work for
     # create — record doesn't exist yet)
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
-    # For update and destroy: API key actors need tenant_admin role; session
-    # actors need an enabled tenant_admin membership. Any other role
-    # (log_viewer, test_admin) may read a pipeline but must not write it.
+    # For update and destroy: API key actors need the tenant_admin or
+    # developer role; session actors need an enabled membership in one of
+    # them. A log_viewer may read a pipeline but must not write it.
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role == :tenant_admin and disabled == false
+                       user_id == ^actor(:id) and role in [:tenant_admin, :developer] and
+                         disabled == false
                      )
                    )
     end

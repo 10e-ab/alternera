@@ -84,8 +84,20 @@ defmodule AlterneraWeb.ImportRecipesTest do
     assert Recipes.list(tenant.id) == {:ok, []}
   end
 
-  test "a test admin gets Recipes unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
-    view = preview(conn, tenant, "test_admin", zip)
+  test "a developer imports the recipes as a tenant admin does",
+       %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "developer", zip)
+
+    assert has_element?(view, "#import-include-recipes[checked]")
+    refute has_element?(view, "#import-recipes-read-only-note")
+
+    capture_log(fn -> view |> element("button[phx-click='apply_import']") |> render_click() end)
+
+    assert has_element?(view, "#import-results-recipes", "Created: 1")
+  end
+
+  test "a log viewer gets Recipes unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "log_viewer", zip)
 
     assert has_element?(view, "#import-include-recipes[disabled]")
     refute has_element?(view, "#import-include-recipes[checked]")

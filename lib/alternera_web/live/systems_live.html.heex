@@ -37,7 +37,7 @@
           <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
         </.link>
         <.link
-          :if={@can_admin}
+          :if={@can_build}
           id="systems-import-link"
           navigate={~p"/import?tenant_id=#{@tenant_id}"}
           class="alternera-btn alternera-btn-secondary alternera-btn-sm"
@@ -128,7 +128,7 @@
              it. --%>
         <.refresh_button id="systems-refresh" phx-click="refresh" loading={@overview == :loading} />
         <button
-          :if={@can_admin}
+          :if={@can_build}
           type="button"
           id="new-system"
           phx-click="new_system"
@@ -185,9 +185,9 @@
           class="alternera-prose-empty mb-6"
           style="max-width:none;cursor:default"
         >
-          No systems yet. {if @can_admin,
+          No systems yet. {if @can_build,
             do: "Add one, or name a host from the traffic below.",
-            else: "A tenant admin adds them."}
+            else: "A tenant admin or a developer adds them."}
         </div>
       <% @show_as != "map" and kept == [] and @systems != [] -> %>
         <div
@@ -463,7 +463,7 @@
                 <% end %>
               </td>
               <td class="text-right whitespace-nowrap">
-                <%= if @can_admin do %>
+                <%= if @can_build do %>
                   <%= case Guess.system(row.guess) do %>
                     <% %{} = system -> %>
                       <button
@@ -529,7 +529,7 @@
           <li :for={host <- @dismissed_hosts} class="flex items-center gap-3">
             <code>{host.host}</code>
             <button
-              :if={@can_admin}
+              :if={@can_build}
               type="button"
               class="alternera-link-btn"
               phx-click="restore_host"

@@ -124,14 +124,14 @@ defmodule AlterneraWeb.ApiKeyMint do
 
   def key_role(user, tenant_id) when is_binary(tenant_id) do
     case EffectiveRole.fetch(user, tenant_id) do
-      {:ok, role} when role in [:tenant_admin, :test_admin, :log_viewer] ->
+      {:ok, role} when role in [:tenant_admin, :developer, :log_viewer] ->
         {:ok, role, tenant_id}
 
       # A super admin's key for one tenant has their membership's role
       # there, the most a key's own role may be (`ApiKey`'s role cap).
       {:ok, :super_admin} ->
         case membership_role(user, tenant_id) do
-          {:ok, role} when role in [:tenant_admin, :test_admin, :log_viewer] ->
+          {:ok, role} when role in [:tenant_admin, :developer, :log_viewer] ->
             {:ok, role, tenant_id}
 
           {:ok, nil} ->

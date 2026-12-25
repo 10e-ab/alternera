@@ -13,9 +13,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   either what they said or what was written about them.
 
   Assigns: `id`, `subject` (`{:intake | :system | :person, id}`),
-  `tenant_id`, `current_user`, `can_admin`, `tenant_query`, `label` (how
-  the box names the subject: "the ERP"), and on a request `request` (for
-  the questions' labels and the answers' sources). After a change it sends
+  `tenant_id`, `current_user`, `can_admin` (deletes anyone's message, adds
+  a person to People), `tenant_query`, `label` (how the box names the
+  subject: "the ERP"), and on a request `request` (for the questions'
+  labels and the answers' sources) and `can_build` (a tenant admin or a
+  developer: applies a suggestion to anyone's request and opens its tasks;
+  left out, it is `can_admin`). After a change it sends
   the LiveView `{:conversation_changed, subject}`, which reloads what it
   shows of it.
   """
@@ -56,6 +59,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
     socket =
       socket
       |> assign(assigns)
+      # A host whose builders are more than its admins says so; the others
+      # (a person's page) leave it out, and an admin builds everywhere.
+      |> then(&assign(&1, :can_build, &1.assigns[:can_build] || &1.assigns[:can_admin] || false))
       |> assign(
         :zone,
         TimezoneHelpers.user_timezone(assigns[:current_user] || socket.assigns[:current_user])
@@ -522,8 +528,8 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp can_delete?(message, user, can_admin), do: can_admin or message.author_user_id == user.id
 
-  defp can_apply?(request, user, can_admin),
-    do: AlterneraWeb.RequestLive.Components.can_edit?(request, user, can_admin)
+  defp can_apply?(request, user, can_build),
+    do: AlterneraWeb.RequestLive.Components.can_edit?(request, user, can_build)
 
   @impl true
   def render(assigns) do
@@ -597,7 +603,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           </.link>
           <%= if match?(%{title: _}, message.task) do %>
             <.link
-              :if={opens_task?(message.task, @current_user, @can_admin)}
+              :if={opens_task?(message.task, @current_user, @can_build)}
               id={"message-task-#{message.id}"}
               class="alternera-pill alternera-pill-purple"
               style="text-decoration:none"
@@ -608,7 +614,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             <%!-- Only a request's builders open its Tasks section: the others
              read which task it is about. --%>
             <span
-              :if={not opens_task?(message.task, @current_user, @can_admin)}
+              :if={not opens_task?(message.task, @current_user, @can_build)}
               id={"message-task-#{message.id}"}
               class="alternera-pill alternera-pill-purple"
             >
@@ -712,7 +718,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             </small>
           </span>
           <span
-            :if={can_apply?(@request, @current_user, @can_admin)}
+            :if={can_apply?(@request, @current_user, @can_build)}
             class="flex flex-wrap items-center gap-2"
           >
             <button
@@ -973,11 +979,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   # Whether the reader can open a comment's task: a system's Tasks tab is
   # every member's; a request's Tasks section only its builders'
   # (`RequestLive.Builder.builder?/3`).
-  defp opens_task?(%{intake_id: id, intake: %{} = request}, user, can_admin) when is_binary(id),
-    do: Builder.builder?(request, user, can_admin)
+  defp opens_task?(%{intake_id: id, intake: %{} = request}, user, can_build) when is_binary(id),
+    do: Builder.builder?(request, user, can_build)
 
-  defp opens_task?(%{intake_id: id}, _user, _can_admin) when is_binary(id), do: false
-  defp opens_task?(_task, _user, _can_admin), do: true
+  defp opens_task?(%{intake_id: id}, _user, _can_build) when is_binary(id), do: false
+  defp opens_task?(_task, _user, _can_build), do: true
 
   # Where a comment's task opens: its request's Tasks section, else its
   # system's Tasks tab.

@@ -20,11 +20,18 @@ defmodule Alternera.Testing.EnvironmentPolicyTest do
     |> Ash.create(tenant: tenant.id, actor: user)
   end
 
-  test "a test_admin member can create", %{tenant: tenant} do
+  test "a tenant admin member can create", %{tenant: tenant} do
     user = Alternera.TestHelpers.create_user()
-    Alternera.TestHelpers.create_membership(user, tenant, "test_admin")
+    Alternera.TestHelpers.create_membership(user, tenant, "tenant_admin")
 
     assert {:ok, _} = create(tenant, user, "Allowed")
+  end
+
+  test "a developer member is refused", %{tenant: tenant} do
+    user = Alternera.TestHelpers.create_user()
+    Alternera.TestHelpers.create_membership(user, tenant, "developer")
+
+    assert {:error, %Ash.Error.Forbidden{}} = create(tenant, user, "Developer")
   end
 
   test "a non-member is refused", %{tenant: tenant} do
@@ -102,9 +109,9 @@ defmodule Alternera.Testing.EnvironmentPolicyTest do
 
     defp reorder(tenant, user, ids), do: Environment.reorder(ids, tenant: tenant.id, actor: user)
 
-    test "a test_admin member can reorder", %{tenant: tenant, ids: [dev, qa], saved: saved} do
+    test "a tenant admin member can reorder", %{tenant: tenant, ids: [dev, qa], saved: saved} do
       user = Alternera.TestHelpers.create_user()
-      Alternera.TestHelpers.create_membership(user, tenant, "test_admin")
+      Alternera.TestHelpers.create_membership(user, tenant, "tenant_admin")
 
       assert {:ok, [^saved, ^qa, ^dev]} = reorder(tenant, user, [saved, qa, dev])
 
@@ -113,9 +120,16 @@ defmodule Alternera.Testing.EnvironmentPolicyTest do
                |> Enum.map(&{&1.name, &1.position})
     end
 
+    test "a developer member is refused", %{tenant: tenant, ids: [dev, qa], saved: saved} do
+      user = Alternera.TestHelpers.create_user()
+      Alternera.TestHelpers.create_membership(user, tenant, "developer")
+
+      assert {:error, %Ash.Error.Forbidden{}} = reorder(tenant, user, [saved, qa, dev])
+    end
+
     test "Saved stays first", %{tenant: tenant, ids: [dev, qa], saved: saved} do
       user = Alternera.TestHelpers.create_user()
-      Alternera.TestHelpers.create_membership(user, tenant, "test_admin")
+      Alternera.TestHelpers.create_membership(user, tenant, "tenant_admin")
 
       assert {:ok, [^saved, ^dev, ^qa]} = reorder(tenant, user, [dev, saved, qa])
 

@@ -11,7 +11,8 @@ defmodule Alternera.Pipelines.Changes.SeedFromExchange do
   Runs after `SetTenantFromRoute`, so the exchange is read in the tenant the
   pipeline is created in; an exchange of another tenant is not found. The
   read itself runs as the system actor: the action's create policy already
-  requires `tenant_admin` in that tenant, who may read its exchanges.
+  requires `tenant_admin` or `developer` in that tenant, who may read its
+  exchanges.
   """
 
   use Ash.Resource.Change

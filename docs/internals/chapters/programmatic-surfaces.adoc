@@ -151,7 +151,7 @@ member to all four, so `ApiActions` narrows two of them itself. A
 on the exchange as recorded and on the tenant's stores, and its result
 is masked by position only; `ApiActions.preview/3` therefore asks
 `Ash.can/3` for the stored pipeline's `:save_step_output` (an update,
-tenant admin) or, with no `pipeline_id`, for `:create`, and answers
+tenant admin or developer) or, with no `pipeline_id`, for `:create`, and answers
 `Forbidden` otherwise; the stored pipeline previewed as it is still asks
 only membership. `match_test` passes its result through
 `MatchTest.shown/3` under `MaskingAccess.scope/2` (headers and URLs
@@ -172,10 +172,10 @@ drop the outputs of steps run from the preview
 (<<run-steps>>).
 They stay generic actions, under the membership policy, so a reader
 gets an answer rather than a missing route; `ApiActions` asks
-`Ash.can/3` for the pipeline's `:save_step_output` (tenant admin)
-before it sends anything, because the save comes after the call. The
-MCP policy lists the three tools with the write tools (`tenant_admin`
-keys only). `run_step` and `forget_step_output` take the reserved step id
+`Ash.can/3` for the pipeline's `:save_step_output` (tenant admin or
+developer) before it sends anything, because the save comes after the
+call. The MCP policy lists the three tools with the write tools
+(`tenant_admin` and `developer` keys). `run_step` and `forget_step_output` take the reserved step id
 `__upstream__` for the upstream call (<<run-steps>>); the preview's
 JSON carries the node as `upstream`.
 
@@ -264,7 +264,7 @@ installed (`PluginRegistry.all/0`) and logs every error; the domain
 declares a tool of each. The router's allowlist does not list them:
 `McpNormalizeInput` adds the installed plugins' tools to it on each
 request. Access `:config` and `:data` take any role, `:editing` and
-`:card` a tenant admin. The Camel plugin's two,
+`:card` a tenant admin or a developer. The Camel plugin's two,
 `camel_check_route` and `camel_describe_host`, are its step's
 (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[the Camel plugin's tools, in alternera-camel]).
 
@@ -946,9 +946,9 @@ session must stick to one node.
   logged before that check runs and so appear even when it refuses them.
   Routes that name a tenant go through the same
   `OperationalApiAccess` check, with the role the resources' own policies
-  would demand: `tenant_admin` to change tenant settings, compile pipelines,
-  pause rate limiting or seed the IP cache with a tenant; `test_admin` to
-  mint test identities or read the CA; any role to read exchanges, pipeline
+  would demand: `tenant_admin` to change tenant settings,
+  pause rate limiting or seed the IP cache with a tenant; `developer` to
+  compile pipelines, mint test identities or read the CA; any role to read exchanges, pipeline
   executions, compilation state and rate-limit statistics. Test mode is
   always on by the time the check runs, so the cross-tenant allowance
   always applies here: `GET /api/test/exchanges?tenant_id=` reads another
@@ -1025,7 +1025,7 @@ session must stick to one node.
   The systems and people are `TenantResources.export/2`'s documents
   filtered by key and by name. `groups[]` names what is written whole,
   gathered as `export_all/2` gathers it: `environments`, `variables`,
-  `reverse_sites`, `clients` (only for a tenant admin or test admin),
+  `reverse_sites`, `clients` (only for a tenant admin or developer),
   `dismissed_hosts`, `resources`, `request_types`, `alerts` (with the
   Solved before entries) and `alert_rules`; another name is ignored.
   The specs travel by id too (`specs[]`, read as the user may read
@@ -1082,7 +1082,8 @@ session must stick to one node.
   recipe whose check fails lands `stale` and is listed under the group's
   `landed_stale`, and one the action refuses (the cap, a policy) is a
   failure under `errors`. `include_recipes` (API, MCP `import_apply`, the
-  page's Recipes tick, which follows the pipelines' tenant admin role)
+  page's Recipes tick, which follows the pipelines' role, tenant admin or
+  developer)
   leaves them out. Versions 9 and 10 add the settings' `assistant` and
   `assistant_switches` sections, the tenant's own texts and items turned
   off for the assistant (<<assistant-context-overrides>>,
@@ -1122,7 +1123,7 @@ session must stick to one node.
   taken off before Apply writes anything, so a schema that fails to
   import fails the pipelines that refer to it. `include_schemas` (API,
   MCP `import_apply`, the page's Schemas tick, which follows the
-  pipelines' tenant admin role) leaves them out, each counted as left
+  pipelines' role) leaves them out, each counted as left
   out by name, so the preview checks what refers to them. A release export
   (`Exporter.export_release/2`) carries the schemas and API definitions
   its pipelines refer to (`ExportImport.ReleaseClosure`, in the
@@ -1245,7 +1246,7 @@ session must stick to one node.
   `Archive.create_archive/4` as `tenant_resources:` (a map of group to
   documents). `TenantResources.export/2` reads without policies, so each
   caller passes `clients: false` unless its actor is a tenant admin
-  or test admin (`EffectiveRole.one_of?/3`), the roles `Client`'s
+  or developer (`EffectiveRole.one_of?/3`), the roles `Client`'s
   read policy admits; the group is then empty. The archive writes one
   `environments/`, `variables/`, `reverse_sites/` or `clients/`
   entry per document, counted in `resource_counts` only when there are
@@ -1273,7 +1274,7 @@ session must stick to one node.
   change (`Variable.fetch_decrypted_value/1`), and a new secret without
   one is a preview warning and an apply failure. That comparison answers
   "is this the secret?", so `TenantResources.preview/4` and `apply/6`
-  drop the supplied secrets of an actor below test admin (the roles that
+  drop the supplied secrets of an actor below developer (the roles that
   may write variables; no actor and the system actor keep them), and
   `ImportController` refuses them with 403 on both routes. The preview's
   diff shows each stored value it compares, read without policies, so
@@ -1619,7 +1620,7 @@ session must stick to one node.
   so the policies apply and the versions name the importer; `version`
   and a stored scenario's `added_in_version`, which no action accepts,
   are forced onto the changeset. The specs are written only when the
-  actor is a tenant admin or test admin (`EffectiveRole.one_of?/3`, the
+  actor is a tenant admin or developer (`EffectiveRole.one_of?/3`, the
   role the resources' policies ask of a writer; no actor passes):
   otherwise each counts as `skipped` and one warning says so.
   A request's document names the spec it changes under `spec` (the

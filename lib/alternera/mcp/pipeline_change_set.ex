@@ -678,7 +678,7 @@ defmodule Alternera.Mcp.PipelineChangeSet do
   defp write_stubs({:ok, written}, %{updates: updates, deletes: deletes}, context) do
     updated =
       Enum.reduce_while(updates, :ok, fn %{stub: stub, attrs: attrs}, :ok ->
-        # As the caller: the stub's own policy (tenant or test admin)
+        # As the caller: the stub's own policy (tenant admin or developer)
         # holds for mocks a change set moves, whatever named them.
         case Ash.update(stub, attrs,
                action: :edit,

@@ -8,7 +8,8 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   saves through `Work.Tasks` and reads the task again.
 
   Someone who may not change the task (`can_edit` false: not its creator,
-  its user, a tenant admin, nor a task for the assistant) reads it and
+  its user, a tenant admin or a developer, nor a task for the assistant)
+  reads it and
   comments; its fields are shown as text.
   """
 
@@ -313,7 +314,8 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   # The pipeline revisions saved for the task, one row per pipeline: the
   # range, and Compare, which opens the pipeline's History comparing the
   # revision before the task's first with its last (`compare=a,b`, the
-  # Workbench tab or the flow page). A tenant admin links one more.
+  # Workbench tab or the flow page). A tenant admin or a developer
+  # links one more.
   defp pipeline_changes(assigns) do
     ~H"""
     <section

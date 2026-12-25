@@ -685,7 +685,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # a user after it's deactivated, and the filter must still find them.
   #
   # Read through the Ash resource so Client's read policy applies (roster
-  # visible to tenant_admin/test_admin only) — a raw clients query here
+  # visible to tenant_admin/developer only) — a raw clients query here
   # bypassed the policy the rest of the monitor deliberately honors
   # (see http_tab.ex load_client_cached/3).
   # A row's client name comes from the options above, which Client's

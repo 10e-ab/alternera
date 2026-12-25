@@ -1,7 +1,7 @@
 defmodule Alternera.Testing.TokenUrlVariableTest do
   @moduledoc """
   A variable an auth profile's `token_url` names decides where the
-  profile's credentials are sent. A test admin may change it, but a change
+  profile's credentials are sent. A developer may change it, but a change
   that can move the token URL to another origin makes the profile forget
   its stored secrets and switches it off (G30); a tenant admin's change,
   and one on the same origin, keep them.
@@ -18,7 +18,7 @@ defmodule Alternera.Testing.TokenUrlVariableTest do
     admin = create_user(%{})
     create_membership(admin, tenant, "tenant_admin")
     tester = create_user(%{})
-    create_membership(tester, tenant, "test_admin")
+    create_membership(tester, tenant, "developer")
 
     AuthProfile
     |> Ash.Changeset.for_create(
@@ -61,7 +61,7 @@ defmodule Alternera.Testing.TokenUrlVariableTest do
 
   defp profile(tenant), do: Ash.read_one!(AuthProfile, tenant: tenant.id, authorize?: false)
 
-  test "a test admin who moves the token URL's host makes the profile forget its secrets", ctx do
+  test "a developer who moves the token URL's host makes the profile forget its secrets", ctx do
     assert {:ok, _} =
              update(ctx.idp, %{value: "https://attacker.example"}, ctx.tester, ctx.tenant)
 
@@ -105,7 +105,7 @@ defmodule Alternera.Testing.TokenUrlVariableTest do
     assert profile(ctx.tenant).encrypted_client_secret != nil
   end
 
-  test "a test admin's other variables touch no profile", ctx do
+  test "a developer's other variables touch no profile", ctx do
     assert {:ok, _} =
              create(
                %{key: "BASE_URL", value: "https://a.test", is_global: true},

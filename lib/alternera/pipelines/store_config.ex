@@ -173,22 +173,23 @@ defmodule Alternera.Pipelines.StoreConfig do
 
     # Any tenant member may read store configs.
     policy action_type(:read) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
 
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # Only tenant admins write them.
+    # Tenant admins and developers write them.
     policy action_type([:create, :update, :destroy]) do
       # A key acts with the lower of its role and its owner's: a
       # log_viewer key of a tenant admin must not pass on the owner's
       # membership (`ApiKeyRole` only fails to authorize, it never forbids).
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

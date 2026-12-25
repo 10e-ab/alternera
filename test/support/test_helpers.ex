@@ -273,7 +273,7 @@ defmodule Alternera.TestHelpers do
 
   @doc """
   Create a user-tenant membership.
-  Valid roles: tenant_admin, test_admin, log_viewer
+  Valid roles: tenant_admin, developer, log_viewer
   """
   def create_membership(user, tenant, role \\ "tenant_admin") do
     Alternera.Accounts.UserTenantMembership

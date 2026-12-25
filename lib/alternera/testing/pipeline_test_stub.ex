@@ -117,19 +117,19 @@ defmodule Alternera.Testing.PipelineTestStub do
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

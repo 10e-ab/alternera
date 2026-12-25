@@ -157,7 +157,7 @@ defmodule AlterneraWeb.ObservatoryLive do
 
   # Starting and aborting runs is installation-wide work, so it takes the
   # role the MCP run tools ask for (`Alternera.Mcp.ObservatoryTools`).
-  @run_control_roles [:tenant_admin, :test_admin]
+  @run_control_roles [:tenant_admin, :developer]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -1973,7 +1973,7 @@ defmodule AlterneraWeb.ObservatoryLive do
   defp admin_user?(%{is_super_admin: true}), do: true
   defp admin_user?(_user), do: false
 
-  # A super admin, or a tenant admin or test admin of the tenant this tab
+  # A super admin, or a tenant admin or developer of the tenant this tab
   # works in. Only the mount passes `memberships` (its `:mount_memberships`);
   # an event passes nothing, so the membership row is read again and a role
   # removed while the page is open is refused.
@@ -2000,14 +2000,14 @@ defmodule AlterneraWeb.ObservatoryLive do
     else
       Logger.warning(
         "Observatory: user #{inspect(user && user.id)} " <>
-          "(#{inspect(user && to_string(user.email))}) without a test admin role in tenant " <>
+          "(#{inspect(user && to_string(user.email))}) without a developer role in tenant " <>
           "#{inspect(tenant_id)} attempted run-control event #{inspect(event)}"
       )
 
       {:noreply,
        socket
        |> assign(:run_control?, false)
-       |> notify_error("Test admin access required")}
+       |> notify_error("Developer access required")}
     end
   end
 

@@ -8,7 +8,7 @@ defmodule Alternera.Mcp.PluginTools do
   out of the allowlist, which `AlterneraWeb.Plugs.McpNormalizeInput`
   adds the installed plugins' tools to on each request.
   A `:config` or `:data` tool takes any role, an `:editing` or `:card` tool
-  a tenant admin.
+  a tenant admin or a developer, as a pipeline's write does.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -42,13 +42,13 @@ defmodule Alternera.Mcp.PluginTools do
     if @reads != [] do
       policy action(@reads) do
         authorize_if {Alternera.Checks.ApiKeyRole,
-                      roles: [:tenant_admin, :test_admin, :log_viewer]}
+                      roles: [:tenant_admin, :developer, :log_viewer]}
       end
     end
 
     if @writes != [] do
       policy action(@writes) do
-        authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+        authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
       end
     end
   end

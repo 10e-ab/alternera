@@ -166,7 +166,7 @@ defmodule Alternera.Mcp.AssistantTools do
     end
 
     policy action([:assistant_permission, :propose_form_values, :propose_picture]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 

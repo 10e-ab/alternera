@@ -34,7 +34,7 @@ defmodule Alternera.Testing.TestMaskingTest do
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     editor = create_user(%{})
-    create_membership(editor, tenant, "test_admin")
+    create_membership(editor, tenant, "developer")
 
     %{tenant: tenant, scope: tenant.id, editor: editor}
   end

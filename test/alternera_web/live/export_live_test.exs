@@ -289,7 +289,7 @@ defmodule AlterneraWeb.ExportLiveTest do
     end
 
     test "the Trusted issuers group is offered to a tenant admin alone", %{conn: conn} = ctx do
-      tester = MaskingFixtures.member(ctx.tenant, "test_admin")
+      tester = MaskingFixtures.member(ctx.tenant, "developer")
       {:ok, view, _html} = conn |> log_in_user(tester) |> live("/export")
 
       assert has_element?(view, "#export-group-usage_plans-pick")

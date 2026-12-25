@@ -6,8 +6,8 @@ summary: Review a request section by section, scope it, get the owner's yes, kee
 verified: "0.9.0"
 ---
 
-Once a request is submitted, its builder (or a tenant admin) works on it
-from the same page. Its steps are the **Build** group of the page's
+Once a request is submitted, its builder (or a tenant admin or a
+developer) works on it from the same page. Its steps are the **Build** group of the page's
 sections: **Review**, **Scope**, **Tasks** and **Hand over**. The requester sees
 none of them; they see the status, the conversation and, at the end, the
 message they were handed. The one exception is **Tasks**: once a request
@@ -28,7 +28,7 @@ question, start building, or how many of its tasks are done and whether
 the assistant is working on one.
 
 The filter's **Whose** keeps **Mine** (what you asked for, build, or may
-pick up as a tenant admin), **Everyone's** (the whole tenant) or
+pick up as a tenant admin or a developer), **Everyone's** (the whole tenant) or
 **Waiting for me**. **Search** finds words in a request's title and
 answers; **State** keeps **Open** (not yet built or declined, or built
 and changed since) or one status; **Type** and **System** keep the
@@ -97,7 +97,7 @@ flows or the estimate on **Scope**, and a missing yes to its **Ask** and
 For each missing yes, **Ask** puts the question in that person's
 conversation, and **Record their yes** keeps a yes they gave elsewhere,
 with where they gave it. When a yes cannot be had in time, a tenant admin
-may **Approve without the yes** by giving the reason: the reason stays on
+or a developer may **Approve without the yes** by giving the reason: the reason stays on
 the request and each owner whose yes is missing is told in their
 conversation. A system set to **Nothing is built without a yes** (on its
 [page](systems.md)) takes no reason: its owner's yes is required.
@@ -158,7 +158,7 @@ open. It holds:
   it under **Blocks**.
 
 Who may change a task (its creator, the person it is given to, a tenant
-admin, anyone on a task given to the assistant) changes these as they
+admin, a developer, anyone on a task given to the assistant) changes these as they
 type; everyone else reads them and comments.
 
 Once the request is approved, the **Time** card in the right-hand column
@@ -190,8 +190,9 @@ revision was for.
   version they went into: **Version 2** holds those saved before version
   2 was built, and **Since the last build** (or **Not built yet**) those
   saved after.
-- **Fixing a link.** A tenant admin links a missed revision from the
-  task (**Add a pipeline change**: the pipeline and its first and last
+- **Fixing a link.** A tenant admin or a developer links a missed
+  revision from the task (**Add a pipeline change**: the pipeline and its
+  first and last
   revision; **Cancel** closes the form) or from the pipeline's History (**Link to a task**), and
   takes a wrong one away there with **×**. A link made by hand says
   **Linked by hand** on the task and who made it in History. Revisions

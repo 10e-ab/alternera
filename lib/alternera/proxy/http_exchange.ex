@@ -779,7 +779,7 @@ defmodule Alternera.Proxy.HttpExchange do
     end
 
     # No membership role reaches `:admin`/`:owner` (the roles are
-    # `:tenant_admin`/`:test_admin`/`:log_viewer` — see
+    # `:tenant_admin`/`:developer`/`:log_viewer` — see
     # `Alternera.Accounts.UserTenantMembership`), so this authorized
     # no one — only the super-admin bypass above ever deleted an exchange.
     # There is no user-facing destroy today (checked: no LiveView, JSON:API

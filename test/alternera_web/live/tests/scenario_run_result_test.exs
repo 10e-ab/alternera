@@ -47,7 +47,7 @@ defmodule AlterneraWeb.Tests.ScenarioRunResultTest do
       )
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-    conn = log_in_user(conn, MaskingFixtures.member(tenant, "test_admin"))
+    conn = log_in_user(conn, MaskingFixtures.member(tenant, "developer"))
 
     {:ok, conn: conn, tenant: tenant, scenario: scenario}
   end

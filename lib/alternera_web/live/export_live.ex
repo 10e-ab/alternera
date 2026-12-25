@@ -278,7 +278,7 @@ defmodule AlterneraWeb.ExportLive do
   # (`reads_trusted_issuers?/2`), the resource records when the build can export
   # them.
   defp groups(user, tenant_id) do
-    clients? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin, :test_admin])
+    clients? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin, :developer])
     issuers? = EffectiveRole.one_of?(user, tenant_id, [:tenant_admin])
 
     [

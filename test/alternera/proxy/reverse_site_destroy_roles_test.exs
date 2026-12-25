@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.ReverseSiteDestroyRolesTest do
   @moduledoc """
   Deleting a reverse site or a server certificate needs the tenant_admin
-  role: a tenant_admin may, a test_admin may not.
+  role: a tenant_admin may, a developer may not.
   """
   use Alternera.DataCase, async: true
 
@@ -20,8 +20,8 @@ defmodule Alternera.Proxy.ReverseSiteDestroyRolesTest do
     assert :ok = Ash.destroy(site, action: :destroy, actor: admin, tenant: tenant.id)
   end
 
-  test "a test_admin may not delete a reverse site", %{tenant: tenant} do
-    user = actor_in_tenant(tenant, "test_admin")
+  test "a developer may not delete a reverse site", %{tenant: tenant} do
+    user = actor_in_tenant(tenant, "developer")
     site = create!(ReverseSite, reverse_site_attrs(), tenant)
 
     assert {:error, %Ash.Error.Forbidden{}} =
@@ -37,8 +37,8 @@ defmodule Alternera.Proxy.ReverseSiteDestroyRolesTest do
     assert :ok = Ash.destroy(cert, action: :destroy, actor: admin, tenant: tenant.id)
   end
 
-  test "a test_admin may not delete a server certificate", %{tenant: tenant} do
-    user = actor_in_tenant(tenant, "test_admin")
+  test "a developer may not delete a server certificate", %{tenant: tenant} do
+    user = actor_in_tenant(tenant, "developer")
     cert = create!(ServerCertificate, server_certificate_attrs(), tenant)
 
     assert {:error, %Ash.Error.Forbidden{}} =

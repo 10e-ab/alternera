@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.TestWriteAccessTest do
   @moduledoc """
   `TestWriteAccess` answers whether a signed-in user may create tests in a
-  tenant: a tenant admin, a test admin or the licensed super admin may, and
+  tenant: a tenant admin, a developer or the licensed super admin may, and
   nobody else. A membership that could not be read is `:unknown`, which is
   not the same answer as `:denied`.
   """
@@ -32,7 +32,7 @@ defmodule AlterneraWeb.TestWriteAccessTest do
   end
 
   describe "check/2" do
-    for role <- ["tenant_admin", "test_admin"] do
+    for role <- ["tenant_admin", "developer"] do
       test "grants a #{role}", %{tenant: tenant, user: user} do
         create_membership(user, tenant, unquote(role))
         assert TestWriteAccess.check(user, tenant.id) == :granted
@@ -73,7 +73,7 @@ defmodule AlterneraWeb.TestWriteAccessTest do
       admin = create_user(%{is_super_admin: true})
       assert TestWriteAccess.check(admin, tenant.id) == :denied
 
-      create_membership(admin, tenant, "test_admin")
+      create_membership(admin, tenant, "developer")
       assert TestWriteAccess.check(admin, tenant.id) == :granted
     end
 
@@ -119,7 +119,7 @@ defmodule AlterneraWeb.TestWriteAccessTest do
       # `capture_log/1` takes the whole node's log: one line, this test's ids.
       assert denied =~
                ~s(TestsLive save_test refused for user "#{user.id}" in tenant "#{tenant.id}": ) <>
-                 "user is neither a tenant admin nor a test admin"
+                 "user is neither a tenant admin nor a developer"
 
       unknown =
         capture_log(fn ->

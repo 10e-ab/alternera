@@ -335,7 +335,7 @@ defmodule Alternera.Testing.Environment do
     # environment moves the tenant toward the free-tier default (no stored
     # environments) and must stay possible after a licence lapse, so a
     # tenant holding one is never permanently stuck on TenantDeletion's
-    # `environments` blocker. The tenant_admin/test_admin role requirement
+    # `environments` blocker. The tenant_admin role requirement
     # for destroy is unchanged — see the `[:update, :destroy]` policy below.
     policy action_type([:create, :update, :action]) do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
@@ -345,27 +345,27 @@ defmodule Alternera.Testing.Environment do
     # `reorder` writes every environment of the tenant: the roles that
     # create one may set their order.
     policy action(:reorder) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
     policy action_type(:create) do
       # `ActorTenantMembership` below only ever looks at the real membership
       # row — see Alternera.Testing.Variable for the same fix/rationale.
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role == :tenant_admin
                      )
                    )
     end

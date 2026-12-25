@@ -100,7 +100,7 @@ defmodule AlterneraWeb.ProxyMonitor.SslErrorsExtractAccessTest do
   defp certificates(tenant),
     do: Ash.read!(UpstreamCaCertificate, tenant: tenant.id, authorize?: false)
 
-  for role <- ["log_viewer", "test_admin"] do
+  for role <- ["log_viewer", "developer"] do
     describe "a #{role}" do
       test "gets the row's menu without Extract Cert from Host", ctx do
         user = MaskingFixtures.member(ctx.tenant, unquote(role))

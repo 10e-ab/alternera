@@ -3,17 +3,21 @@ defmodule AlterneraWeb.PipelineWriteAccess do
   Answers "may this signed-in user write pipelines in that tenant?" for
   the pages that offer a pipeline write.
 
-  Writing a pipeline needs `tenant_admin`: an enabled tenant-admin membership, or
-  the licensed super admin (`Alternera.Policies.SuperAdminCheck`, never
-  the bare `is_super_admin` flag, which is an ordinary account's without the
-  `super_admin_bypass` gate). Reading stays open to every member, so the pages
-  render read-only for everyone else instead of offering controls the
-  resource policy then refuses.
+  Writing a pipeline needs `tenant_admin` or `developer`: an enabled
+  membership in one of those roles, or the licensed super admin
+  (`Alternera.Policies.SuperAdminCheck`, never the bare `is_super_admin`
+  flag, which is an ordinary account's without the `super_admin_bypass`
+  gate). Reading stays open to every member, so the pages render read-only
+  for everyone else instead of offering controls the resource policy then
+  refuses. The same roles write what belongs to a pipeline: its releases
+  and their activation, recipes, conventions, registry schemas, triggers,
+  stores and API definitions.
 
-  The answer has three outcomes, as `Alternera.Accounts.TenantRole` has:
+  The role is read through `Alternera.Accounts.EffectiveRole`, as
+  `AlterneraWeb.TestWriteAccess` reads it. The answer has three outcomes:
 
     * `:granted`
-    * `:denied` — the user is not a tenant admin
+    * `:denied` — the user holds neither role
     * `:unknown` — the membership could not be read
 
   `:unknown` renders like `:denied` (no write controls), but a refused event
@@ -23,10 +27,11 @@ defmodule AlterneraWeb.PipelineWriteAccess do
 
   require Logger
 
-  alias Alternera.Accounts.TenantRole
-  alias Alternera.Policies.SuperAdminCheck
+  alias Alternera.Accounts.EffectiveRole
 
   @type t :: :granted | :denied | :unknown
+
+  @writer_roles [:super_admin, :tenant_admin, :developer]
 
   @doc """
   `memberships` is the user's enabled memberships from a read already made,
@@ -40,15 +45,11 @@ defmodule AlterneraWeb.PipelineWriteAccess do
   def check(_user, nil, _memberships), do: :denied
 
   def check(user, tenant_id, memberships) do
-    if SuperAdminCheck.user?(user) do
-      :granted
-    else
-      # A failed read is logged by TenantRole.
-      case TenantRole.tenant_admin(user, tenant_id, memberships) do
-        {:ok, true} -> :granted
-        {:ok, false} -> :denied
-        {:error, _error} -> :unknown
-      end
+    # A failed read is logged by EffectiveRole.
+    case EffectiveRole.fetch(user, tenant_id, memberships) do
+      {:ok, role} when role in @writer_roles -> :granted
+      {:ok, _role} -> :denied
+      {:error, _error} -> :unknown
     end
   end
 
@@ -73,7 +74,7 @@ defmodule AlterneraWeb.PipelineWriteAccess do
   def log_refusal(source, user, tenant_id, access) do
     reason =
       case access do
-        :denied -> "user is not a tenant admin"
+        :denied -> "user is neither a tenant admin nor a developer"
         :unknown -> "the user's role could not be determined"
       end
 

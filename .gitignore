@@ -67,7 +67,7 @@ priv/mock_server_certs/
 .system_test_api_key
 .system_test_2_api_key
 .system_test_api_key_tenant_admin
-.system_test_api_key_test_admin
+.system_test_api_key_developer
 .system_test_api_key_log_viewer
 .system_test_api_key_revoked
 .system_test_api_key_expired

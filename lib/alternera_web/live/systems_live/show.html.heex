@@ -16,14 +16,14 @@
       id="system"
       title={@system.name}
       lede={@system.description}
-      editable={@can_admin}
+      editable={@can_build}
     >
       <:lead>
         <PictureSetting.picture_button
           id="system-picture"
           for={@system}
           target="system-picture-setting"
-          editable={@can_admin}
+          editable={@can_build}
         />
       </:lead>
       <:help><.help_link topic={:system_page} /></:help>
@@ -44,7 +44,7 @@
         >
           New request about the {@system.name}
         </.link>
-        <.actions_menu :if={@can_admin} id="system-actions" palette_scope="System">
+        <.actions_menu :if={@can_build} id="system-actions" palette_scope="System">
           <:group>
             <button
               type="button"
@@ -112,7 +112,7 @@
           value={@system.kind}
           label={kind_label(@system.kind)}
           options={options(:kind)}
-          editable={@can_admin}
+          editable={@can_build}
           strong
         />
       </div>
@@ -216,7 +216,7 @@
                   heading="What it is"
                   field="what_it_is"
                   value={@system.what_it_is}
-                  editable={@can_admin}
+                  editable={@can_build}
                   empty="What the system is, who runs it, and how Alternera reaches it."
                 />
                 <.prose_section
@@ -224,7 +224,7 @@
                   heading="What we use it for through Alternera"
                   field="used_for"
                   value={@system.used_for}
-                  editable={@can_admin}
+                  editable={@can_build}
                   empty="The flows that run against it, and what each is for."
                 />
                 <.prose_section
@@ -232,7 +232,7 @@
                   heading="Good to know"
                   field="good_to_know"
                   value={@system.good_to_know}
-                  editable={@can_admin}
+                  editable={@can_build}
                   empty="Maintenance windows, limits, anything that surprised someone."
                 />
               </div>
@@ -265,7 +265,7 @@
                 </div>
               </div>
               <button
-                :if={@can_admin}
+                :if={@can_build}
                 type="button"
                 id="system-add-person"
                 class="alternera-btn alternera-btn-secondary alternera-btn-sm alternera-page-add"
@@ -539,6 +539,7 @@
                 tenant_query={@tenant_query}
                 current_user={@current_user}
                 can_admin={@can_admin}
+                can_build={@can_build}
                 system={@system}
                 label={"the #{@system.name}"}
               />
@@ -556,7 +557,7 @@
                 tenant_id={@tenant_id}
                 tenant_query={@tenant_query}
                 current_user={@current_user}
-                can_admin={@can_admin}
+                can_admin={@can_build}
               />
               <p class="alternera-page-sub" style="margin-top:14px">
                 <.link
@@ -628,7 +629,7 @@
                 <div :for={host <- seen}>
                   <.host_code host={host} />
                   <button
-                    :if={@can_admin}
+                    :if={@can_build}
                     type="button"
                     class="alternera-link-btn"
                     phx-click="add_host"
@@ -646,7 +647,7 @@
                   id="system-requires-yes"
                   checked={@system.requires_yes}
                   phx-click="toggle_yes"
-                  disabled={!@can_admin}
+                  disabled={!@can_build}
                   aria-label="Nothing is built against this system without a yes"
                 />
                 <div>
@@ -667,7 +668,7 @@
                     value={@system.lifecycle}
                     label={lifecycle_label(@system.lifecycle)}
                     options={options(:lifecycle)}
-                    editable={@can_admin}
+                    editable={@can_build}
                   />
                 </dd>
                 <dt>Importance</dt>
@@ -678,13 +679,13 @@
                     value={@system.criticality}
                     label={criticality_label(@system.criticality)}
                     options={options(:criticality)}
-                    editable={@can_admin}
+                    editable={@can_build}
                   />
                 </dd>
                 <dt>Run by</dt>
                 <dd>
                   <span
-                    :if={@can_admin}
+                    :if={@can_build}
                     id="system-run-by"
                     class="alternera-editable"
                     phx-hook="InlineEdit"
@@ -694,7 +695,7 @@
                     aria-label="Run by, edited in place"
                     style="display:inline-block;min-width:4rem"
                   >{@system.run_by}</span>
-                  <span :if={!@can_admin}>{@system.run_by || "-"}</span>
+                  <span :if={!@can_build}>{@system.run_by || "-"}</span>
                 </dd>
                 <dt>Key</dt>
                 <dd><code>{@system.key}</code></dd>
@@ -730,8 +731,14 @@
           type="select"
           label="Who"
           prompt="Pick a person or team"
-          options={Enum.map(@people, &{&1.name, &1.id}) ++ [{"A new person…", "new"}]}
+          options={
+            Enum.map(@people, &{&1.name, &1.id}) ++
+              if(@can_admin, do: [{"A new person…", "new"}], else: [])
+          }
         />
+        <p :if={!@can_admin} id="system-person-admin-note" class="alternera-page-note">
+          A tenant admin adds a new person under People.
+        </p>
         <.input
           :if={@person_form[:person].value == "new"}
           field={@person_form[:name]}
@@ -983,7 +990,7 @@
     </:actions>
   </.alternera_modal>
   <.live_component
-    :if={@system && @can_admin}
+    :if={@system && @can_build}
     module={PictureSetting}
     id="system-picture-setting"
     record={@system}

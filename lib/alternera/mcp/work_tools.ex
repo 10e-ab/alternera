@@ -12,10 +12,11 @@ defmodule Alternera.Mcp.WorkTools do
     * `list_pipeline_changes`, `link_pipeline_change`,
       `unlink_pipeline_change`: the pipeline revisions made for a task
       (`Work.PipelineChanges`). A save links itself to the task it was
-      made for; these fix one that was missed or wrong (a tenant admin).
+      made for; these fix one that was missed or wrong (a tenant admin or
+      a developer).
     * `plan_request`: the builder's review of each section, the flows, the
       estimate, what was decided and what checks each line of What should
-      happen (a tenant admin or the request's builder).
+      happen (a tenant admin, a developer or the request's builder).
 
   Each tool runs as the key's user under the records' policies.
   """
@@ -34,7 +35,7 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @sections ~w(request systems technical files)
 
   actions do
@@ -246,7 +247,7 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :link_pipeline_change, :map do
-      description "Link pipeline revisions to the task they were made for, when a save was not linked or was linked to the wrong one. Tenant admin."
+      description "Link pipeline revisions to the task they were made for, when a save was not linked or was linked to the wrong one. Tenant admin or developer."
 
       argument :task, :string, allow_nil?: false, description: "The task's id"
       argument :pipeline, :string, allow_nil?: false, description: "The pipeline's id or name"
@@ -281,7 +282,7 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :unlink_pipeline_change, :map do
-      description "Take pipeline revisions away from a task they were not made for. Tenant admin."
+      description "Take pipeline revisions away from a task they were not made for. Tenant admin or developer."
 
       argument :task, :string, allow_nil?: false, description: "The task's id"
       argument :pipeline, :string, allow_nil?: false, description: "The pipeline's id or name"
@@ -327,7 +328,7 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :plan_request, :map do
-      description "The builder's plan of a request: check sections, add flows, set the estimate, decisions and checks. Tenant admin or builder."
+      description "The builder's plan of a request: check sections, add flows, set the estimate, decisions and checks. Tenant admin, developer or builder."
 
       argument :request, :string, allow_nil?: false, description: "The request's id"
 

@@ -904,7 +904,7 @@ defmodule Alternera.Mcp.CertificateTools do
              :list_upstream_client_certs,
              :list_proxy_client_certs
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     # Certificate write: tenant_admin

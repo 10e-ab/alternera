@@ -56,7 +56,7 @@
             case api_key.role do
               :super_admin -> "red"
               :tenant_admin -> "purple"
-              :test_admin -> "blue"
+              :developer -> "blue"
               _ -> "gray"
             end
           }
@@ -243,8 +243,8 @@
                 <option value="log_viewer" selected={@edit_role_value == "log_viewer"}>
                   Log Viewer
                 </option>
-                <option value="test_admin" selected={@edit_role_value == "test_admin"}>
-                  Test Admin
+                <option value="developer" selected={@edit_role_value == "developer"}>
+                  Developer
                 </option>
                 <option value="tenant_admin" selected={@edit_role_value == "tenant_admin"}>
                   Administrator

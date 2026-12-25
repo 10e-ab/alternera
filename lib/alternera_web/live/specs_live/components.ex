@@ -23,8 +23,8 @@ defmodule AlterneraWeb.SpecsLive.Components do
   alias AlterneraWeb.WorkLive.Filter, as: WorkFilter
 
   @doc """
-  Whether `user` may edit the tenant's specs: a tenant admin or a test
-  admin, as for pipeline tests (`TestWriteAccess`; the resources' policies
+  Whether `user` may edit the tenant's specs: a tenant admin or a
+  developer, as for pipeline tests (`TestWriteAccess`; the resources' policies
   decide in the end). `memberships` is a mount's `:mount_memberships`.
   """
   @spec can_edit?(map() | nil, String.t() | nil, list() | nil) :: boolean()
@@ -79,9 +79,9 @@ defmodule AlterneraWeb.SpecsLive.Components do
           requests: integer() | nil,
           tasks: integer() | nil
         }
-  def work_counts(tenant_id, user, can_admin) do
+  def work_counts(tenant_id, user, can_build) do
     filters = WorkFilter.empty()
-    ctx = %{user: user, can_admin: can_admin, today: Date.utc_today()}
+    ctx = %{user: user, can_build: can_build, today: Date.utc_today()}
     whose = filters |> WorkFilter.request_filters(ctx, true) |> Map.put(:status, "open")
 
     %{

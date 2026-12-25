@@ -5,7 +5,8 @@ defmodule AlterneraWeb.WorkLive do
   their work, on two tabs, **Requests** and **Tasks** (`?list=tasks`),
   beside **Specs** (`/specs`, `SpecsLive`) in one tab bar
   (`SpecsLive.Components.section_tabs/1`). Laid out as Pipelines and Tests
-  are: a title with **Request types** (tenant admins), the tab strip with
+  are: a title with **Request types** (tenant admins and developers), the tab
+  strip with
   counts, a filter panel, and the list.
 
   **Requests** groups the requests by who they wait for (you, someone
@@ -52,8 +53,8 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
      |> assign(
-       :can_admin,
-       SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
+       :can_build,
+       SystemsComponents.can_build?(user, tenant_id, socket.assigns[:mount_memberships])
      )
      |> assign(:list, "requests")
      |> assign(:filters, Filter.empty())
@@ -204,7 +205,7 @@ defmodule AlterneraWeb.WorkLive do
   defp context(assigns),
     do: %{
       user: assigns.current_user,
-      can_admin: assigns.can_admin,
+      can_build: assigns.can_build,
       today: Date.utc_today()
     }
 
@@ -306,7 +307,7 @@ defmodule AlterneraWeb.WorkLive do
           </div>
           <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
             <.link
-              :if={@can_admin}
+              :if={@can_build}
               id="request-types"
               navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
@@ -519,7 +520,7 @@ defmodule AlterneraWeb.WorkLive do
           tenant_id={@tenant_id}
           tenant_query={@tenant_query}
           current_user={@current_user}
-          can_admin={@can_admin}
+          can_admin={@can_build}
         />
       </div>
     </Layouts.app>

@@ -164,14 +164,21 @@ defmodule Alternera.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
     assert Enum.any?(errors, &(&1["detail"] =~ "Exchange not found")), inspect(errors)
   end
 
-  test "a role below tenant_admin is refused", %{conn: conn, tenant: tenant} do
+  test "a role below developer is refused", %{conn: conn, tenant: tenant} do
     exchange = exchange!(tenant)
 
     conn =
-      post_from_exchange(conn, tenant, key_for(tenant, :test_admin), %{
+      post_from_exchange(conn, tenant, key_for(tenant, :log_viewer), %{
         "exchange_id" => exchange.id
       })
 
     assert json_response(conn, 403)
+
+    conn =
+      post_from_exchange(build_conn(), tenant, key_for(tenant, :developer), %{
+        "exchange_id" => exchange.id
+      })
+
+    assert json_response(conn, 201)
   end
 end

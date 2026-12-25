@@ -434,7 +434,7 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
       %{
         pipeline: pipeline,
         exchange: exchange,
-        tester: TestHelpers.member_with_key(ctx.tenant, :test_admin),
+        tester: TestHelpers.member_with_key(ctx.tenant, :developer),
         token: Alternera.MaskToken.token(ctx.tenant.id, @secret)
       }
     end

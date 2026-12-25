@@ -46,7 +46,7 @@ defmodule Alternera.Accounts.TenantAssistantDataAccessTest do
   end
 
   test "only a tenant admin may change it", %{tenant: tenant} do
-    for role <- ["log_viewer", "test_admin"] do
+    for role <- ["log_viewer", "developer"] do
       member = create_user(%{})
       create_membership(member, tenant, role)
 

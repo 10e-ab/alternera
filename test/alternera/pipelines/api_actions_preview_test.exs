@@ -279,7 +279,6 @@ defmodule Alternera.Pipelines.ApiActionsPreviewTest do
 
       for {role, key_role} <- [
             {:log_viewer, nil},
-            {:test_admin, nil},
             # The key's role is the floor, whatever its owner's.
             {:tenant_admin, :log_viewer}
           ] do
@@ -292,6 +291,7 @@ defmodule Alternera.Pipelines.ApiActionsPreviewTest do
       end
 
       assert {:ok, _result} = ApiActions.preview(args, context_of(tenant, :tenant_admin))
+      assert {:ok, _result} = ApiActions.preview(args, context_of(tenant, :developer))
     end
 
     test "a stored pipeline with fields or a draft given: only who may update it",

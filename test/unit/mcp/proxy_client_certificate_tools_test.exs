@@ -19,7 +19,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   `Alternera.Checks.ApiKeyRole` (actor-metadata role check), so a
   lightweight plain-map actor is sufficient — same approach as
   `Alternera.Mcp.ClientCertificateToolsTest` (028). Reads allow
-  tenant_admin/test_admin/log_viewer; writes are tenant_admin only.
+  tenant_admin/developer/log_viewer; writes are tenant_admin only.
 
   Written TDD-first (RED): fails until the 029 implementation adds
   `SSL.ProxyClientCertificate` and the actions to
@@ -148,7 +148,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
     } do
       _cert = create_cert!(tenant, fx, client)
 
-      for role <- [:tenant_admin, :test_admin, :log_viewer] do
+      for role <- [:tenant_admin, :developer, :log_viewer] do
         assert {:ok, %{proxy_client_certificates: [_]}} =
                  run(:list_proxy_client_certs, %{}, tenant, role)
       end
@@ -290,7 +290,7 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
       tenant: tenant,
       client: client
     } do
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :generate_proxy_client_cert,
@@ -375,14 +375,14 @@ defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   end
 
   describe "policy enforcement (role matrix)" do
-    test "write tools are denied for test_admin and log_viewer", %{
+    test "write tools are denied for developer and log_viewer", %{
       tenant: tenant,
       fx: fx,
       client: client
     } do
       cert = create_cert!(tenant, fx, client)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :create_proxy_client_cert,

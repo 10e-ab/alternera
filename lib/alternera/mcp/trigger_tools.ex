@@ -5,7 +5,7 @@ defmodule Alternera.Mcp.TriggerTools do
   among the rest), delete, and start one run now.
 
   The tools run with `authorize?: false`, as the other admin tools do: the
-  role is checked by this resource's policies (`tenant_admin` to write), and
+  role is checked by this resource's policies (`tenant_admin` or `developer` to write), and
   `Triggers.Validate` refuses what a save in the UI would. The answers say
   whether triggers run on this installation.
   """
@@ -243,7 +243,7 @@ defmodule Alternera.Mcp.TriggerTools do
     end
 
     policy action([:list_pipeline_triggers, :get_pipeline_trigger]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -251,7 +251,7 @@ defmodule Alternera.Mcp.TriggerTools do
              :delete_pipeline_trigger,
              :run_pipeline_trigger_now
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

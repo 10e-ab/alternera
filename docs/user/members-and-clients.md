@@ -27,8 +27,8 @@ are three, each including the one before it:
 | Role           | Label             | In short                                                        |
 |----------------|-------------------|-----------------------------------------------------------------|
 | `log_viewer`   | **Log Viewer**    | Reads recorded traffic, pipelines, tests and the lists          |
-| `test_admin`   | **Test Admin**    | Also creates and edits tests and variables                      |
-| `tenant_admin` | **Administrator** | Also pipelines and the tenant page: settings, members, clients, certificates |
+| `developer`   | **Developer**    | Also writes tests, variables, pipelines and what belongs to them (releases, API definitions, schemas, triggers, stores), systems, and anyone's requests and tasks |
+| `tenant_admin` | **Administrator** | Also the tenant page: settings, environments, members, clients, certificates; and people |
 
 A role is held in two places. A **membership** gives a user account its
 role in a tenant, and an **API key** carries a role of its own, which
@@ -52,18 +52,25 @@ roles; a dash means the surface does not offer it.
 |----------------------------------------------|-----------------|----------------|----------------|
 | Read recorded traffic, search it             | Any             | Any            | Any            |
 | See [masked](recording.md#masking) values as recorded | `tenant_admin`, or **May see masked values** | the same | the same |
-| Replay an exchange                           | `test_admin`    | —              | —              |
+| Replay an exchange                           | `developer`    | —              | —              |
 | Read pipelines                               | Any             | Any            | Any            |
-| Create, edit and delete pipelines            | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| Compile pipelines, choose the active version | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Create, edit and delete pipelines            | `developer`    | `developer`   | `developer`   |
+| Compile pipelines, choose the active version | `developer`    | `developer`   | `developer`   |
+| Create, activate and delete pipeline releases | `developer`   | `developer`   | `developer`   |
+| Switch release control                       | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Create, edit and delete API definitions      | `developer`    | `developer`   | `developer`   |
+| Write schemas, triggers and stores           | `developer`    | —              | `developer`   |
+| Create, edit and delete systems              | `developer`    | —              | `developer`   |
+| Change anyone's request or task, plan, assign | `developer`   | —              | `developer`   |
 | Read tests and their executions              | Any             | Any            | Any            |
-| Create, edit and delete tests                | `test_admin`    | `test_admin`   | `test_admin`   |
+| Create, edit and delete tests                | `developer`    | `developer`   | `developer`   |
 | Read variables                               | `tenant_admin`  | Any            | Any            |
-| Create, edit and delete variables            | `tenant_admin`  | `test_admin`   | `test_admin`   |
+| Create, edit and delete variables            | `tenant_admin`  | `developer`   | `developer`   |
+| Create, edit, reorder and delete environments | `tenant_admin` | `tenant_admin` | —              |
 | Read auth profiles                           | `tenant_admin`  | —              | Any            |
 | Create, edit and delete auth profiles        | `tenant_admin`  | —              | `tenant_admin` |
-| List clients                             | `tenant_admin`  | `test_admin`   | Any            |
-| Edit a client, regenerate its password   | `tenant_admin`  | `test_admin`   | `tenant_admin` |
+| List clients                             | `tenant_admin`  | `developer`   | Any            |
+| Edit a client, regenerate its password   | `tenant_admin`  | `developer`   | `tenant_admin` |
 | Create and delete clients                | `tenant_admin`  | —              | `tenant_admin` |
 | Read tenant settings                         | `tenant_admin`  | Any            | Any            |
 | Change tenant settings                       | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
@@ -71,7 +78,7 @@ roles; a dash means the surface does not offer it.
 | Add members, change a role, remove           | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Create, activate and delete certificates     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Export pipelines, tests and settings         | Any             | Any            | Any            |
-| Apply an import                              | What each imported resource demands | What each imported resource demands | `tenant_admin` |
+| Apply an import                              | What each imported resource demands | What each imported resource demands | `developer`, then what each imported resource demands |
 | Acknowledge a notification                   | Any             | Any            | `tenant_admin` |
 | Trigger a data cleanup                       | `tenant_admin`  | —              | `tenant_admin` |
 
@@ -151,7 +158,7 @@ email is struck through when the membership is disabled, and under it
 the page marks a **Super Admin** account, a **Disabled** membership and
 an **Unverified** account that has not yet followed the link in its
 invitation or confirmation email (only while email is enabled). The
-list labels the roles **Administrator**, **Test Admin** and **Log
+list labels the roles **Administrator**, **Developer** and **Log
 Viewer**; what each may do is under [Roles](#roles). When the tenant
 lets **Tenant admins and chosen members** use the assistant, an
 **Assistant** column ticks who may (see
@@ -160,7 +167,7 @@ lets **Tenant admins and chosen members** use the assistant, an
 ### Adding or inviting a member
 
 **Add Member** opens a dialog with **Email Address** and **Role**; the
-role select lists **Log Viewer**, **Test Admin** and **Tenant Admin**
+role select lists **Log Viewer**, **Developer** and **Tenant Admin**
 (the role the list calls Administrator) and opens on **Log Viewer**. The
 button is **Add/Invite Member**:
 
@@ -349,7 +356,7 @@ Three further switches, all off by default:
   pipelines and allowed hosts apply to it, so a forward-side pipeline
   matched on this client can add the called service's credentials. Only a
   tenant admin can change it, over the web application, the API and the
-  MCP tools alike; a test admin edits the rest of the client but not this,
+  MCP tools alike; a developer edits the rest of the client but not this,
   and the box is shown to tenant admins only. A client that holds the
   grant shows a **Pipelines may act as** badge in the list, and the
   call's exchange links back to the exchange that made it ([calls a
@@ -515,8 +522,8 @@ address is already in use or is invalid. Each IP can only be assigned
 once."). Adding one therefore claims it: every connection from it that
 presents no credential is served as this client. So only a super admin
 adds an address, unless the installation has a single tenant and no
-`multi_tenant` licence; there the tenant's `tenant_admin` and
-`test_admin` members add addresses themselves. Otherwise a tenant's own
+`multi_tenant` licence; there the tenant's `tenant_admin`
+members add addresses themselves. Otherwise a tenant's own
 admins see the list, switch an address off and on and delete it, and
 read "Only a super admin can add an IP address on an installation with
 more than one tenant." where the input would be.

@@ -6,7 +6,7 @@ defmodule Alternera.Resources.Host do
   The roles follow the proxy's own tenant resources
   (`Pipelines.Schema`'s policies): a read needs an enabled membership in the
   tenant, or an API key whose effective role there is `tenant_admin`,
-  `test_admin` or `log_viewer`; a write needs `tenant_admin`, for a key its
+  `developer` or `log_viewer`; a write needs `tenant_admin`, for a key its
   effective role (`Checks.ActorRoles.one_of?/3`, the lower of the key's role
   and its user's). The system actor and a licensed super admin pass
   everything.
@@ -18,7 +18,7 @@ defmodule Alternera.Resources.Host do
   alias Alternera.Policies.SuperAdminCheck
   alias Alternera.Resources.Cache
 
-  @read_key_roles [:tenant_admin, :test_admin, :log_viewer]
+  @read_key_roles [:tenant_admin, :developer, :log_viewer]
 
   @impl true
   def system_actor?(%{system: true}), do: true

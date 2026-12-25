@@ -1,7 +1,8 @@
 defmodule AlterneraWeb.RequestLive.Types do
   @moduledoc """
   The request types, `/requests/types` and `/requests/types/:id` (plan 072
-  phase 3): a tenant admin defines what a type of request asks, in the
+  phase 3): a tenant admin or a developer defines what a type of request
+  asks, in the
   record page's style. The list on the left; the chosen type's name and one
   sentence edited in place, and its questions as rows (label, type,
   required, section, choices) that are edited, added, moved and removed in
@@ -14,7 +15,8 @@ defmodule AlterneraWeb.RequestLive.Types do
   version of a request changes them (`IntakeTypeVersion.decision_keys`).
 
   Copy makes a new type from this one; Archive stops new requests of it.
-  Only a tenant admin reaches the page.
+  Only a tenant admin or a developer reaches the page
+  (`SystemsLive.Components.can_build?/3`).
   """
 
   use AlterneraWeb, :live_view
@@ -38,7 +40,7 @@ defmodule AlterneraWeb.RequestLive.Types do
     tenant_query =
       if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
 
-    can_admin = SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
+    can_build = SystemsComponents.can_build?(user, tenant_id, socket.assigns[:mount_memberships])
 
     socket =
       socket
@@ -46,7 +48,7 @@ defmodule AlterneraWeb.RequestLive.Types do
       |> assign(:current_scope, user)
       |> assign(:tenant_id, tenant_id)
       |> assign(:tenant_query, tenant_query)
-      |> assign(:can_admin, can_admin)
+      |> assign(:can_build, can_build)
       |> assign(:types, [])
       |> assign(:type, nil)
       |> assign(:fields, [])
@@ -54,16 +56,16 @@ defmodule AlterneraWeb.RequestLive.Types do
       |> assign(:dirty, false)
       |> assign(:errors, [])
 
-    if can_admin do
+    if can_build do
       {:ok, load_types(socket)}
     else
       Logger.error(
-        "Requests: request types refused for user #{user && user.id}: not a tenant admin"
+        "Requests: request types refused for user #{user && user.id}: neither a tenant admin nor a developer"
       )
 
       {:ok,
        socket
-       |> put_flash(:error, "Only a tenant admin can change request types.")
+       |> put_flash(:error, "Only a tenant admin or a developer can change request types.")
        |> push_navigate(to: SystemsComponents.href(tenant_query, "/work"))}
     end
   end
@@ -121,11 +123,13 @@ defmodule AlterneraWeb.RequestLive.Types do
 
   @impl true
   def handle_event(event, params, socket) do
-    if socket.assigns.can_admin do
+    if socket.assigns.can_build do
       edit(event, params, socket)
     else
       Logger.error("Requests: #{event} refused for user #{socket.assigns.current_user.id}")
-      {:noreply, put_flash(socket, :error, "Only a tenant admin can change request types.")}
+
+      {:noreply,
+       put_flash(socket, :error, "Only a tenant admin or a developer can change request types.")}
     end
   end
 

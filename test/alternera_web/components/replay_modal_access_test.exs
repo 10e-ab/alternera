@@ -1,10 +1,10 @@
 defmodule AlterneraWeb.Components.ReplayModalAccessTest do
   @moduledoc """
-  Replaying an exchange takes the tenant admin or test admin role: a replay
+  Replaying an exchange takes the tenant admin or developer role: a replay
   sends recorded credentials, runs the tenant's pipelines, mocks and spies,
   and can create or delete tests with the `ALTERNERA-TEST-*` headers.
   A `log_viewer` is refused when the modal opens and on any send they push
-  anyway. A test admin gets the form, with re-authorization on by default
+  anyway. A developer gets the form, with re-authorization on by default
   when a profile matches, and a recorded control header starts unchecked.
 
   Nothing here leaves the machine. The profile holds a static token that has
@@ -179,10 +179,10 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     end
   end
 
-  describe "a test admin" do
+  describe "a developer" do
     test "gets header-name suggestions, the test-id header among them", ctx do
-      {test_admin, _membership} = member(ctx.tenant, "test_admin")
-      view = open_modal(ctx, test_admin)
+      {developer, _membership} = member(ctx.tenant, "developer")
+      view = open_modal(ctx, developer)
 
       assert has_element?(
                view,
@@ -193,8 +193,8 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     end
 
     test "gets the form and the re-authorize control, on by default", ctx do
-      {test_admin, _membership} = member(ctx.tenant, "test_admin")
-      view = open_modal(ctx, test_admin)
+      {developer, _membership} = member(ctx.tenant, "developer")
+      view = open_modal(ctx, developer)
 
       assert has_element?(view, "#replay-reauthorize[checked]")
       assert modal(view).reauthorize
@@ -207,8 +207,8 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     end
 
     test "sends as recorded once re-authorization is switched off", ctx do
-      {test_admin, _membership} = member(ctx.tenant, "test_admin")
-      view = open_modal(ctx, test_admin)
+      {developer, _membership} = member(ctx.tenant, "developer")
+      view = open_modal(ctx, developer)
 
       view
       |> with_target("#replay-modal")
@@ -228,8 +228,8 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     end
 
     test "who lost the role while the modal was open is refused, and the form goes", ctx do
-      {test_admin, membership} = member(ctx.tenant, "test_admin")
-      view = open_modal(ctx, test_admin)
+      {developer, membership} = member(ctx.tenant, "developer")
+      view = open_modal(ctx, developer)
       assert has_element?(view, "#replay-reauthorize[checked]")
 
       membership
@@ -246,7 +246,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
       refused = modal(view)
       assert refused.load_error == @denied
       assert refused.replay_summary == nil
-      assert log =~ "refused for user \"#{test_admin.id}\""
+      assert log =~ "refused for user \"#{developer.id}\""
       refute has_element?(view, "#replay-modal-form")
       refute token_asked_for?(ctx)
 
@@ -257,7 +257,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     end
 
     test "gets recorded control headers unchecked and the test id checked", ctx do
-      {test_admin, _membership} = member(ctx.tenant, "test_admin")
+      {developer, _membership} = member(ctx.tenant, "developer")
 
       exchange =
         Alternera.Proxy.HttpExchange
@@ -281,7 +281,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
         })
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-      view = mount(%{ctx | exchange: exchange}, test_admin)
+      view = mount(%{ctx | exchange: exchange}, developer)
 
       enabled = Map.new(modal(view).headers, &{&1.key, &1.enabled})
 

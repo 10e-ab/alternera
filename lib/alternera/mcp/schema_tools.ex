@@ -178,15 +178,15 @@ defmodule Alternera.Mcp.SchemaTools do
 
     # Formats the text it is given and reads nothing of the tenant's.
     policy action(:format_yaml) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:list_schemas, :get_schema]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:save_schema, :delete_schema]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

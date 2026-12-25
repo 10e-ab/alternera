@@ -80,7 +80,7 @@ both nil for an own rule's row on an API, client or pipeline), own rule
 (nil for the place's own row), minute and node, with `calls`, `no_answer`, `s4xx`, `s5xx`, `hits` and
 `latency`, the answers per time bucket. Only the system actor reads it.
 
-Every member (tenant admin, test admin, log viewer) reads alerts and
+Every member (tenant admin, developer, log viewer) reads alerts and
 raises, takes, quiets, ends and reopens them; deleting one needs a
 tenant admin. `:import` and `:import_update` (an alert's and an entry's,
 for an import that updates) are refused except through the system

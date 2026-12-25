@@ -46,7 +46,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     admin = MaskingFixtures.member(tenant, "tenant_admin")
-    editor = MaskingFixtures.member(tenant, "test_admin")
+    editor = MaskingFixtures.member(tenant, "developer")
 
     mock =
       Test
@@ -104,7 +104,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
     refute html =~ @card
   end
 
-  describe "a test admin" do
+  describe "a developer" do
     test "is sent the mask token in place of every masked value", ctx do
       {view, html} = open_editor(ctx.conn, ctx.editor, ctx.mock)
 
@@ -130,10 +130,10 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
     test "keeps the stored values by saving without touching them", ctx do
       {view, _html} = open_editor(ctx.conn, ctx.editor, ctx.mock)
 
-      save(view, %{"name" => "Renamed by the test admin"})
+      save(view, %{"name" => "Renamed by the developer"})
 
       saved = stored(ctx.mock, ctx.tenant)
-      assert saved.name == "Renamed by the test admin"
+      assert saved.name == "Renamed by the developer"
       assert saved.response_headers[@header] == @header_value
       assert saved.response_headers["Content-Type"] == "application/json"
       assert saved.response_text_body == @body
@@ -402,7 +402,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       |> Ash.read_one!(authorize?: false, tenant: tenant.id)
     end
 
-    test "stores the recorded values for a test admin who was never sent them", ctx do
+    test "stores the recorded values for a developer who was never sent them", ctx do
       {:ok, view, html} =
         live(
           log_in_user(ctx.conn, ctx.editor),

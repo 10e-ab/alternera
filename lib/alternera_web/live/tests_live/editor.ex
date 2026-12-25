@@ -3769,7 +3769,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
     test = socket.assigns.test
 
     # Saving a test that has no id creates one, which needs the tenant admin
-    # or test admin role. The role is read again here: the page refuses to
+    # or developer role. The role is read again here: the page refuses to
     # open the editor without it, and that stops nobody from pushing the event.
     case create_access(test, socket) do
       :granted ->

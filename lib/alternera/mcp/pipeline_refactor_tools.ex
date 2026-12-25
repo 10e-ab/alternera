@@ -285,15 +285,15 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
              :extract_pipeline,
              :inline_pipeline
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action(:save_pipeline_changes) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     policy action(:create_pipeline_tests_from_traffic) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

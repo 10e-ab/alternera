@@ -102,14 +102,49 @@ defmodule AlterneraWeb.ImportResourcesTest do
     assert codes(tenant) == []
   end
 
-  test "a test admin gets Resources unticked and disabled", %{conn: conn, tenant: tenant} do
-    view = preview(conn, tenant, "test_admin", archive([currency_doc()]))
+  test "a developer gets Resources unticked and disabled", %{conn: conn, tenant: tenant} do
+    view = preview(conn, tenant, "developer", archive([currency_doc()]))
 
     assert has_element?(view, "#import-include-resources[disabled]")
     refute has_element?(view, "#import-include-resources[checked]")
     assert has_element?(view, "#import-resources-read-only-note")
 
     view |> element("button[phx-click='apply_import']") |> render_click()
+    assert codes(tenant) == []
+  end
+
+  # A developer imports pipelines; a resource record stays the tenant
+  # admin's, so the tick is refused apart from the pipelines'.
+  test "a developer is refused when ticking Resources by hand", %{conn: conn, tenant: tenant} do
+    view = preview(conn, tenant, "developer", archive([currency_doc()]))
+
+    html = render_click(view, "toggle_include", %{"group" => "resources"})
+
+    assert html =~ "You don&#39;t have permission to import resource records"
+    refute has_element?(view, "#import-include-resources[checked]")
+    assert codes(tenant) == []
+  end
+
+  test "a tenant admin demoted to developer is refused at Apply, and no record is written",
+       %{conn: conn, tenant: tenant} do
+    user = MaskingFixtures.member(tenant, "tenant_admin")
+    {:ok, view, _html} = live(log_in_user(conn, user), "/import")
+
+    view
+    |> file_input("#import-upload-form", :import_file, [
+      %{name: "import.zip", content: archive([currency_doc()]), type: "application/zip"}
+    ])
+    |> render_upload("import.zip")
+
+    view |> element("#import-upload-form") |> render_submit()
+    assert has_element?(view, "#import-include-resources[checked]")
+
+    MaskingFixtures.set_role_unannounced(user, tenant, "developer")
+
+    html = view |> element("button[phx-click='apply_import']") |> render_click()
+
+    assert html =~ "You don&#39;t have permission to import resource records"
+    assert has_element?(view, "#import-include-resources[disabled]")
     assert codes(tenant) == []
   end
 

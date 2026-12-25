@@ -70,5 +70,31 @@ defmodule Alternera.Mcp.PeopleToolsTest do
     assert {:ok, %{count: 1}} = run(:list_people, %{}, ctx, viewer)
     assert {:error, %Ash.Error.Forbidden{}} = run(:create_person, %{name: "Mia"}, ctx, viewer)
     assert {:error, %Ash.Error.Forbidden{}} = run(:delete_person, %{person: "Sam"}, ctx, viewer)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             run(:set_person_part, %{person: "Sam", system: "erp", part: "decides"}, ctx, viewer)
+  end
+
+  # A part in a system is the system's record, a developer's to write; the
+  # person stays the tenant admin's.
+  test "a developer sets a part and cannot write a person", ctx do
+    {:ok, _} = run(:create_person, %{name: "Sam"}, ctx)
+    developer = TestHelpers.member_with_key(ctx.tenant, :developer)
+
+    assert {:ok, %{parts: [%{system: "erp", part: :decides}]}} =
+             run(
+               :set_person_part,
+               %{person: "Sam", system: "erp", part: "decides"},
+               ctx,
+               developer
+             )
+
+    assert {:error, %Ash.Error.Forbidden{}} = run(:create_person, %{name: "Mia"}, ctx, developer)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             run(:update_person, %{person: "Sam", title: "Lead"}, ctx, developer)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             run(:delete_person, %{person: "Sam"}, ctx, developer)
   end
 end

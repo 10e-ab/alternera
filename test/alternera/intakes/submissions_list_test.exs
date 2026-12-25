@@ -18,7 +18,7 @@ defmodule Alternera.Intakes.SubmissionsListTest do
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
     admin = %{admin | current_tenant_id: tenant.id}
     other = TestHelpers.create_user(%{})
-    TestHelpers.create_membership(other, tenant, "test_admin")
+    TestHelpers.create_membership(other, tenant, "developer")
     other = %{other | current_tenant_id: tenant.id}
 
     {:ok, erp} = Systems.create(tenant.id, admin, %{key: "erp", name: "ERP"})

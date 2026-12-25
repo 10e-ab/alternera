@@ -11,8 +11,8 @@ defmodule AlterneraWeb.SpecsLive do
   address) narrows the list in memory by name, summary, system and the
   sentences of the scenarios.
 
-  **New spec** is offered to who may edit specs (a tenant admin or a test
-  admin, `SpecsLive.Components.can_edit?/3`); every member reads.
+  **New spec** is offered to who may edit specs (a tenant admin or a
+  developer, `SpecsLive.Components.can_edit?/3`); every member reads.
   """
 
   use AlterneraWeb, :live_view
@@ -48,6 +48,8 @@ defmodule AlterneraWeb.SpecsLive do
      |> assign(:tenant_query, tenant_query)
      |> assign(:can_edit, can_edit?(user, tenant_id, memberships))
      |> assign(:can_admin, SystemsComponents.can_admin?(user, tenant_id, memberships))
+     # Who works anyone's requests and tasks, for the Work counts.
+     |> assign(:can_build, SystemsComponents.can_build?(user, tenant_id, memberships))
      |> assign(:q, "")
      |> assign(:filters_collapsed, false)
      |> assign(:specs, [])
@@ -97,11 +99,11 @@ defmodule AlterneraWeb.SpecsLive do
       write_event(event, params, socket)
     else
       Logger.warning(
-        "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a test admin"
+        "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
 
       {:noreply,
-       put_flash(socket, :error, "Only a tenant admin or a test admin can change specs.")}
+       put_flash(socket, :error, "Only a tenant admin or a developer can change specs.")}
     end
   end
 
@@ -163,8 +165,8 @@ defmodule AlterneraWeb.SpecsLive do
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: socket
 
   defp load(socket) do
-    %{tenant_id: tenant_id, current_user: user, can_admin: can_admin} = socket.assigns
-    socket = assign(socket, :work_counts, work_counts(tenant_id, user, can_admin))
+    %{tenant_id: tenant_id, current_user: user, can_build: can_build} = socket.assigns
+    socket = assign(socket, :work_counts, work_counts(tenant_id, user, can_build))
 
     # The Library logs a failed read.
     with {:ok, specs} <- Library.list(tenant_id, user),
@@ -283,7 +285,7 @@ defmodule AlterneraWeb.SpecsLive do
               description={
                 "A spec says what something does today, as plain sentences that tests prove. " <>
                   "It is named for what flows (\"Sales quotations\"), not for the systems." <>
-                  if(@can_edit, do: "", else: " A tenant admin or a test admin writes them.")
+                  if(@can_edit, do: "", else: " A tenant admin or a developer writes them.")
               }
               description_id="specs-empty"
               class="mb-6"

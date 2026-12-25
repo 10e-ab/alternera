@@ -645,7 +645,7 @@ defmodule Alternera.Conversations.Threads do
 
   @doc """
   Whether the actor may mail a person a copy in the tenant (`Message`'s
-  `:may_copy` policy: a tenant or test admin, a key held to its role).
+  `:may_copy` policy: a tenant admin or developer, a key held to its role).
   """
   @spec may_copy?(String.t(), term()) :: boolean()
   def may_copy?(tenant_id, actor) do

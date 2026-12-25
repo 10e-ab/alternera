@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.ProxyMonitor.ConnectionsTabClientNameTest do
   @moduledoc """
   The tenant's clients are a roster that `Client`'s read policy shows
-  to tenant and test admins only. The connections tab read a connection's
+  to tenant admins and developers only. The connections tab read a connection's
   client name with a raw join on `clients`, so a log viewer saw the
   roster there one expanded row at a time. The name now comes from the
   clients the viewer may read; anyone else sees the id.

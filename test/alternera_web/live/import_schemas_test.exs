@@ -71,8 +71,20 @@ defmodule AlterneraWeb.ImportSchemasTest do
     assert names(tenant) == []
   end
 
-  test "a test admin gets Schemas unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
-    view = preview(conn, tenant, "test_admin", zip)
+  test "a developer imports the schemas as a tenant admin does",
+       %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "developer", zip)
+
+    assert has_element?(view, "#import-include-schemas[checked]")
+    refute has_element?(view, "#import-schemas-read-only-note")
+
+    view |> element("button[phx-click='apply_import']") |> render_click()
+
+    assert names(tenant) == ["orders/Order"]
+  end
+
+  test "a log viewer gets Schemas unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "log_viewer", zip)
 
     assert has_element?(view, "#import-include-schemas[disabled]")
     refute has_element?(view, "#import-include-schemas[checked]")

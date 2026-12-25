@@ -54,7 +54,7 @@ defmodule Alternera.ExportImport.SpecRecords do
   The specs are written as the importing actor under the resources'
   policies, so each change is kept as a version in their name; an import
   the proxy runs itself (no actor) writes as the system actor. Writing a
-  spec needs the tenant admin or the test admin role, as
+  spec needs the tenant admin or the developer role, as
   `Specs.Library` does: for anyone else every spec of the file is skipped
   with one warning, in the preview and in the apply alike.
 
@@ -99,8 +99,8 @@ defmodule Alternera.ExportImport.SpecRecords do
     errors: [],
     warnings: []
   }
-  @roles [:tenant_admin, :test_admin]
-  @role_warning "the specs are left out: writing them needs the tenant admin or test admin role"
+  @roles [:tenant_admin, :developer]
+  @role_warning "the specs are left out: writing them needs the tenant admin or developer role"
   @kinds %{"system" => :system, "pipeline" => :pipeline, "api_definition" => :api_definition}
   @words %{system: "system", pipeline: "pipeline", api_definition: "API definition"}
   @parts [:text, :given, :when, :then, :question]

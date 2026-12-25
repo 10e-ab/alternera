@@ -292,17 +292,17 @@ Every request goes through the same statuses:
 | Approved | Accepted for building. |
 | In progress | Being built. |
 | Built | Built, and each build gives it a version: "Built · version 1", then version 2 when it is built again. When it changes after a build, the request says **Changed since version 1 was built**, the change says **Not built yet**, and the builder (or, with none, whoever handed it over) has a task to bring what was built up to date; finishing it marks everything built as up to date. |
-| Declined | Not built. A tenant admin can reopen it. |
+| Declined | Not built. A tenant admin or a developer can reopen it. |
 
-A tenant admin moves a request from its actions menu (**Mark as …**). A
-request is never locked: its answers stay editable for whoever may change
+A tenant admin or a developer moves a request from its actions menu
+(**Mark as …**). A request is never locked: its answers stay editable for whoever may change
 it, whatever its status, and every change after the first submit is a
 new version (below). A question for the requester is a **Question** on
 its [conversation](conversation.md); it waits on them until they write
 on the request again.
 
-A tenant admin picks the **Builder** in the line under the title. The
-builder reviews, scopes, approves and hands over a submitted request from
+A tenant admin or a developer picks the **Builder** in the line under
+the title. The builder reviews, scopes, approves and hands over a submitted request from
 tabs of its own, and approval waits for the yes of whoever decides about
 its systems: see [Building a request and tasks](work.md).
 
@@ -311,18 +311,18 @@ its systems: see [Building a request and tasks](work.md).
 Every member of the tenant, whatever their role, reads every request,
 starts requests, and changes and submits their own. Changing someone else's request, every
 other move between statuses, assigning a builder, linking results and
-changing the request types need a tenant admin. A tenant admin may delete
-a request from its actions menu.
+changing the request types need a tenant admin or a developer, and
+either may delete a request from its actions menu.
 
-An API key acts with its own role: a key below tenant admin changes only
+An API key acts with its own role: a key below developer changes only
 its holder's own requests, even when the holder is a tenant admin.
 
 ## When a request changes
 
 A request is a living page: the ask changes as people learn more, much
 like a wiki page. Every change is saved as it is made, whoever makes it:
-its requester, its builder, a tenant admin, or the assistant working for
-one of them. Nothing waits to be saved or approved, and no reason is
+its requester, its builder, a tenant admin, a developer, or the
+assistant working for one of them. Nothing waits to be saved or approved, and no reason is
 asked for.
 
 From its first submit on, every change is kept on the **Changes** tab:
@@ -459,8 +459,8 @@ A tenant export can include the tenant's requests as well (see
 
 ## Request types
 
-**Request types** above the Requests and Tasks tabs (tenant admins) lists the tenant's
-types. Three come with the product, each a copy of the tenant's own to
+**Request types** above the Requests and Tasks tabs (tenant admins and
+developers) lists the tenant's types. Three come with the product, each a copy of the tenant's own to
 change as it likes:
 
 - **New integration**: the business purpose, what should happen, the

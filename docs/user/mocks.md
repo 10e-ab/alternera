@@ -18,7 +18,7 @@ spy checks; the list, the editor's fields and creating tests are on
 ## Walkthrough: mock an upstream
 
 To answer for an upstream that is down, slow or not built yet (creating
-a mock needs the `test_admin` or `tenant_admin` role, see
+a mock needs the `developer` or `tenant_admin` role, see
 [who may create a test](tests.md#who-may-create-a-test)):
 
 1. Send the request through the proxy once while the upstream still
@@ -495,7 +495,7 @@ the work and a hundred tests cost about what one does. It is gated by
 the `compiled_tests` licensing feature (compiled pipelines have their
 own, `compiled_pipelines`); without it the compile controls are not
 shown and a tenant runs interpreted, which is the default and needs no
-setup. Every member of the tenant sees the version rows; test admins and
+setup. Every member of the tenant sees the version rows; developers and
 tenant admins compile, activate and delete versions.
 
 ### Compiling a version

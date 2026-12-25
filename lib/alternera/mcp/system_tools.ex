@@ -7,7 +7,7 @@ defmodule Alternera.Mcp.SystemTools do
   Each tool runs as the key's user under the registry's own policies
   (`Landscape.ExternalSystem`, `SystemEndpoint`, `DismissedHost`), through
   `Landscape.Systems` as the Systems screen does, so the two cannot differ:
-  every role reads, a tenant admin writes.
+  every role reads, a tenant admin or a developer writes.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -442,7 +442,7 @@ defmodule Alternera.Mcp.SystemTools do
     end
 
     policy action([:list_systems, :get_system, :get_system_traffic, :list_unassigned_hosts]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -455,7 +455,7 @@ defmodule Alternera.Mcp.SystemTools do
              :dismiss_hosts,
              :restore_hosts
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

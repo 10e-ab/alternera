@@ -902,7 +902,7 @@ defmodule Alternera.Mcp.ObservabilityTools do
              :search_outbound_connections,
              :list_notifications
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([:acknowledge_notification]) do

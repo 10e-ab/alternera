@@ -51,7 +51,7 @@ defmodule Alternera.Mcp.VersionToolsMaskingTest do
     tenant: tenant,
     test_record: test_record
   } do
-    actor = TestHelpers.member_with_key(tenant, :test_admin)
+    actor = TestHelpers.member_with_key(tenant, :developer)
 
     assert {:ok, %{yaml: yaml}} =
              run(:export_test, %{test_id: test_record.id}, tenant, actor)
@@ -75,7 +75,7 @@ defmodule Alternera.Mcp.VersionToolsMaskingTest do
   end
 
   test "export_all masks tests for a non-permitted actor", %{tenant: tenant} do
-    actor = TestHelpers.member_with_key(tenant, :test_admin)
+    actor = TestHelpers.member_with_key(tenant, :developer)
 
     assert {:ok, %{data: encoded}} = run(:export_all, %{}, tenant, actor)
     {:ok, zip} = Base.decode64(encoded)

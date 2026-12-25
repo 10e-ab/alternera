@@ -4,7 +4,7 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
   MCP: `include_resources` leaves them out of an apply, and MCP's
   `export_all` writes them as the Export All download does, with the
   tenant's variables and other tenant resources; neither export gives a
-  member below test admin the clients.
+  member below developer the clients.
   """
   # async: false — the lookup cache an import clears is the node's.
   use AlterneraWeb.ConnCase, async: false
@@ -116,12 +116,12 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
     assert Enum.any?(names, &String.starts_with?(&1, "variables/"))
   end
 
-  # Clients are readable by a tenant or test admin only
+  # Clients are readable by a tenant admin or developer only
   # (`Accounts.Client`), so neither export hands them to a log viewer.
   test "both exports leave the clients out for a log viewer", ctx do
     create_client(ctx.source, %{display_name: "billing"})
 
-    for {role, expected} <- [tenant_admin: 1, test_admin: 1, log_viewer: 0] do
+    for {role, expected} <- [tenant_admin: 1, developer: 1, log_viewer: 0] do
       actor = member_with_key(ctx.source, role)
 
       assert {:ok, %{data: data, tenant_resources: %{clients: ^expected}}} =

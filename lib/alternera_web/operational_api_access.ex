@@ -51,7 +51,7 @@ defmodule AlterneraWeb.OperationalApiAccess do
   alias Alternera.Policies.SuperAdminCheck
   alias AlterneraWeb.TenantAccess
 
-  @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+  @type role :: :log_viewer | :developer | :tenant_admin | :super_admin
 
   @typedoc """
   The tenants an installation-wide caller may be shown: every one, or the

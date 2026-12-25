@@ -38,7 +38,7 @@ defmodule Alternera.Mcp.ServerCertificateToolsGateTest do
     cert = create_cert!(tenant)
 
     assert {:error, %Ash.Error.Forbidden{}} =
-             run(:delete_server_certificate, %{certificate_id: cert.id}, tenant, :test_admin)
+             run(:delete_server_certificate, %{certificate_id: cert.id}, tenant, :developer)
   end
 
   defp create_cert!(tenant) do

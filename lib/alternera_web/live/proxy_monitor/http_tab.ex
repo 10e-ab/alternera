@@ -496,6 +496,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:can_create_test, assigns[:can_create_test] == true)
     # Read by the page at mount and on a tenant change (PipelineWriteAccess).
     |> assign(:can_create_pipeline, assigns[:can_create_pipeline] == true)
+    |> assign(:is_tenant_admin, assigns[:is_tenant_admin] == true)
     |> sync_parent_masking_assigns(assigns)
   end
 
@@ -3761,7 +3762,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # editor opens on exactly the test they would have written — the operator sees
   # every field, changes what they like, and nothing exists until they save.
   #
-  # Creating a test needs the tenant admin or test admin role. The role is read
+  # Creating a test needs the tenant admin or developer role. The role is read
   # again here rather than taken from the assigns: the menu leaves the items
   # out for everyone else, and that stops nobody from pushing the event.
   defp open_test_editor(socket, event, request_id, test_type) do
@@ -4032,7 +4033,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   defp load_client_cached(exchange, current_user, tenant_id) do
     # Actor-scoped key: RecordCache is a single shared ETS table, and the
     # Client read policy is stricter than HttpExchange's (tenant_admin /
-    # test_admin only) — a key without the actor would serve one admin's
+    # developer only) — a key without the actor would serve one admin's
     # authorized read to any same-tenant member for the TTL window,
     # bypassing the Ash policy the cache fronts.
     cache_key = {:client, exchange.client_id, current_user.id}

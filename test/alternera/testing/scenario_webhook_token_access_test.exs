@@ -42,7 +42,7 @@ defmodule Alternera.Testing.ScenarioWebhookTokenAccessTest do
     assert %Ash.ForbiddenField{} = token_as("log_viewer", ctx)
   end
 
-  test "a test admin does", ctx do
-    assert token_as("test_admin", ctx) == ctx.scenario.webhook_token
+  test "a developer does", ctx do
+    assert token_as("developer", ctx) == ctx.scenario.webhook_token
   end
 end

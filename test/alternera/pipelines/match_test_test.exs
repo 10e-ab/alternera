@@ -224,7 +224,7 @@ defmodule Alternera.Pipelines.MatchTestTest do
     end
 
     test "ApiActions.match_test shows it to the actor", %{tenant: tenant} do
-      for role <- [:log_viewer, :test_admin] do
+      for role <- [:log_viewer, :developer] do
         context = %{actor: TestHelpers.member_with_key(tenant, role), tenant: tenant.id}
         assert {:ok, result} = ApiActions.match_test(@request, context)
         refute Jason.encode!(result) =~ @token

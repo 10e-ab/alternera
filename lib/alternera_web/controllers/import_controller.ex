@@ -77,10 +77,10 @@ defmodule AlterneraWeb.ImportController do
   defp may_preview_secrets(actor, tenant_id, _secrets) do
     if EffectiveRole.one_of?(actor, tenant_id, [
          :tenant_admin,
-         :test_admin
+         :developer
        ]),
        do: :ok,
-       else: {:forbidden, "secrets can be supplied by a tenant admin or test admin only"}
+       else: {:forbidden, "secrets can be supplied by a tenant admin or developer only"}
   end
 
   @doc """
@@ -125,7 +125,7 @@ defmodule AlterneraWeb.ImportController do
   before entries, and `include_alert_rules` for the alert rules, which
   are written only when the caller is a tenant admin, and
   `include_specs` (format 29) for the specs, which are written only when
-  the caller is a tenant admin or a test admin.
+  the caller is a tenant admin or a developer.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a

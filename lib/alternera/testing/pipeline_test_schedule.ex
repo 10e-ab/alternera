@@ -10,7 +10,7 @@ defmodule Alternera.Testing.PipelineTestSchedule do
   `run_scope/3` reads them; a nil value is the "(no key)" group). Exactly
   one of the two is set.
 
-  Writing one takes `tenant_admin` or `test_admin`, as a test does.
+  Writing one takes `tenant_admin` or `developer`, as a test does.
   """
 
   use Ash.Resource,
@@ -111,19 +111,19 @@ defmodule Alternera.Testing.PipelineTestSchedule do
     end
 
     policy action_type(:create) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
 
     policy action_type([:update, :destroy]) do
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
                      exists(
                        tenant.memberships,
                        user_id == ^actor(:id) and disabled == false and
-                         role in [:tenant_admin, :test_admin]
+                         role in [:tenant_admin, :developer]
                      )
                    )
     end

@@ -1,9 +1,9 @@
-defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
+defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
   @moduledoc """
-  Creating a test needs the tenant admin or test admin role. On the Tests
+  Creating a test needs the tenant admin or developer role. On the Tests
   page a `log_viewer` gets no create controls, is turned away from
   `/tests/new`, and has every create event refused when it is pushed by
-  hand. A test admin and a tenant admin create a test through the editor.
+  hand. A developer and a tenant admin create a test through the editor.
 
   The refusals asserted here come from the page's own checks
   (`AlterneraWeb.TestWriteAccess`), so the tests hold whether or not the
@@ -143,7 +143,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
     end
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     describe "a #{role}" do
       setup %{conn: conn, tenant: tenant} do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}
@@ -226,9 +226,9 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
     end
   end
 
-  describe "a test_admin whose membership is disabled" do
+  describe "a developer whose membership is disabled" do
     setup %{conn: conn, tenant: tenant} do
-      user = MaskingFixtures.member(tenant, "test_admin")
+      user = MaskingFixtures.member(tenant, "developer")
 
       Alternera.Accounts.UserTenantMembership
       |> Ash.read!(authorize?: false, tenant: tenant.id)

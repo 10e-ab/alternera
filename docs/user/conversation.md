@@ -62,7 +62,7 @@ you in their name:
   ticked to start with. They answer the mail if it is wrong: with mail
   forwarded to Alternera, the answer lands in the same conversation in
   their name; without, it goes to you. A mail is never copied, since it
-  is their own word already. A tenant admin or test admin can send a
+  is their own word already. A tenant admin or developer can send a
   copy; a log viewer can write down what was said but not mail it. The
   mail names you. One member mails at most 20 copies an hour, and one
   person is mailed at most 5 an hour from everyone together, across all

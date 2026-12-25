@@ -147,7 +147,7 @@ defmodule AlterneraWeb.ExportController do
   variables (secrets without their values), usage plans, trusted issuers
   (with the clients' JWT subjects only for a tenant admin, whom their
   read policy admits), reverse sites and clients
-  (without their credentials; only for a tenant admin or test admin, whom
+  (without their credentials; only for a tenant admin or developer, whom
   the clients' own read policy admits), by name
   (`ExportImport.TenantResources`),
   and the resource packages' records, read with the system actor, none
@@ -522,9 +522,9 @@ defmodule AlterneraWeb.ExportController do
 
   # `TenantResources.export/2` reads without policies: the clients go
   # in only for an actor their own read policy admits
-  # (`Accounts.Client`: tenant_admin or test_admin).
+  # (`Accounts.Client`: tenant_admin or developer).
   defp reads_clients?(actor, tenant_id),
-    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :developer])
 
   # The trusted issuers and the clients' JWT subjects likewise, for a
   # tenant admin alone (`Accounts.TrustedIssuer`, `Accounts.ClientJwtSubject`).

@@ -602,8 +602,8 @@ defmodule Alternera.ExportImport.UsagePlansIssuersImportTest do
 
   test "anyone but a tenant admin is shown no issuer and no subject in a preview", ctx do
     viewer = TestHelpers.create_user(%{})
-    TestHelpers.create_membership(viewer, ctx.source, "test_admin")
-    viewer = TestHelpers.with_api_key(viewer, :test_admin)
+    TestHelpers.create_membership(viewer, ctx.source, "developer")
+    viewer = TestHelpers.with_api_key(viewer, :developer)
 
     docs = %{
       trusted_issuers: [%{"issuer" => @issuer, "name" => "renamed"}],

@@ -255,10 +255,18 @@ defmodule Alternera.Pipelines.RecipeTest do
   end
 
   describe "who may" do
-    test "a tenant admin writes; a test admin and a log viewer read and may not write", ctx do
+    test "a developer writes as a tenant admin does", ctx do
+      member = TestHelpers.member_with_key(ctx.tenant, :developer)
+
+      assert {:ok, recipe} = save(ctx, %{title: "A developer's"}, member)
+      assert {:ok, _} = RecipeCheck.update(recipe, %{title: "Renamed"}, member)
+      assert :ok = Recipe.delete_recipe(recipe, actor: member, tenant: ctx.tenant.id)
+    end
+
+    test "a tenant admin writes; a log viewer reads and may not write", ctx do
       {:ok, recipe} = save(ctx)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:log_viewer] do
         member = TestHelpers.member_with_key(ctx.tenant, role)
         assert [%{id: id}] = Recipe.list_recipes!(actor: member, tenant: ctx.tenant.id)
         assert id == recipe.id

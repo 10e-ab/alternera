@@ -541,10 +541,10 @@ defmodule AlterneraWeb.ApiKeyViewUnmaskedTest do
       assert has_element?(view, @edit_tenant_box <> "[checked]")
 
       view
-      |> form("#edit-tenant-api-key-form", %{"role" => "test_admin", "view_unmasked" => "false"})
+      |> form("#edit-tenant-api-key-form", %{"role" => "developer", "view_unmasked" => "false"})
       |> render_submit()
 
-      assert reload(key).role == :test_admin
+      assert reload(key).role == :developer
     end
 
     test "gate off: no checkbox and no mark", %{conn: conn, path: path, key: key} do
@@ -560,10 +560,10 @@ defmodule AlterneraWeb.ApiKeyViewUnmaskedTest do
       refute has_element?(view, @edit_tenant_box)
 
       view
-      |> form("#edit-tenant-api-key-form", %{"role" => "test_admin"})
+      |> form("#edit-tenant-api-key-form", %{"role" => "developer"})
       |> render_submit()
 
-      assert reload(key).role == :test_admin
+      assert reload(key).role == :developer
       assert reload(key).view_unmasked
     end
   end

@@ -22,7 +22,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   and remove, the lists of links with their Link buttons, Add a topic,
   Delete). The address gets nobody into it who may not edit.
 
-  Every member reads. A tenant admin or a test admin
+  Every member reads. A tenant admin or a developer
   (`SpecsLive.Components.can_edit?/3`) also edits, each edit through
   `Specs.Library`, which logs a refusal or a failure before it gives it
   back; the page shows it in the open dialog, or as a flash when none is
@@ -121,7 +121,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     # for someone who may not edit, the address changes nothing.
     if wanted? and not socket.assigns.can_edit do
       Logger.warning(
-        "Specs: edit mode of #{id} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a test admin"
+        "Specs: edit mode of #{id} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
     end
 
@@ -274,10 +274,10 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   def handle_event("toggle_edit", _params, socket) do
     Logger.warning(
-      "Specs: edit mode refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a test admin"
+      "Specs: edit mode refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
     )
 
-    {:noreply, put_flash(socket, :error, "Only a tenant admin or a test admin can change specs.")}
+    {:noreply, put_flash(socket, :error, "Only a tenant admin or a developer can change specs.")}
   end
 
   # A click on a box or chip of the picture selects it, as on a request's
@@ -315,11 +315,11 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
       true ->
         Logger.warning(
-          "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a test admin"
+          "Specs: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
         )
 
         {:noreply,
-         put_flash(socket, :error, "Only a tenant admin or a test admin can change specs.")}
+         put_flash(socket, :error, "Only a tenant admin or a developer can change specs.")}
     end
   end
 

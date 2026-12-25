@@ -1,9 +1,9 @@
-defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
+defmodule AlterneraWeb.ImportTestsNeedDeveloperTest do
   @moduledoc """
-  Importing a test is a test write, which needs the tenant admin or test
-  admin role. For a `log_viewer` the import page leaves the file's tests
+  Importing a test is a test write, which needs the tenant admin or
+  developer role. For a `log_viewer` the import page leaves the file's tests
   out: the Include row shows Tests unticked and disabled, ticking it by hand
-  is refused, and Apply writes no test. A test admin and a tenant admin are
+  is refused, and Apply writes no test. A developer and a tenant admin are
   unaffected.
   """
 
@@ -67,7 +67,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
 
       assert has_element?(view, "#import-include-tests[disabled]")
       refute has_element?(view, "#import-include-tests[checked]")
-      assert has_element?(view, "#import-tests-read-only-note", "(needs the test admin role)")
+      assert has_element?(view, "#import-tests-read-only-note", "(needs the developer role)")
     end
 
     test "is refused when ticking Tests by hand", %{conn: conn, user: user, tenant: tenant} do
@@ -94,7 +94,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
     end
   end
 
-  for role <- ["test_admin", "tenant_admin"] do
+  for role <- ["developer", "tenant_admin"] do
     describe "a #{role}" do
       setup %{tenant: tenant} do
         {:ok, user: MaskingFixtures.member(tenant, unquote(role))}

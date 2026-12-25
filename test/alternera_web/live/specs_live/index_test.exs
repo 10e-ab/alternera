@@ -148,15 +148,15 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       assert has_element?(view, "#new-spec")
     end
 
-    test "a test admin is offered New spec; a log viewer is not", ctx do
-      {:ok, view, _html} = live(as(ctx.tenant, "test_admin"), "/specs")
+    test "a developer is offered New spec; a log viewer is not", ctx do
+      {:ok, view, _html} = live(as(ctx.tenant, "developer"), "/specs")
       assert has_element?(view, "#new-spec")
       assert has_element?(view, "#new-spec-empty")
 
       {:ok, view, _html} = live(as(ctx.tenant, "log_viewer"), "/specs")
       refute has_element?(view, "#new-spec")
       refute has_element?(view, "#new-spec-empty")
-      assert has_element?(view, "#specs-empty", "A tenant admin or a test admin writes them.")
+      assert has_element?(view, "#specs-empty", "A tenant admin or a developer writes them.")
 
       # The event is refused too, not only hidden.
       render_hook(view, "save_spec", %{"spec" => %{"name" => "Mine"}})

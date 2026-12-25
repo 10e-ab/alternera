@@ -3,7 +3,7 @@ defmodule AlterneraWeb.TestWriteAccess do
   Answers "may this signed-in user create tests in that tenant?" for the
   pages that offer to create a mock, a spy or a probe.
 
-  Creating a test needs `tenant_admin` or `test_admin`: an enabled membership
+  Creating a test needs `tenant_admin` or `developer`: an enabled membership
   in one of those roles, or the licensed super admin
   (`Alternera.Policies.SuperAdminCheck`, never the bare `is_super_admin`
   flag, which is an ordinary account's without the `super_admin_bypass`
@@ -32,7 +32,7 @@ defmodule AlterneraWeb.TestWriteAccess do
 
   @type t :: :granted | :denied | :unknown
 
-  @writer_roles [:super_admin, :tenant_admin, :test_admin]
+  @writer_roles [:super_admin, :tenant_admin, :developer]
 
   @doc """
   `memberships` is the user's enabled memberships from a read already made,
@@ -75,7 +75,7 @@ defmodule AlterneraWeb.TestWriteAccess do
   def log_refusal(source, user, tenant_id, access) do
     reason =
       case access do
-        :denied -> "user is neither a tenant admin nor a test admin"
+        :denied -> "user is neither a tenant admin nor a developer"
         :unknown -> "the user's role could not be determined"
       end
 

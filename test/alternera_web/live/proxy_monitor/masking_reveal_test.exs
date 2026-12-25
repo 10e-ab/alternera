@@ -46,8 +46,8 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
     admin = MaskingFixtures.member(tenant, "tenant_admin")
     viewer = MaskingFixtures.member(tenant, "log_viewer")
-    # Replays take the test admin role, which may not see masked values either.
-    tester = MaskingFixtures.member(tenant, "test_admin")
+    # Replays take the developer role, which may not see masked values either.
+    tester = MaskingFixtures.member(tenant, "developer")
 
     Map.merge(shared, %{tenant: tenant, admin: admin, viewer: viewer, tester: tester})
   end
@@ -1027,7 +1027,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       |> Enum.find_index(&(&1.key == name))
     end
 
-    test "carries no masked value and no button for a test admin", ctx do
+    test "carries no masked value and no button for a developer", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       render_async(view, 5_000)
 
@@ -1104,7 +1104,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
   describe "replay modal, sending masked values" do
     # The modal holds the recorded values of masked rows server-side and sends
-    # them. A test admin who may not see them may still replay them, to where
+    # them. A developer who may not see them may still replay them, to where
     # they were recorded for: the recorded scheme, host and port.
     setup ctx do
       body = ~s({"card": "#{@card}", "note": "lunch"})
@@ -1152,7 +1152,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       {modal(view).replay_summary != nil, html}
     end
 
-    test "a test admin is refused a replay to another host", ctx do
+    test "a developer is refused a replay to another host", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       render_async(view, 5_000)
       open_replay(view, ctx.ex)
@@ -1179,7 +1179,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       end
     end
 
-    test "a test admin replays to the recorded host, on any path", ctx do
+    test "a developer replays to the recorded host, on any path", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       render_async(view, 5_000)
       open_replay(view, ctx.ex)
@@ -1266,7 +1266,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     defp modal_button(view, state, ref),
       do: element(view, "#monitor-replay-modal [data-peek=#{state}][phx-value-row='#{ref}']")
 
-    test "stays masked, without a button, for a test admin", ctx do
+    test "stays masked, without a button, for a developer", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       render_async(view, 5_000)
 

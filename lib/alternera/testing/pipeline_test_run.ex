@@ -94,7 +94,7 @@ defmodule Alternera.Testing.PipelineTestRun do
     # the actor.
     policy action_type(:action) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
-                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+                    roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     bypass {Alternera.Policies.SuperAdminCheck, []} do

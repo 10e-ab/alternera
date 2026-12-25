@@ -58,7 +58,7 @@ defmodule AlterneraWeb.AdminApiController do
 
   @roles %{
     "tenant_admin" => :tenant_admin,
-    "test_admin" => :test_admin,
+    "developer" => :developer,
     "log_viewer" => :log_viewer
   }
 

@@ -22,7 +22,7 @@ defmodule AlterneraWeb.UserApiKeyCreateRolesTest do
     |> render_click()
 
     assert has_element?(view, "select[name='create_api_key[role]'] option[value='log_viewer']")
-    refute has_element?(view, "select[name='create_api_key[role]'] option[value='test_admin']")
+    refute has_element?(view, "select[name='create_api_key[role]'] option[value='developer']")
     refute has_element?(view, "select[name='create_api_key[role]'] option[value='tenant_admin']")
 
     assert has_element?(

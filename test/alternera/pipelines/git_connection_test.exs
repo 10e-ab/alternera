@@ -143,11 +143,11 @@ defmodule Alternera.Pipelines.GitConnectionTest do
     end
 
     test "only a tenant admin, and only with the licence; removing needs no licence", ctx do
-      test_admin = create_user()
-      create_membership(test_admin, ctx.tenant, "test_admin")
+      developer = create_user()
+      create_membership(developer, ctx.tenant, "developer")
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               put(ctx, %{"repository" => @ssh, "auth" => "none"}, test_admin)
+               put(ctx, %{"repository" => @ssh, "auth" => "none"}, developer)
 
       assert {:ok, _} = put(ctx, %{"repository" => @ssh, "auth" => "none"})
 
@@ -181,9 +181,9 @@ defmodule Alternera.Pipelines.GitConnectionTest do
     assert {:ok, []} = GitConnections.test(ctx.tenant.id, actor: ctx.admin)
 
     # A member who may not write the connection may still test it.
-    test_admin = create_user()
-    create_membership(test_admin, ctx.tenant, "test_admin")
-    assert {:ok, []} = GitConnections.test(ctx.tenant.id, actor: test_admin)
+    developer = create_user()
+    create_membership(developer, ctx.tenant, "developer")
+    assert {:ok, []} = GitConnections.test(ctx.tenant.id, actor: developer)
   end
 
   describe "an environment's git fields" do

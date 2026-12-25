@@ -92,6 +92,11 @@ defmodule AlterneraWeb.PeopleLive.Show do
        :can_admin,
        SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
      )
+     # The person's tasks are work: a developer changes them too.
+     |> assign(
+       :can_build,
+       SystemsComponents.can_build?(user, tenant_id, socket.assigns[:mount_memberships])
+     )
      |> assign(:person, nil)
      |> assign(:people, [])
      |> assign(:systems, [])

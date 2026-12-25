@@ -639,14 +639,14 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Get the test_admin API key for the system test tenant.
-  Reads from .system_test_api_key_test_admin (created by setup_tenants.exs).
+  Get the developer API key for the system test tenant.
+  Reads from .system_test_api_key_developer (created by setup_tenants.exs).
   """
-  def get_test_admin_api_key do
-    case Process.get(:test_admin_api_key) do
+  def get_developer_api_key do
+    case Process.get(:developer_api_key) do
       nil ->
-        api_key = load_role_api_key(:test_admin, ".system_test_api_key_test_admin")
-        Process.put(:test_admin_api_key, api_key)
+        api_key = load_role_api_key(:developer, ".system_test_api_key_developer")
+        Process.put(:developer_api_key, api_key)
         api_key
 
       api_key ->

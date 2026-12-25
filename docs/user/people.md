@@ -312,9 +312,10 @@ ignores.
 ## Who can do what
 
 Every member who can read the tenant's systems can read its people.
-Adding, changing and deleting people and their parts needs the
-`tenant_admin` role; a person with a login, a guest too, also sets their
-own picture. The same rules hold over [MCP](mcp.md). People, their parts
+Adding, changing and deleting people needs the `tenant_admin` role; a
+person's part in a system also takes the `developer` role, on the
+[system's page](systems.md) and over MCP; a person with a login, a guest
+too, also sets their own picture. The same rules hold over [MCP](mcp.md). People, their parts
 and their pictures (a photo inside the file) are part of a tenant's
 [export and import](import-export.md).
 

@@ -44,6 +44,7 @@ defmodule AlterneraWeb.SearchLive do
   alias AlterneraWeb.Search.TableLayouts
   alias AlterneraWeb.Search.Targets
   alias AlterneraWeb.Search.TimeRangeFilters
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReplayItem
@@ -3634,7 +3635,7 @@ defmodule AlterneraWeb.SearchLive do
   # creates nothing — the same route the monitor's HTTP tab takes, so a click
   # here and a click there land on the same screen with the same seed.
   #
-  # Creating a test needs the tenant admin or test admin role. The role is read
+  # Creating a test needs the tenant admin or developer role. The role is read
   # again here rather than taken from the assigns: the menu leaves the items
   # out for everyone else, and that stops nobody from pushing the event.
   defp open_test_editor(socket, event, request_id, test_type) do
@@ -3718,6 +3719,8 @@ defmodule AlterneraWeb.SearchLive do
       :can_create_pipeline,
       PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
     )
+    # The replay modal's link to the auth profiles, on the tenant page.
+    |> assign(:is_tenant_admin, SystemsComponents.can_admin?(user, tenant_id, memberships))
   end
 
   defp load_and_filter_data(socket, opts \\ []) do

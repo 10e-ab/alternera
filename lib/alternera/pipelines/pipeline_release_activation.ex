@@ -81,8 +81,8 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
 
     policy action_type(:create) do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
-      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
     end
   end
 

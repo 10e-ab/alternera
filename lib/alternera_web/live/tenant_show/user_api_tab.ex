@@ -645,7 +645,7 @@ defmodule AlterneraWeb.TenantShow.UserApiTab do
   defp default_roles do
     [
       {"Log Viewer", "log_viewer"},
-      {"Test Admin", "test_admin"},
+      {"Developer", "developer"},
       {"Administrator", "tenant_admin"}
     ]
   end
@@ -670,12 +670,12 @@ defmodule AlterneraWeb.TenantShow.UserApiTab do
       membership && membership.role == :tenant_admin ->
         [
           {"Log Viewer", "log_viewer"},
-          {"Test Admin", "test_admin"},
+          {"Developer", "developer"},
           {"Administrator", "tenant_admin"}
         ]
 
-      membership && membership.role == :test_admin ->
-        [{"Log Viewer", "log_viewer"}, {"Test Admin", "test_admin"}]
+      membership && membership.role == :developer ->
+        [{"Log Viewer", "log_viewer"}, {"Developer", "developer"}]
 
       membership ->
         [{"Log Viewer", "log_viewer"}]
@@ -685,7 +685,7 @@ defmodule AlterneraWeb.TenantShow.UserApiTab do
     end
   end
 
-  @valid_roles ~w(super_admin tenant_admin test_admin log_viewer)
+  @valid_roles ~w(super_admin tenant_admin developer log_viewer)
 
   defp parse_role(role_str) when role_str in @valid_roles,
     do: {:ok, String.to_existing_atom(role_str)}

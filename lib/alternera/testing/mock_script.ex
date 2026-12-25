@@ -26,7 +26,7 @@ defmodule Alternera.Testing.MockScript do
     * `store.get` and `store.list`, as a pipeline's script reads them,
       but never of a store marked secret, and no write (`store.put`,
       `update`, `delete`): each fails the script with `store_refused`
-      (`Script.StoreApi.put_access/2`), since a test admin writes the
+      (`Script.StoreApi.put_access/2`), since a developer writes the
       script and the stores are the tenant admin's pipelines'; and
       `tenant.var` / `tenant.secret` (a reference, never the value), as a
       pipeline's script does; `vars`, `steps` and `input` are empty.
@@ -197,7 +197,7 @@ defmodule Alternera.Testing.MockScript do
       # Loaded per serve, so only for a script that names `tenant`.
       tenant_vars: if(Reads.tenant_vars?(source), do: TenantVars.scope(tenant_id, nil)),
       allow_secret?: true,
-      # Read-only, and no store marked secret: a test admin writes this
+      # Read-only, and no store marked secret: a developer writes this
       # script, below the tenant admin whose pipelines keep the stores, and
       # what it reads becomes a response the author is shown.
       store:

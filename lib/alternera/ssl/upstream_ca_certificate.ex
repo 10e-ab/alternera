@@ -118,7 +118,7 @@ defmodule Alternera.SSL.UpstreamCaCertificate do
     end
 
     # Tenant admins can manage upstream CA certificates. Membership roles are
-    # tenant_admin / test_admin / log_viewer; this used to test for owner and
+    # tenant_admin / developer / log_viewer; this used to test for owner and
     # admin, which no membership can hold, so only the super-admin bypass
     # ever wrote here. No current-tenant clause on purpose: the tenant page
     # can be opened for any tenant the actor administers, not only the

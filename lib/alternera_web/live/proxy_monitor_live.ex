@@ -27,6 +27,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   alias AlterneraWeb.ProxyMonitor.Shared.RateLimitHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.SubscriptionHelpers
   alias AlterneraWeb.ProxyMonitor.UrlHelpers
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
 
   import AlterneraWeb.NotificationHelpers
@@ -1663,6 +1664,11 @@ defmodule AlterneraWeb.ProxyMonitorLive do
         PipelineWriteAccess.check(current_user, tenant_settings.tenant_id, memberships)
       )
     )
+    # The replay modal's link to the auth profiles, on the tenant page.
+    |> assign(
+      :is_tenant_admin,
+      SystemsComponents.can_admin?(current_user, tenant_settings.tenant_id, memberships)
+    )
     |> assign(:mask_headers, tenant_settings.mask_headers)
     |> assign(:mask_query_params, tenant_settings.mask_query_params)
   end
@@ -2014,6 +2020,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
                 :can_create_pipeline,
                 PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant.id))
               )
+              |> assign(:is_tenant_admin, SystemsComponents.can_admin?(user, tenant.id, nil))
 
             # Subscribe to new tenant's streams if connected
             if connected?(socket) do

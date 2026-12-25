@@ -3,7 +3,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   The setup and helpers of the collaborative test editor tests
   (`AlterneraWeb.TestsLive.EditorCollabTest`).
 
-  Ada and Bob are tenant admins, Tess a test admin (shown the tenant's
+  Ada and Bob are tenant admins, Tess a developer (shown the tenant's
   masked values masked), Vic a log viewer. The mock carries the masked
   response header `X-Customer-Ref: secret/0`.
   """
@@ -45,7 +45,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
 
     ada = MaskingFixtures.member(tenant, "tenant_admin", %{name: "Ada"})
     bob = MaskingFixtures.member(tenant, "tenant_admin", %{name: "Bob"})
-    tess = MaskingFixtures.member(tenant, "test_admin", %{name: "Tess"})
+    tess = MaskingFixtures.member(tenant, "developer", %{name: "Tess"})
     vic = MaskingFixtures.member(tenant, "log_viewer", %{name: "Vic"})
 
     mock =

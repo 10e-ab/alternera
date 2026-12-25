@@ -29,7 +29,7 @@ defmodule Alternera.Alerts.Entry do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
   @sections [:recognise, :why, :todo, :not_to_do, :over_when]
   @fields [:title, :summary, :system_id, :shows_on | @sections]
 

@@ -22,9 +22,8 @@ tasks are their own domain, `Alternera.Work`.
 
 `:plan` also accepts `flows`, so the builder writes flows after
 submission, when `:edit` no longer accepts the requester's changes. Its
-policy lets a tenant admin or the request's builder (`assignee_id` is the
-actor and the actor is an enabled member) write it; a key is held to
-`tenant_admin`.
+policy lets a tenant admin or a developer write it, by an enabled
+membership or by a key of one of those roles.
 
 The facts beside each section of the Review tab are computed when the
 page renders, in `AlterneraWeb.RequestLive.Builder.facts/5`, from the
@@ -70,7 +69,7 @@ leaves `:not_started` and `done_at` when it becomes `:done`, clearing
 
 Every member reads the tenant's tasks and adds one. `:edit`,
 `:set_state`, `:attach_conversation` and the destroy are allowed to a
-tenant admin, the task's user, its creator, and anyone on a task given to
+tenant admin, a developer, the task's user, its creator, and anyone on a task given to
 the assistant (the assistant acts as the user whose key it holds). A key
 is held to its own role.
 
@@ -157,8 +156,8 @@ right-hand column while a task is open (`task_open`, reset by a patch
 to another section or request).
 
 The request page shows **Review**, **Scope**, **Tasks** and **Hand over**
-to `Builder.builder?/3`: a tenant admin or the request's builder, on any
-request past draft. A builder lands on Review while the request is
+to `Builder.builder?/3`: a tenant admin, a developer or the request's
+builder, on any request past draft. A builder lands on Review while the request is
 submitted, and on Tasks once it is approved or in progress. **Hand over
 and mark as built** posts the message as a note in the request's
 conversation and transitions to `:built` with it as the note, which
@@ -254,8 +253,8 @@ who may restore (`flow_history_choose_task`, `flow_history_link`,
 changes** (`TaskDetails.pipeline_changes/1`, from `Tasks.details/3`'s
 `pipelines`) links each pipeline to its flow as it is now and **Compare** to the
 Workbench key `pipeline-flow:<id>?compare=<from>,<to>` (the release
-comparison's), which opens History with both ticked; a tenant admin adds
-a range by hand (`choose_pipeline_change`, `add_pipeline_change`,
+comparison's), which opens History with both ticked; a tenant admin or a
+developer adds a range by hand (`choose_pipeline_change`, `add_pipeline_change`,
 `cancel_pipeline_change` in
 `TasksPanel`, at most 200 revisions). The request's **Pipeline changes**
 tab (`?tab=pipelines`, under History after Changes) shows

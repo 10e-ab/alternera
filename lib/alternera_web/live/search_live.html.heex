@@ -415,7 +415,7 @@
       module={AlterneraWeb.Components.ReplayModal}
       id="search-replay-modal"
       current_user={@current_user}
-      tenant_admin={@can_create_pipeline}
+      tenant_admin={@is_tenant_admin}
       tenant_id={@current_tenant_id}
       masking_enabled={@masking_enabled}
       masking_permitted={@masking_permitted}

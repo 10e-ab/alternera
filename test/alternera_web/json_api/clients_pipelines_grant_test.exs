@@ -2,7 +2,7 @@ defmodule AlterneraWeb.JsonApi.ClientsPipelinesGrantTest do
   @moduledoc """
   JSON:API contract for the `pipelines_may_act_as` grant on
   `/api/json/tenants/:tenant_id/clients`: returned by default, settable
-  by a tenant admin's key, refused to a test admin's.
+  by a tenant admin's key, refused to a developer's.
   """
   use AlterneraWeb.ConnCase, async: true
 
@@ -13,7 +13,7 @@ defmodule AlterneraWeb.JsonApi.ClientsPipelinesGrantTest do
     tenant = TestHelpers.create_tenant()
     admin = TestHelpers.create_user(%{current_tenant_id: tenant.id})
     tester = TestHelpers.create_user(%{})
-    TestHelpers.create_membership(tester, tenant, "test_admin")
+    TestHelpers.create_membership(tester, tenant, "developer")
 
     conn = put_req_header(conn, "content-type", "application/vnd.api+json")
 
@@ -21,7 +21,7 @@ defmodule AlterneraWeb.JsonApi.ClientsPipelinesGrantTest do
      conn: conn,
      tenant: tenant,
      admin_key: mint_api_key(admin, :tenant_admin),
-     tester_key: mint_api_key(tester, :test_admin)}
+     tester_key: mint_api_key(tester, :developer)}
   end
 
   defp as(conn, key), do: put_req_header(conn, "authorization", "Bearer #{key}")
@@ -56,7 +56,7 @@ defmodule AlterneraWeb.JsonApi.ClientsPipelinesGrantTest do
     assert json_response(conn, 200)["data"]["attributes"]["pipelines_may_act_as"] == false
   end
 
-  test "a test admin's key is refused", ctx do
+  test "a developer's key is refused", ctx do
     user = TestHelpers.create_client(ctx.tenant, %{})
 
     conn = ctx.conn |> as(ctx.tester_key) |> patch(user_path(ctx.tenant, user.id), body(true))

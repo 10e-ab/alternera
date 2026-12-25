@@ -309,7 +309,7 @@ defmodule Alternera.Mcp.ProxyTools do
 
       argument :save_to_file, :string do
         description "Optional relative path in the tenant's export folder to save the body to instead of " <>
-                      "returning it: no absolute path, `..` or overwrite, within a quota. test_admin or above."
+                      "returning it: no absolute path, `..` or overwrite, within a quota. developer or above."
 
         allow_nil? true
       end
@@ -391,7 +391,7 @@ defmodule Alternera.Mcp.ProxyTools do
     end
 
     policy always() do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 
@@ -875,7 +875,7 @@ defmodule Alternera.Mcp.ProxyTools do
   end
 
   # Whose folder of the export directory a save goes to: the request's
-  # tenant. A save needs one, a role that writes to the tenant (test_admin
+  # tenant. A save needs one, a role that writes to the tenant (developer
   # or above: a log viewer only reads, and the files fill a volume every
   # tenant shares), and no conversation key (the assistant, whose
   # reads run without a permission card) gets none: recorded traffic it
@@ -886,12 +886,12 @@ defmodule Alternera.Mcp.ProxyTools do
         Logger.warning("Refusing MCP body export without a tenant")
         {:error, "save_to_file needs a tenant"}
 
-      not EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin]) ->
+      not EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :developer]) ->
         Logger.warning(
-          "Refusing MCP body export in tenant #{tenant_id}: the role must be test_admin or above"
+          "Refusing MCP body export in tenant #{tenant_id}: the role must be developer or above"
         )
 
-        {:error, "save_to_file needs the test_admin role or above: read the body without it"}
+        {:error, "save_to_file needs the developer role or above: read the body without it"}
 
       conversation_key?(actor) ->
         Logger.warning("Refusing MCP body export in tenant #{tenant_id} to a conversation key")

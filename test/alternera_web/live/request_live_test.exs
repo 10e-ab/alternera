@@ -695,6 +695,77 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert {:error, {:live_redirect, %{to: "/work"}}} = live(conn, "/requests/types")
   end
 
+  test "a developer moves, assigns and deletes a request someone else asked for", ctx do
+    request = submitted!(ctx)
+
+    {:ok, task} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Get a key", intake_id: request.id})
+
+    {:ok, comment} = Tasks.comment(task, ctx.admin, "Ready?")
+
+    developer = create_user()
+    create_membership(developer, ctx.tenant, "developer")
+
+    developer =
+      Ash.update!(developer, %{current_tenant_id: ctx.tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+    conn = log_in_user(build_conn(), developer)
+
+    # Nobody builds it yet, so it waits for a developer as for an admin.
+    {:ok, view, _html} = live(conn, "/work")
+    assert has_element?(view, "#request-row-#{request.id}")
+    assert has_element?(view, "#request-types")
+
+    {:ok, view, _html} = live(conn, "/requests/#{request.id}")
+    assert has_element?(view, "#request-approve")
+    assert has_element?(view, "#request-assignee")
+    assert has_element?(view, "#delete-request")
+
+    render_hook(view, "inline_save", %{"field" => "title", "value" => "Orders, all of them"})
+    render_hook(view, "assign", %{"field" => "assignee", "value" => developer.id})
+    view |> element("#request-move-approved") |> render_click()
+
+    assert %{title: "Orders, all of them", status: :approved, assignee_id: assignee} =
+             reload(ctx, request)
+
+    assert assignee == developer.id
+
+    # The Tasks section is theirs to open; deleting what someone else said
+    # stays the tenant admin's.
+    {:ok, view, _html} = live(conn, "/requests/#{request.id}?tab=conversation")
+    assert has_element?(view, "a#message-task-#{comment.id}", "On task: Get a key")
+    refute has_element?(view, "#delete-message-#{comment.id}")
+
+    {:ok, view, _html} = live(conn, "/requests/#{request.id}")
+    view |> element("#delete-request") |> render_click()
+    assert_redirect(view, "/work")
+    assert {:ok, nil} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
+  end
+
+  test "a developer adds a question to a type as a new version", ctx do
+    developer = create_user()
+    create_membership(developer, ctx.tenant, "developer")
+
+    developer =
+      Ash.update!(developer, %{current_tenant_id: ctx.tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+    version = ctx.type.current_version
+    conn = log_in_user(build_conn(), developer)
+    {:ok, view, _html} = live(conn, "/requests/types/#{ctx.type.id}")
+
+    view |> element("#add-request-field") |> render_click()
+    view |> form("#request-type-fields") |> render_submit()
+
+    {:ok, type} = Types.get(ctx.tenant.id, ctx.admin, ctx.type.id)
+    assert type.current_version == version + 1
+  end
+
   test "a tenant admin adds a question to a type as a new version", ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/types/#{ctx.type.id}")
     assert has_element?(view, "#request-type-title-#{ctx.type.id}-title", ctx.type.name)

@@ -434,9 +434,9 @@ SetupHelper.get_or_create_role_api_key(
 SetupHelper.get_or_create_role_api_key(
   system_test_tenant_id,
   user.id,
-  :test_admin,
-  "System Test - Test Admin",
-  Path.join(project_root, ".system_test_api_key_test_admin")
+  :developer,
+  "System Test - Developer",
+  Path.join(project_root, ".system_test_api_key_developer")
 )
 
 SetupHelper.get_or_create_role_api_key(
@@ -497,7 +497,7 @@ Tenant 2: System Test 2
 API keys created:
   - .system_test_api_key              (role: tenant_admin — general-purpose test key)
   - .system_test_api_key_tenant_admin (role: tenant_admin)
-  - .system_test_api_key_test_admin   (role: test_admin)
+  - .system_test_api_key_developer   (role: developer)
   - .system_test_api_key_log_viewer   (role: log_viewer)
   - .system_test_api_key_revoked      (disabled — always recreated)
   - .system_test_api_key_expired      (expired — always recreated)

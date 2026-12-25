@@ -731,17 +731,17 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
   end
 
   describe "who may edit" do
-    test "a test admin edits as a tenant admin does", ctx do
+    test "a developer edits as a tenant admin does", ctx do
       scenario = scenario!(ctx, "Accepting", "A quotation is accepted")
-      view = open(as(ctx.tenant, "test_admin"), ctx.spec)
+      view = open(as(ctx.tenant, "developer"), ctx.spec)
 
       assert has_element?(view, "#spec-edit-toggle")
       view |> element("#spec-edit-toggle") |> render_click()
       assert has_element?(view, "#spec-title[phx-hook]")
       assert has_element?(view, "#scenario-actions-#{scenario.id}")
 
-      render_hook(view, "inline_save", %{"field" => "summary", "value" => "By a test admin."})
-      assert view!(ctx).spec.summary == "By a test admin."
+      render_hook(view, "inline_save", %{"field" => "summary", "value" => "By a developer."})
+      assert view!(ctx).spec.summary == "By a developer."
     end
 
     test "a log viewer reads and has no editing controls", ctx do
@@ -775,7 +775,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       render_hook(view, "toggle_edit", %{})
       render_hook(view, "delete_spec", %{})
 
-      assert render(view) =~ "Only a tenant admin or a test admin can change specs."
+      assert render(view) =~ "Only a tenant admin or a developer can change specs."
       assert view!(ctx).spec.name == "Sales quotations"
       assert texts(ctx, "Accepting") == ["A quotation is accepted"]
     end
@@ -1765,7 +1765,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       refute has_element?(view, "#spec-history-#{entry.id}-undo")
 
       render_hook(view, "open_undo", %{"id" => entry.id})
-      assert render(view) =~ "Only a tenant admin or a test admin can change specs."
+      assert render(view) =~ "Only a tenant admin or a developer can change specs."
       assert texts(ctx, "Accepting") == ["First"]
     end
   end

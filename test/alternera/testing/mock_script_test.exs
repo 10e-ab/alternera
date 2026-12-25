@@ -486,7 +486,7 @@ defmodule Alternera.Testing.MockScriptTest do
     assert MockScript.scripted?(%{response_script: "return nil"})
   end
 
-  # A test admin writes a mock's script; the stores are kept by the tenant
+  # A developer writes a mock's script; the stores are kept by the tenant
   # admin's pipelines, and a store marked secret is shown to no one. The
   # script reads stores, never a secret one, and writes none.
   describe "store" do

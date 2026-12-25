@@ -184,10 +184,11 @@ revision and adds one to `build_number` (`Changes.StampBuilt`), and
 `Flow.label/2` shows it as "Built · version N", N being `build_number`.
 
 Reading, `start` and the type reads are open to any member of the tenant
-(tenant admin, test admin, log viewer) or an API key of those roles.
+(tenant admin, developer, log viewer) or an API key of those roles.
 `edit`, `submit` and destroying a draft are allowed to the requester as a
-member, or to a tenant admin. `transition`, `assign`, the link actions and
-every write to types and versions need a tenant admin. An API key is held
+member, or to a tenant admin or a developer. `transition`, `assign`,
+`plan`, the link actions and every write to types and versions need a
+tenant admin or a developer. An API key is held
 to its own role: `Checks.ViaApiKey` forbids the membership path for a key
 whose role does not allow the action, so a log-viewer key of a tenant
 admin cannot act as one. `edit` takes `expected_updated_at` and refuses a
@@ -477,9 +478,10 @@ new conversation and puts the question naming the intake in its box,
 unsent; without an assistant on the page nothing happens. The request
 page's writes go through `Submissions.save/3` (`edit`), `submit/5`,
 `transition/4` and `assign/3`, each checked in the LiveView first
-(`Flow.submittable?/1` and the requester, or a tenant admin) and again by
+(`Flow.submittable?/1` and the requester, or
+`SystemsLive.Components.can_build?/3`: a tenant admin or a developer) and again by
 the resource's policies. The request types (`RequestLive.Types`,
-`/requests/types/:id`) are a tenant admin's: the rows are kept in the
+`/requests/types/:id`) are a tenant admin's or a developer's: the rows are kept in the
 LiveView until **Save as version**, which runs `Form.normalize/1` and
 `Types.save/5`, with the type version's `decision_keys`. The type's name
 and sentence are edited in place under `phx-update="ignore"`, so their

@@ -496,7 +496,7 @@ why.
 ### The Actions menu
 
 The **Actions** menu sits in the header of the **Response** column, so a
-row has to be expanded to reach it. For a Test Admin or an Administrator
+row has to be expanded to reach it. For a Developer or an Administrator
 ([who may create a test](tests.md#who-may-create-a-test)) it offers:
 
 - **Replay** for HTTP exchanges ([replaying an exchange](replay.md));
@@ -508,7 +508,7 @@ row has to be expanded to reach it. For a Test Admin or an Administrator
 - **Save as pipeline test** when pipelines applied
   ([pipeline tests](pipeline-tests.md#saving-a-test)).
 
-For an Administrator it adds **Create Pipeline**, which opens a
+It also offers them **Create Pipeline**, which opens a
 new pipeline's flow on a pipeline that matches requests like this one
 ([starting from a recorded exchange](pipelines.md#starting-from-a-recorded-exchange)),
 and, with the Workbench on, **Save as example**, which takes the request

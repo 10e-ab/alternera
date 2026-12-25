@@ -151,7 +151,7 @@ defmodule Alternera.Mcp.PipelinePerformanceTools do
              :get_pipeline_performance,
              :find_costly_exchanges
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 

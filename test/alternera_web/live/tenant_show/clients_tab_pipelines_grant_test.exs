@@ -21,7 +21,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
   @hint "Lets a pipeline's Request step call the forward side as this client. " <>
           "Forward-side pipelines matched on this client add the called service's credentials."
 
-  # The tenant page admits tenant admins only, so a test admin is mounted in
+  # The tenant page admits tenant admins only, so a developer is mounted in
   # an isolated host, exactly as the page would pass it if one could reach it.
   defmodule HostLive do
     @moduledoc false
@@ -170,13 +170,13 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
     assert reload_user(user, tenant).pipelines_may_act_as == true
   end
 
-  test "a test admin is not offered the box", %{tenant: tenant} do
-    test_admin = create_user(%{})
-    create_membership(test_admin, tenant, "test_admin")
+  test "a developer is not offered the box", %{tenant: tenant} do
+    developer = create_user(%{})
+    create_membership(developer, tenant, "developer")
     user = create_client(tenant, %{pipelines_may_act_as: true})
 
     {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => test_admin})
+      live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => developer})
 
     open_create_modal(view)
     refute has_element?(view, "#create_client_pipelines_may_act_as")
@@ -187,12 +187,12 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
     # A save from that modal leaves the grant alone.
     view
     |> form("form#edit-client-form", %{
-      "edit_client_form" => %{"display_name" => "Renamed by a test admin"}
+      "edit_client_form" => %{"display_name" => "Renamed by a developer"}
     })
     |> render_submit()
 
     reloaded = reload_user(user, tenant)
-    assert reloaded.display_name == "Renamed by a test admin"
+    assert reloaded.display_name == "Renamed by a developer"
     assert reloaded.pipelines_may_act_as == true
   end
 end

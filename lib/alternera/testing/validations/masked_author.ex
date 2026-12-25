@@ -4,7 +4,7 @@ defmodule Alternera.Testing.Validations.MaskedAuthor do
   tenant's recorded data masked (`MaskingAccess.scope/2` is not
   `:unmasked`: a key below `tenant_admin` without `view_unmasked`, or the
   assistant's conversation key while the tenant keeps it masked). A person
-  signed in, a test admin included, is trusted with what they write and is
+  signed in, a developer included, is trusted with what they write and is
   not checked: the risk is a key's holder, an MCP client or the assistant,
   writing what a recorded request or other text it read told it to.
 
@@ -63,7 +63,7 @@ defmodule Alternera.Testing.Validations.MaskedAuthor do
       context.authorize? == false or is_nil(actor) or system?(actor) ->
         :ok
 
-      # A person signed in is trusted with what they write, test admins
+      # A person signed in is trusted with what they write, developers
       # included; only a key is checked (an MCP client, the assistant's
       # conversation key), where text the key's holder did not write, such
       # as a recorded request, can steer what is written.

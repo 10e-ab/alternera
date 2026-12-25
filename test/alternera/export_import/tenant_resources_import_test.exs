@@ -868,7 +868,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
   # A supplied secret is compared with the stored one, and the clients a
   # preview shows are read without policies: neither answers to a role
   # that may not write variables or read clients.
-  describe "an actor below test admin" do
+  describe "an actor below developer" do
     setup ctx do
       viewer = TestHelpers.create_user(%{})
       TestHelpers.create_membership(viewer, ctx.source, "log_viewer")
@@ -925,6 +925,48 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
                answer.("billing")
 
       assert warning =~ "clients are left out of the import"
+    end
+  end
+
+  # Each record is written as the importing actor, under its own policy:
+  # a developer writes systems and variables, a tenant admin alone the
+  # environments.
+  describe "a developer" do
+    setup ctx do
+      %{developer: TestHelpers.member_with_key(ctx.target, :developer)}
+    end
+
+    test "is refused the file's environments, and writes none", ctx do
+      docs = %{environments: [%{"name" => "uat", "color" => "#22C55E"}]}
+      {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+      {:ok, results} =
+        Importer.apply_import(zip, ctx.target.id, :update_existing, actor: ctx.developer)
+
+      assert %{created: 0, updated: 0, failed: 1} = results.environments
+      refute Enum.any?(read_all(Environment, ctx.target), &(&1.name == "uat"))
+
+      admin = TestHelpers.member_with_key(ctx.target, :tenant_admin)
+
+      {:ok, results} =
+        Importer.apply_import(zip, ctx.target.id, :update_existing, actor: admin)
+
+      assert %{created: 1, failed: 0} = results.environments
+    end
+
+    test "writes the file's systems and variables", ctx do
+      docs = %{
+        tenant_variables: [%{"key" => "REGION", "global" => true, "value" => "eu"}],
+        systems: [%{"key" => "crm", "name" => "CRM", "kind" => "other", "endpoints" => []}]
+      }
+
+      {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: docs)
+
+      {:ok, results} =
+        Importer.apply_import(zip, ctx.target.id, :update_existing, actor: ctx.developer)
+
+      assert %{created: 1, failed: 0} = results.tenant_variables
+      assert %{created: 1, failed: 0} = results.systems
     end
   end
 end

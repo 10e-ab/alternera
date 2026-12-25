@@ -131,7 +131,7 @@ defmodule Alternera.Mcp.TenantCertificateToolsTest do
     test "denied for non-admin roles", %{tenant: tenant} do
       cert = create_cert!(tenant, "CA")
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant, role)
       end

@@ -55,7 +55,7 @@ defmodule AlterneraWeb.JsonApi.MembershipTenantScopeTest do
   end
 
   defp patch_body(id) do
-    %{"data" => %{"type" => "membership", "id" => id, "attributes" => %{"role" => "test_admin"}}}
+    %{"data" => %{"type" => "membership", "id" => id, "attributes" => %{"role" => "developer"}}}
   end
 
   test "a membership of the path's tenant is readable", ctx do

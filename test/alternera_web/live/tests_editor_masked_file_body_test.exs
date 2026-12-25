@@ -54,10 +54,10 @@ defmodule AlterneraWeb.TestsEditorMaskedFileBodyTest do
      mock: mock,
      body: body,
      admin: MaskingFixtures.member(tenant, "tenant_admin"),
-     editor: MaskingFixtures.member(tenant, "test_admin")}
+     editor: MaskingFixtures.member(tenant, "developer")}
   end
 
-  test "a test admin is shown the preview masked, with nothing to reveal", ctx do
+  test "a developer is shown the preview masked, with nothing to reveal", ctx do
     {:ok, view, html} = live(log_in_user(ctx.conn, ctx.editor), "/tests/#{ctx.mock.id}/edit")
 
     refute html =~ @card
@@ -79,7 +79,7 @@ defmodule AlterneraWeb.TestsEditorMaskedFileBodyTest do
     refute html =~ @card
   end
 
-  test "a test admin downloads the body masked", ctx do
+  test "a developer downloads the body masked", ctx do
     conn = get(log_in_user(ctx.conn, ctx.editor), "/tests/#{ctx.mock.id}/response-body")
 
     assert conn.status == 200

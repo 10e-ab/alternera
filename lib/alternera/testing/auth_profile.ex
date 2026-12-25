@@ -329,7 +329,7 @@ defmodule Alternera.Testing.AuthProfile do
     end
 
     # Only tenant admins may create/update/destroy auth profiles. This is
-    # intentionally stricter than Variable (no :test_admin) because auth
+    # intentionally stricter than Variable (no :developer) because auth
     # profiles hold live credentials for upstream systems.
     policy action_type([:create, :update, :destroy]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}

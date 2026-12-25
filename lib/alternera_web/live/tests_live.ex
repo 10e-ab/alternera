@@ -468,7 +468,7 @@ defmodule AlterneraWeb.TestsLive do
     end
   end
 
-  # Creating a test needs the tenant admin or test admin role. The editor is
+  # Creating a test needs the tenant admin or developer role. The editor is
   # refused before it opens, so nobody fills in a form the save then refuses.
   # The role is read here rather than taken from the assigns: the monitor and
   # the search page navigate to this route, and a role can change while a

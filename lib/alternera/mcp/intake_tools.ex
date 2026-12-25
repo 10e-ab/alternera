@@ -7,10 +7,10 @@ defmodule Alternera.Mcp.IntakeTools do
   Each tool runs as the key's user through `Intakes.Types` and
   `Intakes.Submissions`, as the Intake screen does, so the resources'
   policies decide and the two cannot differ: every role reads, starts an
-  intake and edits and submits its own; a tenant admin writes the forms,
-  moves intakes along the flow, assigns and links. The policies here only
-  keep a key below tenant admin off the tools that are a tenant admin's
-  alone.
+  intake and edits and submits its own; a tenant admin or a developer
+  writes the forms, moves intakes along the flow, assigns and links. The
+  policies here only keep a key below developer off the tools that are
+  theirs alone.
 
   Answers that name a record (system, environment, pipeline, API
   definition fields) take an id or a name (a system's key too) and are
@@ -507,7 +507,7 @@ defmodule Alternera.Mcp.IntakeTools do
              :update_request,
              :submit_request
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -519,7 +519,7 @@ defmodule Alternera.Mcp.IntakeTools do
              :link_request,
              :unlink_request
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

@@ -72,8 +72,8 @@ repositories"). Do them right after the visibility flip.
   - A mock serves its stored response to any client whose request matches,
     so masking a mock's read does not keep its content from someone who may
     create a mock from an exchange and send a request through the proxy.
-    Creating a test needs `test_admin` or `tenant_admin` on every surface,
-    so a `log_viewer` cannot. A `test_admin` still can, while reading
+    Creating a test needs `developer` or `tenant_admin` on every surface,
+    so a `log_viewer` cannot. A `developer` still can, while reading
     recorded traffic masked.
   - Background: masking applies on every surface that shows recorded data
     (`Alternera.MaskingAccess`); `tenant_admin`, or a membership/key with

@@ -378,7 +378,7 @@ defmodule Alternera.ExportImport.AlertImportTest do
 
     test "an importer who is no tenant admin skips them, with a warning", ctx do
       zip = export!(ctx.source)
-      opts = [actor: member(ctx.target, "test_admin")]
+      opts = [actor: member(ctx.target, "developer")]
 
       {:ok, preview} = Importer.validate(zip, ctx.target.id, [mode: :overwrite_all] ++ opts)
       assert %{create: 0, update: 0, skip: 3} = preview.summary.alert_rules

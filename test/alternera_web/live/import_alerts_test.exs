@@ -115,7 +115,7 @@ defmodule AlterneraWeb.ImportAlertsTest do
   end
 
   test "a member who is no tenant admin is told the rules are skipped", %{conn: conn} = ctx do
-    view = preview(conn, MaskingFixtures.member(ctx.target, "test_admin"), ctx.zip)
+    view = preview(conn, MaskingFixtures.member(ctx.target, "developer"), ctx.zip)
 
     assert has_element?(view, "#import-preview-warnings", "needs the tenant admin role")
     assert has_element?(view, "#import-work-alert_rules td[data-count='create']", "0")

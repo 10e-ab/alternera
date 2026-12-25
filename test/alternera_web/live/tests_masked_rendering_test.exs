@@ -45,7 +45,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     admin = MaskingFixtures.member(tenant, "tenant_admin")
-    editor = MaskingFixtures.member(tenant, "test_admin")
+    editor = MaskingFixtures.member(tenant, "developer")
 
     spy =
       Test
@@ -165,7 +165,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
   end
 
   describe "the tests list" do
-    test "shows a test admin the match conditions masked", ctx do
+    test "shows a developer the match conditions masked", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_view=table")
 
       html = expand_row(view, ctx.spy.id)
@@ -207,7 +207,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
   end
 
   describe "the compiled source" do
-    test "is not offered to a test admin, and refused when asked for", ctx do
+    test "is not offered to a developer, and refused when asked for", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_view=table")
 
       refute has_element?(view, "#download-source-mock")
@@ -221,7 +221,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
   end
 
   describe "execution details" do
-    test "are masked for a test admin in the execution modal", ctx do
+    test "are masked for a developer in the execution modal", ctx do
       execution = failed_execution(ctx)
 
       {:ok, view, html} =
@@ -261,7 +261,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       assert assertion["value"] == @observed_value
     end
 
-    test "are masked for a test admin in the executions tab", ctx do
+    test "are masked for a developer in the executions tab", ctx do
       execution = failed_execution(ctx)
 
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
@@ -325,7 +325,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       end
     end
 
-    test "shows a test admin a version's values masked", ctx do
+    test "shows a developer a version's values masked", ctx do
       view = open_history(ctx.conn, ctx.editor, ctx.spy)
 
       versions = expand_versions(view)

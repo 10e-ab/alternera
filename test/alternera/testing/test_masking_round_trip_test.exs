@@ -6,8 +6,8 @@ defmodule Alternera.Testing.TestMaskingRoundTripTest do
   see `Alternera.Testing.TestMasking.restore/3`. A caller who reads
   unmasked can write any literal.
 
-  The masked-but-write-permitted actor here is a `test_admin` member: unlike
-  a `tenant_admin`, a `test_admin` may update/destroy tests
+  The masked-but-write-permitted actor here is a `developer` member: unlike
+  a `tenant_admin`, a `developer` may update/destroy tests
   (`Alternera.Testing.Test`'s own policy) but is NOT unmasked
   (`Alternera.MaskingAccess` only exempts `tenant_admin`), which is
   exactly the web test editor's situation for that role.
@@ -37,7 +37,7 @@ defmodule Alternera.Testing.TestMaskingRoundTripTest do
     create_membership(admin, tenant, "tenant_admin")
 
     editor = create_user(%{})
-    create_membership(editor, tenant, "test_admin")
+    create_membership(editor, tenant, "developer")
 
     test_record =
       Test
@@ -62,7 +62,7 @@ defmodule Alternera.Testing.TestMaskingRoundTripTest do
     %{tenant: tenant, admin: admin, editor: editor, test_record: test_record}
   end
 
-  describe "a masked caller (test_admin)" do
+  describe "a masked caller (developer)" do
     test "an unchanged masked header keeps the stored value", ctx do
       assert {:ok, updated} =
                ctx.test_record

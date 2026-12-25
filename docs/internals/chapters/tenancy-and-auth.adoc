@@ -30,7 +30,7 @@ settings that the rest of the system reads.
 | The organisation. Owns settings, traffic, tests, pipelines and certificates.
 
 | `Accounts.UserTenantMembership`
-| Links a user to a tenant with a role: `tenant_admin`, `test_admin` or
+| Links a user to a tenant with a role: `tenant_admin`, `developer` or
   `log_viewer`. Can be disabled without being deleted.
 
 | `Accounts.ApiKey`
@@ -38,7 +38,7 @@ settings that the rest of the system reads.
   including `super_admin`, which only a super admin may mint and which
   cannot be scoped to a tenant; tenant keys carry a `tenant_id` and cannot
   exceed their creator's own role in that tenant, on the ladder super
-  admin, tenant admin, test admin, log viewer, so a key is never a way to
+  admin, tenant admin, developer, log viewer, so a key is never a way to
   climb. A membership that cannot be read refuses the key rather than
   allowing it. Stored as a hash, with a mandatory expiry and a disabled
   flag.
@@ -1201,7 +1201,7 @@ tenant.
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
 has an authentication block, and an API key's actor is its user.
 
-Creating a `Test` needs `tenant_admin` or `test_admin`, the roles its
+Creating a `Test` needs `tenant_admin` or `developer`, the roles its
 update and destroy need, on both create actions (`:create` and
 `:create_from_exchange`): the floor for a key, an enabled membership with
 one of the two roles for a session actor, or `SuperAdminCheck`. A mock
@@ -1214,15 +1214,15 @@ create tests without a user are unaffected: `AutoMockCreator` acts as
 `SystemActor`, and the importer acts as whoever started the import, so an
 import by a `log_viewer` counts each test as failed.
 
-Creating a `Pipeline` needs `tenant_admin` on both create actions
-(`:create` and `:create_from_exchange`), through the same
+Creating a `Pipeline` needs `tenant_admin` or `developer` on both create
+actions (`:create` and `:create_from_exchange`), through the same
 `Checks.ActorTenantMembership` clause. `:create_from_exchange` reads the
 exchange as `SystemActor` but only in the changeset's tenant
 (`Pipelines.Changes.SeedFromExchange`), so an exchange of another tenant
-is not found; reading a tenant's exchanges is no more than its
-`tenant_admin` may do. The MCP tool `create_pipeline_from_exchange` calls
+is not found; reading a tenant's exchanges is no more than those
+roles may do. The MCP tool `create_pipeline_from_exchange` calls
 the action with the key's user as actor, behind the tool's own
-`ApiKeyRole` clause for `tenant_admin`.
+`ApiKeyRole` clause for `tenant_admin` and `developer`.
 
 In the web application `AlterneraWeb.TestWriteAccess` asks the same
 question of `EffectiveRole.fetch/2`, with the three outcomes of

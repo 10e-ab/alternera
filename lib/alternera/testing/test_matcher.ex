@@ -33,7 +33,7 @@ defmodule Alternera.Testing.TestMatcher do
   (`ExecutionRedaction.carries_credentials?/1`: an auth profile's token
   fetch, a sign-in's introspection, an Authorize step's fetch). Such a
   request holds a client secret, a password or a refresh token that no
-  member is shown, and whoever writes tests (a test admin, below the
+  member is shown, and whoever writes tests (a developer, below the
   tenant admin who keeps those credentials) would otherwise read it back:
   through a mock's response script, which gets the request, or through
   the verdicts of conditions and assertions that compare it, one guess at

@@ -4,7 +4,7 @@ defmodule Alternera.Testing.MaskedAuthorTest do
   masked must not write a mock script (it gets the request as sent) or a
   condition or assertion that compares a masked value (its verdict reads
   the value back guess by guess) — `Testing.Validations.MaskedAuthor`. A
-  person signed in, a test admin included, is trusted and may.
+  person signed in, a developer included, is trusted and may.
   """
 
   use Alternera.DataCase, async: true
@@ -24,11 +24,11 @@ defmodule Alternera.Testing.MaskedAuthorTest do
 
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-    # A test admin signed in is trusted; the same test admin's API key,
+    # A developer signed in is trusted; the same developer's API key,
     # which an MCP client or the assistant may drive, is checked.
     person = create_user(%{})
-    create_membership(person, tenant, "test_admin")
-    masked = with_api_key(person, :test_admin)
+    create_membership(person, tenant, "developer")
+    masked = with_api_key(person, :developer)
 
     admin = create_user(%{})
     create_membership(admin, tenant, "tenant_admin")
@@ -90,7 +90,7 @@ defmodule Alternera.Testing.MaskedAuthorTest do
            )
   end
 
-  test "a test admin signed in writes a script and a partial comparison", ctx do
+  test "a developer signed in writes a script and a partial comparison", ctx do
     assert {:ok, _} = create(ctx.tenant, ctx.person, %{response_script: @script})
 
     assert {:ok, _} =

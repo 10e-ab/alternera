@@ -119,7 +119,7 @@ defmodule Alternera.LicensingEnforcementTest do
                  UserTenantMembership
                  |> Ash.Changeset.for_create(
                    :create,
-                   %{user_id: new_user.id, tenant_id: tenant.id, role: :test_admin},
+                   %{user_id: new_user.id, tenant_id: tenant.id, role: :developer},
                    actor: admin,
                    tenant: tenant.id
                  )
@@ -131,7 +131,7 @@ defmodule Alternera.LicensingEnforcementTest do
       admin = TestHelpers.create_user()
       TestHelpers.create_membership(admin, tenant, "tenant_admin")
       other = TestHelpers.create_user()
-      membership = TestHelpers.create_membership(other, tenant, "test_admin")
+      membership = TestHelpers.create_membership(other, tenant, "developer")
 
       with_feature_disabled(:multi_tenant, fn ->
         assert :ok = UserTenantMembership.destroy(membership, actor: admin, tenant: tenant.id)
@@ -831,11 +831,11 @@ defmodule Alternera.LicensingEnforcementTest do
       end)
     end
 
-    test "destroying an environment stays allowed for test_admin when disabled", %{
+    test "destroying an environment stays allowed for a tenant admin when disabled", %{
       tenant: tenant
     } do
       user = TestHelpers.create_user()
-      TestHelpers.create_membership(user, tenant, "test_admin")
+      TestHelpers.create_membership(user, tenant, "tenant_admin")
 
       {:ok, env} =
         Environment

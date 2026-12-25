@@ -25,7 +25,7 @@ defmodule Alternera.Mcp.ConversationTools do
   alias Alternera.Mcp.ErrorLog
 
   @on_doc "request, system or person"
-  @members [:tenant_admin, :test_admin, :log_viewer]
+  @members [:tenant_admin, :developer, :log_viewer]
 
   actions do
     action :list_messages, :map do

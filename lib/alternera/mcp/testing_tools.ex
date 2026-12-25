@@ -1234,7 +1234,7 @@ defmodule Alternera.Mcp.TestingTools do
              :get_scenario,
              :list_scenario_executions
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
@@ -1247,7 +1247,7 @@ defmodule Alternera.Mcp.TestingTools do
              :delete_scenario,
              :run_scenario
            ]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
   end
 

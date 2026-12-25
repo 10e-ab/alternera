@@ -132,10 +132,23 @@ defmodule Alternera.Pipelines.StoreConfigTest do
       assert :ok = StoreConfig.destroy(config, actor: admin, tenant: config.tenant_id)
     end
 
-    test "other roles cannot write but can read", %{tenant: tenant} do
+    test "a developer writes", %{tenant: tenant} do
+      user = member(tenant, "developer")
+      assert {:ok, config} = make(tenant, "by-developer", %{}, actor: user)
+
+      assert {:ok, _} =
+               StoreConfig.update(config, %{description: "x"},
+                 actor: user,
+                 tenant: config.tenant_id
+               )
+
+      assert :ok = StoreConfig.destroy(config, actor: user, tenant: config.tenant_id)
+    end
+
+    test "a log viewer cannot write but can read", %{tenant: tenant} do
       {:ok, config} = make(tenant, "r")
 
-      for role <- ["test_admin", "log_viewer"] do
+      for role <- ["log_viewer"] do
         user = member(tenant, role)
         assert {:error, %Ash.Error.Forbidden{}} = make(tenant, "x-#{role}", %{}, actor: user)
 

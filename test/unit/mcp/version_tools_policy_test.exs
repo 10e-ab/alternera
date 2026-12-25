@@ -71,24 +71,22 @@ defmodule Alternera.Mcp.VersionToolsPolicyTest do
 
   test "reads are open to every tenant role and super_admin", %{tenant: tenant} do
     for {action, args} <- @reads,
-        role <- [:tenant_admin, :test_admin, :log_viewer, :super_admin] do
+        role <- [:tenant_admin, :developer, :log_viewer, :super_admin] do
       result = run(action, args, tenant, actor(tenant, role))
       refute forbidden?(result), "#{action} forbidden for #{role}: #{inspect(result)}"
     end
   end
 
-  test "import_apply is tenant_admin (and super_admin) only", %{tenant: tenant} do
+  test "import_apply is for a tenant_admin, a developer and super_admin", %{tenant: tenant} do
     {action, args} = @write
 
-    for role <- [:tenant_admin, :super_admin] do
+    for role <- [:tenant_admin, :developer, :super_admin] do
       result = run(action, args, tenant, actor(tenant, role))
       refute forbidden?(result), "#{action} forbidden for #{role}: #{inspect(result)}"
     end
 
-    for role <- [:test_admin, :log_viewer] do
-      assert forbidden?(run(action, args, tenant, actor(tenant, role))),
-             "#{action} must be forbidden for #{role}"
-    end
+    assert forbidden?(run(action, args, tenant, actor(tenant, :log_viewer))),
+           "#{action} must be forbidden for log_viewer"
   end
 
   test "an unknown role and a missing actor are forbidden everywhere", %{tenant: tenant} do

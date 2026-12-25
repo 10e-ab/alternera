@@ -204,7 +204,7 @@ defmodule Alternera.Mcp.SettingsToolsTest do
                  :update_tenant_testing,
                  %{auto_mock_create_enabled: false},
                  tenant,
-                 :test_admin
+                 :developer
                )
 
       assert reload(tenant).auto_mock_create_enabled

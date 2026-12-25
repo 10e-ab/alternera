@@ -3,7 +3,7 @@ defmodule Alternera.Testing.VariablePolicyTest do
   Authorization tests for the `Alternera.Testing.Variable` create policy.
 
   Asserts that the policy actually denies callers without a tenant_admin or
-  test_admin membership — guarding against a regression that would silently
+  developer membership — guarding against a regression that would silently
   re-open `authorize_if always()`.
   """
   use Alternera.DataCase, async: true
@@ -32,15 +32,15 @@ defmodule Alternera.Testing.VariablePolicyTest do
                |> Ash.create(tenant: tenant.id, actor: user)
     end
 
-    test "allows test_admin to create variables", %{tenant: tenant} do
+    test "allows developer to create variables", %{tenant: tenant} do
       user = Alternera.TestHelpers.create_user()
-      Alternera.TestHelpers.create_membership(user, tenant, "test_admin")
+      Alternera.TestHelpers.create_membership(user, tenant, "developer")
 
       assert {:ok, _var} =
                Variable
                |> Ash.Changeset.for_create(
                  :create,
-                 %{key: "OK_TEST_ADMIN", value: "v", is_global: true},
+                 %{key: "OK_DEVELOPER", value: "v", is_global: true},
                  tenant: tenant.id,
                  actor: user
                )

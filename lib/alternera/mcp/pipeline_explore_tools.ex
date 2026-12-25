@@ -164,7 +164,7 @@ defmodule Alternera.Mcp.PipelineExploreTools do
     end
 
     policy action([:grep_pipelines, :find_pipeline_references, :lint_pipelines]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
   end
 

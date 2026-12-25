@@ -14,6 +14,7 @@ defmodule AlterneraWeb.SystemsLive.Components do
 
   use AlterneraWeb, :html
 
+  alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.TenantRole
   alias Alternera.Intakes.Links, as: IntakeLinks
   alias Alternera.Landscape.ExternalSystem
@@ -94,6 +95,24 @@ defmodule AlterneraWeb.SystemsLive.Components do
 
   def can_admin?(user, tenant_id, memberships),
     do: SuperAdminCheck.user?(user) or TenantRole.tenant_admin?(user, tenant_id, memberships)
+
+  @doc """
+  Whether `user` may write the tenant's systems, requests and work: a super
+  admin, the tenant's administrator or a developer (the resources' policies
+  decide in the end). People, their logins and what only an administrator
+  deletes stay with `can_admin?/3`.
+  """
+  @spec can_build?(map() | nil, String.t() | nil, list() | nil) :: boolean()
+  def can_build?(nil, _tenant_id, _memberships), do: false
+  def can_build?(_user, nil, _memberships), do: false
+
+  def can_build?(user, tenant_id, memberships) do
+    # A failed read is logged by EffectiveRole and answers no.
+    case EffectiveRole.fetch(user, tenant_id, memberships) do
+      {:ok, role} -> role in [:super_admin, :tenant_admin, :developer]
+      {:error, _error} -> false
+    end
+  end
 
   @doc "A path with the tenant query (and `params`) kept."
   def href(tenant_query, base, params \\ %{}) do

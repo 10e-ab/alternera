@@ -14,7 +14,7 @@ defmodule Alternera.Mcp.ClientCertificateToolsTest do
   `Alternera.Checks.ApiKeyRole` (actor-metadata role check), so a
   lightweight plain-map actor is sufficient — same approach as
   `Alternera.Mcp.ReverseProxyToolsTest`. Reads allow
-  tenant_admin/test_admin/log_viewer; writes are tenant_admin only
+  tenant_admin/developer/log_viewer; writes are tenant_admin only
   (mirrors the upstream-CA tool policies).
 
   Written TDD-first: fails until T019 adds the actions to
@@ -137,7 +137,7 @@ defmodule Alternera.Mcp.ClientCertificateToolsTest do
     test "readable by every authenticated role", %{tenant: tenant, fx: fx} do
       _cert = create_cert!(tenant, fx)
 
-      for role <- [:tenant_admin, :test_admin, :log_viewer] do
+      for role <- [:tenant_admin, :developer, :log_viewer] do
         assert {:ok, %{upstream_client_certificates: [_]}} =
                  run(:list_upstream_client_certs, %{}, tenant, role)
       end
@@ -340,10 +340,10 @@ defmodule Alternera.Mcp.ClientCertificateToolsTest do
   end
 
   describe "policy enforcement (member vs admin)" do
-    test "write tools are denied for test_admin and log_viewer", %{tenant: tenant, fx: fx} do
+    test "write tools are denied for developer and log_viewer", %{tenant: tenant, fx: fx} do
       cert = create_cert!(tenant, fx)
 
-      for role <- [:test_admin, :log_viewer] do
+      for role <- [:developer, :log_viewer] do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(
                    :create_upstream_client_cert,

@@ -19,8 +19,10 @@ defmodule AlterneraWeb.SystemsLive.Show do
       (`Landscape.Guess`), the rule "Nothing is built without a yes", and
       the stage, importance, who runs it and who last checked it.
 
-  A tenant admin edits in place; everyone else reads. Each write checks
-  that again. The figures are read once connected, off the process; a
+  A tenant admin or a developer edits in place (`can_build?/3`); everyone
+  else reads. Each write checks that again. A new person is the tenant
+  admin's to add (`can_admin?/3`): a developer gives a part to someone who
+  is in People already. The figures are read once connected, off the process; a
   failed read says so and shows no figures.
   """
 
@@ -82,6 +84,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
      |> assign(:can_admin, can_admin?(user, tenant_id, socket.assigns[:mount_memberships]))
+     |> assign(:can_build, can_build?(user, tenant_id, socket.assigns[:mount_memberships]))
      |> assign(:system, nil)
      |> assign(:system_alerts, [])
      |> assign(:systems, [])
@@ -128,7 +131,7 @@ defmodule AlterneraWeb.SystemsLive.Show do
         socket.assigns.system,
         [
           owner: :system,
-          editable?: socket.assigns.can_admin,
+          editable?: socket.assigns.can_build,
           component_id: "system-picture-setting"
         ],
         ~p"/systems/#{id}"
@@ -330,14 +333,15 @@ defmodule AlterneraWeb.SystemsLive.Show do
     do: {:noreply, assign(socket, :rename_form, to_form(params, as: :rename))}
 
   def handle_event(event, params, socket) when event in @write_events do
-    if socket.assigns.can_admin do
+    if socket.assigns.can_build do
       write_event(event, params, socket)
     else
       Logger.error(
-        "Systems: #{event} refused for user #{socket.assigns.current_user.id}: not a tenant admin"
+        "Systems: #{event} refused for user #{socket.assigns.current_user.id}: neither a tenant admin nor a developer"
       )
 
-      {:noreply, put_flash(socket, :error, "Only a tenant admin can change systems.")}
+      {:noreply,
+       put_flash(socket, :error, "Only a tenant admin or a developer can change systems.")}
     end
   end
 
@@ -409,7 +413,15 @@ defmodule AlterneraWeb.SystemsLive.Show do
     part = Enum.find(SystemRole.parts(), &(Atom.to_string(&1) == params["part"]))
     new_name = String.trim(params["name"] || "")
 
-    person = pick_person(params["person"], new_name, socket.assigns.people, tenant_id, actor)
+    person =
+      pick_person(
+        params["person"],
+        new_name,
+        socket.assigns.people,
+        tenant_id,
+        actor,
+        socket.assigns.can_admin
+      )
 
     case add_part(person, part, system, actor) do
       {:ok, _role} ->
@@ -615,13 +627,20 @@ defmodule AlterneraWeb.SystemsLive.Show do
     end)
   end
 
-  defp pick_person("new", new_name, _people, tenant_id, actor) when new_name != "",
+  # A new person is a write to People, which stays the tenant admin's: a
+  # developer gives a part to someone who is there already.
+  defp pick_person("new", _new_name, _people, _tenant_id, actor, false) do
+    Logger.error("Systems: a new person refused for user #{actor.id}: not a tenant admin")
+    {:error, "Only a tenant admin adds a new person. Pick someone who is in People."}
+  end
+
+  defp pick_person("new", new_name, _people, tenant_id, actor, true) when new_name != "",
     do: People.create(tenant_id, actor, %{name: new_name})
 
-  defp pick_person("new", _new_name, _people, _tenant_id, _actor),
+  defp pick_person("new", _new_name, _people, _tenant_id, _actor, true),
     do: {:error, "Write the new person's name."}
 
-  defp pick_person(id, _new_name, people, _tenant_id, _actor),
+  defp pick_person(id, _new_name, people, _tenant_id, _actor, _can_admin),
     do: {:ok, Enum.find(people, &(&1.id == id))}
 
   defp add_part({:ok, %{} = person}, part, system, actor) when not is_nil(part),

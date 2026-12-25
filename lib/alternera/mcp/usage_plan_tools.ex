@@ -258,7 +258,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
     end
 
     policy action([:list_usage_plans, :get_client_usage]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
     policy action([
