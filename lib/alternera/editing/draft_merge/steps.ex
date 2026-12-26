@@ -14,6 +14,7 @@ defmodule Alternera.Editing.DraftMerge.Steps do
   """
 
   alias Alternera.Editing.DraftMerge.Conflicts
+  alias Alternera.Editing.DraftMerge.Implementation
   alias Alternera.Editing.DraftMerge.Order
   alias Alternera.Editing.DraftMerge.Tree
   alias Alternera.Pipelines.Flow
@@ -22,28 +23,21 @@ defmodule Alternera.Editing.DraftMerge.Steps do
   @doc "The merged sections, and what was met on the way."
   @spec merge(map(), Conflicts.t()) :: {map(), Conflicts.t()}
   def merge(sections, acc) do
-    {merged, met} = merge_trees(sections, acc)
+    trees = Tree.build(sections)
+    {merged, met} = merge_trees(trees, acc)
 
-    if pivot_beside_steps?(merged) and
-         not Enum.any?([sections.theirs, sections.mine], &pivot_beside_steps?/1),
-       do: one_implementation(sections, acc),
-       else: {merged, met}
+    {merged, acc} =
+      if Implementation.pivot_beside_steps?(merged) and
+           not Enum.any?([sections.theirs, sections.mine], &Implementation.pivot_beside_steps?/1),
+         do: one_implementation(sections, trees, acc),
+         else: {merged, met}
+
+    {order_closes(merged, sections), acc}
   end
-
-  # ── the Implementation ──────────────────────────────────────────────────
-
-  # A Continue or an Upstream stands alone (`FlowCheck`).
-  defp pivot_beside_steps?(%{"implementation" => [_one, _more | _rest] = nodes}) do
-    Enum.any?(nodes, fn node ->
-      Flow.pivot?(node) or Flow.pivot_try?(node) or Flow.pivot_cache?(node)
-    end)
-  end
-
-  defp pivot_beside_steps?(_sections), do: false
 
   # Merged again with the side not picked as if it had not touched the
   # Implementation, but for what it moved out of it.
-  defp one_implementation(sections, acc) do
+  defp one_implementation(sections, trees, acc) do
     values = Map.new(sections, fn {side, version} -> {side, version["implementation"]} end)
 
     {side, acc} =
@@ -56,42 +50,43 @@ defmodule Alternera.Editing.DraftMerge.Steps do
         })
       )
 
-    sections
-    |> Map.update!(Conflicts.other(side), fn version ->
-      elsewhere =
-        version |> Map.delete("implementation") |> Map.values() |> Enum.flat_map(&Node.ids/1)
-
-      Map.put(version, "implementation", without(sections.base["implementation"], elsewhere))
-    end)
-    |> merge_trees(acc)
+    trees |> Implementation.set_aside(Conflicts.other(side)) |> merge_trees(acc)
   end
 
-  defp without(nodes, ids) do
-    nodes
-    |> Enum.reject(&(Node.id(&1) in ids))
-    |> Enum.map(fn node ->
-      node
-      |> update_list("steps", &without(&1, ids))
-      |> update_list("otherwise", &without(&1, ids))
-      |> update_list("branches", &without_in(&1, ids))
-      |> update_list("catches", &without_in(&1, ids))
-    end)
+  # Closes stand in the reverse order of their steps in Before (`FlowCheck`).
+  # Where each side had that right, steps both added may not: the Closes
+  # keep the places they have in After and are dealt out over them again.
+  defp order_closes(merged, sections) do
+    if Enum.all?([sections.theirs, sections.mine], &(closes_in_order(&1) == &1)),
+      do: closes_in_order(merged),
+      else: merged
   end
 
-  defp without_in(lanes, ids),
-    do: Enum.map(lanes, fn lane -> update_list(lane, "steps", &without(&1, ids)) end)
+  defp closes_in_order(%{"before" => [_ | _] = before, "after" => [_ | _] = nodes} = sections) do
+    opened = before |> Node.ids() |> Enum.with_index() |> Map.new()
 
-  defp update_list(map, key, fun) do
-    if is_list(map[key]), do: Map.update!(map, key, fun), else: map
+    rank = fn node ->
+      if Node.step_kind(node) == "close", do: opened[get_in(node, ["settings", "of"])]
+    end
+
+    closes = nodes |> Enum.filter(rank) |> Enum.sort_by(rank, :desc)
+
+    {nodes, []} =
+      Enum.map_reduce(nodes, closes, fn node, closes ->
+        if rank.(node), do: {hd(closes), tl(closes)}, else: {node, closes}
+      end)
+
+    %{sections | "after" => nodes}
   end
+
+  defp closes_in_order(sections), do: sections
 
   # ── the tree ────────────────────────────────────────────────────────────
 
   # `gone` holds the keys left out; `own` the side a key's own fields come
   # from and `place` the side its list comes from, or `:kept` for one kept
   # against its removal, where a pick for something around it said so.
-  defp merge_trees(sections, acc) do
-    trees = Tree.build(sections)
+  defp merge_trees(trees, acc) do
     settled = %{gone: MapSet.new(), own: %{}, place: %{}}
 
     {settled, acc} = loops(trees, settled, acc)

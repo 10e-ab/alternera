@@ -10,6 +10,7 @@ defmodule Alternera.Editing.DraftMergeTest do
   alias Alternera.Editing.DraftMerge
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
+  alias Alternera.Pipelines.Step
 
   defp step(id, value \\ 1, extra \\ %{}),
     do: Map.merge(%{"id" => id, "plugin" => "rewrite", "settings" => %{"v" => value}}, extra)
@@ -31,6 +32,24 @@ defmodule Alternera.Editing.DraftMergeTest do
     node = %{"id" => id, "type" => "for_each", "settings" => settings}
     if steps, do: Map.put(node, "steps", steps), else: node
   end
+
+  defp continue, do: %{"id" => "continue", "type" => "continue"}
+  defp throttle(id), do: %{"id" => id, "plugin" => "throttle", "settings" => %{"key" => id}}
+
+  defp close(of),
+    do: %{"id" => "#{of}-close", "plugin" => "close", "settings" => %{"of" => of}}
+
+  defp throttled(ids),
+    do: pipeline(%{"before" => Enum.map(ids, &throttle/1), "after" => closes(Enum.reverse(ids))})
+
+  defp closes(ids), do: Enum.map(ids, &close/1)
+
+  defp script(id, code),
+    do: %{
+      "id" => id,
+      "plugin" => "script",
+      "settings" => %{"language" => "lua", "source" => code}
+    }
 
   defp upstream, do: %{"id" => "upstream", "type" => "upstream"}
 
@@ -361,6 +380,47 @@ defmodule Alternera.Editing.DraftMergeTest do
     end
   end
 
+  describe "Implementation, when the pipeline has a pivot and the draft steps" do
+    test "a pivot in a Try is asked about too" do
+      with_try = fn node -> pipeline(%{"implementation" => [try_step("t", [node])]}) end
+      {theirs, mine} = {with_try.(continue()), with_try.(step("answer"))}
+
+      assert {:conflicts, result} = DraftMerge.merge(with_try.(upstream()), theirs, mine)
+      assert keys(result) == ["implementation"]
+      assert result.definition["implementation"] == mine["implementation"]
+
+      picks = %{"implementation" => :theirs}
+
+      assert {:ok, result} =
+               DraftMerge.merge(with_try.(upstream()), theirs, mine, picks)
+
+      assert result.definition["implementation"] == theirs["implementation"]
+    end
+
+    test "a step the side not picked moved into it goes back where it was" do
+      base =
+        pipeline(%{"before" => [step("first"), try_step("t", [step("a"), step("b")]), step("c")]})
+
+      theirs = Map.put(base, "implementation", [continue()])
+
+      mine =
+        pipeline(%{
+          "before" => [step("first"), try_step("t", [step("b")])],
+          "implementation" => [step("new"), step("a", 2), step("c")]
+        })
+
+      assert {:conflicts, result} = DraftMerge.merge(base, theirs, mine)
+      assert keys(result) == ["implementation"]
+      assert result.definition["implementation"] == mine["implementation"]
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, mine, %{"implementation" => :theirs})
+      assert result.definition["implementation"] == [continue()]
+
+      assert result.definition["before"] ==
+               [step("first"), try_step("t", [step("a", 2), step("b")]), step("c")]
+    end
+  end
+
   describe "branches and catches" do
     test "are matched by what they hold, not by their number" do
       base = before([choice("c", [branch("/a", [step("a")]), branch("/b", [step("b")])])])
@@ -395,6 +455,18 @@ defmodule Alternera.Editing.DraftMergeTest do
 
       assert {:conflicts, result} = DraftMerge.merge(at.("/a"), at.("/t"), at.("/m"))
       assert [%{key: "step:c/branch:0", fields: [%{field: "when"}]}] = result.conflicts
+    end
+
+    test "a branch added on both sides under one id is a conflict" do
+      named = &Map.put(branch(&1, [step(&2)]), "id", "gold")
+      at = fn branches -> before([choice("c", [branch("/a", [step("a")]) | branches])]) end
+
+      assert {:conflicts, result} =
+               DraftMerge.merge(at.([]), at.([named.("/t", "x")]), at.([named.("/m", "y")]))
+
+      assert [%{name: "c/branch:theirs-1", fields: fields}] = result.conflicts
+      assert for(%{clash: true, field: field} <- fields, do: field) == ["when"]
+      assert [%{"branches" => [_a, %{"id" => "gold"}]}] = result.definition["before"]
     end
 
     test "an Otherwise removed on one side and added to on the other" do
@@ -525,6 +597,136 @@ defmodule Alternera.Editing.DraftMergeTest do
       assert ids(result) == ["t"]
     end
 
+    test "a rename to an id the other side has given to another step" do
+      base = before([step("a"), step("b")])
+      added = before([step("a"), step("b"), step("x", 9)])
+      renamed = before([step("x"), step("b")])
+
+      assert {:ok, result} = DraftMerge.merge(base, added, renamed)
+      assert result.definition["before"] == [step("x-1"), step("b"), step("x", 9)]
+      assert result.renumbered == %{"x" => "x-1"}
+
+      assert {:ok, result} = DraftMerge.merge(base, renamed, added)
+      assert result.definition["before"] == [step("x"), step("b"), step("x-1", 9)]
+      assert result.renumbered == %{"x" => "x-1"}
+    end
+
+    test "two steps renamed to one id" do
+      base = before([step("a", 1), step("b", 2)])
+      theirs = before([step("x", 1), step("b", 2)])
+      mine = before([step("a", 1), step("x", 2)])
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, mine)
+      assert result.definition["before"] == [step("x", 1), step("x-1", 2)]
+    end
+
+    test "a step renamed on both sides, to an id the other side uses" do
+      base = before([step("a")])
+      theirs = before([step("t"), step("m", 5)])
+      mine = before([step("m"), step("t", 6)])
+
+      assert {:conflicts, result} = DraftMerge.merge(base, theirs, mine)
+      assert keys(result) == ["renamed:a"]
+
+      for pick <- [:theirs, :mine] do
+        assert {:ok, result} = DraftMerge.merge(base, theirs, mine, %{"renamed:a" => pick})
+        assert Enum.sort(values(result.definition)) == [1, 5, 6]
+        assert Enum.uniq(ids(result)) == ids(result)
+      end
+    end
+
+    test "a node of another kind under the same id keeps it when only one side touched it" do
+      base = before([try_step("x", [step("a")])])
+      changed = before([step("x")])
+
+      for {theirs, mine} <- [{base, changed}, {changed, base}] do
+        assert {:ok, result} = DraftMerge.merge(base, theirs, mine)
+        assert result.definition["before"] == [step("x")]
+        assert result.renumbered == %{}
+      end
+
+      # Changed on the other side too: two nodes, and the draft's gives way.
+      grown = before([try_step("x", [step("a"), step("n")])])
+
+      assert {:conflicts, result} = DraftMerge.merge(base, changed, grown)
+      assert keys(result) == ["removed:x-1"]
+      assert result.renumbered == %{"x" => "x-1"}
+      assert Enum.sort(ids(result)) == ["x", "x-1"]
+
+      assert {:conflicts, result} = DraftMerge.merge(base, grown, changed)
+      assert keys(result) == ["removed:x"]
+      assert result.renumbered == %{"x" => "x-1"}
+    end
+
+    test "containers added on both sides under one given id, with other steps, are two" do
+      theirs = before([try_step("try-1", [step("t")])])
+      mine = before([try_step("try-1", [step("m")])])
+
+      assert {:ok, result} = DraftMerge.merge(before([]), theirs, mine)
+
+      assert result.definition["before"] ==
+               [try_step("try-1", [step("t")]), try_step("try-2", [step("m")])]
+    end
+
+    test "a Close follows its step" do
+      base = throttled(["throttle-1"])
+
+      assert {:ok, result} =
+               DraftMerge.merge(base, throttled(["erp"]), Map.put(base, "name", "n"))
+
+      assert result.definition["before"] ==
+               [throttle("throttle-1") |> Map.put("id", "erp")]
+               |> Enum.map(&Map.put(&1, "settings", %{"key" => "erp"}))
+
+      assert result.definition["after"] == closes(["erp"])
+    end
+
+    test "a renumbered step takes its Close along, and the Closes stand in order" do
+      base = throttled([])
+
+      theirs = throttled(["throttle-1"])
+      mine = put_in(throttled(["throttle-1"]), ["before", Access.at(0), "settings", "key"], "m")
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, mine)
+      assert ids(result) == ["throttle-1", "throttle-2"]
+      assert result.definition["after"] == closes(["throttle-2", "throttle-1"])
+
+      assert {:ok, result} =
+               DraftMerge.merge(throttled(["b"]), throttled(["a", "b"]), throttled(["b", "c"]))
+
+      assert ids(result) == ["a", "b", "c"]
+      assert result.definition["after"] == closes(["c", "b", "a"])
+    end
+
+    test "a script that cannot follow a new id is noted" do
+      computed = script("s", ~s|local n = "a"; return steps[n].body|)
+      base = before([step("a")])
+      theirs = before([step("fetch")])
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, before([step("a"), computed]))
+      assert ids(result) == ["fetch", "s"]
+      assert [%{kind: :left_read, step: "a", now: "fetch", readers: ["s"]}] = result.notes
+
+      followed = script("s", ~s|return steps["a"].body|)
+      assert {:ok, result} = DraftMerge.merge(base, theirs, before([step("a"), followed]))
+      assert result.notes == []
+      assert [_fetch, %{"settings" => %{"source" => text}}] = result.definition["before"]
+      assert text =~ "fetch"
+    end
+
+    test "a step of the base does not meet its id in another case" do
+      base = before([step("Auth")])
+      theirs = before([step("auth", 5)])
+
+      assert {:conflicts, result} = DraftMerge.merge(base, theirs, before([step("Auth", 2)]))
+      assert keys(result) == ["removed:auth-1"]
+      assert result.renumbered == %{"Auth" => "auth-1"}
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, base)
+      assert ids(result) == ["auth"]
+      assert result.renumbered == %{}
+    end
+
     test "a version that uses an id twice is refused" do
       twice = before([step("a"), try_step("t", [step("a", 2)])])
 
@@ -551,7 +753,7 @@ defmodule Alternera.Editing.DraftMergeTest do
 
         {_status, result} = DraftMerge.merge(base, theirs, mine)
         check(result, base, theirs, mine, seed)
-        settle(base, theirs, mine, %{}, seed, 40)
+        base |> settle(theirs, mine, seed) |> keeps_shared(base, theirs, mine, seed)
       end
     end
 
@@ -572,8 +774,74 @@ defmodule Alternera.Editing.DraftMergeTest do
 
         removed = values(base) -- values(theirs)
         assert (values(mine) -- removed) -- values(result.definition) == [], "seed #{seed}"
-        settle(base, theirs, mine, %{}, seed, 40)
+        base |> settle(theirs, mine, seed) |> keeps_shared(base, theirs, mine, seed)
       end
+    end
+  end
+
+  # Renames to ids that meet, in another case too, and steps moved between
+  # Before and an Implementation the two sides fill differently.
+  describe "random renames and Implementations" do
+    test "lose no step and double none, whichever side is picked" do
+      for seed <- seeds() do
+        :rand.seed(:exsss, {seed, 5, 29})
+        base = before(random_steps(2, "b"))
+        theirs = base |> edit("t") |> rename_some() |> fill_implementation(:pivot)
+        mine = base |> edit("m") |> rename_some() |> fill_implementation(:steps)
+
+        assert {:ok, %{definition: alone}} = DraftMerge.merge(base, base, mine)
+        assert sections(alone) == sections(mine), "seed #{seed}: the draft alone"
+        assert {:ok, %{definition: alone}} = DraftMerge.merge(base, theirs, base)
+        assert sections(alone) == sections(theirs), "seed #{seed}: the pipeline alone"
+
+        {_status, result} = DraftMerge.merge(base, theirs, mine)
+        removed = values(base) -- values(theirs)
+        lost = (values(mine) -- removed) -- values(result.definition)
+        assert lost -- shown(result) == [], "seed #{seed}"
+
+        for pick <- [:mine, :theirs, :random] do
+          settled = settle(base, theirs, mine, seed, pick)
+          keeps_shared(settled, base, theirs, mine, seed, shown(settled))
+        end
+      end
+    end
+  end
+
+  defp sections(definition), do: Map.take(definition, Flow.names())
+
+  defp rename_some(pipeline), do: pipeline |> rename_one() |> rename_one()
+
+  defp rename_one(pipeline) do
+    ids = Node.ids(pipeline["before"])
+    new = Enum.random(~w(x X y z))
+
+    if ids == [] or Step.id_taken?(new, ids) do
+      pipeline
+    else
+      old = Enum.random(ids)
+      give = fn node, _path -> if node["id"] == old, do: Map.put(node, "id", new), else: node end
+      Map.update!(pipeline, "before", &Node.map_tree(&1, "before", give))
+    end
+  end
+
+  defp fill_implementation(pipeline, kind) do
+    # A step renamed and moved at once is another step to a merge, so one
+    # that was renamed is not moved here.
+    ids = Node.ids(pipeline["before"]) -- ~w(x X y z)
+
+    case {:rand.uniform(3), kind, ids} do
+      {1, _kind, _ids} ->
+        pipeline
+
+      {_any, :pivot, _ids} ->
+        Map.put(pipeline, "implementation", [continue()])
+
+      {_any, :steps, []} ->
+        Map.put(pipeline, "implementation", [step("answer", "own")])
+
+      {_any, :steps, ids} ->
+        {node, rest} = pop(pipeline, Enum.random(ids))
+        Map.put(rest, "implementation", [step("answer", "own"), node])
     end
   end
 
@@ -586,25 +854,42 @@ defmodule Alternera.Editing.DraftMergeTest do
         do: value
   end
 
-  # Picks at random until no conflict is open.
-  defp settle(_base, _theirs, _mine, _picks, seed, 0), do: flunk("seed #{seed}: never settles")
+  # The values of the steps a conflict shows, on either side. A step renamed
+  # and moved or changed at once is one removed and one added, and two steps
+  # under one chosen id are one: a pick may leave such a step out, but only
+  # where the conflict showed it.
+  defp shown(result) do
+    for %{kind: kind} = conflict when kind in [:step, :removed, :implementation] <-
+          result.conflicts,
+        side <- [conflict.theirs, conflict.mine],
+        lane <- List.wrap(side),
+        node <- Node.steps_in(if(lane["id"], do: [lane], else: lane["steps"] || [])),
+        %{"settings" => %{"v" => value}} <- [node],
+        do: value
+  end
 
-  defp settle(base, theirs, mine, picks, seed, left) do
+  # Picks until no conflict is open, at random or one side throughout.
+  defp settle(base, theirs, mine, seed, pick \\ :random, picks \\ %{}) do
+    if map_size(picks) > 40, do: flunk("seed #{seed}: never settles")
+
     case DraftMerge.merge(base, theirs, mine, picks) do
       {:ok, result} ->
         ids = all_ids(result.definition)
-        assert ids == Enum.uniq(ids), "seed #{seed}: a step twice, with #{inspect(picks)}"
-
-        kept = Enum.filter(values(base), &(&1 in values(theirs) and &1 in values(mine)))
-
-        assert kept -- values(result.definition) == [],
-               "seed #{seed}: a step both have is lost, with #{inspect(picks)}"
+        assert ids == Enum.uniq_by(ids, &String.downcase/1), "seed #{seed}: a step twice"
+        result
 
       {:conflicts, result} ->
         open = Enum.find(result.conflicts, &is_nil(&1.pick))
-        picks = Map.put(picks, open.key, Enum.random(open.choices))
-        settle(base, theirs, mine, picks, seed, left - 1)
+        chosen = if pick == :random, do: Enum.random(open.choices), else: pick
+        settle(base, theirs, mine, seed, pick, Map.put(picks, open.key, chosen))
     end
+  end
+
+  defp keeps_shared(result, base, theirs, mine, seed, shown \\ []) do
+    shared = Enum.filter(values(base), &(&1 in values(theirs) and &1 in values(mine)))
+
+    assert (shared -- values(result.definition)) -- shown == [],
+           "seed #{seed}: a step both have is lost"
   end
 
   # Every step is there once, unless a side that had it removed it.

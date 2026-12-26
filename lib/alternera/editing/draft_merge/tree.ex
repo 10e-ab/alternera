@@ -196,7 +196,7 @@ defmodule Alternera.Editing.DraftMerge.Tree do
 
     # What the pipeline added too: the same container added on both sides
     # is matched as with a base, a branch added on both only when it is
-    # the same.
+    # the same or has the same id.
     added =
       for {lane, key} <- Enum.zip(theirs, theirs_keys), key not in base_keys, do: {lane, key}
 
@@ -207,7 +207,7 @@ defmodule Alternera.Editing.DraftMerge.Tree do
     again =
       if containers.base == nil,
         do: match(added_lanes, left, added_keys),
-        else: pass(added_lanes, left, added_keys, &same_lane/2)
+        else: pass(added_lanes, left, added_keys, &(same_id(&1, &2) + same_lane(&1, &2)))
 
     found = fill(found, again)
 

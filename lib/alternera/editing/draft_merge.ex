@@ -67,9 +67,11 @@ defmodule Alternera.Editing.DraftMerge do
   ## Notes
 
   Not conflicts, but worth a look: `:same_place`, both sides added steps at
-  the same place of `list` (the pipeline's come first), and
-  `:missing_step`, `readers` read `step`, which one side removed while the
-  other began to read it.
+  the same place of `list` (the pipeline's come first); `:missing_step`,
+  `readers` read `step`, which one side removed while the other began to
+  read it; and `:left_read`, `step` is `now` after the merge, and `readers`
+  (a script, say) read it, or a step they name only as they run, in a way
+  that could not be rewritten safely: they still say `step`.
   """
 
   alias Alternera.Editing.Document
@@ -97,6 +99,7 @@ defmodule Alternera.Editing.DraftMerge do
   @type note ::
           %{kind: :same_place, list: String.t(), theirs: [String.t()], mine: [String.t()]}
           | %{kind: :missing_step, step: String.t(), readers: [String.t()]}
+          | %{kind: :left_read, step: String.t(), now: String.t(), readers: [String.t()]}
   @type result :: %{
           definition: %{String.t() => term()},
           conflicts: [conflict()],
@@ -128,7 +131,7 @@ defmodule Alternera.Editing.DraftMerge do
       {fields, acc} = fields(versions, acc)
 
       sections = Map.new(versions, fn {side, version} -> {side, Flow.sections(version)} end)
-      {sections, renumbered, acc} = Ids.align(sections, acc)
+      {sections, ids, acc} = Ids.align(sections, acc)
       {merged, acc} = Steps.merge(sections, acc)
 
       conflicts = Conflicts.list(acc)
@@ -136,8 +139,9 @@ defmodule Alternera.Editing.DraftMerge do
       result = %{
         definition: Map.merge(fields, merged),
         conflicts: conflicts,
-        renumbered: renumbered,
-        notes: Conflicts.notes(acc) ++ missing_steps(merged, sections),
+        renumbered: renumbered(ids.renumbered, merged, conflicts),
+        notes:
+          Conflicts.notes(acc) ++ missing_steps(merged, sections) ++ left_reads(merged, ids.left),
         unused: Enum.sort(Map.keys(picks) -- Enum.map(conflicts, & &1.key))
       }
 
@@ -252,6 +256,13 @@ defmodule Alternera.Editing.DraftMerge do
   defp names(values, fun),
     do: values |> Map.values() |> Enum.flat_map(fun) |> Enum.uniq() |> Enum.sort()
 
+  # The renumbered steps there is something to say about: a step the merge
+  # left out without a question is gone under either id.
+  defp renumbered(renumbered, merged, conflicts) do
+    shown = Ids.ids(merged) ++ Enum.flat_map(conflicts, &[&1.name | &1.inside])
+    Map.filter(renumbered, fn {before, now} -> before != now and now in shown end)
+  end
+
   # ── notes ───────────────────────────────────────────────────────────────
 
   # The steps the merged flow reads and does not hold, but for those one of
@@ -274,5 +285,23 @@ defmodule Alternera.Editing.DraftMerge do
     |> Enum.filter(&(is_binary(&1.name) and &1.name not in ids))
     |> Enum.group_by(& &1.name, & &1.node)
     |> Map.new(fn {step, readers} -> {step, readers |> Enum.filter(& &1) |> Enum.uniq()} end)
+  end
+
+  # The readers of a step under its new id that kept their text, where that
+  # text is in the merged flow.
+  defp left_reads(merged, left) do
+    ids = Ids.ids(merged)
+    reads = MapSet.new(Refs.sites(merged, :step), &{&1.node, &1.name})
+
+    left
+    |> Enum.filter(fn %{step: step, now: now, reader: reader} ->
+      now in ids and reader != nil and
+        ({reader, step} in reads or {reader, nil} in reads)
+    end)
+    |> Enum.group_by(&{&1.step, &1.now}, & &1.reader)
+    |> Enum.sort()
+    |> Enum.map(fn {{step, now}, readers} ->
+      %{kind: :left_read, step: step, now: now, readers: Enum.uniq(readers)}
+    end)
   end
 end
