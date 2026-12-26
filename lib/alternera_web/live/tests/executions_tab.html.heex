@@ -549,6 +549,10 @@
                               <div class="text-xs text-gray-500 dark:text-gray-300">
                                 The compared values were redacted before they were stored.
                               </div>
+                            <% redacted.masked -> %>
+                              <div class="text-xs text-gray-500 dark:text-gray-300">
+                                The compared values look the same once they are masked for you.
+                              </div>
                             <% true -> %>
                               <div class="text-xs text-red-600 dark:text-red-400">
                                 Content is identical — failed due to whitespace/formatting difference only.

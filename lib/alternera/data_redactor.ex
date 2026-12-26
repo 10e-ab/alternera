@@ -22,6 +22,9 @@ defmodule Alternera.DataRedactor do
 
   @redacted_value "[REDACTED]"
 
+  @invalid_pattern_warning "[DataRedactor] Redaction regex failed to compile; " <>
+                             "body stored UNREDACTED."
+
   @typedoc "What to redact: a tenant id (its settings alone) or an exchange's scope."
   @type scope :: String.t() | nil | Scope.t()
 
@@ -209,6 +212,43 @@ defmodule Alternera.DataRedactor do
   def redact_body(body, _scope, _side), do: body
 
   @doc """
+  The first `keep` bytes of `window` redacted as `redact_body/3` redacts a
+  body. `window` holds more of the body than is kept, so that a pattern sees
+  past the cut: a match the cut splits is replaced whole, and what is kept
+  then ends with it. Nothing after the cut is kept in clear, however much
+  shorter redaction makes the rest. A match that ends past `window` is not
+  seen when its pattern needs what comes last in it (a closing quote).
+  """
+  @spec redact_prefix(binary(), non_neg_integer(), scope(), :request | :response | :both) ::
+          binary()
+  def redact_prefix(window, keep, scope, side) when byte_size(window) <= keep,
+    do: redact_body(window, scope, side)
+
+  def redact_prefix(window, keep, scope, side) do
+    regexes =
+      scope
+      |> scope()
+      |> Scope.body_patterns(side)
+      |> BodyPatterns.compile_all(@invalid_pattern_warning)
+
+    # Twice the match limit for a window twice as long as what is kept, so
+    # that a pattern that can read the kept part alone can read the window.
+    case BodyPatterns.spans(window, regexes, 2) do
+      {:ok, spans} ->
+        spans = Enum.filter(spans, fn {start, _length} -> start < keep end)
+
+        cut =
+          Enum.reduce(spans, keep, fn {start, length}, cut -> max(cut, start + length) end)
+
+        # The spans may overlap; past `keep`, all the way to `cut` is a match.
+        window |> binary_part(0, cut) |> BodyPatterns.replace_spans(spans, @redacted_value)
+
+      {:error, :match_limit} ->
+        @redacted_value
+    end
+  end
+
+  @doc """
   The marker a redacted value is replaced with.
 
   Public so consumers can recognise an already-redacted value rather than
@@ -274,7 +314,7 @@ defmodule Alternera.DataRedactor do
       body,
       patterns,
       @redacted_value,
-      "[DataRedactor] Redaction regex failed to compile; body stored UNREDACTED."
+      @invalid_pattern_warning
     )
   end
 

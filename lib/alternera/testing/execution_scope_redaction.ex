@@ -117,6 +117,10 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
     end
   end
 
+  @doc "Whether `text` is one a body assertion writes that holds no part of the body."
+  @spec valueless_body_text?(String.t()) :: boolean()
+  def valueless_body_text?(text), do: text in @body_texts
+
   defp update_map(attrs, key, fun) do
     case attrs do
       %{^key => %{} = value} -> Map.put(attrs, key, fun.(value))
@@ -203,7 +207,12 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
     end
   end
 
-  defp whole_body?(leaf) do
+  @doc """
+  Whether body assertion result `leaf` holds the whole body as its `actual`:
+  a JSONPath's value and the start that `is_empty` quotes are parts of one.
+  """
+  @spec whole_body?(map()) :: boolean()
+  def whole_body?(leaf) do
     case field(leaf, :details) do
       %{} = details -> is_nil(field(details, :path))
       _ -> field(leaf, :operator) in @whole_body_operators

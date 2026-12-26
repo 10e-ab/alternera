@@ -21,6 +21,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.TestExecution
+  alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.Tests.TestsListTab
 
   @mask Alternera.Settings.default_mask_value()
@@ -117,7 +118,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     render(view)
   end
 
-  defp failed_execution(ctx, observed \\ @observed_value) do
+  defp failed_execution(ctx, observed \\ @observed_value, expected \\ @expected_value) do
     TestExecution
     |> Ash.Changeset.for_create(
       :create,
@@ -127,8 +128,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
         execution_type: :spy,
         execution_result: :failure,
         match_type: :conditions,
-        failure_reason:
-          "Header '#{@header}' has value '#{observed}' but expected '#{@expected_value}'",
+        failure_reason: "Header '#{@header}' has value '#{observed}' but expected '#{expected}'",
         request_snapshot: %{
           "method" => "GET",
           "host" => "masked.example.test",
@@ -150,11 +150,11 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
               "assertion_type" => "request_header",
               "operator" => "equals",
               "passed" => false,
-              "expected" => @expected_value,
+              "expected" => expected,
               "actual" => observed,
               "reason" =>
                 "Header '#{@header}' has value '#{observed}' " <>
-                  "but expected '#{@expected_value}'"
+                  "but expected '#{expected}'"
             }
           ]
         }
@@ -369,6 +369,81 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       refute html =~ "Content is identical"
       refute has_element?(view, ~s(button[phx-click="enable_normalize_json"]))
       refute has_element?(view, ~s(button[phx-click="update_assertion"]))
+    end
+  end
+
+  # Two different values are drawn as the same token, so the page's diff is
+  # empty although whitespace had nothing to do with the failure.
+  describe "a failure whose two values are drawn alike" do
+    @masked_note "The compared values look the same once they are masked for you."
+    @normalize ~s(button[phx-click="enable_normalize_json"])
+
+    test "is said to differ in what is masked, in the executions tab", ctx do
+      execution = failed_execution(ctx)
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
+
+      html = expand_row(view, execution.id)
+
+      assert html =~ @masked_note
+      refute html =~ "Content is identical"
+      refute has_element?(view, @normalize)
+      refute_stored_values(html)
+    end
+
+    test "is said to differ in what is masked, in the execution modal", ctx do
+      execution = failed_execution(ctx)
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(ctx.conn, ctx.editor),
+          "/tests?tests_view=table&execution_id=#{execution.id}"
+        )
+
+      html = render(view)
+
+      assert html =~ @masked_note
+      refute html =~ "Content is identical"
+      refute has_element?(view, @normalize)
+      refute_stored_values(html)
+    end
+
+    test "is called identical for an admin when only whitespace differs", ctx do
+      execution = failed_execution(ctx, ~s({"a": 1}), ~s({"a":1}))
+      conn = log_in_user(ctx.conn, ctx.admin)
+
+      {:ok, tab, _html} = live(conn, "/tests?tests_tab=executions")
+      expand_row(tab, execution.id)
+
+      {:ok, modal, _html} = live(conn, "/tests?tests_view=table&execution_id=#{execution.id}")
+
+      for view <- [tab, modal] do
+        html = render(view)
+        assert html =~ "Content is identical"
+        refute html =~ @masked_note
+        assert has_element?(view, @normalize)
+      end
+    end
+
+    test "is told from the stored result, or else from the mask token" do
+      stored = %{"assertion_id" => @assertion_id, "expected" => "a", "actual" => "b"}
+      execution = %{assertion_results: %{"assertions" => [stored]}}
+      hidden = %{stored | "expected" => @mask, "actual" => @mask}
+
+      masked? = fn execution, item ->
+        TestExecutionComponents.redacted_values(execution, item).masked
+      end
+
+      assert masked?.(execution, hidden)
+      assert masked?.(execution, %{stored | "actual" => ~s({"card": "#{@mask}"})})
+      refute masked?.(execution, stored)
+
+      # A stored value that is the token itself was not masked for the viewer.
+      refute masked?.(%{assertion_results: %{"assertions" => [hidden]}}, hidden)
+
+      without_results = %{assertion_results: nil}
+      assert masked?.(without_results, hidden)
+      assert masked?.(without_results, %{expected: "a", actual: @mask})
+      refute masked?.(without_results, stored)
     end
   end
 

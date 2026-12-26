@@ -1843,7 +1843,13 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
           session_id: session_id,
           db_id: db_id,
           tenant_id: state.tenant_id,
-          upstream_url: attrs.upstream_url
+          upstream_url: attrs.upstream_url,
+          # The messages' body patterns; the handshake's own copies are
+          # redacted above.
+          redaction:
+            parsed
+            |> redaction_directives()
+            |> Map.take([:redact_request_body, :redact_response_body])
         }
 
         recorder_opts = [pmd: pmd?, session_ctx: session_ctx]
@@ -2111,13 +2117,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # matched Configuration steps add, as for any exchange
   # (`Streaming.Recording`).
   defp redaction_scope(state, parsed) do
-    directives =
-      case Map.get(parsed, :metadata) do
-        %ExchangeMetadata{directives: directives} -> directives
-        _none -> %{}
-      end
+    DataRedactor.scope(state.tenant_id, redaction_directives(parsed))
+  end
 
-    DataRedactor.scope(state.tenant_id, directives)
+  defp redaction_directives(parsed) do
+    case Map.get(parsed, :metadata) do
+      %ExchangeMetadata{directives: directives} -> directives
+      _none -> %{}
+    end
   end
 
   # The request head as both rows store it, `{path, headers, query_params}`.

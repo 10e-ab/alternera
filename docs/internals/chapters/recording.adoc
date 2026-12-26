@@ -865,8 +865,10 @@ recorder, `RewrittenBodies.store/5`, the execution records
 execution (`Testing.ExecutionScopeRedaction`), so every copy of the
 exchange is redacted alike. Every `DataRedactor` entry point takes a
 scope or a tenant id, which stands for the tenant-only scope; the
-callers outside the exchange recording (the WebSocket recorder, the
-masker, the legacy door) pass a tenant id.
+callers outside the exchange recording (the masker, the legacy door)
+pass a tenant id. `WebSocketRecorder` builds a scope per message, from the
+tenant's settings as they then are and the handshake's body directives,
+which travel in the session context (`redaction`).
 `HttpExchangeRecorder` redacts the response's headers and both bodies
 itself, but takes the request's headers and query parameters as already
 redacted, so whoever builds the prepared request redacts those.
@@ -1064,21 +1066,29 @@ arrived; a `:truncate` capture keeps the decoded prefix and is marked
 truncated.
 
 WebSocket message payloads follow the same split. `WebSocketRecorder`
-runs `DataRedactor.redact_body/2` over every payload once, text or
-binary, in `record_message_async/7`, before the `payload_preview` prefix
+runs `DataRedactor.redact_prefix/4` over every payload once, text or
+binary, in `redact_payload/4`, with the request patterns for a message
+from the client and the response patterns for one from the upstream,
+before the `payload_preview` prefix
 is cut and before `store_payload/4` chooses inline or file storage, so the
 preview, the inline text or binary and a spilled file all hold the
 redacted form and no size ceiling exempts them. The patterns are
 byte-mode regexes, so they apply to a payload that is not printable (a
 SignalR message ending in 0x1E, a capture prefix cut inside a multi-byte
-character) as to any other. Masking is applied when a payload is
+character) as to any other. A payload longer than the inline threshold
+arrives with as much again after the part to keep (`:keep` in the capture's
+`meta`): the patterns are matched over both, a match that starts before
+the cut is replaced whole and ends what is kept, and the rest is dropped.
+A match that ends past the second half is not seen when its pattern needs
+what comes last in it. Masking is applied when a payload is
 shown, never when it is written: the messages tab's `prepare_row/2` and
 `fetch_payload/3` (`Live.Shared.WebSocketMessageLoader`) run `DataMasker.mask_body/2` over
 `payload_preview` and `payload_text` for every row it streams, expands or
 copies, and the MCP `search_websocket_messages` tool masks the preview it
 returns. The row's `is_masked` flag is never set by the recorder and is
 always false. Body redaction is therefore complete for HTTP bodies up to
-the ceiling, absent above it, and complete for WebSocket payloads.
+the ceiling, absent above it, and, but for the match past the second half,
+complete for WebSocket payloads.
 A tenant that must keep a secret off disk entirely should keep it out of
 the recorded traffic by scope, through `ignored_hosts` or
 `record_selected`.
@@ -1281,9 +1291,13 @@ patterns; `target_url` and the query string of a URL condition as
 `conditions` and `assertions`, nested groups included; and
 `source_exchange_snapshot`. The JSON:API (`:api_read`, `:api_get`,
 through `Testing.Preparations.MaskApiResults`) and the MCP test tools
-return that form. So does the import preview: `Importer.validate/3` diffs
-the file against the stored tests and shows the stored value of every
-field that would change, and it takes that value from the masked form
+return that form. `list_test_executions` masks each execution's
+`matched_conditions`, `assertion_results` and `failure_reason` with
+`Testing.TestDisplayMasking`, as the pages do; the JSON:API's
+`test-executions` serve only the public fields, the id, `tenant_id` and
+`inserted_at`. The import preview shows the masked form of a test too:
+`Importer.validate/3` diffs the file against the stored tests and shows
+the stored value of every field that would change, and it takes that value from the masked form
 under the actor's scope (`MaskingAccess.scope/2`; no actor reads masked),
 with a file-stored body masked through `Exporter.effective_body/3`. A
 file exported masked therefore previews as unchanged where its mask
@@ -1812,7 +1826,9 @@ message, and feeds a per-message `BodyTee` in truncate mode. Every
 completed text or binary message is recorded with its captured prefix, its
 true total size and a truncated flag, so recording memory per connection is
 about one inline threshold plus one socket chunk regardless of message
-size. `permessage-deflate` payloads are inflated incrementally with the
+size, or two thresholds when the direction has redaction patterns
+(`WebSocketRecorder.redacts?/2`, asked as each message starts), which need
+to see past the cut. `permessage-deflate` payloads are inflated incrementally with the
 zlib context preserved across messages as the extension requires, each
 slice of output going to the tee as it is produced, and the tee keeps a
 copy of any slice cut from a larger binary, so a 64 KiB prefix never holds

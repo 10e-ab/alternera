@@ -262,11 +262,20 @@ defmodule Alternera.RegexCache do
   @doc """
   Where `regex` matches `subject`: `{:ok, [{start, length}]}` of each whole
   match, in order, in bytes, or `{:error, reason}` past the match limit.
+  A subject read together with more of what follows it is given the limit
+  `limit_factor` times, since a `.*` takes a step for each byte it passes.
   """
-  @spec spans(Regex.t(), binary()) ::
+  @spec spans(Regex.t(), binary(), pos_integer()) ::
           {:ok, [{non_neg_integer(), non_neg_integer()}]} | {:error, term()}
-  def spans(%Regex{} = regex, subject) when is_binary(subject) do
-    case :re.run(subject, regex.re_pattern, limit_opts([:global, capture: :first])) do
+  def spans(%Regex{} = regex, subject, limit_factor \\ 1) when is_binary(subject) do
+    opts = [
+      :global,
+      :report_errors,
+      capture: :first,
+      match_limit: @match_limit * limit_factor
+    ]
+
+    case :re.run(subject, regex.re_pattern, opts) do
       :nomatch -> {:ok, []}
       {:match, matches} -> {:ok, Enum.map(matches, fn [span] -> span end)}
       {:error, reason} -> {:error, reason}

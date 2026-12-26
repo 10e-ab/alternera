@@ -347,6 +347,46 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
     refute html =~ "Content is identical"
   end
 
+  test "values that differ only in what is masked are not called identical", ctx do
+    test = spy(ctx)
+
+    header_result = fn expected, actual ->
+      %{
+        "assertions" => [
+          %{
+            "assertion_id" => @answer_id,
+            "assertion_type" => "response_header",
+            "passed" => false,
+            "expected" => expected,
+            "actual" => actual,
+            "reason" => "Header 'authorization' has value '#{actual}' but expected '#{expected}'"
+          }
+        ]
+      }
+    end
+
+    run(ctx, test, :failure, header_result.("want-SEKRIT", "seen-SEKRIT"))
+
+    view = reader(ctx, test, "horizontal")
+    view |> element("#test-tab-executions") |> render_click()
+    html = render(view)
+
+    assert html =~ "The compared values look the same once they are masked for you."
+    refute html =~ "Content is identical"
+    refute html =~ "SEKRIT"
+
+    # Whitespace alone, for a viewer who sees the values.
+    other = spy(ctx)
+    run(ctx, other, :failure, header_result.(~s({"a":1}), ~s({"a": 1})))
+
+    view = open(ctx, other, "horizontal")
+    view |> element("#test-tab-executions") |> render_click()
+    html = render(view)
+
+    assert html =~ "Content is identical"
+    refute html =~ "masked for you"
+  end
+
   test "an edit in Text is on the canvas when the layout comes back", ctx do
     test = mock(ctx)
     view = open(ctx, test, "text")

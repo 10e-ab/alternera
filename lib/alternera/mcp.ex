@@ -161,7 +161,8 @@ defmodule Alternera.Mcp do
       description """
       List test execution history with optional filtering.
 
-      Shows when tests matched requests and their results.
+      Shows when tests matched requests and their results, newest first.
+      Without test_id only the latest day, week or month is read.
       Supports filtering by test_id, execution_result (success/failure/error), and execution_type (mock/assert).
       """
     end

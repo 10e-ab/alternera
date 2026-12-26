@@ -19,6 +19,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   alias Alternera.BinarySlice
   alias Alternera.BodyStorage
   alias Alternera.DataRedactor
+  alias Alternera.DataRedactor.Scope
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.WebSocketMessageBuffer
   alias Alternera.Proxy.WebSocketSession
@@ -228,6 +229,14 @@ defmodule Alternera.Proxy.WebSocketRecorder do
       is only the captured prefix (≤ the inline storage threshold).
     * `:truncated?` — the capture kept a prefix; recorded as
       `is_truncated` with the honest `payload_size`.
+    * `:keep` — `payload` goes on past what is to be kept, which is its
+      first `:keep` bytes: the rest is there for the redaction patterns
+      only (`DataRedactor.redact_prefix/4`).
+
+  `session_ref`'s `:redaction`, when present, holds the handshake's
+  Configuration directives: their body patterns apply beside the tenant's,
+  the request ones to `:client_to_server` messages and the response ones to
+  `:server_to_client` messages.
   """
   def record_message(session_ref, direction, message_type, payload, meta \\ %{}) do
     case session_from_ref(session_ref) do
@@ -249,6 +258,18 @@ defmodule Alternera.Proxy.WebSocketRecorder do
 
       session ->
         do_record_message(session, direction, message_type, payload, meta)
+    end
+  end
+
+  @doc """
+  Whether messages of `direction` on the session of `session_ref` have
+  redaction patterns to apply, by the tenant's settings as they are now.
+  """
+  @spec redacts?(map() | String.t() | nil, :client_to_server | :server_to_client) :: boolean()
+  def redacts?(session_ref, direction) do
+    case session_from_ref(session_ref) do
+      nil -> false
+      session -> session |> redaction_scope() |> Scope.active?(redaction_side(direction))
     end
   end
 
@@ -278,6 +299,13 @@ defmodule Alternera.Proxy.WebSocketRecorder do
         total_size = Map.get(meta, :total_size) || byte_size(payload)
         truncated? = Map.get(meta, :truncated?, false)
         seq = bump_counters(session, direction, total_size, true)
+
+        # Redact once, before the preview and the stored form are cut from
+        # the payload, so neither carries a value the patterns remove.
+        # Redaction is the only write-time substitution: masking is a display
+        # filter, applied when the payload is shown (the messages tab, the
+        # MCP search tool), never here.
+        payload = redact_payload(payload, session, direction, meta)
 
         record_message_async(
           session,
@@ -726,7 +754,8 @@ defmodule Alternera.Proxy.WebSocketRecorder do
       id: db_id,
       session_id: ctx.session_id,
       tenant_id: tenant_id,
-      upstream_url: ctx[:upstream_url]
+      upstream_url: ctx[:upstream_url],
+      redaction: ctx[:redaction] || %{}
     }
   end
 
@@ -736,7 +765,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   # preview generation, and the storage-tier decision all happen here, then
   # only the size-bounded record crosses to the buffer.
   #
-  # `payload` is the streaming capture's PREFIX (≤ inline threshold);
+  # `payload` is the streaming capture's PREFIX (≤ inline threshold), redacted;
   # `total_size` is the true decoded message size and `capture_truncated?`
   # whether bytes beyond the prefix were counted-but-not-kept.
   defp record_message_async(
@@ -750,13 +779,6 @@ defmodule Alternera.Proxy.WebSocketRecorder do
        ) do
     # Generate a unique message ID for file storage (before we create the DB record)
     message_id = Uniq.UUID.uuid7()
-
-    # Redact once, before the preview and the stored form are cut from the
-    # payload, so neither carries a value the tenant's redact_body_patterns
-    # remove. Redaction is the only write-time substitution: masking is a
-    # display filter, applied when the payload is shown (the messages tab,
-    # the MCP search tool), never here.
-    payload = redact_payload(payload, session.tenant_id)
 
     {payload_attrs, storage_truncated?} =
       store_payload(payload, session.tenant_id, session.upstream_url, message_id)
@@ -1217,17 +1239,27 @@ defmodule Alternera.Proxy.WebSocketRecorder do
     end
   end
 
-  # Every message gets the tenant's redact_body_patterns applied, the same
-  # call the HTTP recorder makes on a decompressed body, whatever its bytes:
+  # Every message gets the body patterns of its side applied (the tenant's
+  # and the handshake's Configuration steps'), as the HTTP recorder redacts a
+  # decompressed body, whatever its bytes:
   # the patterns are byte-mode regexes. Skipping a payload that is not
   # printable stored secrets in clear whenever a message carried one control
   # character (SignalR ends every message with 0x1E) or its capture prefix
   # was cut inside a multi-byte character.
-  defp redact_payload(payload, tenant_id) when is_binary(payload) do
-    DataRedactor.redact_body(payload, tenant_id)
+  defp redact_payload(payload, session, direction, meta) when is_binary(payload) do
+    keep = Map.get(meta, :keep) || byte_size(payload)
+    DataRedactor.redact_prefix(payload, keep, redaction_scope(session), redaction_side(direction))
   end
 
-  defp redact_payload(payload, _tenant_id), do: payload
+  defp redact_payload(payload, _session, _direction, _meta), do: payload
+
+  # Built per message: a session may last for days, and its messages follow
+  # the tenant's settings as they are when each one is recorded.
+  defp redaction_scope(session), do: DataRedactor.scope(session.tenant_id, session.redaction)
+
+  defp redaction_side(:client_to_server), do: :request
+  defp redaction_side(:server_to_client), do: :response
+  defp redaction_side(_unknown), do: :both
 
   # Store payload based on size and settings.
   # For large payloads from domains in save_large_payload_to_file_domains, stores to file.

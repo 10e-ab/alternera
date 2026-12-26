@@ -17,6 +17,7 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
   import Ecto.Query
   import Alternera.TestHelpers, only: [create_tenant: 1, assert_eventually: 2]
 
+  alias Alternera.Proxy.WebSocketFrameRecorder
   alias Alternera.Proxy.WebSocketRecorder
   alias Alternera.TrafficRepo
 
@@ -130,6 +131,106 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
     assert row.upstream_url =~ "room=1"
   end
 
+  describe "a Configuration step's body patterns" do
+    # The step's patterns ride on the session context, as its directives.
+    setup %{ctx: ctx} do
+      directives = %{
+        redact_request_body: [~s("pin":\\s*"[^"]*")],
+        redact_response_body: [~s("iban":\\s*"[^"]*")]
+      }
+
+      %{ctx: Map.put(ctx, :redaction, directives)}
+    end
+
+    for {direction, kept} <- [
+          client_to_server: ~s({"password": "[REDACTED]", "pin": "[REDACTED]", "iban": "SE00"}),
+          server_to_client: ~s({"password": "[REDACTED]", "pin": "9876", "iban": "[REDACTED]"})
+        ] do
+      test "apply to #{direction} messages by side, beside the tenant's", %{
+        ctx: ctx,
+        db_id: db_id
+      } do
+        payload = ~s({"password": "hunter2", "pin": "9876", "iban": "SE00"})
+        :ok = WebSocketRecorder.record_message(ctx, unquote(direction), :text, payload)
+
+        row = await_stored(db_id)
+        assert row.payload_text == unquote(kept)
+        assert row.payload_preview == row.payload_text
+      end
+    end
+
+    test "apply while the tenant's redaction is off", %{ctx: ctx, tenant: tenant, db_id: db_id} do
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, %{
+        tenant
+        | redaction_enabled: false
+      })
+
+      payload = ~s({"password": "hunter2", "pin": "9876"})
+      :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, payload)
+
+      assert await_stored(db_id).payload_text ==
+               ~s({"password": "hunter2", "pin": "#{@redacted}"})
+    end
+  end
+
+  describe "a message longer than what is kept of it" do
+    @kept Alternera.Settings.Defaults.body_inline_threshold_bytes()
+
+    test "has a secret the cut splits redacted whole, and keeps its size", %{
+      ctx: ctx,
+      db_id: db_id
+    } do
+      # The value starts 5 bytes before the cut and ends past it.
+      before = String.duplicate("x", @kept - byte_size(~s("password": "hunte)))
+      payload = before <> ~s("password": "hunter2-and-more"} the rest)
+
+      relay(ctx, payload)
+
+      row = await_stored(db_id)
+      refute row.payload_text =~ "hunte"
+      assert String.starts_with?(row.payload_text, before <> ~s("password": "))
+      refute row.payload_text =~ "the rest"
+      assert row.is_truncated
+      assert row.payload_size == byte_size(payload)
+    end
+
+    test "keeps nothing sent after the cut, however much redaction removed", %{
+      ctx: ctx,
+      db_id: db_id
+    } do
+      long = ~s("password": "#{String.duplicate("s", @kept - 100)}")
+      payload = long <> String.duplicate("y", @kept) <> ~s("password": "hunter2-and-more"})
+
+      relay(ctx, payload)
+
+      row = await_stored(db_id)
+      assert row.payload_text =~ ~r/\A"password": "\[REDACTED\]"y+\z/
+      assert byte_size(row.payload_text) < 200
+      assert row.is_truncated
+      assert row.payload_size == byte_size(payload)
+    end
+
+    test "is kept to the byte when no pattern matches", %{ctx: ctx, db_id: db_id} do
+      payload = String.duplicate("0123456789", div(@kept, 10) + 50)
+      relay(ctx, payload)
+
+      row = await_stored(db_id)
+      assert row.payload_text == binary_part(payload, 0, @kept)
+      assert row.is_truncated
+      assert row.payload_size == byte_size(payload)
+    end
+  end
+
+  # The message as one unmasked frame through the relay's own recorder.
+  defp relay(ctx, payload) do
+    frame = <<0x81, 127, byte_size(payload)::64>> <> payload
+
+    ctx.session_id
+    |> WebSocketFrameRecorder.new(:server_to_client, session_ctx: ctx)
+    |> WebSocketFrameRecorder.feed(frame)
+    |> WebSocketFrameRecorder.close()
+  end
+
   defp session(db_id) do
     TrafficRepo.one(
       from(s in "websocket_sessions",
@@ -152,6 +253,8 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
           payload_text: m.payload_text,
           payload_binary: m.payload_binary,
           payload_preview: m.payload_preview,
+          payload_size: m.payload_size,
+          is_truncated: m.is_truncated,
           is_masked: m.is_masked
         },
         limit: 1

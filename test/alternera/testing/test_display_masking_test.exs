@@ -84,12 +84,17 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
     end
 
     test "shows the results of a header the tenant does not mask", %{scope: scope} do
+      result =
+        header_result("a-1", %{
+          "reason" => "Header 'Accept' has value '#{@observed}' but expected '#{@expected}'"
+        })
+
       execution = %{
         test: %{assertions: assertions("Accept")},
-        assertion_results: [header_result("a-1")]
+        assertion_results: [result]
       }
 
-      assert TestDisplayMasking.assertion_results(execution, scope) == [header_result("a-1")]
+      assert TestDisplayMasking.assertion_results(execution, scope) == [result]
     end
 
     test "hides a header result whose assertion cannot be found", %{scope: scope} do
@@ -111,6 +116,7 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
               "assertions" => [
                 %{
                   assertion_type: "response_body",
+                  operator: "equals",
                   passed: false,
                   expected: @body,
                   actual: %{"card" => @card, "note" => "dinner"},
@@ -183,14 +189,17 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
     end
 
     test "is shown when the tenant does not mask it", ctx do
+      reason = String.replace(ctx.reason, @header, "Accept")
+      result = %{ctx.result | "reason" => reason}
+
       execution = %{
         test: %{assertions: assertions("Accept")},
-        failure_reason: ctx.reason,
-        assertion_results: [ctx.result]
+        failure_reason: reason,
+        assertion_results: [result]
       }
 
-      assert TestDisplayMasking.assertion_results(execution, ctx.scope) == [ctx.result]
-      assert TestDisplayMasking.failure_reason(execution, ctx.scope) == ctx.reason
+      assert TestDisplayMasking.assertion_results(execution, ctx.scope) == [result]
+      assert TestDisplayMasking.failure_reason(execution, ctx.scope) == reason
     end
   end
 
@@ -245,6 +254,292 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
     shown = TestDisplayMasking.assertion_results(execution, scope)
     refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ "SEKRIT"
     refute TestDisplayMasking.failure_reason(execution, scope) =~ "SEKRIT"
+  end
+
+  test "no passed assertion's details show what was compared", %{scope: scope} do
+    observed = "seen-SEKRIT"
+    body = ~s({"card": "#{observed}", "note": "lunch"})
+
+    request = %{
+      headers: %{@header => observed},
+      query_params: %{"token" => observed},
+      url: "https://a.test/p?token=#{observed}&page=2",
+      body: body
+    }
+
+    response = %{status_code: 200, headers: %{@header => observed}, response_text_body: body}
+
+    assertions =
+      for {type, fields} <- [
+            {"request_header", %{"header_name" => @header}},
+            {"request_query", %{"param_name" => "token"}},
+            {"response_header", %{"header_name" => @header}},
+            {"response_body", %{}},
+            {"request_body", %{}},
+            {"request_url", %{}}
+          ],
+          {operator, value} <- [{"equals", observed}, {"contains", observed}] do
+        value =
+          case {type, operator} do
+            {"request_url", "equals"} -> request.url
+            {"request_url", "contains"} -> "?token=#{observed}"
+            {body_type, "equals"} when body_type in ["request_body", "response_body"] -> body
+            {body_type, "contains"} when body_type in ["request_body", "response_body"] -> body
+            _ -> value
+          end
+
+        Map.merge(fields, %{
+          "id" => "#{type}-#{operator}",
+          "type" => type,
+          "operator" => operator,
+          "value" => value
+        })
+      end
+
+    json_paths =
+      for type <- ["request_body", "response_body"] do
+        %{
+          "id" => "#{type}-path",
+          "type" => type,
+          "operator" => "json_path_equals",
+          "path" => "$.card",
+          "value" => observed
+        }
+      end
+
+    assertions = assertions ++ json_paths
+
+    {status, results} =
+      Evaluator.evaluate(
+        %{"combinator" => "and", "groups" => [], "assertions" => assertions},
+        request,
+        response,
+        []
+      )
+
+    passed = AssertionHelpers.flatten_assertion_results(results)
+    assert status == :success, inspect(Enum.reject(passed, & &1.passed))
+    assert inspect(results, limit: :infinity) =~ "SEKRIT"
+
+    execution = %{
+      test: %{assertions: %{"assertions" => assertions}},
+      # As they are read back from the database.
+      assertion_results: results |> Jason.encode!() |> Jason.decode!()
+    }
+
+    for execution <- [execution, %{execution | assertion_results: results}] do
+      shown = TestDisplayMasking.assertion_results(execution, scope)
+      refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ "SEKRIT"
+      # What is not secret stays.
+      assert inspect(shown, limit: :infinity, printable_limit: :infinity) =~ "page=2"
+    end
+  end
+
+  test "a failed check on a part of a body does not show the part", %{scope: scope} do
+    body = ~s({"card": "#{@card}", "customer": {"card": "#{@card}"}})
+
+    checks =
+      for path <- ["$.card", "$.customer", "$..card", "$['card']"],
+          do: {"json_path_equals", %{"path" => path, "value" => "want"}}
+
+    checks = [{"is_empty", %{}}, {"contains", %{"value" => "want"}} | checks]
+
+    assertions =
+      for type <- ["request_body", "response_body"],
+          {{operator, fields}, index} <- Enum.with_index(checks),
+          not (type == "response_body" and operator == "is_empty") do
+        Map.merge(fields, %{"id" => "#{type}-#{index}", "type" => type, "operator" => operator})
+      end
+
+    {:failure, results} =
+      Evaluator.evaluate(
+        %{"combinator" => "and", "groups" => [], "assertions" => assertions},
+        %{headers: %{}, body: body},
+        %{status_code: 200, headers: %{}, response_text_body: body},
+        []
+      )
+
+    failed = AssertionHelpers.flatten_assertion_results(results)
+    assert Enum.all?(failed, &(&1.passed == false))
+    assert Enum.count(failed, &(inspect(&1) =~ @card)) > 7
+
+    execution = %{
+      test: %{assertions: %{"assertions" => assertions}},
+      failure_reason: Enum.map_join(failed, "; ", &"#{&1.assertion_type}: #{&1.reason}"),
+      assertion_results: results
+    }
+
+    shown = TestDisplayMasking.assertion_results(execution, scope)
+    refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ @card
+
+    reason = TestDisplayMasking.failure_reason(execution, scope)
+    refute reason =~ @card
+    assert reason =~ "request_body: Request body compared: value masked"
+  end
+
+  test "a body no pattern matches is shown, and so is what was looked for in it", ctx do
+    for type <- ["request_body", "response_body"] do
+      result = %{
+        assertion_type: type,
+        operator: "contains",
+        passed: false,
+        expected: "contains 'dinner'",
+        actual: ~s({"note": "lunch"}),
+        reason: "Body does not contain 'dinner'"
+      }
+
+      execution = %{test: nil, assertion_results: [result]}
+      assert [^result] = TestDisplayMasking.assertion_results(execution, ctx.scope)
+    end
+  end
+
+  test "a failed schema check still says where the body breaks the schema", ctx do
+    for reason <- [
+          "Validation failed: $.texts[0]: type must be string",
+          "Schema validation failed: $.a: is required",
+          "path is required for 'json_path_equals' operator"
+        ] do
+      result = %{assertion_type: "response_body", operator: "json_schema", reason: reason}
+      execution = %{test: nil, assertion_results: [result]}
+      assert [^result] = TestDisplayMasking.assertion_results(execution, ctx.scope)
+    end
+  end
+
+  test "a path that filters on a value is hidden", ctx do
+    result = %{
+      assertion_type: "request_body",
+      operator: "json_path_equals",
+      reason: "JSONPath '$[?(@.card == \"#{@card}\")]' did not match any values"
+    }
+
+    execution = %{test: nil, assertion_results: [result]}
+    assert [shown] = TestDisplayMasking.assertion_results(execution, ctx.scope)
+    refute shown.reason =~ @card
+
+    for {path, shown} <- [
+          {"//order[card='#{@card}']/id", @mask},
+          {"//id[contains(., '#{@card}')]", @mask},
+          {"//order/card/text()", "//order/card/text()"},
+          {"$.cards[0]", "$.cards[0]"}
+        ] do
+      conditions = %{"request_body_xml" => %{"xpath" => path, "actual" => "x"}}
+
+      assert %{"request_body_xml" => %{"xpath" => ^shown}} =
+               TestDisplayMasking.matched_conditions(conditions, ctx.scope)
+    end
+  end
+
+  test "a long unbroken text in a failure reason is masked at once", ctx do
+    token = String.duplicate("a", 200_000)
+    execution = %{test: nil, assertion_results: [], failure_reason: "got " <> token}
+
+    {time, reason} = :timer.tc(fn -> TestDisplayMasking.failure_reason(execution, ctx.scope) end)
+    assert reason == "got " <> token
+    # The quadratic form took minutes on this length.
+    assert time < 5_000_000
+  end
+
+  test "a tenant without body patterns shows what a JSONPath found" do
+    tenant = create_tenant(%{mask_body_patterns: []})
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    result = %{
+      "assertion_type" => "request_body",
+      "reason" => "JSONPath '$.note' returned '\"lunch\"' but expected '\"dinner\"'"
+    }
+
+    assert [^result] =
+             TestDisplayMasking.assertion_results(
+               %{test: nil, assertion_results: [result]},
+               tenant.id
+             )
+  end
+
+  test "a result is judged by the header it was about, not the one the test has now", ctx do
+    execution = %{
+      test: %{assertions: assertions("X-Room")},
+      assertion_results: [header_result("a-1")]
+    }
+
+    assert [%{"actual" => @mask, "reason" => reason}] =
+             TestDisplayMasking.assertion_results(execution, ctx.scope)
+
+    refute reason =~ @observed
+  end
+
+  describe "matched_conditions/2" do
+    @conditions %{
+      "evaluation_mode" => "interpreted",
+      "response_delay_ms" => 20,
+      "method" => %{"allowed" => ["GET"], "actual" => "GET"},
+      "url" => %{
+        "pattern" => "https://a.test/*",
+        "actual" => "https://a.test/p?token=t-SEKRIT&q=1"
+      },
+      "path" => %{"pattern" => "/p?token=t-SEKRIT", "actual" => "/p?token=t-SEKRIT"},
+      "header" => %{"name" => @header, "expected" => nil, "actual" => @observed},
+      "query" => %{"name" => "token", "expected" => "t-SEKRIT", "actual" => "t-SEKRIT"},
+      "request_body" => %{"operator" => "equals", "expected" => @body, "matched" => true},
+      "request_body_json" => %{
+        "json_path" => "$['card']",
+        "expected" => nil,
+        "actual" => [@card],
+        "operator" => "json_path"
+      },
+      "request_body_xml" => %{"xpath" => "//order/card/text()", "actual" => [@card]}
+    }
+
+    test "hides what a condition compared and keeps the rest", %{scope: scope} do
+      shown = TestDisplayMasking.matched_conditions(@conditions, scope)
+
+      text = inspect(shown, limit: :infinity, printable_limit: :infinity)
+      refute text =~ "SEKRIT"
+      refute text =~ @card
+
+      assert Map.take(shown, ["evaluation_mode", "response_delay_ms", "method"]) ==
+               Map.take(@conditions, ["evaluation_mode", "response_delay_ms", "method"])
+
+      assert shown["url"]["actual"] =~ "q=1"
+      assert shown["header"] == %{"name" => @header, "expected" => nil, "actual" => @mask}
+      assert shown["request_body"]["expected"] =~ "lunch"
+    end
+
+    test "hides a body fragment, and a piece of a masked query", %{scope: scope} do
+      body = %{"request_body" => %{"operator" => "contains", "expected" => @card}}
+
+      assert TestDisplayMasking.matched_conditions(body, scope)["request_body"]["expected"] ==
+               @mask
+
+      for {pattern, shown} <- [
+            {"token=t-SEKRIT", "token=#{@mask}"},
+            {"SEKRIT", @mask},
+            {"t-SEKRIT&q=1", @mask},
+            {"*token=t-SEKRIT*", @mask},
+            {"token=t-SEK\\w+", @mask},
+            {"*a.test/p*", "*a.test/p*"},
+            {"/p", "/p"},
+            {"q=1", "q=1"}
+          ] do
+        url = %{"pattern" => pattern, "actual" => "https://a.test/p?token=t-SEKRIT&q=1"}
+
+        assert %{"url" => %{"pattern" => ^shown}} =
+                 TestDisplayMasking.matched_conditions(%{"url" => url}, scope)
+      end
+    end
+
+    test "hides what a wildcard name matched, and shows a header nobody masks", ctx do
+      detail = fn name -> %{header: %{name: name, expected: nil, actual: "v"}} end
+
+      assert TestDisplayMasking.matched_conditions(detail.("X-*"), ctx.scope).header.actual ==
+               @mask
+
+      assert TestDisplayMasking.matched_conditions(detail.("X-Room"), ctx.scope).header.actual ==
+               "v"
+    end
+
+    test "returns what is stored under :unmasked" do
+      assert TestDisplayMasking.matched_conditions(@conditions, :unmasked) == @conditions
+    end
   end
 
   test "snapshot/2 masks a query string kept on its own", %{scope: scope} do
