@@ -242,7 +242,15 @@ defmodule Alternera.Testing.TestDisplayMasking do
   # text of another wording is a value as a whole, since what it quotes is
   # not known.
   defp quoted(reason) when is_binary(reason) do
-    values = Enum.find_value(wordings(), &Regex.run(&1, reason, capture: :all_but_first))
+    values =
+      Regex.run(~r/' has value '(.*)' but expected '(.*)'\z/s, reason, capture: :all_but_first) ||
+        Regex.run(~r/' value '(.*)' does not (?:contain|match pattern) '(.*)'\z/s, reason,
+          capture: :all_but_first
+        ) ||
+        Regex.run(~r/' expected '(.*)', got '(.*)'\z/s, reason, capture: :all_but_first) ||
+        Regex.run(~r/' should not be present but has value: (.*)\z/s, reason,
+          capture: :all_but_first
+        )
 
     cond do
       values -> values
@@ -252,15 +260,6 @@ defmodule Alternera.Testing.TestDisplayMasking do
   end
 
   defp quoted(_reason), do: []
-
-  defp wordings do
-    [
-      ~r/' has value '(.*)' but expected '(.*)'\z/s,
-      ~r/' value '(.*)' does not (?:contain|match pattern) '(.*)'\z/s,
-      ~r/' expected '(.*)', got '(.*)'\z/s,
-      ~r/' should not be present but has value: (.*)\z/s
-    ]
-  end
 
   defp scrub(text, secrets) when is_binary(text) do
     # Longest first: one value may contain the other.
