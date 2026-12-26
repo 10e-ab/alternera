@@ -237,8 +237,12 @@ defmodule Alternera.Assistant.ContextBudget do
     # send_correlation_id and, at masked, the traffic searches'
     # correlation_id, with their descriptions cut to the minimum; about 570
     # and 800 bytes (214,052 and 252,688 measured).
-    config_only: %{tools: 214_150, count: 300},
-    masked: %{tools: 252_800, count: 342},
+    # 214,400 and 253,050 on 2026-12-26: plan_request's yeses and
+    # change_request_status's without_yes, so a client approves a request
+    # whose systems have someone who decides, as the page does; about 240
+    # bytes (214,289 and 252,925 measured).
+    config_only: %{tools: 214_400, count: 300},
+    masked: %{tools: 253_050, count: 342},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

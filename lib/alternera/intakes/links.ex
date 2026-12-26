@@ -13,7 +13,7 @@ defmodule Alternera.Intakes.Links do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Intakes.Intake
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Pipelines.ApiDefinition
@@ -53,7 +53,7 @@ defmodule Alternera.Intakes.Links do
     do: "/pipelines?" <> URI.encode_query(%{"pipelines_tab" => "apis", "api_definition" => id})
 
   def href(:reverse_site, _id, tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=reverse_sites"
-  def href(:client, _id, tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=proxy"
+  def href(:client, _id, tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=clients"
   def href(:intake, id, _tenant_id), do: "/requests/#{id}"
   def href(:system, id, _tenant_id), do: "/systems/#{id}"
   def href(:environment, _id, tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=environments"
@@ -119,7 +119,8 @@ defmodule Alternera.Intakes.Links do
   def source(:pipeline), do: {Pipeline, :name}
   def source(:api_definition), do: {ApiDefinition, :name}
   def source(:reverse_site), do: {ReverseSite, :name}
-  def source(:client), do: {ProxyUser, :username}
+  # A client by the name people see, unique in its tenant like the others.
+  def source(:client), do: {Client, :display_name}
   def source(:intake), do: {Intake, :title}
   def source(:system), do: {ExternalSystem, :name}
   def source(:environment), do: {Environment, :name}

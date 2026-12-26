@@ -34,6 +34,7 @@ defmodule Alternera.Mcp.IntakeTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Conversations.Requests
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
@@ -441,12 +442,15 @@ defmodule Alternera.Mcp.IntakeTools do
 
       argument :note, :string
 
+      argument :without_yes, :string,
+        description: "To approved: why without an owner's yes; each is told"
+
       run fn input, context ->
         with_context(context, "change_request_status", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
-               {:ok, moved} <- Submissions.transition(intake, actor, args.to, args[:note]) do
+               {:ok, moved} <- move(intake, actor, args) do
             {:ok, %{id: moved.id, status: moved.status}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -589,6 +593,27 @@ defmodule Alternera.Mcp.IntakeTools do
   defp assistant?(actor),
     do: match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor))
 
+  # `without_yes` is the page's Approve without the yes. The move refuses
+  # the assistant too, but only after the reason would be kept.
+  defp move(intake, actor, %{without_yes: reason} = args) when is_binary(reason) do
+    cond do
+      args.to != :approved ->
+        {:error, "without_yes goes with a move to approved"}
+
+      args[:note] not in [nil, ""] ->
+        {:error, "give the reason in without_yes, not a note beside it"}
+
+      assistant?(actor) ->
+        Logger.warning("[Assistant] refused: may not approve without an owner's yes")
+        {:error, "the assistant may not approve a request: ask a person to"}
+
+      true ->
+        Requests.approve_without_yes(intake, actor, reason)
+    end
+  end
+
+  defp move(intake, actor, args), do: Submissions.transition(intake, actor, args.to, args[:note])
+
   defp find_type(_tenant_id, _actor, nil), do: {:ok, nil}
   defp find_type(_tenant_id, _actor, ""), do: {:ok, nil}
   defp find_type(tenant_id, actor, id_or_key), do: Types.get(tenant_id, actor, id_or_key)
@@ -606,9 +631,10 @@ defmodule Alternera.Mcp.IntakeTools do
 
   # A new type's key: the one named when it is not an id, else from the name.
   defp new_key(type, name) do
-    if is_binary(type) and type != "" and Ecto.UUID.cast(type) == :error,
-      do: type,
-      else: Types.suggest_key(name)
+    # Only a 36-character text is an id (see `Types.get/3`).
+    id? = is_binary(type) and byte_size(type) == 36 and Ecto.UUID.cast(type) != :error
+
+    if type in [nil, ""] or id?, do: Types.suggest_key(name), else: type
   end
 
   defp pick_version(_versions, 0), do: {:ok, nil}

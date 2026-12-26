@@ -46,16 +46,35 @@ defmodule Alternera.Intakes.Types do
     end
   end
 
-  @doc "One type by id or key, `{:ok, nil}` when there is none."
+  @doc """
+  One type by id or key, `{:ok, nil}` when there is none. A key not found
+  is looked for again after the tenant's copies of the shipped types are
+  made, so a request starts by a shipped type's key before anyone has
+  listed the types.
+  """
   @spec get(String.t(), term(), String.t()) :: {:ok, IntakeType.t() | nil} | {:error, term()}
   def get(tenant_id, actor, id_or_key) when is_binary(id_or_key) do
-    query =
-      case Ecto.UUID.cast(id_or_key) do
-        {:ok, id} -> Ash.Query.filter(IntakeType, id == ^id)
-        :error -> Ash.Query.filter(IntakeType, key == ^id_or_key)
-      end
+    # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes any
+    # 16-byte binary as a raw id, which the key `new-api-consumer` is.
+    case byte_size(id_or_key) == 36 && Ecto.UUID.cast(id_or_key) do
+      {:ok, id} ->
+        IntakeType
+        |> Ash.Query.filter(id == ^id)
+        |> Ash.read_one(actor: actor, tenant: tenant_id)
 
-    Ash.read_one(query, actor: actor, tenant: tenant_id)
+      _key ->
+        with {:ok, nil} <- by_key(tenant_id, actor, id_or_key) do
+          if ensure_defaults(tenant_id) > 0,
+            do: by_key(tenant_id, actor, id_or_key),
+            else: {:ok, nil}
+        end
+    end
+  end
+
+  defp by_key(tenant_id, actor, key) do
+    IntakeType
+    |> Ash.Query.filter(key == ^key)
+    |> Ash.read_one(actor: actor, tenant: tenant_id)
   end
 
   @doc "A type's current version, `{:ok, nil}` before the first save."
