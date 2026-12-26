@@ -2026,7 +2026,7 @@ defmodule Alternera.Mcp do
       Update recording mode and host settings.
       Fields: recording_mode, database_outage_policy, recorded_hosts, ignored_hosts,
       save_large_payload_to_file_domains, websocket_close_on_recording_stop,
-      pipeline_calls_send_traceparent.
+      pipeline_calls_send_traceparent, correlation_header.
       """
     end
 

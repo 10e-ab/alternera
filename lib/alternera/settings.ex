@@ -261,6 +261,17 @@ defmodule Alternera.Settings do
   end
 
   @doc """
+  The tenant's correlation header, in lower case, or nil when it names none:
+  the request header whose value ties an inbound request to the backend calls
+  made for it (`Proxy.CorrelationHeader`).
+  """
+  @spec get_correlation_header(binary() | nil) :: String.t() | nil
+  def get_correlation_header(nil), do: nil
+
+  def get_correlation_header(tenant_id),
+    do: tenant_id |> get_settings() |> Map.get(:correlation_header)
+
+  @doc """
   Get the `body_inspect_max_bytes` cap for a tenant.
 
   Per-tenant limit on how many decoded body bytes the streaming path will

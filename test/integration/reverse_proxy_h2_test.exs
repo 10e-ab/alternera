@@ -608,18 +608,19 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       host = RP.unique_hostname("h2-hops-h2")
       {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
 
-      RP.create_reverse_site!(ctx.tenant,
-        hostnames: [host],
-        upstream_scheme: :https,
-        upstream_host: "127.0.0.1",
-        upstream_port: upstream_port,
-        server_certificate_id: cert.id
-      )
+      site =
+        RP.create_reverse_site!(ctx.tenant,
+          hostnames: [host],
+          upstream_scheme: :https,
+          upstream_host: "127.0.0.1",
+          upstream_port: upstream_port,
+          server_certificate_id: cert.id
+        )
 
       # The upstream's certificate is self-signed for no name.
       SecureIngressTestHelpers.set_tenant!(ctx.tenant, %{ssl_verification_mode: :verify_none})
       RP.refresh_site_cache()
-      %{h2_host: host}
+      %{h2_host: host, h2_site: site}
     end
 
     test "a stream goes upstream with its count plus one", ctx do
@@ -650,6 +651,18 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     test "a stream that has been round the proxy 8 times is 508, never sent", ctx do
       assert {"508", _body} = hops_h2_get(ctx, "/h2-h2-hops-loop", "8")
       refute_receive {:hops_upstream, _protocol, _values}, 200
+    end
+
+    test "a site that sends the correlation header adds the exchange's id", ctx do
+      RP.set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      RP.update_reverse_site!(ctx.h2_site, %{send_correlation_id: true})
+
+      assert {"200", _body} = hops_h2_get(ctx, "/h2-h2-correlation", "2")
+      assert_received {:h2_upstream_headers, headers}
+
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/h2-h2-correlation")
+      assert for({"x-correlation-id", v} <- headers, do: v) == [row.id]
+      assert row.correlation_id == row.id
     end
 
     # The holder opens its own recording, apart from the bridge's.
@@ -744,6 +757,53 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       assert raw_head_value(head, "traceparent") == client
 
       :ssl.close(sock)
+    end
+  end
+
+  describe "the correlation header" do
+    # The H2 door's own copy (`put_reverse_correlation_id/3`), on the H2→H1
+    # bridge leg this plain-HTTP upstream takes.
+    setup ctx do
+      RP.set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      RP.update_reverse_site!(ctx.site_a, %{send_correlation_id: true})
+      :ok
+    end
+
+    defp correlated_get(ctx, path, extra) do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+
+      pair =
+        send_request(
+          sock,
+          H2HpackCodecPair.new(4096, 4096),
+          1,
+          [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path}
+          ] ++ extra
+        )
+
+      {status, _headers, _ps, _pair} = read_response_head(sock, ps, pair, 1)
+      assert status == "200"
+      assert_receive {:upstream_h1_head, head}, 10_000
+      :ssl.close(sock)
+
+      refute head =~ ~r/x_correlation_id/i
+      {raw_head_value(head, "x-correlation-id"), RP.await_recorded_exchange(ctx.tenant.id, path)}
+    end
+
+    test "is added with the exchange's id, which the row records", ctx do
+      {sent, row} = correlated_get(ctx, "/h2-correlation-added", [{"x_correlation_id", "abc"}])
+      assert sent == row.id
+      assert row.correlation_id == row.id
+    end
+
+    test "goes as the client sent it, and the row records that", ctx do
+      {sent, row} = correlated_get(ctx, "/h2-correlation-client", [{"x-correlation-id", "abc"}])
+      assert sent == "abc"
+      assert row.correlation_id == "abc"
     end
   end
 
@@ -2265,6 +2325,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
       hops = for {"alternera-hops", value} <- conn.req_headers, do: value
       send(parent, {:hops_upstream, protocol, hops})
+      send(parent, {:h2_upstream_headers, conn.req_headers})
       Plug.Conn.send_resp(conn, 200, Enum.join([protocol | hops], " "))
     end
 

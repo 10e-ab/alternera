@@ -74,7 +74,8 @@ defmodule Alternera.MaskedSearch do
   @type config :: %{
           header_keys: [String.t()],
           param_keys: [String.t()],
-          body_patterns: [String.t()]
+          body_patterns: [String.t()],
+          correlation_masked?: boolean()
         }
 
   @doc """
@@ -100,10 +101,13 @@ defmodule Alternera.MaskedSearch do
 
       notify_pattern_problems(tenant_id, problems)
 
+      header_keys = downcase_all(Settings.get_mask_headers(tenant_id))
+
       config = %{
-        header_keys: downcase_all(Settings.get_mask_headers(tenant_id)),
+        header_keys: header_keys,
         param_keys: downcase_all(Settings.get_mask_query_params(tenant_id)),
-        body_patterns: body_patterns
+        body_patterns: body_patterns,
+        correlation_masked?: correlation_masked?(tenant_id, header_keys)
       }
 
       if config.header_keys == [] and config.param_keys == [] and body_patterns == [] do
@@ -111,6 +115,44 @@ defmodule Alternera.MaskedSearch do
       else
         config
       end
+    end
+  end
+
+  # Whether the tenant's correlation header, as named now, is masked.
+  defp correlation_masked?(tenant_id, header_keys),
+    do: Settings.get_correlation_header(tenant_id) in header_keys
+
+  @doc """
+  Whether a search by correlation id must match nothing: the tenant's
+  correlation header (`Proxy.CorrelationHeader`) is masked, and a match would
+  confirm a guess of its value. A row recorded while the setting named
+  another header, which may be masked, is `ash_correlation_visible/3`'s to
+  leave out.
+  """
+  @spec correlation_masked?(config() | nil) :: boolean()
+  def correlation_masked?(cfg), do: match?(%{correlation_masked?: true}, cfg)
+
+  @doc """
+  Whether a row's correlation id (`column`) is not the value of one of the
+  row's own masked request headers (`headers`): what the row's id came from
+  is read off the row, since the setting may have named another header when
+  it was recorded. `true` when no header is masked. The in-memory twin is in
+  `mask_for_matching/2`.
+  """
+  def ash_correlation_visible(cfg, column, headers) do
+    case keys(cfg, :headers) do
+      [] ->
+        true
+
+      keys ->
+        Ash.Expr.expr(
+          fragment(
+            "NOT EXISTS (SELECT 1 FROM jsonb_each_text(coalesce((?)::jsonb, '{}'::jsonb)) AS h WHERE lower(h.key) = ANY(?::text[]) AND btrim(h.value, E' \\t') = ?)",
+            ^headers,
+            ^keys,
+            ^column
+          )
+        )
     end
   end
 
@@ -232,9 +274,12 @@ defmodule Alternera.MaskedSearch do
   def mask_for_matching(row, nil), do: row
 
   def mask_for_matching(%{} = row, cfg) do
+    hidden? = correlation_masked?(cfg) or correlation_of_masked?(row, cfg.header_keys)
+
     row
     |> update_present([:request_headers, :response_headers], &blank_keys(&1, cfg.header_keys))
     |> update_present([:query_params], &blank_keys(&1, cfg.param_keys))
+    |> update_present([:correlation_id], &if(hidden?, do: "", else: &1))
     |> update_present(
       [
         :request_text_body,
@@ -247,6 +292,16 @@ defmodule Alternera.MaskedSearch do
       &remove_spans(&1, cfg.body_patterns)
     )
   end
+
+  # `ash_correlation_visible/3`, negated, on a live row.
+  defp correlation_of_masked?(%{correlation_id: id, request_headers: %{} = headers}, keys)
+       when is_binary(id) do
+    Enum.any?(headers, fn {name, value} ->
+      is_binary(value) and String.trim(value) == id and String.downcase(to_string(name)) in keys
+    end)
+  end
+
+  defp correlation_of_masked?(_row, _keys), do: false
 
   defp update_present(row, keys, fun) do
     Enum.reduce(keys, row, fn key, acc ->

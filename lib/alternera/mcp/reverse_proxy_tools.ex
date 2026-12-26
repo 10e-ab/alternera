@@ -144,6 +144,10 @@ defmodule Alternera.Mcp.ReverseProxyTools do
         description "Write a W3C traceparent naming the exchange on a request that reaches the upstream without one (default false)"
       end
 
+      argument :send_correlation_id, :boolean do
+        description "Add the tenant's correlation_header, holding the exchange's id, when absent (default false)"
+      end
+
       argument :send_request_start, :boolean do
         description "Send X-Request-Start: t=<microseconds since the epoch> with the request's arrival at the proxy, replacing any client copy (default false)"
       end
@@ -244,6 +248,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
               :host_header_policy,
               :forward_headers,
               :send_traceparent,
+              :send_correlation_id,
               :send_request_start,
               :send_server_timing,
               :server_certificate_id,
@@ -332,6 +337,10 @@ defmodule Alternera.Mcp.ReverseProxyTools do
 
       argument :send_traceparent, :boolean do
         description "Write a W3C traceparent naming the exchange on a request that reaches the upstream without one"
+      end
+
+      argument :send_correlation_id, :boolean do
+        description "Add the tenant's correlation_header, holding the exchange's id, when absent"
       end
 
       argument :send_request_start, :boolean do
@@ -434,6 +443,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
               :host_header_policy,
               :forward_headers,
               :send_traceparent,
+              :send_correlation_id,
               :send_request_start,
               :send_server_timing,
               :server_certificate_id,
@@ -865,6 +875,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
       send_traceparent: site.send_traceparent,
+      send_correlation_id: site.send_correlation_id,
       send_request_start: site.send_request_start,
       send_server_timing: site.send_server_timing,
       server_certificate_id: site.server_certificate_id,

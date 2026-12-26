@@ -18,6 +18,7 @@ defmodule Alternera.Proxy.Preparations.MaskApiResults do
 
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.WebSocketMessage
   alias Alternera.Proxy.WebSocketSession
@@ -34,6 +35,15 @@ defmodule Alternera.Proxy.Preparations.MaskApiResults do
 
   defp mask_record(%HttpExchange{} = exchange, scope) do
     exchange
+    # First: it is compared with the request headers as recorded.
+    |> mask_field(
+      :correlation_id,
+      &CorrelationHeader.mask(
+        &1,
+        exchange.request_headers,
+        DataMasker.mask_headers(exchange.request_headers, scope)
+      )
+    )
     |> mask_field(:request_headers, &DataMasker.mask_headers(&1, scope))
     |> mask_field(:response_headers, &DataMasker.mask_headers(&1, scope))
     # Trailers are private attributes today, which the JSON:API does not

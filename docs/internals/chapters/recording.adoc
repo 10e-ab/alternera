@@ -145,6 +145,39 @@ older than their caller, so retention, which drops a tenant's oldest
 partitions first, can drop a trace's caller and keep its calls, never the
 reverse; the monitor's tree shows the gap.
 
+An integration that hands on an id of its own and no `traceparent` is tied
+together by the tenant's correlation header instead
+(`tenants.correlation_header`, one lower-case name;
+`Proxy.CorrelationHeader`). It is a tenant setting because the forward
+door cannot tell which site's integration made a call.
+`CorrelationHeader.for_recording/4` reads the value off the head as
+forwarded, in `Recording` for the pending row and for the completed one
+and in `WebSocketUpgrade` for a handshake, into
+`http_exchanges.correlation_id`. It gives nil for a header that came more
+than once, for a value that is empty, over 200 bytes or not printable, and
+for a header the exchange redacts. A reverse site with
+`send_correlation_id` adds the header after the head was taken, so the
+doors put `sends_correlation_id` in the ctx and the row's value is then
+its own id. A partial index on `(tenant_id, correlation_id) WHERE
+correlation_id IS NOT NULL` holds the rows with one. A search by the value
+matches nothing for a viewer who sees that header masked and may not
+filter on masked data (`MaskedSearch.correlation_masked?/1`), a row whose
+value came from another masked header, named by the setting earlier, is
+left out (`MaskedSearch.ash_correlation_visible/3`), and
+`CorrelationHeader.mask/3` masks it for display by comparing it with the
+row's own masked headers, since the setting may have changed since.
+
+`ExchangeTrace` takes the value as `:correlation_id` and reads the rows
+that share it with the trace's. `Proxy.ExchangeFlow` reads the same rows
+for a comparison: one inbound request, the backend calls its integration
+made (by correlation id, else by trace) in the order of their
+`alternera-migration-seq`, else of time, and apart from them the calls a
+nested API made (`2.1`). It is `ambiguous?` when another inbound request
+that carries no number of its own shares the value, and `complete?` once
+every recorded exchange is answered and 30 seconds (`:quiet_seconds`) have
+passed since the last. An exchange has a row once it has ended, so a call
+still running then is not seen.
+
 What is known of the exchange travels with it as one struct,
 `Proxy.ExchangeMetadata`, which each door creates with the request head
 (`parsed.metadata` in `H1PoolForwarder`, the pending and stream entries'

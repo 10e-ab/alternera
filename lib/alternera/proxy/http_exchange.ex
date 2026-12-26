@@ -36,6 +36,12 @@ defmodule Alternera.Proxy.HttpExchange do
       index [:tenant_id, :trace_id],
         where: "trace_id IS NOT NULL",
         name: "http_exchanges_trace_idx"
+
+      # Only exchanges that carried the tenant's correlation header hold a
+      # value; a partial index finds the ones that share it.
+      index [:tenant_id, :correlation_id],
+        where: "correlation_id IS NOT NULL",
+        name: "http_exchanges_correlation_idx"
     end
   end
 
@@ -66,6 +72,7 @@ defmodule Alternera.Proxy.HttpExchange do
       :parent_exchange_id,
       :trace_id,
       :effective_trace_id,
+      :correlation_id,
       :metadata,
       :request_headers,
       :response_headers,
@@ -160,6 +167,7 @@ defmodule Alternera.Proxy.HttpExchange do
         :on_error,
         :parent_exchange_id,
         :trace_id,
+        :correlation_id,
         # What happened to the exchange (`Proxy.ExchangeMetadata`)
         :metadata,
         :response_headers,
@@ -275,6 +283,10 @@ defmodule Alternera.Proxy.HttpExchange do
 
       argument :trace_id, :string do
         description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent"
+      end
+
+      argument :correlation_id, :string do
+        description "Only the exchanges with this value of the tenant's correlation header, whole. Nothing matches while that header is masked for the caller."
       end
 
       argument :termination, :string do
@@ -456,6 +468,7 @@ defmodule Alternera.Proxy.HttpExchange do
       |> apply_client_protocol_filter(get_argument(query, :client_protocol))
       |> apply_parent_exchange_filter(get_argument(query, :parent_exchange_id))
       |> apply_trace_filter(get_argument(query, :trace_id))
+      |> QueryFilters.apply_correlation_filter(get_argument(query, :correlation_id), masked)
       |> apply_termination_filter(get_argument(query, :termination))
       |> apply_termination_phase_filter(get_argument(query, :termination_phase))
       |> apply_date_range_filter(get_argument(query, :date_from), get_argument(query, :date_to))
@@ -954,6 +967,14 @@ defmodule Alternera.Proxy.HttpExchange do
       public? true
 
       description "The trace this exchange belongs to when it is not its own id: inherited from the exchange that caused it, given by an internal sender, or adopted from the client's traceparent. Nil means the exchange's own id is its trace (`Proxy.TraceContext.effective/1`)."
+    end
+
+    attribute :correlation_id, :string do
+      allow_nil? true
+      public? true
+      constraints trim?: false, max_length: 200
+
+      description "The value of the tenant's correlation header on this request, which ties an inbound request to the backend calls made for it (`Proxy.CorrelationHeader`). Nil when the tenant names no such header, the request had none or more than one, the value was over 200 bytes, or the header is redacted."
     end
 
     # What happened to the exchange, as the code that made it true recorded

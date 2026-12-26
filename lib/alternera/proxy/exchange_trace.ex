@@ -7,7 +7,10 @@ defmodule Alternera.Proxy.ExchangeTrace do
 
   A member is a row whose `trace_id` is the trace, or the row whose own id
   is: an exchange that started a trace stores nothing for it
-  (`trace_id` NULL), so every read is `trace_id == T or id == T`.
+  (`trace_id` NULL), so every read is `trace_id == T or id == T`. A read
+  given a `:correlation_id` (`Proxy.CorrelationHeader`) takes the exchanges
+  that share that value too: an integration that hands on its own id and no
+  `traceparent` leaves its calls in traces of their own.
 
   ## The time window
 
@@ -76,24 +79,41 @@ defmodule Alternera.Proxy.ExchangeTrace do
 
   @doc """
   The query for the members of `trace_id` within `window`, oldest first, at
-  most `limit` rows. Read it with the tenant and an actor.
+  most `limit` rows, with those of `correlation_id` when it is not nil.
+  Read it with the tenant and an actor.
   """
-  @spec members_query(String.t(), String.t(), window(), pos_integer()) :: Ash.Query.t()
-  def members_query(tenant_id, trace_id, {from, to}, limit) do
-    HttpExchange
-    |> Ash.Query.filter(
+  @spec members_query(String.t(), String.t(), window(), pos_integer(), String.t() | nil) ::
+          Ash.Query.t()
+  def members_query(tenant_id, trace_id, window, limit, correlation_id \\ nil) do
+    tenant_id
+    |> member_filter(trace_id, window, correlation_id)
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.Query.limit(limit)
+  end
+
+  defp member_filter(tenant_id, trace_id, {from, to}, nil) do
+    Ash.Query.filter(
+      HttpExchange,
       tenant_id == ^tenant_id and (trace_id == ^trace_id or id == ^trace_id) and id >= ^from and
         id <= ^to
     )
-    |> Ash.Query.sort(id: :asc)
-    |> Ash.Query.limit(limit)
+  end
+
+  defp member_filter(tenant_id, trace_id, {from, to}, correlation_id) do
+    Ash.Query.filter(
+      HttpExchange,
+      tenant_id == ^tenant_id and
+        (trace_id == ^trace_id or id == ^trace_id or correlation_id == ^correlation_id) and
+        id >= ^from and id <= ^to
+    )
   end
 
   @doc """
   The members of `trace_id` within #{@window_minutes} minutes of the
   exchange `opts[:around]` (required), oldest first: `{:ok, %{rows:, more?:}}`,
   with `more?` true when there are more than `opts[:limit]` (default
-  `limit/0`). `opts[:select]` narrows the columns read.
+  `limit/0`). `opts[:select]` narrows the columns read, and
+  `opts[:correlation_id]` adds the exchanges that share that value.
   """
   @spec members(String.t(), String.t(), keyword()) ::
           {:ok, %{rows: [map()], more?: boolean()}} | {:error, term()}
@@ -102,7 +122,7 @@ defmodule Alternera.Proxy.ExchangeTrace do
 
     with {:ok, window} <- window_of(opts) do
       tenant_id
-      |> members_query(trace_id, window, limit + 1)
+      |> members_query(trace_id, window, limit + 1, Keyword.get(opts, :correlation_id))
       |> maybe_select(Keyword.get(opts, :select))
       |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
       |> case do
@@ -141,17 +161,15 @@ defmodule Alternera.Proxy.ExchangeTrace do
   @doc """
   How many exchanges the trace has within #{@window_minutes} minutes of the
   exchange `opts[:around]` (required), for the expanded row's
-  "N exchanges". A failed count is logged and answers 0.
+  "N exchanges", with those of `opts[:correlation_id]` as `members/3` has
+  them. A failed count is logged and answers 0.
   """
   @spec count(String.t(), String.t(), keyword()) :: non_neg_integer()
   def count(tenant_id, trace_id, opts) do
-    with {:ok, {from, to}} <- window_of(opts),
+    with {:ok, window} <- window_of(opts),
          {:ok, count} <-
-           HttpExchange
-           |> Ash.Query.filter(
-             tenant_id == ^tenant_id and (trace_id == ^trace_id or id == ^trace_id) and
-               id >= ^from and id <= ^to
-           )
+           tenant_id
+           |> member_filter(trace_id, window, Keyword.get(opts, :correlation_id))
            |> Ash.count(actor: SystemActor.new(), tenant: tenant_id) do
       count
     else

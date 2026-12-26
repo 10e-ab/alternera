@@ -337,6 +337,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
             # The trace, when it is not this exchange's own id
             # (`Proxy.TraceContext`); nil is left out of the insert.
             |> Map.put(:trace_id, Map.get(prepared_request, :trace_id))
+            # The tenant's correlation header's value
+            # (`Proxy.CorrelationHeader`), read by the caller; nil when none.
+            |> Map.put(:correlation_id, Map.get(prepared_request, :correlation_id))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -427,6 +430,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
       trace_id: Map.get(prepared_request, :trace_id),
+      correlation_id: Map.get(prepared_request, :correlation_id),
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       client_id: prepared_request.client_id,
@@ -1534,6 +1538,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
       trace_id: Map.get(prepared_request, :trace_id),
+      # The correlation header's value (`Proxy.CorrelationHeader`).
+      correlation_id: Map.get(prepared_request, :correlation_id),
       # Traffic direction (feature 026): reverse-ingress traffic threads
       # :reverse + the site id via prepared_request; legacy/forward
       # builders omit both keys and default to :forward / nil.
@@ -1620,6 +1626,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
       trace_id: Map.get(prepared_request, :trace_id),
+      # The correlation header's value (`Proxy.CorrelationHeader`).
+      correlation_id: Map.get(prepared_request, :correlation_id),
       # Traffic direction (feature 026) — same threading as
       # build_exchange_attrs/6 so failure rows attribute reverse traffic.
       direction: Map.get(prepared_request, :direction, :forward),

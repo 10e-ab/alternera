@@ -141,7 +141,8 @@ defmodule Alternera.Mcp.SettingsTools do
       Fields: recording_mode ("record_all" or "record_selected"),
       database_outage_policy ("hold", "pass" or "refuse"), recorded_hosts (array),
       ignored_hosts (array), save_large_payload_to_file_domains (array),
-      websocket_close_on_recording_stop (boolean), pipeline_calls_send_traceparent (boolean).
+      websocket_close_on_recording_stop (boolean), pipeline_calls_send_traceparent (boolean),
+      correlation_header (string, null for none).
       """
 
       argument :recording_mode, :atom do
@@ -172,6 +173,10 @@ defmodule Alternera.Mcp.SettingsTools do
 
       argument :pipeline_calls_send_traceparent, :boolean do
         description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. This setting leaves the client's forwarded request alone; a reverse site's own Send traceparent covers that. Off by default."
+      end
+
+      argument :correlation_header, :string do
+        description "Request header whose value ties an inbound request to its backend calls, such as x-correlation-id; recorded as correlation_id. Null for none"
       end
 
       run fn input, context ->

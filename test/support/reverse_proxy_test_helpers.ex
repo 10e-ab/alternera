@@ -207,6 +207,18 @@ defmodule Alternera.ReverseProxyTestHelpers do
     set_tenant_reverse_proxy!(tenant, true)
   end
 
+  @doc "Names the tenant's correlation header and synchronizes the SettingsCache."
+  def set_correlation_header!(tenant, name) do
+    updated =
+      Alternera.Accounts.Tenant
+      |> Ash.get!(tenant.id, authorize?: false)
+      |> Ash.Changeset.for_update(:update_recording, %{correlation_header: name})
+      |> Ash.update!(authorize?: false)
+
+    Alternera.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    updated
+  end
+
   @doc """
   Flips the tenant-level `reverse_proxy_enabled` setting through the
   `:update_reverse_proxy` action and synchronizes the SettingsCache.
@@ -865,24 +877,27 @@ defmodule Alternera.ReverseProxyTestHelpers do
   The recorded exchange of `tenant_id` whose URL ends in `path`, once the
   recorder has written it: its status, its request headers as forwarded,
   the head before the pipelines (`original_request`, nil when none changed
-  it) and the forwarding headers the site dropped
-  (`dropped_request_headers`).
+  it), the forwarding headers the site dropped (`dropped_request_headers`),
+  its id and its `correlation_id`.
   """
   def await_recorded_exchange(tenant_id, path, attempts \\ 250) do
     result =
       Alternera.TrafficRepo.query(
-        "SELECT status_code, request_headers, original_request, dropped_request_headers " <>
+        "SELECT status_code, request_headers, original_request, dropped_request_headers, " <>
+          "id::text, correlation_id " <>
           "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2 AND status_code IS NOT NULL",
         [Ecto.UUID.dump!(tenant_id), "%" <> path]
       )
 
     case result do
-      {:ok, %{rows: [[status, headers, original, dropped]]}} ->
+      {:ok, %{rows: [[status, headers, original, dropped, id, correlation_id]]}} ->
         %{
           status: status,
           request_headers: headers,
           original_request: original,
-          dropped_request_headers: dropped
+          dropped_request_headers: dropped,
+          id: id,
+          correlation_id: correlation_id
         }
 
       _ when attempts > 0 ->

@@ -78,6 +78,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   alias Alternera.Plugin.Body
   alias Alternera.Plugin.Provisional.Source
   alias Alternera.Proxy.BodyTee
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.CredentialRedaction
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.ForwardedTarget
@@ -1059,8 +1060,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
       # completed row, which carries the body, is what satisfies it.
       request_body_preview: nil,
       direction: Map.get(ctx, :direction, :forward),
-      # The live Trace filter matches a pending row too.
-      trace_id: trace_id(acc, ctx)
+      # The live Trace and Correlation filters match a pending row too.
+      trace_id: trace_id(acc, ctx),
+      correlation_id: correlation_id(acc, ctx, regular, scope)
     }
 
     # The head as the steps left it, with their secret references as the
@@ -1881,6 +1883,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
       # exchange that caused it, or adopted from the client's `traceparent`
       # (`Proxy.TraceContext`). From the ctx or the accumulator (`trace_id/2`).
       |> maybe_put(:trace_id, trace_id(acc, ctx))
+      # The tenant's correlation header's value, from the head as forwarded
+      # (`Proxy.CorrelationHeader`); nil when redacted.
+      |> maybe_put(:correlation_id, correlation_id(acc, ctx, regular, scope))
       # The head as the client sent it, when a pipeline changed it
       # (`Proxy.OriginalRequest`); its headers and its URL's query redacted
       # as the forwarded ones are above.
@@ -2193,6 +2198,17 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # The exchange's trace when it is not its own id: the HTTP/1.1 door stamps
   # it on the ctx, the HTTP/2 door on the stream's accumulator.
   defp trace_id(%Accumulator{trace_id: trace_id}, ctx), do: Map.get(ctx, :trace_id) || trace_id
+
+  # The value of the tenant's correlation header on the forwarded request.
+  # A site that adds the header does so on the wire, after this head was
+  # taken: the codec's ctx says it does (`sends_correlation_id`), and the
+  # value is then the exchange's id.
+  defp correlation_id(acc, ctx, headers, scope) do
+    CorrelationHeader.for_recording(headers, Map.get(ctx, :tenant_id), scope,
+      exchange_id: acc.record_id,
+      sends?: Map.get(ctx, :sends_correlation_id) == true
+    )
+  end
 
   # The trace for a log line's metadata: 32 hex, the exchange's own id when
   # it stores none (`Proxy.TraceContext`).

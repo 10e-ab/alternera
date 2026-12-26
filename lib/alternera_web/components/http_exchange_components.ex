@@ -17,6 +17,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias Alternera.Pipelines.DeletedNames
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Revisions
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.Streaming.Termination
@@ -1127,6 +1128,14 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               id={"#{@dom_id_prefix}copy-reverse-site-id-#{@full_exchange.id}"}
               copy
               monospace
+            />
+
+            <.correlation_id_row
+              :if={Map.get(@full_exchange, :correlation_id)}
+              exchange={@full_exchange}
+              masking_enabled={@masking_enabled}
+              mask_headers={@mask_headers}
+              dom_id_prefix={@dom_id_prefix}
             />
 
             <.connection_info
@@ -4190,6 +4199,45 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
     |> Calendar.strftime("%Y-%m-%dT%H:%M")
   end
 
+  # The value of the tenant's correlation header on the exchange
+  # (`Proxy.CorrelationHeader`), masked, and without a copy button, where the
+  # viewer sees that header masked.
+  attr :exchange, :map, required: true
+  attr :masking_enabled, :boolean, required: true
+  attr :mask_headers, :list, required: true
+  attr :dom_id_prefix, :string, required: true
+
+  defp correlation_id_row(assigns) do
+    headers = Map.get(assigns.exchange, :request_headers)
+
+    masked =
+      if is_map(headers) and not is_struct(headers),
+        do:
+          mask_sensitive_data_with_list(
+            headers,
+            assigns.masking_enabled,
+            assigns.mask_headers,
+            :headers
+          )
+
+    assigns =
+      assign(
+        assigns,
+        :value,
+        CorrelationHeader.mask(assigns.exchange.correlation_id, headers, masked)
+      )
+
+    ~H"""
+    <.details_field
+      label="Correlation ID"
+      value={@value}
+      id={"#{@dom_id_prefix}copy-correlation-id-#{@exchange.id}"}
+      copy={not masked_value?(@value)}
+      monospace
+    />
+    """
+  end
+
   # Whether the expanded exchange's trace panel is worth showing: the trace
   # was read (`put_trace/2`) and is either stored on the row or has more
   # members than the row itself. A lone exchange's trace id is its own id.
@@ -4501,6 +4549,13 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       <span>{datetime_cell_text(@span.from, @timezone)}</span>
       – <span>{datetime_cell_text(@span.to, @timezone)}</span>
       <span>({format_us(@span.us)})</span>
+    </p>
+    <p
+      :if={Map.get(@modal, :correlation_id)}
+      id={@dom_prefix <> "trace-modal-correlation"}
+      class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+    >
+      Includes the exchanges with the same correlation ID.
     </p>
     """
   end

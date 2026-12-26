@@ -1046,6 +1046,8 @@ defmodule AlterneraWeb.TestController do
       # The trace as stored (nil: the row's own id is its trace), and as the
       # 32 hex a backend's logs show (`Proxy.TraceContext`).
       trace_id: ex.trace_id,
+      # The tenant's correlation header's value, if the request had one.
+      correlation_id: ex.correlation_id,
       effective_trace_id: ex |> TraceContext.effective() |> TraceContext.to_hex(),
       # What happened to the exchange (`Proxy.ExchangeMetadata`): the parts a
       # step wrote a secret into, how its bodies went, its test's kind.

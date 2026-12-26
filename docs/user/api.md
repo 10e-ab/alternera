@@ -510,6 +510,11 @@ Each exchange carries `trace_id`, the trace it stores (`null` when the
 trace is its own id), and `effective_trace_id`, its trace as 32 digits
 either way.
 
+`correlation_id` lists the exchanges with one value of the tenant's
+correlation header ([correlation IDs](recording.md#correlation-ids)),
+given whole. Each exchange carries `correlation_id`, `null` when it
+recorded none.
+
 ### Resources [pro]
 
 The records of [resources](resources.md) are served under

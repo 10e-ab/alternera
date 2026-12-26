@@ -219,7 +219,8 @@ defmodule Alternera.ExportImport.TenantResources do
   @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
 
   @site_fields ~w(enabled upstream_scheme upstream_host upstream_port host_header_policy
-                  forward_headers send_traceparent send_request_start send_server_timing
+                  forward_headers send_traceparent send_correlation_id send_request_start
+                  send_server_timing
                   max_concurrent_connections upstream_pool_size upstream_http2_connections
                   client_certificate client_ca_pem key_exchange_client
                   key_exchange_client_report_only sign_in sign_in_methods api_key_header

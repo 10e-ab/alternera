@@ -81,7 +81,11 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
   # The members of the exchange's trace, counted as an expanded row counts
   # them (`ExchangeTrace.count/3` logs a failed count and answers 0).
   defp trace_count(exchange, tenant_id),
-    do: ExchangeTrace.count(tenant_id, TraceContext.effective(exchange), around: exchange.id)
+    do:
+      ExchangeTrace.count(tenant_id, TraceContext.effective(exchange),
+        around: exchange.id,
+        correlation_id: Map.get(exchange, :correlation_id)
+      )
 
   @impl AlterneraWeb.Workbench.Item
   def title(%{exchange: exchange}) do

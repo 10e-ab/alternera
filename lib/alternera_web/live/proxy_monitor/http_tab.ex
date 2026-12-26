@@ -1372,14 +1372,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # "Show all N in the table" in the footer of the trace modal of a trace
-  # over the limit: the modal closes and the table is filtered to the
-  # trace's members, under the "Trace" chip, the other filters reset. The
+  # The button in the footer of the trace modal of a trace over the limit
+  # (`TraceMembers.table_label/1`): the modal closes and the table is
+  # filtered as `TraceMembers.table_filter/3` says, the other filters reset. The
   # one place the trace leaves the table as it was, and only on that click.
   # The value is kept as 32 hex, the form the URL carries.
   def handle_event("show_trace", %{"trace" => trace}, socket) do
     case TraceContext.from_input(trace) do
       {:ok, trace_id} ->
+        modal = socket.assigns.trace_modal
         socket = dismiss_trace_modal(socket)
         RowExpansion.notify(@expanded_param, MapSet.new())
 
@@ -1390,7 +1391,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
           |> assign(:last_expanded_exchange_id, nil)
           |> assign(:filter_ref, nil)
           |> apply_filters_immediately(
-            Map.put(default_filters(), "trace_id", TraceContext.to_hex(trace_id))
+            Map.merge(
+              default_filters(),
+              TraceMembers.table_filter(modal, trace_id, socket.assigns)
+            )
           )
 
         {:noreply, socket}
@@ -1460,6 +1464,18 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
         {:noreply, socket}
     end
+  end
+
+  # The "Correlation" chip's remove button, likewise.
+  def handle_event("remove_correlation_filter", _params, socket) do
+    filters = Map.put(socket.assigns.filters, "correlation_id", "")
+
+    socket =
+      socket
+      |> assign(:filter_ref, nil)
+      |> apply_filters_immediately(filters)
+
+    {:noreply, socket}
   end
 
   # The "Trace" chip's remove button: that filter goes, the others stay.
@@ -1702,6 +1718,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # One trace's exchanges (feature 054): set by an expanded exchange's
       # trace panel and the URL, shown as a removable chip like the above.
       "trace_id" => "",
+      # The exchanges with one value of the tenant's correlation header: set
+      # by the URL and by the trace modal's footer, a chip likewise.
+      "correlation_id" => "",
       "row_limit" => "500"
     }
   end
@@ -1954,6 +1973,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # Streaming codecs stamp the direction on the pending broadcast; the
       # legacy CONNECT-failure broadcast doesn't (it is forward-only).
       direction: Map.get(request, :direction, :forward),
+      # The Trace and Correlation filters match on them.
+      trace_id: Map.get(request, :trace_id),
+      correlation_id: Map.get(request, :correlation_id),
       expanded: false
     }
   end
@@ -2068,12 +2090,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # header, query-param or body filter would admit a live row on the strength
   # of a value the screen hides. Only the copy used for matching is masked;
   # the row that is streamed is the one received. Rows are masked only while
-  # a content filter is set.
+  # a content filter, or the Correlation filter, is set.
   defp live_row_passes_filters?(socket, exchange, window) do
     filters_lc = socket.assigns.filters_lowercase
 
     exchange =
-      if content_filtered?(filters_lc) do
+      if content_filtered?(filters_lc) or
+           socket.assigns.filters["correlation_id"] not in [nil, ""] do
         MaskedSearch.mask_for_matching(exchange, MaskedSearch.config(socket.assigns.search_scope))
       else
         exchange
@@ -2129,7 +2152,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     exchange_id_matches?(exchange, filters["id"]) and
       exchange_connection_id_matches?(exchange, filters["connection_id"]) and
       exchange_parent_matches?(exchange, filters["parent_exchange_id"]) and
-      exchange_trace_matches?(exchange, filters["trace_id"])
+      exchange_trace_matches?(exchange, filters["trace_id"]) and
+      exchange_correlation_matches?(exchange, filters["correlation_id"])
   end
 
   defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
@@ -2175,6 +2199,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       :error -> false
     end
   end
+
+  # The live twin of `QueryBuilder.apply_correlation_filter/2`. A row whose
+  # correlation header is masked holds "" here (`MaskedSearch.mask_for_matching/2`).
+  defp exchange_correlation_matches?(_exchange, value) when value in [nil, ""], do: true
+
+  defp exchange_correlation_matches?(exchange, value),
+    do: Map.get(exchange, :correlation_id) == value
 
   defp exchange_trace(exchange) do
     normalize_uuid(Map.get(exchange, :trace_id)) || normalize_uuid(Map.get(exchange, :id))
@@ -3120,25 +3151,40 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # The "Correlation" chip's label: the value, cut to what a chip holds; its
+  # title has the whole of it.
+  defp correlation_chip_label(value) do
+    if String.length(value) > 40, do: String.slice(value, 0, 40) <> "…", else: value
+  end
+
   # The trace panel of the expanded row (feature 054): `:trace_count`. Read
   # here, when a row is expanded, like the call count, never per table row,
   # and as little as the answer needs:
   #
-  #   * an exchange that stores no trace and made no calls is a trace of one
-  #     (its own id, which nothing else records under): nothing is read;
+  #   * an exchange that stores no trace, no correlation id and made no calls
+  #     is a trace of one (its own id, which nothing else records under):
+  #     nothing is read;
   #   * otherwise one indexed count, within 60 minutes either side of the
   #     exchange (`ExchangeTrace.count/3`).
   #
   # The members are read only when the panel's "Show trace" opens the
   # modal (`open_trace_modal`), one read per opening, in the same window.
   defp put_trace(exchange, tenant_id) when is_binary(tenant_id) do
-    case {Map.get(exchange, :trace_id), Map.get(exchange, :call_count, 0)} do
-      {nil, 0} ->
+    correlation_id = Map.get(exchange, :correlation_id)
+
+    case {Map.get(exchange, :trace_id), correlation_id, Map.get(exchange, :call_count, 0)} do
+      {nil, nil, 0} ->
         Map.put(exchange, :trace_count, 1)
 
       _traced ->
         trace_id = TraceContext.effective(exchange)
-        count = ExchangeTrace.count(tenant_id, trace_id, around: exchange.id)
+
+        count =
+          ExchangeTrace.count(tenant_id, trace_id,
+            around: exchange.id,
+            correlation_id: correlation_id
+          )
+
         Map.put(exchange, :trace_count, count)
     end
   end
@@ -3231,7 +3277,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # "Show all N in the table" and a member's Open filter the table from the
+  # The footer button (`TraceMembers.table_label/1`) and a member's Open filter the table from the
   # trace modal and close it: `trace` leaves the URL first, so the patches
   # that follow (the expansion's, the filter's) no longer carry it.
   defp dismiss_trace_modal(%{assigns: %{trace_modal: nil}} = socket), do: socket
@@ -3506,6 +3552,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # Feature 054: the trace, when it is not the exchange's own id — the
       # live Trace filter matches on it (`Proxy.TraceContext`).
       :trace_id,
+      # The live Correlation filter matches on it (`Proxy.CorrelationHeader`).
+      :correlation_id,
       # The exchange's recorded facts (ExchangeMetadata): the detail's
       # Metadata field and the test badge's kind.
       :metadata
@@ -3557,6 +3605,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
     |> QueryBuilder.apply_parent_exchange_filter(filters["parent_exchange_id"])
     |> QueryBuilder.apply_trace_filter(filters["trace_id"])
+    |> QueryBuilder.apply_correlation_filter(filters["correlation_id"])
   end
 
   defp apply_tenant_context(query, nil), do: query

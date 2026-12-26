@@ -465,6 +465,12 @@
         />
         <%!-- The "Trace" filter, likewise. --%>
         <input type="hidden" name="filters[trace_id]" value={@filters["trace_id"] || ""} />
+        <%!-- The "Correlation" filter, likewise. --%>
+        <input
+          type="hidden"
+          name="filters[correlation_id]"
+          value={@filters["correlation_id"] || ""}
+        />
 
         <%!-- Time Range: two of the grid's columns, as one at xl (eight
               of them) leaves the select too narrow for "Last 1 hour". --%>
@@ -610,6 +616,32 @@
       id="remove-trace-filter"
       aria-label="Remove the Trace filter"
       phx-click="remove_trace_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
+  <%!-- The "Correlation" filter: the exchanges with one value of the
+        tenant's correlation header, set by the trace modal's footer or the
+        URL. --%>
+  <div
+    :if={(@filters["correlation_id"] || "") != ""}
+    id="correlation-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["correlation_id"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Correlation
+      <code class="font-mono">{correlation_chip_label(@filters["correlation_id"])}</code>
+    </span>
+    <button
+      type="button"
+      id="remove-correlation-filter"
+      aria-label="Remove the Correlation filter"
+      phx-click="remove_correlation_filter"
       phx-target={@myself}
       class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
     >
@@ -769,7 +801,7 @@
         class="alternera-btn alternera-btn-primary w-full sm:w-auto"
       >
         <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" />
-        Show all {@trace_modal.count} in the table
+        {TraceMembers.table_label(@trace_modal)}
       </button>
       <button
         type="button"
