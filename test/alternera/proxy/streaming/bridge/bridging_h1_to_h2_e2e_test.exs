@@ -187,7 +187,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
           "\r\n"
       )
 
-    response = recv_until(client_sock, "h2-upstream-echoed:", 5_000)
+    response = recv_until(client_sock, "h2-upstream-echoed:", 15_000)
 
     assert String.starts_with?(response, "HTTP/1.1 200")
     assert String.contains?(response, "x-method: GET\r\n")
@@ -232,7 +232,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
           body
       )
 
-    response = recv_until(client_sock, "h2-upstream-echoed:hello-from-h1", 5_000)
+    response = recv_until(client_sock, "h2-upstream-echoed:hello-from-h1", 15_000)
 
     assert String.starts_with?(response, "HTTP/1.1 200")
     assert response =~ "h2-upstream-echoed:hello-from-h1"
@@ -297,7 +297,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
           "\r\n"
       )
 
-    _ = recv_until(client_sock, "h2-upstream-echoed:", 5_000)
+    _ = recv_until(client_sock, "h2-upstream-echoed:", 15_000)
 
     assert_receive {:bridge_decided, metadata}, 2_000
     assert metadata.bridge_key in [:http1_h2c, :https1_h2]

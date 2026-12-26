@@ -26,8 +26,14 @@ defmodule Alternera.Pipelines.TestRun do
     * `upstream` — the upstream's answer as it sent it, nil when the
       exchange never reached it: a map with a recorded exchange's fields
       (`status_code`, `response_headers`, the response body columns);
+      or a function that is given the request the pipelines forwarded and
+      answers with such a map or nil;
     * `calls` — the call stubs, each such a map with `pipeline_id`,
       `step_id` and `ordinal` (0 for the step's first call);
+    * `call_answers` — in place of `calls`, a function that answers a call
+      by what it is, whichever step makes it (`Testing.RecordedAnswers`);
+    * `alone?` — true to run the owner alone, not the tenant's other
+      pipelines before or after it. The ones it calls are still found;
     * `seed` — `[%{store, key, value, age_ms, ttl_ms}]`, the private store
       before the run;
     * `expectations` — compared by `TestRun.Compare` (nil: none);
@@ -58,6 +64,7 @@ defmodule Alternera.Pipelines.TestRun do
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Constructs.Async
   alias Alternera.Pipelines.Evaluator
+  alias Alternera.Pipelines.Matcher
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.StepWatchdog
   alias Alternera.Pipelines.Store
@@ -239,6 +246,7 @@ defmodule Alternera.Pipelines.TestRun do
       request =
         test.input
         |> request(tenant_id, scoped, outputs, targets)
+        |> Map.put(:pipeline_call_answers, Map.get(test, :call_answers))
         |> with_call_context(test)
 
       # The phase checks get no request: the pipelines carry the ones their
@@ -307,9 +315,16 @@ defmodule Alternera.Pipelines.TestRun do
   # test only the owner's caller (`CallHarness`), which every request
   # matches. The pipelines it may call stay the tenant's (`request/5`).
   defp cascade(test, tenant_id, enabled, owner) do
-    if call?(test),
-      do: [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)],
-      else: enabled
+    cond do
+      call?(test) ->
+        [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)]
+
+      Map.get(test, :alone?) == true ->
+        Enum.filter(enabled, &(to_string(id_of(&1)) == to_string(test.owner_id)))
+
+      true ->
+        enabled
+    end
   end
 
   # A call test's owner, prepared once for the run: the caller runs it, and
@@ -542,6 +557,14 @@ defmodule Alternera.Pipelines.TestRun do
     end
   end
 
+  @doc """
+  Whether `pipeline`'s conditions match `input`, a test's request, as a run
+  of it would find. Its host pattern is not asked.
+  """
+  @spec conditions_match?(map(), map(), String.t()) :: boolean()
+  def conditions_match?(pipeline, input, tenant_id),
+    do: Matcher.conditions_match?(pipeline, request(input, tenant_id, nil, %{}, %{}))
+
   # The request as a door hands it to the cascade, with the run's own
   # token, as a dry run on the run's private store whose outside steps the
   # stubs answer. The pipelines it may call are the ones given.
@@ -687,7 +710,7 @@ defmodule Alternera.Pipelines.TestRun do
           body: body
         }
 
-        case Map.get(test, :upstream) do
+        case upstream_stub(test, forwarded) do
           nil ->
             %{
               error: %{reason: :no_stub_for_upstream},
@@ -717,6 +740,13 @@ defmodule Alternera.Pipelines.TestRun do
         end
     end
     |> Map.put(:request_body_us, request_body_us)
+  end
+
+  defp upstream_stub(test, forwarded) do
+    case Map.get(test, :upstream) do
+      answer when is_function(answer, 1) -> answer.(forwarded)
+      stub -> stub
+    end
   end
 
   # The URL of `request`'s parts, its port left out only when it is its
@@ -979,7 +1009,11 @@ defmodule Alternera.Pipelines.TestRun do
 
   # The outcome: an error the run met, the owner not among the pipelines
   # that ran, another pipeline's answer before the owner's turn, else the
-  # comparison with the expectations.
+  # comparison with the expectations. An owner that runs alone and did not
+  # match is why there was no answer.
+  defp judged(%{error: %{reason: :no_stub_for_upstream}} = run, %{alone?: true} = test, []),
+    do: not_reached(Map.put(run, :stop, nil), test, to_string(test.owner_id), observed(run))
+
   defp judged(%{error: detail} = run, _test, _applied),
     do: Map.merge(error(detail), %{observed: observed(run)})
 
@@ -1095,7 +1129,6 @@ defmodule Alternera.Pipelines.TestRun do
   end
 
   defp failing_condition_of(owner, request) do
-    alias Alternera.Pipelines.Matcher
     alias Alternera.Pipelines.Private
 
     cond do

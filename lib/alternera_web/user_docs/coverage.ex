@@ -1391,6 +1391,12 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :pipeline_tests,
       "pipelines_live/tests_panel.ex"
     ),
+    workbench_section.(
+      :section_flow_comparison,
+      "Workbench tab: a recorded request compared with a pipeline",
+      :flow_comparison,
+      "flow_compare_item.ex"
+    ),
     # A Workbench item's sub-tab: the tab-bar scan reads `live/` only, so
     # it is listed here by hand, as a section.
     workbench_section.(

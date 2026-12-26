@@ -114,6 +114,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
     "pipeline-test" => :pipelines,
     "pipeline-trigger" => :pipelines,
     "release-compare" => :pipelines,
+    "flow-compare" => :pipelines,
     "schema" => :pipelines,
     "schema-history" => :pipelines,
     "example" => :pipelines,

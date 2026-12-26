@@ -30,6 +30,9 @@ defmodule AlterneraWeb.Workbench do
   (`Workbench.ReplayItem`),
   and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
   each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`),
+  a recorded request compared with a pipeline's run of it,
+  `"flow-compare:<exchange id>"`, or with `:<pipeline id>` after it to name the
+  pipeline (`Workbench.FlowCompareItem`),
   and a client's editor, `"client:<tenant id>:<client id>"` or
   `"client:<tenant id>:new"` (`Workbench.ClientItem`), and a reverse
   site's editor, `"reverse-site:<tenant id>:<site id>"` or
@@ -73,6 +76,7 @@ defmodule AlterneraWeb.Workbench do
   alias AlterneraWeb.Workbench.ClientItem
   alias AlterneraWeb.Workbench.ExampleItem
   alias AlterneraWeb.Workbench.ExchangeItem
+  alias AlterneraWeb.Workbench.FlowCompareItem
   alias AlterneraWeb.Workbench.PipelineExecutionsItem
   alias AlterneraWeb.Workbench.PipelineFlowItem
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
@@ -313,6 +317,7 @@ defmodule AlterneraWeb.Workbench do
           PipelineTestEditorItem,
           ReplayItem,
           ReleaseCompareItem,
+          FlowCompareItem,
           ClientItem,
           ReverseSiteItem,
           TriggerItem,
