@@ -656,6 +656,7 @@ defmodule Alternera.Assistant.PageContext do
     "exchange" => {"exchange ~s", :exchange},
     "pipeline-executions" => {"the pipeline executions of exchange ~s", :exchange},
     "flow-compare" => {"exchange ~s compared with a pipeline's run of it", :exchange},
+    "flow-compare-many" => {"many recorded requests compared with a pipeline (~s)", nil},
     "test-execution" => {"test execution ~s", nil},
     "release-compare" => {"a comparison of pipeline sets (~s)", nil},
     "client" => {"a client's editor (~s)", nil},

@@ -73,8 +73,12 @@ defmodule Alternera.Testing.FlowDiff do
           optional(atom()) => term()
         }
 
-  @typedoc "One backend call: the exchanges paired, and how they compare."
+  @typedoc """
+  One backend call: the exchanges paired, and how they compare. `endpoint` is
+  what the keys of its differences start with.
+  """
   @type call :: %{
+          endpoint: String.t(),
           old: map() | nil,
           new: map() | nil,
           match: CallPairing.match(),
@@ -260,17 +264,25 @@ defmodule Alternera.Testing.FlowDiff do
     old
     |> RequestDiffer.compare(new, opts)
     |> scoped(endpoint(old))
-    |> Map.merge(%{old: old_exchange, new: new_exchange, match: match})
+    |> Map.merge(%{
+      endpoint: endpoint(old),
+      old: old_exchange,
+      new: new_exchange,
+      match: match
+    })
   end
 
   defp unpaired(match, change, request, exchanges) do
+    endpoint = endpoint(request)
+
     Map.merge(
       %{
+        endpoint: endpoint,
         old: nil,
         new: nil,
         match: match,
         result: :different,
-        differences: [Difference.new(:call, endpoint(request), change)],
+        differences: [Difference.new(:call, endpoint, change)],
         not_comparable: []
       },
       Map.new(exchanges)

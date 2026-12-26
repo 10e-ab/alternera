@@ -13475,6 +13475,19 @@ is the text a dry run of Authorize or Pass client identity writes in place
 of a token. A forwarded request that the recording has no whole answer to
 leaves the pipeline without one: `unanswered` in the result says why.
 
+`Testing.FlowBatch` runs many requests through one pipeline. `requests/3` picks
+the newest exchanges of direction `:reverse` at the scheme, host and port of a
+given one that the pipeline's conditions match, however the URL spells them
+(the default port written out or not, the host in any case). It reads pages of
+50, from 30 days before the given exchange until 30 seconds ago
+(`ExchangeFlow.quiet_seconds/0`), and gives up after 2,000 (`more?`).
+`run/4` runs them four at a time and keeps only what the caller makes of each
+run; one that raises is logged and counts as not compared. `add_up/1` groups the
+findings by the difference's key, which holds no value but a status, so a
+difference that many requests share is one finding with a count. A request whose
+pipeline has a step no recording can answer is never counted as the same.
+Nothing is stored.
+
 `Workbench.FlowComparison` turns the result into rows. A difference in a
 body is masked by what masking does to the whole body: its value is shown
 only when the body comes through unchanged, or when the value is still in it

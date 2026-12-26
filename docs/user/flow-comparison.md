@@ -106,6 +106,29 @@ neither can a secret, which the run does not read. Values on the tenant's
 masking list are compared, but shown masked to those who see traffic
 masked.
 
+## Comparing many requests
+
+One request shows what to fix. Many show whether the pipeline is ready to
+take over.
+
+1. Compare one request with the pipeline, as above.
+2. Press **Compare more requests**. A second tab opens and runs the newest
+   recorded requests to the same host that match the pipeline's
+   conditions.
+3. Choose under **Requests** how many to run: the newest 20, 100 or 500.
+
+**What differs** lists each difference once, however many requests have
+it, with one example of the values and how many requests it was found in.
+Click a row's arrow for the requests. A field that differs in every
+request is often a time or a number that is new each time: add it to the
+tenant's [ignore rules](staleness.md#accepting-and-ignoring).
+
+**Requests** lists each request with its result. Click one to compare it
+in its own tab.
+
+The result is not stored. **Run again** reads the pipeline and the newest
+requests again.
+
 ## When a request is not compared
 
 - **More than one recorded request has this correlation id.** The backend

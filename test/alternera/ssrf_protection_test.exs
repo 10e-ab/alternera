@@ -553,17 +553,23 @@ defmodule Alternera.SsrfProtectionTest do
     end
 
     test "one timeout covers all the addresses together" do
+      # The first fails with most of the time left, so that a slow machine
+      # still gets to the second, which uses up what it was given.
       connect = fn address, timeout ->
         send(self(), {:dialed, address, timeout})
-        Process.sleep(60)
+        Process.sleep(if address == {192, 0, 2, 1}, do: 50, else: timeout + 1)
         {:error, :timeout}
       end
 
       assert {:error, :timeout} =
-               SsrfProtection.dial([{192, 0, 2, 1}, {192, 0, 2, 2}, {192, 0, 2, 3}], 100, connect)
+               SsrfProtection.dial(
+                 [{192, 0, 2, 1}, {192, 0, 2, 2}, {192, 0, 2, 3}],
+                 1_000,
+                 connect
+               )
 
-      assert_received {:dialed, {192, 0, 2, 1}, 100}
-      assert_received {:dialed, {192, 0, 2, 2}, second} when second <= 40
+      assert_received {:dialed, {192, 0, 2, 1}, 1_000}
+      assert_received {:dialed, {192, 0, 2, 2}, second} when second <= 950
       refute_received {:dialed, {192, 0, 2, 3}, _timeout}
     end
   end

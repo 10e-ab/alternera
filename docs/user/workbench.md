@@ -42,7 +42,8 @@ one you are on to bring its tabs back on screen.
 - A pipeline's flow, where the pipeline is edited, its executions and
   its version history, and a pipeline test ([pipelines](pipelines.md)).
 - [Replay](replay.md).
-- A recorded request [compared with a pipeline](flow-comparison.md).
+- A recorded request, or many of them,
+  [compared with a pipeline](flow-comparison.md).
 - The editors a tenant's other pages open: a schema
   ([pipeline schemas](pipeline-schemas.md)), a reverse site
   ([reverse proxy](reverse-proxy.md)), a client

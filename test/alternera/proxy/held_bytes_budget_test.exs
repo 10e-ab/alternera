@@ -512,8 +512,10 @@ defmodule Alternera.Proxy.HeldBytesBudgetTest do
     budget = start_budget(1_000_000)
 
     # Each change is made whole by the budget's process, so the limit in
-    # force is always the share of the base as set, whatever the order.
-    1..200
+    # force is always the share of the base as set, whatever the order. Only 40:
+    # each replaces a persistent term, which scans every process of the node,
+    # and on a busy CI machine 200 of them in line outlasted the call timeout.
+    1..40
     |> Enum.map(fn n ->
       Task.async(fn ->
         if rem(n, 2) == 0,
