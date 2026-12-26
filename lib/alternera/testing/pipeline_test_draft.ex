@@ -301,11 +301,12 @@ defmodule Alternera.Testing.PipelineTestDraft do
   `original` updated (its stubs replaced), refused when the test changed
   since it was read (`original.updated_at`). A test needs a name and at
   least one expectation. `{:ok, test}` (stubs loaded) or `{:error,
-  message}`, logged.
+  message}`, logged. A new test belongs to the request's draft
+  `request_draft_id` names (`Pipelines.RequestDraft`), when one does.
   """
-  @spec save(t(), String.t(), PipelineTest.t() | nil, term(), String.t()) ::
+  @spec save(t(), String.t(), PipelineTest.t() | nil, term(), String.t(), String.t() | nil) ::
           {:ok, PipelineTest.t()} | {:error, String.t()}
-  def save(draft, owner_id, original, actor, tenant_id) do
+  def save(draft, owner_id, original, actor, tenant_id, request_draft_id \\ nil) do
     opts = [actor: actor, tenant: tenant_id]
 
     with {:ok, attrs} <- attrs(draft, original),
@@ -315,7 +316,7 @@ defmodule Alternera.Testing.PipelineTestDraft do
 
       result =
         case original do
-          nil -> create(attrs, owner_id, stubs, opts)
+          nil -> create(attrs, {owner_id, request_draft_id}, stubs, opts)
           %PipelineTest{} -> update(original, attrs, stubs, opts)
         end
 
@@ -718,9 +719,13 @@ defmodule Alternera.Testing.PipelineTestDraft do
 
   # -- saving ----------------------------------------------------------------
 
-  defp create(attrs, owner_id, stubs, opts) do
+  defp create(attrs, {owner_id, request_draft_id}, stubs, opts) do
     attrs
-    |> Map.merge(%{pipeline_id: owner_id, stubs: Enum.map(stubs, &elem(&1, 1))})
+    |> Map.merge(%{
+      pipeline_id: owner_id,
+      request_draft_id: request_draft_id,
+      stubs: Enum.map(stubs, &elem(&1, 1))
+    })
     |> PipelineTest.create(Keyword.put(opts, :load, [:stubs]))
   end
 

@@ -35,6 +35,7 @@ defmodule Alternera.Pipelines do
 
   resources do
     resource Alternera.Pipelines.Pipeline
+    resource Alternera.Pipelines.RequestDraft
     resource Alternera.Pipelines.PipelineExecution
     resource Alternera.Pipelines.PipelineRelease
     resource Alternera.Pipelines.PipelineReleaseActivation

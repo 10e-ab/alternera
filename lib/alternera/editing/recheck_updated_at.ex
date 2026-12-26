@@ -22,7 +22,9 @@ defmodule Alternera.Editing.RecheckUpdatedAt do
   the update itself to fail on. Without the argument the changeset is
   untouched.
 
-  Option `validation:` is the validation module providing `stale_error/2`.
+  Option `validation:` is the validation module providing `stale_error/2`;
+  `read:` the read action the row is read with, when the resource's primary
+  one leaves some rows out.
   """
   use Ash.Resource.Change
 
@@ -35,19 +37,20 @@ defmodule Alternera.Editing.RecheckUpdatedAt do
 
     case Ash.Changeset.get_argument(changeset, :expected_updated_at) do
       %DateTime{} = expected ->
-        Ash.Changeset.before_action(changeset, &recheck(&1, expected, validation))
+        Ash.Changeset.before_action(changeset, &recheck(&1, expected, validation, opts[:read]))
 
       _ ->
         changeset
     end
   end
 
-  defp recheck(changeset, expected, validation) do
+  defp recheck(changeset, expected, validation, read) do
     resource = changeset.resource
     id = changeset.data.id
 
     query =
       resource
+      |> then(&if(read, do: Ash.Query.for_read(&1, read), else: &1))
       |> Ash.Query.filter(id == ^id)
       |> Ash.Query.lock(:for_update)
 

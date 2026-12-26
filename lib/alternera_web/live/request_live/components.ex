@@ -771,6 +771,10 @@ defmodule AlterneraWeb.RequestLive.Components do
     default: nil,
     doc: "a path to its link (the tenant added), for the pipeline; nil draws no link"
 
+  attr :drafts, :map,
+    default: %{},
+    doc: "pipeline ids to the request whose draft of it a link opens"
+
   attr :clear_event, :string, required: true
 
   def picture_selection(assigns) do
@@ -877,6 +881,7 @@ defmodule AlterneraWeb.RequestLive.Components do
               flow={@selection.flow}
               names={@names}
               href={@link}
+              drafts={@drafts}
             />
           </:item>
         </.alternera_detail_list>
@@ -967,6 +972,10 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :owner, :string, default: "request", doc: "what holds the flows, as its sentences say it"
   attr :unbuilt, :string, default: "New", doc: "the pill of a flow without a pipeline"
 
+  attr :drafts, :map,
+    default: %{},
+    doc: "pipeline ids to the request whose draft of it a link opens"
+
   attr :confirm, :boolean,
     default: true,
     doc: "false when `remove_event` asks in a dialog of the page's own"
@@ -1044,6 +1053,7 @@ defmodule AlterneraWeb.RequestLive.Components do
                 flow={flow}
                 names={@pipeline_names}
                 href={@href}
+                drafts={@drafts}
               />
             </td>
             <td :if={@editable} class="text-right whitespace-nowrap">
@@ -1080,6 +1090,7 @@ defmodule AlterneraWeb.RequestLive.Components do
                 ends={ends}
                 pipeline_names={@pipeline_names}
                 href={@href}
+                drafts={@drafts}
               />
             </td>
           </tr>
@@ -1103,6 +1114,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :ends, :map, required: true
   attr :pipeline_names, :map, required: true
   attr :href, :any, default: nil
+  attr :drafts, :map, default: %{}
 
   defp flow_details(assigns) do
     ~H"""
@@ -1139,6 +1151,7 @@ defmodule AlterneraWeb.RequestLive.Components do
             flow={@flow}
             names={@pipeline_names}
             href={@href}
+            drafts={@drafts}
           />
         </:item>
       </.alternera_detail_list>
@@ -1197,11 +1210,16 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :flow, :map, required: true
   attr :names, :map, required: true, doc: "pipeline ids to names: the pipelines the user can see"
   attr :href, :any, default: nil, doc: "a path to its link (the tenant added); nil draws no link"
+  attr :drafts, :map, default: %{}, doc: "pipeline ids to the request whose draft is opened"
 
   # The pipeline that runs a built flow, by name, linked to it: a
   # Workbench tab with the Workbench on (`data-workbench-open`,
-  # `Workbench.PipelineFlowItem`), its flow page without.
+  # `Workbench.PipelineFlowItem`), its flow page without. From a request
+  # that holds a draft of it, the link opens that draft.
   defp pipeline_link(assigns) do
+    draft = assigns.drafts[assigns.flow["pipeline_id"]]
+    assigns = assign(assigns, :version, if(draft, do: [request_draft: draft], else: []))
+
     ~H"""
     <%= cond do %>
       <% not built?(@flow) -> %>
@@ -1209,10 +1227,10 @@ defmodule AlterneraWeb.RequestLive.Components do
       <% (name = @names[@flow["pipeline_id"]]) && @href -> %>
         <.link
           id={@id}
-          navigate={@href.(FlowComponents.flow_path(@flow["pipeline_id"]))}
-          data-workbench-open={FlowComponents.workbench_key(@flow["pipeline_id"])}
+          navigate={@href.(FlowComponents.flow_path(@flow["pipeline_id"], nil, @version))}
+          data-workbench-open={FlowComponents.workbench_key(@flow["pipeline_id"], nil, @version)}
           class="alternera-open-link"
-          title="Open the pipeline"
+          title={if @version == [], do: "Open the pipeline", else: "Open this request's draft of it"}
         >
           {name}
         </.link>

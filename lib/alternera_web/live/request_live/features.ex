@@ -27,6 +27,7 @@ defmodule AlterneraWeb.RequestLive.Features do
 
   alias Alternera.Intakes.ScenarioChanges
   alias AlterneraWeb.Components.AskAssistant
+  alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -447,6 +448,7 @@ defmodule AlterneraWeb.RequestLive.Features do
         <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
           <.scenario_row
             :for={entry <- feature.scenarios}
+            request_id={@request.id}
             entry={entry}
             open={MapSet.member?(@open, key(entry))}
             editable={@editable}
@@ -468,6 +470,7 @@ defmodule AlterneraWeb.RequestLive.Features do
         <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
           <.scenario_row
             :for={entry <- feature.scenarios}
+            request_id={@request.id}
             entry={entry}
             open={MapSet.member?(@open, key(entry))}
             editable={@editable}
@@ -518,6 +521,7 @@ defmodule AlterneraWeb.RequestLive.Features do
           >
             <.scenario_row
               :for={entry <- feature.scenarios}
+              request_id={@request.id}
               entry={entry}
               open={MapSet.member?(@open, key(entry))}
               editable={@editable}
@@ -578,6 +582,7 @@ defmodule AlterneraWeb.RequestLive.Features do
   # One scenario: its change mark, its proof mark and its sentence; opened,
   # how it is understood, why, and the tests that prove it.
   attr :entry, :map, required: true
+  attr :request_id, :string, required: true
   attr :open, :boolean, required: true
   attr :editable, :boolean, required: true
   attr :tenant_query, :map, required: true
@@ -784,9 +789,13 @@ defmodule AlterneraWeb.RequestLive.Features do
                     :if={test.name}
                     class="text-blue-600 dark:text-blue-400 hover:underline"
                     navigate={
-                      href(@tenant_query, "/pipelines/#{test.pipeline_id}/flow", %{
-                        "pipeline_test" => test.id
-                      })
+                      SystemsComponents.href(
+                        @tenant_query,
+                        FlowComponents.flow_path(test.pipeline_id, nil,
+                          test: test.id,
+                          request_draft: test[:request_draft_id] && @request_id
+                        )
+                      )
                     }
                   >
                     {test.name}

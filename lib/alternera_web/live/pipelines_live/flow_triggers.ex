@@ -20,6 +20,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
 
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.TriggersTab
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -83,10 +84,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
 
   @doc """
   Whether the flow shows the sheet: never for a pipeline not saved yet,
-  which a trigger cannot name.
+  which a trigger cannot name, nor for a request's draft, which none runs.
   """
   @spec offered?(map()) :: boolean()
-  def offered?(state), do: not FlowState.new?(state)
+  def offered?(state), do: not FlowState.new?(state) and not FlowRequestDraft.draft?(state)
 
   @doc "A row's next run as its viewer reads times, after `now`; nil when it has none."
   @spec next_run(row(), DateTime.t()) :: String.t() | nil

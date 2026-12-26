@@ -29,6 +29,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   alias AlterneraWeb.PipelinesLive.Editor.Layout
   alias AlterneraWeb.PipelinesLive.Editor.Panels
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.PipelineSideSections
 
   @doc """
@@ -712,7 +713,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           can_write={@can_write}
         />
         <.live_component
-          :if={@pipeline.id && not Private.private?(@given_pipeline)}
+          :if={
+            @pipeline.id && not Private.private?(@given_pipeline) &&
+              not FlowRequestDraft.draft?(@given_pipeline)
+          }
           module={ApiSection}
           id={ApiSection.editor_section_id(@dom_prefix, @pipeline.id)}
           prefix={@dom_prefix <> "pipeline-editor"}

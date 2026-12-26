@@ -89,7 +89,7 @@ defmodule Alternera.Editing.Participant do
 
     attribute :kind, :atom do
       allow_nil? false
-      constraints one_of: [:pipeline, :test, :api_definition, :review]
+      constraints one_of: [:pipeline, :test, :api_definition, :request_draft, :review]
       public? true
     end
 

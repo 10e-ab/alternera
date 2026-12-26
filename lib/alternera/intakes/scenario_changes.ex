@@ -603,7 +603,7 @@ defmodule Alternera.Intakes.ScenarioChanges do
   end
 
   defp choice_ids(%Intake{links: links} = request) when is_list(links),
-    do: Built.choice_ids(request.tenant_id, Submissions.resolve_links(request))
+    do: Built.choice_ids(request, Submissions.resolve_links(request))
 
   defp choice_ids(%Intake{} = request) do
     case Ash.load(request, :links, authorize?: false, tenant: request.tenant_id) do

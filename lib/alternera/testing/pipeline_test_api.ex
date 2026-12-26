@@ -1253,7 +1253,12 @@ defmodule Alternera.Testing.PipelineTestApi do
   end
 
   defp fetch(id, context, tenant_id) do
-    case Ash.get(PipelineTest, id, actor: context.actor, tenant: tenant_id, load: :stubs) do
+    case Ash.get(PipelineTest, id,
+           action: :any,
+           actor: context.actor,
+           tenant: tenant_id,
+           load: :stubs
+         ) do
       {:ok, test} -> {:ok, test}
       {:error, error} -> failed("read pipeline test #{id}", error)
     end

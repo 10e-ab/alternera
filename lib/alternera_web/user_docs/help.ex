@@ -55,6 +55,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     tasks: {"work", nil},
     building: {"work", "check-request"},
     request_plan: {"work", "plan"},
+    request_drafts: {"work", "draft"},
     request_work: {"work", "tasks"},
     request_build: {"work", "build"},
     entity_tasks: {"work", "tasks-on-a-system-and-a-person"},
