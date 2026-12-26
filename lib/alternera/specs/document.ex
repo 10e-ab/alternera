@@ -11,7 +11,7 @@ defmodule Alternera.Specs.Document do
     * `id`: the spec to update; without it a spec is created.
     * `name`, `summary`: as on the spec. `name` is needed to create; on an
       update a key that is left out leaves the value as it is.
-    * `headings`: a list, in order, of `%{name: …, scenarios: […]}`.
+    * `features`: a list, in order, of `%{name: …, scenarios: […]}`.
     * each scenario: `%{text: …}` with, optionally, `id`, `given` (a list),
       `when`, `then` (a list) and `question`.
     * `replace`: `true` when the document is the whole spec (see below).
@@ -22,16 +22,16 @@ defmodule Alternera.Specs.Document do
   one of the spec's refuses the document. A scenario without an id whose
   `text` is exactly an existing scenario's (one the document does not
   name by id) is that scenario, so sending the same draft twice does not
-  double it; any other is new. A matched scenario takes the heading and
+  double it; any other is new. A matched scenario takes the feature and
   place the document gives it; of its Given, When, Then and question only
   the keys the document carries change.
 
   ## What the document leaves out
 
-  By default nothing is removed: a heading of the spec that the document
+  By default nothing is removed: a feature of the spec that the document
   does not name stays, after the document's, and a scenario it does not
-  name stays under its heading, after the document's scenarios there.
-  With `replace: true` the document is the whole spec: the headings
+  name stays under its feature, after the document's scenarios there.
+  With `replace: true` the document is the whole spec: the features
   become exactly the document's and every scenario it does not name is
   deleted (with its test links). Links to systems, pipelines and API
   definitions are never touched here.
@@ -51,7 +51,7 @@ defmodule Alternera.Specs.Document do
         with {:ok, spec} <- spec(tenant_id, actor, document),
              {:ok, existing} <- Writing.under(spec, actor, nil),
              {:ok, plan} <- plan(document, existing),
-             {:ok, spec} <- Writing.put_headings(spec, actor, headings(document, spec)),
+             {:ok, spec} <- Writing.put_features(spec, actor, features(document, spec)),
              :ok <- Writing.each(plan.remove, &destroy(&1, actor)),
              :ok <- Writing.each(plan.rows, &row(&1, spec, actor)),
              :ok <- leftovers(spec, actor, plan) do
@@ -64,21 +64,21 @@ defmodule Alternera.Specs.Document do
   defp require_view({:ok, nil}), do: {:error, :not_found}
   defp require_view(result), do: result
 
-  # The document under atom keys, each scenario as `%{id, heading, position,
+  # The document under atom keys, each scenario as `%{id, feature, position,
   # attrs}` with only the parts it carries.
   defp parse(document) do
-    top = Writing.take(document, [:id, :name, :summary, :headings, :replace])
-    headings = Enum.map(List.wrap(top[:headings]), &heading/1)
+    top = Writing.take(document, [:id, :name, :summary, :features, :replace])
+    features = Enum.map(List.wrap(top[:features]), &feature/1)
 
-    case Enum.find_value(headings, &problem/1) do
+    case Enum.find_value(features, &problem/1) do
       nil ->
         {:ok,
          %{
            id: top[:id],
            attrs: Map.take(top, [:name, :summary]),
            replace: top[:replace] in [true, "true"],
-           names: Enum.map(headings, &String.trim(&1.name)),
-           rows: Enum.flat_map(headings, &rows/1)
+           names: Enum.map(features, &String.trim(&1.name)),
+           rows: Enum.flat_map(features, &rows/1)
          }}
 
       message ->
@@ -86,28 +86,28 @@ defmodule Alternera.Specs.Document do
     end
   end
 
-  # A heading may be given as its name alone: an empty heading.
-  defp heading(name) when is_binary(name), do: %{name: name, scenarios: []}
+  # A feature may be given as its name alone: an empty feature.
+  defp feature(name) when is_binary(name), do: %{name: name, scenarios: []}
 
-  defp heading(%{} = heading),
-    do: Map.merge(%{name: nil, scenarios: []}, Writing.take(heading, [:name, :scenarios]))
+  defp feature(%{} = feature),
+    do: Map.merge(%{name: nil, scenarios: []}, Writing.take(feature, [:name, :scenarios]))
 
-  defp heading(_other), do: %{name: nil, scenarios: []}
+  defp feature(_other), do: %{name: nil, scenarios: []}
 
   defp problem(%{name: name}) when not is_binary(name),
-    do: "Each heading of the document needs a name."
+    do: "Each feature of the document needs a name."
 
   defp problem(%{scenarios: scenarios}) when not is_list(scenarios),
-    do: "A heading's scenarios are a list."
+    do: "A feature's scenarios are a list."
 
   defp problem(%{scenarios: scenarios}),
     do: if(Enum.all?(scenarios, &is_map/1), do: nil, else: "A scenario is a map with its text.")
 
-  defp rows(heading) do
-    for {scenario, index} <- Enum.with_index(heading.scenarios) do
+  defp rows(feature) do
+    for {scenario, index} <- Enum.with_index(feature.scenarios) do
       %{
         id: Writing.take(scenario, [:id])[:id],
-        heading: String.trim(heading.name),
+        feature: String.trim(feature.name),
         position: index,
         attrs: Writing.take(scenario, @parts)
       }
@@ -115,7 +115,7 @@ defmodule Alternera.Specs.Document do
   end
 
   defp spec(tenant_id, actor, %{id: nil, attrs: attrs, names: names}),
-    do: Ash.create(Spec, Map.put(attrs, :headings, names), actor: actor, tenant: tenant_id)
+    do: Ash.create(Spec, Map.put(attrs, :features, names), actor: actor, tenant: tenant_id)
 
   defp spec(tenant_id, actor, %{id: id, attrs: attrs}) do
     with {:ok, spec} <- Writing.fetch(Spec, tenant_id, actor, id) do
@@ -125,8 +125,8 @@ defmodule Alternera.Specs.Document do
     end
   end
 
-  defp headings(%{replace: true, names: names}, _spec), do: names
-  defp headings(%{names: names}, spec), do: names ++ (spec.headings -- names)
+  defp features(%{replace: true, names: names}, _spec), do: names
+  defp features(%{names: names}, spec), do: names ++ (spec.features -- names)
 
   # Which existing scenario each row of the document is, and which existing
   # ones it does not name.
@@ -169,24 +169,24 @@ defmodule Alternera.Specs.Document do
   end
 
   defp row(%{scenario: nil} = row, spec, actor) do
-    attrs = Map.merge(row.attrs, %{heading: row.heading, position: row.position})
+    attrs = Map.merge(row.attrs, %{feature: row.feature, position: row.position})
     Writing.insert(spec, actor, attrs)
   end
 
   defp row(%{scenario: scenario} = row, _spec, actor) do
     with {:ok, scenario} <- Writing.edit(scenario, actor, row.attrs),
-         do: Writing.move(scenario, actor, %{heading: row.heading, position: row.position})
+         do: Writing.move(scenario, actor, %{feature: row.feature, position: row.position})
   end
 
   # The scenarios the document does not name keep their order, after the
-  # document's under each heading.
+  # document's under each feature.
   defp leftovers(_spec, actor, %{keep: keep, rows: rows}) do
-    taken = Enum.frequencies_by(rows, & &1.heading)
+    taken = Enum.frequencies_by(rows, & &1.feature)
 
     keep
-    |> Enum.group_by(& &1.heading)
-    |> Enum.flat_map(fn {heading, scenarios} ->
-      Enum.with_index(scenarios, Map.get(taken, heading, 0))
+    |> Enum.group_by(& &1.feature)
+    |> Enum.flat_map(fn {feature, scenarios} ->
+      Enum.with_index(scenarios, Map.get(taken, feature, 0))
     end)
     |> Writing.each(fn {scenario, position} ->
       Writing.move(scenario, actor, %{position: position})

@@ -2,15 +2,16 @@
 title: Building a request and tasks
 section: Tenant administration
 order: 41
-summary: Review a request section by section, scope it, get the owner's yes, keep one task list for people and the assistant, and hand over what was built.
+summary: Check a request section by section, keep its build plan, get the owner's yes, keep one task list for people and the assistant, build it with its scenarios proven, and have the requester confirm it.
 verified: "0.9.0"
 ---
 
 Once a request is submitted, its builder (or a tenant admin or a
 developer) works on it from the same page. Its steps are the **Build** group of the page's
-sections: **Review**, **Scope**, **Tasks** and **Hand over**. The requester sees
+sections: **Check request**, **Plan** and **Tasks**, and the request ends with
+**Build version 1** in the column on the right. The requester sees
 none of them; they see the status, the conversation and, at the end, the
-message they were handed. The one exception is **Tasks**: once a request
+message they were sent. The one exception is **Tasks**: once a request
 has a task, everyone who opens it sees **Tasks**, a draft's included.
 
 ## The Requests and Tasks tabs
@@ -23,7 +24,7 @@ above the list; the first, **Specs**, is described in [Specs](specs.md).
 **Requests** groups the requests by who each is waiting for: **Waiting
 for you**, **Waiting for someone else**, **Being built**, and **Built or
 declined**, each with how many it holds. Each row says who asked, the
-desired date, the status and its next step: review it, answer the
+desired date, the status and its next step: check it, answer the
 question, start building, or how many of its tasks are done and whether
 the assistant is working on one.
 
@@ -51,47 +52,103 @@ opens the form that adds a task, as **Add a task** under the list does.
 The filter is kept when you switch tabs, except a **State** or **Type**
 the other tab does not have.
 
-## Review
+## Check request
 
-**Review** shows the request in four sections: the request itself,
-**Landscape**, **Technical details**, and **Documents and examples**.
-Beside each, what Alternera already knows: whether each system is in the
-registry and who owns it, which questions are unanswered, which answers
-came from a mail, which files are attached. A tick is a fact that holds,
-an exclamation mark one to check, an "i" a note.
+**Check request** shows the request section by section: the request itself,
+**Landscape**, **Features**, **Technical details**, and **Documents and
+examples**. Beside each, what Alternera already knows: whether each
+system is in the registry and who owns it, which questions are
+unanswered, which answers came from a mail, how many scenarios the
+request adds, rewords and removes and how many of them are proven, which
+files are attached. A tick is a fact that holds, an exclamation mark one
+to check, an "i" a note.
+
+You are asked only about the sections the request says something in.
+The request itself is always one. **Landscape** is asked about when the
+request has a system, a flow or a data row, and on a request that
+changes a [spec](specs.md) only when its landscape differs from the
+spec's. **Features** is asked about when the request changes a scenario,
+**Technical details** when one of its questions is answered, and
+**Documents and examples** when the request has a document. The count
+beside **Check request** in the menu is over the sections asked about, and a
+line under them names the ones left out and why.
 
 **Looks right** marks a section checked. **Ask** sends your question to
 the requester as a message in the request's
 [conversation](conversation.md); the section stays **Asked** until you
-check it.
+check it. A section with a question still waiting keeps its place on
+**Check request** until you check it, even when the request no longer says
+anything there.
 
-## Scope
+When you asked for the request yourself and also build it, there is
+nothing to check off: **Check request** has no sections and no count, and
+**Before you approve** has no line for them. That is so when the
+request's builder is its requester. While it has no builder, it goes by
+who moved it on: when only its requester approved, started or built it,
+they are the one who builds it, and until anyone has, a requester who is
+a tenant admin or a developer is taken to build it. Everyone who opens
+the request sees the same.
 
-**Scope** turns what was asked into what will be built: the picture, the
-flows (one row per thing Alternera does: what starts it, its name, its
-path from system to system, what it calls and the pipeline that runs it,
-as on [the request's Landscape](requests.md)), and the estimate: agent time, your own time, and how long
-until it runs in production, each typed as a length (**4 hours**,
-**1 week**, **2 months**; the usual ones are offered as you type) and
-saved on Enter or when you leave the field. Lengths count working time:
-a day is 8 hours, a week 5 days, a month 20 days, and the line under a
-field says what it was counted as. Text that is no length is refused
-under its field. Under the
-estimate, what finished requests against the same systems took, from
-their tasks. **What was decided** keeps what you settled with the
-requester and the owners, edited in place in Markdown (see [Writing in
+What will be built is the request's flows, one row per thing Alternera
+does. They are written and changed on [the request's
+Landscape](requests.md), by you as by the requester: after the first
+submit each change is a new version of the request.
+
+## Plan
+
+**Plan** is the build plan: the estimate and what was agreed. Only
+whoever builds the request sees the tab.
+
+The **Estimate** is optional: nothing asks for it and nothing waits for
+it, not even **Approve**. It has three lengths: **In production in**
+(how long until it runs in production), **Agent time** and **Your time**
+(your review, the decisions and the release), each typed as a length
+(**4 hours**, **1 week**, **2 months**; the usual ones are offered as
+you type). **Save estimate** saves what you filled in; a field left
+empty stays without a value. Lengths count working time: a day is 8
+hours, a week 5 days, a month 20 days. Text that is no length is
+refused under its field. Under the fields, what finished requests
+against the same systems took, from their tasks.
+
+Once given, the card says who estimated it and when, with the three
+values, and everyone who opens the request sees a chip beside its
+status: **In production in 5 working days**. Until the request is
+built, **Change estimate** opens the same three fields with **Save**
+and **Cancel**. Every change is kept: the chip then ends with the day it
+was changed (**· changed 28 Dec**), a click on it opens **Result and
+history** at the estimate's lines, and **History** there says who
+estimated what, and for each change the new value and what it was. A
+changed estimate asks nobody to approve again. The assistant's
+`plan_request` writes the estimate the same way, with the same lines in
+the history.
+
+When the requester asked for an estimate before the build (**I need an
+estimate before this is built** on [the request](requests.md#asking-for-an-estimate)),
+the card says so instead of **Optional**, the **Next step** card asks
+you to **Give an estimate** with **Open the plan**, and a gray chip
+beside the status says **Estimate asked for** until you have. Once you
+gave it, the requester accepts it there, and both cards say who you
+wait for and, after it, who accepted it and when; the chip then ends
+with **· accepted**. An estimate you change after that is accepted
+again. None of this applies to a request you asked for yourself.
+
+**What was agreed** keeps what you agreed with the requester and the
+owners, edited in place in Markdown (see [Writing in
 Markdown](requests.md#writing-in-markdown)).
 
 ## Before you approve
 
 On a submitted request the right-hand column lists what approval waits
-for: all four sections checked, no question waiting for an answer, flows
-written down, an estimate, and the yes of everyone who decides about a
+for: every section **Check request** asks about checked, no question waiting
+for an answer (neither line when you asked for it yourself), flows
+written down, the estimate accepted by the requester when they asked
+for one before the build, and the yes of everyone who decides about a
 system the request names (their part on the system is **Decides**, see
 [People](people.md)). **Approve** stays greyed out until every line
 holds. A line that does not hold yet is a link to where it is done: the
-first section not checked or with a question waiting on **Review**, the
-flows or the estimate on **Scope**, and a missing yes to its **Ask** and
+first section not checked or with a question waiting on **Check request**, the
+flows on **Landscape**, an estimate asked for and not given yet on
+**Plan**, and a missing yes to its **Ask** and
 **Record their yes** below the list.
 
 For each missing yes, **Ask** puts the question in that person's
@@ -102,8 +159,8 @@ the request and each owner whose yes is missing is told in their
 conversation. A system set to **Nothing is built without a yes** (on its
 [page](systems.md)) takes no reason: its owner's yes is required.
 
-Link each flow to its pipeline in the **Pipeline** column once it is
-built: the flow's **New** becomes **Built** and the picture draws it
+Link each flow to its pipeline in the **Pipeline** column on
+**Landscape** once it is built: the flow's **New** becomes **Built** and the picture draws it
 solid, so the picture shows what runs and what is still planned.
 
 ## Tasks
@@ -198,65 +255,70 @@ revision was for.
   **Linked by hand** on the task and who made it in History. Revisions
   saved before links were kept are not linked by guesswork.
 
-## Hand over
+## Build
 
-**Hand over** shows what was built against what was asked, in two
-tables.
+What the request should do is written as scenarios under
+[Features](requests.md#features) on its page: the scenarios it adds to
+its spec, rewords there and removes. The builder says what proves each
+one there, by naming tests of the pipelines linked to the request, or in
+a note when no test can.
 
-**Checked against "What should happen"** has one row per line the
-requester wrote under **What should happen** (a list's bullets and
-numbers are left off; a request type without that question is checked
-against its first long-text answer). **Add check** on a row (**Edit
-check** once it has one) opens **How is this line checked?**:
-**Tests that prove it** finds the tests of the pipelines linked to the
-request as you type their name or pipeline, each picked one a chip (the
-assistant, too, may name only those); **What else shows it works** takes
-a note ("40 orders in the test environment"); and **Result in words**,
-with **It holds** or **It falls short**, says what the tests cannot. **Checked by** names the tests and the note.
-**Result** says **Passes** in sky blue when every test passed, **Fails**
-in orange when one failed, **Not run yet** while one has not run, and
-**See the note** when only a note says what checks it, and
-**Not checked** when nothing does; a written result shows in
-its words, sky or orange, unless a test failed. A check belongs to the
-line's text: change the line and it has none until it is set again.
+While the request is **In progress**, **Next step**, first in the column
+on the right, says how far that has come: "3 of 5 changed scenarios are
+proven", **Every changed scenario is proven**, or
+**No scenario changes yet**, and what the others lack, such as "2 have
+no test yet". Above it the card still says what is left of the work: the
+tasks to do (**Show the tasks**) or, on a rebuild, the things built that
+need the changes (**Show what is left**).
 
-Checks are optional: **Hand over and mark as built** does not wait for
-them. **Fill the checks with the assistant** asks the assistant to match
-each line shown with the tests that prove it, and to say in a note what
-does when no test does. A line its tests prove only in part gets a
-written result saying what is missing, in orange, rather than **Passes**.
-Its checks read **(set by the assistant)** until you set the line
-yourself. When a built request is built again, the table shows only the
-lines that are new or changed since the last build; the others fold
-under **Show the 19 lines unchanged since version 1**.
+**Ask for the 2 tests first** asks the assistant to write the missing
+tests for the scenarios that are not proven, to run them and to name
+them on the scenarios, or to say in a scenario's note why no test can
+prove it. It shows only while something is not proven.
 
-**What was built** lists what is linked to the request (the same objects
-as **Result and history**): each pipeline with the release it runs in
-and the environments that run it, an API definition, a site or a client.
-A last row counts the linked pipelines' tests and how they last came
-out (passed, failed, not run yet); they run when a pipeline is saved.
+**Build version 1** opens the build: what it writes into the spec ("4
+new scenarios and 1 new wording into Sales quotations"), how far the
+scenarios are proven, and the message to the requester. Write the
+message in the same editor as the request's answers (headings, lists,
+bold and links), or **Draft it with the assistant**: it writes the
+message into the field, for you to read and change. What the field holds
+is kept on the request until it is sent, so it is still there after a
+reload. **Build version 1 and send** then does it all at once: the
+request is built as of the version it is on, its scenarios and its
+landscape are written into the spec, whose History says this request
+did it, and the message goes into the request's conversation. If the
+build is refused, no message is sent. The notice says
+what landed there. The dialog closes on ×, **Cancel** or Escape, and
+nothing is sent.
 
-Write the message to the requester in the same editor as the request's
-answers (headings, lists, bold and links), or **Draft it with the
-assistant**: it writes the message into the field, for you to read and
-change. What the field holds is kept on the request until it is sent, so
-it is still there after a reload. Then
-**Hand over and mark as built**: the message goes into the request's
-conversation and the request is built, as of the version it is on. The
-page stays as the record of what was asked and what was built.
+A scenario that is not proven does not stop the build: it is written
+into the spec as not proven, with its tests when it has any. A scenario
+that sits under no feature does: the button is off and the card says how
+many to place first. Marking a request as built is a tenant admin's and
+a developer's; a builder who is neither sees the button off.
 
-The table of what to hand over says, in **Against**, how far the request
-had got when each check was made (the version, or the day of the change),
-marked when the request changed since. When a built request
-[changes](requests.md#when-a-request-changes), the change says **Not
-built yet**, and the builder gets one task, **Bring … up to date**, in
-**Waiting for you** on the Requests tab. A request with no builder gives the task to
-whoever handed it over. **What was built** on **Result and
-history** lists each linked object with how far the request had got
-when it was built; **It is up to date** marks one caught up, and the
-task is done once every one is. Finishing the task yourself marks every
-object up to date at once. A coming change gives the
-builder a task two weeks before its day.
+When a built request [changes](requests.md#when-a-request-changes), the
+change says **Not built yet**, and the builder gets one task,
+**Bring … up to date**, in **Waiting for you** on the Requests tab. A
+request with no builder gives the task to whoever built it.
+**What was built** on **Result and history** lists each linked object
+with how far the request had got when it was built; **It is up to
+date** marks one caught up, and the task is done once every one is.
+Finishing the task yourself marks every object up to date at once. A
+coming change gives the builder a task two weeks before its day.
+Building again makes version 2 and writes only what changed since.
+
+### Confirming what was built
+
+When someone else built the request than the one who asked for it, the
+**Next step** card of a built request asks the requester **Does it work
+as asked?** **Works as asked** records their word, with the day, for the
+version that was built; a tenant admin may give it for them. Everyone
+else reads **Waiting for … to confirm**, and afterwards **Confirmed by
+…**. It is not a status and holds nothing up, and it is listed in the
+request's **History**. A later build is confirmed anew: the word given
+for version 1 does not count for version 2. A request whose requester
+built it themselves is not confirmed at all.
 
 ## Tasks on a system and a person
 
@@ -271,6 +333,6 @@ them, wherever it comes from.
 The MCP tools `list_tasks`, `add_task`, `update_task`, `start_task`,
 `finish_task`, `list_pipeline_changes`, `link_pipeline_change`,
 `unlink_pipeline_change` and `plan_request` do the same from the assistant or a
-client: see [MCP](mcp.md). `plan_request` also sets what checks each
-line of What should happen, so an assistant given the task of writing
-tests from it records which test checks which line.
+client: see [MCP](mcp.md). `plan_request` also sets the scenarios a
+request changes and the tests that prove each, so an assistant given the
+task of writing tests records which test proves which scenario.

@@ -11,9 +11,10 @@ defmodule Alternera.ExportImport.FormatTest do
     # the records of the resource packages, version 19 the systems and
     # dismissed hosts, version 20 the rename of proxy users to clients,
     # versions 21 to 27 the context module, version 28 the usage plans,
-    # trusted issuers and clients' JWT subjects, version 29 the specs.
-    test "returns 29" do
-      assert Format.current_version() == 29
+    # trusted issuers and clients' JWT subjects, version 29 the specs, version 30 a
+    # request's scenario changes.
+    test "returns 30" do
+      assert Format.current_version() == 30
     end
   end
 
@@ -45,7 +46,8 @@ defmodule Alternera.ExportImport.FormatTest do
       assert Format.supported?(27)
       assert Format.supported?(28)
       assert Format.supported?(29)
-      refute Format.supported?(30)
+      assert Format.supported?(30)
+      refute Format.supported?(31)
     end
 
     test "returns false for version 0" do
@@ -87,6 +89,37 @@ defmodule Alternera.ExportImport.FormatTest do
       assert {:ok, ^data} = Format.migrate(data, 18)
     end
 
+    test "a version 29 spec's headings are its features" do
+      spec = %{
+        "name" => "Sales quotations",
+        "headings" => ["Create"],
+        "scenarios" => [%{"heading" => "Create", "text" => "A quotation is sent"}]
+      }
+
+      assert {:ok, %{specs: [migrated]}} = Format.migrate(%{specs: [spec]}, 29)
+
+      assert migrated == %{
+               "name" => "Sales quotations",
+               "features" => ["Create"],
+               "scenarios" => [%{"feature" => "Create", "text" => "A quotation is sent"}]
+             }
+
+      # A document without specs stays as it is.
+      assert {:ok, %{requests: []}} = Format.migrate(%{requests: []}, 29)
+    end
+
+    test "a version 29 request's review is its section checks" do
+      checks = %{"request" => %{"state" => "checked", "by" => "Admin"}}
+      request = %{"title" => "Orders to ERP", "review" => checks}
+
+      assert {:ok, %{requests: [migrated]}} = Format.migrate(%{requests: [request]}, 29)
+      assert migrated == %{"title" => "Orders to ERP", "section_checks" => checks}
+
+      # A current document keeps its key, and one without requests has none.
+      assert {:ok, %{requests: [^migrated]}} = Format.migrate(%{requests: [migrated]}, 30)
+      refute Map.has_key?(elem(Format.migrate(%{specs: []}, 29), 1), :requests)
+    end
+
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
       assert {:ok, ^data} = Format.migrate(data, 4)
@@ -99,7 +132,7 @@ defmodule Alternera.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 29"
+      assert message =~ "This system supports up to version 30"
       assert message =~ "Please upgrade"
     end
 

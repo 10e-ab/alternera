@@ -23,11 +23,13 @@ defmodule Alternera.Intakes.Submissions do
   require Ash.Query
 
   alias Alternera.Intakes.Answers
+  alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeLink
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Validations.EstimateToAccept
   alias Alternera.Intakes.Versions
 
   @list_limit 500
@@ -338,7 +340,7 @@ defmodule Alternera.Intakes.Submissions do
   end
 
   @doc """
-  The builder's work on a request (plan 072 phase 5): `review` (section =>
+  The builder's work on a request (plan 072 phase 5): `section_checks` (section =>
   %{"state" => "checked" | "asked", "by", "at", "question"}), `flows`,
   `estimate` (%{"agent", "people", "until"}), `decisions`, `yeses` and
   `yes_waived`. A tenant admin, a developer or the request's builder.
@@ -346,6 +348,69 @@ defmodule Alternera.Intakes.Submissions do
   @spec plan(Intake.t(), term(), map()) :: {:ok, Intake.t()} | {:error, term()}
   def plan(%Intake{} = intake, actor, attrs),
     do: Ash.update(intake, attrs, action: :plan, actor: actor, tenant: intake.tenant_id)
+
+  @doc """
+  The requester (or a tenant admin) says that what was built works as
+  asked (`:confirm`): only while the request is built.
+  """
+  @spec confirm(Intake.t(), term()) :: {:ok, Intake.t()} | {:error, term()}
+  def confirm(%Intake{} = intake, actor),
+    do: Ash.update(intake, %{}, action: :confirm, actor: actor, tenant: intake.tenant_id)
+
+  @doc "Whether `actor` may confirm the request now: its requester or a tenant admin, once built."
+  @spec may_confirm?(Intake.t(), term()) :: boolean()
+  def may_confirm?(%Intake{status: :built} = intake, actor),
+    do: Ash.can?({intake, :confirm}, actor, tenant: intake.tenant_id)
+
+  def may_confirm?(_intake, _actor), do: false
+
+  @doc """
+  The confirmation of what the request was last built as (`confirmed`
+  whose `"version"` is its `built_version`), or nil: one given for an
+  earlier build no longer counts.
+  """
+  @spec confirmed(Intake.t()) :: map() | nil
+  def confirmed(%Intake{
+        status: :built,
+        built_version: version,
+        confirmed: %{"version" => version} = word
+      })
+      when is_integer(version),
+      do: word
+
+  def confirmed(_intake), do: nil
+
+  @doc """
+  The requester (or a tenant admin) accepts the builder's estimate
+  (`:accept_estimate`): only when one is given, before the build is done.
+  """
+  @spec accept_estimate(Intake.t(), term()) :: {:ok, Intake.t()} | {:error, term()}
+  def accept_estimate(%Intake{} = intake, actor),
+    do: Ash.update(intake, %{}, action: :accept_estimate, actor: actor, tenant: intake.tenant_id)
+
+  @doc "Whether `actor` may accept the request's estimate now: its requester or a tenant admin, while there is one to accept."
+  @spec may_accept_estimate?(Intake.t(), term()) :: boolean()
+  def may_accept_estimate?(%Intake{} = intake, actor) do
+    intake.status in EstimateToAccept.statuses() and
+      Estimate.given?(intake.estimate) and
+      Ash.can?({intake, :accept_estimate}, actor, tenant: intake.tenant_id)
+  end
+
+  @doc """
+  The acceptance of the estimate as it stands (`estimate_accepted` whose
+  `"estimate"` is what the request's estimate says), or nil: one given
+  for an estimate that changed since no longer counts.
+  """
+  @spec estimate_accepted(map()) :: map() | nil
+  def estimate_accepted(%{
+        estimate_accepted: %{"estimate" => accepted} = word,
+        estimate: estimate
+      }) do
+    values = Estimate.values(estimate)
+    if values != %{} and values == accepted, do: word
+  end
+
+  def estimate_accepted(_intake), do: nil
 
   @doc "Moves an intake to `to` with an optional note (a tenant admin or a developer)."
   @spec transition(Intake.t(), term(), atom(), String.t() | nil) ::
@@ -557,7 +622,7 @@ defmodule Alternera.Intakes.Submissions do
 
   defp write_attrs(intake, attrs, expected_updated_at) do
     attrs
-    |> Map.take([:description, :systems, :flows, :data_rows, :answer_sources])
+    |> Map.take([:description, :systems, :flows, :data_rows, :answer_sources, :estimate_wanted])
     |> Map.merge(%{
       title: Map.get(attrs, :title, intake.title),
       answers: Map.get(attrs, :answers, intake.answers),

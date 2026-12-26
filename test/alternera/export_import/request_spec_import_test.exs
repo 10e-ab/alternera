@@ -10,6 +10,7 @@ defmodule Alternera.ExportImport.RequestSpecImportTest do
   import Alternera.SpecsFixtures
 
   alias Alternera.ExportImport.{Archive, Importer, IntakeRecords, SpecRecords, TenantResources}
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.SpecChange
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
@@ -119,6 +120,79 @@ defmodule Alternera.ExportImport.RequestSpecImportTest do
     assert create["id"] == ctx.create["id"]
     assert cancel["name"] == "Cancel"
     refute Map.has_key?(doc["spec_base"], "request")
+  end
+
+  test "a scenario change names the spec's scenario by its sentence, and the one there", ctx do
+    source = ctx.source.id
+    {:ok, _} = Library.add_feature(source, ctx.admin, ctx.spec.id, "Create")
+
+    {:ok, sent} =
+      Library.add_scenario(source, ctx.admin, ctx.spec.id, %{
+        feature: "Create",
+        text: "A quotation is sent to the ERP"
+      })
+
+    {:ok, gone} =
+      Library.add_scenario(source, ctx.admin, ctx.spec.id, %{
+        feature: "Create",
+        text: "A quotation is printed"
+      })
+
+    request = request!(ctx.source, ctx.admin)
+
+    {:ok, request} =
+      ScenarioChanges.reword(request, ctx.admin, sent.id, %{text: "Sent within a minute"})
+
+    {:ok, request} = ScenarioChanges.remove(request, ctx.admin, gone.id)
+    {:ok, _} = ScenarioChanges.add(request, ctx.admin, %{feature: "Create", text: "By mail"})
+
+    {:ok, %{requests: [doc]}} = IntakeRecords.export(source, requests: true)
+
+    assert [
+             %{"kind" => "reworded", "scenario" => "A quotation is sent to the ERP"} = reworded,
+             %{"kind" => "removed", "scenario" => "A quotation is printed"},
+             %{"kind" => "added"} = added
+           ] = doc["scenario_changes"]
+
+    refute Map.has_key?(reworded, "scenario_id")
+    refute Map.has_key?(added, "scenario")
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+        actor: ctx.target_admin
+      )
+
+    assert results.requests.errors == []
+
+    spec = spec!(ctx.target, ctx.target_admin)
+    there = for feature <- spec.features, item <- feature.scenarios, do: item.scenario
+    by_text = Map.new(there, &{&1.text, &1.id})
+    request = request!(ctx.target, ctx.target_admin)
+
+    assert [
+             %{
+               "kind" => "reworded",
+               "scenario_id" => reworded_id,
+               "text" => "Sent within a minute"
+             },
+             %{"kind" => "removed", "scenario_id" => removed_id},
+             %{"kind" => "added", "text" => "By mail"} = added
+           ] = request.scenario_changes
+
+    assert reworded_id == by_text["A quotation is sent to the ERP"]
+    assert removed_id == by_text["A quotation is printed"]
+    refute reworded_id == sent.id
+    refute Map.has_key?(added, "scenario_id")
+
+    # Built there, the changes land in the spec there.
+    {:ok, request} = Submissions.submit(request, ctx.target_admin, %{})
+    {:ok, request} = Submissions.transition(request, ctx.target_admin, :approved)
+    {:ok, _built} = Submissions.transition(request, ctx.target_admin, :built)
+
+    spec = spec!(ctx.target, ctx.target_admin)
+
+    assert for(feature <- spec.features, item <- feature.scenarios, do: item.scenario.text) ==
+             ["Sent within a minute", "By mail"]
   end
 
   test "a request lands on the spec there and changes what it changed here", ctx do

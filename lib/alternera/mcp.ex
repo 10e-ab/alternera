@@ -1652,7 +1652,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do
-      description "The builder's plan of a request: sections checked, flows, estimate, what was decided, and Hand over's checks (the assistant's are marked as its)."
+      description "The builder's plan of a request: sections checked, flows, estimate, what was agreed, and the scenarios it changes in its spec with the tests that prove them."
     end
 
     tool :list_alerts, Alternera.Mcp.AlertTools, :list_alerts do

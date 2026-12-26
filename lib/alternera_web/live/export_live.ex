@@ -1141,7 +1141,7 @@ defmodule AlterneraWeb.ExportLive do
     <div :if={@selection.specs != []} id="export-specs">
       <.alternera_section
         title="Specs"
-        description="A ticked spec brings its headings, its scenarios, its links and the tests that prove its scenarios, each by name. What it links to travels only when it is ticked itself."
+        description="A ticked spec brings its features, its scenarios, its links and the tests that prove its scenarios, each by name. What it links to travels only when it is ticked itself."
         padding="compact"
       >
         <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">

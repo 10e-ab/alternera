@@ -1,32 +1,64 @@
 defmodule AlterneraWeb.RequestLive.Builder do
   @moduledoc """
   The builder's view of a request (plan 072 phase 5, `builder-page.html`):
-  the facts beside each section of the Review tab, the Before you approve
-  checklist, the estimate's choices and the hand-over draft prompt.
+  the facts beside each section of the Check request tab, the Before you approve
+  checklist, the estimate's lengths and choices (its place on the page is
+  `RequestLive.EstimateCard`) and the prompts that ask the assistant
+  for the hand-over message and the missing tests.
+
+  Check request asks only about the sections the request says something in
+  (`asked_sections/2`): the count in the menu, the cards, the checklist
+  and where its lines lead all go by that list.
 
   A section's facts come from what Alternera already holds: the registry
   (is the system there, who owns it, does it need a yes), the answers and
-  where they came from, the documents. Each fact is `{kind, text, sub}`, kind
-  `:ok`, `:warn` or `:note`, drawn as a tick, an exclamation mark or an
-  "i" so that the colour is never the only sign.
+  where they came from, the scenario changes, the documents. Each fact is
+  `{kind, text, sub}`, kind `:ok`, `:warn` or `:note`, drawn as a tick, an
+  exclamation mark or an "i" so that the colour is never the only sign.
+
+  What the page holds beside the request is passed as one `t:context/0`.
   """
 
   use Phoenix.Component
 
   import AlterneraWeb.RequestLive.Components
 
-  alias Alternera.Intakes.Built
-  alias Alternera.Intakes.Versions
+  alias Alternera.Intakes.Estimate
+  alias Alternera.Intakes.ScenarioChanges
+  alias Alternera.Intakes.Submissions
   alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Show
+
+  @typedoc """
+  What the request's page holds beside the request: `systems` (the
+  request's systems as `Components.request_systems/3` gives them),
+  `counts` (`%{messages:, documents:}`), `sources` (the messages answers
+  were taken from), `spec_marks` (`SpecMarks.read/1`: the spec the request
+  names and what its landscape changes there), `scenario_view`
+  (`ScenarioChanges.view/2`, nil when the page did not read it), and the
+  reader: `user` and `can_build` (whether they are a tenant admin or a
+  developer).
+  """
+  @type context :: %{
+          optional(:systems) => [map()],
+          optional(:counts) => %{messages: non_neg_integer(), documents: non_neg_integer()},
+          optional(:sources) => map(),
+          optional(:spec_marks) => map(),
+          optional(:scenario_view) => map() | nil,
+          optional(:requester_builds) => boolean()
+        }
 
   @sections [
     {"request", "The request"},
     {"systems", "Landscape"},
+    {"features", "Features"},
     {"technical", "Technical details"},
-    # The key stays "files": saved reviews are stored under it.
+    # The key stays "files": saved checks are stored under it.
     {"files", "Documents and examples"}
   ]
+
+  # Why a section has no card on Check request, in the order the line says them.
+  @left_out_order ["leaves empty", "leaves as the spec has it", "does not change"]
 
   # What the estimate's fields offer as their text is typed; any length
   # `parse_estimate/1` reads is taken.
@@ -43,8 +75,163 @@ defmodule AlterneraWeb.RequestLive.Builder do
     {~r/^(?:mo|mos|months?)$/, 20 * @day}
   ]
 
-  @doc "The Review tab's sections, `{key, title}`."
+  @doc """
+  Every section Check request can ask about, `{key, title}`, in the page's order.
+  Which of them a request is asked about is `asked_sections/2`.
+  """
   def sections, do: @sections
+
+  @doc """
+  The sections Check request asks the builder about, `{key, title}`: those the
+  request says something in.
+
+  None when the requester builds it themselves (`same_person?/2`): nobody
+  checks their own words. Otherwise:
+
+    * `"request"`: always;
+    * `"systems"` (Landscape): for a request that names a spec, when its
+      landscape differs from the spec's (a system, flow or data row it
+      adds, changes or removes there: `SpecMarks.read/1`, the comparison
+      behind Landscape's own summary line), and also when that
+      comparison could not be read; without a spec, when it has any
+      system, flow or data row;
+    * `"features"`: when it changes any scenario;
+    * `"technical"`: when any field of Technical details has an answer;
+    * `"files"`: when it has any document.
+  """
+  @spec asked_sections(map(), context()) :: [{String.t(), String.t()}]
+  def asked_sections(request, context) do
+    if same_person?(request, context),
+      do: [],
+      else: Enum.filter(@sections, fn {key, _title} -> asked?(key, request, context) end)
+  end
+
+  @doc """
+  Whether the one who asked for the request also builds it. Then nobody
+  checks anybody's words: Check request has no sections, and what was
+  built needs no confirmation.
+
+  It is read from the request, so everyone who opens it sees the same:
+  its builder is its requester; or, while it has no builder, the
+  requester is the only one who moved it on (approved it, started it,
+  built it); or, while nobody moved it on yet, the requester is someone
+  who builds (`context.requester_builds`, `requester_builds?/4`). A draft
+  is nobody's to build yet.
+  """
+  @spec same_person?(map(), context()) :: boolean()
+  def same_person?(%{requester_id: requester} = request, context) when is_binary(requester) do
+    case request.assignee_id do
+      nil -> unassigned_same?(request, requester, context)
+      assignee -> assignee == requester
+    end
+  end
+
+  def same_person?(_request, _context), do: false
+
+  @doc """
+  Whether the request's requester is someone who builds: the reader's own
+  answer (`can_build`) when the reader asked for it, else the requester's
+  role among the tenant's `members` (`Submissions.members/1`): a tenant
+  admin or a developer.
+  """
+  @spec requester_builds?(map(), map() | nil, boolean(), [map()]) :: boolean()
+  def requester_builds?(%{requester_id: id}, %{id: id}, can_build, _members) when is_binary(id),
+    do: can_build
+
+  def requester_builds?(%{requester_id: id}, _user, _can_build, members),
+    do: Enum.any?(members, &(&1.id == id and &1.role in [:tenant_admin, :developer]))
+
+  defp unassigned_same?(%{status: :draft}, _requester, _context), do: false
+
+  defp unassigned_same?(request, requester, context) do
+    movers =
+      for %{kind: :status, to_status: to, actor_id: actor} <- List.wrap(Map.get(request, :events)),
+          to in [:approved, :in_progress, :built],
+          is_binary(actor),
+          do: actor
+
+    case movers do
+      [] ->
+        Map.get(context, :requester_builds, false)
+
+      movers ->
+        Enum.all?(movers, &(&1 == requester))
+    end
+  end
+
+  defp asked?("request", _request, _context), do: true
+
+  defp asked?("systems", request, context) do
+    case Map.get(context, :spec_marks) do
+      %{spec: %{}, changes: %{} = changes} ->
+        Enum.any?([:systems, :flows, :data_rows], &(Map.get(changes, &1, []) != []))
+
+      %{spec: %{}} ->
+        true
+
+      _no_spec ->
+        Enum.any?([request.systems, request.flows, request.data_rows], &(List.wrap(&1) != []))
+    end
+  end
+
+  defp asked?("features", request, _context), do: List.wrap(request.scenario_changes) != []
+
+  defp asked?("technical", request, _context),
+    do: Enum.any?(tab_fields(request, "technical"), &(not empty_answer?(request, &1)))
+
+  defp asked?("files", _request, context), do: documents(context) > 0
+
+  defp empty_answer?(request, field),
+    do: Map.get(request.answers || %{}, field["key"]) in [nil, "", []]
+
+  defp documents(context), do: context |> Map.get(:counts, %{}) |> Map.get(:documents, 0)
+
+  @doc """
+  The cards of the Check request tab: the sections asked about, and any other
+  section with a question still waiting for an answer, which keeps its
+  card so that the question can be settled there. The second kind counts
+  among the questions waiting, not among the sections to check. None
+  when no section is asked about.
+  """
+  @spec check_cards(map(), [{String.t(), String.t()}]) :: [{String.t(), String.t()}]
+  def check_cards(_request, []), do: []
+
+  def check_cards(request, asked),
+    do: Enum.filter(@sections, &(&1 in asked or waiting?(request, elem(&1, 0))))
+
+  @doc """
+  The line under the Check request cards: the sections with no card and why, or
+  nil when every section has one and when none is asked about.
+  """
+  @spec left_out_note(map(), [{String.t(), String.t()}], context()) :: String.t() | nil
+  def left_out_note(_request, [], _context), do: nil
+
+  def left_out_note(request, asked, context) do
+    cards = check_cards(request, asked)
+
+    @sections
+    |> Enum.reject(&(&1 in cards))
+    |> Enum.group_by(fn {key, _} -> left_out_why(key, context) end, fn {_, title} -> title end)
+    |> Enum.sort_by(fn {why, _titles} -> Enum.find_index(@left_out_order, &(&1 == why)) end)
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {{why, titles}, 0} -> "#{and_list(titles)}, which this request #{why}"
+      {{why, titles}, _later} -> "#{and_list(titles)}, which it #{why}"
+    end)
+    |> case do
+      [] -> nil
+      parts -> "Not asked about: " <> Enum.join(parts, "; ") <> "."
+    end
+  end
+
+  defp left_out_why("systems", %{spec_marks: %{spec: %{}}}), do: "leaves as the spec has it"
+  defp left_out_why("features", _context), do: "does not change"
+  defp left_out_why(_key, _context), do: "leaves empty"
+
+  defp and_list([one]), do: one
+
+  defp and_list(titles),
+    do: Enum.join(Enum.drop(titles, -1), ", ") <> " and " <> List.last(titles)
 
   def agent_choices, do: @agent_choices
   def people_choices, do: @people_choices
@@ -87,30 +274,29 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def builder?(%{status: :draft}, _user, _can_build), do: false
   def builder?(request, user, can_build), do: can_build or request.assignee_id == user.id
 
-  @doc "A section's review: `%{\"state\" => …}` or nil."
-  def review(request, key), do: Map.get(request.review || %{}, key)
+  @doc "A section's check: `%{\"state\" => …}` or nil."
+  def section_check(request, key), do: Map.get(request.section_checks || %{}, key)
 
-  @doc "The pill of a section's review, `{colour, words}`."
-  def review_pill(nil), do: {"gray", "Not checked"}
-  def review_pill(%{"state" => "checked"}), do: {"sky", "Looks right"}
-  def review_pill(%{"state" => "asked"}), do: {"amber", "Asked"}
-  def review_pill(_review), do: {"gray", "Not checked"}
+  @doc "The pill of a section's check, `{colour, words}`."
+  def check_pill(nil), do: {"gray", "Not checked"}
+  def check_pill(%{"state" => "checked"}), do: {"sky", "Looks right"}
+  def check_pill(%{"state" => "asked"}), do: {"amber", "Asked"}
+  def check_pill(_check), do: {"gray", "Not checked"}
 
-  def checked_count(request),
-    do:
-      Enum.count(@sections, fn {key, _} ->
-        match?(%{"state" => "checked"}, review(request, key))
-      end)
+  @doc "How many of the sections `asked` (`asked_sections/2`) are checked."
+  def checked_count(request, asked), do: Enum.count(asked, &checked?(request, elem(&1, 0)))
+
+  defp checked?(request, key), do: match?(%{"state" => "checked"}, section_check(request, key))
+  defp waiting?(request, key), do: match?(%{"state" => "asked"}, section_check(request, key))
 
   # ---- Facts ----------------------------------------------------------------
 
-  @doc "The facts beside section `key`."
-  def facts("request", request, _systems, _counts, _sources) do
-    empty =
-      Enum.filter(
-        tab_fields(request, "request"),
-        &(Map.get(request.answers, &1["key"]) in [nil, "", []])
-      )
+  @doc "The facts beside section `key`, from the request and the page's `t:context/0`."
+  @spec facts(String.t(), map(), context()) :: [
+          {:ok | :warn | :note, String.t(), String.t() | nil}
+        ]
+  def facts("request", request, _context) do
+    empty = Enum.filter(tab_fields(request, "request"), &empty_answer?(request, &1))
 
     who = person_name(request.requester, "someone")
 
@@ -121,7 +307,9 @@ defmodule AlterneraWeb.RequestLive.Builder do
       Enum.map(empty, &{:warn, "\"#{&1["label"]}\" is empty", nil})
   end
 
-  def facts("systems", request, systems, _counts, _sources) do
+  def facts("systems", request, context) do
+    systems = Map.get(context, :systems, [])
+
     named =
       Enum.flat_map(systems, fn
         %{system: nil, name: name} ->
@@ -155,7 +343,38 @@ defmodule AlterneraWeb.RequestLive.Builder do
           do: {:warn, "\"#{field["label"]}\" is not answered", nil}
   end
 
-  def facts("technical", request, _systems, _counts, sources) do
+  def facts("features", request, context) do
+    totals = scenario_totals(request, Map.get(context, :scenario_view))
+
+    kinds =
+      for {count, verb} <- [
+            {totals.added, "added"},
+            {totals.reworded, "reworded"},
+            {totals.removed, "removed"}
+          ],
+          count > 0,
+          do: {:ok, "#{count(count, "scenario")} #{verb}", nil}
+
+    proof =
+      case totals do
+        %{provable: 0} ->
+          []
+
+        %{proven: nil} ->
+          []
+
+        %{proven: proven, provable: provable} when proven == provable ->
+          [{:ok, "#{proven} of #{provable} proven", "· each has a test that passes"}]
+
+        %{proven: proven, provable: provable} ->
+          [{:warn, "#{proven} of #{provable} proven", "· see what is missing under Features"}]
+      end
+
+    kinds ++ proof
+  end
+
+  def facts("technical", request, context) do
+    sources = Map.get(context, :sources, %{})
     fields = tab_fields(request, "technical")
     empty = Enum.filter(fields, &(Map.get(request.answers, &1["key"]) in [nil, "", []]))
 
@@ -175,7 +394,9 @@ defmodule AlterneraWeb.RequestLive.Builder do
     end ++ from
   end
 
-  def facts("files", _request, _systems, counts, _sources) do
+  def facts("files", _request, context) do
+    counts = Map.get(context, :counts, %{messages: 0, documents: 0})
+
     case counts.documents do
       0 ->
         [
@@ -192,6 +413,32 @@ defmodule AlterneraWeb.RequestLive.Builder do
       end
   end
 
+  # How many scenarios the request adds, rewords and removes, and how
+  # many of those that can be proven are: from the page's view of them
+  # when it has one, else counted from the rows (`proven` then nil:
+  # nothing is read for it).
+  defp scenario_totals(_request, %{totals: totals}) do
+    %{
+      added: totals.added,
+      reworded: totals.reworded,
+      removed: totals.removed,
+      proven: totals.proven,
+      provable: totals.states |> Map.values() |> Enum.sum()
+    }
+  end
+
+  defp scenario_totals(request, _no_view) do
+    summary = ScenarioChanges.summary(request)
+
+    %{
+      added: length(summary.added),
+      reworded: length(summary.reworded),
+      removed: length(summary.removed),
+      proven: nil,
+      provable: nil
+    }
+  end
+
   defp count(list, word, plural \\ nil)
   defp count(list, word, plural) when is_list(list), do: count(length(list), word, plural)
   defp count(1, word, _plural), do: "1 #{word}"
@@ -199,60 +446,85 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   # ---- Before you approve -----------------------------------------------------
 
-  @doc "The checklist, `[{id, ok?, text}]`."
-  def checklist(request, asks) do
-    checked = checked_count(request)
-
-    asked =
-      Enum.any?(@sections, fn {key, _} -> match?(%{"state" => "asked"}, review(request, key)) end)
-
-    [
-      {"sections", checked == length(@sections),
-       if(checked == length(@sections),
-         do: "All four sections checked",
-         else: "#{checked} of 4 sections checked"
-       )},
-      {"questions", not asked, "No question waiting for an answer"},
-      {"flows", request.flows != [], "Flows written down"},
-      {"estimate", is_integer((request.estimate || %{})["agent"]), "Estimate set"}
-    ] ++
+  @doc """
+  The checklist, `[{id, ok?, text}]`; `asked` is `asked_sections/2`. A
+  question waiting on any section counts, asked about or not. With no
+  section asked about (the requester builds it themselves) it has neither
+  the sections line nor the questions line. The estimate is optional and
+  has a line only when the requester asked for one before the build
+  (`estimate_wanted`, and someone else builds it): that it is accepted as
+  it stands.
+  """
+  def checklist(request, asks, asked) do
+    check_lines(request, asked) ++
+      [{"flows", request.flows != [], "Flows written down"}] ++
+      estimate_lines(request, asked) ++
       for ask <- asks do
         {"yes-#{ask.system_id}", ask.yes != nil, "#{ask.decider} has said yes for #{ask.system}"}
       end
   end
 
+  defp estimate_lines(%{estimate_wanted: true} = request, [_ | _]) do
+    name = person_name(Map.get(request, :requester), "the requester")
+    [{"estimate", Submissions.estimate_accepted(request) != nil, "Estimate accepted by #{name}"}]
+  end
+
+  defp estimate_lines(_request, _asked), do: []
+
+  defp check_lines(_request, []), do: []
+
+  defp check_lines(request, asked) do
+    checked = checked_count(request, asked)
+    of = length(asked)
+
+    [
+      {"sections", checked == of,
+       cond do
+         checked < of -> "#{checked} of #{of} sections checked"
+         of == 1 -> "The section is checked"
+         true -> "All sections checked"
+       end},
+      {"questions", waiting_section(request) == nil, "No question waiting for an answer"}
+    ]
+  end
+
+  defp waiting_section(request), do: Enum.find(@sections, &waiting?(request, elem(&1, 0)))
+
   @doc """
   Where a checklist line that does not hold yet is settled, `{tab, dom_id}`
-  (`tab` nil: the line's own card, on any tab): the first section not
-  checked, the first one with a question waiting, the flows, the estimate,
-  or a system's missing yes.
+  (`tab` nil: the line's own card, on any tab): the first section asked
+  about (`asked`) and not checked, the first one with a question waiting,
+  the flows on Landscape, an estimate asked for and not given yet on
+  Plan, or a system's missing yes.
   """
-  def check_target("sections", request) do
-    case Enum.find(@sections, fn {key, _} ->
-           not match?(%{"state" => "checked"}, review(request, key))
-         end) do
-      {key, _} -> {"review", "review-#{key}"}
+  def check_target("sections", request, asked) do
+    case Enum.find(asked, &(not checked?(request, elem(&1, 0)))) do
+      {key, _} -> {"check", "check-#{key}"}
       nil -> nil
     end
   end
 
-  def check_target("questions", request) do
-    case Enum.find(@sections, fn {key, _} ->
-           match?(%{"state" => "asked"}, review(request, key))
-         end) do
-      {key, _} -> {"review", "review-#{key}"}
+  def check_target("questions", request, _asked) do
+    case waiting_section(request) do
+      {key, _} -> {"check", "check-#{key}"}
       nil -> nil
     end
   end
 
-  def check_target("flows", _request), do: {"scope", "scope-flows"}
-  def check_target("estimate", _request), do: {"scope", "estimate-agent"}
-  def check_target("yes-" <> system_id, _request), do: {nil, "owner-#{system_id}"}
-  def check_target(_id, _request), do: nil
+  def check_target("flows", _request, _asked), do: {"systems", "request-flows"}
+
+  # An estimate the requester asked for: given on Plan; once given, it
+  # waits for the requester, and the builder has nowhere to go.
+  def check_target("estimate", request, _asked) do
+    if Estimate.given?(request.estimate), do: nil, else: {"plan", "estimate-until"}
+  end
+
+  def check_target("yes-" <> system_id, _request, _asked), do: {nil, "owner-#{system_id}"}
+  def check_target(_id, _request, _asked), do: nil
 
   @doc "Whether every line of the checklist holds: Approve waits for it."
-  def ready?(request, asks),
-    do: Enum.all?(checklist(request, asks), fn {_id, ok, _text} -> ok end)
+  def ready?(request, asks, asked),
+    do: Enum.all?(checklist(request, asks, asked), fn {_id, ok, _text} -> ok end)
 
   @doc """
   An estimate field's text as it was written (`"1 week"`), from the
@@ -294,201 +566,37 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def handover_prompt(request) do
     """
     Draft the hand-over message for request #{request.id} (#{request.title}) to #{person_name(request.requester, "the requester")}. \
-    Read it with get_request, its tasks with list_tasks and their results. Say plainly what now runs, how it answers what was asked \
-    under "What should happen", and anything they should know (limits, maintenance windows, who to ask). \
-    Write it in Markdown and put it into Hand over's message field with plan_request's handover argument; \
-    do not post it or hand the request over. Then tell me in a line what you left out or could not find.
+    Read it with get_request (its scenario_changes are what it changes in its spec), its tasks with list_tasks and their results. \
+    Say plainly what now runs, how it answers what was asked, which changed scenarios are proven and which are not, \
+    and anything they should know (limits, maintenance windows, who to ask). \
+    Write it in Markdown and put it into the request's hand-over message with plan_request's handover argument; \
+    do not post it or mark the request as built. Then tell me in a line what you left out or could not find.
     """
     |> String.trim()
   end
 
   @doc """
-  The message that asks the assistant to fill the Hand over checks of
-  `lines` (those shown: on a rebuild, the new ones) through
-  `plan_request`'s `checks`, quoting each line as the page matches it.
+  The message that asks the assistant for the tests that are missing:
+  `scenarios` are the changed scenarios that are not proven, each as the
+  page says it (its sentence and its state).
   """
-  def checks_prompt(request, lines) do
-    quoted = Enum.map_join(lines, "\n", &("- " <> &1))
+  def tests_prompt(request, scenarios) do
+    listed = Enum.map_join(scenarios, "\n", &("- " <> &1))
 
     """
-    Fill the Hand over checks of request #{request.id} (#{request.title}). \
-    For each line below, find the tests of the pipelines linked to the request (get_request for the links, \
-    list_pipeline_tests for their tests) that prove it, and set them with plan_request's checks: \
-    {line, tests, note, verdict, holds}, the line exactly as quoted. The page shows Passes when every test \
-    passes, and does not read the note: when the tests prove only part of a line, set holds false and a \
-    verdict of a few words on what is not proven ("Partly: IFS's reason not shown"), and explain in the \
-    note. Where no test proves a line, leave tests out and say in the note what does, or that nothing \
-    does yet. Leave a line that already has a check as it is. \
-    Then tell me which lines you set, which only in part, and which have no test.
+    Write the tests that are missing for the scenarios request #{request.id} (#{request.title}) changes in its spec. \
+    Read the request with get_request: its scenario_changes are the scenarios, its links the pipelines built for it. \
+    For each scenario below, write a pipeline test of a linked pipeline that proves it, run it, and name it on the \
+    scenario with plan_request's scenarios ({id, tests}). A test that fails is a finding: say so, do not bend the test. \
+    Where no test can prove a scenario, say why in its note ({id, note}) and leave it without one. \
+    Do not mark the request as built. Then tell me which scenarios are proven now and which are not, and why.
 
-    #{quoted}
+    #{listed}
     """
     |> String.trim()
   end
 
-  @doc "The request's 'What should happen' answer, or its first prose answer."
-  def what_should_happen(request) do
-    case asked_field(request) do
-      {_key, label, text} -> {label, text}
-      nil -> nil
-    end
-  end
-
-  # The answer 'What should happen' stands for: `{key, label, text}`.
-  defp asked_field(request) do
-    fields = prose_fields(request)
-    field = Enum.find(fields, &(&1["key"] =~ "happen")) || List.first(fields)
-
-    case field && Map.get(request.answers, field["key"]) do
-      text when is_binary(text) and text != "" -> {field["key"], field["label"], text}
-      _ -> nil
-    end
-  end
-
-  @doc """
-  On a rebuild (the request built before and not handed over again yet),
-  the lines of 'What should happen' that are new since the last build,
-  as a `MapSet`: a line whose text was there at `built_version` is
-  unchanged. nil when every line counts: a first build, or a request
-  handed over, whose page is the record of all of it. `saved` is the
-  request's saved versions (`Versions.list/2`).
-  """
-  def lines_since_build(request, saved) do
-    with true <- request.build_number > 0 and request.status != :built,
-         built when is_integer(built) <- request.built_version,
-         {key, _label, text} <- asked_field(request) do
-      before =
-        case Versions.between(saved, built, request.version) do
-          %{^key => %{"from" => from}} when is_binary(from) -> markdown_lines(from)
-          %{^key => _added} -> []
-          _unchanged -> markdown_lines(text)
-        end
-
-      text |> markdown_lines() |> MapSet.new() |> MapSet.difference(MapSet.new(before))
-    else
-      _every_line -> nil
-    end
-  end
-
-  @doc """
-  The lines of 'What should happen' (`what_should_happen/1`), one per
-  thing asked for: `{label, [line]}`, a list's bullets and numbers taken
-  off, or nil when it says nothing.
-  """
-  def asked_lines(request) do
-    case what_should_happen(request) do
-      {label, text} ->
-        {label, markdown_lines(text)}
-
-      nil ->
-        nil
-    end
-  end
-
-  @doc """
-  The things asked for in a Markdown answer, one per line: a list item
-  without its bullet or number, a table's row (its cells joined, its
-  header and rule left out), a paragraph's line. Headings, code blocks and
-  the marks around words (`code`, **bold**) are not things asked for.
-  """
-  def markdown_lines(text) do
-    {lines, _state} =
-      text
-      |> String.split(~r/\R/u)
-      |> Enum.map(&String.trim/1)
-      |> Enum.map_reduce(%{code: false}, &markdown_line/2)
-
-    lines
-    |> Enum.reject(&is_nil/1)
-    |> drop_table_heads()
-    |> Enum.map(&plain/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp markdown_line("```" <> _rest, state), do: {nil, %{state | code: not state.code}}
-  defp markdown_line(_line, %{code: true} = state), do: {nil, state}
-  defp markdown_line("#" <> _heading, state), do: {nil, state}
-  defp markdown_line("|" <> _row = line, state), do: {table_row(line), state}
-  defp markdown_line(">" <> quoted, state), do: markdown_line(String.trim(quoted), state)
-
-  defp markdown_line(line, state),
-    do: {String.replace(line, ~r/^([-*•+]|\d+[.)])\s+/u, ""), state}
-
-  # A table row as `{:row, cells}`, its rule (`|---|:--|`) as `:rule`.
-  defp table_row(line) do
-    cells =
-      line
-      |> String.trim()
-      |> String.trim_leading("|")
-      |> String.trim_trailing("|")
-      |> String.split("|")
-      |> Enum.map(&String.trim/1)
-
-    if Enum.all?(cells, &Regex.match?(~r/^:?-+:?$/, &1)), do: :rule, else: {:row, cells}
-  end
-
-  # A row followed by a rule is the table's header: both go; every other
-  # row becomes its cells, joined.
-  defp drop_table_heads([{:row, _head}, :rule | rest]), do: drop_table_heads(rest)
-  defp drop_table_heads([:rule | rest]), do: drop_table_heads(rest)
-
-  defp drop_table_heads([{:row, cells} | rest]),
-    do: [cells |> Enum.reject(&(&1 == "")) |> Enum.join(": ") | drop_table_heads(rest)]
-
-  defp drop_table_heads([line | rest]), do: [line | drop_table_heads(rest)]
-  defp drop_table_heads([]), do: []
-
-  defp plain(line), do: line |> String.replace(~r/\*\*|__|`/u, "") |> String.trim()
-
-  @doc """
-  The Checked by cell of a line's check (`Intakes.Built`): the tests by
-  name and the written note, or nil when nothing checks it.
-  """
-  def checked_by(check, by_id) do
-    tests = tests_words(check["test_ids"] || [], by_id)
-    by = if check["by"] == "assistant", do: " (set by the assistant)", else: ""
-
-    case Enum.reject([tests, check["note"]], &is_nil/1) do
-      [] -> nil
-      parts -> Enum.join(parts, "; ") <> by
-    end
-  end
-
-  # The tests of a check by name: "Test …", "Tests …, …", or nil.
-  defp tests_words(ids, by_id) do
-    names =
-      Enum.map(ids, fn id ->
-        case Map.get(by_id, id) do
-          nil -> "a removed test"
-          test -> "\"#{test.name}\""
-        end
-      end)
-
-    case names do
-      [] -> nil
-      [one] -> "Test " <> one
-      many -> "Tests " <> Enum.join(many, ", ")
-    end
-  end
-
-  @doc """
-  The Result pill of a line's check, `{colour, words}`: sky for a pass and
-  orange for a failure (colour-blind safe, and always in words), gray
-  otherwise; a written verdict is the words when no test failed.
-  """
-  def check_pill(check, by_id) do
-    case Built.result(check, by_id) do
-      {:passes, nil} -> {"sky", "Passes"}
-      {:passes, verdict} -> {"sky", verdict}
-      {:fails, nil} -> {"orange", "Fails"}
-      {:fails, verdict} -> {"orange", verdict}
-      {:not_run, nil} -> {"gray", "Not run yet"}
-      {:noted, nil} -> {"gray", "See the note"}
-      {:not_checked, nil} -> {"gray", "Not checked"}
-    end
-  end
-
-  @doc "A test's latest result in words, for the check modal's picker."
+  @doc "A test's latest result in words, for a scenario's test picker."
   def test_outcome(:passed), do: "passes"
   def test_outcome(nil), do: "not run yet"
   def test_outcome(_failing), do: "fails"

@@ -60,7 +60,9 @@ spec stays as it is while the request is written, approved and built.
 When the request is marked **Built**, what it changed is written to the
 spec, and the spec's [history](specs.md#history) shows the change with
 who marked the request built and "from the request" with its title. It
-is undone there like any other change of the spec.
+is undone there like any other change of the spec. The same goes for
+the spec's scenarios: the ones the request adds, rewords and removes
+are listed under [Features](#features) and written when it is built.
 
 Only what the request changed is written, row by row, so what happened
 to the spec meanwhile is kept:
@@ -168,7 +170,7 @@ whoever you are and whatever its state. **The request** holds what was asked:
   **Open** to go to the system; for a flow, when it starts, its
   path and its pipeline. A system that has since been deleted has no
   **Open**: the panel says it has been removed. Click it again, press Escape or close the panel
-  to let go. The picture on **Scope** works the same way.
+  to let go.
   The picture opens fitted, all of it in view. Zoom with **+** and **−**
   in its corner, by holding Ctrl (Cmd on a Mac) and turning the wheel or
   pinching on a trackpad, or with **+** and **−** while the picture is
@@ -177,10 +179,14 @@ whoever you are and whatever its state. **The request** holds what was asked:
   again (or **F**), and a zoomed picture is moved by dragging it.
   **Fullscreen** shows the picture alone, as on a pipeline's flow; Esc
   leaves.
+- **Features**: the scenarios the request adds to its spec, rewords
+  there or removes from it, feature by feature, each with its proof.
+  The menu counts the changes still to be written, such as "5 scenarios
+  changed". See [Features](#features).
 - **Technical details**: the answers whose section is **Technical
   details**.
 
-On each of the three, a long answer is a text edited in place, written in
+On **What is asked**, **Landscape** and **Technical details**, a long answer is a text edited in place, written in
 Markdown (see [Writing in Markdown](#writing-in-markdown)), and any other
 answer a row saved as you change it. An answer that is
 required and still empty says so, and an orange ring shows beside the
@@ -220,6 +226,72 @@ given value; a question not shown is not required.
 **Submit** is offered while the request is a draft, and says how many
 required answers are missing; it can be pressed only when none are. A
 refused submit marks the answers to fix and changes nothing.
+
+## Features
+
+**Features** says what the request changes in the scenarios of its
+[spec](specs.md#features): one sentence for each thing that should
+happen, grouped under the spec's features. Building the request writes
+them into the spec; until then the spec reads as before. A request that
+names no spec keeps its scenarios for itself: it can only add them, and
+building it writes them nowhere.
+
+A feature the request changes is listed with all its scenarios, in the
+spec's order. To the right of its name is the count, such as "4 added ·
+1 reworded · 3 of 5 proven". The scenarios the request leaves alone are
+grey. A changed one has a mark:
+
+- **Added**: a new sentence. A feature the spec does not have yet says
+  **new feature** beside its name, and is added with its first scenario.
+- **Reworded**: the spec's wording struck through above the new one.
+- **Removed**: the sentence struck through. It leaves the spec when the
+  request is built.
+
+Beside the mark is the scenario's proof, with the spec's own marks and
+words: a tick when every test named for it passes, otherwise
+**No test yet**, **Test not run**, **Failing** or **Has a question**. A
+scenario that is not proven shows its note under the sentence: what else
+shows it, or why no test can. A click on a scenario opens it: Given,
+When and Then, its open question, **Why** the request changes it, and
+**Tests that prove it**, each test with its pipeline and latest outcome,
+linked to the test.
+
+A feature the request does not change is one line, "7 scenarios,
+unchanged by this request", with **Show them** to list them.
+**Not placed under a feature yet**, at the top, holds the scenarios that
+were added without a feature (the assistant may write one before it
+knows where it belongs). A request that names a spec cannot be built
+while it has one: edit it and choose its feature.
+
+Whoever may change the request changes its scenarios: **Add a scenario**
+at the top and under each feature, the pencil on a changed scenario to
+edit it, and on a scenario the request leaves alone the pencil to reword
+it or the bin to remove it. **Drop this change** (the arrow) takes a
+change off the request, and the spec's scenario shows as the spec has
+it. The form asks for the sentence and its feature (one of the spec's,
+or **New feature…** with a name); Given, When, Then, an open question
+and why are optional. A removal asks only why. For the request's
+builder, a tenant admin and a developer the form also has **Tests that
+prove it**, found by typing part of a test's name or pipeline among the
+tests of the pipelines linked to the request, and **What else shows it,
+or why no test can**. The form closes on ×, **Cancel** or Escape, and
+once it is saved; a refusal is said at its top.
+
+From the first submit on, a change of what the request asks for (a
+scenario added, reworded, removed or dropped, its feature or why) is
+kept on **Changes** like any other, in words: "Added the scenario …".
+The tests and the note are the builder's work and are not.
+
+When the spec changed a scenario after the request reworded it, the
+scenario says so, and a build still writes the request's wording. When
+the spec changed a scenario the request removes, a build leaves it in
+the spec. A change a build has written says **In the spec since build
+1**; changed again, it is written again by the next build.
+
+On the right, **Proof of this change** counts the changed scenarios that
+are proven, as a number and a bar, and the others by reason. How a
+request is built from here is under
+[Build](work.md#build).
 
 ## Writing in Markdown
 
@@ -302,7 +374,7 @@ its [conversation](conversation.md); it waits on them until they write
 on the request again.
 
 A tenant admin or a developer picks the **Builder** in the line under
-the title. The builder reviews, scopes, approves and hands over a submitted request from
+the title. The builder checks, plans, approves and hands over a submitted request from
 tabs of its own, and approval waits for the yes of whoever decides about
 its systems: see [Building a request and tasks](work.md).
 
@@ -346,8 +418,16 @@ card lists what changed since the last build (**What changed** opens the
 Changes tab), the changes coming, the task that brings what was built up
 to date, and **Start version 2**. Once version 2 is started it counts
 the things built that still need the changes (**Show what is left**),
-and when none do it offers **Hand over version 2**. A submitted request
-has **Before you approve** there instead.
+and when none do the builder's **Build version 2** is all that is left
+(see [Build](work.md#build)). A submitted request
+has **Before you approve** there instead. Once the request is built by
+someone other than its requester, the card asks the requester to
+[confirm that it works as asked](work.md#confirming-what-was-built).
+
+**The estimate.** Once the builder has given an
+[estimate](work.md#plan), a chip beside the status says
+**In production in …**, with the day it was last changed; its tooltip
+says the whole estimate and a click opens its lines in the History.
 
 **A change that needs a new yes.** The request type marks which questions
 **change the decision** (by default the systems and the data that moves).
@@ -401,6 +481,20 @@ made says **Out of date**, and its **Apply** is off: applying it would
 undo that later change. **Dismiss** it. A long text is shown as the **Changes** tab shows it: **Before** and **After** side by side, the unchanged lines folded. The assistant in Alternera makes such changes
 itself: **What does this change?** under a message asks it to.
 
+### Asking for an estimate
+
+On **What is asked**, tick **I need an estimate before this is built**
+when you want to know how long it takes before anything is built. It can
+be set in the draft and changed after the submit, where it is kept as a
+change like any other. The builder then gives an estimate, a gray chip
+beside the status says **Estimate asked for** until they have, and the
+**Next step** card asks you to **Accept the estimate** with its three
+values and **Accept estimate**.
+The request is not approved before you have. When the builder changes
+the estimate afterwards, the card says **It changed since you accepted
+it** and asks you again. Who accepted which estimate is in the
+**History**. A request you build yourself has no such box.
+
 ## Result and history
 
 **What came of it** lists what was built from the request: pipelines, API
@@ -408,14 +502,18 @@ definitions, sites, clients and other requests, each linking to its own
 screen, which lists the requests behind it. Each says how far the request
 had got when it was built (the version, or the day of the change it was
 built as of) and what it does not cover yet; the builder marks it **up to
-date** when it catches up, which closes the task to bring it up. Deleting a linked object does
+date** when it catches up, which closes the task to bring it up.
+**Where it runs** lists the same objects with the release each pipeline
+runs in and the environments that run it, and a last row counts the
+linked pipelines' tests and how they last came out. Deleting a linked object does
 not touch the request: it keeps the name the object had and says it was
 removed. In the same way, an answer that named a system or pipeline since
 deleted keeps its name.
 
 **History** lists everything that happened: when it was started, each move
-with its note, assignments, and links added or removed, each with who
-did it and when.
+with its note, assignments, links added or removed, the builder's
+estimate and each change of it (the new value and what it was), and the requester's
+confirmation of what was built, each with who did it and when.
 
 ## Pipeline changes
 
@@ -473,8 +571,9 @@ change as it likes:
   why, what should happen, and whether current consumers must change too.
 
 Each has **What should happen**: step by step, one line each, what
-happens when it works and when something fails. The builder's
-[Hand over](work.md#hand-over) checks the result against each line. A
+happens when it works and when something fails. The builder turns the
+lines into scenarios under [Features](#features), where each is proven
+by tests. A
 tenant that already has its copy of a type keeps it as it is; add the
 question to it under **Request types** to get the same.
 

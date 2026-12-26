@@ -21,7 +21,7 @@ defmodule Alternera.Specs.HistoryTest do
       Library.create(tenant.id, admin, %{
         name: "Sales quotations",
         summary: "An accepted quotation becomes a sales order.",
-        headings: ["Accepting", "Changing"]
+        features: ["Accepting", "Changing"]
       })
 
     %{tenant: tenant, admin: admin, spec: spec}
@@ -40,13 +40,13 @@ defmodule Alternera.Specs.HistoryTest do
     :ok
   end
 
-  defp scenario!(ctx, heading, text, attrs \\ %{}) do
+  defp scenario!(ctx, feature, text, attrs \\ %{}) do
     {:ok, scenario} =
       Library.add_scenario(
         ctx.tenant.id,
         ctx.admin,
         ctx.spec.id,
-        Map.merge(%{heading: heading, text: text}, attrs)
+        Map.merge(%{feature: feature, text: text}, attrs)
       )
 
     scenario
@@ -64,11 +64,11 @@ defmodule Alternera.Specs.HistoryTest do
     view
   end
 
-  defp texts(ctx, heading) do
+  defp texts(ctx, feature) do
     view = view!(ctx)
 
-    view.headings
-    |> Enum.find(&(&1.name == heading))
+    view.features
+    |> Enum.find(&(&1.name == feature))
     |> Map.fetch!(:scenarios)
     |> Enum.map(& &1.scenario.text)
   end
@@ -109,36 +109,36 @@ defmodule Alternera.Specs.HistoryTest do
       assert [%{kind: :scenario_added, after: "In front"}] = entry.changes
     end
 
-    test "a renamed topic is one change, its scenarios left out", ctx do
+    test "a renamed feature is one change, its scenarios left out", ctx do
       scenario!(ctx, "Accepting", "First")
       age(ctx)
 
       {:ok, _} =
-        Library.rename_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Accepting", "Saying yes")
+        Library.rename_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Accepting", "Saying yes")
 
       assert [entry | _] = history!(ctx)
-      assert [%{kind: :heading_renamed, before: "Accepting", after: "Saying yes"}] = entry.changes
+      assert [%{kind: :feature_renamed, before: "Accepting", after: "Saying yes"}] = entry.changes
     end
 
-    test "topics added, removed and put in another order", ctx do
+    test "features added, removed and put in another order", ctx do
       age(ctx)
-      {:ok, _} = Library.add_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Refusing")
+      {:ok, _} = Library.add_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Refusing")
       age(ctx)
 
       {:ok, _} =
-        Library.reorder_headings(ctx.tenant.id, ctx.admin, ctx.spec.id, [
+        Library.reorder_features(ctx.tenant.id, ctx.admin, ctx.spec.id, [
           "Refusing",
           "Accepting",
           "Changing"
         ])
 
       age(ctx)
-      {:ok, _} = Library.remove_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing")
+      {:ok, _} = Library.remove_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing")
 
       assert [removed, reordered, added, _created] = history!(ctx)
-      assert [%{kind: :heading_removed, before: "Changing"}] = removed.changes
-      assert kinds(reordered) == [:headings_reordered]
-      assert [%{kind: :heading_added, after: "Refusing"}] = added.changes
+      assert [%{kind: :feature_removed, before: "Changing"}] = removed.changes
+      assert kinds(reordered) == [:features_reordered]
+      assert [%{kind: :feature_added, after: "Refusing"}] = added.changes
     end
 
     test "scenarios that only change place are one change", ctx do
@@ -152,7 +152,7 @@ defmodule Alternera.Specs.HistoryTest do
       assert length(items) == 2
     end
 
-    test "a question asked and answered, a move to another topic, a removal", ctx do
+    test "a question asked and answered, a move to another feature, a removal", ctx do
       scenario = scenario!(ctx, "Accepting", "First")
       age(ctx)
       {:ok, _} = Library.set_question(ctx.tenant.id, ctx.admin, scenario.id, "Which currency?")
@@ -275,7 +275,7 @@ defmodule Alternera.Specs.HistoryTest do
       assert texts(ctx, "Accepting") == ["Third"]
     end
 
-    test "a removed scenario comes back under its topic, without its tests", ctx do
+    test "a removed scenario comes back under its feature, without its tests", ctx do
       scenario!(ctx, "Accepting", "Stays")
 
       scenario =
@@ -295,20 +295,20 @@ defmodule Alternera.Specs.HistoryTest do
       assert note =~ "links to tests"
       assert texts(ctx, "Accepting") == ["Stays", "Comes back"]
 
-      back = view!(ctx).headings |> hd() |> Map.fetch!(:scenarios) |> List.last()
+      back = view!(ctx).features |> hd() |> Map.fetch!(:scenarios) |> List.last()
       assert back.scenario.id != scenario.id
       assert %{given: ["g"], when: "w", then: ["t"], question: "q?"} = back.scenario
     end
 
-    test "a removed scenario is refused when its topic is gone", ctx do
+    test "a removed scenario is refused when its feature is gone", ctx do
       scenario = scenario!(ctx, "Changing", "Comes back")
       age(ctx)
       :ok = Library.remove_scenario(ctx.tenant.id, ctx.admin, scenario.id)
       [entry | _] = history!(ctx)
       age(ctx)
-      {:ok, _} = Library.remove_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing")
+      {:ok, _} = Library.remove_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing")
 
-      assert {:error, "The topic Changing is gone" <> _} = undo(ctx, entry)
+      assert {:error, "The feature Changing is gone" <> _} = undo(ctx, entry)
     end
 
     test "an added scenario is removed", ctx do
@@ -320,33 +320,33 @@ defmodule Alternera.Specs.HistoryTest do
       assert texts(ctx, "Accepting") == []
     end
 
-    test "name, summary and topics are restored", ctx do
+    test "name, summary and features are restored", ctx do
       age(ctx)
       {:ok, _} = Library.update(ctx.tenant.id, ctx.admin, ctx.spec.id, %{name: "Quotes"})
       [renamed | _] = history!(ctx)
       age(ctx)
 
       {:ok, _} =
-        Library.rename_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing", "Editing")
+        Library.rename_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Changing", "Editing")
 
-      [topic | _] = history!(ctx)
+      [feature | _] = history!(ctx)
       age(ctx)
-      {:ok, _} = Library.remove_heading(ctx.tenant.id, ctx.admin, ctx.spec.id, "Accepting")
+      {:ok, _} = Library.remove_feature(ctx.tenant.id, ctx.admin, ctx.spec.id, "Accepting")
       [removed | _] = history!(ctx)
       age(ctx)
 
       assert {:ok, []} = undo(ctx, removed)
       age(ctx)
-      assert {:ok, []} = undo(ctx, topic)
+      assert {:ok, []} = undo(ctx, feature)
       age(ctx)
       assert {:ok, []} = undo(ctx, renamed)
 
       view = view!(ctx)
       assert view.spec.name == "Sales quotations"
-      assert view.spec.headings == ["Accepting", "Changing"]
+      assert view.spec.features == ["Accepting", "Changing"]
     end
 
-    test "a moved scenario goes back to its topic and place", ctx do
+    test "a moved scenario goes back to its feature and place", ctx do
       scenario = scenario!(ctx, "Accepting", "First")
       scenario!(ctx, "Accepting", "Second")
       age(ctx)
@@ -609,26 +609,26 @@ defmodule Alternera.Specs.HistoryTest do
   end
 
   describe "revise_scenario/4" do
-    test "saves the content and the topic together", ctx do
+    test "saves the content and the feature together", ctx do
       scenario = scenario!(ctx, "Accepting", "First")
 
       assert {:ok, _} =
                Library.revise_scenario(ctx.tenant.id, ctx.admin, scenario.id, %{
                  "text" => "Reworded",
                  "question" => "Which currency?",
-                 "heading" => "Changing"
+                 "feature" => "Changing"
                })
 
       assert texts(ctx, "Changing") == ["Reworded"]
     end
 
-    test "saves nothing when the topic is refused", ctx do
+    test "saves nothing when the feature is refused", ctx do
       scenario = scenario!(ctx, "Accepting", "First")
 
       assert {:error, _} =
                Library.revise_scenario(ctx.tenant.id, ctx.admin, scenario.id, %{
                  text: "Reworded",
-                 heading: "No such topic"
+                 feature: "No such feature"
                })
 
       assert texts(ctx, "Accepting") == ["First"]

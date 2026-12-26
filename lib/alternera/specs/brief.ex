@@ -2,7 +2,7 @@ defmodule Alternera.Specs.Brief do
   @moduledoc """
   A spec as short Markdown for an AI assistant (`Specs.Library.brief/1`):
   its name, summary and participants, its landscape when it has one (the
-  flows with their path and pipeline, the data that moves), then each heading with its
+  flows with their path and pipeline, the data that moves), then each feature with its
   scenarios' sentences, their Given, When and Then when they have them,
   their question when they have one, and one word of proof in brackets
   (`Specs.Proof.word/1`).
@@ -22,7 +22,7 @@ defmodule Alternera.Specs.Brief do
       view.spec.summary,
       participants(view.participants),
       landscape(view),
-      Enum.map(view.headings, &heading/1)
+      Enum.map(view.features, &feature/1)
     ]
     |> List.flatten()
     |> Enum.reject(&is_nil/1)
@@ -82,9 +82,9 @@ defmodule Alternera.Specs.Brief do
       if(notes == [], do: "", else: " (#{Enum.join(notes, ", ")})")
   end
 
-  defp heading(%{name: name, scenarios: []}), do: "## #{name}\n\n(no scenarios yet)"
+  defp feature(%{name: name, scenarios: []}), do: "## #{name}\n\n(no scenarios yet)"
 
-  defp heading(%{name: name, scenarios: scenarios}),
+  defp feature(%{name: name, scenarios: scenarios}),
     do: "## #{name}\n\n" <> Enum.map_join(scenarios, "\n", &scenario/1)
 
   defp scenario(%{scenario: scenario, proof: proof}) do

@@ -442,10 +442,10 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "specs_live/show.html.heex"
     ),
     tab.(
-      :spec_does,
+      :spec_features,
       "specs_live/show.html.heex",
-      "does",
-      "/specs/:id?section=does",
+      "features",
+      "/specs/:id?section=features",
       :spec_page,
       "specs_live/show.html.heex"
     ),
@@ -499,19 +499,19 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/show.html.heex"
     ),
     tab.(
-      :request_review,
+      :request_check,
       "request_live/show.html.heex",
-      "review",
-      "/requests/:id?tab=review",
+      "check",
+      "/requests/:id?tab=check",
       :building,
       "request_live/show.html.heex"
     ),
     tab.(
-      :request_scope,
+      :request_plan,
       "request_live/show.html.heex",
-      "scope",
-      "/requests/:id?tab=scope",
-      :request_scope,
+      "plan",
+      "/requests/:id?tab=plan",
+      :request_plan,
       "request_live/show.html.heex"
     ),
     tab.(
@@ -523,12 +523,12 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/show.html.heex"
     ),
     tab.(
-      :request_handover,
+      :request_features,
       "request_live/show.html.heex",
-      "handover",
-      "/requests/:id?tab=handover",
-      :request_handover,
-      "request_live/show.html.heex"
+      "features",
+      "/requests/:id?tab=features",
+      :request_features,
+      "request_live/features.ex"
     ),
     tab.(
       :request_the_request,

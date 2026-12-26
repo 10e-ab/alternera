@@ -38,6 +38,19 @@
     <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
     <% builder = Builder.builder?(@request, @current_user, @can_build) %>
+    <%!-- What Check request asks about: the sections the request says something
+     in. The menu's count, the cards and Before you approve go by it. --%>
+    <% check_context = %{
+      systems: systems,
+      counts: @counts,
+      sources: @sources,
+      spec_marks: @spec_marks,
+      scenario_view: @scenario_view,
+      requester_builds: Builder.requester_builds?(@request, @current_user, @can_build, @members)
+    } %>
+    <% check_sections = Builder.asked_sections(@request, check_context) %>
+    <% same_person = Builder.same_person?(@request, check_context) %>
+    <% estimate_asked = EstimateCard.asked(@request, same_person) %>
     <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
     <.page_crumbs items={[
       {"Specs", href.("/specs")},
@@ -73,12 +86,17 @@
           id="request-approve"
           class="alternera-btn alternera-btn-primary"
           phx-click="approve"
-          disabled={approvable != :ok or not Builder.ready?(@request, @asks)}
+          disabled={approvable != :ok or not Builder.ready?(@request, @asks, check_sections)}
           title={
             cond do
-              match?({:error, _}, approvable) -> elem(approvable, 1)
-              not Builder.ready?(@request, @asks) -> "Work through Before you approve first"
-              true -> nil
+              match?({:error, _}, approvable) ->
+                elem(approvable, 1)
+
+              not Builder.ready?(@request, @asks, check_sections) ->
+                "Work through Before you approve first"
+
+              true ->
+                nil
             end
           }
         >
@@ -147,6 +165,23 @@
     <div class="alternera-page-meta" id="request-meta">
       <% {colour, words} = status_pill(@request.status, @request.build_number) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
+      <%!-- The estimate, once given: said here to everyone, and a way to
+           its lines in the history. --%>
+      <% estimate_chip = EstimateCard.chip(@request, same_person) %>
+      <button
+        :if={estimate_chip}
+        type="button"
+        id="request-estimate-chip-go"
+        class="inline-flex"
+        title={estimate_chip.title}
+        phx-click="go_to_check"
+        phx-value-tab="result"
+        phx-value-to={EstimateCard.history_target(@request)}
+      >
+        <.alternera_badge color={estimate_chip.colour} variant="pill" id="request-estimate-chip">
+          {estimate_chip.words}
+        </.alternera_badge>
+      </button>
       <span
         :if={@request.build_number > 0 and @request.version > (@request.built_version || 0)}
         id="request-version"
@@ -211,6 +246,12 @@
             mark={tab_mark(@request, "systems")}
           />
           <:tab
+            id="features"
+            label="Features"
+            group="The request"
+            count={Features.nav_count(@request)}
+          />
+          <:tab
             id="technical"
             label="Technical details"
             group="The request"
@@ -218,12 +259,15 @@
           />
           <:tab
             :if={builder}
-            id="review"
-            label="Review"
+            id="check"
+            label="Check request"
             group="Build"
-            count={"#{Builder.checked_count(@request)} of 4"}
+            count={
+              check_sections != [] &&
+                "#{Builder.checked_count(@request, check_sections)} of #{length(check_sections)}"
+            }
           />
-          <:tab :if={builder} id="scope" label="Scope" group="Build" />
+          <:tab :if={builder} id="plan" label="Plan" group="Build" />
           <:tab
             :if={builder or @tasks != []}
             id="work"
@@ -231,7 +275,6 @@
             group="Build"
             count={"#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"}
           />
-          <:tab :if={builder} id="handover" label="Hand over" group="Build" />
           <:tab id="conversation" label="Conversation" group="Context" count={@counts.messages} />
           <:tab id="documents" label="Documents" group="Context" count={@counts.documents} />
           <:tab id="brief" label="What the assistant reads" group="Context" />
@@ -265,17 +308,17 @@
               fields={all_fields}
               names={names}
             />
-            <%!-- REVIEW (the builder) --%>
-            <section :if={@tab == "review"} id="request-review">
+            <%!-- CHECK REQUEST (the builder) --%>
+            <section :if={@tab == "check"} id="request-check">
               <div
-                :for={{key, title} <- Builder.sections()}
-                class="alternera-card alternera-review-card"
-                id={"review-#{key}"}
+                :for={{key, title} <- Builder.check_cards(@request, check_sections)}
+                class="alternera-card alternera-check-card"
+                id={"check-#{key}"}
               >
-                <% review = Builder.review(@request, key) %>
+                <% check = Builder.section_check(@request, key) %>
                 <%!-- The tab's intro, in its first card: text above the card
                      would start this column below the ones beside it. --%>
-                <p :if={key == "request"} class="alternera-card-lede" id="request-review-lede">
+                <p :if={key == "request"} class="alternera-card-lede" id="request-check-lede">
                   Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
                   <.help_link topic={:building} />
                 </p>
@@ -287,30 +330,30 @@
                     phx-click="tab"
                     phx-value-tab={key}
                   >Read it</button>
-                  <% {colour, words} = Builder.review_pill(review) %>
+                  <% {colour, words} = Builder.check_pill(check) %>
                   <span
                     class={"alternera-pill alternera-pill-#{colour}"}
-                    id={"review-#{key}-state"}
+                    id={"check-#{key}-state"}
                   >{words}</span>
                 </header>
                 <Builder.facts_list
-                  id={"review-#{key}-facts"}
-                  facts={Builder.facts(key, @request, systems, @counts, @sources)}
+                  id={"check-#{key}-facts"}
+                  facts={Builder.facts(key, @request, check_context)}
                 />
-                <p :if={review && review["question"]} class="alternera-page-note mt-2">
-                  {review["by"]} asked: “{review["question"]}” · the answer comes in the Conversation
+                <p :if={check && check["question"]} class="alternera-page-note mt-2">
+                  {check["by"]} asked: “{check["question"]}” · the answer comes in the Conversation
                 </p>
                 <div class="alternera-card-foot">
-                  <span :if={review}>{if review["state"] == "checked",
+                  <span :if={check}>{if check["state"] == "checked",
                     do: "Checked",
-                    else: "Asked"} by {review[
+                    else: "Asked"} by {check[
                     "by"
-                  ]}, {day(review["at"])}</span>
+                  ]}, {day(check["at"])}</span>
                   <span class="grow"></span>
                   <%= if @asking == key do %>
                     <form
-                      id={"review-#{key}-ask"}
-                      phx-submit="review_ask"
+                      id={"check-#{key}-ask"}
+                      phx-submit="check_ask"
                       class="flex items-center gap-2 grow"
                     >
                       <input type="hidden" name="section" value={key} />
@@ -329,18 +372,18 @@
                     </form>
                   <% else %>
                     <button
-                      :if={not match?(%{"state" => "checked"}, review)}
+                      :if={not match?(%{"state" => "checked"}, check)}
                       type="button"
-                      id={"review-#{key}-ok"}
+                      id={"check-#{key}-ok"}
                       class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                      phx-click="review_mark"
+                      phx-click="check_mark"
                       phx-value-section={key}
                     >
                       Looks right
                     </button>
                     <button
                       type="button"
-                      id={"review-#{key}-ask-open"}
+                      id={"check-#{key}-ask-open"}
                       class="alternera-btn alternera-btn-outline alternera-btn-xs"
                       phx-click="open_ask"
                       phx-value-section={key}
@@ -350,107 +393,40 @@
                   <% end %>
                 </div>
               </div>
+              <%!-- The requester builds it themselves: nobody checks their own words. --%>
+              <p :if={check_sections == []} class="alternera-page-note" id="request-check-self">
+                You asked for this yourself, so there is nothing to check off.
+                <.help_link topic={:building} />
+              </p>
+              <% left_out = Builder.left_out_note(@request, check_sections, check_context) %>
+              <p :if={left_out} class="alternera-page-note" id="request-check-left-out">
+                {left_out}
+              </p>
             </section>
 
-            <%!-- SCOPE (the builder) --%>
-            <section :if={@tab == "scope"} id="request-scope">
-              <% picture =
-                picture(
-                  systems,
-                  @view.flows,
-                  &href.("/systems/#{&1}"),
-                  "What will be built: the systems and the flows between them"
-                ) %>
-              <Picture.picture_card
-                id="scope-picture"
-                name={"scope-#{@request.id}"}
-                title="What will be built"
-                sub="Turn what was asked into what will be built. The requester sees the picture and the estimate; the flow table is yours."
-                mermaid={picture_mermaid(picture)}
-              >
-                <Picture.landscape
-                  left={picture.left}
-                  middle_in={picture.middle_in}
-                  middle_out={picture.middle_out}
-                  right={picture.right}
-                  flows={picture.flows}
-                  label={picture.label}
-                  select_event="select_on_picture"
-                  selected={
-                    picture_selected(@picture_selected, systems, @view.flows) && @picture_selected
-                  }
-                />
-                <:legend><.picture_legend picture={picture} /></:legend>
-              </Picture.picture_card>
-
-              <h2 class="alternera-page-h2 flex items-center gap-1.5">
-                Flows <.help_link topic={:request_scope} />
+            <%!-- PLAN (the builder): the estimate and what was agreed --%>
+            <section :if={@tab == "plan"} id="request-plan">
+              <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-plan-estimate">
+                Estimate <.help_link topic={:request_plan} />
               </h2>
-              <.flow_table
-                id="scope-flows"
-                row_id="scope-flow"
-                flows={@view.flows}
-                systems={systems}
-                pipelines={@pipelines}
-                remove_event="plan_remove_flow"
-                href={href}
-                empty="No flows yet. Add one per thing Alternera does."
+              <EstimateCard.card
+                request={@request}
+                mode={EstimateCard.mode(@request, @estimate_editing)}
+                errors={@estimate_errors}
+                from={@estimate_from}
+                asked={estimate_asked}
               />
-              <.page_add id="scope-add-flow-button" kind="flow">Add a flow</.page_add>
-              <.add_flow_modal
-                id="scope-add-flow"
-                show={@adding == "flow"}
-                event="plan_add_flow"
-                error={@error}
-                systems={systems}
-                pipelines={@pipelines}
-                flow={edited_row(@view.flows, @edit_at)}
-                index={@edit_at}
-              />
-
-              <h2 class="alternera-page-h2">Estimate</h2>
-              <div class="alternera-card alternera-review-card" id="scope-estimate">
-                <% estimate = @request.estimate || %{} %>
-                <div class="alternera-estimate">
-                  <.estimate_field
-                    field="agent"
-                    label="Agent time"
-                    estimate={estimate}
-                    choices={Builder.agent_choices()}
-                    error={@estimate_errors["agent"]}
-                  />
-                  <.estimate_field
-                    field="people"
-                    label="Your time"
-                    note="Your review, the decisions and the release"
-                    estimate={estimate}
-                    choices={Builder.people_choices()}
-                    error={@estimate_errors["people"]}
-                  />
-                  <.estimate_field
-                    field="until"
-                    label="Until it runs in production"
-                    estimate={estimate}
-                    choices={Builder.until_choices()}
-                    error={@estimate_errors["until"]}
-                  />
-                </div>
-                <div class="alternera-card-foot" id="scope-estimate-from">
-                  <span>{Builder.suggestion_line(@estimate_from)}</span>
-                </div>
-              </div>
-
               <section
                 class="alternera-card alternera-prose-card px-5 py-4 mt-4"
                 id="scope-decisions-section"
               >
                 <.prose_section
                   id="scope-decisions"
-                  heading="What was decided"
+                  heading="What was agreed"
                   field="decisions"
                   value={@request.decisions}
                   editable={true}
-                  empty="Nothing decided yet. Write down what you settled with the requester and the owners while scoping."
+                  empty="Nothing written yet. Write down what you agreed with the requester and the owners."
                 />
               </section>
             </section>
@@ -473,469 +449,44 @@
               />
             </section>
 
-            <%!-- HAND OVER (the builder) --%>
-            <section :if={@tab == "handover"} id="request-handover">
-              <%= case Builder.asked_lines(@request) do %>
-                <% {label, asked} -> %>
-                  <%!-- On a rebuild only the lines new since the last build
-                       show; the others fold under one row. --%>
-                  <% fresh = Builder.lines_since_build(@request, @versions.saved) %>
-                  <% folded = if fresh, do: Enum.count(asked, &(&1 not in fresh)), else: 0 %>
-                  <div class="alternera-card" style="overflow-x:auto">
-                    <.card_head
-                      id="handover-asked-head"
-                      title={"Checked against \"#{label}\""}
-                      sub="What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result."
-                      help={:request_handover}
-                    >
-                      <:actions :if={
-                        @request.status != :built and (is_nil(fresh) or MapSet.size(fresh) > 0)
-                      }>
-                        <AlterneraWeb.Components.AskAssistant.button
-                          id="handover-fill-checks"
-                          label="Fill the checks with the assistant"
-                          variant="secondary"
-                          size="small"
-                          text={
-                            Builder.checks_prompt(
-                              @request,
-                              if(fresh, do: Enum.filter(asked, &(&1 in fresh)), else: asked)
-                            )
-                          }
-                        />
-                      </:actions>
-                    </.card_head>
-                    <%!-- Fixed columns: a long note in Checked by must not squeeze
-                         what was asked into a strip. --%>
-                    <table class="alternera-table alternera-handover-table" id="handover-asked">
-                      <colgroup>
-                        <col style="width:36%" />
-                        <col />
-                        <col style="width:8rem" />
-                        <col style="width:7rem" />
-                        <col style="width:7.5rem" />
-                      </colgroup>
-                      <thead>
-                        <tr>
-                          <th>Asked for</th><th>Checked by</th><th>Result</th><th>Against</th><th>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr :if={fresh && MapSet.size(fresh) == 0} id="handover-asked-none-new">
-                          <td colspan="5" class="alternera-page-note">
-                            No line changed since version {@request.build_number} was built.
-                          </td>
-                        </tr>
-                        <%= for {line, index} <- Enum.with_index(asked) do %>
-                          <% check = Alternera.Intakes.Built.check_for(@request.checks, line) %>
-                          <% has = Enum.any?(@request.checks || [], &(&1["line"] == line)) %>
-                          <% unchanged = fresh && line not in fresh %>
-                          <tr
-                            id={"handover-asked-#{index}"}
-                            class={unchanged && "hidden"}
-                            data-unchanged={unchanged && "true"}
-                          >
-                            <td>{line}</td>
-                            <%= case Builder.checked_by(check, @built.by_id) do %>
-                              <% nil -> %>
-                                <td class="alternera-page-note">Nothing checks it yet</td>
-                              <% text -> %>
-                                <%!-- A long note shows its first lines; a click
-                                     shows it all. --%>
-                                <td>
-                                  <div
-                                    id={"handover-asked-#{index}-by"}
-                                    class="alternera-clamp-3"
-                                  >
-                                    {text}
-                                  </div>
-                                  <button
-                                    :if={String.length(text) > 160}
-                                    type="button"
-                                    class="alternera-link-btn"
-                                    id={"handover-asked-#{index}-by-more"}
-                                    phx-click={
-                                      Phoenix.LiveView.JS.toggle_class("alternera-clamp-3",
-                                        to: "#handover-asked-#{index}-by"
-                                      )
-                                      |> Phoenix.LiveView.JS.toggle(
-                                        to: "#handover-asked-#{index}-by-more span"
-                                      )
-                                    }
-                                  >
-                                    <span>Show all</span><span style="display:none">Show less</span>
-                                  </button>
-                                </td>
-                            <% end %>
-                            <%!-- A written result can be a sentence: it wraps in
-                                 its column instead of widening it. --%>
-                            <td>
-                              <% {colour, words} = Builder.check_pill(check, @built.by_id) %>
-                              <.alternera_badge
-                                color={colour}
-                                id={"handover-asked-#{index}-result"}
-                                class="alternera-pill-wrap"
-                              >
-                                {words}
-                              </.alternera_badge>
-                            </td>
-                            <td id={"handover-asked-#{index}-against"}>
-                              <span
-                                :if={is_integer(check["version"])}
-                                class={check["version"] < @request.version && "alternera-needed"}
-                              >{against_words(@request, @versions, check["version"])}</span>
-                            </td>
-                            <td class="text-right">
-                              <button
-                                :if={@request.status != :built}
-                                type="button"
-                                id={"handover-asked-#{index}-edit"}
-                                class="alternera-btn alternera-btn-secondary alternera-btn-xs whitespace-nowrap"
-                                phx-click="open_check"
-                                phx-value-index={index}
-                                phx-value-line={line}
-                                title={
-                                  if(not has,
-                                    do: "Say what proves this line",
-                                    else: "Change what proves this line"
-                                  )
-                                }
-                              >
-                                <.icon
-                                  name={
-                                    if(not has,
-                                      do: "hero-plus-mini",
-                                      else: "hero-pencil-square-mini"
-                                    )
-                                  }
-                                  class="h-3.5 w-3.5"
-                                />
-                                {if not has, do: "Add check", else: "Edit check"}
-                              </button>
-                            </td>
-                          </tr>
-                        <% end %>
-                        <tr :if={folded > 0} id="handover-asked-unchanged">
-                          <td colspan="5">
-                            <button
-                              type="button"
-                              id="handover-asked-unchanged-toggle"
-                              class="alternera-link-btn"
-                              phx-click={
-                                Phoenix.LiveView.JS.toggle_class("hidden",
-                                  to: "#handover-asked tr[data-unchanged]"
-                                )
-                                |> Phoenix.LiveView.JS.toggle(
-                                  to: "#handover-asked-unchanged-toggle span"
-                                )
-                              }
-                            >
-                              <span>
-                                Show the {folded} {if folded == 1, do: "line", else: "lines"} unchanged since version {@request.build_number}
-                              </span>
-                              <span style="display:none">
-                                Hide the {folded} {if folded == 1, do: "line", else: "lines"} unchanged since version {@request.build_number}
-                              </span>
-                            </button>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <%!-- What proves a line: the tests picked from a search, a
-                       note, and a result in words for what tests cannot say. --%>
-                  <% line = @checking && Enum.at(asked, @checking) %>
-                  <% check = line && Alternera.Intakes.Built.check_for(@request.checks, line) %>
-                  <.alternera_modal
-                    :if={line}
-                    id="handover-check-modal"
-                    title="How is this line checked?"
-                    on_cancel="close_check"
-                    size="lg"
-                  >
-                    <:body>
-                      <%!-- A refused Save says why here: the page's own
-                           callout is behind the modal. --%>
-                      <.callout :if={@error} kind={:error} id="handover-check-error" class="mb-4">
-                        {@error}
-                      </.callout>
-                      <blockquote class="alternera-check-line" id="handover-check-line">
-                        {line}
-                      </blockquote>
-                      <form
-                        id="handover-check-form"
-                        phx-change="check_change"
-                        phx-submit="check_line"
-                        class="space-y-5"
-                      >
-                        <input type="hidden" name="check[line]" value={line} />
-                        <input type="hidden" name="check[test_ids][]" value="" />
-                        <% chosen = Enum.filter(@built.choices, &(&1.id in @check_tests)) %>
-                        <% offered = Enum.reject(@built.choices, &(&1.id in @check_tests)) %>
-                        <%!-- min-w-0: a fieldset is min-content wide, so a long
-                             chip would push the modal wider. --%>
-                        <fieldset id="handover-check-tests" class="min-w-0">
-                          <legend class="alternera-check-label">Tests that prove it</legend>
-                          <p class="alternera-page-note mb-2">
-                            Tests of the pipelines linked to this request. When every test picked passes, the line shows <b>Passes</b>.
-                          </p>
-                          <p :if={@built.choices == []} class="alternera-page-note">
-                            No pipeline linked to this request has tests yet.
-                          </p>
-                          <div class="flex flex-wrap gap-1" id="handover-check-chosen">
-                            <label
-                              :for={test <- chosen}
-                              id={"handover-check-chip-#{test.id}"}
-                              class="alternera-pill alternera-pill-gray inline-flex max-w-full items-center gap-1 cursor-pointer"
-                              title={test.pipeline}
-                            >
-                              <input
-                                type="checkbox"
-                                name="check[test_ids][]"
-                                value={test.id}
-                                checked
-                                class="sr-only"
-                                aria-label={"Remove " <> test.name}
-                              />
-                              <span class="truncate">{test.name}</span>
-                              <.icon name="hero-x-mark-mini" class="h-3 w-3 shrink-0" />
-                            </label>
-                          </div>
-                          <div
-                            :if={offered != []}
-                            id="handover-check-picker"
-                            phx-hook="AccessPicker"
-                            data-show-all="8"
-                            data-noun="test"
-                            data-name="check[test_ids][]"
-                            class="mt-2"
-                          >
-                            <div id="handover-check-search-box" phx-update="ignore">
-                              <input
-                                type="search"
-                                id="handover-check-search"
-                                data-picker-search
-                                autocomplete="off"
-                                placeholder="Find a test by its name or pipeline…"
-                                aria-label="Find a test"
-                                aria-describedby="handover-check-status"
-                                class="alternera-input-sm w-full"
-                              />
-                            </div>
-                            <div
-                              role="group"
-                              aria-label="Tests to add"
-                              class="mt-1 max-h-52 space-y-0.5 overflow-y-auto"
-                            >
-                              <label
-                                :for={test <- offered}
-                                id={"handover-check-option-#{test.id}"}
-                                data-picker-option
-                                data-search={String.downcase("#{test.name} #{test.pipeline}")}
-                                data-value={test.id}
-                                class={[
-                                  "alternera-check-option",
-                                  length(offered) > 8 && "hidden"
-                                ]}
-                              >
-                                <input
-                                  type="checkbox"
-                                  name="check[test_ids][]"
-                                  value={test.id}
-                                  class="alternera-check"
-                                />
-                                <span class="min-w-0">
-                                  <span class="block">{test.name}</span>
-                                  <span class="alternera-check-option-hint">
-                                    {test.pipeline} · {Builder.test_outcome(test.outcome)}
-                                  </span>
-                                </span>
-                              </label>
-                            </div>
-                            <p
-                              id="handover-check-status"
-                              data-picker-status
-                              aria-live="polite"
-                              class="alternera-page-note mt-1"
-                            >
-                              {if length(offered) > 8,
-                                do: "Type to find one of #{length(offered)} tests.",
-                                else: ""}
-                            </p>
-                          </div>
-                        </fieldset>
-                        <div>
-                          <label class="alternera-check-label" for="handover-check-note">
-                            What else shows it works
-                            <span class="alternera-page-note">(optional)</span>
-                          </label>
-                          <p class="alternera-page-note mb-1">
-                            Anything the requester can trust besides the tests: a run in the test environment, a check by hand.
-                          </p>
-                          <textarea
-                            id="handover-check-note"
-                            name="check[note]"
-                            rows="2"
-                            class="alternera-input-sm w-full"
-                            placeholder="Tried with 40 quotations in Test on 22 Dec"
-                          >{check["note"]}</textarea>
-                        </div>
-                        <div>
-                          <label class="alternera-check-label" for="handover-check-verdict">
-                            Result in words <span class="alternera-page-note">(optional)</span>
-                          </label>
-                          <p class="alternera-page-note mb-1">
-                            Shown in Result instead of Passes. Use it when the tests prove only part of the line, or when there are none: say what holds or what is missing.
-                          </p>
-                          <div class="flex flex-wrap items-center gap-2">
-                            <input
-                              id="handover-check-verdict"
-                              name="check[verdict]"
-                              value={check["verdict"]}
-                              class="alternera-input-sm grow"
-                              placeholder="Partly: IFS's reason not shown"
-                            />
-                            <select
-                              name="check[holds]"
-                              id="handover-check-holds"
-                              class="alternera-input-sm w-44"
-                              aria-label="Whether that result is a pass"
-                            >
-                              <option value="true" selected={check["holds"] != false}>
-                                It holds
-                              </option>
-                              <option value="false" selected={check["holds"] == false}>
-                                It falls short
-                              </option>
-                            </select>
-                          </div>
-                        </div>
-                      </form>
-                    </:body>
-                    <:actions>
-                      <.alternera_button variant="secondary" phx-click="close_check">
-                        Cancel
-                      </.alternera_button>
-                      <.alternera_button
-                        id="handover-check-save"
-                        type="submit"
-                        variant="primary"
-                        form="handover-check-form"
-                      >
-                        Save
-                      </.alternera_button>
-                    </:actions>
-                  </.alternera_modal>
-                <% nil -> %>
-                  <div class="alternera-card" id="handover-asked">
-                    <.card_head
-                      id="handover-asked-head"
-                      title={~s(Checked against "What should happen")}
-                      sub="What was built, shown against what was asked. This is what the requester gets, and what stays on the request as its result."
-                      help={:request_handover}
-                    />
-                    <p class="alternera-page-note p-4">
-                      The request says nothing under "What should happen".
-                    </p>
-                  </div>
-              <% end %>
-              <div class="alternera-card mt-4" style="overflow-x:auto">
-                <.card_head title="What was built" />
-                <table class="alternera-table" id="handover-built">
-                  <thead>
-                    <tr>
-                      <th>What</th><th>Kind</th><th>Where it runs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr :if={@built.rows == []}>
-                      <td colspan="3" class="alternera-page-note">
-                        Nothing yet. The pipelines and APIs built from this request will be listed here.
-                      </td>
-                    </tr>
-                    <tr :for={row <- @built.rows} id={"handover-built-#{row.id}"}>
-                      <td>
-                        <.link :if={row.href} class="alternera-row-link" navigate={row.href}>
-                          {row.name}
-                        </.link>
-                        <span :if={is_nil(row.href)}>{row.name} (removed)</span>
-                      </td>
-                      <td>{row.kind}</td>
-                      <td>{row.where}</td>
-                    </tr>
-                    <tr :if={@built.tests.count > 0} id="handover-built-tests">
-                      <td>
-                        <.link
-                          :if={@built.tests.pipeline_id}
-                          class="alternera-row-link"
-                          navigate={"/pipelines/#{@built.tests.pipeline_id}/flow?pipeline_tab=tests"}
-                        >
-                          {Builder.tests_count(@built.tests)}
-                        </.link>
-                        <span :if={is_nil(@built.tests.pipeline_id)}>{Builder.tests_count(
-                          @built.tests
-                        )}</span>
-                      </td>
-                      <td>Pipeline tests</td>
-                      <td>
-                        Run when a pipeline is saved; latest: {Builder.tests_outcome(@built.tests)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <%= if @request.status == :built do %>
-                <.callout kind={:success} id="handover-done">
-                  Handed over. This page stays as the record of what was asked and what was built.
-                </.callout>
-              <% else %>
-                <form
-                  class="alternera-card alternera-review-card"
-                  id="handover-form"
-                  phx-submit="handover"
-                  phx-change="handover_draft"
-                >
-                  <header>
-                    <b>The message to {person_name(@request.requester, "the requester")}</b>
-                    <AlterneraWeb.Components.AskAssistant.button
-                      id="handover-draft"
-                      label="Draft it with the assistant"
-                      variant="secondary"
-                      size="small"
-                      text={Builder.handover_prompt(@request)}
-                    />
-                  </header>
-                  <%!-- The same editor as the request's written answers;
-                       the assistant's draft lands here too. --%>
-                  <.prose_field
-                    id="handover-message"
-                    name="message"
-                    value={@request.handover_draft}
-                    label="The hand-over message"
-                    empty="Say what now runs, how it answers what was asked, and what they should know."
-                  />
-                  <div class="alternera-card-foot">
-                    <span>Sent as a message on the request.</span>
-                    <span class="grow"></span>
-                    <button
-                      type="submit"
-                      id="handover-send"
-                      class="alternera-btn alternera-btn-primary alternera-btn-sm"
-                      disabled={
-                        not @can_build or @request.status not in [:approved, :in_progress]
-                      }
-                    >
-                      Hand over and mark as built
-                    </button>
-                  </div>
-                </form>
-              <% end %>
-            </section>
+            <%!-- FEATURES: the scenarios the request changes in its spec --%>
+            <Features.features_section
+              :if={@tab == "features"}
+              view={@scenario_view}
+              request={@request}
+              editable={editable}
+              open={@open_scenarios}
+              shown={@shown_features}
+              tenant_query={@tenant_query}
+            />
             <%!-- THE REQUEST --%>
             <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
               <.prose_cards tab="request" {answer_assigns} />
               <.answer_rows tab="request" heading="Details" {answer_assigns} />
+              <%!-- The requester may ask for an estimate before the build;
+                   nobody asks themselves for one. --%>
+              <form
+                :if={not same_person and (editable or @request.estimate_wanted)}
+                id="request-estimate-wanted-form"
+                class="mt-4"
+                phx-change="set_estimate_wanted"
+              >
+                <input type="hidden" name="wanted" value="false" />
+                <label class="flex items-center gap-2 text-sm text-gray-900 dark:text-gray-100">
+                  <input
+                    type="checkbox"
+                    id="request-estimate-wanted"
+                    name="wanted"
+                    value="true"
+                    class="alternera-check"
+                    checked={@request.estimate_wanted}
+                    disabled={not editable}
+                  /> I need an estimate before this is built
+                </label>
+                <p class="alternera-page-note" id="request-estimate-wanted-note">
+                  The builder gives one, and you accept it before the build starts.
+                </p>
+              </form>
               <p :if={tab_fields(@view, "request") == []} class="alternera-page-note">
                 This type of request asks nothing here; its answers are on the other tabs.
               </p>
@@ -1197,6 +748,14 @@
             </section>
 
             <section :if={@tab == "result"} id="request-result">
+              <.callout
+                :if={@request.status == :built}
+                kind={:success}
+                id="request-built-done"
+                class="mb-4"
+              >
+                Built as version {@request.build_number}. This page stays as the record of what was asked and what was built.
+              </.callout>
               <div class="alternera-card" style="overflow-x:auto" id="request-links">
                 <.card_head
                   title="What was built"
@@ -1254,13 +813,64 @@
                   </tbody>
                 </table>
               </div>
+              <div class="alternera-card mt-4" style="overflow-x:auto" id="request-where-card">
+                <.card_head
+                  title="Where it runs"
+                  sub="Each thing built, where it runs now, and the tests of the linked pipelines."
+                />
+                <table class="alternera-table" id="request-where">
+                  <thead>
+                    <tr>
+                      <th>What</th><th>Kind</th><th>Where it runs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr :if={@built.rows == []}>
+                      <td colspan="3" class="alternera-page-note">
+                        Nothing yet. The pipelines and APIs built from this request will be listed here.
+                      </td>
+                    </tr>
+                    <tr :for={row <- @built.rows} id={"request-where-#{row.id}"}>
+                      <td>
+                        <.link :if={row.href} class="alternera-row-link" navigate={row.href}>
+                          {row.name}
+                        </.link>
+                        <span :if={is_nil(row.href)}>{row.name} (removed)</span>
+                      </td>
+                      <td>{row.kind}</td>
+                      <td>{row.where}</td>
+                    </tr>
+                    <tr :if={@built.tests.count > 0} id="request-where-tests">
+                      <td>
+                        <.link
+                          :if={@built.tests.pipeline_id}
+                          class="alternera-row-link"
+                          navigate={"/pipelines/#{@built.tests.pipeline_id}/flow?pipeline_tab=tests"}
+                        >
+                          {Builder.tests_count(@built.tests)}
+                        </.link>
+                        <span :if={is_nil(@built.tests.pipeline_id)}>{Builder.tests_count(
+                          @built.tests
+                        )}</span>
+                      </td>
+                      <td>Pipeline tests</td>
+                      <td>
+                        Run when a pipeline is saved; latest: {Builder.tests_outcome(@built.tests)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
               <div class="alternera-card mt-4" id="request-history">
                 <.card_head title="History" />
                 <% labels = Map.new(fields(@request), &{&1["key"], &1["label"]}) %>
                 <ul class="alternera-history p-4">
-                  <li :for={
-                    event <- Enum.sort_by(@request.events, & &1.inserted_at, {:desc, DateTime})
-                  }>
+                  <li
+                    :for={
+                      event <- Enum.sort_by(@request.events, & &1.inserted_at, {:desc, DateTime})
+                    }
+                    id={"request-event-#{event.id}"}
+                  >
                     <span class="alternera-page-note">{day(event.inserted_at)}</span>
                     <b>{person_name(event.actor, "The system")}</b>
                     {Alternera.Intakes.Markdown.describe(event, labels, %{})}
@@ -1290,7 +900,7 @@
             <%!-- What a click on the picture selected, first in the rail so it
                  is seen beside the picture, as the Systems map's panel is. --%>
             <% selection =
-              @tab in ~w(systems scope) &&
+              @tab == "systems" &&
                 picture_selected(@picture_selected, systems, @view.flows) %>
             <.picture_selection
               :if={selection}
@@ -1309,8 +919,52 @@
               tasks={@tasks}
               fields={all_fields}
               builder={builder}
-            />
-            <% checklist = Builder.checklist(@request, @asks) %>
+            >
+              <:estimate :if={estimate_asked}>
+                <EstimateCard.next
+                  request={@request}
+                  asked={estimate_asked}
+                  builder={builder}
+                  can_accept={@can_accept_estimate}
+                  is_requester={requester?(@request, @current_user)}
+                />
+              </:estimate>
+              <:confirm :if={@request.status == :built and not same_person}>
+                <% confirmed = Alternera.Intakes.Submissions.confirmed(@request) %>
+                <div class="mt-3" id="request-confirmation">
+                  <%= cond do %>
+                    <% confirmed -> %>
+                      <p class="text-sm" id="request-confirmed">
+                        Confirmed by {confirmed["name"]}, {day(confirmed["at"])}: version {@request.build_number} works as asked.
+                      </p>
+                    <% @can_confirm -> %>
+                      <p class="text-sm">Does it work as asked?</p>
+                      <button
+                        type="button"
+                        id="request-confirm"
+                        class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
+                        phx-click="confirm"
+                      >
+                        Works as asked
+                      </button>
+                    <% true -> %>
+                      <p class="text-sm" id="request-confirm-waiting">
+                        Waiting for {person_name(@request.requester, "the requester")} to confirm that it works as asked.
+                      </p>
+                  <% end %>
+                </div>
+              </:confirm>
+              <:build>
+                <Features.build_step
+                  request={@request}
+                  view={@scenario_view}
+                  spec={@spec_marks.spec}
+                  can_build={@can_build}
+                />
+              </:build>
+            </.next_step>
+            <Features.proof_card :if={@scenario_view} totals={@scenario_view.totals} />
+            <% checklist = Builder.checklist(@request, @asks, check_sections) %>
             <% left = Enum.count(checklist, fn {_id, ok, _text} -> !ok end) %>
             <% ready = left == 0 %>
             <%!-- First in the column while anything is open: it is what the
@@ -1345,7 +999,7 @@
                   data-ok={ok}
                 >
                   <span class="sr-only">{if ok, do: "Done:", else: "Not yet:"}</span>
-                  <% target = !ok && Builder.check_target(id, @request) %>
+                  <% target = !ok && Builder.check_target(id, @request, check_sections) %>
                   <%!-- A line not done yet goes to where it is done. --%>
                   <button
                     :if={target}
@@ -1444,9 +1098,7 @@
               </p>
             </div>
             <.changes_card
-              :if={
-                @request.version > 0 and not (builder and @tab in ~w(review scope work handover))
-              }
+              :if={@request.version > 0 and not (builder and @tab in ~w(check plan work))}
               request={@request}
               versions={@versions}
               asks={@asks}
@@ -1492,7 +1144,7 @@
               </p>
             </div>
             <div
-              :if={not (builder and @tab in ~w(review scope work handover))}
+              :if={not (builder and @tab in ~w(check plan work))}
               class="alternera-card"
               id="request-missing"
             >
@@ -1567,5 +1219,23 @@
         </div>
       </div>
     </div>
+    <Features.scenario_modal
+      :if={editable}
+      modal={@scenario_modal}
+      form={@scenario_form}
+      error={@scenario_error}
+      view={@scenario_view}
+      prover={builder}
+      choices={@test_choices || []}
+      picked={@scenario_tests}
+    />
+    <Features.build_modal
+      :if={builder}
+      show={@build_open}
+      request={@request}
+      view={@scenario_view}
+      spec={@spec_marks.spec}
+      error={@error}
+    />
   </div>
 </Layouts.app>

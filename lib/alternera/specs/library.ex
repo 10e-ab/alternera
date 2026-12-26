@@ -9,7 +9,7 @@ defmodule Alternera.Specs.Library do
   ## What comes back
 
   `list/2` gives, per spec, `%{spec, participants, pipelines,
-  api_definitions, counts}`; `get/3` the same with `headings`, `systems`,
+  api_definitions, counts}`; `get/3` the same with `features`, `systems`,
   `flows` and `data_rows`:
 
     * `participants`, `pipelines`, `api_definitions`: the links of that
@@ -18,7 +18,7 @@ defmodule Alternera.Specs.Library do
       once it is gone (`exists?: false`); `role` is only on a system.
     * `counts`: how many scenarios are in each proof state
       (`Specs.Proof`), every state named.
-    * `headings`: in order, each `%{name, scenarios}` with the scenarios
+    * `features`: in order, each `%{name, scenarios}` with the scenarios
       in order, each `%{scenario, proof, tests}`; a test is `%{id, name,
       pipeline_id, pipeline, enabled, outcome, ran_at}`, `outcome` and
       `ran_at` from its latest stored result (nil when it never ran).
@@ -34,7 +34,7 @@ defmodule Alternera.Specs.Library do
 
   A write gives `{:error, :not_found}` for an id the tenant does not have
   (or the actor may not read), `{:error, message}` with a sentence for a
-  refusal made here (a heading with scenarios, an unknown heading), and
+  refusal made here (a feature with scenarios, an unknown feature), and
   `{:error, %Ash.Error{}}` for one the resources make (a name in use, a
   policy). `error_message/1` turns any of them into a sentence. Every
   error is logged here before it is returned: a refusal as a warning, a
@@ -50,6 +50,7 @@ defmodule Alternera.Specs.Library do
   alias Alternera.Specs.Link
   alias Alternera.Specs.Reading
   alias Alternera.Specs.Scenario
+  alias Alternera.Specs.ScenarioChange
   alias Alternera.Specs.ScenarioTest
   alias Alternera.Specs.Spec
   alias Alternera.Specs.UnlinkEffect
@@ -70,7 +71,7 @@ defmodule Alternera.Specs.Library do
           counts: %{Alternera.Specs.Proof.state() => non_neg_integer()}
         }
 
-  @typedoc "A `summary` with the spec's `headings`, their scenarios, proof and tests."
+  @typedoc "A `summary` with the spec's `features`, their scenarios, proof and tests."
   @type view :: map()
 
   @type failure :: {:error, :not_found | String.t() | Ash.Error.t()}
@@ -100,13 +101,13 @@ defmodule Alternera.Specs.Library do
 
   @doc """
   A spec, as `get/3` gives it, as short Markdown for an AI assistant: name,
-  summary, participants, then each heading with its scenarios' sentences,
+  summary, participants, then each feature with its scenarios' sentences,
   their Given, When and Then when they have them, an open question, and
   one word of proof in brackets (`proven`, `failing`, `not-run`,
   `untested`, `question`). No ids, timestamps or test names.
   """
   @spec brief(view()) :: String.t()
-  def brief(%{headings: _} = view), do: Brief.render(view)
+  def brief(%{features: _} = view), do: Brief.render(view)
 
   @doc "`brief/1` of the spec with this id; `{:error, :not_found}` when there is none."
   @spec brief(tenant_id(), actor(), String.t()) :: {:ok, String.t()} | failure()
@@ -120,7 +121,7 @@ defmodule Alternera.Specs.Library do
 
   # Specs
 
-  @doc "Creates a spec from `name`, `summary` and `headings` (a list of names)."
+  @doc "Creates a spec from `name`, `summary` and `features` (a list of names)."
   @spec create(tenant_id(), actor(), map()) :: {:ok, Spec.t()} | failure()
   def create(tenant_id, actor, attrs),
     do: tenant_id |> Writing.create(actor, attrs) |> logged("create a spec", tenant_id)
@@ -141,7 +142,7 @@ defmodule Alternera.Specs.Library do
   @doc """
   Writes a whole spec from one document, in one transaction: creates it,
   or with an `id` brings it up to the document. `%{id, name, summary,
-  headings: [%{name, scenarios: [%{id, text, given, when, then,
+  features: [%{name, scenarios: [%{id, text, given, when, then,
   question}]}], replace}` under atom or string keys. A scenario is matched
   by `id`, else by its exact text, else it is new. Nothing the document
   leaves out is removed unless it says `replace: true`
@@ -151,50 +152,50 @@ defmodule Alternera.Specs.Library do
   def write_document(tenant_id, actor, document),
     do: tenant_id |> Document.write(actor, document) |> logged("write a spec document", tenant_id)
 
-  # Headings
+  # Features
 
-  @doc "Adds a heading to a spec, last or at `index` (from 0)."
-  @spec add_heading(tenant_id(), actor(), String.t(), String.t(), non_neg_integer() | nil) ::
+  @doc "Adds a feature to a spec, last or at `index` (from 0)."
+  @spec add_feature(tenant_id(), actor(), String.t(), String.t(), non_neg_integer() | nil) ::
           {:ok, Spec.t()} | failure()
-  def add_heading(tenant_id, actor, spec_id, name, index \\ nil),
+  def add_feature(tenant_id, actor, spec_id, name, index \\ nil),
     do:
       tenant_id
-      |> Writing.add_heading(actor, spec_id, name, index)
-      |> logged("add a heading to spec #{spec_id}", tenant_id)
+      |> Writing.add_feature(actor, spec_id, name, index)
+      |> logged("add a feature to spec #{spec_id}", tenant_id)
 
-  @doc "Renames a heading; its scenarios go with it."
-  @spec rename_heading(tenant_id(), actor(), String.t(), String.t(), String.t()) ::
+  @doc "Renames a feature; its scenarios go with it."
+  @spec rename_feature(tenant_id(), actor(), String.t(), String.t(), String.t()) ::
           {:ok, Spec.t()} | failure()
-  def rename_heading(tenant_id, actor, spec_id, from, to),
+  def rename_feature(tenant_id, actor, spec_id, from, to),
     do:
       tenant_id
-      |> Writing.rename_heading(actor, spec_id, from, to)
-      |> logged("rename a heading of spec #{spec_id}", tenant_id)
+      |> Writing.rename_feature(actor, spec_id, from, to)
+      |> logged("rename a feature of spec #{spec_id}", tenant_id)
 
-  @doc "Puts a spec's headings in the order of `names`, which names each of them once."
-  @spec reorder_headings(tenant_id(), actor(), String.t(), [String.t()]) ::
+  @doc "Puts a spec's features in the order of `names`, which names each of them once."
+  @spec reorder_features(tenant_id(), actor(), String.t(), [String.t()]) ::
           {:ok, Spec.t()} | failure()
-  def reorder_headings(tenant_id, actor, spec_id, names),
+  def reorder_features(tenant_id, actor, spec_id, names),
     do:
       tenant_id
-      |> Writing.reorder_headings(actor, spec_id, names)
-      |> logged("reorder the headings of spec #{spec_id}", tenant_id)
+      |> Writing.reorder_features(actor, spec_id, names)
+      |> logged("reorder the features of spec #{spec_id}", tenant_id)
 
-  @doc "Removes an empty heading; one with scenarios is refused."
-  @spec remove_heading(tenant_id(), actor(), String.t(), String.t()) ::
+  @doc "Removes an empty feature; one with scenarios is refused."
+  @spec remove_feature(tenant_id(), actor(), String.t(), String.t()) ::
           {:ok, Spec.t()} | failure()
-  def remove_heading(tenant_id, actor, spec_id, name),
+  def remove_feature(tenant_id, actor, spec_id, name),
     do:
       tenant_id
-      |> Writing.remove_heading(actor, spec_id, name)
-      |> logged("remove a heading of spec #{spec_id}", tenant_id)
+      |> Writing.remove_feature(actor, spec_id, name)
+      |> logged("remove a feature of spec #{spec_id}", tenant_id)
 
   # Scenarios
 
   @doc """
-  Adds a scenario to a spec: `heading` (one of the spec's) and `text`,
+  Adds a scenario to a spec: `feature` (one of the spec's) and `text`,
   with `given`, `when`, `then`, `question` and `added_in_version` when
-  there are any. It goes last under its heading, or at `position` (from
+  there are any. It goes last under its feature, or at `position` (from
   0), the ones after it moving down.
   """
   @spec add_scenario(tenant_id(), actor(), String.t(), map()) :: {:ok, Scenario.t()} | failure()
@@ -224,13 +225,13 @@ defmodule Alternera.Specs.Library do
   def clear_question(tenant_id, actor, scenario_id),
     do: update_scenario(tenant_id, actor, scenario_id, %{question: nil})
 
-  @doc "Moves a scenario under `heading` (nil: where it is) to `index` there (from 0; nil: last)."
+  @doc "Moves a scenario under `feature` (nil: where it is) to `index` there (from 0; nil: last)."
   @spec move_scenario(tenant_id(), actor(), String.t(), String.t() | nil, non_neg_integer() | nil) ::
           {:ok, Scenario.t()} | failure()
-  def move_scenario(tenant_id, actor, scenario_id, heading, index \\ nil),
+  def move_scenario(tenant_id, actor, scenario_id, feature, index \\ nil),
     do:
       tenant_id
-      |> Writing.move_scenario(actor, scenario_id, heading, index)
+      |> Writing.move_scenario(actor, scenario_id, feature, index)
       |> logged("move scenario #{scenario_id}", tenant_id)
 
   @doc "Deletes a scenario and its links to tests; its versions stay."
@@ -419,6 +420,26 @@ defmodule Alternera.Specs.Library do
       |> Change.pending(spec_id, landscape, base)
       |> logged("read what a change would do to spec #{spec_id}", tenant_id)
 
+  @doc """
+  Brings into the spec what a list of scenario changes says
+  (`Specs.ScenarioChange` has the rules, `Alternera.Specs.ScenarioRows`
+  the rows): the rows that have not landed yet are written, each stamped
+  with `build`, in one transaction, past the policies, as `actor` and with
+  `reason` (`%{request_id:, request_name:}`) on the versions. Gives
+  `%{added:, reworded:, removed:, kept:, features:, rows:}`: the scenarios
+  it added, reworded and removed (`%{id, scenario_id, text, feature}`), a
+  sentence for each thing that went another way than a row said, the
+  features it added and the rows as they are afterwards.
+  `{:error, :not_found}` when the tenant has no such spec.
+  """
+  @spec apply_scenario_changes(tenant_id(), actor(), String.t(), [map()], pos_integer(), map()) ::
+          {:ok, ScenarioChange.summary()} | failure()
+  def apply_scenario_changes(tenant_id, actor, spec_id, rows, build, reason),
+    do:
+      tenant_id
+      |> ScenarioChange.apply(actor, spec_id, rows, build, reason)
+      |> logged("apply scenario changes to spec #{spec_id}", tenant_id)
+
   # History
 
   @doc """
@@ -466,7 +487,7 @@ defmodule Alternera.Specs.Library do
   @doc """
   Saves a scenario's whole form in one transaction: its content (`text`,
   `given`, `when`, `then`, `question`; a key left out stays) and, with
-  `heading`, the heading it sits under (it goes last there when that
+  `feature`, the feature it sits under (it goes last there when that
   changes). Nothing is saved when either part is refused.
   """
   @spec revise_scenario(tenant_id(), actor(), String.t(), map()) ::

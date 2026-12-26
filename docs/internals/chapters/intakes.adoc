@@ -25,7 +25,7 @@ layer use it; it uses none of them.
 
 | `Intakes.Intake`
 | `intakes`
-| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"id", "starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}`), `data_rows` (`%{"id", "what", "from", "to", "sensitivity", "note"}`), `spec_id` (the spec it changes, nullable, `on_delete: :nilify`), `spec_base` (a map, see <<intakes-spec>>), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
+| `title`, `description` (one sentence), `status`, `answers` (one map), `source_text` (the text it was started from), `systems` (`%{"id", "role"}`), `flows` (`%{"id", "starts_when", "name", "does", "from", "comes_through", "goes_through", "to", "pipeline_id"}`), `data_rows` (`%{"id", "what", "from", "to", "sensitivity", "note"}`), `spec_id` (the spec it changes, nullable, `on_delete: :nilify`), `spec_base` (a map, see <<intakes-spec>>), `scenario_changes` (the scenarios it changes in that spec, see <<intakes-scenario-changes>>), `drafted_fields`, `search_text`, `system_ids`, `submitted_at`, the type and the version it is pinned to, `requester_id`, `assignee_id`
 
 | `Intakes.IntakeEvent`
 | `intake_events`
@@ -196,7 +196,21 @@ stale save (`Validations.ExpectedUpdatedAt`, with
 `Editing.RecheckUpdatedAt` under `FOR UPDATE`).
 
 `Changes.RecordEvent` and `Changes.RecordLinkEvent` write the history in
-the same transaction as the change; events are created only that way.
+the same transaction as the change; events are created only that way. An
+`IntakeEvent` has one of ten kinds (`IntakeEvent.kinds/0`): `:created`,
+`:status`, `:answers_changed`, `:assigned`, `:linked`, `:unlinked`,
+`:estimated` and `:estimate_changed` (the builder's estimate, written by
+`:plan`: `details` is the estimate, or `%{"from", "to"}`; see <<work>>),
+`:estimate_accepted` (the requester's word on an estimate they asked
+for, written by `:accept_estimate`: `details` is the estimate accepted)
+and `:confirmed` (the requester's word on what was built, written by
+`:confirm`: `details` holds the built revision). The kind is an atom
+checked by the attribute, not by the database. `Intakes.Markdown.describe/3`
+says each in words, for the page's History and the Markdown download.
+
+`confirm` takes nothing: it is the requester's or a tenant admin's (by an
+enabled membership, never a key or the assistant), only on a built
+request, and stores `confirmed` (<<work>>).
 
 `Changes.MailPeople`, on `submit`, `ask` and `transition`, hands the
 request to `Intakes.Mail.status_changed/2` in an `after_transaction` hook,
@@ -283,7 +297,12 @@ later build writes only what changed after this one, and puts the rest
 on the returned record as metadata (`spec_change`). The request's own
 rows are not rewritten: rows the spec gained are not copied into it.
 
-An error from the write adds an error to the changeset ("the request's
+After the landscape, in the same hook, `LandInSpec` writes the
+request's scenario changes with `Specs.Library.apply_scenario_changes/6`
+(<<intakes-scenario-changes>>) and adds what it returns, without the
+rows, to `spec_change` as `scenarios`.
+
+An error from either write adds an error to the changeset ("the request's
 changes could not be written to its spec: …" with
 `Specs.Library.error_message/1`), which rolls the move back; a flow that
 names a system the request does not list fails this way, since
@@ -318,6 +337,120 @@ filled `long_text` answers and `landscape_changes/1` as lines, which is
 read only on that section; the rail's card `spec-open-requests`
 ("Changes on the way") is drawn in every section while the list is not
 empty.
+
+[[intakes-scenario-changes]]
+=== The scenarios a request changes
+
+`Intake.scenario_changes` says which scenarios of its spec the request
+adds, rewords or removes, with why and what proves each. It replaced the
+checks per line of "What should happen" (`checks`, dropped by the
+migration `20261225170038`, which turns each stored check into an added
+row without a feature: the line as its text, its tests, and its verdict
+and note as the note). A row is a map with string keys, in the form
+`Specs.ScenarioRows.normalize/3` gives it:
+
+[cols="1,4"]
+|===
+| Key | Holds
+
+| `id` | the row's own UUID, made when missing
+| `kind` | `added`, `reworded` or `removed`
+| `scenario_id` | the spec's scenario: required on a reworded and a removed row; on an added row only the build writes it
+| `feature` | the feature it sits under, at most 120 characters; left out on an added row that is not placed yet
+| `text`, `given`, `when`, `then`, `question` | the scenario as `Specs.Scenario` has it: `text` required, `given` and `then` lists of at most 100 lines; a removed row keeps `text` alone
+| `was` | the spec's scenario when the row was made or last written (`text`, `given`, `when`, `then`, `question`, `feature`)
+| `why` | the reason, at most 1000 characters
+| `test_ids` | the pipeline tests that prove it, at most 200
+| `note` | what else shows it, at most 4000 characters
+| `landed_build` | the `build_number` of the build that wrote the row into the spec
+|===
+
+`Changes.NormalizeScenarioChanges` runs it on `:plan`, `:edit`,
+`:apply_version`, `:import` and `:import_update`. A key it does not know
+is dropped and an empty optional one left out; a kind that is none of
+the three, a missing sentence, an id that is no UUID, two rows of one id
+and two rows for one `scenario_id` are refused, logged as a warning and
+returned as an error on `scenario_changes`. A write cannot claim a
+landing: `landed_build`, and an added row's `scenario_id`, are taken from
+the stored row of the same id, never from the write (the two import
+actions pass `import: true` and take them as the file has them). A
+landed row written with another kind, scenario, test list or wording
+loses `landed_build`, so the next build writes it again.
+
+`Intakes.ScenarioChanges` is the door the page and the tools use.
+`add/3`, `reword/4`, `remove/4`, `update/4`, `drop/3`, `set_proof/4` and
+`put_all/3` (a list of items, what `plan_request`'s `scenarios` calls)
+build the new list and save it one of three ways: a change of what is
+asked goes through `Versions.write/4` as the part `_scenario_changes`
+once the request has a version (so it is a revision, and it may raise
+the builder's task), through `:edit` while it is a draft; a change of
+`test_ids` or `note` alone goes through `:plan` and makes no revision. A
+write that changes nothing writes nothing. It refuses a scenario that is
+not of the request's spec, a reword or removal on a request without a
+spec, a reword that says what the scenario says, a second removal, a
+reword of a scenario the request removes, a row id the request does not
+have, and a test that is not among `Built.choice_ids/2` (the enabled
+tests of the pipelines linked to the request).
+
+`ScenarioChanges.view/2` reads the spec as the actor (`Specs.Library.get/3`)
+and lays the rows over it: `features`, each `%{name, new?, scenarios}` in
+the spec's order, then the features only the request names (`new?`),
+then the added rows without a feature under `name: nil`. An entry has
+`kind` (`:unchanged`, `:added`, `:reworded`, `:removed`), the row's `id`,
+the spec's `scenario`, the words that will stand, `was`, `why`, `note`,
+`tests` (name, pipeline, `enabled`, latest `outcome`; from
+`Built.tests_by_id/2` for a row's own), `proof` (`Specs.Proof.state/2`,
+nil on a removed row), `landed_build` and `stale?` (the spec's scenario
+differs from `was`). `totals` counts the kinds, `pending`, `landed`,
+`unplaced`, `proven` and the proof states. `summary/1` gives the pending
+rows' sentences per kind without a read, for a list.
+
+On a move to `built`, `LandInSpec` first counts the added rows without a
+feature that have not landed (`LandInSpec.unplaced/1`) and refuses the
+move while there is one: "2 scenarios have no feature yet: place each
+under a feature of the spec before the request is built". A scenario
+without proof does not stop a build. `Specs.ScenarioChange.apply/6` then
+writes every row without `landed_build`, in the spec's transaction with
+the spec row locked, past the policies with the acting user as the
+actor, and with the request in `paper_trail_metadata`
+(`Scenario.Version` has `request_id` and `request_name` as `Spec.Version`
+does, so the spec's history says "from the request <name>"):
+
+[cols="2,3"]
+|===
+| The row | In the spec
+
+| added | its feature is added last when the spec has none of that name (compared without case; the spec's spelling stands), and the scenario is created last under it
+| reworded, or an added one that landed and changed since | the scenario is edited, and moved last under the row's feature only when the row moved it (`ScenarioRows.moved?/1`: its `feature` is another than `was`'s); a row that did not move it leaves it where the spec has it, so a feature the spec renamed since is not added back under its old name; when the spec changed what it says since `was`, the request's words still stand and a sentence says so; when the spec removed it, it is created again and a sentence says so
+| removed | the scenario is destroyed; when the spec changed what it says since `was` (the feature it sits under does not count) it stays, a sentence says so and the row stays a change still to be written; when it is gone already there is nothing to do
+| `test_ids` | each test's pipeline is linked to the spec when it is not (`Specs.Link`), and the test is linked to the scenario (`Specs.ScenarioTest`) when it is not; a test that no longer exists is left out with a sentence; links the scenario has otherwise stay
+|===
+
+A written row gets `landed_build` (the `build_number` the move stamps),
+`scenario_id` and, as `was`, the scenario as written, and `LandInSpec`
+stores the rows on the request. `apply/6` returns `%{added, reworded,
+removed, kept, features, rows}`: the first three as `%{id, scenario_id,
+text, feature}`, `kept` the sentences, `features` the names it added. A
+second build therefore writes only rows that are new or changed since. A
+request without a spec keeps its rows and writes nothing.
+
+`ScenarioRows.normalize/3` gives a row the `landed_build` the request
+holds for the row with its id, and takes it away when the row says
+something else. A row the request does not hold has not landed but keeps
+its `scenario_id`: a row dropped after a build that comes back through
+`Versions.undo/3` names the scenario that build wrote, so the next build
+edits that scenario and does not create a second one.
+
+An export (format version 30) carries the rows without `test_ids` and
+`scenario_id`: the tests as `tests`, pairs of `pipeline` and `test` by
+name, and the spec's scenario as `scenario`, its sentence. The import
+names the target's tests of those names, and `ExportImport.RequestSpecs`,
+once the specs are written, sets `scenario_id` to the spec's scenario of
+that sentence (without `scenario` in the file: the row's own sentence
+when it landed, else `was`), each scenario taken once; a row whose
+scenario is not found loses `scenario_id`. A file of format 29 has
+`checks` instead, read as the migration converts them, and its specs say
+`headings` and `heading`, which `Format.migrate/2` renames.
 
 === History, revisions and builds
 
@@ -384,8 +517,9 @@ coming changes in one query; its read policy still keeps a member to
 their own tenants, and every write is the system actor's.
 
 The keys are the type version's field keys plus the parts
-`Versions.parts/0`: `_title`, `_description`, `_systems`, `_flows` and
-`_data_rows`. A type version's `decision_keys` defaults to `_systems` and
+`Versions.parts/0`: `_title`, `_description`, `_systems`, `_flows`,
+`_data_rows`, `_scenario_changes` and `_estimate_wanted` (whether the
+requester asked for an estimate before the build, <<work>>). A type version's `decision_keys` defaults to `_systems` and
 `_data_rows`; the request types page and `save_request_type` set it, and
 `Types.save/5` makes a new type version when it differs.
 
@@ -522,29 +656,46 @@ unchanged runs of a text; the browser keeps the choice in
 `Changes.next_step/1` is the rail's **Next step** card, after the
 picture's selection: a sentence and a button by status (`approved`:
 `start_building`; `in_progress`: the tab of the links still behind the
-request's version, else of the open tasks on any build, else
-`handover`; `built` with a newer version or a link behind:
+request's version, else of the open tasks on any build, else no button
+of its own; `built` with a newer version or a link behind:
 `start_building` as the next version; a coming change alone: no
 button; `submitted`: no card, **Before you approve** is the next step).
 After a build it holds what changed since (the keys of the revisions
 after `built_version`), the coming changes and the open task with a
 `request_version` or `request_change_id`; the button shows only to the
-builder (`Builder.builder?/3`). On a rebuild (`build_number > 0`, not
-`built`), Hand over shows only the lines of 'What should happen' that
-`Builder.lines_since_build/2` returns: the answer's lines less those of
-its text at `built_version` (`Versions.between/3`'s `"from"`); the
-others are hidden rows a `JS.toggle_class` shows. **Fill the checks
-with the assistant** sends `Builder.checks_prompt/2` (the lines shown,
-quoted as `Built.check_for/2` matches them); the assistant writes them
-with `plan_request`'s `checks`, which stamp the request's version and,
-from a key bound to a conversation, `"by" => "assistant"`
-(`Validations.ChecksShape` allows that one key besides the six). The
+builder (`Builder.builder?/3`). For the builder of a request in
+progress the card's `build` slot holds `RequestLive.Features.build_step/1`:
+how many of the changed scenarios are proven (the `totals` of
+`ScenarioChanges.view/2`), **Build version N** (off while
+`LandInSpec.unplaced/1` counts a row, and for a builder who may not
+`:transition`), the assistant asked for the missing tests
+(`Builder.tests_prompt/2`) and what a build writes
+(`ScenarioChanges.summary/1`). The button opens
+`Features.build_modal/1` with the hand-over message, whose submit is the
+`handover` event: the message as a note in the conversation, then the
+transition to `built`. The
 hand-over message is the request's `handover_draft` (Markdown, through
-`:plan`): the page's `prose_field` keeps it when an edit ends
+`:plan`): the dialog's `prose_field` keeps it when an edit ends
 (`handover_draft` event), `plan_request`'s `handover` writes the
 assistant's draft there (`Builder.handover_prompt/1` asks for it), and
 the page shows it after the turn's `:conversation_changed` reload; a
-hand-over sends it and empties it. The marks
+build sends it and empties it.
+
+The **Features** section (`RequestLive.Features.features_section/1`)
+draws `ScenarioChanges.view/2`, which the page reads once per load
+while the request has a scenario change or the section is open
+(`Show.assign_features/1`): the features with a change first, each with
+all its scenarios, then the ones without as one line that a click
+opens (`shown_features`), the rows with no feature above both. A row
+opens in place (`open_scenarios`). One dialog (`Features.scenario_modal/1`,
+opened by `open_scenario` with `mode` `add`, `edit`, `reword` or
+`remove`) writes through `ScenarioChanges.add/3`, `update/4`,
+`reword/4` and `remove/4`, and `drop_scenario` through `drop/3`; these
+events are among the page's write events, so `Components.can_edit?/3`
+decides. The tests and the note are in the form, and in what is
+written, only for `Builder.builder?/3`; the picker's tests are
+`Built.choices/2`, read when the dialog first opens. `Built.built/3`
+(where each thing runs) is read only on **Result and history**. The marks
 under each answer come from `RequestLive.Components.change_marks/1`. The
 guest's request page shows what changed since their yes
 (`GuestLive.Scope.since_yes/2`) and records a yes to the request as it

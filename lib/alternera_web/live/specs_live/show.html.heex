@@ -87,18 +87,18 @@
           label="Sections of this spec"
         >
           <:tab id="landscape" label="Landscape" group="" count={length(@view.participants)} />
-          <:tab id="does" label="What it does" group="" count={totals.total} />
+          <:tab id="features" label="Features" group="" count={totals.total} />
           <:tab id="requests" label="Open requests" group="" count={length(@open_requests)} />
           <:tab id="history" label="History" group="" />
-          <:under for="does">
+          <:under for="features">
             <a
-              :for={{heading, index} <- Enum.with_index(@view.headings)}
-              id={"spec-nav-topic-#{index}"}
-              href={"#spec-heading-#{index}"}
+              :for={{feature, index} <- Enum.with_index(@view.features)}
+              id={"spec-nav-feature-#{index}"}
+              href={"#spec-feature-#{index}"}
               class="flex items-center gap-2 rounded py-1 pl-6 pr-2 text-xs text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/50 dark:hover:text-white"
             >
-              <span class="truncate">{heading.name}</span>
-              <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(heading)}</span>
+              <span class="truncate">{feature.name}</span>
+              <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(feature)}</span>
             </a>
           </:under>
         </.side_nav>
@@ -107,37 +107,37 @@
       <div class="alternera-page-grid">
         <div class="min-w-0" id="spec-main">
           <%!-- WHAT IT DOES --%>
-          <section :if={@section == "does"} id="spec-today">
+          <section :if={@section == "features"} id="spec-today">
             <%!-- Help for starting, not for reading. --%>
             <p
               :if={@edit or totals.total < 3}
               class="alternera-page-note mb-4"
               id="spec-explained"
             >
-              Each line is a scenario: one thing it does, in a sentence. Topics group them. Open a scenario to see how it is understood and which tests prove it.
+              Each line is a scenario: one thing it does, in a sentence. Features group them. Open a scenario to see how it is understood and which tests prove it.
             </p>
 
-            <%!-- Adding a topic is the first thing done in Edit mode, so its
+            <%!-- Adding a feature is the first thing done in Edit mode, so its
                  button is at the top; the one at the foot stays for a long page. --%>
             <div :if={@edit} class="mb-4 flex items-center justify-end" id="spec-edit-head">
               <button
                 type="button"
-                id="spec-add-topic-top"
+                id="spec-add-feature-top"
                 class="alternera-btn alternera-btn-primary alternera-btn-sm"
-                phx-click="open_heading"
+                phx-click="open_feature"
               >
-                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a topic
+                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
               </button>
             </div>
 
-            <div :if={@view.headings == []} class="alternera-card p-4" id="spec-no-headings">
+            <div :if={@view.features == []} class="alternera-card p-4" id="spec-no-features">
               <p class="alternera-page-note">
-                No topics yet. {cond do
+                No features yet. {cond do
                   @edit ->
-                    "Start with a topic, such as Create a quotation, then add the scenarios that belong to it."
+                    "Start with a feature, such as Create a quotation, then add the scenarios that belong to it."
 
                   @can_edit ->
-                    "Press Edit to start with a topic."
+                    "Press Edit to start with a feature."
 
                   true ->
                     "A tenant admin or a developer writes the spec."
@@ -145,46 +145,46 @@
               </p>
             </div>
 
-            <%= for {heading, index} <- Enum.with_index(@view.headings),
-                    scenarios = shown(heading.scenarios, @only_unproven),
+            <%= for {feature, index} <- Enum.with_index(@view.features),
+                    scenarios = shown(feature.scenarios, @only_unproven),
                     scenarios != [] or not @only_unproven do %>
               <section
-                id={"spec-heading-#{index}"}
-                data-heading={heading.name}
+                id={"spec-feature-#{index}"}
+                data-feature={feature.name}
                 class="scroll-mt-24 first:[&>h2]:mt-0"
               >
-                <h2 class="alternera-page-h2 alternera-spec-topic flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>{heading.name}</span>
+                <h2 class="alternera-page-h2 alternera-spec-feature flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>{feature.name}</span>
                   <span
-                    :if={heading.scenarios != []}
+                    :if={feature.scenarios != []}
                     class="alternera-page-note text-sm font-normal"
-                    id={"spec-heading-#{index}-proven"}
+                    id={"spec-feature-#{index}-proven"}
                   >
-                    {proven_of(heading)} proven
+                    {proven_of(feature)} proven
                   </span>
                   <span class="grow"></span>
-                  <.topic_actions
+                  <.feature_actions
                     :if={@edit}
                     index={index}
-                    heading={heading}
-                    count={length(@view.headings)}
+                    feature={feature}
+                    count={length(@view.features)}
                   />
                 </h2>
 
                 <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
                   <p
-                    :if={heading.scenarios == []}
+                    :if={feature.scenarios == []}
                     class="alternera-page-note px-4 py-3"
-                    id={"spec-heading-#{index}-empty"}
+                    id={"spec-feature-#{index}-empty"}
                   >
-                    No scenario yet in this topic.
+                    No scenario yet in this feature.
                     <button
                       :if={@edit}
                       type="button"
-                      id={"spec-heading-#{index}-new-scenario"}
+                      id={"spec-feature-#{index}-new-scenario"}
                       class="alternera-link-btn"
                       phx-click="open_scenario"
-                      phx-value-heading={heading.name}
+                      phx-value-feature={feature.name}
                     >
                       Add a scenario
                     </button>
@@ -424,11 +424,11 @@
             <div :if={@edit} class="mt-8 flex flex-wrap items-center gap-2" id="spec-edit-foot">
               <button
                 type="button"
-                id="spec-add-topic"
+                id="spec-add-feature"
                 class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                phx-click="open_heading"
+                phx-click="open_feature"
               >
-                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a topic
+                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
               </button>
               <span class="grow"></span>
               <button
@@ -695,6 +695,25 @@
                       <% end %>
                     </div>
                   </:item>
+                  <:item label="In the features" label_class="w-36 shrink-0" class="min-w-0 grow">
+                    <% scenarios = feature_changes(request) %>
+                    <div id={"spec-request-#{request.id}-features"}>
+                      <%= if scenarios.words do %>
+                        <p>{scenarios.words}</p>
+                        <ul class="mt-1 space-y-0.5">
+                          <li :for={{word, text} <- scenarios.lines} data-change={word}>
+                            <span class="font-medium">{word}</span>
+                            {text}
+                          </li>
+                          <li :if={scenarios.more > 0} class="alternera-page-note" data-more>
+                            and {scenarios.more} more
+                          </li>
+                        </ul>
+                      <% else %>
+                        Changes no scenario.
+                      <% end %>
+                    </div>
+                  </:item>
                 </.alternera_detail_list>
               </article>
             </div>
@@ -817,6 +836,13 @@
                   {request.title}
                 </.link>
                 <span class="mt-0.5 block"><.request_status request={request} /></span>
+                <span
+                  :if={feature_changes(request).words}
+                  class="alternera-page-note mt-0.5 block"
+                  id={"spec-rail-request-#{request.id}-features"}
+                >
+                  {feature_changes(request).words}
+                </span>
               </li>
             </ul>
             <.link
@@ -961,34 +987,34 @@
 
   <.alternera_modal
     :if={@view}
-    id="spec-heading-modal"
-    show={@modal == :heading}
-    title={if @editing, do: "Rename the topic", else: "Add a topic"}
+    id="spec-feature-modal"
+    show={@modal == :feature}
+    title={if @editing, do: "Rename the feature", else: "Add a feature"}
     on_cancel="close_modal"
   >
     <:body>
-      <.form for={@form} id="spec-heading-form" phx-change="change_form" phx-submit="save_heading">
-        <.callout :if={@form_error} id="spec-heading-error" kind={:error} class="mb-4">
+      <.form for={@form} id="spec-feature-form" phx-change="change_form" phx-submit="save_feature">
+        <.callout :if={@form_error} id="spec-feature-error" kind={:error} class="mb-4">
           {@form_error}
         </.callout>
         <.input
           field={@form[:name]}
-          label="Name of the topic"
+          label="Name of the feature"
           placeholder="Create a quotation"
           data-modal-autofocus
         />
         <p class="alternera-page-note mt-1">
-          A topic holds the scenarios that belong together, such as everything about creating a quotation.
+          A feature holds the scenarios that belong together, such as everything about creating a quotation.
         </p>
       </.form>
     </:body>
     <:actions>
       <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
       <.alternera_button
-        id="save-spec-heading"
+        id="save-spec-feature"
         type="submit"
         variant="primary"
-        form="spec-heading-form"
+        form="spec-feature-form"
       >
         {if @editing, do: "Rename", else: "Add"}
       </.alternera_button>
@@ -1025,7 +1051,12 @@
         <p class="alternera-page-note mt-1 mb-4" id="spec-scenario-hint">
           A scenario is one thing that happens. The sentence is all it needs; everything below is optional detail, shown when the scenario is opened.
         </p>
-        <.input field={@form[:heading]} type="select" label="Topic" options={@view.spec.headings} />
+        <.input
+          field={@form[:feature]}
+          type="select"
+          label="Feature"
+          options={@view.spec.features}
+        />
 
         <%= for {field, label, hint, example} <- [
               {"given", "Given", "What is true before it happens, one thing on each line.",
@@ -1317,7 +1348,7 @@
         {@form_error}
       </.callout>
       <p class="text-sm text-gray-700 dark:text-gray-200">
-        The spec goes with its topics, its scenarios and its links. The systems, pipelines, API definitions and tests it points at stay as they are. This cannot be undone.
+        The spec goes with its features, its scenarios and its links. The systems, pipelines, API definitions and tests it points at stay as they are. This cannot be undone.
       </p>
     </:body>
     <:actions>

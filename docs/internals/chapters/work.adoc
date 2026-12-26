@@ -11,25 +11,81 @@ tasks are their own domain, `Alternera.Work`.
 `Intakes.Intake` carries five fields for it, written through the
 `:plan` update action (`Submissions.plan/3`):
 
-* `review`: a map from section (`request`, `systems`, `technical`,
-  `files`) to `%{"state" => "checked" | "asked", "by", "at", "question"}`.
-* `estimate`: `%{"agent", "people"}` in minutes and `"until"` as words.
+* `section_checks`: a map from section (`request`, `systems`, `features`,
+  `technical`, `files`) to
+  `%{"state" => "checked" | "asked", "by", "at", "question"}`. Nothing
+  checks its keys; which of them count is the page's
+  (`Builder.asked_sections/2`, below).
+* `estimate`: `%{"agent", "people"}` in minutes, each with the text it
+  was written as (`"agent_text"`, `"people_text"`), and `"until"` as
+  words (`Intakes.Estimate`). `:plan` runs
+  `{Changes.RecordEvent, kind: :estimate}`: a write whose values
+  (`Estimate.values/1`) differ adds an `IntakeEvent`, `:estimated` with
+  the estimate when there was none, else `:estimate_changed` with
+  `%{"from", "to"}`; the same values add nothing. So the page and
+  `plan_request` record alike. A change of the estimate touches neither
+  `version` nor `decision_version`.
 * `decisions`: prose, at most 20,000 characters.
 * `yeses`: a map from system id to `%{"by", "at", "note"}`, a yes the
   builder recorded.
 * `yes_waived`: `%{"reason", "by", "at"}` when the builder approved
   without a yes.
 
-`:plan` also accepts `flows`, so the builder writes flows after
-submission, when `:edit` no longer accepts the requester's changes. Its
+`:plan` also accepts `flows`, which `plan_request` over MCP writes; the
+page does not: there the flows are changed on Landscape, as a version of
+the request (`Versions.write/4`). Its
 policy lets a tenant admin or a developer write it, by an enabled
 membership or by a key of one of those roles.
 
-The facts beside each section of the Review tab are computed when the
-page renders, in `AlterneraWeb.RequestLive.Builder.facts/5`, from the
+`AlterneraWeb.RequestLive.EstimateCard` draws the estimate. Its card on
+the Plan tab goes by `EstimateCard.mode/2`: `:give` (no estimate, the
+request `:submitted`, `:approved` or `:in_progress`: the form of three
+lengths), `:edit` (the same form after Change estimate), `:shown` (who
+and when from the estimate's entries, and the values, with Change
+estimate in those three statuses) and `:none` (a built or declined
+request without one). `save_estimate` parses the three fields with
+`Builder.parse_estimate/1`, refuses text that is no length under its
+field and an estimate that says nothing, and writes through `:plan`.
+The estimate is optional: no action reads it, and the checklist reads
+it only when the requester asked for one (below). Once given, a chip beside the status (`#request-estimate-chip`)
+says "In production in …" to every reader, with the day of the newest
+`:estimate_changed` entry; its title says the whole estimate and a
+click opens Result and history at the newest estimate entry. Readers
+who do not build the request have no other place for it.
+
+A requester can ask for an estimate before the build:
+`Intake.estimate_wanted`, a checkbox on What is asked
+(`set_estimate_wanted`), written like the request's other parts (`:edit`
+on a draft, `Versions.write/4` with the part `_estimate_wanted` after
+the first submit; it is no decision key). `:accept_estimate` then
+stores the requester's word in `estimate_accepted` (`"by"`, `"name"`,
+`"at"` and `"estimate"`, the `Estimate.values/1` accepted) and adds an
+`:estimate_accepted` event. It takes no input, is open to the requester
+and a tenant admin (the `:confirm` policy: no API key, not the
+assistant), and `Validations.EstimateToAccept` refuses it without an
+estimate and outside `:submitted`, `:approved` and `:in_progress`. The
+word is never cleared: `Submissions.estimate_accepted/1` returns it only
+while its `"estimate"` equals the request's present values, so a changed
+estimate is accepted again. `EstimateCard.asked/2` reads where that
+stands (`:missing`, `:given`, `:changed`, `{:accepted, word}`; nil when
+none was asked for, outside those three statuses, and when
+`Builder.same_person?/2` holds), and three places show it:
+`EstimateCard.next/1`, first in the Next step card (the builder is sent
+to Plan by Open the plan, a reader who may accept and either asked for the request or does not
+build gets Accept estimate, everyone else reads who waits for whom); the
+chip, gray "Estimate asked for" while none is given and ending in
+"· accepted" once accepted; and the Plan card's lede and line. The
+checklist then has the line `estimate` ("Estimate accepted by …"),
+which, like its other lines, only keeps Approve disabled on the page;
+no action refuses without it.
+
+The facts beside each section of the Check request tab are computed when the
+page renders, in `AlterneraWeb.RequestLive.Builder.facts/3`, from the
 request, the registry the page already loads (`Systems.list/2`,
-`People.deciders/2`), the conversation counts and the messages answers
-were taken from. Nothing about them is stored.
+`People.deciders/2`), the conversation counts, the messages answers
+were taken from and the request's scenario changes
+(`ScenarioChanges.view/2` when the page read it, else
+`ScenarioChanges.summary/1`). Nothing about them is stored.
 
 === The owner's yes
 
@@ -46,8 +102,8 @@ names that has a person with the part `:decides` (`asks/1`). The
 The validation holds for every path to `:approved`: the page's
 **Approve**, the actions menu, `change_request_status` over MCP. The
 page's **Approve** button is further disabled until the whole checklist
-of `Builder.checklist/2` holds (sections checked, no section asked,
-flows, an estimate, every yes); that part is the page's, not the
+of `Builder.checklist/3` holds (the sections asked about checked, no section asked,
+flows, an estimate the requester asked for accepted, every yes); that part is the page's, not the
 action's.
 
 Approving without a yes writes `yes_waived`, posts a note into the
@@ -130,7 +186,8 @@ sits below `Assistant` in the boundaries: `ExportImport` depends on
 
 `Tasks.suggest_estimate/3` lists up to five built (`:built`) requests
 naming any of the same systems that recorded time, with their agent and
-people minutes; the Scope tab shows them under the estimate.
+people minutes; the Plan tab shows them under the estimate's form
+while the request is submitted, approved or in progress.
 
 === Where it shows
 
@@ -155,40 +212,62 @@ request the panel sends `{:task_open, open?}`, and the page drops its
 right-hand column while a task is open (`task_open`, reset by a patch
 to another section or request).
 
-The request page shows **Review**, **Scope**, **Tasks** and **Hand over**
+The request page shows **Check request**, **Plan** and **Tasks**
 to `Builder.builder?/3`: a tenant admin, a developer or the request's
-builder, on any request past draft. A builder lands on Review while the request is
-submitted, and on Tasks once it is approved or in progress. **Hand over
-and mark as built** posts the message as a note in the request's
-conversation and transitions to `:built` with it as the note, which
-stamps `built_version` (<<intakes>>). Each check (`Intakes.Built.put_check/4`)
-records the request `version` it was made against, and Hand over's table
-marks one older than the request. A task of a request may carry
+builder, on any request past draft. Check request asks about the sections
+`Builder.asked_sections/2` gives, out of `request`, `systems`,
+`features`, `technical` and `files`. It gives none when
+`Builder.same_person?/2` holds (the request's `assignee_id` is its
+`requester_id`; or it has no assignee and every `:status` entry of its
+history to approved, in progress or built is its requester's; or it has
+neither and its requester builds, `Builder.requester_builds?/4`: read
+from the request, so every reader gets the same answer; a draft never): Check request then has one line and no cards, its menu entry
+no count, and the checklist neither the sections line nor the
+questions line. Otherwise: `request` always; `systems` when
+the request has a system, flow or data row, or, for one that names a
+spec, when `SpecMarks.read/1` (`Intakes.SpecChange.landscape_changes/1`)
+finds a row it adds, changes or removes there, or could not be read;
+`features` when `scenario_changes` is not empty; `technical` when a
+field of that tab has an answer; `files` when the request has a
+document. The menu's count, the cards, `Builder.checklist/3` and
+`Builder.check_target/3` go by that list, so a stored check
+(`Intake.section_checks`, keyed by section) of a section not asked about is not
+counted; one in state `asked` still fails the checklist's questions
+line and keeps its card (`Builder.check_cards/2`), where Looks right
+settles it. Plan holds the estimate's card and What was agreed
+(`decisions`, written through `:plan`). The flows have no builder's table: they are changed on
+Landscape, which `can_edit?/3` opens to the builder, through
+`Versions.write/4` after the first submit. A builder lands on Check request while the request is
+submitted, and on Tasks once it is approved or in progress. **Build
+version N** on the Next step card opens a dialog whose
+**Build version N and send** transitions to `:built` with the message as
+the note, which stamps `built_version` (<<intakes>>) and writes the
+request's scenario changes into its spec (<<intakes-scenario-changes>>),
+and then posts the message as a note in the request's conversation: a
+build that is refused posts nothing. A task of a request may carry
 `request_version` (bring what was built up to that version) or
 `request_change_id` (get ready for a coming change); `Intakes.Versions`
 makes and closes both.
 
-Hand over's tables are read only while that tab is open. The "What
-should happen" lines are `Builder.asked_lines/1`: the answer
-`Builder.what_should_happen/1` picks (the field whose key has "happen",
-which every shipped type has as `what_should_happen`, else the first
-long-text one), split on line breaks with a list's bullets and numbers
-taken off. What checks a line is the intake's `checks`, one map per
-line keyed by the line's text (`line`, `test_ids`, `note`, `verdict`,
-`holds`), written through the `:plan` action from the tab's Set form or
-`plan_request`'s `checks`, both through `Intakes.Built.put_check/4`,
-which drops a check left empty and refuses a test that is not among
-`Built.choice_ids/2`, the enabled tests of the pipelines linked to the
-request. `Intakes.Validations.ChecksShape`, on `:plan` and `:import`,
-refuses any other shape: a check has exactly those five keys, a line
-that is not blank and appears once, UUIDs in `test_ids`, text or nil in
-`note` and `verdict`, and a boolean in `holds`. The import turns a note or
-verdict that is not text into nil and keeps one check per line. `Built.result/2` decides a line: a
-failing test (failed, stopped matching, answered by another, error)
-fails it whatever was written; else a written verdict decides, a pass
-unless `holds` is false; else all tests passed is a pass, and a test
-not run leaves it not run. A check whose line is no longer in the
-answer stays stored and is not shown.
+A built request is confirmed by its requester. `Intake.confirmed` is nil
+or `%{"by", "name", "at", "version"}`, written by `:confirm`
+(`Submissions.confirm/2`: `Validations.Built` refuses any status but
+`:built`, `Changes.Confirm` stamps the actor and `built_version`, and
+`RecordEvent` adds a `:confirmed` entry). Its policy admits the
+requester and a tenant admin by an enabled membership, and no API key.
+`Submissions.confirmed/1` gives the stored word only while its
+`"version"` is the request's `built_version`, so a later build is not
+confirmed and the old word is never cleared. The page shows it under
+the Next step card's step, only when `Builder.same_person?/2` does not
+hold: Works as asked for whoever `Submissions.may_confirm?/2` admits,
+"Waiting for … to confirm" for the others, then who confirmed and when.
+It is not a status and no action reads it. An export leaves `confirmed`
+out (it names a user).
+
+What proves the request is the scenarios it changes in its spec, each
+with its tests and a note (<<intakes-scenario-changes>>), on the page's
+Features section (<<intakes>>). The table of where each built thing
+runs is on Result and history, and read only while that tab is open.
 
 What was built is `Intakes.Built.built/3` over the resolved links: a
 pipeline's environments are those of `EnvironmentReleases.overview/1`
@@ -196,10 +275,8 @@ whose `items` carry it, and its kind names the highest-numbered release
 among them, else the revision it runs. The tests row counts the linked
 pipelines' enabled tests, read as the system actor, with their outcomes
 from `PipelineTests.latest_results/2`; the same read takes in any other
-test a check names, for its name and outcome. An export carries the
-checks with their tests by pipeline and test name
-(`ExportImport.IntakeRecords`), and the import names the target's test
-of those names.
+test the request's scenario changes name (`ScenarioChanges.test_ids/1`),
+for its name and outcome.
 
 [[work-pipeline-changes]]
 === Pipeline revisions made for a task

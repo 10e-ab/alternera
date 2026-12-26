@@ -3,8 +3,10 @@ defmodule Alternera.Intakes.IntakeEvent do
   One entry of an intake's history (spec 071, FR-009): the intake was
   created, moved from one status to another (with the note that went with
   it), had answers changed after it left draft (`details` holds each
-  changed answer's before and after), was assigned, or gained or lost a
-  link.
+  changed answer's before and after), was assigned, gained or lost a
+  link, was estimated by its builder (`details` holds the estimate, or it
+  before and after a change), or was confirmed by its requester once
+  built.
 
   Written only by the intake's and the link's own actions
   (`Changes.RecordEvent`, `IntakeLink`), as the system actor, so the
@@ -20,7 +22,18 @@ defmodule Alternera.Intakes.IntakeEvent do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
-  @kinds [:created, :status, :answers_changed, :assigned, :linked, :unlinked]
+  @kinds [
+    :created,
+    :status,
+    :answers_changed,
+    :assigned,
+    :linked,
+    :unlinked,
+    :estimated,
+    :estimate_changed,
+    :estimate_accepted,
+    :confirmed
+  ]
 
   @doc "The kinds of entry."
   def kinds, do: @kinds
@@ -146,7 +159,8 @@ defmodule Alternera.Intakes.IntakeEvent do
       public? true
 
       description "answers_changed: key to %{from, to}; assigned: the assignee's name; " <>
-                    "linked/unlinked: kind and name."
+                    "linked/unlinked: kind and name; estimated: the estimate; " <>
+                    "estimate_changed: %{from, to}; confirmed: the built revision."
     end
 
     attribute :inserted_at, :utc_datetime_usec do

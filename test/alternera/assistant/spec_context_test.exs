@@ -36,7 +36,7 @@ defmodule Alternera.Assistant.SpecContextTest do
       Library.write_document(ctx.tenant.id, ctx.admin, %{
         name: name,
         summary: "What #{name} must do.",
-        headings: [%{name: "Accepting", scenarios: Enum.map(scenarios, &%{text: &1})}]
+        features: [%{name: "Accepting", scenarios: Enum.map(scenarios, &%{text: &1})}]
       })
 
     view.spec
@@ -82,7 +82,7 @@ defmodule Alternera.Assistant.SpecContextTest do
 
       {:ok, _} =
         Library.add_scenario(ctx.tenant.id, ctx.admin, orders.id, %{
-          heading: "Accepting",
+          feature: "Accepting",
           text: "A new one"
         })
 
@@ -125,8 +125,8 @@ defmodule Alternera.Assistant.SpecContextTest do
 
       assert %{full: full} = SpecContext.for_spec(ctx.tenant.id, ctx.admin, spec.id)
       assert full =~ "The spec the user is looking at."
-      assert full =~ "Each ## line is a topic, its scenarios under it."
-      refute full =~ ~r/heading/i
+      assert full =~ "Each ## line is a feature, its scenarios under it."
+      refute full =~ ~r/heading|topic/i
       assert full =~ "Spec #{spec.id}:\n# Sales quotations"
       assert full =~ "ask_about_spec_scenario"
 
@@ -194,7 +194,10 @@ defmodule Alternera.Assistant.SpecContextTest do
       prompt = PageContext.api_system_prompt(user_name: "Ada", data_access: :masked)
 
       assert prompt =~ "A spec says what happens today for one thing that flows between systems"
-      assert prompt =~ "say topic to people"
+
+      assert prompt =~
+               "for one thing that flows between systems: features, under each its scenarios"
+
       assert prompt =~ "may be in get_spec_history"
       refute prompt =~ "integration"
       assert prompt =~ "pipeline's specs before you change it"

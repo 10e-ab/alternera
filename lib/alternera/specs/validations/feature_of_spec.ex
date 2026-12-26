@@ -1,6 +1,6 @@
-defmodule Alternera.Specs.Validations.HeadingOfSpec do
+defmodule Alternera.Specs.Validations.FeatureOfSpec do
   @moduledoc """
-  Refuses a scenario whose `heading` is not one of its spec's headings, or
+  Refuses a scenario whose `feature` is not one of its spec's features, or
   whose spec is not a spec of the tenant. The spec is read within the
   changeset's tenant, so a scenario cannot be put under another tenant's
   spec.
@@ -15,26 +15,26 @@ defmodule Alternera.Specs.Validations.HeadingOfSpec do
   @impl true
   def validate(changeset, _opts, _context) do
     spec_id = Ash.Changeset.get_attribute(changeset, :spec_id)
-    heading = Ash.Changeset.get_attribute(changeset, :heading)
+    feature = Ash.Changeset.get_attribute(changeset, :feature)
 
-    if is_nil(spec_id) or is_nil(heading),
+    if is_nil(spec_id) or is_nil(feature),
       do: :ok,
-      else: check(spec_id, heading, changeset.tenant)
+      else: check(spec_id, feature, changeset.tenant)
   end
 
   @impl true
   def atomic(_changeset, _opts, _context),
-    do: {:not_atomic, "the heading is checked against the spec's headings"}
+    do: {:not_atomic, "the feature is checked against the spec's features"}
 
-  defp check(spec_id, heading, tenant) do
+  defp check(spec_id, feature, tenant) do
     case Ash.get(Spec, spec_id, tenant: tenant, authorize?: false, not_found_error?: false) do
       {:ok, nil} ->
         {:error, field: :spec_id, message: "is not a spec of the tenant"}
 
       {:ok, spec} ->
-        if heading in spec.headings,
+        if feature in spec.features,
           do: :ok,
-          else: {:error, field: :heading, message: "is not one of the spec's headings"}
+          else: {:error, field: :feature, message: "is not one of the spec's features"}
 
       {:error, error} ->
         Logger.error("Specs: failed to read spec #{spec_id} in #{tenant}: #{inspect(error)}")

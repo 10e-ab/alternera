@@ -11,7 +11,7 @@ defmodule AlterneraWeb.Components.SideNav do
   Consecutive entries with the same `group` share a heading (none for the
   group `""`, a short list that needs no heading); an `<:under for=…>` is
   drawn under its entry while that entry is the current one (a spec's
-  topics under "What it does"); `count`, when
+  features under "Features"); `count`, when
   not nil, shows beside the label. A pick sends `on_select` (default
   `switch_tab`) with the entry's id as `tab`, from the list
   (`phx-value-tab`) and from the select (its `name`), so the page decides

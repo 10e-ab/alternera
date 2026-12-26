@@ -9,7 +9,7 @@ defmodule Alternera.Specs.History do
   put together into **entries**, newest first: the versions one person (or
   one API key) wrote with less than a second between one and the next are
   one entry, which is how a single call reads as one change (a renamed
-  heading and its scenarios, a whole-document write, a scenario added and
+  feature and its scenarios, a whole-document write, a scenario added and
   its neighbours renumbered). The versions carry no transaction id, so
   two edits by one person within the same second are one entry too.
 
@@ -21,9 +21,9 @@ defmodule Alternera.Specs.History do
   Orders to the ERP").
 
   Within an entry what merely follows from another change is left out: the
-  scenarios a renamed heading takes with it, and the renumbering of the
+  scenarios a renamed feature takes with it, and the renumbering of the
   neighbours of a scenario that was added, removed or moved. Scenarios
-  that only changed place under a heading are one change.
+  that only changed place under a feature are one change.
 
   Which tests prove a scenario (`ScenarioTest`) is not versioned, so a test
   linked to a scenario or taken off it is not in the history.
@@ -32,9 +32,6 @@ defmodule Alternera.Specs.History do
   is read by comparing the two lists row by row, by the rows' ids: a row
   added, removed or changed is a change each; the same rows in another
   order are none.
-
-  A person reads **topic** where the code says heading, so the words of a
-  change (`what`) say topic.
 
   Five to eight queries whatever the number of entries: the spec, its
   three kinds of versions, the people, and the names of what the links
@@ -240,7 +237,7 @@ defmodule Alternera.Specs.History do
 
     worded(:name_changed, "Renamed the spec", :name, before, now) ++
       worded(:summary_changed, "Changed the summary", :summary, before, now) ++
-      heading_changes(get(before, :headings) || [], get(now, :headings) || []) ++
+      feature_changes(get(before, :features) || [], get(now, :features) || []) ++
       row_changes(:flows, before, now, names) ++
       row_changes(:data_rows, before, now, names)
   end
@@ -327,15 +324,15 @@ defmodule Alternera.Specs.History do
     end
   end
 
-  defp heading_changes(same, same), do: []
+  defp feature_changes(same, same), do: []
 
-  defp heading_changes(from, to) do
+  defp feature_changes(from, to) do
     case {from -- to, to -- from} do
       {[], []} ->
         [
           %{
-            kind: :headings_reordered,
-            what: "Put the topics in another order",
+            kind: :features_reordered,
+            what: "Put the features in another order",
             before: Enum.join(from, ", "),
             after: Enum.join(to, ", "),
             data: %{from: from, to: to}
@@ -345,8 +342,8 @@ defmodule Alternera.Specs.History do
       {[old], [new]} when length(from) == length(to) ->
         [
           %{
-            kind: :heading_renamed,
-            what: "Renamed a topic",
+            kind: :feature_renamed,
+            what: "Renamed a feature",
             before: old,
             after: new,
             data: %{from: old, to: new}
@@ -354,13 +351,13 @@ defmodule Alternera.Specs.History do
         ]
 
       {removed, added} ->
-        Enum.map(removed, &heading(:heading_removed, "Removed the topic", :before, &1, from)) ++
-          Enum.map(added, &heading(:heading_added, "Added the topic", :after, &1, to))
+        Enum.map(removed, &feature(:feature_removed, "Removed the feature", :before, &1, from)) ++
+          Enum.map(added, &feature(:feature_added, "Added the feature", :after, &1, to))
     end
   end
 
-  defp heading(kind, what, side, name, headings) do
-    index = Enum.find_index(headings, &(&1 == name))
+  defp feature(kind, what, side, name, features) do
+    index = Enum.find_index(features, &(&1 == name))
     Map.put(%{kind: kind, what: what, data: %{name: name, index: index}}, side, name)
   end
 
@@ -370,7 +367,7 @@ defmodule Alternera.Specs.History do
     [
       %{
         kind: :scenario_added,
-        what: "Added a scenario to #{get(now, :heading)}",
+        what: "Added a scenario to #{get(now, :feature)}",
         after: get(now, :text),
         data: %{id: version.version_source_id, snapshot: snapshot(now)}
       }
@@ -383,7 +380,7 @@ defmodule Alternera.Specs.History do
     [
       %{
         kind: :scenario_removed,
-        what: "Removed a scenario from #{get(was, :heading)}",
+        what: "Removed a scenario from #{get(was, :feature)}",
         before: get(was, :text),
         data: %{snapshot: snapshot(was)}
       }
@@ -469,16 +466,16 @@ defmodule Alternera.Specs.History do
 
   defp placed(id, before, now) do
     text = get(now, :text)
-    from = %{heading: get(before, :heading), position: get(before, :position)}
-    to = %{heading: get(now, :heading), position: get(now, :position)}
+    from = %{feature: get(before, :feature), position: get(before, :position)}
+    to = %{feature: get(now, :feature), position: get(now, :position)}
     data = %{id: id, text: text, from: from, to: to}
 
     cond do
-      from.heading != to.heading ->
+      from.feature != to.feature ->
         [
           %{
             kind: :scenario_moved,
-            what: "Moved a scenario from #{from.heading} to #{to.heading}",
+            what: "Moved a scenario from #{from.feature} to #{to.feature}",
             after: text,
             data: data
           }
@@ -606,26 +603,26 @@ defmodule Alternera.Specs.History do
   def reason_words(_entry), do: nil
 
   defp fold(changes) do
-    renames = for %{kind: :heading_renamed, data: data} <- changes, do: {data.from, data.to}
+    renames = for %{kind: :feature_renamed, data: data} <- changes, do: {data.from, data.to}
     follows? = Enum.any?(changes, &(&1.kind in @follows_from))
 
     changes
     |> Enum.reject(fn
-      %{kind: :scenario_moved, data: data} -> {data.from.heading, data.to.heading} in renames
+      %{kind: :scenario_moved, data: data} -> {data.from.feature, data.to.feature} in renames
       %{kind: :scenario_reordered} -> follows?
       _change -> false
     end)
     |> reordered()
   end
 
-  # The scenarios that only changed place, as one change for each heading.
+  # The scenarios that only changed place, as one change for each feature.
   defp reordered(changes) do
     {places, others} = Enum.split_with(changes, &(&1.kind == :scenario_reordered))
 
     folded =
       places
-      |> Enum.group_by(& &1.data.to.heading)
-      |> Enum.map(fn {heading, [first | _] = moved} ->
+      |> Enum.group_by(& &1.data.to.feature)
+      |> Enum.map(fn {feature, [first | _] = moved} ->
         items =
           Enum.map(
             moved,
@@ -634,8 +631,8 @@ defmodule Alternera.Specs.History do
 
         Map.merge(first, %{
           kind: :scenarios_reordered,
-          what: "Put the scenarios of #{heading} in another order",
-          data: %{heading: heading, items: items}
+          what: "Put the scenarios of #{feature} in another order",
+          data: %{feature: feature, items: items}
         })
       end)
 
@@ -651,7 +648,7 @@ defmodule Alternera.Specs.History do
   defp snapshot(changes) do
     changes
     |> content()
-    |> Map.merge(%{heading: get(changes, :heading), position: get(changes, :position)})
+    |> Map.merge(%{feature: get(changes, :feature), position: get(changes, :position)})
   end
 
   defp value(record, field) when field in [:given, :then], do: get(record, field) || []

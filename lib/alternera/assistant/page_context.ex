@@ -1017,8 +1017,8 @@ defmodule Alternera.Assistant.PageContext do
         "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
         "the user says to save in a message; the sidebar then asks them to confirm once more.",
-      "A spec says what happens today for one thing that flows between systems: topics " <>
-        "(the tools' heading; say topic to people), under each its scenarios, each one plain " <>
+      "A spec says what happens today for one thing that flows between systems: features, " <>
+        "under each its scenarios, each one plain " <>
         "sentence with its Given, When and Then, proven by linked pipeline tests. Read a " <>
         "pipeline's specs before you change it; why something is as it is may be in " <>
         "get_spec_history. Do not build a scenario that has a question until it is answered; " <>

@@ -14,9 +14,12 @@ defmodule Alternera.Mcp.WorkTools do
       (`Work.PipelineChanges`). A save links itself to the task it was
       made for; these fix one that was missed or wrong (a tenant admin or
       a developer).
-    * `plan_request`: the builder's review of each section, the flows, the
-      estimate, what was decided and what checks each line of What should
-      happen (a tenant admin, a developer or the request's builder).
+    * `plan_request`: the builder's check of each section, the flows, the
+      estimate and what was decided (a tenant admin, a developer or the
+      request's builder), and the scenarios the request adds to, rewords
+      in or removes from its spec with the tests that prove them
+      (`Intakes.ScenarioChanges`; what a scenario says may also be
+      changed by the request's requester, its proof by the builder).
 
   Each tool runs as the key's user under the records' policies.
   """
@@ -28,9 +31,8 @@ defmodule Alternera.Mcp.WorkTools do
 
   require Logger
 
-  alias Alternera.Accounts.ApiKey
   alias Alternera.ErrorMessage
-  alias Alternera.Intakes.Built
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
@@ -40,7 +42,7 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Work.Tasks
 
   @members [:tenant_admin, :developer, :log_viewer]
-  @sections ~w(request systems technical files)
+  @sections ~w(request systems features technical files)
 
   json_api do
     type "task-operation"
@@ -352,32 +354,33 @@ defmodule Alternera.Mcp.WorkTools do
     end
 
     action :plan_request, :map do
-      description "The builder's plan of a request: check sections, add flows, set the estimate, decisions and checks. Tenant admin, developer or builder."
+      description "The builder's plan of a request: check sections, add flows, set the estimate and decisions, and the scenarios it changes in its spec with their proof. Tenant admin, developer or builder; the requester may change scenarios."
 
       argument :request, :string, allow_nil?: false, description: "The request's id"
 
       argument :checked, {:array, :string},
-        description: "Sections that look right: request, systems, technical, files"
+        description: "Sections checked: request, systems, features, technical, files"
 
       argument :flows, {:array, :map}, description: "As update_request's flows"
 
       argument :estimate, :map, description: "{agent, people} in minutes, until in words"
 
-      argument :decisions, :string, description: "What was decided, in prose"
+      argument :decisions, :string, description: "What was agreed, in prose"
 
       argument :handover, :string,
         description:
-          "The hand-over message to the requester, in Markdown: put into Hand over's message field " <>
-            "for the builder to read and send. It replaces what the field held. Never sent by this tool."
+          "The hand-over message to the requester, in Markdown: put into the Build dialog's message field " <>
+            "for the builder to send. Replaces what it held. Never sent by this tool."
 
-      argument :checks, {:array, :map},
+      argument :scenarios, {:array, :map},
         description:
-          "Hand over's checks, one per What should happen line: {line (exactly as the page shows it), " <>
-            "tests (test ids of the request's linked pipelines), note (what else checks it), " <>
-            "verdict (a result in words), holds (false when the verdict falls short; default true)}. " <>
-            "The page shows Passes when every test passes and never reads the note: a line the tests " <>
-            "prove only in part takes holds false and a verdict saying what is missing. " <>
-            "A check with nothing in it clears the line's."
+          "What the request changes in its spec's scenarios, written there when built. " <>
+            "Each: {kind: added | reworded | removed, scenario (the spec scenario's id, for reworded " <>
+            "and removed), feature (the spec's or a new one; an added one without it stops the " <>
+            "build), text (one sentence), given, then (lists), when, question, why, tests (ids of " <>
+            "tests of the request's linked pipelines that prove it), note (what else shows it)}. " <>
+            "With id (a row of get_request's scenario_changes) only the keys given change; " <>
+            "{id, drop: true} removes the row."
 
       run fn input, context ->
         with_context(context, "plan_request", fn tenant_id, actor ->
@@ -385,15 +388,15 @@ defmodule Alternera.Mcp.WorkTools do
 
           with {:ok, request} <- fetch_request(tenant_id, actor, args.request),
                {:ok, attrs} <- plan_attrs(request, actor, args),
-               {:ok, request} <- Submissions.plan(request, actor, attrs) do
+               {:ok, request} <- planned(request, actor, attrs, args[:scenarios]) do
             {:ok,
              %{
                id: request.id,
-               review: request.review,
+               section_checks: request.section_checks,
                flows: request.flows,
                estimate: request.estimate,
                decisions: request.decisions,
-               checks: request.checks,
+               scenario_changes: request.scenario_changes,
                handover: request.handover_draft
              }}
           else
@@ -414,14 +417,6 @@ defmodule Alternera.Mcp.WorkTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: @members}
     end
   end
-
-  # A call from the assistant's own key (one bound to a conversation).
-  defp assistant?(actor),
-    do:
-      match?(
-        %{conversation_id: id} when is_binary(id),
-        ApiKey.from_actor(actor)
-      )
 
   defp with_context(context, name, fun) do
     tenant_id = context.tenant || raise "Tenant context required"
@@ -638,12 +633,9 @@ defmodule Alternera.Mcp.WorkTools do
   defp plan_attrs(request, actor, args) do
     checked = args[:checked] || []
 
-    with [] <- checked -- @sections,
-         {:ok, checks} <- checks(request, actor, args[:checks]) do
-      {:ok, request |> plan_changes(actor, checked, args) |> put(:checks, checks)}
-    else
-      {:error, message} ->
-        {:error, message}
+    case checked -- @sections do
+      [] ->
+        {:ok, plan_changes(request, actor, checked, args)}
 
       unknown ->
         {:error,
@@ -658,7 +650,7 @@ defmodule Alternera.Mcp.WorkTools do
       "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
     }
 
-    review = Enum.reduce(checked, request.review || %{}, &Map.put(&2, &1, stamp))
+    checks = Enum.reduce(checked, request.section_checks || %{}, &Map.put(&2, &1, stamp))
 
     flows =
       for flow <- args[:flows] || [],
@@ -669,11 +661,11 @@ defmodule Alternera.Mcp.WorkTools do
             )
 
     %{}
-    |> put(:review, if(checked == [], do: nil, else: review))
+    |> put(:section_checks, if(checked == [], do: nil, else: checks))
     |> put(:flows, if(flows == [], do: nil, else: request.flows ++ flows))
     |> put(
       :estimate,
-      args[:estimate] && Map.merge(request.estimate || %{}, stringify(args[:estimate]))
+      args[:estimate] && estimate(request.estimate || %{}, stringify(args[:estimate]))
     )
     |> put(:decisions, args[:decisions])
     |> put(:handover_draft, args[:handover])
@@ -681,34 +673,41 @@ defmodule Alternera.Mcp.WorkTools do
 
   defp stringify(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
 
-  defp checks(_request, _actor, nil), do: {:ok, nil}
+  # The estimate with the tool's values over the stored ones. A field the
+  # tool sets loses the text it was written as on the page
+  # (`<field>_text`): that text would go on saying the old amount.
+  defp estimate(stored, given) do
+    stale = for {field, _value} <- given, do: field <> "_text"
+    stored |> Map.drop(stale) |> Map.merge(given)
+  end
 
-  defp checks(request, actor, given) do
-    given = Enum.map(given, &stringify/1)
-
-    allowed =
-      if Enum.any?(given, &(List.wrap(&1["tests"]) != [])),
-        do: Built.choice_ids(request.tenant_id, Submissions.resolve_links(request)),
-        else: []
-
-    Enum.reduce_while(given, {:ok, request.checks}, fn check, {:ok, acc} ->
-      case Built.put_check(
-             acc,
-             check["line"],
-             %{
-               test_ids: check["tests"],
-               note: check["note"],
-               verdict: check["verdict"],
-               holds: check["holds"],
-               version: request.version,
-               by: if(assistant?(actor), do: "assistant")
-             },
-             allowed
-           ) do
-        {:ok, acc} -> {:cont, {:ok, acc}}
-        {:error, message} -> {:halt, {:error, message}}
+  # The plan and the scenarios in one transaction: a scenario that is
+  # refused leaves the plan as it was.
+  defp planned(request, actor, attrs, scenarios) do
+    Alternera.Repo.transaction(fn ->
+      with {:ok, request} <- plan(request, actor, attrs),
+           {:ok, request} <- scenarios(request, actor, scenarios) do
+        request
+      else
+        {:error, error} -> Alternera.Repo.rollback(error)
       end
     end)
+  end
+
+  # The plan is the builder's; a call that only changes scenarios writes
+  # none, so the requester may make it.
+  defp plan(request, _actor, attrs) when attrs == %{}, do: {:ok, request}
+  defp plan(request, actor, attrs), do: Submissions.plan(request, actor, attrs)
+
+  defp scenarios(request, _actor, given) when given in [nil, []], do: {:ok, request}
+
+  defp scenarios(request, actor, given) do
+    case ScenarioChanges.put_all(request, actor, given) do
+      {:ok, request} -> {:ok, request}
+      {:error, message} when is_binary(message) -> {:error, message}
+      # Logged by `ScenarioChanges`.
+      {:error, error} -> {:error, ScenarioChanges.error_message(error)}
+    end
   end
 
   defp format(task, agent) do

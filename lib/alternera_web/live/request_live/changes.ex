@@ -806,7 +806,68 @@ defmodule AlterneraWeb.RequestLive.Changes do
     )
   end
 
+  # The scenarios a request changes in its spec, row by row (each has an
+  # id): a row that is new says its kind, one that went was dropped, one
+  # that stayed and says something else was changed.
+  defp key_summary("_scenario_changes", change, _fields, _names) do
+    from = Map.new(rows_by_id(change["from"]))
+    to = rows_by_id(change["to"])
+    quoted = fn row -> "“#{row["text"]}”" end
+
+    written =
+      Enum.flat_map(to, fn {id, row} ->
+        before = Map.get(from, id)
+
+        cond do
+          before == row ->
+            []
+
+          before == nil or before["kind"] != row["kind"] ->
+            [scenario_verb(row["kind"]) <> " the scenario " <> quoted.(row)]
+
+          true ->
+            [scenario_change_words(before, row) <> " " <> quoted.(row)]
+        end
+      end)
+
+    kept = MapSet.new(to, &elem(&1, 0))
+
+    dropped =
+      for {id, row} <- rows_by_id(change["from"]),
+          not MapSet.member?(kept, id),
+          do: "Dropped the change of " <> quoted.(row)
+
+    phrase(written ++ dropped, "Changed the scenarios")
+  end
+
+  defp key_summary("_estimate_wanted", %{"to" => true}, _fields, _names),
+    do: "Asked for an estimate before the build"
+
+  defp key_summary("_estimate_wanted", _change, _fields, _names),
+    do: "No longer asks for an estimate before the build"
+
   defp key_summary(key, _change, fields, _names), do: "Changed " <> Versions.label(key, fields)
+
+  defp rows_by_id(rows),
+    do: for(%{"id" => id} = row <- List.wrap(rows), is_map(row), do: {id, row})
+
+  defp scenario_verb("added"), do: "Added"
+  defp scenario_verb("reworded"), do: "Reworded"
+  defp scenario_verb("removed"), do: "Removed"
+  defp scenario_verb(_kind), do: "Changed"
+
+  # What a change of a row that stays is about: where it sits, what it
+  # says, or only what proves it and why.
+  defp scenario_change_words(before, row) do
+    said = ~w(text given when then question)
+
+    cond do
+      Map.take(before, said) != Map.take(row, said) -> "Changed the wording of"
+      before["feature"] != row["feature"] -> "Moved"
+      before["why"] != row["why"] -> "Changed why of"
+      true -> "Changed the proof of"
+    end
+  end
 
   defp phrase([], fallback), do: fallback
   defp phrase(parts, _fallback), do: Enum.join(parts, "; ")
@@ -877,27 +938,46 @@ defmodule AlterneraWeb.RequestLive.Changes do
   attr :fields, :list, required: true
   attr :builder, :boolean, required: true, doc: "whether the reader builds the request"
 
+  slot :build,
+    doc:
+      "the build step of a request in progress, for its builder (`RequestLive.Features.build_step/1`)"
+
+  slot :estimate,
+    doc:
+      "an estimate the requester asked for (`RequestLive.EstimateCard.next/1`): first in the card"
+
+  slot :confirm, doc: "the requester's word on what was built, under a built request's step"
+
   @doc """
   The Next step card, first on the rail: where the request stands and the
   one thing to do next, with its button for whoever builds it (others
   read the sentence). After a build it also holds what changed since
   (with What changed), the changes coming, and the task that brings what
-  was built up to date. Nothing to do, no card.
+  was built up to date. A request in progress shows its builder the
+  build step under it (the `build` slot), whose button is then the
+  card's main one. An estimate the requester asked for comes first (the
+  `estimate` slot), a built request's confirmation is under the step
+  (the `confirm` slot). Nothing to do and neither of them, no card.
   """
   def next_step(assigns) do
     request = assigns.request
     since = since_built(assigns.versions, request)
     coming = assigns.versions.coming
 
+    step = step(request, assigns.links, assigns.tasks, coming)
+
     assigns =
       assign(assigns,
-        step: step(request, assigns.links, assigns.tasks, coming),
+        step: step,
         changed:
           if(request.build_number > 0 and since != [],
             do:
               labels(since |> Enum.flat_map(&Map.keys(&1.changes)) |> Enum.uniq(), assigns.fields)
           ),
         coming: if(request.build_number > 0, do: coming, else: []),
+        building:
+          assigns.builder and request.status == :in_progress and assigns.build != [] and
+            step != nil,
         task:
           Enum.find(assigns.tasks, fn task ->
             task.state != :done and (is_integer(task.request_version) or task.request_change_id)
@@ -905,8 +985,13 @@ defmodule AlterneraWeb.RequestLive.Changes do
       )
 
     ~H"""
-    <div :if={@step} class="alternera-card alternera-next-step" id="request-next-step">
+    <div
+      :if={@step || @estimate != [] || @confirm != []}
+      class="alternera-card alternera-next-step"
+      id="request-next-step"
+    >
       <h4>Next step</h4>
+      {render_slot(@estimate)}
       <p :if={@changed} class="text-sm mb-2" id="request-next-step-changed">
         Changed since version {@request.build_number} was built: {Enum.join(@changed, ", ")}.
         <button
@@ -922,7 +1007,15 @@ defmodule AlterneraWeb.RequestLive.Changes do
       <p :for={coming <- @coming} class="text-sm mb-2">
         Coming on {day(coming.starts_on)}: {Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}.
       </p>
-      <p class="text-sm" id="request-next-step-text">{@step.text}</p>
+      <%!-- With the build step under it, "everything is done" is said by
+           that step's button. --%>
+      <p
+        :if={@step && not (@building and Map.get(@step, :ready, false))}
+        class="text-sm"
+        id="request-next-step-text"
+      >
+        {@step.text}
+      </p>
       <dl :if={@task} class="alternera-rail-props mt-2">
         <dt>Task</dt>
         <dd>
@@ -934,15 +1027,20 @@ defmodule AlterneraWeb.RequestLive.Changes do
         </dd>
       </dl>
       <button
-        :if={@builder and @step.button}
+        :if={(@builder and @step) && @step.button}
         type="button"
         id="request-next-step-go"
-        class="alternera-btn alternera-btn-primary alternera-btn-sm mt-3"
+        class={[
+          "alternera-btn alternera-btn-sm mt-3",
+          if(@building, do: "alternera-btn-secondary", else: "alternera-btn-primary")
+        ]}
         phx-click={elem(@step.button, 1)}
         phx-value-tab={elem(@step.button, 2)}
       >
         {elem(@step.button, 0)}
       </button>
+      {if @building, do: render_slot(@build)}
+      {render_slot(@confirm)}
     </div>
     """
   end
@@ -975,8 +1073,9 @@ defmodule AlterneraWeb.RequestLive.Changes do
 
       _ready ->
         %{
-          text: "Everything is done. Hand it over as version #{next}.",
-          button: {"Hand over version #{next}", "tab", "handover"}
+          text: "Everything is done. It can be built as version #{next}.",
+          button: nil,
+          ready: true
         }
     end
   end

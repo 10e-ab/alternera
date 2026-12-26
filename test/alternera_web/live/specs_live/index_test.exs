@@ -37,7 +37,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       Library.create(
         ctx.tenant.id,
         ctx.admin,
-        Map.merge(%{name: name, headings: ["Accepting"]}, attrs)
+        Map.merge(%{name: name, features: ["Accepting"]}, attrs)
       )
 
     spec
@@ -49,7 +49,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
         ctx.tenant.id,
         ctx.admin,
         spec.id,
-        Map.merge(%{heading: "Accepting", text: text}, attrs)
+        Map.merge(%{feature: "Accepting", text: text}, attrs)
       )
 
     scenario
@@ -163,7 +163,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       assert {:ok, []} = Library.list(ctx.tenant.id, ctx.admin)
     end
 
-    test "New spec creates the spec with its headings and opens it", ctx do
+    test "New spec creates the spec with its features and opens it", ctx do
       {:ok, view, _html} = live(ctx.conn, "/specs")
 
       view |> element("#new-spec") |> render_click()
@@ -174,14 +174,14 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
         "spec" => %{
           "name" => "Sales quotations",
           "summary" => "A quotation becomes an order.",
-          "headings" => "Create a quotation\n\n Update a quotation "
+          "features" => "Create a quotation\n\n Update a quotation "
         }
       })
       |> render_submit()
 
       {:ok, [%{spec: spec}]} = Library.list(ctx.tenant.id, ctx.admin)
       assert spec.summary == "A quotation becomes an order."
-      assert spec.headings == ["Create a quotation", "Update a quotation"]
+      assert spec.features == ["Create a quotation", "Update a quotation"]
       assert_redirect(view, "/specs/#{spec.id}")
     end
 

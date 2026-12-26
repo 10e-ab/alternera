@@ -40,8 +40,13 @@ defmodule Alternera.Intakes.Intake do
   starts it with the spec's systems, flows and data rows and keeps them as
   `spec_base`; a move to `:built` writes what the request changed into the
   spec in the same transaction (`Changes.LandInSpec`,
-  `Alternera.Specs.Library.apply_change/6`). A request without a spec is
-  untouched by both. The spec deleted, the request stays with no spec.
+  `Alternera.Specs.Library.apply_change/6`). What the request changes in
+  the spec's scenarios is `scenario_changes`
+  (`Alternera.Intakes.ScenarioChanges`): the scenarios it adds, rewords
+  and removes, each with the tests that prove it; the same move writes
+  them into the spec (`Alternera.Specs.Library.apply_scenario_changes/5`).
+  A request without a spec is untouched by all three and keeps its
+  scenario changes as its own list. The spec deleted, the request stays with no spec.
 
   An API key is held to its own role: a key below developer acts as its
   holder only for their own intakes, even when the holder is a tenant admin
@@ -122,7 +127,16 @@ defmodule Alternera.Intakes.Intake do
     create :start do
       description "Start an intake of an active type, as its requester; it starts as a draft."
       primary? true
-      accept [:title, :intake_type_id, :answers, :description, :source_text, :spec_id]
+
+      accept [
+        :title,
+        :intake_type_id,
+        :answers,
+        :description,
+        :source_text,
+        :spec_id,
+        :estimate_wanted
+      ]
 
       change Changes.StartIntake
       change Changes.CopyFromSpec
@@ -163,23 +177,24 @@ defmodule Alternera.Intakes.Intake do
         :requester_id,
         :assignee_id,
         :submitted_at,
-        :review,
+        :section_checks,
         :estimate,
         :decisions,
         :handover_draft,
         :yeses,
         :yes_waived,
-        :checks,
+        :scenario_changes,
         :version,
         :decision_version,
         :decision_changed_at,
         :built_version,
         :build_number,
         :spec_id,
-        :spec_base
+        :spec_base,
+        :estimate_wanted
       ]
 
-      validate Validations.ChecksShape
+      change {Changes.NormalizeScenarioChanges, import: true}
       change Changes.DeriveAnswers
     end
 
@@ -200,30 +215,43 @@ defmodule Alternera.Intakes.Intake do
         :requester_id,
         :assignee_id,
         :submitted_at,
-        :review,
+        :section_checks,
         :estimate,
         :decisions,
         :handover_draft,
         :yeses,
         :yes_waived,
-        :checks,
+        :scenario_changes,
         :version,
         :decision_version,
         :decision_changed_at,
         :built_version,
         :build_number,
         :spec_id,
-        :spec_base
+        :spec_base,
+        :estimate_wanted
       ]
 
       require_atomic? false
-      validate Validations.ChecksShape
+      change {Changes.NormalizeScenarioChanges, import: true}
       change Changes.DeriveAnswers
     end
 
     update :edit do
       description "Change the title and answers of a draft, before its first submit. After it, a change is written through `:apply_version` and kept in the history."
-      accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
+
+      accept [
+        :title,
+        :answers,
+        :description,
+        :systems,
+        :flows,
+        :data_rows,
+        :scenario_changes,
+        :answer_sources,
+        :estimate_wanted
+      ]
+
       require_atomic? false
 
       argument :expected_updated_at, :utc_datetime_usec do
@@ -236,6 +264,7 @@ defmodule Alternera.Intakes.Intake do
       validate Validations.ExpectedUpdatedAt
       change {Alternera.Editing.RecheckUpdatedAt, validation: Validations.ExpectedUpdatedAt}
       change Changes.NormalizeRows
+      change Changes.NormalizeScenarioChanges
       change Changes.DeriveAnswers
       change Changes.MarkDrafted
       change Changes.KeepSources
@@ -244,7 +273,7 @@ defmodule Alternera.Intakes.Intake do
 
     update :submit do
       description "Submit a draft: every required field answered. The first submit makes version 1."
-      accept [:title, :answers]
+      accept [:title, :answers, :estimate_wanted]
       require_atomic? false
       validate Alternera.Intakes.Validations.NotByAssistant
 
@@ -265,7 +294,19 @@ defmodule Alternera.Intakes.Intake do
 
     update :apply_version do
       description "Write a change of a submitted request and keep it in its history: an edit, an accepted suggestion or a coming change on its day (`Intakes.Versions.write/4`). The requester, the builder, a tenant admin, a developer or the assistant for one of them, in any status after the first submit."
-      accept [:title, :answers, :description, :systems, :flows, :data_rows, :answer_sources]
+
+      accept [
+        :title,
+        :answers,
+        :description,
+        :systems,
+        :flows,
+        :data_rows,
+        :scenario_changes,
+        :answer_sources,
+        :estimate_wanted
+      ]
+
       require_atomic? false
 
       argument :why, :string, allow_nil?: true, constraints: [max_length: 1000]
@@ -275,6 +316,7 @@ defmodule Alternera.Intakes.Intake do
 
       validate Validations.Versioned
       change Changes.NormalizeRows
+      change Changes.NormalizeScenarioChanges
       change Changes.DeriveAnswers
       change Changes.KeepSources
       change {Changes.RecordVersion, kind: :change}
@@ -302,22 +344,43 @@ defmodule Alternera.Intakes.Intake do
     end
 
     update :plan do
-      description "The builder's work on a request (plan 072 phase 5): the review of each section, the flows, the estimate, what was decided while scoping, the owners' yeses, a reason to go on without one and what checks each line of What should happen. A tenant admin or the request's builder."
+      description "The builder's work on a request (plan 072 phase 5): the check of each section, the flows, the estimate, what was agreed, the owners' yeses, a reason to go on without one, and the tests and note that prove each scenario the request changes. A tenant admin or the request's builder."
 
       accept [
-        :review,
+        :section_checks,
         :estimate,
         :decisions,
         :yeses,
         :yes_waived,
         :flows,
-        :checks,
+        :scenario_changes,
         :handover_draft
       ]
 
       require_atomic? false
-      validate Validations.ChecksShape
       change Changes.NormalizeRows
+      change Changes.NormalizeScenarioChanges
+      change {Changes.RecordEvent, kind: :estimate}
+    end
+
+    update :confirm do
+      description "The requester (or a tenant admin) says that what was built works as asked: stores who, when and the revision it was built as of, and keeps it in the history. Only while the request is built. It is not a status and holds nothing up; a later build makes it stale."
+      accept []
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+      validate Validations.Built
+      change Changes.Confirm
+      change {Changes.RecordEvent, kind: :confirmed}
+    end
+
+    update :accept_estimate do
+      description "The requester's word that the builder's estimate is accepted: who, when and the values accepted. Only the requester or a tenant admin, never an API key or the assistant, only when an estimate is given, from submitted until in progress."
+      accept []
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+      validate Validations.EstimateToAccept
+      change Changes.AcceptEstimate
+      change {Changes.RecordEvent, kind: :estimate_accepted}
     end
 
     update :assign do
@@ -429,6 +492,24 @@ defmodule Alternera.Intakes.Intake do
                    )
     end
 
+    # The requester says it works, or accepts the estimate; a tenant admin
+    # may say either for them.
+    policy action([:confirm, :accept_estimate]) do
+      forbid_if Alternera.Intakes.Checks.ViaApiKey
+
+      authorize_if expr(
+                     requester_id == ^actor(:id) and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+
     policy action([:transition, :assign]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
@@ -491,12 +572,12 @@ defmodule Alternera.Intakes.Intake do
       description "The text the request was started from (a paragraph or a pasted mail), as the requester gave it."
     end
 
-    attribute :review, :map do
+    attribute :section_checks, :map do
       allow_nil? false
       default %{}
       public? true
 
-      description ~s[The builder's review: section key (request, systems, technical, example) to %{"state" => "checked" | "asked", "by", "at"}.]
+      description ~s[The builder's check of each section the request says something in: section key (request, systems, features, technical, files) to %{"state" => "checked" | "asked", "by", "at"}.]
     end
 
     attribute :estimate, :map do
@@ -504,7 +585,7 @@ defmodule Alternera.Intakes.Intake do
       default %{}
       public? true
 
-      description "The builder's estimate: agent_hours, builder_hours and days until it runs in production, each a number."
+      description ~s[The builder's estimate (Intakes.Estimate): "until" (how long until it runs in production, as written), "agent" and "people" (minutes of working time) and "agent_text", "people_text" (as written). Each write of it is kept in the history.]
     end
 
     attribute :handover_draft, :string do
@@ -520,7 +601,29 @@ defmodule Alternera.Intakes.Intake do
       public? true
       constraints max_length: 20_000
 
-      description "What was decided while scoping, as prose."
+      description "What was agreed with the requester and the owners, as prose."
+    end
+
+    attribute :estimate_wanted, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether the requester asked for an estimate before the build: the builder gives one and the requester accepts it. Changed like the request's other parts."
+    end
+
+    attribute :estimate_accepted, :map do
+      allow_nil? true
+      public? true
+
+      description ~s[The requester's word that the estimate is accepted: %{"by" => user id, "name", "at", "estimate" => the values accepted}. It counts only while "estimate" is what the request's estimate says.]
+    end
+
+    attribute :confirmed, :map do
+      allow_nil? true
+      public? true
+
+      description ~s[The requester's word that what was built works as asked: %{"by" => user id, "name", "at", "version" => the built_version it was said of}. It counts only while "version" is the request's built_version.]
     end
 
     attribute :yeses, :map do
@@ -538,12 +641,12 @@ defmodule Alternera.Intakes.Intake do
       description ~s[Approved without an owner's yes: %{"reason", "by", "at"}; the owner is told.]
     end
 
-    attribute :checks, {:array, :map} do
+    attribute :scenario_changes, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description ~s[What checks each line of What should happen, for Hand over: %{"line", "test_ids", "note", "verdict", "holds"}. "line" is the line's text, "test_ids" the pipeline tests that check it, "note" what else checks it, "verdict" a written result and "holds" whether that result is a pass.]
+      description ~s[What the request changes in the scenarios of its spec, one row per change: %{"id", "kind", "scenario_id", "feature", "text", "given", "when", "then", "question", "was", "why", "test_ids", "note", "landed_build"}. "kind" is added, reworded or removed; "scenario_id" the spec's scenario a reworded or removed row changes (on an added row: the scenario it created, once built); "feature" the feature it sits under (left out: not placed yet); "text", "given", "when", "then" and "question" what the scenario says after the change; "was" what the spec's scenario said when the row last met it; "why" the reason; "test_ids" the pipeline tests that prove it and "note" what else shows it; "landed_build" the build number that wrote the row into the spec.]
     end
 
     attribute :answer_sources, :map do

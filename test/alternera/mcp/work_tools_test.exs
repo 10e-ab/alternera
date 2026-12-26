@@ -8,6 +8,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
 
   use Alternera.DataCase, async: true
 
+  alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.People
@@ -15,7 +16,6 @@ defmodule Alternera.Mcp.WorkToolsTest do
   alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
-  alias AlterneraWeb.RequestLive.Builder
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -83,13 +83,45 @@ defmodule Alternera.Mcp.WorkToolsTest do
              run(:update_task, %{task: mine, state: :done, minutes: 30}, ctx)
   end
 
+  test "plan_request takes each of Check request's five sections, and refuses another", ctx do
+    sections = ~w(request systems features technical files)
+
+    assert {:ok, %{section_checks: checks}} =
+             run(:plan_request, %{request: ctx.request.id, checked: sections}, ctx)
+
+    assert Enum.sort(Map.keys(checks)) == Enum.sort(sections)
+    assert %{"state" => "checked"} = checks["features"]
+
+    assert {:error, _} = run(:plan_request, %{request: ctx.request.id, checked: ["scope"]}, ctx)
+  end
+
+  test "plan_request's estimate replaces the text the page kept beside the minutes", ctx do
+    {:ok, _} =
+      Submissions.plan(ctx.request, ctx.actor, %{
+        estimate: %{
+          "agent" => 240,
+          "agent_text" => "4 hours",
+          "people" => 60,
+          "people_text" => "1 hour"
+        }
+      })
+
+    assert {:ok, %{estimate: estimate}} =
+             run(:plan_request, %{request: ctx.request.id, estimate: %{"agent" => 480}}, ctx)
+
+    # The field the tool set says its new amount; the other keeps its words.
+    assert estimate == %{"agent" => 480, "people" => 60, "people_text" => "1 hour"}
+    assert Estimate.words(estimate, "agent") == "8 h"
+    assert Estimate.words(estimate, "people") == "1 hour"
+  end
+
   test "plan_request checks sections and sets the estimate", ctx do
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders"})
     pipeline_id = to_string(pipeline.id)
 
     assert {:ok,
             %{
-              review: %{"request" => %{"state" => "checked"}},
+              section_checks: %{"request" => %{"state" => "checked"}},
               estimate: %{"agent" => 240},
               flows: [%{"name" => "Order to ERP"}]
             }} =
@@ -128,7 +160,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
 
     refute Map.has_key?(flow, "colour")
 
-    # The hand-over draft goes into Hand over's message field, unsent.
+    # The hand-over draft goes into the Build dialog's message field, unsent.
     assert {:ok, %{handover: "It **runs**."}} =
              run(:plan_request, %{request: ctx.request.id, handover: "It **runs**."}, ctx)
 
@@ -138,33 +170,7 @@ defmodule Alternera.Mcp.WorkToolsTest do
     assert Exception.message(error) =~ "Unknown sections"
   end
 
-  test "checks that are not the shape Hand over reads are refused", ctx do
-    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
-
-    good = %{
-      "line" => "The order is in the ERP",
-      "test_ids" => [],
-      "note" => "40 orders",
-      "verdict" => nil,
-      "holds" => true
-    }
-
-    assert {:ok, _} = Submissions.plan(request, ctx.actor, %{checks: [good]})
-
-    for bad <- [
-          [Map.put(good, "holds", "yes")],
-          [Map.put(good, "test_ids", ["not-a-uuid"])],
-          [Map.put(good, "line", " ")],
-          [Map.put(good, "extra", 1)],
-          [Map.delete(good, "note")],
-          [good, good]
-        ] do
-      assert {:error, error} = Submissions.plan(request, ctx.actor, %{checks: bad})
-      assert Exception.message(error) =~ "check"
-    end
-  end
-
-  test "plan_request sets what checks a line of What should happen", ctx do
+  test "plan_request says which scenarios the request changes and what proves them", ctx do
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-to-erp"})
 
     test =
@@ -180,53 +186,69 @@ defmodule Alternera.Mcp.WorkToolsTest do
       )
 
     test_id = test.id
+    scenario = %{"kind" => "added", "feature" => "Orders", "text" => "The order is in the ERP"}
 
     # A test of a pipeline the request does not link is refused.
     assert {:error, error} =
              run(
                :plan_request,
-               %{
-                 request: ctx.request.id,
-                 checks: [%{"line" => "The order is in the ERP", "tests" => [test_id]}]
-               },
+               %{request: ctx.request.id, scenarios: [Map.put(scenario, "tests", [test_id])]},
                ctx
              )
 
     assert Exception.message(error) =~ "not a test of a pipeline linked to this request"
 
-    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
-    {:ok, _link} = Submissions.link(request, ctx.actor, :pipeline, pipeline.id)
-
-    assert {:ok, %{checks: [check]}} =
+    # A refused scenario leaves the plan as it was.
+    assert {:error, _error} =
              run(
                :plan_request,
                %{
                  request: ctx.request.id,
-                 checks: [
-                   %{
-                     "line" => "The order is in the ERP within a minute",
+                 handover: "It runs now.",
+                 scenarios: [Map.put(scenario, "tests", [test_id])]
+               },
+               ctx
+             )
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    assert request.handover_draft == nil
+    assert request.scenario_changes == []
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    {:ok, _link} = Submissions.link(request, ctx.actor, :pipeline, pipeline.id)
+
+    assert {:ok, %{scenario_changes: [row]}} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 scenarios: [
+                   Map.merge(scenario, %{
+                     "then" => ["The ERP has it within a minute"],
+                     "why" => "Sales asked for it",
                      "tests" => [test_id],
-                     "note" => "40 orders in the test environment",
-                     "verdict" => "Not on Sundays 02 to 04",
-                     "holds" => false
-                   }
+                     "note" => "40 orders in the test environment"
+                   })
                  ]
                },
                ctx
              )
 
-    assert check == %{
-             "line" => "The order is in the ERP within a minute",
+    assert %{"id" => id} = row
+
+    assert Map.delete(row, "id") == %{
+             "kind" => "added",
+             "feature" => "Orders",
+             "text" => "The order is in the ERP",
+             "given" => [],
+             "then" => ["The ERP has it within a minute"],
+             "why" => "Sales asked for it",
              "test_ids" => [test_id],
-             "note" => "40 orders in the test environment",
-             "verdict" => "Not on Sundays 02 to 04",
-             # Version 0: the request was put straight into submitted.
-             "version" => nil,
-             "holds" => false
+             "note" => "40 orders in the test environment"
            }
 
     # The assistant reads them back with the request.
-    assert {:ok, %{checks: [%{"line" => "The order is in the ERP within a minute"}]}} =
+    assert {:ok, %{scenario_changes: [%{"id" => ^id}]}} =
              Alternera.Mcp.IntakeTools
              |> Ash.ActionInput.for_action(:get_request, %{request: ctx.request.id},
                actor: ctx.actor,
@@ -234,53 +256,48 @@ defmodule Alternera.Mcp.WorkToolsTest do
              )
              |> Ash.run_action()
 
-    # The assistant's check says so; Hand over shows it.
-    assert {:ok, %{checks: [%{"by" => "assistant", "note" => "Tried by hand"}]}} =
+    # With its id a row is changed, only the keys given.
+    assert {:ok, %{scenario_changes: [%{"id" => ^id, "note" => "Tried by hand"} = changed]}} =
              run(
                :plan_request,
-               %{
-                 request: ctx.request.id,
-                 checks: [
-                   %{
-                     "line" => "The order is in the ERP within a minute",
-                     "note" => "Tried by hand"
-                   }
-                 ]
-               },
+               %{request: ctx.request.id, scenarios: [%{"id" => id, "note" => "Tried by hand"}]},
                ctx,
                as_assistant(ctx.actor)
              )
 
-    assert Builder.checked_by(
-             %{"note" => "Tried by hand", "by" => "assistant"},
-             %{}
-           ) == "Tried by hand (set by the assistant)"
-
-    # A note alone is a check: the Result points at it, not "Not checked".
-    assert Builder.check_pill(%{"note" => "Tried by hand"}, %{}) ==
-             {"gray", "See the note"}
-
-    assert Builder.check_pill(%{}, %{}) == {"gray", "Not checked"}
-
-    # A check with nothing in it clears the line's.
-    assert {:ok, %{checks: []}} =
-             run(
-               :plan_request,
-               %{
-                 request: ctx.request.id,
-                 checks: [%{"line" => "The order is in the ERP within a minute"}]
-               },
-               ctx
-             )
+    assert changed["test_ids"] == [test_id]
+    assert changed["why"] == "Sales asked for it"
 
     assert {:error, error} =
              run(
                :plan_request,
-               %{request: ctx.request.id, checks: [%{"line" => "x", "tests" => ["nope"]}]},
+               %{request: ctx.request.id, scenarios: [%{"id" => id, "tests" => ["nope"]}]},
                ctx
              )
 
     assert Exception.message(error) =~ "is not a test id"
+
+    # The request names no spec, so it has no scenario to reword.
+    assert {:error, error} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 scenarios: [
+                   %{"kind" => "reworded", "scenario" => Ecto.UUID.generate(), "text" => "x"}
+                 ]
+               },
+               ctx
+             )
+
+    assert Exception.message(error) =~ "names no spec"
+
+    assert {:ok, %{scenario_changes: []}} =
+             run(
+               :plan_request,
+               %{request: ctx.request.id, scenarios: [%{"id" => id, "drop" => true}]},
+               ctx
+             )
   end
 
   test "pipeline revisions are linked to a task, listed both ways and unlinked", ctx do

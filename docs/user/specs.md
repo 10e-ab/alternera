@@ -2,13 +2,13 @@
 title: Specs
 section: Tenant administration
 order: 39
-summary: Keep a living specification of what happens today for each thing that flows between your systems, as plain sentences under topics, and see which of them pipeline tests prove.
+summary: Keep a living specification of what happens today for each thing that flows between your systems, as plain sentences under features, and see which of them pipeline tests prove.
 verified: "0.9.0"
 ---
 
 A **spec** is the living specification of what something does today: a
 name, a summary of a sentence or two, and its **scenarios**, each one
-plain sentence about one thing it does. **Topics** hold the scenarios
+plain sentence about one thing it does. **Features** hold the scenarios
 that belong together, such as **Create a quotation**. A
 scenario is linked to the pipeline tests that prove it, so the spec also
 says how much of it is shown to hold right now.
@@ -22,7 +22,8 @@ Specs are part of every installation.
 A spec is written and kept up to date by hand, or by the
 [assistant](assistant.md) and the [MCP tools](mcp.md). A
 [request](requests.md) that names a spec writes what it changed in the
-landscape into the spec when it is built; until then the spec lists it
+landscape, and the scenarios it adds, rewords and removes, into the spec
+when it is built; until then the spec lists it
 under [Open requests](#open-requests).
 
 ## Naming a spec
@@ -47,8 +48,8 @@ systems and their roles, and the sentences of its scenarios; a spec is
 kept when it holds every word typed. The search stays in the page's
 address.
 
-**New spec** asks for the name, the summary and the topics, one on each
-line. Topics can be added later.
+**New spec** asks for the name, the summary and the features, one on each
+line. Features can be added later.
 
 ## A spec's page
 
@@ -65,7 +66,8 @@ shown above it (see [Landscape](#landscape)).
 
 - **Changes on the way** shows only while a request that changes the
   spec is not built yet: how many there are, each by its title, linked
-  to the request, with its status, and **See them all**, which opens
+  to the request, with its status and what it does to the scenarios
+  ("Adds 4 scenarios, rewords 1"), and **See them all**, which opens
   [Open requests](#open-requests).
 - **Proof** says how many scenarios are proven, as a number and as a
   bar. When some are not, it says how many, counts them by reason
@@ -126,13 +128,13 @@ When reading, the flows and the data show only when the spec has any.
 All four are changed in Edit mode (see
 [Editing a spec](#editing-a-spec)).
 
-## What it does
+## Features
 
-**What it does**, counted by its scenarios, holds the topics. While it
-is open, the menu lists the topics under it, each with how many of its
+**Features**, counted by its scenarios, holds the features. While it
+is open, the menu lists the features under it, each with how many of its
 scenarios are proven, such as **3 of 4**; click one to jump to it.
 
-Each topic is a heading that says the same count, over its scenarios as
+Each feature is a heading that says the same count, over its scenarios as
 lines. A proven scenario has a check before its sentence and nothing
 more. One that is not proven has a mark of its own and says why after
 the sentence: **Failing**, **Test not run**, **No test yet** or **Has a
@@ -153,7 +155,8 @@ open it in place:
 spec (see [History](#history)). **Request a change**, beside it when you
 are not editing, starts a [request](requests.md) that names this spec,
 for anyone who reads it: the request begins with the spec's landscape,
-and what it changes lands in the spec when it is built.
+and what it changes there and in the scenarios (the request's
+[Features](requests.md#features)) lands in the spec when it is built.
 
 ## Proof
 
@@ -186,21 +189,21 @@ changed where they stand (click them), and only then do the buttons
 below show. Three things are at hand without it, on an opened scenario:
 **Link a test**, **Ask a question** and **Edit** for that scenario.
 
-- **Topics.** In **What it does**, **Add a topic** is under the last
-  topic. The buttons
-  beside a topic's name add a scenario to it, rename it, move it up or
-  down and remove it. A topic is removed only when it has no scenarios:
+- **Features.** In **Features**, **Add a feature** is under the last
+  feature. The buttons
+  beside a feature's name add a scenario to it, rename it, move it up or
+  down and remove it. A feature is removed only when it has no scenarios:
   move or remove them first, and the page says so when you try. On a
-  narrow page a topic's buttons fold into an **Actions** menu.
+  narrow page a feature's buttons fold into an **Actions** menu.
 - **Scenarios.** **Add a scenario** and, on an open scenario, **Edit**
-  show the whole scenario in one form: the sentence, the topic it sits
+  show the whole scenario in one form: the sentence, the feature it sits
   in, **Given** and **Then** as lines of their own (**Add a line** adds
   one, the × beside a line removes it), **When**, and the open question.
-  Only the sentence is needed. Picking another topic moves the scenario
+  Only the sentence is needed. Picking another feature moves the scenario
   there, last; emptying the question clears it. The form is saved as a
   whole: when something in it is refused, nothing of it is saved. While
   editing, the buttons at the end of a scenario's line open that form,
-  move the scenario up or down within its topic, and remove it.
+  move the scenario up or down within its feature, and remove it.
 - **Questions.** **Ask a question** on an open scenario is a shortcut to
   the same question, **Change the question** rewrites it, and **It is
   answered** clears it.
@@ -234,16 +237,16 @@ below show. Three things are at hand without it, on an opened scenario:
 - **Tests.** **Link a test** on an open scenario suggests the tests of
   the pipelines linked to the spec that are not on the scenario yet,
   each named as its pipeline and the test, so link the pipeline first.
-- **Deleting.** **Delete this spec**, at the bottom of **What it does**
+- **Deleting.** **Delete this spec**, at the bottom of **Features**
   while editing, asks first. The spec
-  goes with its topics, scenarios and links; the systems, pipelines, API
+  goes with its features, scenarios and links; the systems, pipelines, API
   definitions and tests stay.
 
 ### Unlinking and removing
 
 Nothing is unlinked or removed on the first click. The × beside a
 pipeline, an API definition or a scenario's test, and the bin on a
-system's card, a scenario or a topic, open a question that says what goes: **Unlink**
+system's card, a scenario or a feature, open a question that says what goes: **Unlink**
 or **Remove** does it, **Cancel** changes nothing. The bin on a flow or a
 data row asks the same way. What is unlinked is
 itself never changed: the system, the pipeline, the API definition and
@@ -290,7 +293,12 @@ Each request has a card:
 - **In the Landscape**: what building the request would change in the
   spec's systems, flows and data as the spec is now, a line for each
   thing **Added**, **Changed** or **Removed**, or that it changes
-  nothing there.
+  nothing there;
+- **In the features**: the scenarios building the request would still
+  write, counted ("Adds 4 scenarios, rewords 1") and then listed by
+  their sentence, each **Added**, **Reworded** or **Removed**; after the
+  first five, how many more there are. The request's
+  [Features](requests.md#features) has all of them with their proof.
 
 **Request a change** starts a new request for this spec, as the button
 beside the name does.
@@ -303,7 +311,7 @@ sections. A request made or moved meanwhile shows after a reload.
 The **History** section, also opened by **History** beside the name,
 lists every change to the spec, newest first: who made it, when, and what it was, with the wording
 before and after where there is wording. It covers the name and the
-summary, topics added, renamed, removed and put in another order,
+summary, features added, renamed, removed and put in another order,
 scenarios added, reworded, moved and removed, questions asked and
 answered, and systems, pipelines and API definitions linked and
 unlinked. What one save or one tool call changed is one entry. The
@@ -318,7 +326,7 @@ linking a test or taking one off does not show there.
 **Undo this change**, for a tenant admin or a developer, asks first and
 says what will be put back. It puts back only what that entry changed
 and leaves later changes alone: a reworded scenario reads as before, a
-removed scenario or topic comes back, an added one is removed, a link is
+removed scenario or feature comes back, an added one is removed, a link is
 restored or removed. The undo is a change of its own, made by you, and
 shows at the top of the history.
 
@@ -329,5 +337,5 @@ scenarios. Link them again.
 
 An undo is refused when it no longer fits, and nothing is changed: the
 scenario was changed again since (undo the later change first), the
-topic a scenario sat in is gone, or what a link pointed at no longer
+feature a scenario sat in is gone, or what a link pointed at no longer
 exists. Creating the spec is not undone; delete the spec instead.

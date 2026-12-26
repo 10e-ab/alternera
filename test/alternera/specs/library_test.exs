@@ -1,6 +1,6 @@
 defmodule Alternera.Specs.LibraryTest do
   @moduledoc """
-  Specs against the database: a spec with its headings and scenarios in
+  Specs against the database: a spec with its features and scenarios in
   order, what it links to, the proof a scenario's linked tests give it,
   the whole-document write, the brief for the assistant, who may do what,
   the tenant boundary and how many queries a large spec takes.
@@ -37,7 +37,7 @@ defmodule Alternera.Specs.LibraryTest do
           %{
             name: "Sales quotations",
             summary: "An accepted quotation becomes a sales order.",
-            headings: ["Accepting", "Changing"]
+            features: ["Accepting", "Changing"]
           },
           attrs
         )
@@ -46,13 +46,13 @@ defmodule Alternera.Specs.LibraryTest do
     spec
   end
 
-  defp scenario!(ctx, spec, heading, text, attrs \\ %{}) do
+  defp scenario!(ctx, spec, feature, text, attrs \\ %{}) do
     {:ok, scenario} =
       Library.add_scenario(
         ctx.tenant.id,
         ctx.admin,
         spec.id,
-        Map.merge(%{heading: heading, text: text}, attrs)
+        Map.merge(%{feature: feature, text: text}, attrs)
       )
 
     scenario
@@ -63,15 +63,15 @@ defmodule Alternera.Specs.LibraryTest do
     view
   end
 
-  defp texts(view, heading) do
-    view.headings
-    |> Enum.find(&(&1.name == heading))
+  defp texts(view, feature) do
+    view.features
+    |> Enum.find(&(&1.name == feature))
     |> Map.fetch!(:scenarios)
     |> Enum.map(& &1.scenario.text)
   end
 
   defp proof(view, text) do
-    view.headings
+    view.features
     |> Enum.flat_map(& &1.scenarios)
     |> Enum.find(&(&1.scenario.text == text))
     |> Map.fetch!(:proof)
@@ -85,16 +85,16 @@ defmodule Alternera.Specs.LibraryTest do
   end
 
   describe "a spec" do
-    test "is created with its headings in order and starts at version 0", ctx do
+    test "is created with its features in order and starts at version 0", ctx do
       spec = spec!(ctx)
 
       assert spec.name == "Sales quotations"
-      assert spec.headings == ["Accepting", "Changing"]
+      assert spec.features == ["Accepting", "Changing"]
       assert spec.version == 0
 
       view = view!(ctx, spec)
-      assert Enum.map(view.headings, & &1.name) == ["Accepting", "Changing"]
-      assert Enum.all?(view.headings, &(&1.scenarios == []))
+      assert Enum.map(view.features, & &1.name) == ["Accepting", "Changing"]
+      assert Enum.all?(view.features, &(&1.scenarios == []))
       assert view.counts == %{proven: 0, failing: 0, not_run: 0, no_test: 0, question: 0}
     end
 
@@ -174,38 +174,38 @@ defmodule Alternera.Specs.LibraryTest do
     assert versions(Link, link.id, ctx.tenant) == []
   end
 
-  describe "headings" do
+  describe "features" do
     test "are added last or at a place, and put in another order", ctx do
       spec = spec!(ctx)
 
-      assert {:ok, spec} = Library.add_heading(ctx.tenant.id, ctx.admin, spec.id, " Cancelling ")
-      assert spec.headings == ["Accepting", "Changing", "Cancelling"]
+      assert {:ok, spec} = Library.add_feature(ctx.tenant.id, ctx.admin, spec.id, " Cancelling ")
+      assert spec.features == ["Accepting", "Changing", "Cancelling"]
 
-      assert {:ok, spec} = Library.add_heading(ctx.tenant.id, ctx.admin, spec.id, "Pricing", 0)
-      assert spec.headings == ["Pricing", "Accepting", "Changing", "Cancelling"]
+      assert {:ok, spec} = Library.add_feature(ctx.tenant.id, ctx.admin, spec.id, "Pricing", 0)
+      assert spec.features == ["Pricing", "Accepting", "Changing", "Cancelling"]
 
       order = ["Accepting", "Pricing", "Cancelling", "Changing"]
-      assert {:ok, spec} = Library.reorder_headings(ctx.tenant.id, ctx.admin, spec.id, order)
-      assert spec.headings == order
+      assert {:ok, spec} = Library.reorder_features(ctx.tenant.id, ctx.admin, spec.id, order)
+      assert spec.features == order
 
       assert {:error, message} =
-               Library.reorder_headings(ctx.tenant.id, ctx.admin, spec.id, ["Accepting"])
+               Library.reorder_features(ctx.tenant.id, ctx.admin, spec.id, ["Accepting"])
 
-      assert message =~ "each of the spec's headings once"
+      assert message =~ "each of the spec's features once"
     end
 
     test "are unique in the spec whatever their case, and never blank", ctx do
       spec = spec!(ctx)
 
       assert {:error, %Ash.Error.Invalid{} = twice} =
-               Library.add_heading(ctx.tenant.id, ctx.admin, spec.id, "accepting")
+               Library.add_feature(ctx.tenant.id, ctx.admin, spec.id, "accepting")
 
-      assert Library.error_message(twice) =~ "a heading is there twice"
+      assert Library.error_message(twice) =~ "a feature is there twice"
 
       assert {:error, %Ash.Error.Invalid{} = blank} =
-               Library.add_heading(ctx.tenant.id, ctx.admin, spec.id, "   ")
+               Library.add_feature(ctx.tenant.id, ctx.admin, spec.id, "   ")
 
-      assert Library.error_message(blank) =~ "a heading needs a name"
+      assert Library.error_message(blank) =~ "a feature needs a name"
     end
 
     test "a rename takes the scenarios along", ctx do
@@ -214,25 +214,25 @@ defmodule Alternera.Specs.LibraryTest do
       scenario!(ctx, spec, "Changing", "A quotation is changed")
 
       assert {:ok, spec} =
-               Library.rename_heading(ctx.tenant.id, ctx.admin, spec.id, "Accepting", "Accepted")
+               Library.rename_feature(ctx.tenant.id, ctx.admin, spec.id, "Accepting", "Accepted")
 
-      assert spec.headings == ["Accepted", "Changing"]
+      assert spec.features == ["Accepted", "Changing"]
       view = view!(ctx, spec)
       assert texts(view, "Accepted") == ["A quotation is accepted"]
       assert texts(view, "Changing") == ["A quotation is changed"]
 
       assert {:error, message} =
-               Library.rename_heading(ctx.tenant.id, ctx.admin, spec.id, "Gone", "Here")
+               Library.rename_feature(ctx.tenant.id, ctx.admin, spec.id, "Gone", "Here")
 
-      assert message =~ ~s(no heading "Gone")
+      assert message =~ ~s(no feature "Gone")
     end
 
-    test "a rename to a heading that is there changes nothing", ctx do
+    test "a rename to a feature that is there changes nothing", ctx do
       spec = spec!(ctx)
       scenario!(ctx, spec, "Accepting", "A quotation is accepted")
 
       assert {:error, %Ash.Error.Invalid{}} =
-               Library.rename_heading(ctx.tenant.id, ctx.admin, spec.id, "Accepting", "Changing")
+               Library.rename_feature(ctx.tenant.id, ctx.admin, spec.id, "Accepting", "Changing")
 
       assert texts(view!(ctx, spec), "Accepting") == ["A quotation is accepted"]
     end
@@ -242,17 +242,17 @@ defmodule Alternera.Specs.LibraryTest do
       scenario!(ctx, spec, "Accepting", "A quotation is accepted")
 
       assert {:error, message} =
-               Library.remove_heading(ctx.tenant.id, ctx.admin, spec.id, "Accepting")
+               Library.remove_feature(ctx.tenant.id, ctx.admin, spec.id, "Accepting")
 
-      assert message == "The heading has 1 scenario: move or remove them first."
+      assert message == "The feature has 1 scenario: move or remove them first."
 
-      assert {:ok, spec} = Library.remove_heading(ctx.tenant.id, ctx.admin, spec.id, "Changing")
-      assert spec.headings == ["Accepting"]
+      assert {:ok, spec} = Library.remove_feature(ctx.tenant.id, ctx.admin, spec.id, "Changing")
+      assert spec.features == ["Accepting"]
     end
   end
 
   describe "scenarios" do
-    test "sit under a heading of the spec, in the order they are added or placed", ctx do
+    test "sit under a feature of the spec, in the order they are added or placed", ctx do
       spec = spec!(ctx)
       scenario!(ctx, spec, "Accepting", "First")
       scenario!(ctx, spec, "Accepting", "Third")
@@ -265,11 +265,11 @@ defmodule Alternera.Specs.LibraryTest do
 
       assert {:error, %Ash.Error.Invalid{} = error} =
                Library.add_scenario(ctx.tenant.id, ctx.admin, spec.id, %{
-                 heading: "Elsewhere",
+                 feature: "Elsewhere",
                  text: "Nowhere to go"
                })
 
-      assert Library.error_message(error) =~ "is not one of the spec's headings"
+      assert Library.error_message(error) =~ "is not one of the spec's features"
       assert texts(view!(ctx, spec), "Accepting") == ["First", "Second", "Third"]
     end
 
@@ -278,7 +278,7 @@ defmodule Alternera.Specs.LibraryTest do
 
       assert {:error, %Ash.Error.Invalid{}} =
                Library.add_scenario(ctx.tenant.id, ctx.admin, spec.id, %{
-                 heading: "Accepting",
+                 feature: "Accepting",
                  text: "  "
                })
 
@@ -289,7 +289,7 @@ defmodule Alternera.Specs.LibraryTest do
       # String keys, as an MCP tool gives them.
       {:ok, full} =
         Library.add_scenario(ctx.tenant.id, ctx.admin, spec.id, %{
-          "heading" => "Accepting",
+          "feature" => "Accepting",
           "text" => "An accepted quotation becomes a sales order",
           "given" => [" the customer exists ", "", "the quotation is accepted"],
           "when" => " the CRM sends it ",
@@ -327,7 +327,7 @@ defmodule Alternera.Specs.LibraryTest do
       assert length(versions(Scenario, scenario.id, ctx.tenant)) == 2
     end
 
-    test "move within a heading and to another one", ctx do
+    test "move within a feature and to another one", ctx do
       spec = spec!(ctx)
       [a, _b, c] = for text <- ["A", "B", "C"], do: scenario!(ctx, spec, "Accepting", text)
       scenario!(ctx, spec, "Changing", "X")
@@ -336,7 +336,7 @@ defmodule Alternera.Specs.LibraryTest do
       assert texts(view!(ctx, spec), "Accepting") == ["C", "A", "B"]
 
       assert {:ok, moved} = Library.move_scenario(ctx.tenant.id, ctx.admin, a.id, "Changing", 0)
-      assert moved.heading == "Changing"
+      assert moved.feature == "Changing"
       view = view!(ctx, spec)
       assert texts(view, "Accepting") == ["C", "B"]
       assert texts(view, "Changing") == ["A", "X"]
@@ -557,7 +557,7 @@ defmodule Alternera.Specs.LibraryTest do
       assert proof(view, text) == :proven
       assert view.counts.proven == 1
 
-      [%{tests: tests}] = Enum.flat_map(view.headings, & &1.scenarios)
+      [%{tests: tests}] = Enum.flat_map(view.features, & &1.scenarios)
 
       assert Enum.map(tests, &{&1.name, &1.pipeline, &1.outcome, &1.enabled}) == [
                {"accepts a quotation", "quotations-to-erp", :passed, true},
@@ -578,7 +578,7 @@ defmodule Alternera.Specs.LibraryTest do
 
       view = view!(ctx, ctx.spec)
       assert proof(view, ctx.scenario.text) == :no_test
-      assert [%{tests: [%{enabled: false, outcome: :passed}]}] = hd(view.headings).scenarios
+      assert [%{tests: [%{enabled: false, outcome: :passed}]}] = hd(view.features).scenarios
 
       failing = pipeline_test!(ctx.pipeline, "refuses an expired one", %{enabled: false})
       enabled = pipeline_test!(ctx.pipeline, "answers with the order number")
@@ -600,7 +600,7 @@ defmodule Alternera.Specs.LibraryTest do
 
       view = view!(ctx, ctx.spec)
       assert proof(view, ctx.scenario.text) == :no_test
-      assert [%{tests: []}] = hd(view.headings).scenarios
+      assert [%{tests: []}] = hd(view.features).scenarios
       assert Ash.read!(ScenarioTest, authorize?: false, tenant: ctx.tenant.id) == []
     end
 
@@ -670,7 +670,7 @@ defmodule Alternera.Specs.LibraryTest do
       assert {:ok, view} = Library.get(tenant, ctx.admin, ctx.spec.id)
       assert view.pipelines == []
 
-      for heading <- view.headings, row <- heading.scenarios do
+      for feature <- view.features, row <- feature.scenarios do
         assert row.tests == []
       end
 
@@ -972,7 +972,7 @@ defmodule Alternera.Specs.LibraryTest do
     @document %{
       "name" => "Sales quotations",
       "summary" => "An accepted quotation becomes a sales order.",
-      "headings" => [
+      "features" => [
         %{
           "name" => "Accepting",
           "scenarios" => [
@@ -990,18 +990,18 @@ defmodule Alternera.Specs.LibraryTest do
       ]
     }
 
-    test "creates a spec with its headings and scenarios in order", ctx do
+    test "creates a spec with its features and scenarios in order", ctx do
       assert {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, @document)
 
       assert view.spec.name == "Sales quotations"
-      assert Enum.map(view.headings, & &1.name) == ["Accepting", "Changing", "Cancelling"]
+      assert Enum.map(view.features, & &1.name) == ["Accepting", "Changing", "Cancelling"]
 
       assert texts(view, "Accepting") == [
                "An accepted quotation becomes a sales order",
                "A quotation for an unknown customer is refused"
              ]
 
-      [%{scenario: first} | _] = hd(view.headings).scenarios
+      [%{scenario: first} | _] = hd(view.features).scenarios
       assert first.given == ["the customer exists"]
       assert first.when == "the CRM sends the quotation"
       assert first.then == ["a sales order exists", "the CRM gets the order number"]
@@ -1009,7 +1009,7 @@ defmodule Alternera.Specs.LibraryTest do
 
     test "writes nothing when a part of it is refused", ctx do
       document =
-        Map.put(@document, "headings", [
+        Map.put(@document, "features", [
           %{"name" => "Accepting", "scenarios" => [%{"text" => "Fine"}, %{"text" => " "}]}
         ])
 
@@ -1018,24 +1018,24 @@ defmodule Alternera.Specs.LibraryTest do
 
       assert {:ok, []} = Library.list(ctx.tenant.id, ctx.admin)
 
-      assert {:error, "Each heading of the document needs a name."} =
-               Library.write_document(ctx.tenant.id, ctx.admin, %{name: "X", headings: [%{}]})
+      assert {:error, "Each feature of the document needs a name."} =
+               Library.write_document(ctx.tenant.id, ctx.admin, %{name: "X", features: [%{}]})
 
       assert {:error, "A scenario is a map with its text."} =
                Library.write_document(ctx.tenant.id, ctx.admin, %{
                  name: "X",
-                 headings: [%{name: "A", scenarios: ["a sentence"]}]
+                 features: [%{name: "A", scenarios: ["a sentence"]}]
                })
     end
 
-    test "updates by id: wording, heading and place, leaving out what it does not carry", ctx do
+    test "updates by id: wording, feature and place, leaving out what it does not carry", ctx do
       {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, @document)
-      [first, second] = Enum.map(hd(view.headings).scenarios, & &1.scenario)
+      [first, second] = Enum.map(hd(view.features).scenarios, & &1.scenario)
 
       document = %{
         id: view.spec.id,
         summary: "Accepted quotations become sales orders.",
-        headings: [
+        features: [
           %{name: "Refusing", scenarios: [%{id: second.id, question: "Who is told?"}]},
           %{
             name: "Accepting",
@@ -1052,8 +1052,8 @@ defmodule Alternera.Specs.LibraryTest do
       assert view.spec.name == "Sales quotations"
       assert view.spec.summary == "Accepted quotations become sales orders."
 
-      # The document's headings first, then the ones it does not name.
-      assert Enum.map(view.headings, & &1.name) ==
+      # The document's features first, then the ones it does not name.
+      assert Enum.map(view.features, & &1.name) ==
                ["Refusing", "Accepting", "Changing", "Cancelling"]
 
       assert texts(view, "Refusing") == ["A quotation for an unknown customer is refused"]
@@ -1061,26 +1061,26 @@ defmodule Alternera.Specs.LibraryTest do
       assert texts(view, "Accepting") ==
                ["A quotation is accepted twice", "An accepted quotation becomes an order"]
 
-      [_new, %{scenario: edited}] = Enum.at(view.headings, 1).scenarios
+      [_new, %{scenario: edited}] = Enum.at(view.features, 1).scenarios
       assert edited.id == first.id
       assert edited.given == ["the customer exists"]
       assert edited.when == "the CRM sends the quotation"
       assert edited.then == []
 
-      [%{scenario: asked, proof: :question}] = hd(view.headings).scenarios
+      [%{scenario: asked, proof: :question}] = hd(view.features).scenarios
       assert asked.id == second.id
       assert asked.question == "Who is told?"
     end
 
     test "sending the same document again doubles nothing", ctx do
       {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, @document)
-      ids = for heading <- view.headings, row <- heading.scenarios, do: row.scenario.id
+      ids = for feature <- view.features, row <- feature.scenarios, do: row.scenario.id
 
       again = Map.put(@document, "id", view.spec.id)
       assert {:ok, same} = Library.write_document(ctx.tenant.id, ctx.admin, again)
 
-      assert for(heading <- same.headings, row <- heading.scenarios, do: row.scenario.id) == ids
-      assert Enum.map(same.headings, & &1.name) == Enum.map(view.headings, & &1.name)
+      assert for(feature <- same.features, row <- feature.scenarios, do: row.scenario.id) == ids
+      assert Enum.map(same.features, & &1.name) == Enum.map(view.features, & &1.name)
       # Nothing changed, so nothing new is in the history.
       assert length(versions(Scenario, hd(ids), ctx.tenant)) == 1
       assert length(versions(Spec, view.spec.id, ctx.tenant)) == 1
@@ -1091,7 +1091,7 @@ defmodule Alternera.Specs.LibraryTest do
 
       document = %{
         id: view.spec.id,
-        headings: [%{name: "Accepting", scenarios: [%{text: "A new first one"}]}]
+        features: [%{name: "Accepting", scenarios: [%{text: "A new first one"}]}]
       }
 
       assert {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, document)
@@ -1102,22 +1102,22 @@ defmodule Alternera.Specs.LibraryTest do
                "A quotation for an unknown customer is refused"
              ]
 
-      assert Enum.map(view.headings, & &1.name) == ["Accepting", "Changing", "Cancelling"]
+      assert Enum.map(view.features, & &1.name) == ["Accepting", "Changing", "Cancelling"]
     end
 
     test "removes what it leaves out only when it says replace", ctx do
       {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, @document)
-      [first, second] = Enum.map(hd(view.headings).scenarios, & &1.scenario)
+      [first, second] = Enum.map(hd(view.features).scenarios, & &1.scenario)
 
       document = %{
         id: view.spec.id,
         replace: true,
-        headings: [%{name: "Accepting", scenarios: [%{id: second.id}]}]
+        features: [%{name: "Accepting", scenarios: [%{id: second.id}]}]
       }
 
       assert {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, document)
 
-      assert Enum.map(view.headings, & &1.name) == ["Accepting"]
+      assert Enum.map(view.features, & &1.name) == ["Accepting"]
       assert texts(view, "Accepting") == ["A quotation for an unknown customer is refused"]
 
       # The removed scenario's wording is still in its versions.
@@ -1127,12 +1127,12 @@ defmodule Alternera.Specs.LibraryTest do
 
     test "refuses a scenario id that is not the spec's, or one named twice", ctx do
       {:ok, view} = Library.write_document(ctx.tenant.id, ctx.admin, @document)
-      [first | _] = Enum.map(hd(view.headings).scenarios, & &1.scenario)
+      [first | _] = Enum.map(hd(view.features).scenarios, & &1.scenario)
       other = spec!(ctx, %{name: "Orders"})
       foreign = scenario!(ctx, other, "Accepting", "An order is accepted")
 
       document = fn scenarios ->
-        %{id: view.spec.id, headings: [%{name: "Accepting", scenarios: scenarios}]}
+        %{id: view.spec.id, features: [%{name: "Accepting", scenarios: scenarios}]}
       end
 
       assert {:error, message} =
@@ -1165,7 +1165,7 @@ defmodule Alternera.Specs.LibraryTest do
       {:ok, _} = Library.link(tenant, ctx.admin, spec.id, :system, erp.id)
       {:ok, _} = Library.link(tenant, ctx.admin, spec.id, :pipeline, pipeline.id)
 
-      [first, second] = Enum.map(hd(view.headings).scenarios, & &1.scenario)
+      [first, second] = Enum.map(hd(view.features).scenarios, & &1.scenario)
       test = pipeline_test!(pipeline, "accepts a quotation")
       {:ok, _} = Library.link_test(tenant, ctx.admin, first.id, test.id)
       result!(test, :passed)
@@ -1205,7 +1205,7 @@ defmodule Alternera.Specs.LibraryTest do
     end
 
     test "says each proof state in one word", ctx do
-      spec = spec!(ctx, %{summary: nil, headings: ["Accepting"]})
+      spec = spec!(ctx, %{summary: nil, features: ["Accepting"]})
       pipeline = pipeline!(ctx.tenant, "quotations-to-erp")
       {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, spec.id, :pipeline, pipeline.id)
 
@@ -1237,10 +1237,10 @@ defmodule Alternera.Specs.LibraryTest do
       tenant = ctx.tenant.id
 
       assert {:ok, _} = Library.update(tenant, writer, spec.id, %{summary: "Mine"})
-      assert {:ok, _} = Library.add_heading(tenant, writer, spec.id, "Mine")
+      assert {:ok, _} = Library.add_feature(tenant, writer, spec.id, "Mine")
 
       assert {:ok, scenario} =
-               Library.add_scenario(tenant, writer, spec.id, %{heading: "Mine", text: "X"})
+               Library.add_scenario(tenant, writer, spec.id, %{feature: "Mine", text: "X"})
 
       assert {:ok, _} = Library.set_question(tenant, writer, scenario.id, "Which one?")
       assert :ok = Library.remove_scenario(tenant, writer, scenario.id)
@@ -1255,7 +1255,7 @@ defmodule Alternera.Specs.LibraryTest do
         tenant = ctx.tenant.id
 
         assert {:ok, [_]} = Library.list(tenant, reader)
-        assert {:ok, %{headings: [%{scenarios: [_]}, _]}} = Library.get(tenant, reader, spec.id)
+        assert {:ok, %{features: [%{scenarios: [_]}, _]}} = Library.get(tenant, reader, spec.id)
         assert {:ok, _brief} = Library.brief(tenant, reader, spec.id)
 
         assert {:error, %Ash.Error.Forbidden{} = error} =
@@ -1269,10 +1269,10 @@ defmodule Alternera.Specs.LibraryTest do
         assert {:error, %Ash.Error.Forbidden{}} = Library.delete(tenant, reader, spec.id)
 
         assert {:error, %Ash.Error.Forbidden{}} =
-                 Library.add_heading(tenant, reader, spec.id, "Mine")
+                 Library.add_feature(tenant, reader, spec.id, "Mine")
 
         assert {:error, %Ash.Error.Forbidden{}} =
-                 Library.add_scenario(tenant, reader, spec.id, %{heading: "Accepting", text: "X"})
+                 Library.add_scenario(tenant, reader, spec.id, %{feature: "Accepting", text: "X"})
 
         assert {:error, %Ash.Error.Forbidden{}} =
                  Library.update_scenario(tenant, reader, scenario.id, %{text: "Mine"})
@@ -1310,9 +1310,9 @@ defmodule Alternera.Specs.LibraryTest do
       assert {:ok, [_]} = Library.list(tenant, viewer_key)
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               Library.add_heading(tenant, viewer_key, spec.id, "Mine")
+               Library.add_feature(tenant, viewer_key, spec.id, "Mine")
 
-      assert {:ok, _} = Library.add_heading(tenant, admin_key, spec.id, "Cancelling")
+      assert {:ok, _} = Library.add_feature(tenant, admin_key, spec.id, "Cancelling")
       assert {:ok, _} = Library.create(tenant, admin_key, %{name: "Orders"})
     end
 
@@ -1385,7 +1385,7 @@ defmodule Alternera.Specs.LibraryTest do
       assert {:error, %Ash.Error.Invalid{} = error} =
                Ash.create(
                  Scenario,
-                 %{spec_id: their_spec.id, heading: "Accepting", text: "Mine"},
+                 %{spec_id: their_spec.id, feature: "Accepting", text: "Mine"},
                  action: :add,
                  actor: ctx.admin,
                  tenant: tenant
@@ -1428,13 +1428,13 @@ defmodule Alternera.Specs.LibraryTest do
       {:ok, view} =
         Library.write_document(ctx.tenant.id, ctx.admin, %{
           name: name,
-          headings: [%{name: "All", scenarios: scenarios}]
+          features: [%{name: "All", scenarios: scenarios}]
         })
 
       pipeline = pipeline!(ctx.tenant, "pipeline-#{name}")
       {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, view.spec.id, :pipeline, pipeline.id)
 
-      for %{scenario: scenario} <- hd(view.headings).scenarios do
+      for %{scenario: scenario} <- hd(view.features).scenarios do
         test = pipeline_test!(pipeline, "proves #{scenario.text}")
         {:ok, _} = Library.link_test(ctx.tenant.id, ctx.admin, scenario.id, test.id)
         result!(test, :passed)
@@ -1450,7 +1450,7 @@ defmodule Alternera.Specs.LibraryTest do
       large = large!(ctx, "Large", 50)
       {{:ok, view}, many} = queries(fn -> Library.get(ctx.tenant.id, ctx.admin, large.id) end)
 
-      assert length(hd(view.headings).scenarios) == 50
+      assert length(hd(view.features).scenarios) == 50
       assert view.counts.proven == 50
       assert many == few
       assert many <= 8

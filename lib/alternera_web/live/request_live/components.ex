@@ -337,6 +337,9 @@ defmodule AlterneraWeb.RequestLive.Components do
   end
 
   @doc "A value of `key` as words: an answer as its field shows it, a part in plain words."
+  def value_words("_estimate_wanted", value, _fields, _names),
+    do: if(value == true, do: "Asked for", else: "Not asked for")
+
   def value_words(_key, value, _fields, _names) when value in [nil, "", []], do: "Nothing"
 
   def value_words("_systems", systems, _fields, names) when is_list(systems),
@@ -345,12 +348,24 @@ defmodule AlterneraWeb.RequestLive.Components do
   def value_words("_flows", flows, _fields, names) when is_list(flows),
     do: Enum.map_join(flows, "; ", &flow_words(&1, names))
 
+  def value_words("_scenario_changes", rows, _fields, _names) when is_list(rows),
+    do: Enum.map_join(rows, "; ", &scenario_words/1)
+
   def value_words(key, value, fields, _names) do
     case Enum.find(fields, &(&1["key"] == key)) do
       nil -> Markdown.plain(value)
       field -> Answers.display(field, value)
     end
   end
+
+  # A scenario change in a change's words: its kind, its sentence and the
+  # feature it sits under.
+  defp scenario_words(%{"kind" => kind, "text" => text} = row) do
+    under = if row["feature"], do: " (under #{row["feature"]})", else: ""
+    "#{String.capitalize(to_string(kind))}: #{text}#{under}"
+  end
+
+  defp scenario_words(other), do: Markdown.plain(other)
 
   # A flow in a change's words: its name, the systems it names in order and
   # whether it is built. Rows of a change carry no roles, so the ends are

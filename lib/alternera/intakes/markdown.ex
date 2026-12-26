@@ -15,6 +15,7 @@ defmodule Alternera.Intakes.Markdown do
   require Logger
 
   alias Alternera.Intakes.Answers
+  alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowPath
   alias Alternera.Intakes.Form
@@ -382,6 +383,17 @@ defmodule Alternera.Intakes.Markdown do
       id -> "assigned it to " <> Map.get(members, id, "a former member")
     end
   end
+
+  def describe(%{kind: :estimated, details: details}, _labels, _members),
+    do: "estimated: " <> Estimate.said(details)
+
+  def describe(%{kind: :estimate_changed, details: details}, _labels, _members),
+    do: "changed the estimate: " <> Estimate.changed(details["from"], details["to"])
+
+  def describe(%{kind: :estimate_accepted, details: details}, _labels, _members),
+    do: "accepted the estimate: " <> Estimate.said(details)
+
+  def describe(%{kind: :confirmed}, _labels, _members), do: "confirmed that it works as asked"
 
   def describe(%{kind: kind, details: details}, _labels, _members)
       when kind in [:linked, :unlinked] do

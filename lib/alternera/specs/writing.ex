@@ -1,11 +1,11 @@
 defmodule Alternera.Specs.Writing do
   @moduledoc """
   The writes behind `Specs.Library`, one thing at a time: a spec, its
-  headings, its scenarios and what they link to. Each runs as `actor`
+  features, its scenarios and what they link to. Each runs as `actor`
   under the resources' policies and finds what it changes within the
   tenant, so an id of another tenant is `{:error, :not_found}`.
 
-  A write that touches several rows (a heading renamed with its
+  A write that touches several rows (a feature renamed with its
   scenarios, a scenario moved among its neighbours) runs in one
   transaction. Attributes are taken under atom or string keys, as a page
   and an MCP tool give them.
@@ -29,7 +29,7 @@ defmodule Alternera.Specs.Writing do
   @doc false
   def create(tenant_id, actor, attrs),
     do:
-      Ash.create(Spec, take(attrs, [:name, :summary, :headings]), actor: actor, tenant: tenant_id)
+      Ash.create(Spec, take(attrs, [:name, :summary, :features]), actor: actor, tenant: tenant_id)
 
   @doc false
   def update(tenant_id, actor, spec_id, attrs) do
@@ -43,79 +43,79 @@ defmodule Alternera.Specs.Writing do
          do: Ash.destroy(spec, actor: actor)
   end
 
-  # Headings
+  # Features
 
   @doc false
-  def add_heading(tenant_id, actor, spec_id, name, index) when is_binary(name) do
+  def add_feature(tenant_id, actor, spec_id, name, index) when is_binary(name) do
     with {:ok, spec} <- fetch(Spec, tenant_id, actor, spec_id) do
-      at = index || length(spec.headings)
-      put_headings(spec, actor, List.insert_at(spec.headings, at, name))
+      at = index || length(spec.features)
+      put_features(spec, actor, List.insert_at(spec.features, at, name))
     end
   end
 
   @doc false
-  def rename_heading(tenant_id, actor, spec_id, from, to) when is_binary(to) do
+  def rename_feature(tenant_id, actor, spec_id, from, to) when is_binary(to) do
     to = String.trim(to)
 
     with {:ok, spec} <- fetch(Spec, tenant_id, actor, spec_id),
-         :ok <- has_heading(spec, from) do
-      headings = Enum.map(spec.headings, &if(&1 == from, do: to, else: &1))
+         :ok <- has_feature(spec, from) do
+      features = Enum.map(spec.features, &if(&1 == from, do: to, else: &1))
 
       transaction(fn ->
-        with {:ok, spec} <- put_headings(spec, actor, headings),
+        with {:ok, spec} <- put_features(spec, actor, features),
              {:ok, scenarios} <- under(spec, actor, from),
-             :ok <- each(scenarios, &move(&1, actor, %{heading: to})),
+             :ok <- each(scenarios, &move(&1, actor, %{feature: to})),
              do: {:ok, spec}
       end)
     end
   end
 
   @doc false
-  def reorder_headings(tenant_id, actor, spec_id, names) when is_list(names) do
+  def reorder_features(tenant_id, actor, spec_id, names) when is_list(names) do
     with {:ok, spec} <- fetch(Spec, tenant_id, actor, spec_id) do
-      if Enum.sort(names) == Enum.sort(spec.headings),
-        do: put_headings(spec, actor, names),
-        else: {:error, "The order must name each of the spec's headings once."}
+      if Enum.sort(names) == Enum.sort(spec.features),
+        do: put_features(spec, actor, names),
+        else: {:error, "The order must name each of the spec's features once."}
     end
   end
 
   @doc false
-  def remove_heading(tenant_id, actor, spec_id, name) do
+  def remove_feature(tenant_id, actor, spec_id, name) do
     with {:ok, spec} <- fetch(Spec, tenant_id, actor, spec_id),
-         :ok <- has_heading(spec, name),
+         :ok <- has_feature(spec, name),
          {:ok, scenarios} <- under(spec, actor, name) do
       case length(scenarios) do
         0 ->
-          put_headings(spec, actor, spec.headings -- [name])
+          put_features(spec, actor, spec.features -- [name])
 
         count ->
           {:error,
-           "The heading has #{count} #{if count == 1, do: "scenario", else: "scenarios"}: " <>
+           "The feature has #{count} #{if count == 1, do: "scenario", else: "scenarios"}: " <>
              "move or remove them first."}
       end
     end
   end
 
   @doc false
-  def put_headings(%Spec{headings: headings} = spec, _actor, headings), do: {:ok, spec}
+  def put_features(%Spec{features: features} = spec, _actor, features), do: {:ok, spec}
 
-  def put_headings(%Spec{} = spec, actor, headings),
-    do: Ash.update(spec, %{headings: headings}, actor: actor)
+  def put_features(%Spec{} = spec, actor, features),
+    do: Ash.update(spec, %{features: features}, actor: actor)
 
-  defp has_heading(spec, name) do
-    if name in spec.headings,
+  defp has_feature(spec, name) do
+    if name in spec.features,
       do: :ok,
-      else: {:error, "The spec has no heading #{inspect(name)}."}
+      else: {:error, "The spec has no feature #{inspect(name)}."}
   end
 
   # Scenarios
 
   @doc false
   def add_scenario(tenant_id, actor, spec_id, attrs) do
-    attrs = take(attrs, [:heading, :position, :added_in_version | @content])
+    attrs = take(attrs, [:feature, :position, :added_in_version | @content])
 
     with {:ok, spec} <- fetch(Spec, tenant_id, actor, spec_id),
-         {:ok, siblings} <- under(spec, actor, attrs[:heading]) do
+         {:ok, siblings} <- under(spec, actor, attrs[:feature]) do
       at = min(attrs[:position] || length(siblings), length(siblings))
 
       transaction(fn ->
@@ -141,24 +141,24 @@ defmodule Alternera.Specs.Writing do
   @doc false
   def revise_scenario(tenant_id, actor, scenario_id, attrs) do
     content = take(attrs, @content)
-    heading = attrs |> take([:heading]) |> Map.get(:heading)
+    feature = attrs |> take([:feature]) |> Map.get(:feature)
 
     with {:ok, scenario} <- fetch(Scenario, tenant_id, actor, scenario_id) do
       transaction(fn ->
         with {:ok, edited} <- edit(scenario, actor, content),
-             do: rehome(tenant_id, actor, edited, heading)
+             do: rehome(tenant_id, actor, edited, feature)
       end)
     end
   end
 
-  defp rehome(_tenant_id, _actor, scenario, heading) when heading in [nil, ""],
+  defp rehome(_tenant_id, _actor, scenario, feature) when feature in [nil, ""],
     do: {:ok, scenario}
 
-  defp rehome(_tenant_id, _actor, %Scenario{heading: heading} = scenario, heading),
+  defp rehome(_tenant_id, _actor, %Scenario{feature: feature} = scenario, feature),
     do: {:ok, scenario}
 
-  defp rehome(tenant_id, actor, scenario, heading),
-    do: move_scenario(tenant_id, actor, scenario.id, heading, nil)
+  defp rehome(tenant_id, actor, scenario, feature),
+    do: move_scenario(tenant_id, actor, scenario.id, feature, nil)
 
   @doc false
   def edit(%Scenario{} = scenario, actor, attrs) do
@@ -170,16 +170,16 @@ defmodule Alternera.Specs.Writing do
   end
 
   @doc false
-  def move_scenario(tenant_id, actor, scenario_id, heading, index) do
+  def move_scenario(tenant_id, actor, scenario_id, feature, index) do
     with {:ok, scenario} <- fetch(Scenario, tenant_id, actor, scenario_id),
          {:ok, spec} <- fetch(Spec, tenant_id, actor, scenario.spec_id),
-         heading = heading || scenario.heading,
-         {:ok, siblings} <- under(spec, actor, heading) do
+         feature = feature || scenario.feature,
+         {:ok, siblings} <- under(spec, actor, feature) do
       others = Enum.reject(siblings, &(&1.id == scenario.id))
       at = min(index || length(others), length(others))
 
       transaction(fn ->
-        with {:ok, moved} <- move(scenario, actor, %{heading: heading, position: at}),
+        with {:ok, moved} <- move(scenario, actor, %{feature: feature, position: at}),
              :ok <- renumber(List.insert_at(others, at, moved), actor),
              do: {:ok, moved}
       end)
@@ -207,15 +207,15 @@ defmodule Alternera.Specs.Writing do
     |> each(fn {scenario, index} -> move(scenario, actor, %{position: index}) end)
   end
 
-  @doc "The spec's scenarios under `heading`, or all of them for nil, in order."
+  @doc "The spec's scenarios under `feature`, or all of them for nil, in order."
   @spec under(Spec.t(), term(), String.t() | nil) :: {:ok, [Scenario.t()]} | {:error, term()}
-  def under(%Spec{} = spec, actor, heading) do
+  def under(%Spec{} = spec, actor, feature) do
     query =
       Scenario
       |> Ash.Query.filter(spec_id == ^spec.id)
       |> Ash.Query.sort(position: :asc, inserted_at: :asc, id: :asc)
 
-    query = if heading, do: Ash.Query.filter(query, heading == ^heading), else: query
+    query = if feature, do: Ash.Query.filter(query, feature == ^feature), else: query
     Ash.read(query, actor: actor, tenant: spec.tenant_id)
   end
 

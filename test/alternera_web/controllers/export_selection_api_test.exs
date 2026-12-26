@@ -85,11 +85,11 @@ defmodule AlterneraWeb.ExportSelectionApiTest do
         tenant: source.id
       )
 
-    {:ok, spec} = Library.create(source.id, admin, %{name: "Sales quotations", headings: ["All"]})
+    {:ok, spec} = Library.create(source.id, admin, %{name: "Sales quotations", features: ["All"]})
 
     {:ok, _} =
       Library.add_scenario(source.id, admin, spec.id, %{
-        heading: "All",
+        feature: "All",
         text: "An accepted quotation becomes an order"
       })
 

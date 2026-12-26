@@ -352,7 +352,7 @@ defmodule AlterneraWeb.ToolRoutesTest do
 
     test "a change to a part counts as a change of its record, and leaves updated_at", ctx do
       spec =
-        ctx.api.(:post, "/specs", %{name: "Orders", headings: [%{name: "Main"}]})
+        ctx.api.(:post, "/specs", %{name: "Orders", features: [%{name: "Main"}]})
         |> json_response(201)
 
       system = ctx.api.(:post, "/systems", %{name: "ERP", key: "erp"}) |> json_response(201)
@@ -362,7 +362,7 @@ defmodule AlterneraWeb.ToolRoutesTest do
 
       ctx.api.(:post, "/spec-scenarios", %{
         spec: "Orders",
-        heading: "Main",
+        feature: "Main",
         text: "An order arrives"
       })
       |> json_response(201)

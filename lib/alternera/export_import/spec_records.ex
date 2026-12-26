@@ -5,8 +5,8 @@ defmodule Alternera.ExportImport.SpecRecords do
 
   ## The document
 
-  A spec carries its `name`, `summary`, `version` and `headings` in order;
-  its `scenarios`, each with its `heading`, `position` under it (from 0),
+  A spec carries its `name`, `summary`, `version` and `features` in order;
+  its `scenarios`, each with its `feature`, `position` under it (from 0),
   `text`, `given`, `when`, `then`, `question` and `added_in_version`; its
   `links`; and its landscape, `flows` and `data_rows`, as a request's
   travel (`ExportImport.FlowDocs`): a flow names its systems by key and
@@ -31,15 +31,15 @@ defmodule Alternera.ExportImport.SpecRecords do
     * Create only writes the specs the tenant lacks and leaves the others
       as they are.
     * Update existing also brings a spec the tenant has up to the file:
-      its name's spelling, summary, version and headings (the file's
-      first, the tenant's other headings after them), each scenario of
+      its name's spelling, summary, version and features (the file's
+      first, the tenant's other features after them), each scenario of
       the file (changed in place, or added), its links (added, a
       system's role set or cleared), its scenarios' tests (added) and
       its flows and data rows (one of the file replaces the spec's of
       that name, a flow by its `name` and a data row by its `what`, and
       keeps its id; the others are added last). Nothing is removed.
     * Overwrite all also removes what the file does not list: the spec's
-      other headings, scenarios, links, flows, data rows and its
+      other features, scenarios, links, flows, data rows and its
       scenarios' other tests.
 
   A link whose system, pipeline or API definition is in neither the
@@ -146,10 +146,10 @@ defmodule Alternera.ExportImport.SpecRecords do
       "name" => spec.name,
       "summary" => spec.summary,
       "version" => spec.version,
-      "headings" => spec.headings,
+      "features" => spec.features,
       "scenarios" =>
         entry.scenarios
-        |> in_heading_order(spec.headings)
+        |> in_feature_order(spec.features)
         |> Enum.map(&scenario_doc(&1, state)),
       "links" => Enum.map(entry.links, &link_doc(&1, state)),
       "flows" =>
@@ -166,10 +166,10 @@ defmodule Alternera.ExportImport.SpecRecords do
     |> Map.put(:pipelines, state.pipelines.by_id)
   end
 
-  # As the spec reads: by heading, then by place (the sort is stable).
-  defp in_heading_order(scenarios, headings) do
+  # As the spec reads: by feature, then by place (the sort is stable).
+  defp in_feature_order(scenarios, features) do
     Enum.sort_by(scenarios, fn scenario ->
-      Enum.find_index(headings, &(&1 == scenario.heading)) || length(headings)
+      Enum.find_index(features, &(&1 == scenario.feature)) || length(features)
     end)
   end
 
@@ -180,7 +180,7 @@ defmodule Alternera.ExportImport.SpecRecords do
           do: %{"pipeline" => pipeline, "test" => name}
 
     compact(%{
-      "heading" => scenario.heading,
+      "feature" => scenario.feature,
       "position" => scenario.position,
       "text" => scenario.text,
       "given" => scenario.given,
@@ -682,9 +682,9 @@ defmodule Alternera.ExportImport.SpecRecords do
     end
   end
 
-  # The document as the spec it describes: its headings in order (a
-  # heading only a scenario names is added last), its scenarios in order,
-  # each at its place under its heading, and its links as written.
+  # The document as the spec it describes: its features in order (a
+  # feature only a scenario names is added last), its scenarios in order,
+  # each at its place under its feature, and its links as written.
   defp parse(doc) do
     scenarios = List.wrap(doc["scenarios"])
 
@@ -695,12 +695,12 @@ defmodule Alternera.ExportImport.SpecRecords do
       not Enum.all?(scenarios, &(is_map(&1) and text(&1["text"]) != nil)) ->
         {:error, "a scenario of it has no text"}
 
-      not Enum.all?(scenarios, &(text(&1["heading"]) != nil)) ->
-        {:error, "a scenario of it has no heading"}
+      not Enum.all?(scenarios, &(text(&1["feature"]) != nil)) ->
+        {:error, "a scenario of it has no feature"}
 
       true ->
-        headings =
-          (texts(doc["headings"]) ++ Enum.map(scenarios, &text(&1["heading"])))
+        features =
+          (texts(doc["features"]) ++ Enum.map(scenarios, &text(&1["feature"])))
           |> Enum.uniq_by(&String.downcase/1)
 
         {:ok,
@@ -708,8 +708,8 @@ defmodule Alternera.ExportImport.SpecRecords do
            name: text(doc["name"]),
            summary: text(doc["summary"]),
            version: number(doc["version"]) || 0,
-           headings: headings,
-           scenarios: rows(scenarios, headings),
+           features: features,
+           scenarios: rows(scenarios, features),
            links: doc["links"] |> List.wrap() |> Enum.filter(&is_map/1),
            flows: doc["flows"] |> List.wrap() |> Enum.filter(&is_map/1),
            data_rows: doc["data_rows"] |> List.wrap() |> Enum.filter(&is_map/1)
@@ -717,16 +717,16 @@ defmodule Alternera.ExportImport.SpecRecords do
     end
   end
 
-  defp rows(scenarios, headings) do
+  defp rows(scenarios, features) do
     scenarios
     |> Enum.with_index()
     |> Enum.map(fn {doc, index} ->
-      heading = spelled(headings, text(doc["heading"]))
+      feature = spelled(features, text(doc["feature"]))
 
       %{
-        heading: heading,
+        feature: feature,
         order:
-          {Enum.find_index(headings, &(&1 == heading)), number(doc["position"]) || index, index},
+          {Enum.find_index(features, &(&1 == feature)), number(doc["position"]) || index, index},
         text: text(doc["text"]),
         given: texts(doc["given"]),
         when: text(doc["when"]),
@@ -737,17 +737,17 @@ defmodule Alternera.ExportImport.SpecRecords do
       }
     end)
     |> Enum.sort_by(& &1.order)
-    |> Enum.group_by(& &1.heading)
-    |> Enum.flat_map(fn {_heading, rows} ->
+    |> Enum.group_by(& &1.feature)
+    |> Enum.flat_map(fn {_feature, rows} ->
       rows |> Enum.with_index() |> Enum.map(fn {row, at} -> Map.put(row, :position, at) end)
     end)
     |> Enum.sort_by(& &1.order)
   end
 
-  # A heading as `headings` spells it, whatever its case.
-  defp spelled(headings, heading) do
-    folded = String.downcase(heading)
-    Enum.find(headings, heading, &(String.downcase(&1) == folded))
+  # A feature as `features` spells it, whatever its case.
+  defp spelled(features, feature) do
+    folded = String.downcase(feature)
+    Enum.find(features, feature, &(String.downcase(&1) == folded))
   end
 
   defp text(value) when is_binary(value) do
@@ -783,7 +783,7 @@ defmodule Alternera.ExportImport.SpecRecords do
     linked = linked(:pipeline, links, stored_links -- links_remove)
 
     {rows, unnamed} = match(wanted.scenarios, stored)
-    headings = headings(existing, wanted, overwrite?)
+    features = features(existing, wanted, overwrite?)
     {rows, test_warnings} = rows_with_tests(rows, MapSet.new(linked), ctx)
 
     systems = linked(:system, links, stored_links -- links_remove)
@@ -791,7 +791,7 @@ defmodule Alternera.ExportImport.SpecRecords do
 
     changes =
       %{
-        spec: spec_changes(existing, wanted, headings),
+        spec: spec_changes(existing, wanted, features),
         rows: rows,
         links_remove: links_remove,
         links_add:
@@ -806,7 +806,7 @@ defmodule Alternera.ExportImport.SpecRecords do
           ),
         landscape: landscape
       }
-      |> Map.merge(unlisted(overwrite?, unnamed, rows, headings))
+      |> Map.merge(unlisted(overwrite?, unnamed, rows, features))
 
     {changes, link_warnings ++ test_warnings ++ flow_warnings}
   end
@@ -902,11 +902,11 @@ defmodule Alternera.ExportImport.SpecRecords do
   # What happens to the scenarios and scenario tests the file does not
   # list: Overwrite all removes them, an update moves the scenarios
   # behind the file's.
-  defp unlisted(true, unnamed, rows, _headings),
+  defp unlisted(true, unnamed, rows, _features),
     do: %{remove: unnamed, moves: [], tests_remove: Enum.flat_map(rows, & &1.tests_remove)}
 
-  defp unlisted(false, unnamed, rows, headings),
-    do: %{remove: [], moves: moves(unnamed, rows, headings), tests_remove: []}
+  defp unlisted(false, unnamed, rows, features),
+    do: %{remove: [], moves: moves(unnamed, rows, features), tests_remove: []}
 
   defp nothing?(changes) do
     changes.spec == %{} and changes.landscape == %{} and
@@ -921,22 +921,22 @@ defmodule Alternera.ExportImport.SpecRecords do
       row.added_in_version == :same and row.tests_add == []
   end
 
-  defp spec_changes(nil, wanted, headings),
-    do: %{name: wanted.name, summary: wanted.summary, version: wanted.version, headings: headings}
+  defp spec_changes(nil, wanted, features),
+    do: %{name: wanted.name, summary: wanted.summary, version: wanted.version, features: features}
 
-  defp spec_changes(%{spec: spec}, wanted, headings) do
-    %{name: wanted.name, summary: wanted.summary, version: wanted.version, headings: headings}
+  defp spec_changes(%{spec: spec}, wanted, features) do
+    %{name: wanted.name, summary: wanted.summary, version: wanted.version, features: features}
     |> Map.reject(fn {key, value} -> Map.fetch!(spec, key) == value end)
   end
 
-  # The spec's headings once written: the file's, and under an update
-  # that removes nothing the spec's other headings after them.
-  defp headings(nil, wanted, _overwrite?), do: wanted.headings
-  defp headings(_existing, wanted, true), do: wanted.headings
+  # The spec's features once written: the file's, and under an update
+  # that removes nothing the spec's other features after them.
+  defp features(nil, wanted, _overwrite?), do: wanted.features
+  defp features(_existing, wanted, true), do: wanted.features
 
-  defp headings(%{spec: spec}, wanted, false) do
-    folded = MapSet.new(wanted.headings, &String.downcase/1)
-    wanted.headings ++ Enum.reject(spec.headings, &(String.downcase(&1) in folded))
+  defp features(%{spec: spec}, wanted, false) do
+    folded = MapSet.new(wanted.features, &String.downcase/1)
+    wanted.features ++ Enum.reject(spec.features, &(String.downcase(&1) in folded))
   end
 
   # Which stored scenario each scenario of the file is (the first of that
@@ -949,20 +949,20 @@ defmodule Alternera.ExportImport.SpecRecords do
   end
 
   # The scenarios the file does not name keep their order, after the
-  # file's under each heading, spelled as the spec now spells it: each
+  # file's under each feature, spelled as the spec now spells it: each
   # that is not at that place already, with where it goes.
-  defp moves(unnamed, rows, headings) do
-    taken = Enum.frequencies_by(rows, & &1.heading)
+  defp moves(unnamed, rows, features) do
+    taken = Enum.frequencies_by(rows, & &1.feature)
 
     unnamed
-    |> Enum.group_by(&spelled(headings, &1.heading))
-    |> Enum.flat_map(fn {heading, scenarios} ->
+    |> Enum.group_by(&spelled(features, &1.feature))
+    |> Enum.flat_map(fn {feature, scenarios} ->
       scenarios
-      |> Enum.with_index(Map.get(taken, heading, 0))
-      |> Enum.map(fn {scenario, position} -> {scenario, heading, position} end)
+      |> Enum.with_index(Map.get(taken, feature, 0))
+      |> Enum.map(fn {scenario, position} -> {scenario, feature, position} end)
     end)
-    |> Enum.reject(fn {scenario, heading, position} ->
-      scenario.heading == heading and scenario.position == position
+    |> Enum.reject(fn {scenario, feature, position} ->
+      scenario.feature == feature and scenario.position == position
     end)
   end
 
@@ -980,7 +980,7 @@ defmodule Alternera.ExportImport.SpecRecords do
       row =
         Map.merge(row, %{
           parts: differing(row, row.scenario, @parts),
-          place: differing(row, row.scenario, [:heading, :position]),
+          place: differing(row, row.scenario, [:feature, :position]),
           added_in_version:
             if(row.scenario && row.scenario.added_in_version == row.added_in_version,
               do: :same,
@@ -1183,7 +1183,7 @@ defmodule Alternera.ExportImport.SpecRecords do
 
   defp write_spec(nil, attrs, opts) do
     Spec
-    |> Ash.Changeset.for_create(:create, Map.take(attrs, [:name, :summary, :headings]), opts)
+    |> Ash.Changeset.for_create(:create, Map.take(attrs, [:name, :summary, :features]), opts)
     |> Ash.Changeset.force_change_attribute(:version, attrs.version)
     |> Ash.create()
   end
@@ -1192,7 +1192,7 @@ defmodule Alternera.ExportImport.SpecRecords do
 
   defp write_spec(%{spec: spec}, attrs, opts) do
     spec
-    |> Ash.Changeset.for_update(:update, Map.take(attrs, [:name, :summary, :headings]), opts)
+    |> Ash.Changeset.for_update(:update, Map.take(attrs, [:name, :summary, :features]), opts)
     |> force(:version, Map.fetch(attrs, :version))
     |> Ash.update()
   end
@@ -1221,7 +1221,7 @@ defmodule Alternera.ExportImport.SpecRecords do
   defp write_row(%{scenario: nil} = row, spec, opts) do
     attrs =
       row
-      |> Map.take([:heading, :position, :added_in_version | @parts])
+      |> Map.take([:feature, :position, :added_in_version | @parts])
       |> Map.put(:spec_id, spec.id)
 
     Ash.create(Scenario, attrs, Keyword.put(opts, :action, :add))
@@ -1247,10 +1247,10 @@ defmodule Alternera.ExportImport.SpecRecords do
     |> Ash.update()
   end
 
-  defp move({scenario, heading, position}, opts) do
+  defp move({scenario, feature, position}, opts) do
     Ash.update(
       scenario,
-      %{heading: heading, position: position},
+      %{feature: feature, position: position},
       Keyword.put(opts, :action, :move)
     )
   end

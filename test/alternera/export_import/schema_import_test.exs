@@ -114,7 +114,7 @@ defmodule Alternera.ExportImport.SchemaImportTest do
              source: "{}"
            })[
              "format_version"
-           ] == 29
+           ] == 30
   end
 
   test "one schema's file, taken out of an archive, imports on its own", ctx do

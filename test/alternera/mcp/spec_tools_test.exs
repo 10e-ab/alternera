@@ -47,14 +47,14 @@ defmodule Alternera.Mcp.SpecToolsTest do
     {:ok, spec} =
       run(
         :save_spec,
-        %{name: name, summary: "A quotation becomes an order.", headings: @document},
+        %{name: name, summary: "A quotation becomes an order.", features: @document},
         ctx
       )
 
     spec
   end
 
-  defp scenarios(spec), do: Enum.flat_map(spec.headings, & &1.scenarios)
+  defp scenarios(spec), do: Enum.flat_map(spec.features, & &1.scenarios)
   defp texts(spec), do: Enum.map(scenarios(spec), & &1.text)
 
   defp message({:error, error}), do: Exception.message(error)
@@ -84,7 +84,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
 
       assert id == spec.id
       assert pipeline_id == pipeline.id
-      refute Map.has_key?(listed, :headings)
+      refute Map.has_key?(listed, :features)
     end
 
     test "get_spec by id or exact name, as the brief by default and as json with ids", ctx do
@@ -102,7 +102,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
       assert {:ok, %{brief: ^brief}} = run(:get_spec, %{spec: spec.id, format: "brief"}, ctx)
 
       assert {:ok,
-              %{headings: [%{name: "Accepting", scenarios: [first, _]}, %{name: "Changing"}]}} =
+              %{features: [%{name: "Accepting", scenarios: [first, _]}, %{name: "Changing"}]}} =
                run(:get_spec, %{spec: "sales QUOTATIONS", format: "json"}, ctx)
 
       assert %{
@@ -153,7 +153,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
     test "creates a spec from a document and returns it with ids", ctx do
       spec = spec!(ctx)
 
-      assert %{name: "Sales quotations", headings: [%{name: "Accepting"}, %{name: "Changing"}]} =
+      assert %{name: "Sales quotations", features: [%{name: "Accepting"}, %{name: "Changing"}]} =
                spec
 
       assert texts(spec) == [
@@ -161,7 +161,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                "A quotation without lines is refused"
              ]
 
-      assert message(run(:save_spec, %{headings: @document}, ctx)) =~ "name"
+      assert message(run(:save_spec, %{features: @document}, ctx)) =~ "name"
     end
 
     test "an update keeps what the document leaves out, matches by id and by text", ctx do
@@ -173,7 +173,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  :save_spec,
                  %{
                    spec: "Sales quotations",
-                   headings: [
+                   features: [
                      %{
                        "name" => "Accepting",
                        "scenarios" => [
@@ -188,7 +188,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
 
       assert updated.id == spec.id
       assert updated.summary == "A quotation becomes an order."
-      assert Enum.map(updated.headings, & &1.name) == ["Accepting", "Changing"]
+      assert Enum.map(updated.features, & &1.name) == ["Accepting", "Changing"]
 
       assert texts(updated) == [
                "An accepted quotation becomes an order",
@@ -207,7 +207,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  :save_spec,
                  %{
                    spec: spec.id,
-                   headings: [
+                   features: [
                      %{
                        "name" => "Accepting",
                        "scenarios" => [%{"text" => "A quotation without lines is refused"}]
@@ -232,7 +232,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                    spec: spec.id,
                    name: "Quotations",
                    replace: true,
-                   headings: [
+                   features: [
                      %{
                        "name" => "Accepting",
                        "scenarios" => [%{"text" => "A quotation without lines is refused"}]
@@ -243,7 +243,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                )
 
       assert replaced.name == "Quotations"
-      assert Enum.map(replaced.headings, & &1.name) == ["Accepting"]
+      assert Enum.map(replaced.features, & &1.name) == ["Accepting"]
       assert texts(replaced) == ["A quotation without lines is refused"]
       assert [%{name: "quotations"}] = replaced.pipelines
     end
@@ -256,7 +256,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  :save_spec,
                  %{
                    spec: spec.id,
-                   headings: [
+                   features: [
                      %{
                        "name" => "New",
                        "scenarios" => [%{"id" => Ecto.UUID.generate(), "text" => "Nothing"}]
@@ -266,21 +266,21 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  ctx
                )
 
-      assert {:ok, %{headings: headings}} = run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
-      assert Enum.map(headings, & &1.name) == ["Accepting", "Changing"]
+      assert {:ok, %{features: features}} = run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
+      assert Enum.map(features, & &1.name) == ["Accepting", "Changing"]
     end
   end
 
   describe "scenarios" do
-    test "save_spec_scenario adds one under a heading, at a place", ctx do
+    test "save_spec_scenario adds one under a feature, at a place", ctx do
       spec = spec!(ctx)
 
-      assert {:ok, %{id: id, heading: "Accepting", position: 0, then: ["an order"]}} =
+      assert {:ok, %{id: id, feature: "Accepting", position: 0, then: ["an order"]}} =
                run(
                  :save_spec_scenario,
                  %{
                    spec: "Sales quotations",
-                   heading: "Accepting",
+                   feature: "Accepting",
                    text: "A first scenario",
                    then: ["an order"],
                    position: 0
@@ -293,10 +293,10 @@ defmodule Alternera.Mcp.SpecToolsTest do
       assert hd(scenarios(read)).id == id
 
       assert {:error, _} =
-               run(:save_spec_scenario, %{spec: spec.id, heading: "Nowhere", text: "Lost"}, ctx)
+               run(:save_spec_scenario, %{spec: spec.id, feature: "Nowhere", text: "Lost"}, ctx)
 
-      assert message(run(:save_spec_scenario, %{spec: spec.id, text: "No heading"}, ctx)) =~
-               "spec, heading (the topic) and text"
+      assert message(run(:save_spec_scenario, %{spec: spec.id, text: "No feature"}, ctx)) =~
+               "spec, feature and text"
     end
 
     test "save_spec_scenario changes what is given and leaves the rest; moves it", ctx do
@@ -310,13 +310,13 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  ctx
                )
 
-      assert {:ok, %{heading: "Changing", position: 0, text: "Accepted means ordered"}} =
-               run(:save_spec_scenario, %{scenario: first.id, heading: "Changing"}, ctx)
+      assert {:ok, %{feature: "Changing", position: 0, text: "Accepted means ordered"}} =
+               run(:save_spec_scenario, %{scenario: first.id, feature: "Changing"}, ctx)
 
-      assert {:ok, %{when: "it is signed", heading: "Accepting"}} =
+      assert {:ok, %{when: "it is signed", feature: "Accepting"}} =
                run(
                  :save_spec_scenario,
-                 %{scenario: first.id, when: "it is signed", heading: "Accepting", position: 1},
+                 %{scenario: first.id, when: "it is signed", feature: "Accepting", position: 1},
                  ctx
                )
 
@@ -467,7 +467,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
 
       assert test_id == test.id
 
-      assert {:ok, %{headings: [%{scenarios: [%{proof: :proven, tests: [linked]} | _]} | _]}} =
+      assert {:ok, %{features: [%{scenarios: [%{proof: :proven, tests: [linked]} | _]} | _]}} =
                run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
 
       assert %{
@@ -515,7 +515,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
              }
 
       # Nothing was taken.
-      assert {:ok, %{pipelines: [_], headings: [%{scenarios: [%{tests: [_]} | _]} | _]}} =
+      assert {:ok, %{pipelines: [_], features: [%{scenarios: [%{tests: [_]} | _]} | _]}} =
                run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
 
       assert {:ok, %{unlinked: true, scenarios: [%{scenario_id: taken, loses_proof: true}]}} =
@@ -527,7 +527,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
 
       assert taken == first.id
 
-      assert {:ok, %{pipelines: [], headings: [%{scenarios: [%{tests: []}, %{id: kept}]} | _]}} =
+      assert {:ok, %{pipelines: [], features: [%{scenarios: [%{tests: []}, %{id: kept}]} | _]}} =
                run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
 
       assert kept == second.id
@@ -794,50 +794,50 @@ defmodule Alternera.Mcp.SpecToolsTest do
   end
 
   describe "the words a person reads" do
-    test "a refusal names the topic, in the pages' word", ctx do
+    test "a refusal names the feature", ctx do
       spec = spec!(ctx)
 
       refused =
-        message(run(:save_spec_scenario, %{spec: spec.id, heading: "Nowhere", text: "Lost"}, ctx))
+        message(run(:save_spec_scenario, %{spec: spec.id, feature: "Nowhere", text: "Lost"}, ctx))
 
-      assert refused =~ "topic is not one of the spec's topics"
-      refute refused =~ "heading"
+      assert refused =~ "feature is not one of the spec's features"
+      refute refused =~ ~r/heading|topic/
     end
 
-    test "a scenario's wording and topic are saved together or not at all", ctx do
+    test "a scenario's wording and feature are saved together or not at all", ctx do
       spec = spec!(ctx)
       [first | _] = scenarios(spec)
 
       assert {:error, _} =
                run(
                  :save_spec_scenario,
-                 %{scenario: first.id, text: "Reworded", heading: "Nowhere"},
+                 %{scenario: first.id, text: "Reworded", feature: "Nowhere"},
                  ctx
                )
 
       {:ok, read} = run(:get_spec, %{spec: spec.id, format: "json"}, ctx)
       assert texts(read) == texts(spec)
 
-      other = Enum.at(spec.headings, 1).name
+      other = Enum.at(spec.features, 1).name
 
-      assert {:ok, %{text: "Reworded", heading: ^other}} =
+      assert {:ok, %{text: "Reworded", feature: ^other}} =
                run(
                  :save_spec_scenario,
-                 %{scenario: first.id, text: "Reworded", heading: other},
+                 %{scenario: first.id, text: "Reworded", feature: other},
                  ctx
                )
     end
 
-    test "no description says heading without saying topic, and none says integration" do
+    test "no description says feature without saying feature, and none says integration" do
       for action <- Ash.Resource.Info.actions(SpecTools),
           text <- [action.description | Enum.map(action.arguments, & &1.description)],
           is_binary(text) do
         refute text =~ ~r/integration/i, text
-        if text =~ ~r/heading/i, do: assert(text =~ "topic", text)
+        if text =~ ~r/feature/i, do: assert(text =~ "feature", text)
       end
 
       for tool <- AshAi.Info.tools(Alternera.Mcp), tool.resource == SpecTools do
-        refute tool.description =~ ~r/heading|integration/i, tool.description
+        refute tool.description =~ ~r/feature|integration/i, tool.description
       end
     end
   end
@@ -872,7 +872,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
       assert {:ok, %{count: 1}} = run(:list_specs, %{}, ctx, reader)
       assert {:ok, %{brief: _}} = run(:get_spec, %{spec: spec.id}, ctx, reader)
 
-      assert {:ok, %{headings: _}} =
+      assert {:ok, %{features: _}} =
                run(:get_spec, %{spec: spec.name, format: "json"}, ctx, reader)
 
       for {action, args} <- [
@@ -904,7 +904,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
       assert {:error, _} =
                run(
                  :save_spec_scenario,
-                 %{spec: spec.id, heading: "Accepting", text: "Y"},
+                 %{spec: spec.id, feature: "Accepting", text: "Y"},
                  ctx,
                  raised
                )

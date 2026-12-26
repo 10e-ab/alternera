@@ -306,11 +306,11 @@ defmodule AlterneraWeb.ExportLiveTest do
       tenant = ctx.tenant.id
 
       {:ok, spec} =
-        Library.create(tenant, ctx.admin, %{name: "Sales quotations", headings: ["Accepting"]})
+        Library.create(tenant, ctx.admin, %{name: "Sales quotations", features: ["Accepting"]})
 
       {:ok, _} =
         Library.add_scenario(tenant, ctx.admin, spec.id, %{
-          heading: "Accepting",
+          feature: "Accepting",
           text: "An accepted quotation becomes a sales order"
         })
 
