@@ -11,9 +11,17 @@ defmodule Alternera.Matching.BodyJsonNumberTest do
   test "a million-digit number is not JSON, refused at once" do
     body = String.duplicate("9", 1_048_576)
 
-    {us, result} = :timer.tc(fn -> Body.parse_json_body(body) end)
+    # The fastest of a few: a busy machine slows one run, and decoding the
+    # literal would slow them all.
+    us =
+      1..5
+      |> Enum.map(fn _run ->
+        {us, result} = :timer.tc(fn -> Body.parse_json_body(body) end)
+        assert {:error, "JSON parse error: " <> _} = result
+        us
+      end)
+      |> Enum.min()
 
-    assert {:error, "JSON parse error: " <> _} = result
     assert us < 50_000, "took #{div(us, 1000)} ms"
 
     assert {:error, _} = Body.parse_json_body(~s({"a": 1.) <> String.duplicate("5", 500) <> "}")
