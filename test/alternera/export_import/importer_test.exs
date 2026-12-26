@@ -509,6 +509,15 @@ defmodule Alternera.ExportImport.ImporterTest do
       assert {:ok, %{tests: %{created: 2}}} = Importer.apply_import(zip, target.id, :create_only)
       assert by_creation.(target) == ["Z orders", "A fallback"]
       assert by_creation.(target) == by_creation.(tenant)
+
+      # Each keeps the very time it was created at on the source.
+      times = fn tenant ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Map.new(&{&1.name, &1.inserted_at})
+      end
+
+      assert times.(target) == times.(tenant)
     end
 
     test "preview shows a rename when the id-matched record's name differs", %{
