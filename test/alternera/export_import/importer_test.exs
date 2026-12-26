@@ -3,7 +3,7 @@ defmodule Alternera.ExportImport.ImporterTest do
 
   import Alternera.TestHelpers
 
-  alias Alternera.ExportImport.{Exporter, Format, Importer}
+  alias Alternera.ExportImport.{Archive, Exporter, Format, Importer}
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -374,6 +374,150 @@ defmodule Alternera.ExportImport.ImporterTest do
       untouched_b = Ash.get!(TestResource, test_b.id, authorize?: false, tenant: tenant.id)
       assert updated_a.status_code == 418
       assert untouched_b.status_code == 201
+    end
+
+    test "tests of one name each land on their own test, import after import", %{
+      tenant: tenant,
+      user: user
+    } do
+      target = create_tenant()
+
+      for status <- [200, 201, 202] do
+        {:ok, _} =
+          create_test_resource(tenant, user, %{
+            name: "GET https://example.com/a",
+            status_code: status
+          })
+      end
+
+      tests = fn tenant ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.filter(&(&1.name == "GET https://example.com/a"))
+      end
+
+      statuses = fn tenant -> tenant |> tests.() |> Enum.map(& &1.status_code) |> Enum.sort() end
+      export = fn -> Archive.create_archive(tests.(tenant), [], tenant) end
+
+      {:ok, zip} = export.()
+
+      assert {:ok, %{tests: %{created: 3}}} =
+               Importer.apply_import(zip, target.id, :update_existing)
+
+      # The same file again: nothing to write, and no test is written over.
+      assert {:ok, preview} = Importer.validate(zip, target.id, mode: :update_existing)
+      assert preview.summary.tests == %{create: 0, update: 0, skip: 3}
+
+      assert {:ok, %{tests: %{created: 0, updated: 0, unchanged: 3, failed: 0}}} =
+               Importer.apply_import(zip, target.id, :update_existing)
+
+      assert statuses.(target) == [200, 201, 202]
+
+      # One of them changes at the source: that one alone is updated.
+      [_first, second, _third] = Enum.sort_by(tests.(tenant), & &1.status_code)
+
+      second
+      |> Ash.Changeset.for_update(:update, %{status_code: 418}, actor: user, tenant: tenant.id)
+      |> Ash.update!()
+
+      {:ok, zip} = export.()
+
+      assert {:ok, %{tests: %{created: 0, updated: 1, unchanged: 2, failed: 0}}} =
+               Importer.apply_import(zip, target.id, :update_existing)
+
+      assert statuses.(target) == [200, 202, 418]
+
+      # A file with one of the three alone finds that one, not the oldest
+      # of its name: an imported test keeps the time it was created at.
+      third = tenant |> tests.() |> Enum.find(&(&1.status_code == 202))
+
+      third
+      |> Ash.Changeset.for_update(:update, %{status_code: 503}, actor: user, tenant: tenant.id)
+      |> Ash.update!()
+
+      {:ok, zip} = Archive.create_archive([Ash.reload!(third, authorize?: false)], [], tenant)
+
+      assert {:ok, %{tests: %{created: 0, updated: 1, failed: 0}}} =
+               Importer.apply_import(zip, target.id, :update_existing)
+
+      assert statuses.(target) == [200, 418, 503]
+    end
+
+    test "a test without a creation time takes the oldest of its name left", %{
+      tenant: tenant,
+      user: user
+    } do
+      target = create_tenant()
+      name = "GET https://example.com/b"
+
+      [first, second] =
+        for status <- [200, 201] do
+          {:ok, test} = create_test_resource(tenant, user, %{name: name, status_code: status})
+          test
+        end
+
+      {:ok, zip} = Archive.create_archive([first, second], [], tenant)
+      assert {:ok, %{tests: %{created: 2}}} = Importer.apply_import(zip, target.id, :create_only)
+
+      statuses = fn ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.filter(&(&1.name == name))
+        |> Enum.sort_by(& &1.inserted_at, DateTime)
+        |> Enum.map(& &1.status_code)
+      end
+
+      # The second by its creation time, and a document with none (a file
+      # written by hand) the one that is left: the first.
+      document = fn test, status, keep? ->
+        map = %{Exporter.export_test(test) | "id" => Ash.UUID.generate()}
+        map = put_in(map, ["response", "status_code"], status)
+        Exporter.to_yaml(if keep?, do: map, else: Map.delete(map, "created_at"))
+      end
+
+      for {yaml, expected} <- [
+            {document.(second, 418, true), [200, 418]},
+            {document.(second, 503, false), [503, 418]}
+          ] do
+        assert {:ok, %{tests: %{updated: 1, created: 0}}} =
+                 Importer.apply_import(yaml, target.id, :update_existing)
+
+        assert statuses.() == expected
+      end
+    end
+
+    test "imported tests keep the order they were created in", %{tenant: tenant, user: user} do
+      target = create_tenant()
+
+      # Created "Z" first: of two mocks of one priority it is tried first.
+      for name <- ["Z orders", "A fallback"] do
+        {:ok, _} = create_test_resource(tenant, user, %{name: name, priority: 100})
+      end
+
+      by_creation = fn tenant ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.sort_by(& &1.inserted_at, DateTime)
+        |> Enum.map(& &1.name)
+      end
+
+      {:ok, zip} =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Archive.create_archive([], tenant)
+
+      assert {:ok, %{tests: %{created: 2}}} = Importer.apply_import(zip, target.id, :create_only)
+      assert by_creation.(target) == ["Z orders", "A fallback"]
+      assert by_creation.(target) == by_creation.(tenant)
+
+      # Each keeps the very time it was created at on the source.
+      times = fn tenant ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Map.new(&{&1.name, &1.inserted_at})
+      end
+
+      assert times.(target) == times.(tenant)
     end
 
     test "preview shows a rename when the id-matched record's name differs", %{

@@ -90,7 +90,11 @@ defmodule Alternera.ExportImport.IntakeRecords do
   title and submission time, else by its type and submission time alone
   when exactly one request of the tenant has them (a request retitled
   since it was imported: an imported request gets a new id, and its
-  submission time is kept to the microsecond). Under Create only it is
+  submission time is kept to the microsecond). Each request of the tenant
+  is one request of the file at most (`matches/2`): of several with the
+  same type, title and submission time, drafts called "New request" for
+  one, a document takes the one created when its own was, and a draft
+  whose creation time is not here is created. Under Create only it is
   left as it is. Under the other two modes it is rewritten from the file
   when it differs from what the import would write: every field the
   create writes, and its history entries, revisions and links, which are
@@ -503,7 +507,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
       type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode)})
       known = known_versions(stored_types, types)
-      stored_intakes = Map.put(stored_intakes, :type_keys, type_keys(stored_types, types))
+      stored_intakes = matched(stored_intakes, stored_types, types, requests)
       intake_plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages)
 
       summary = %{
@@ -597,7 +601,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   def request_ids(requests, types, tenant_id) do
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored} <- stored_intakes(tenant_id) do
-      stored = Map.put(stored, :type_keys, type_keys(stored_types, types))
+      stored = matched(stored, stored_types, types, requests)
 
       for %{"id" => id} = doc <- requests,
           is_binary(id),
@@ -881,7 +885,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
       # The types are written: each version of the file is one of the
       # tenant's now, found by what it holds.
       known = stored_types |> known_versions(types) |> Map.reject(&(elem(&1, 1) == :in_file))
-      stored_intakes = Map.put(stored_intakes, :type_keys, type_keys(stored_types, types))
+      stored_intakes = matched(stored_intakes, stored_types, types, requests)
       users = member_ids(tenant_id)
       plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages)
 
@@ -1244,16 +1248,24 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp stored_intakes(tenant_id) do
     Intake
-    |> Ash.Query.select([:id, :title, :submitted_at, :intake_type_id])
+    |> Ash.Query.select([:id, :title, :submitted_at, :inserted_at, :intake_type_id])
     |> Ash.Query.load(intake_type: [:key])
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, requests} ->
+        # The oldest first, so that requests no field tells apart are taken
+        # in the same order by every import.
+        requests = Enum.sort_by(requests, &{time(&1.inserted_at), &1.id})
+
         {:ok,
          %{
            ids: MapSet.new(requests, & &1.id),
            keys:
-             Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
+             Enum.group_by(
+               requests,
+               &{&1.intake_type.key, &1.title, time(&1.submitted_at)},
+               &{&1.id, time(&1.inserted_at)}
+             ),
            # By type and submission time alone: a request retitled since.
            times:
              requests
@@ -1267,25 +1279,75 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  # The tenant's request a document of the file is: its id here, or nil.
-  defp match(doc, stored) do
+  # The stored requests with the file's types' keys here and the request of
+  # the tenant each document of the file is (`matches/2`).
+  defp matched(stored, stored_types, types, requests) do
+    stored = Map.put(stored, :type_keys, type_keys(stored_types, types))
+    Map.put(stored, :matched, matches(requests, stored))
+  end
+
+  # The tenant's request for each document of the file that is one, by the
+  # document: each request of the tenant is given to one document at most,
+  # so two requests of the file never land on the same request here. The
+  # documents whose id is here take theirs first. The others take, in the
+  # file's order, a request of their type, title and submission time that
+  # no document has taken: the one created when the document's was
+  # (`created_at`, kept by a request the import creates), else, for a
+  # submitted request or a document without `created_at`, the oldest. A
+  # draft whose creation time is not here is another draft of that title,
+  # and is created. Last, by type and submission time alone when exactly
+  # one such request is left.
+  defp matches(requests, stored) do
+    docs = Enum.filter(requests, &is_map/1)
+    {by_id, others} = Enum.split_with(docs, &MapSet.member?(stored.ids, &1["id"]))
+    taken = Map.new(by_id, &{&1, &1["id"]})
+
+    {taken, _claimed} =
+      Enum.reduce(others, {taken, MapSet.new(Map.values(taken))}, fn doc, {taken, claimed} ->
+        # A document stated twice, word for word, is one request: the
+        # second keeps what the first took, and claims no other.
+        case not is_map_key(taken, doc) && match_free(doc, stored, claimed) do
+          false -> {taken, claimed}
+          nil -> {taken, claimed}
+          id -> {Map.put(taken, doc, id), MapSet.put(claimed, id)}
+        end
+      end)
+
+    taken
+  end
+
+  defp match_free(doc, stored, claimed) do
     type = Map.get(stored[:type_keys] || %{}, doc["type"], doc["type"])
     at = same_time(doc["submitted_at"])
+    created = same_time(doc["created_at"])
+
+    free =
+      for {id, made} <- Map.get(stored.keys, {type, doc["title"], at}, []),
+          not MapSet.member?(claimed, id),
+          do: {id, made}
+
+    same_creation = created && Enum.find_value(free, fn {id, made} -> made == created && id end)
 
     cond do
-      MapSet.member?(stored.ids, doc["id"]) ->
-        doc["id"]
+      same_creation ->
+        same_creation
 
-      id = Map.get(stored.keys, {type, doc["title"], at}) ->
-        id
+      free != [] and (at != nil or created == nil) ->
+        free |> hd() |> elem(0)
+
+      free != [] ->
+        nil
 
       true ->
-        case at && Map.get(stored.times, {type, at}) do
+        case at && Enum.reject(Map.get(stored.times, {type, at}, []), &(&1 in claimed)) do
           [id] -> id
           _none_or_many -> nil
         end
     end
   end
+
+  # The tenant's request a document of the file is: its id here, or nil.
+  defp match(doc, stored), do: Map.get(stored.matched, doc)
 
   # A time of the file as `time/1` writes one read from the database.
   defp same_time(text) when is_binary(text) do

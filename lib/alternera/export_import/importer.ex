@@ -955,10 +955,10 @@ defmodule Alternera.ExportImport.Importer do
       keys ->
         leave_out = MapSet.new(keys)
 
-        with {:ok, by_id, by_name} <- tenant_tests(tenant_id) do
+        with {:ok, existing} <- tenant_tests(tenant_id) do
           kept =
             parsed.tests
-            |> Enum.zip(test_keys(parsed.tests, by_id, by_name))
+            |> Enum.zip(test_keys(parsed.tests, match_tests(parsed.tests, existing)))
             |> Enum.reject(fn {_data, key} -> key in leave_out end)
             |> Enum.map(&elem(&1, 0))
 
@@ -969,9 +969,9 @@ defmodule Alternera.ExportImport.Importer do
 
   # Each test of the file with its key (`pick_key/2`), made unique as a
   # pipeline's is; an entry that is no mapping has none.
-  defp test_keys(tests, by_id, by_name) do
+  defp test_keys(tests, matched) do
     keys =
-      for data <- tests, is_map(data), do: pick_key(data, find_existing(data, by_id, by_name))
+      for {data, existing} <- Enum.zip(tests, matched), is_map(data), do: pick_key(data, existing)
 
     {keyed, []} =
       Enum.map_reduce(tests, unique_keys(keys), fn
@@ -985,11 +985,110 @@ defmodule Alternera.ExportImport.Importer do
   defp tenant_tests(tenant_id) do
     case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
       {:ok, tests} ->
-        {:ok, Map.new(tests, &{&1.id, &1}), Map.new(tests, &{&1.name, &1})}
+        {:ok, tests}
 
       {:error, error} ->
         Logger.error("Failed to read the tests of tenant #{tenant_id}: #{inspect(error)}")
         {:error, ["The tests here could not be read."]}
+    end
+  end
+
+  # The tenant's test each test of the file is, in the file's order, nil
+  # for one that is new here. Names are not unique (a recorded mock is
+  # named by its URL), so each test of the tenant is given to one test of
+  # the file at most; two tests of the file would otherwise land on the
+  # same test here, the second written over the first, on every import.
+  # A test of the file takes, in this order: the test of its exported id;
+  # the test of its name created when it was (`created_at`, which a test
+  # the import creates keeps), so a file that holds one of several tests
+  # of a name finds that one; the oldest test of its name no test of the
+  # file has taken (a file without `created_at`, or a test made here by
+  # hand). One with none left is new.
+  defp match_tests(tests, existing) do
+    by_id = Map.new(existing, &{&1.id, &1})
+    indexed = Enum.with_index(tests)
+
+    # Two documents of one file with the same id are the same test stated
+    # twice (a file edited by hand): both take that test, the last written
+    # wins, as before.
+    by_id_matches =
+      for {%{"id" => id}, index} <- indexed, is_map_key(by_id, id), into: %{} do
+        {index, Map.fetch!(by_id, id)}
+      end
+
+    claimed = MapSet.new(by_id_matches, fn {_index, row} -> row.id end)
+
+    free =
+      existing
+      |> Enum.reject(&MapSet.member?(claimed, &1.id))
+      |> Enum.sort_by(&{test_created(&1), &1.id})
+
+    # By name and creation time, before any test is taken by position.
+    {by_time, claimed} = match_tests_by_creation(indexed, free, by_id_matches, claimed)
+
+    taken = Map.merge(by_id_matches, by_time)
+
+    by_name =
+      free
+      |> Enum.reject(&MapSet.member?(claimed, &1.id))
+      |> Enum.group_by(& &1.name)
+
+    {matched, _left} =
+      Enum.map_reduce(indexed, by_name, fn
+        {_data, index}, left when is_map_key(taken, index) ->
+          {Map.fetch!(taken, index), left}
+
+        {%{"name" => name}, _index}, left ->
+          case Map.get(left, name) do
+            [row | rest] -> {row, Map.put(left, name, rest)}
+            _none -> {nil, left}
+          end
+
+        _other, left ->
+          {nil, left}
+      end)
+
+    matched
+  end
+
+  # The free tests of the tenant that documents of the file name by name and
+  # creation time, by the document's index, with the ids claimed so far.
+  # A document `already` matched by its id is left alone.
+  defp match_tests_by_creation(indexed, free, already, claimed) do
+    by_creation = Enum.group_by(free, &{&1.name, test_created(&1)})
+
+    {found, claimed, _left} =
+      Enum.reduce(indexed, {%{}, claimed, by_creation}, fn
+        {%{"name" => name, "created_at" => created}, index}, {found, claimed, left} = acc
+        when is_binary(created) and not is_map_key(already, index) ->
+          # A time that does not parse names no test: it is left to the
+          # pairing by name.
+          at = file_time(created)
+          key = {name, at}
+
+          case at && Map.get(left, key) do
+            [row | rest] ->
+              {Map.put(found, index, row), MapSet.put(claimed, row.id), Map.put(left, key, rest)}
+
+            _none ->
+              acc
+          end
+
+        _other, acc ->
+          acc
+      end)
+
+    {found, claimed}
+  end
+
+  defp test_created(%{inserted_at: %DateTime{} = at}), do: DateTime.to_unix(at, :microsecond)
+  defp test_created(_test), do: nil
+
+  # A time of the file in microseconds, or nil when it is none.
+  defp file_time(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, at, _offset} -> DateTime.to_unix(at, :microsecond)
+      {:error, _reason} -> nil
     end
   end
 
@@ -3082,21 +3181,21 @@ defmodule Alternera.ExportImport.Importer do
     leave_out = MapSet.new(Keyword.get(opts, :leave_out_tests, []))
     lent = Keyword.get(opts, :lent, %{})
 
-    {existing_by_id, existing_by_name} =
+    existing =
       case tenant_tests(tenant_id) do
-        {:ok, by_id, by_name} -> {by_id, by_name}
+        {:ok, existing} -> existing
         # Logged by `tenant_tests/1`.
-        {:error, _logged} -> {%{}, %{}}
+        {:error, _logged} -> []
       end
 
-    keys = test_keys(tests, existing_by_id, existing_by_name)
+    matched = match_tests(tests, existing)
+    keys = test_keys(tests, matched)
 
     {summary, changes, errors} =
-      tests
-      |> Enum.zip(keys)
-      |> Enum.reduce({%{create: 0, update: 0, skip: 0}, [], []}, fn {test_data, key},
+      [tests, keys, matched]
+      |> Enum.zip()
+      |> Enum.reduce({%{create: 0, update: 0, skip: 0}, [], []}, fn {test_data, key, existing},
                                                                     {sum, ch, errs} ->
-        existing = find_existing(test_data, existing_by_id, existing_by_name)
         {count, change, own_errors} = preview_test(test_data, existing, mode, scope)
         own_errors = assertion_schema_errors(test_data, count, tenant_id, lent) ++ own_errors
 
@@ -4375,10 +4474,9 @@ defmodule Alternera.ExportImport.Importer do
           []
       end
 
-    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
-    existing_by_name = Map.new(existing_tests, fn t -> {t.name, t} end)
-
-    Enum.reduce(tests, results, fn test_data, acc ->
+    tests
+    |> Enum.zip(match_tests(tests, existing_tests))
+    |> Enum.reduce(results, fn {test_data, existing}, acc ->
       if probe_refused?(test_data) do
         Logger.warning(
           "Import: skipping probe test #{inspect(test_data["name"])} — probes are not enabled"
@@ -4386,7 +4484,6 @@ defmodule Alternera.ExportImport.Importer do
 
         update_in(acc, [:tests, :skipped], &(&1 + 1))
       else
-        existing = find_existing(test_data, existing_by_id, existing_by_name)
         import_test(existing, mode, test_data, tenant_id, actor, acc)
       end
     end)
@@ -5434,8 +5531,21 @@ defmodule Alternera.ExportImport.Importer do
 
     TestResource
     |> Ash.Changeset.for_create(:create, params, opts)
+    |> keep_created_at(data)
     |> Ash.create(Keyword.take(opts, [:tenant]))
   end
+
+  # A test the import creates keeps the time the file's was created at:
+  # the next import finds it by that (`match_tests/2`), and mocks of one
+  # priority are tried in the order they were created in.
+  defp keep_created_at(changeset, %{"created_at" => created}) when is_binary(created) do
+    case DateTime.from_iso8601(created) do
+      {:ok, at, _offset} -> Ash.Changeset.force_change_attribute(changeset, :inserted_at, at)
+      {:error, _reason} -> changeset
+    end
+  end
+
+  defp keep_created_at(changeset, _data), do: changeset
 
   # Merge: only the fields the document states are written. A missing
   # "request" section, a missing body, a missing priority all leave the

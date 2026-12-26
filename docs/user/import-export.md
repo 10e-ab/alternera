@@ -875,7 +875,20 @@ submission time when it was retitled since; a task by its title, what it
 is on and when it was added; a message or document by what it is on, who
 wrote it, when and its text or name. A draft that was never submitted
 has no submission time and is found by its type and title alone, so
-retitle one and the next import creates it again.
+retitle one and the next import creates it again. Of several drafts with
+one title each is found by when it was created, which an import keeps;
+a draft of the file created at a time no draft on the target has is
+created.
+
+A test is found by its name. Tests may share a name (a recorded mock is
+named by its address), so a file also carries when each test was created
+and an imported test keeps that time: of several tests with one name, a
+test of the file is the one on the target created at the same time. One
+whose time no test on the target has takes the oldest test of its name
+that no other test of the file took, and is created when there is none.
+So importing the same file again changes nothing, and a file with one of
+several tests of a name changes that one. Mocks of one priority are tried
+in the order they were created in, on the target as on the source.
 
 A request type is matched by its key. Its versions are never changed,
 in any mode: a version of the file the target's type has not got, by
