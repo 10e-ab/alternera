@@ -8,6 +8,7 @@ defmodule AlterneraWeb.Layouts do
 
   import AlterneraWeb.Components.CommandPalette
 
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.Live.Hooks.AssistantHook
   alias AlterneraWeb.Live.Shared.AdminReturn
   alias AlterneraWeb.ProxyMonitor.UrlHelpers
@@ -286,6 +287,7 @@ defmodule AlterneraWeb.Layouts do
             shortcut="G S"
           />
           <.nav_link
+            :if={nav_feature?(@current_user, :tests)}
             navigate={"/tests" <> nav_query(@current_uri)}
             active={@active_section == :tests}
             icon="hero-beaker"
@@ -293,6 +295,7 @@ defmodule AlterneraWeb.Layouts do
             shortcut="G T"
           />
           <.nav_link
+            :if={nav_feature?(@current_user, :pipelines)}
             navigate={"/pipelines" <> nav_query(@current_uri)}
             active={@active_section == :pipelines}
             icon="hero-share"
@@ -302,6 +305,7 @@ defmodule AlterneraWeb.Layouts do
           <%!-- Alerts: named, never folded into More, with the open alerts
                nobody has as its count. --%>
           <.nav_link
+            :if={nav_feature?(@current_user, :alerts)}
             id="header-alerts"
             navigate={"/alerts" <> nav_query(@current_uri)}
             active={@active_section == :alerts}
@@ -312,6 +316,7 @@ defmodule AlterneraWeb.Layouts do
             count_label="open, nobody has it"
           />
           <.nav_link
+            :if={nav_feature?(@current_user, :systems)}
             navigate={"/systems" <> nav_query(@current_uri)}
             active={@active_section == :systems}
             icon="hero-server-stack"
@@ -320,6 +325,7 @@ defmodule AlterneraWeb.Layouts do
             class="lg:max-xl:hidden"
           />
           <.nav_link
+            :if={nav_feature?(@current_user, :specs)}
             navigate={"/specs" <> nav_query(@current_uri)}
             active={@active_section == :specs}
             icon="hero-clipboard-document-check"
@@ -329,7 +335,7 @@ defmodule AlterneraWeb.Layouts do
           />
           <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
           <.nav_link
-            :if={resources_nav?()}
+            :if={nav_feature?(@current_user, :resources)}
             navigate={"/resources" <> nav_query(@current_uri)}
             active={@active_section == :resources}
             icon="hero-table-cells"
@@ -338,7 +344,7 @@ defmodule AlterneraWeb.Layouts do
             class="lg:max-xl:hidden"
           />
           <.nav_link
-            :if={Alternera.Features.observatory_enabled?()}
+            :if={nav_feature?(@current_user, :observatory)}
             navigate={"/observatory" <> observatory_nav_query(@current_uri)}
             active={@active_section == :observatory}
             icon="hero-chart-bar-square"
@@ -384,10 +390,11 @@ defmodule AlterneraWeb.Layouts do
           palette_scope=""
           class={[
             "relative hidden",
-            if(Alternera.Features.observatory_enabled?(),
-              do: "lg:max-2xl:block",
-              else: "lg:max-xl:block"
-            )
+            cond do
+              nav_feature?(@current_user, :observatory) -> "lg:max-2xl:block"
+              Enum.any?(more_sections(), &nav_feature?(@current_user, &1)) -> "lg:max-xl:block"
+              true -> nil
+            end
           ]}
           width="w-48"
           trigger_id="main-nav-more-button"
@@ -401,6 +408,7 @@ defmodule AlterneraWeb.Layouts do
           </:trigger>
           <:group>
             <.nav_link
+              :if={nav_feature?(@current_user, :systems)}
               navigate={"/systems" <> nav_query(@current_uri)}
               active={@active_section == :systems}
               icon="hero-server-stack"
@@ -410,6 +418,7 @@ defmodule AlterneraWeb.Layouts do
               class="xl:hidden"
             />
             <.nav_link
+              :if={nav_feature?(@current_user, :specs)}
               navigate={"/specs" <> nav_query(@current_uri)}
               active={@active_section == :specs}
               icon="hero-clipboard-document-check"
@@ -419,7 +428,7 @@ defmodule AlterneraWeb.Layouts do
               class="xl:hidden"
             />
             <.nav_link
-              :if={resources_nav?()}
+              :if={nav_feature?(@current_user, :resources)}
               navigate={"/resources" <> nav_query(@current_uri)}
               active={@active_section == :resources}
               icon="hero-table-cells"
@@ -429,7 +438,7 @@ defmodule AlterneraWeb.Layouts do
               class="xl:hidden"
             />
             <.nav_link
-              :if={Alternera.Features.observatory_enabled?()}
+              :if={nav_feature?(@current_user, :observatory)}
               navigate={"/observatory" <> observatory_nav_query(@current_uri)}
               active={@active_section == :observatory}
               icon="hero-chart-bar-square"
@@ -880,11 +889,12 @@ defmodule AlterneraWeb.Layouts do
   #
   # URI.query_decoder, not URI.decode_query: it keeps duplicate keys like
   # methods[]=GET&methods[]=POST, which decode_query collapses to one value.
-  # The Resources entry: this node serves resources (the licence covers
-  # them and the repo runs) and the build holds a resource package.
-  defp resources_nav? do
-    Alternera.Resources.available?() and
-      Alternera.Resources.Registry.all() != []
+  # Whether the header has an entry for feature `id`: the installation has
+  # it, the tab's tenant did not turn it off (`Alternera.TenantFeatures`),
+  # and, for Resources, the build holds a resource package.
+  defp nav_feature?(user, id) do
+    TenantFeatures.on?(user && Map.get(user, :current_tenant_id), id) and
+      (id != :resources or Alternera.Resources.Registry.all() != [])
   end
 
   attr :picker, :map, required: true, doc: "`%{environments, current}`"

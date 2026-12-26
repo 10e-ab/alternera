@@ -96,7 +96,8 @@ defmodule AlterneraWeb.Router do
   end
 
   # Unfinished features (Probes, Scenarios) read as absent from the JSON:API
-  # while their Alternera.Features flags are off.
+  # while their Alternera.Features flags are off, and so do the features the
+  # path's tenant turned off (Alternera.TenantFeatures).
   pipeline :hide_disabled_features do
     plug AlterneraWeb.FeatureFlagRoutes
   end
@@ -112,6 +113,7 @@ defmodule AlterneraWeb.Router do
     plug :load_from_session
     plug AlterneraWeb.Plugs.RequireAuthenticatedUser
     plug :require_password_changed
+    plug AlterneraWeb.Plugs.FeatureDownloads
   end
 
   pipeline :browser_super_admin do
@@ -252,7 +254,8 @@ defmodule AlterneraWeb.Router do
                  AlterneraWeb.LiveSessionAuth.opts(
                    on_mount: [
                      {AlterneraWeb.StaticVersion, :default},
-                     {AlterneraWeb.AlertsCount, :default}
+                     {AlterneraWeb.AlertsCount, :default},
+                     {AlterneraWeb.FeatureGate, :default}
                    ]
                  ) do
       # in each liveview, add one of the following at the top of the module:
@@ -328,6 +331,9 @@ defmodule AlterneraWeb.Router do
       live "/observatory", ObservatoryLive, :index
       live "/observatory/runs/:id", ObservatoryLive.Show, :show
       live "/observatory/compare", ObservatoryLive.Compare, :index
+
+      # What a page of a feature the tenant turned off shows (FeatureGate)
+      live "/turned-off/:feature", TurnedOffLive, :show
 
       # User guide
       live "/docs", DocsLive, :index
@@ -914,7 +920,7 @@ defmodule AlterneraWeb.Router do
 
   # Export/Import API routes (tenant API key authentication)
   scope "/api/tenants/:tenant_id", AlterneraWeb do
-    pipe_through [:tenant_api]
+    pipe_through [:tenant_api, :hide_disabled_features]
 
     # Members by email (AdminApiController)
     get "/members", AdminApiController, :list_members
@@ -1090,6 +1096,7 @@ defmodule AlterneraWeb.Router do
       live "/guest/requests/:id", GuestLive.Request, :show
       live "/guest/sign-in", GuestLive.SignIn, :index
       live "/guest/mail", GuestLive.Mail, :index
+      live "/guest/turned-off", GuestLive.TurnedOff, :index
     end
   end
 

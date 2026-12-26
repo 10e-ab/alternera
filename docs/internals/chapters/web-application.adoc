@@ -49,9 +49,11 @@ loads the session and runs one gate of its own, `require_password_changed`, whic
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
 `/sign-in-history` cannot slip through a prefix match. The live session
-itself declares one `on_mount`, `AlterneraWeb.StaticVersion` (see
-<<web-new-deploys>>), which runs ahead of every page's own and never
-halts a mount. Authentication itself is the `on_mount` each LiveView
+itself declares two `on_mount` hooks, which run ahead of every page's own
+and never halt a mount: `AlterneraWeb.StaticVersion` (see
+<<web-new-deploys>>) and `AlterneraWeb.FeatureGate`, which sends a page of a
+feature the tenant turned off to `/turned-off/<feature>`
+(<<tenant-features>>). Authentication itself is the `on_mount` each LiveView
 declares for itself. `LiveUserAuth` offers
 `:live_user_required` (redirect to `/sign-in` when absent, then to
 `/change-password` while `must_change_password` is set, then resolve the

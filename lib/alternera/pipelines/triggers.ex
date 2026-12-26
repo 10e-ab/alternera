@@ -189,6 +189,9 @@ defmodule Alternera.Pipelines.Triggers do
       not running?() ->
         {:error, "triggers do not run on this installation: they are switched off"}
 
+      Alternera.TenantFeatures.off?(trigger.tenant_id, :pipelines) ->
+        {:error, "Pipelines is turned off for this tenant"}
+
       environment_id && not Licensing.feature_enabled?(:environments) ->
         {:error, "running in a named environment needs the environments licence"}
 

@@ -104,4 +104,35 @@ defmodule AlterneraWeb.HomeLiveTest do
     {:ok, view, _html} = live(ctx.conn, "/home")
     assert has_element?(view, "#home-waiting-none")
   end
+
+  test "what the tenant turned off is not spoken of", ctx do
+    off = fn id -> {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, id, false, ctx.admin) end
+    path = "/home?person=#{ctx.sam.id}"
+
+    # The open alert stays open, unseen: the system is not said to be well.
+    off.(:alerts)
+    {:ok, view, _html} = live(ctx.conn, path)
+    assert has_element?(view, "#home-lede", "One thing is waiting for Sam Cole.")
+    refute has_element?(view, "#home-lede", "working normally")
+    assert has_element?(view, "#home-system-#{ctx.erp.id}")
+    refute has_element?(view, "#home-system-#{ctx.erp.id}", "no open alerts")
+
+    # What is said on a request goes with Requests, on a system stays.
+    note = %{kind: :note, body: "Orders come every hour."}
+    {:ok, _} = Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, note)
+    {:ok, view, _html} = live(ctx.conn, path)
+    assert has_element?(view, "#home-lately", "Orders come every hour.")
+
+    off.(:requests)
+    {:ok, view, _html} = live(ctx.conn, path)
+    refute has_element?(view, "#home-lately", "Orders come every hour.")
+    assert has_element?(view, "#home-lately", "The maintenance window stays on Sundays.")
+    refute render(view) =~ "waiting"
+
+    off.(:systems)
+    {:ok, view, _html} = live(ctx.conn, path)
+    assert has_element?(view, "#home-title", "Home of Sam Cole")
+    refute has_element?(view, "#home-systems-none")
+    refute has_element?(view, "#home-lately-none")
+  end
 end

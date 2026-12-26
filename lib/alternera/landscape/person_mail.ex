@@ -40,6 +40,7 @@ defmodule Alternera.Landscape.PersonMail do
 
   alias Alternera.{Email, EndpointConfig, Licensing, SystemActor, SystemSettings}
   alias Alternera.Landscape.{MailItem, Person, Pictures}
+  alias Alternera.TenantFeatures
 
   @kinds %{
     waiting: :mail_waiting,
@@ -60,10 +61,12 @@ defmodule Alternera.Landscape.PersonMail do
           | :alert_told
           | :alert_over
           | :request_done
+  @type about :: :system | :request | nil
   @type item :: %{
           required(:subject) => String.t(),
           optional(:text) => String.t() | nil,
           optional(:path) => String.t() | nil,
+          optional(:about) => about(),
           optional(:reply_to) => String.t() | nil,
           optional(:from_person_id) => String.t() | nil
         }
@@ -74,14 +77,32 @@ defmodule Alternera.Landscape.PersonMail do
   def reminder_days, do: @reminder_days
 
   @doc """
-  When `kind` of mail goes to `person`: `:at_once`, `:summary` or `:off`.
+  When `kind` of mail goes to `person`: `:at_once`, `:summary` or `:off`,
+  which it also is while their tenant does not use the feature the mail is
+  about (`Alternera.TenantFeatures`): Alerts for the three alert kinds, and
+  Requests for the rest but `:conversation`. A conversation is on a system
+  or on a request, which `about` says (`:system`, `:request`); with nil, not
+  known, it is off only while both features are.
   """
-  @spec timing(Person.t(), kind()) :: :at_once | :summary | :off
-  def timing(%Person{} = person, :reminder) do
+  @spec timing(Person.t(), kind(), about()) :: :at_once | :summary | :off
+  def timing(%Person{} = person, kind, about \\ nil) do
+    if Enum.all?(features(kind, about), &TenantFeatures.off?(person.tenant_id, &1)),
+      do: :off,
+      else: chosen(person, kind)
+  end
+
+  defp features(kind, _about) when kind in [:alert_decided, :alert_told, :alert_over],
+    do: [:alerts]
+
+  defp features(:conversation, :system), do: [:systems]
+  defp features(:conversation, nil), do: [:requests, :systems]
+  defp features(_kind, _about), do: [:requests]
+
+  defp chosen(person, :reminder) do
     if person.mail_reminder, do: person.mail_waiting, else: :off
   end
 
-  def timing(%Person{} = person, kind), do: Map.fetch!(person, Map.fetch!(@kinds, kind))
+  defp chosen(person, kind), do: Map.fetch!(person, Map.fetch!(@kinds, kind))
 
   @doc """
   Whether mail can go to people at all: `{:ok, settings}`, or
@@ -109,14 +130,15 @@ defmodule Alternera.Landscape.PersonMail do
   (`:off`, or `{:not_sent, reason}` when it could not go; logged).
 
   `item`: `subject` (one line), `text` (a few lines), `path` (where to see
-  it, a path in Alternera), `reply_to` (where an answer goes) and
+  it, a path in Alternera), `about` (for a `:conversation`, whether it is on
+  a `:system` or a `:request`), `reply_to` (where an answer goes) and
   `from_person_id` (who said it: their photo goes inline in a mail at
   once, never in the summary). Options:
   `settings:` from `gate/0`.
   """
   @spec tell(Person.t(), kind(), item(), keyword()) :: result()
   def tell(%Person{} = person, kind, item, opts \\ []) do
-    case timing(person, kind) do
+    case timing(person, kind, item[:about]) do
       :off -> :off
       timing -> tell_when(person, kind, item, timing, opts)
     end
@@ -410,7 +432,7 @@ defmodule Alternera.Landscape.PersonMail do
   defp summary(tenant_id, person_id, items, settings) do
     case Ash.get(Person, person_id, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, person} ->
-        {wanted, dropped} = Enum.split_with(items, &(timing(person, &1.kind) != :off))
+        {wanted, dropped} = Enum.split_with(items, &(timing(person, &1.kind, about(&1)) != :off))
         mark_sent(dropped)
         summary_to(person, wanted, settings)
 
@@ -422,6 +444,13 @@ defmodule Alternera.Landscape.PersonMail do
         :error
     end
   end
+
+  # What a kept conversation is on, by the page its mail names. A copy of
+  # what was written in someone's name names none.
+  defp about(%{kind: :conversation, link: link}) when is_binary(link),
+    do: if(String.contains?(link, "/guest/systems/"), do: :system, else: :request)
+
+  defp about(_item), do: nil
 
   defp summary_to(_person, [], _settings), do: :none
 

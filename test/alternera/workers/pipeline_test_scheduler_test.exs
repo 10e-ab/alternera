@@ -138,4 +138,34 @@ defmodule Alternera.Workers.PipelineTestSchedulerTest do
 
     assert Ash.read!(PipelineTestSchedule, tenant: ctx.tenant.id, authorize?: false) == []
   end
+
+  @tag :use_oban_repo
+  test "a tenant with Tests or Pipelines off has none run", ctx do
+    {:ok, schedule} = schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, ctx)
+
+    for feature <- [:tests, :pipelines] do
+      put_feature(ctx.tenant, feature, false)
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        :ok = PipelineTestScheduler.schedule_due(~U[2026-10-26 12:34:00Z])
+        assert [] = all_enqueued(worker: PipelineTestScheduler)
+      end)
+
+      # Turned off between the tick and the job.
+      assert :ok =
+               perform_job(PipelineTestScheduler, %{
+                 "action" => "execute",
+                 "schedule_id" => schedule.id,
+                 "tenant_id" => ctx.tenant.id
+               })
+
+      put_feature(ctx.tenant, feature, true)
+    end
+
+    assert runs(ctx.tenant) == []
+  end
+
+  defp put_feature(tenant, id, on?) do
+    {:ok, _} = Alternera.TenantFeatures.put(tenant, id, on?, Alternera.SystemActor.new())
+  end
 end

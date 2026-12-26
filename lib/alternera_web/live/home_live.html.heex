@@ -52,11 +52,17 @@
               <.help_link topic={:home} />
             </div>
             <p class="alternera-page-lede" id="home-lede">
-              {lede(@waiting, @alerts, @preview, @person)}
+              {lede(
+                if(@uses.requests, do: @waiting),
+                if(@uses.systems, do: @alerts),
+                @preview,
+                @person
+              )}
             </p>
           </div>
           <div class="alternera-page-actions">
             <.link
+              :if={@uses.requests}
               navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
               class="alternera-btn alternera-btn-secondary"
               id="home-ask"
@@ -66,10 +72,14 @@
           </div>
         </div>
 
-        <h2 class="alternera-page-h2" style="margin-top:22px">
+        <h2 :if={@uses.requests} class="alternera-page-h2" style="margin-top:22px">
           Waiting for {if @preview, do: first_name(@person), else: "you"}
         </h2>
-        <p :if={@waiting == []} class="alternera-page-note mb-2" id="home-waiting-none">
+        <p
+          :if={@uses.requests and @waiting == []}
+          class="alternera-page-note mb-2"
+          id="home-waiting-none"
+        >
           Nothing is waiting. A request that names a system {if @preview,
             do: "they decide",
             else: "you decide"} about shows here until it has {if @preview,
@@ -100,8 +110,14 @@
           </div>
         </div>
 
-        <h2 class="alternera-page-h2">{if @preview, do: "Their", else: "Your"} systems</h2>
-        <p :if={@systems == []} class="alternera-page-note" id="home-systems-none">
+        <h2 :if={@uses.systems} class="alternera-page-h2">
+          {if @preview, do: "Their", else: "Your"} systems
+        </h2>
+        <p
+          :if={@uses.systems and @systems == []}
+          class="alternera-page-note"
+          id="home-systems-none"
+        >
           {if @preview, do: "#{@person.name} has", else: "You have"} no part in any system yet.
         </p>
         <div :if={@systems != []} class="alternera-home-two" id="home-systems">
@@ -128,11 +144,11 @@
                 <b>{if s, do: duration_ms(s.typical_ms), else: "-"}</b><span>typical answer</span>
               </div>
             </div>
-            <% open = Map.get(@alerts, system.id, []) %>
+            <% open = Map.get(@alerts || %{}, system.id, []) %>
             <div class="alternera-home-who">
               <%= case open do %>
                 <% [] -> %>
-                  {without_alerts(s)}
+                  {without_alerts(s, @uses.alerts)}
                 <% [alert | _] -> %>
                   {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}{if alert.holder,
                     do: " · #{alert.holder.email} has it"}
@@ -141,10 +157,10 @@
           </.link>
         </div>
 
-        <h2 class="alternera-page-h2">
+        <h2 :if={@uses.systems} class="alternera-page-h2">
           Lately on {if @preview, do: "their", else: "your"} systems
         </h2>
-        <p :if={@lately == []} class="alternera-page-note" id="home-lately-none">
+        <p :if={@uses.systems and @lately == []} class="alternera-page-note" id="home-lately-none">
           Nothing was said about them in the last two weeks.
         </p>
         <div :if={@lately != []} class="alternera-card" id="home-lately">

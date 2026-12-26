@@ -27,6 +27,7 @@ defmodule Alternera.Mcp.ConversationTools do
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.ToolFailure
+  alias Alternera.TenantFeatures
 
   @on_doc "request, system or person"
   @members [:tenant_admin, :developer, :log_viewer]
@@ -239,10 +240,22 @@ defmodule Alternera.Mcp.ConversationTools do
     {:error, "Failed to #{what}: #{ErrorMessage.detailed(error)}"}
   end
 
-  defp subject(_tenant_id, _actor, %{on: "request", id: id}) when is_binary(id),
+  # The tools stay while Requests or Systems is on
+  # (`Alternera.TenantFeatures`), so each subject is asked.
+  defp subject(tenant_id, actor, %{on: on} = args) do
+    feature = if on == "request", do: :requests, else: :systems
+
+    if TenantFeatures.off?(tenant_id, feature),
+      do: {:error, "#{TenantFeatures.get(feature).name} is turned off for this tenant"},
+      else: find_subject(tenant_id, actor, args)
+  end
+
+  defp subject(tenant_id, actor, args), do: find_subject(tenant_id, actor, args)
+
+  defp find_subject(_tenant_id, _actor, %{on: "request", id: id}) when is_binary(id),
     do: {:ok, {:intake, id}}
 
-  defp subject(tenant_id, actor, %{on: "system", id: id}) when is_binary(id) do
+  defp find_subject(tenant_id, actor, %{on: "system", id: id}) when is_binary(id) do
     case Systems.get(tenant_id, actor, id) do
       {:ok, %{id: system_id}} -> {:ok, {:system, system_id}}
       {:ok, nil} -> {:error, "System not found: #{id}"}
@@ -250,7 +263,7 @@ defmodule Alternera.Mcp.ConversationTools do
     end
   end
 
-  defp subject(tenant_id, actor, %{on: "person", id: id}) when is_binary(id) do
+  defp find_subject(tenant_id, actor, %{on: "person", id: id}) when is_binary(id) do
     case People.get(tenant_id, actor, id) do
       {:ok, %{id: person_id}} -> {:ok, {:person, person_id}}
       {:ok, nil} -> {:error, "Person not found: #{id}"}
@@ -258,7 +271,7 @@ defmodule Alternera.Mcp.ConversationTools do
     end
   end
 
-  defp subject(_tenant_id, _actor, _args),
+  defp find_subject(_tenant_id, _actor, _args),
     do: {:error, "Name what it is on: on (#{@on_doc}) and id"}
 
   # What someone else said goes through `Threads.record_said/5`: People

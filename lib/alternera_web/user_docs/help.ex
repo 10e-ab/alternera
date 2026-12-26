@@ -144,6 +144,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     assistant_recipes: {"assistant", "recipes"},
     # The Migration guides group of the Context page.
     assistant_migration_guides: {"assistant", "migration-guides"},
+    features: {"tenant-settings", "features"},
     tenant_api: {"api", "api-keys"},
     tenant_members: {"members-and-clients", "members-and-roles"},
     clients: {"members-and-clients", "clients"},

@@ -16,6 +16,7 @@ defmodule AlterneraWeb.GuestLive.Home do
 
   alias Alternera.Accounts.{ClientApiKey, ClientKeys, GuestLogins}
   alias Alternera.Landscape.{Calls, Overview, Systems}
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.GuestLive.Scope
   alias AlterneraWeb.HomeLive
   alias AlterneraWeb.TenantShow.ClientUsage
@@ -33,7 +34,11 @@ defmodule AlterneraWeb.GuestLive.Home do
      |> assign(:page_title, "Home")
      |> assign(:systems, systems)
      |> assign(:waiting, Scope.waiting(requests, person))
-     |> assign(:alerts, Scope.open_alerts(tenant_id, person))
+     # nil while the tenant does not use Alerts (`Alternera.TenantFeatures`).
+     |> assign(
+       :alerts,
+       if(not TenantFeatures.off?(tenant_id, :alerts), do: Scope.open_alerts(tenant_id, person))
+     )
      |> assign(:lately, Scope.lately(tenant_id, person, requests))
      |> assign(:clients, client_cards(tenant_id, socket.assigns.guest_clients, user))
      |> assign(:overview, :loading)
@@ -198,11 +203,11 @@ defmodule AlterneraWeb.GuestLive.Home do
                 <b>{if s, do: HomeLive.duration_ms(s.typical_ms), else: "-"}</b><span>typical answer</span>
               </div>
             </div>
-            <% open = Map.get(@alerts, system.id, []) %>
+            <% open = Map.get(@alerts || %{}, system.id, []) %>
             <div class="alternera-home-who">
               <%= case open do %>
                 <% [] -> %>
-                  {HomeLive.without_alerts(s)}
+                  {HomeLive.without_alerts(s, @alerts != nil)}
                 <% [alert | _] -> %>
                   {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}
               <% end %>
@@ -312,9 +317,7 @@ defmodule AlterneraWeb.GuestLive.Home do
   defp lede(waiting, alerts, systems, person, clients) do
     base =
       if systems == [] and clients != [],
-        do:
-          HomeLive.lede(waiting, %{}, false, person)
-          |> String.replace(" Your systems are working normally.", ""),
+        do: HomeLive.lede(waiting, nil, false, person),
         else: HomeLive.lede(waiting, alerts, false, person)
 
     case Enum.flat_map(clients, & &1.ending) do

@@ -325,4 +325,24 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     assert other.system_ids == [ctx.erp.id]
   end
+
+  test "with Requests off a guest is told so, and gets their pages back", ctx do
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :requests, false, ctx.admin)
+
+    assert {:error, {_kind, %{to: "/guest/turned-off"}}} = live(ctx.conn, "/guest")
+    {:ok, view, _html} = live(ctx.conn, "/guest/turned-off")
+    assert has_element?(view, "#guest-turned-off")
+
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :requests, true, ctx.admin)
+    assert {:ok, _view, _html} = live(ctx.conn, "/guest")
+  end
+
+  test "with Alerts off a guest's Home does not say their systems are well", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/guest")
+    assert has_element?(view, "#guest-home-lede", "systems")
+
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :alerts, false, ctx.admin)
+    {:ok, view, _html} = live(ctx.conn, "/guest")
+    refute has_element?(view, "#guest-home-lede", "systems")
+  end
 end

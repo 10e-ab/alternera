@@ -440,6 +440,25 @@ defmodule Alternera.Intakes.VersionsTest do
       assert intake.built_version == intake.version
     end
 
+    test "a coming change waits while Requests is off, and is a version once it is on", ctx do
+      day = Date.add(Date.utc_today(), 5)
+
+      {:ok, _} =
+        Versions.write(ctx.intake, ctx.admin, %{"address" => "GET /v2/stock"},
+          why: "Moves",
+          starts_on: day
+        )
+
+      put = &Alternera.TenantFeatures.put(ctx.tenant, :requests, &1, ctx.admin)
+      {:ok, _} = put.(false)
+      assert Versions.apply_due(day) == 0
+      assert reload(ctx).version == 1
+
+      {:ok, _} = put.(true)
+      assert Versions.apply_due(day) == 1
+      assert reload(ctx).version == 2
+    end
+
     test "a coming change waits for its day, gives the builder a task ahead, then is a version",
          ctx do
       today = Date.utc_today()

@@ -1,0 +1,115 @@
+<div id="features-tab" class="space-y-6">
+  <.alternera_section
+    title="Features"
+    description="Choose what this tenant uses. Turning a feature off keeps its data."
+  >
+    <:action><.help_link topic={:features} /></:action>
+
+    <div class="space-y-6">
+      <section :for={{group, features} <- @groups} aria-label={group}>
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{group}</h3>
+        <ul class="mt-1 divide-y divide-gray-200 dark:divide-gray-700">
+          <li
+            :for={feature <- features}
+            id={"feature-#{feature.id}"}
+            data-state={feature.state}
+            class="flex items-center justify-between gap-6 py-3"
+          >
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-gray-900 dark:text-white">{feature.name}</div>
+              <div class="text-sm text-gray-600 dark:text-gray-300">{feature.description}</div>
+            </div>
+            <div class="flex shrink-0 items-center gap-3">
+              <%= if feature.state in [:on, :off] do %>
+                <span class="text-sm text-gray-600 dark:text-gray-300" aria-hidden="true">
+                  {if feature.state == :on, do: "On", else: "Off"}
+                </span>
+                <.switch_button
+                  id={"feature-switch-#{feature.id}"}
+                  checked={feature.state == :on}
+                  aria-label={feature.name}
+                  palette_label={
+                    "Turn #{if feature.state == :on, do: "off", else: "on"} feature: #{feature.name}"
+                  }
+                  phx-click="toggle"
+                  phx-value-feature={feature.id}
+                  phx-target={@myself}
+                />
+              <% else %>
+                <.alternera_badge color="gray">{reason(feature.state)}</.alternera_badge>
+              <% end %>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </.alternera_section>
+
+  <.alternera_modal
+    id="feature-off-modal"
+    show={@asking != nil}
+    title={@asking && "Turn off #{@asking.feature.name}?"}
+    on_cancel="cancel"
+    on_cancel_target={@myself}
+    size="md"
+  >
+    <:body>
+      <form
+        :if={@asking}
+        id="feature-off-form"
+        phx-change="typed"
+        phx-submit="confirm"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.callout kind={:warning} id="feature-off-warning">
+          <:title>{@asking.active.title}</:title>
+          <ul class="list-disc space-y-1 pl-5">
+            <li :for={effect <- @asking.active.effects}>{effect}</li>
+          </ul>
+          <.link
+            id="feature-off-show"
+            navigate={@asking.active.link.path <> @tenant_query}
+            class="mt-2 inline-block text-blue-600 hover:underline dark:text-blue-400"
+          >
+            {@asking.active.link.label}
+          </.link>
+        </.callout>
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          Nothing is deleted. Turning it on again restores what is active now.
+        </p>
+        <.alternera_input
+          :if={@asking.type_name?}
+          id="feature-off-name"
+          label={"Type #{@tenant.name} to confirm"}
+          type="text"
+          name="name"
+          value={@typed}
+          autocomplete="off"
+          phx-debounce="100"
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.alternera_button
+        id="feature-off-cancel"
+        type="button"
+        variant="secondary"
+        phx-click="cancel"
+        phx-target={@myself}
+      >
+        Cancel
+      </.alternera_button>
+      <.alternera_button
+        :if={@asking}
+        id="feature-off-confirm"
+        type="submit"
+        form="feature-off-form"
+        variant="danger"
+        disabled={!confirmed?(@asking, @typed, @tenant)}
+      >
+        Turn off {@asking.feature.name}
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</div>

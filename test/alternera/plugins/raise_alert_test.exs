@@ -150,4 +150,10 @@ defmodule Alternera.Plugins.RaiseAlertTest do
     assert {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
     refute Enum.any?(alert.about, &(&1["kind"] == "system"))
   end
+
+  test "a tenant with Alerts off gets none, and the step passes", ctx do
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :alerts, false, ctx.admin)
+    run(ctx.tenant.id, %{"summary" => "Orders fail"})
+    assert {:ok, []} = Book.list(ctx.tenant.id, ctx.admin)
+  end
 end

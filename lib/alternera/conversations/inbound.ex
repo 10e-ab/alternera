@@ -313,9 +313,9 @@ defmodule Alternera.Conversations.Inbound do
            authorize?: false
          ) do
       {:ok, %{id: tenant_id}} ->
-        case find(tenant_id, subject) do
+        case !turned_off?(tenant_id, subject) && find(tenant_id, subject) do
           {:ok, found} -> [{tenant_id, found}]
-          :none -> []
+          _none -> []
         end
 
       {:ok, nil} ->
@@ -325,6 +325,15 @@ defmodule Alternera.Conversations.Inbound do
         Logger.error("Inbound mail: reading the tenant #{slug} failed: #{inspect(error)}")
         []
     end
+  end
+
+  # A tenant that does not use the feature takes no mail for it
+  # (`Alternera.TenantFeatures`).
+  defp turned_off?(tenant_id, {kind, _name}) do
+    feature = if kind == :system, do: :systems, else: :requests
+    off? = Alternera.TenantFeatures.off?(tenant_id, feature)
+    if off?, do: Logger.info("Inbound mail: not taken, #{tenant_id} turned #{feature} off")
+    off?
   end
 
   defp find(tenant_id, {:system, key}) do

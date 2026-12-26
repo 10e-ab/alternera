@@ -74,6 +74,8 @@ defmodule Alternera.Mcp.EditingTools do
       run fn input, context ->
         with {:ok, tenant_id} <- tenant(context),
              {:ok, kinds} <- list_kinds(input.arguments[:kind]) do
+          kinds = Enum.filter(kinds, &(feature_on(tenant_id, &1) == :ok))
+
           sessions =
             tenant_id
             |> Sessions.list()
@@ -109,7 +111,8 @@ defmodule Alternera.Mcp.EditingTools do
 
       run fn input, context ->
         with {:ok, tenant_id} <- tenant(context),
-             {:ok, kind} <- check_kind(input.arguments[:kind]) do
+             {:ok, kind} <- check_kind(input.arguments[:kind]),
+             :ok <- feature_on(tenant_id, kind) do
           join(tenant_id, kind, context.actor, input.arguments)
         else
           {:error, message} -> {:error, message}
@@ -944,6 +947,15 @@ defmodule Alternera.Mcp.EditingTools do
       {:error,
        ~s|Unsupported kind #{inspect(kind)}; "pipeline", "test" or "api_definition" | <>
          "can be edited together"}
+
+  # The tools stay while either feature is on, so each kind is asked.
+  defp feature_on(tenant_id, kind) do
+    feature = if kind == :test, do: :tests, else: :pipelines
+
+    if Alternera.TenantFeatures.off?(tenant_id, feature),
+      do: {:error, "#{Alternera.TenantFeatures.get(feature).name} is turned off for this tenant"},
+      else: :ok
+  end
 
   defp list_kinds(nil), do: {:ok, [:pipeline, :test, :api_definition]}
 

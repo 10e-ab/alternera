@@ -1069,6 +1069,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/reverse_sites_tab.html.heex"
     ),
     tab.(
+      :tenant_features,
+      @tenant_bar,
+      "features",
+      "/tenants/:id?tenants_tab=features",
+      :features,
+      "tenant_show/features_tab.html.heex"
+    ),
+    tab.(
       :tenant_environments,
       @tenant_bar,
       "environments",
@@ -1424,6 +1432,8 @@ defmodule AlterneraWeb.UserDocs.Coverage do
     {{:page, AlterneraWeb.SignInLive}, "sign-in is not a feature to document"},
     {{:page, AlterneraWeb.SetupLive}, "first-run setup is a one-time wizard"},
     {{:page, AlterneraWeb.ChangePasswordLive}, "reached from the sign-in flow"},
+    {{:page, AlterneraWeb.TurnedOffLive},
+     "stands in for a page of a feature that is off; tenant-settings.md describes Features"},
     {{:page, AlterneraWeb.WelcomeLive}, "a guest's invitation link, part of signing in"},
     {{:page, AlterneraWeb.SignInLinkLive}, "a sign-in link by mail, part of signing in"},
     {{:page, AlterneraWeb.GuestLive.Home},
@@ -1440,6 +1450,8 @@ defmodule AlterneraWeb.UserDocs.Coverage do
      "a guest's own page: a guest cannot open the guide; people.md describes it"},
     {{:page, AlterneraWeb.GuestLive.Mail},
      "a guest's own page: a guest cannot open the guide; people.md describes it"},
+    {{:page, AlterneraWeb.GuestLive.TurnedOff},
+     "a guest's own page: a guest cannot open the guide"},
     {{:tab, @web <> "guest_live/request.ex", "decide"},
      "a guest's own page: a guest cannot open the guide"},
     {{:tab, @web <> "guest_live/request.ex", "request"},

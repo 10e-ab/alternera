@@ -261,6 +261,8 @@ defmodule Alternera.Workers.TestStalenessChecker do
     # Queue individual jobs for each tenant
     case Ash.read(Tenant, actor: Alternera.SystemActor.new()) do
       {:ok, tenants} ->
+        # None for a tenant that does not use Tests (`Alternera.TenantFeatures`).
+        tenants = Enum.reject(tenants, &("tests" in &1.features_off))
         jobs = Enum.map(tenants, fn tenant -> __MODULE__.new(%{tenant_id: tenant.id}) end)
 
         # Two defects lived here. The instance is supervised under Oban's

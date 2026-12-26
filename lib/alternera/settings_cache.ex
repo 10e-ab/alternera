@@ -590,6 +590,10 @@ defmodule Alternera.SettingsCache do
     # walk the restart-intensity ladder up to full application exit
     # (observed 2026-07-08). Instead: keep serving whatever survived in the
     # ETS table and retry on a short timer.
+    # A feature switched on another node applies here at once, not at the
+    # next refresh (`handle_info/2`). A test's own instance hears nothing.
+    if table == @default_table, do: Alternera.TenantFeatures.subscribe()
+
     tenant_count =
       if skip_initial_load do
         0
@@ -687,6 +691,35 @@ defmodule Alternera.SettingsCache do
         # normal refresh interval.
         schedule_refresh(@retry_refresh_ms)
         {:noreply, state}
+    end
+  end
+
+  # The node that switched the feature has the new setting before it
+  # announces it (`RefreshSettingsCache`), so only the others read the row.
+  def handle_info({:tenant_features_changed, tenant_id, id, on?}, %{table: table} = state) do
+    normalized_id = normalize_tenant_id(tenant_id)
+
+    held =
+      case :ets.lookup(table, {:settings, normalized_id}) do
+        [{_key, %{features_off: off}}] -> Atom.to_string(id) not in off
+        _unknown -> nil
+      end
+
+    if held != on?, do: reload_tenant(tenant_id, normalized_id, state)
+    {:noreply, state}
+  end
+
+  defp reload_tenant(tenant_id, normalized_id, %{table: table} = state) do
+    case Ash.get(Tenant, tenant_id, actor: Alternera.SystemActor.new()) do
+      {:ok, tenant} ->
+        settings = tenant_to_settings_map(tenant, state.certificate_lookup)
+        put_settings(table, normalized_id, settings, :features_changed)
+
+      {:error, reason} ->
+        Logger.error(
+          "Settings of tenant #{normalized_id} could not be read after a feature switch, " <>
+            "kept until the next refresh: #{inspect(reason)}"
+        )
     end
   end
 
@@ -892,6 +925,8 @@ defmodule Alternera.SettingsCache do
       # node that did not take the disabling write closes the tenant's
       # established connections.
       disabled: tenant.disabled == true,
+      # `Alternera.TenantFeatures.off?/2`, asked per request.
+      features_off: tenant.features_off || [],
       ignored_hosts: tenant.ignored_hosts || [],
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],

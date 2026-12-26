@@ -126,6 +126,8 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   stopped at its own memory limit has no status and is 500); for
   `pipelines_unavailable`, 503 (the proxy could not
   read the tenant's pipelines, and the client may retry); for
+  `pipelines_off`, 503 (the tenant turned Pipelines off and an access
+  check guards the request); for
   `forbidden`, 403 (a pipeline's access block refused the caller,
   `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
   when the pipeline failed itself (a script, a step's settings or result,
@@ -190,6 +192,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   defp keeps_status?(%Error{type: "memory_limit"}, status), do: status in [502, 503]
 
   defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
+  defp keeps_status?(%Error{type: "pipelines_off"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
   defp keeps_status?(%Error{type: "unauthenticated"}, status), do: status == 401
 
@@ -210,6 +213,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   def sentence("script_error", _status), do: "A pipeline script failed."
   def sentence("crashed", _status), do: "A pipeline step failed unexpectedly."
   def sentence("pipelines_unavailable", _status), do: "The pipelines could not be read."
+  def sentence("pipelines_off", _status), do: "This service is turned off."
   def sentence("forbidden", _status), do: "The caller may not use this resource."
   def sentence("unauthenticated", _status), do: "The caller must sign in to use this resource."
   def sentence("memory_limit", 503), do: "The proxy is busy; try again later."

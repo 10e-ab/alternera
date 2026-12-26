@@ -26,6 +26,7 @@ defmodule AlterneraWeb.HomeLive do
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.{Owners, Submissions}
   alias Alternera.Landscape.{Calls, Overview, People, Systems}
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -69,6 +70,11 @@ defmodule AlterneraWeb.HomeLive do
       )
       |> assign(:can_admin, can_admin)
       |> assign(:overview, :loading)
+      # A section of a feature the tenant turned off is left out.
+      |> assign(
+        :uses,
+        Map.new([:requests, :systems, :alerts], &{&1, not TenantFeatures.off?(tenant_id, &1)})
+      )
       |> load(params["person"])
 
     {:ok, socket}
@@ -96,12 +102,15 @@ defmodule AlterneraWeb.HomeLive do
           _ -> {Enum.find(people, &(&1.user_id == user.id)), false}
         end
 
-      mine = mine(person, systems)
+      mine = if socket.assigns.uses.systems, do: mine(person, systems), else: []
 
       socket
       |> assign(person: person, preview: preview, error: nil, systems: mine)
       |> assign(:waiting, waiting(tenant_id, user, person))
-      |> assign(:lately, lately(tenant_id, user, mine))
+      |> assign(
+        :lately,
+        lately(tenant_id, user, mine, &(socket.assigns.uses.requests or is_nil(&1.intake_id)))
+      )
       |> assign(:alerts, open_alerts(tenant_id, user, mine))
       |> read_overview(systems)
     else
@@ -144,6 +153,12 @@ defmodule AlterneraWeb.HomeLive do
   defp waiting(_tenant_id, _user, nil), do: []
 
   defp waiting(tenant_id, user, person) do
+    if TenantFeatures.off?(tenant_id, :requests),
+      do: [],
+      else: waiting_requests(tenant_id, user, person)
+  end
+
+  defp waiting_requests(tenant_id, user, person) do
     case Submissions.list(tenant_id, user, %{}) do
       {:ok, requests} ->
         requests
@@ -171,7 +186,8 @@ defmodule AlterneraWeb.HomeLive do
     end
   end
 
-  defp lately(tenant_id, user, mine) do
+  # `show?` leaves out what was said on requests while Requests is off.
+  defp lately(tenant_id, user, mine, show?) do
     since = DateTime.add(DateTime.utc_now(), -@lately_days * 86_400, :second)
 
     mine
@@ -180,6 +196,7 @@ defmodule AlterneraWeb.HomeLive do
         {:ok, messages} ->
           for message <- messages,
               DateTime.compare(message.said_at, since) == :gt,
+              show?.(message),
               do: {system, message}
 
         {:error, error} ->
@@ -192,7 +209,13 @@ defmodule AlterneraWeb.HomeLive do
     |> Enum.take(@lately_max)
   end
 
+  # nil while the tenant does not use Alerts: nobody watches the systems, so
+  # nothing is said of how they are.
   defp open_alerts(tenant_id, user, mine) do
+    if TenantFeatures.off?(tenant_id, :alerts), do: nil, else: alerts_on(tenant_id, user, mine)
+  end
+
+  defp alerts_on(tenant_id, user, mine) do
     ids = MapSet.new(mine, fn {system, _} -> system.id end)
 
     case Book.list(tenant_id, user, state: :open) do
@@ -248,12 +271,16 @@ defmodule AlterneraWeb.HomeLive do
   end
 
   @doc false
+  # `waiting` or `alerts` nil: not used by the tenant, and not mentioned.
   def lede(waiting, alerts, preview, person) do
-    count = length(waiting)
-    open = alerts |> Map.values() |> List.flatten() |> length()
     who = if preview, do: "#{person.name}", else: "you"
 
-    waiting_sentence(count, who) <> alerts_sentence(open, preview)
+    [
+      waiting && waiting_sentence(length(waiting), who),
+      alerts && alerts |> Map.values() |> List.flatten() |> length() |> alerts_sentence(preview)
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" ")
   end
 
   defp waiting_sentence(0, who), do: "Nothing is waiting for #{who}."
@@ -261,13 +288,13 @@ defmodule AlterneraWeb.HomeLive do
   defp waiting_sentence(n, who), do: "#{n} things are waiting for #{who}."
 
   defp alerts_sentence(0, preview),
-    do: " #{if preview, do: "Their", else: "Your"} systems are working normally."
+    do: "#{if preview, do: "Their", else: "Your"} systems are working normally."
 
   defp alerts_sentence(1, preview),
-    do: " One alert is open on #{if preview, do: "their", else: "your"} systems."
+    do: "One alert is open on #{if preview, do: "their", else: "your"} systems."
 
   defp alerts_sentence(n, preview),
-    do: " #{n} alerts are open on #{if preview, do: "their", else: "your"} systems."
+    do: "#{n} alerts are open on #{if preview, do: "their", else: "your"} systems."
 
   @doc false
   def part_label(part, false, _person), do: Map.fetch!(@parts, part)
@@ -319,10 +346,13 @@ defmodule AlterneraWeb.HomeLive do
   never "working normally" when at least 5% of at least 20 calls failed
   (the rule of the Systems page, `AlterneraWeb.SystemsLive.health/2`).
   """
-  def without_alerts(summary) do
-    case AlterneraWeb.SystemsLive.health(summary) do
-      {"warn", _words} -> "Many calls fail · no open alerts"
-      {_state, words} -> words <> " · no open alerts"
-    end
+  def without_alerts(summary, watched? \\ true) do
+    words =
+      case AlterneraWeb.SystemsLive.health(summary) do
+        {"warn", _words} -> "Many calls fail"
+        {_state, words} -> words
+      end
+
+    if watched?, do: words <> " · no open alerts", else: words
   end
 end

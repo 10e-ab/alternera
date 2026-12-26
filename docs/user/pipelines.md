@@ -695,6 +695,7 @@ its time. Each failure has a **type**:
 | `auth_failed` | an [Authorize](plugin-authorize.md) step, or a Request step with [Authorize](plugin-request.md#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |
 | `pipelines_unavailable` | not a step: the proxy could not read the tenant's pipelines and had none loaded yet, so it refused the request with 503 |
+| `pipelines_off` | not a step: [Pipelines is off](tenant-settings.md#features), and the pipeline or API checks access: refused with 503 |
 | any slug you choose | a [Fail](plugin-fail.md) step (`failed` when it names none) |
 
 What follows is the step's **On failure** (`on_error` in the stored
@@ -775,7 +776,7 @@ a [body limit](#body-size) and 502 for a response body over one; 503 for
 a request body the proxy had no room to hold, with a `Retry-After`
 header; 429 for
 `throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
-for `pipelines_unavailable`; for `validation`, a Validate JSON or Validate
+for `pipelines_unavailable` and `pipelines_off`; for `validation`, a Validate JSON or Validate
 API step's own status (400 on a request, 404 or 405 for a path or method
 the API definition lacks, 502 on a response). Every other error answers
 by who failed:

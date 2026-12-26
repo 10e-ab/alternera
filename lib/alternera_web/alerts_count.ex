@@ -18,6 +18,7 @@ defmodule AlterneraWeb.AlertsCount do
   import Phoenix.LiveView
 
   alias Alternera.Alerts.Book
+  alias Alternera.TenantFeatures
 
   def on_mount(:default, _params, _session, socket) do
     case tenant_id(socket) do
@@ -31,17 +32,22 @@ defmodule AlterneraWeb.AlertsCount do
 
         {:cont,
          socket
-         |> assign(:alerts_count, Book.unattended_count(tenant_id))
+         |> assign(:alerts_count, count(tenant_id))
          |> attach_hook(:alerts_count, :handle_info, &changed/2)}
     end
   end
 
   defp changed({:alert, _id}, socket) do
-    socket = assign(socket, :alerts_count, Book.unattended_count(tenant_id(socket)))
+    socket = assign(socket, :alerts_count, count(tenant_id(socket)))
     if socket.assigns[:handles_alert_messages], do: {:cont, socket}, else: {:halt, socket}
   end
 
   defp changed(_message, socket), do: {:cont, socket}
+
+  # None is read for a tenant that does not use Alerts: its header has no
+  # Alerts to put the count beside.
+  defp count(tenant_id),
+    do: if(TenantFeatures.off?(tenant_id, :alerts), do: 0, else: Book.unattended_count(tenant_id))
 
   defp tenant_id(socket) do
     case socket.assigns[:current_user] do

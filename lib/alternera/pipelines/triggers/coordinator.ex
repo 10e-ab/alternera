@@ -40,11 +40,13 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Repo
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
 
   @reconcile_ms 15_000
 
   # A node that joined is in the ring a moment later.
   @membership_settle_ms 2_000
+  @features_settle_ms 500
 
   @runners Alternera.Pipelines.Triggers.RunnerSupervisor
 
@@ -89,6 +91,7 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
   @impl true
   def init(_opts) do
     Phoenix.PubSub.subscribe(Alternera.PubSub, Triggers.topic())
+    TenantFeatures.subscribe()
     if Node.alive?(), do: :net_kernel.monitor_nodes(true)
     send(self(), :reconcile)
     {:ok, %{timer: nil}}
@@ -103,6 +106,14 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
 
   def handle_info({:triggers_changed, _tenant_id}, state) do
     send(self(), :reconcile)
+    {:noreply, state}
+  end
+
+  # Pipelines switched for a tenant (`TenantFeatures`): its triggers stop,
+  # or start again. After a moment, since this node's settings cache hears
+  # of a switch made on another node at the same time as this does.
+  def handle_info({:tenant_features_changed, _tenant_id, :pipelines, _on?}, state) do
+    Process.send_after(self(), :reconcile, @features_settle_ms)
     {:noreply, state}
   end
 
@@ -150,7 +161,10 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
          {:ok, environments} <- environment_ids(triggers) do
       members = Ring.members()
 
+      # None of a tenant whose Pipelines feature is off: a queue's messages
+      # wait in the queue, and a schedule's times pass.
       triggers
+      |> Enum.reject(&TenantFeatures.off?(&1.tenant_id, :pipelines))
       |> Enum.flat_map(fn trigger ->
         for environment_id <- Unit.environments(trigger),
             is_nil(environment_id) or MapSet.member?(environments, environment_id),

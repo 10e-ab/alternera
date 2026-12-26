@@ -30,6 +30,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.Proxy.SiteCache
   alias Alternera.SingleFlight
+  alias Alternera.TenantFeatures
   alias Alternera.TrafficRepo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -269,12 +270,20 @@ defmodule Alternera.Pipelines.Engine do
   # grant by a scope the client holds marks it (`:api_access`), and a
   # matched pipeline's own access block then steps aside
   # (`Pipelines.Access.allows?/2`).
+  #
+  # With the tenant's Pipelines feature off (`TenantFeatures`) no pipeline
+  # runs, and a request an access check would have decided on is refused
+  # (`apply_off/3`).
   defp apply_served(request, tenant_id, opts) do
     served = Pipelines.EnvironmentReleases.served(request)
+    off? = TenantFeatures.off?(tenant_id, :pipelines)
 
     case api_access(request, tenant_id, served) do
       {:refuse, error} ->
         refuse_before_pipelines(request, error)
+
+      request when off? ->
+        apply_off(request, tenant_id, served)
 
       request ->
         case served do
@@ -288,6 +297,93 @@ defmodule Alternera.Pipelines.Engine do
             apply_environment(request, tenant_id, environment_id, opts)
         end
     end
+  end
+
+  # Pipelines are off for the tenant: the request goes on as it came, with
+  # none run. One that an access check guards is refused (503), whoever
+  # sends it: the check is part of what is off, and letting the request
+  # past it would open what it protects. That is a request an API that
+  # checks access granted (`:api_access`), and one whose matched pipelines
+  # include one with an access block.
+  #
+  # No step runs, so nothing here asks for the decision's own process
+  # (`steps_possible!/1`) and no body is read: a body condition of a
+  # guarded pipeline, assumed to hold (`Pipelines.BodyMatch`), refuses.
+  defp apply_off(%{api_access: api} = request, _tenant_id, _served) when is_binary(api),
+    do: refuse_before_pipelines(request, pipelines_off())
+
+  defp apply_off(request, tenant_id, served) do
+    start_time = System.monotonic_time(:microsecond)
+
+    case served_list(tenant_id, served) do
+      {:ok, pipelines} ->
+        if guarded?(pipelines, request),
+          do: refuse_before_pipelines(request, pipelines_off()),
+          else: {:ok, untouched(request, System.monotonic_time(:microsecond) - start_time), []}
+
+      # Whether one is guarded is not known, so none is let through.
+      :unread ->
+        refuse_unread(request, tenant_id, start_time)
+    end
+  end
+
+  defp pipelines_off do
+    Error.new(
+      "pipelines_off",
+      "the tenant's Pipelines feature is turned off, and an access check guards this request",
+      status: 503
+    )
+  end
+
+  # In the order the cascade enters them: a matched pipeline whose flow has
+  # no Continue ends it, so a guarded one below it was never reached, unless
+  # the body decides whether it matched. A
+  # Continue's own changes to the request are not made here, so a guarded
+  # pipeline that only the changed request would match is not found.
+  defp guarded?(pipelines, request) do
+    if Enum.any?(pipelines, &Pipelines.Access.restricted?/1) do
+      request = request |> ClientGroups.stamp() |> Map.put(:body_match, :assumed)
+      target = Pipelines.Matcher.request_target(request)
+
+      pipelines
+      |> Enum.sort_by(& &1.priority)
+      |> Enum.reduce_while(false, fn pipeline, _guarded? ->
+        cond do
+          not Pipelines.Matcher.matches?(pipeline, request, target) -> {:cont, false}
+          Pipelines.Access.restricted?(pipeline) -> {:halt, true}
+          Pipelines.BodyMatch.body_conditions?(pipeline) -> {:cont, false}
+          Pipelines.AllowedMethods.continue?(pipeline) -> {:cont, false}
+          true -> {:halt, false}
+        end
+      end)
+    else
+      false
+    end
+  end
+
+  # The enabled pipelines the request's environment serves.
+  defp served_list(tenant_id, :default), do: read_tenant_pipelines(tenant_id)
+
+  defp served_list(tenant_id, :saves) do
+    with :error <- saved_set(tenant_id), do: :unread
+  end
+
+  defp served_list(tenant_id, {:releases, environment_id}) do
+    case environment_set(tenant_id, environment_id) do
+      {:ok, :default} -> read_tenant_pipelines(tenant_id)
+      {:ok, %{pipelines: prepared}} -> {:ok, prepared}
+      :error -> :unread
+    end
+  end
+
+  # What the engine hands back for a request no pipeline ran for.
+  defp untouched(request, evaluation_time) do
+    Map.merge(request, %{
+      compiled_pipelines_version: nil,
+      pipeline_evaluation_time_us: evaluation_time,
+      pipeline_evaluation_mode: :no_host_pipelines,
+      record_execution: true
+    })
   end
 
   # The request as the APIs that check access let it through (marked with
