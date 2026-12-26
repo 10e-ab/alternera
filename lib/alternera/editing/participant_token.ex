@@ -78,5 +78,6 @@ defmodule Alternera.Editing.ParticipantToken do
   defp kind("pipeline"), do: {:ok, :pipeline}
   defp kind("test"), do: {:ok, :test}
   defp kind("api_definition"), do: {:ok, :api_definition}
+  defp kind("request_draft"), do: {:ok, :request_draft}
   defp kind(_kind), do: :error
 end

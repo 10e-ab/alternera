@@ -117,7 +117,9 @@ defmodule AlterneraWeb.SystemsLive.Components do
   @doc "A path with the tenant query (and `params`) kept."
   def href(tenant_query, base, params \\ %{}) do
     query = Map.merge(tenant_query, params)
-    if query == %{}, do: base, else: base <> "?" <> URI.encode_query(query)
+    # A flow's path can come with a query of its own.
+    joint = if String.contains?(base, "?"), do: "&", else: "?"
+    if query == %{}, do: base, else: base <> joint <> URI.encode_query(query)
   end
 
   # ── labels and colours ──────────────────────────────────────────────

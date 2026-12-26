@@ -337,9 +337,11 @@ defmodule Alternera.Intakes.Intake do
 
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
+      change Changes.RefuseBuiltWithDraft
       change Changes.StampBuilt
       change Changes.LandInSpec
       change {Changes.RecordEvent, kind: :status}
+      change Changes.AnnounceDrafts
       change Changes.MailPeople
     end
 

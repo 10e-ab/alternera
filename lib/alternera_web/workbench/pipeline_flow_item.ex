@@ -62,6 +62,11 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   revision (`FlowState.read_revision/5`), read only: a tab of its own,
   keyed with the revision, beside the pipeline's current flow.
 
+  `"<pipeline id>?request_draft=<request id>"` opens the draft that request
+  holds of the pipeline (`PipelinesLive.FlowRequestDraft`): a tab of its own,
+  beside the pipeline's current flow, `pipeline_tab=tests` on its Tests. It
+  closes when the draft is discarded.
+
   `"<pipeline id>?compare=<a>,<b>"`, the release comparison's Open on
   canvas (`ReleaseCompareItem`), opens History comparing the two revisions
   (`FlowHistory.toggle_compare/3`); a tab already open does so when next
@@ -89,6 +94,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
@@ -119,7 +125,10 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   def valid_id?(id) do
     {uuid, exchange, revision} = split_id(id)
-    uuid?(uuid) and (is_nil(exchange) or uuid?(exchange)) and revision != :invalid
+    request_id = request_draft(id)
+
+    uuid?(uuid) and (is_nil(exchange) or uuid?(exchange)) and revision != :invalid and
+      (is_nil(request_id) or uuid?(request_id))
   end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
@@ -139,6 +148,11 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
         {uuid, nil, nil}
     end
   end
+
+  # The request whose draft of the pipeline the tab shows.
+  defp request_draft(id), do: id_query(id)["request_draft"]
+
+  defp tests?(id), do: id_query(id)["pipeline_tab"] == "tests"
 
   defp edit?(id), do: id_query(id)["edit"] == "true"
 
@@ -210,7 +224,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   def load(id, %{current_user: user, tenant_id: tenant_id} = ctx) do
     {uuid, exchange, revision} = split_id(id)
-    opts = [exchange: exchange]
+    opts = [exchange: exchange, request_draft: request_draft(id)]
 
     read =
       if is_integer(revision),
@@ -234,6 +248,9 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
       {:error, :not_found} ->
         {:error, "not readable in tenant #{tenant_id}"}
 
+      {:error, :no_draft} ->
+        {:error, "the request holds no draft of the pipeline"}
+
       {:error, error} ->
         {:error, error}
     end
@@ -251,6 +268,9 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
       history?(id) ->
         state |> FlowEditing.settle(user) |> FlowState.show_details_tab("history", user)
+
+      tests?(id) ->
+        state |> FlowEditing.settle(user) |> FlowState.show_details_tab("tests", user)
 
       pinned ->
         FlowEditing.settle(state, user)
@@ -304,13 +324,14 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   # exchange it previews is not part of its key.
   @impl AlterneraWeb.Workbench.Item
   def key(%{pipeline: pipeline} = state),
-    do: "pipeline-flow:#{pipeline.id}" <> revision_suffix(earlier_revision(state))
+    do: "pipeline-flow:#{pipeline.id}" <> version_suffix(state)
 
   @impl AlterneraWeb.Workbench.Item
   def storage_key(%{pipeline: pipeline, opened_exchange_id: exchange} = state),
     do:
       FlowComponents.workbench_key(to_string(pipeline.id), exchange,
-        revision: earlier_revision(state)
+        revision: earlier_revision(state),
+        request_draft: FlowRequestDraft.request_id(state)
       )
 
   # A new pipeline asked for again with the same seed is the tab already
@@ -331,7 +352,8 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   def open_key(id, tabs, _tenant_id) do
     {uuid, _exchange, revision} = split_id(id)
     revision = if is_integer(revision), do: revision
-    keys = ["pipeline-flow:" <> uuid <> revision_suffix(revision)]
+    request_id = if revision, do: nil, else: request_draft(id)
+    keys = ["pipeline-flow:" <> uuid <> revision_suffix(revision) <> draft_suffix(request_id)]
     # A revision that is the current one is drawn in the pipeline's tab.
     keys = if revision, do: keys ++ [current_key(uuid, revision, tabs)], else: keys
     Enum.find(keys, fn key -> key && Enum.any?(tabs, &(&1.key == key)) end)
@@ -361,6 +383,14 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   defp drawn_earlier_revision(_state), do: nil
 
+  defp version_suffix(state),
+    do:
+      revision_suffix(earlier_revision(state)) <>
+        draft_suffix(FlowRequestDraft.request_id(state))
+
+  defp draft_suffix(request_id) when is_binary(request_id), do: "?request_draft=" <> request_id
+  defp draft_suffix(_none), do: ""
+
   defp revision_suffix(revision) when is_integer(revision), do: "?revision=#{revision}"
   defp revision_suffix(_none), do: ""
 
@@ -376,6 +406,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
     cond do
       executions?(id) -> Map.put(state, :tab_asked, "executions")
       history?(id) -> Map.put(state, :tab_asked, "history")
+      tests?(id) -> Map.put(state, :tab_asked, "tests")
       edit?(id) -> Map.put(state, :edit_asked?, true)
       true -> state
     end
@@ -383,9 +414,10 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   @impl AlterneraWeb.Workbench.Item
   def title(%{pipeline: pipeline} = state) do
-    case earlier_revision(state) do
-      nil -> "Flow · " <> (pipeline.name || "New pipeline")
-      revision -> "Flow · #{pipeline.name} (revision #{revision})"
+    case {FlowRequestDraft.of(state), earlier_revision(state)} do
+      {%{request: request}, _none} -> "Draft · #{pipeline.name} (#{request.title})"
+      {nil, nil} -> "Flow · " <> (pipeline.name || "New pipeline")
+      {nil, revision} -> "Flow · #{pipeline.name} (revision #{revision})"
     end
   end
 
@@ -439,6 +471,25 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
       to_string(id) not in FlowState.pipeline_ids(state) -> :unhandled
       ctx.shown? -> {:ok, FlowState.follow_saved(state, id, meta, ctx.current_user), []}
       true -> {:ok, state, []}
+    end
+  end
+
+  # A request's draft saved, taken or discarded: the switcher and the group
+  # of its tests, or the draft shown (`FlowState.follow_request_draft/3`).
+  # Not drawn, the tab is read again when shown, but closes at once when its
+  # draft is gone.
+  def handle_info({event, _tenant_id, _id, _meta} = message, %{state: state}, ctx)
+      when event in [:request_draft_changed, :request_draft_deleted] do
+    if ctx.shown? or event == :request_draft_deleted do
+      case FlowState.follow_request_draft(state, message, ctx.current_user) do
+        {:ok, state} ->
+          {:ok, state, []}
+
+        :gone ->
+          {:ok, state, [:close, {:notify, :success, FlowRequestDraft.gone_message(state)}]}
+      end
+    else
+      {:ok, state, []}
     end
   end
 
@@ -702,9 +753,12 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
 
   def draft(_tab), do: nil
 
-  # A saved pipeline as it is now: not a new one, nor an earlier revision.
+  # A saved pipeline as it is now: not a new one, nor an earlier revision,
+  # nor a request's draft, which no other flow's preview runs.
   defp saved_current?(state),
-    do: not FlowState.new?(state) and is_nil(earlier_revision(state))
+    do:
+      not FlowState.new?(state) and is_nil(earlier_revision(state)) and
+        not FlowRequestDraft.draft?(state)
 
   # Each as `%{name, pipeline, role}`: `:wrapper` for a pipeline the
   # preview runs on the way out (`outer_ids`, what `PreviewInputs` read off

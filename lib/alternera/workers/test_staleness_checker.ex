@@ -436,7 +436,9 @@ defmodule Alternera.Workers.TestStalenessChecker do
       |> Ash.Query.filter(
         is_nil(last_staleness_check_at) or last_staleness_check_at < ^cutoff_time
       )
-      |> Ash.Query.filter(pipeline_test.enabled == true)
+      |> Ash.Query.filter(
+        pipeline_test.enabled == true and is_nil(pipeline_test.request_draft_id)
+      )
       |> Ash.Query.select([:id])
 
     case Ash.read(query, tenant: tenant.id, actor: Alternera.SystemActor.new()) do

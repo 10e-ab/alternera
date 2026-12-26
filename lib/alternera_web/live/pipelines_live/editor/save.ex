@@ -197,6 +197,19 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
     end
   end
 
+  # A request's draft is saved by its editing session alone: written here, it
+  # would be the live pipeline that changed.
+  def save_pipeline(
+        %{assigns: %{given_pipeline: %{__metadata__: %{request_draft: %{}}}}} = socket,
+        _id,
+        _pipeline_params
+      ) do
+    Editor.log(:error, "PipelinesLive.Editor: a request's draft not saved: it has no session")
+
+    {:noreply,
+     assign_save_error(socket, "The draft did not open for editing. Load the page again.")}
+  end
+
   def save_pipeline(socket, _id, pipeline_params) do
     params = prepare_params(pipeline_params, socket.assigns.tenant_id)
     sections = params["sections"] || %{}

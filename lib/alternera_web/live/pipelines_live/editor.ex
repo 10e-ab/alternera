@@ -91,6 +91,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   alias AlterneraWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraWeb.PipelinesLive.Editor.TextMode
   alias AlterneraWeb.PipelinesLive.EditorTree
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.LoopPipeline
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.PreviewPanel
@@ -642,6 +643,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   defp assign_dom_prefix(socket) do
     socket = assign_new(socket, :dom_prefix, fn -> "" end)
     assign(socket, :editing_scope, socket.assigns.dom_prefix <> "pipeline-editor-form")
+  end
+
+  defp make_loop_pipeline(
+         %{assigns: %{given_pipeline: %{__metadata__: %{request_draft: %{}}}}} = socket,
+         _node
+       ) do
+    Logger.warning("PipelinesLive.Editor: Make it a pipeline refused in a request's draft")
+    NotificationHelpers.notify_error(socket, FlowRequestDraft.refusal("Make it a pipeline"))
   end
 
   defp make_loop_pipeline(socket, node) do
@@ -1640,7 +1649,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                       run={
                         %{
                           read_only: @read_only,
-                          can_run: is_binary(@pipeline.id) and is_binary(@preview_exchange_id),
+                          can_run: Events.can_run?(assigns),
                           can_call: is_binary(@preview_exchange_id),
                           running: @running,
                           run_error: @run_error,
@@ -1702,7 +1711,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
             current_user={@current_user}
             myself={@myself}
             dom_prefix={@dom_prefix}
-            can_save_test={@can_create_test && @pipeline.id != nil && is_nil(@preview_copy_at)}
+            can_save_test={
+              @can_create_test && @pipeline.id != nil && is_nil(@preview_copy_at) &&
+                not FlowRequestDraft.draft?(@given_pipeline)
+            }
           />
         </div>
 

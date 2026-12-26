@@ -443,6 +443,15 @@ change broke it. A run of a pipeline with no saved version reads
 licensed, a row also names who saved that version; the flow's
 **History** tab shows what that version changed.
 
+## Tests for an open request
+
+A test written in a request's [draft of a
+pipeline](pipelines.md#tests-in-a-requests-draft) belongs to that
+request. It runs on the request's drafts, never with the pipeline's own
+tests: not on a save of the pipeline, not on a schedule and not over the
+API. The pipeline's **Tests** in the flow list such tests under **For
+open requests**. A request's scenarios can name them as their proof.
+
 ## Schedules
 
 A schedule runs a pipeline's tests, or a tree group's, unattended, as a

@@ -10,7 +10,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   The enabled tests run as the editor's **Run all** runs them
   (`PipelineTests.run/3`): against the user's draft when the flow draws
   one (the draft in place of the saved pipeline among the tenant's), else
-  against the saved pipelines; dry, nothing stored. A run goes off the
+  against the saved pipelines; dry, nothing stored. On a request's draft
+  (`FlowRequestDraft`) they run on that request's drafts, the pipeline's own
+  tests beside those the draft holds. A run goes off the
   host's process (`take_run/1` hands the host a function for
   `start_async(:flow_tests, …)`, `ran/2` takes its result): the page and
   the Workbench tab each start it. The tests run when Tests is shown and
@@ -45,6 +47,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.PipelinesLive.FlowExecutions
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
@@ -136,15 +139,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   """
   @spec refresh_counts(FlowState.t()) :: FlowState.t()
   def refresh_counts(%{tests: %{list: [_ | _] = list} = tests} = state) do
-    %{pipeline: pipeline, tenant_id: tenant_id} = state
+    tenant_id = state.tenant_id
 
     tests =
       Map.merge(tests, %{
         updates: PipelineTests.update_counts(Enum.map(list, &to_string(&1.id)), tenant_id),
-        saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id)
+        saved: latest_results(state)
       })
 
-    %{state | tests: tests}
+    %{state | tests: live_only(tests, state)}
   end
 
   def refresh_counts(state), do: state
@@ -174,9 +177,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
     before = Map.get(state, :tests) || %{}
 
     {list, error} =
-      case PipelineTest.list_for_pipeline(pipeline.id, actor: user, tenant: tenant_id) do
+      case read_tests(state, user) do
         {:ok, tests} ->
-          {Enum.sort_by(tests, &{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id}), nil}
+          {Enum.sort_by(tests, &order(state, &1)), nil}
 
         {:error, error} ->
           Logger.error(
@@ -194,7 +197,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
       | tests:
           %{
             list: list,
-            saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id),
+            saved: latest_results(state),
+            # The tests open requests hold for this pipeline.
+            requests: request_tests(state, user),
             results: Map.get(before, :results, %{}),
             running?: Map.get(before, :running?, false),
             selected: selected,
@@ -219,10 +224,103 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
               memberships
             )
           )
+          |> live_only(state)
     }
     |> clamp_page()
     |> view_picked()
   end
+
+  # The schedule and the staleness updates are the pipeline's: not on a
+  # request's draft. A closed request's tests are read only, as its draft is.
+  defp live_only(tests, state) do
+    if FlowRequestDraft.draft?(state) do
+      Map.merge(tests, %{
+        schedule: nil,
+        updates: %{},
+        staleness?: false,
+        can_write?: Map.get(tests, :can_write?, false) and FlowRequestDraft.open?(state)
+      })
+    else
+      tests
+    end
+  end
+
+  # The pipeline's tests; on a request's draft those the draft holds too.
+  defp read_tests(%{pipeline: pipeline, tenant_id: tenant_id} = state, user) do
+    opts = [actor: user, tenant: tenant_id]
+
+    with {:ok, tests} <- PipelineTest.list_for_pipeline(pipeline.id, opts) do
+      case FlowRequestDraft.row(state) do
+        nil ->
+          {:ok, tests}
+
+        draft ->
+          with {:ok, held} <- PipelineTest.list_for_requests(pipeline.id, opts),
+               do: {:ok, Enum.filter(held, &(&1.request_draft_id == draft.id)) ++ tests}
+      end
+    end
+  end
+
+  # Oldest first, a request's own before the pipeline's.
+  defp order(state, test),
+    do: {not own?(state, test), DateTime.to_unix(test.inserted_at, :microsecond), test.id}
+
+  defp latest_results(%{pipeline: pipeline, tenant_id: tenant_id} = state) do
+    draft = FlowRequestDraft.row(state)
+    PipelineTests.latest_results([to_string(pipeline.id)], tenant_id, draft && draft.id)
+  end
+
+  @doc """
+  Whether `test` is the shown flow's to change: any of the pipeline's on
+  the pipeline, and on a request's draft those the draft holds. The
+  pipeline's own run there too, but are changed on the pipeline.
+  """
+  @spec own?(FlowState.t(), PipelineTest.t()) :: boolean()
+  def own?(state, test) do
+    case FlowRequestDraft.row(state) do
+      nil -> true
+      draft -> test.request_draft_id == draft.id
+    end
+  end
+
+  # The tests the open requests' drafts of this pipeline hold, each with its
+  # last stored result, by request; none on a draft, which lists its own.
+  defp request_tests(%{versions: %{drafts: [_ | _] = drafts}} = state, user) do
+    %{pipeline: pipeline, tenant_id: tenant_id} = state
+
+    with false <- FlowRequestDraft.draft?(state),
+         {:ok, tests} <-
+           PipelineTest.list_for_requests(pipeline.id, actor: user, tenant: tenant_id) do
+      by_draft = Enum.group_by(tests, & &1.request_draft_id)
+
+      for %{draft: %{id: id}, request: request} <- drafts, held = by_draft[id] do
+        results = PipelineTests.latest_results([to_string(pipeline.id)], tenant_id, id)
+        %{request: request, tests: Enum.map(held, &{&1, results[&1.id]})}
+      end
+    else
+      true ->
+        []
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the requests' tests of #{pipeline.id} were not read: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp request_tests(_state, _user), do: []
+
+  @doc """
+  The requests' tests read again, after a request's draft changed; nothing
+  while Tests was not read yet.
+  """
+  @spec refresh_requests(FlowState.t(), term()) :: FlowState.t()
+  def refresh_requests(%{tests: %{} = tests} = state, user),
+    do: %{state | tests: Map.put(tests, :requests, request_tests(state, user))}
+
+  def refresh_requests(state, _user), do: state
 
   # One test is always picked: the one held, the next one after it when it
   # was deleted (the last when it was the last), else the first on the page.
@@ -314,18 +412,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
       generation = tests.generation + 1
       tenant_id = state.tenant_id
       draft = draft_pipeline(state)
+      request_draft = FlowRequestDraft.row(state)
 
       fun = fn ->
         opts =
-          case draft do
-            nil ->
+          case {draft, request_draft} do
+            {nil, nil} ->
               []
 
-            draft ->
-              [
-                pipelines:
-                  TestsPanel.draft_pipelines(PipelineTests.tenant_pipelines(tenant_id), draft)
-              ]
+            {nil, request_draft} ->
+              [pipelines: PipelineTests.tenant_pipelines(tenant_id, request_draft)]
+
+            {draft, request_draft} ->
+              pipelines = PipelineTests.tenant_pipelines(tenant_id, request_draft)
+              [pipelines: TestsPanel.draft_pipelines(pipelines, draft)]
           end
 
         {generation, Map.new(enabled, &{&1.id, PipelineTests.run(&1, tenant_id, opts)})}
@@ -346,7 +446,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   def draft_pipeline(_state), do: nil
 
   # What the tests ran against: the pipeline as drawn.
-  defp fingerprint(state), do: :erlang.phash2({state.draft != nil, state.drawn_from})
+  defp fingerprint(state) do
+    draft = FlowRequestDraft.row(state)
+    :erlang.phash2({state.draft != nil, state.drawn_from, draft && draft.updated_at})
+  end
 
   @doc "The `:flow_tests` run's result, from the host's `handle_async/3`."
   @spec ran(FlowState.t(), {:ok, {integer(), map()}} | {:exit, term()}) :: FlowState.t()

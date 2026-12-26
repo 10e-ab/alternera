@@ -149,6 +149,7 @@ defmodule AlterneraWeb.WorkbenchLive do
 
   alias Alternera.Assistant.ConversationServer
   alias Alternera.Pipelines.ApiDefinitions
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.Triggers
   alias Alternera.TenantFeatures
@@ -1412,6 +1413,8 @@ defmodule AlterneraWeb.WorkbenchLive do
        when elem(message, 0) in [
               :pipeline_changed,
               :pipelines_deleted,
+              :request_draft_changed,
+              :request_draft_deleted,
               :triggers_changed,
               :pipeline_schemas_changed,
               :api_definitions_changed,
@@ -2208,6 +2211,7 @@ defmodule AlterneraWeb.WorkbenchLive do
   defp follow_pipelines(old, new) do
     if old do
       Phoenix.PubSub.unsubscribe(Alternera.PubSub, "pipelines:#{old}")
+      Phoenix.PubSub.unsubscribe(Alternera.PubSub, RequestDraft.topic(old))
       Phoenix.PubSub.unsubscribe(Alternera.PubSub, Triggers.tenant_topic(old))
       Phoenix.PubSub.unsubscribe(Alternera.PubSub, SchemaRegistry.topic(old))
       Phoenix.PubSub.unsubscribe(Alternera.PubSub, ApiDefinitions.topic(old))
@@ -2216,6 +2220,7 @@ defmodule AlterneraWeb.WorkbenchLive do
 
     if new do
       Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:#{new}")
+      Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(new))
       Phoenix.PubSub.subscribe(Alternera.PubSub, Triggers.tenant_topic(new))
       Phoenix.PubSub.subscribe(Alternera.PubSub, SchemaRegistry.topic(new))
       Phoenix.PubSub.subscribe(Alternera.PubSub, ApiDefinitions.topic(new))

@@ -62,7 +62,9 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   the owner replaced by its unsaved draft when a pipeline editor tab of the
   owner is drawn in the Workbench and has one (`sync_owner_drafts/2`, which
   the Workbench calls where it settles the pipeline tabs' called drafts).
-  The Last run panel says which it ran against.
+  The Last run panel says which it ran against. A test that belongs to a
+  request's draft (`request_draft`) runs on that request's drafts instead,
+  and a new one saved with it belongs to it.
 
   ## State
 
@@ -81,8 +83,10 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   require Logger
 
   alias Alternera.DataMasker
+  alias Alternera.Intakes.Drafts
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestDraft
   alias Alternera.Testing.PipelineTests
@@ -108,17 +112,22 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   def own_heading?, do: true
 
   @impl Workbench.Item
-  def valid_id?("new?" <> query), do: query |> owner_param() |> uuid?()
+  def valid_id?("new?" <> query) do
+    draft_id = draft_param(query)
+    query |> owner_param() |> uuid?() and (is_nil(draft_id) or uuid?(draft_id))
+  end
+
   def valid_id?("new:" <> uuid), do: uuid?(uuid)
   def valid_id?(id), do: uuid?(id)
 
   defp uuid?(id), do: is_binary(id) and match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   defp owner_param(query), do: URI.decode_query(query)["pipeline"]
+  defp draft_param(query), do: URI.decode_query(query)["request_draft"]
 
   @impl Workbench.Item
   def load("new?" <> query, %{current_user: user, tenant_id: tenant_id}) do
-    access = access(user, tenant_id)
+    access = access(user, tenant_id, nil)
 
     cond do
       not access.can_write ->
@@ -135,9 +144,16 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
         {:error, "the user sees recorded values masked, so may not write tests"}
 
       true ->
-        with {:ok, owner} <- read_owner(owner_param(query), user, tenant_id) do
+        with {:ok, row} <- read_draft(draft_param(query), user, tenant_id),
+             :ok <-
+               if(row == nil or Drafts.open?(row),
+                 do: :ok,
+                 else: {:error, "the request is closed"}
+               ),
+             {:ok, owner} <- read_owner(owner_param(query), row, user, tenant_id) do
           draft = PipelineTestDraft.new(owner)
-          {:ok, state(nil, owner, "new:" <> Ecto.UUID.generate(), draft, access)}
+          state = state(nil, owner, "new:" <> Ecto.UUID.generate(), draft, access)
+          {:ok, %{state | request_draft: row}}
         end
     end
   end
@@ -147,13 +163,14 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   def load("new:" <> _uuid, _ctx), do: {:error, "a new test's draft is not kept"}
 
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    access = access(user, tenant_id)
-
     with {:ok, test} <- read_test(id, user, tenant_id),
-         {:ok, owner} <- read_owner(to_string(test.pipeline_id), user, tenant_id) do
+         {:ok, row} <- read_draft(test.request_draft_id, user, tenant_id),
+         {:ok, owner} <- read_owner(to_string(test.pipeline_id), row, user, tenant_id) do
+      access = access(user, tenant_id, row)
       scope = MaskingAccess.scope(user, tenant_id)
       shown = if access.masked, do: shown_test(test, tenant_id, scope), else: test
-      {:ok, state(test, owner, nil, PipelineTestDraft.from_test(shown), access)}
+      state = state(test, owner, nil, PipelineTestDraft.from_test(shown), access)
+      {:ok, %{state | request_draft: row}}
     end
   end
 
@@ -174,10 +191,33 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   end
 
   defp read_test(id, user, tenant_id) do
-    case Ash.get(PipelineTest, id, tenant: tenant_id, actor: user, load: [:stubs]) do
+    case Ash.get(PipelineTest, id,
+           action: :any,
+           tenant: tenant_id,
+           actor: user,
+           load: [:stubs]
+         ) do
       {:ok, test} -> {:ok, test}
       {:error, error} -> {:error, "test not readable in tenant #{tenant_id} (#{inspect(error)})"}
     end
+  end
+
+  # The request's draft a test belongs to: it runs on it, and its owner is
+  # drawn as it.
+  defp read_draft(nil, _user, _tenant_id), do: {:ok, nil}
+
+  defp read_draft(id, user, tenant_id) do
+    case Ash.get(RequestDraft, id, tenant: tenant_id, actor: user) do
+      {:ok, draft} -> {:ok, draft}
+      {:error, error} -> {:error, "request draft #{id} not readable (#{inspect(error)})"}
+    end
+  end
+
+  defp read_owner(id, nil, user, tenant_id), do: read_owner(id, user, tenant_id)
+
+  defp read_owner(id, row, user, tenant_id) do
+    with {:ok, pipeline} <- read_owner(id, user, tenant_id),
+         do: {:ok, RequestDraft.pipeline(row, pipeline)}
   end
 
   defp read_owner(id, user, tenant_id) when is_binary(id) do
@@ -192,9 +232,12 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
 
   defp read_owner(id, _user, _tenant_id), do: {:error, "no pipeline (#{inspect(id)})"}
 
-  defp access(user, tenant_id) do
+  # The tests of a closed request are shown, not changed.
+  defp access(user, tenant_id, row) do
     %{
-      can_write: TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)),
+      can_write:
+        TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)) and
+          (row == nil or Drafts.open?(row)),
       masked: MaskingAccess.scope(user, tenant_id) != :unmasked
     }
   end
@@ -232,6 +275,8 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
     %{
       test: test,
       owner: owner,
+      # The request's draft it belongs to (`Pipelines.RequestDraft`), or nil.
+      request_draft: nil,
       new_id: new_id,
       draft: draft,
       loaded: draft,
@@ -255,19 +300,32 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   def key(%{new_id: new_id}), do: "pipeline-test:" <> new_id
 
   @impl Workbench.Item
-  def storage_key(%{test: nil, owner: owner}),
-    do: "pipeline-test:new?" <> URI.encode_query(%{"pipeline" => to_string(owner.id)})
+  def storage_key(%{test: nil, owner: owner} = state),
+    do: "pipeline-test:new?" <> new_query(owner.id, state.request_draft)
 
   def storage_key(state), do: key(state)
+
+  @doc "The query of a new test's id: its pipeline, and the request's draft it is for."
+  @spec new_query(term(), RequestDraft.t() | nil) :: String.t()
+  def new_query(pipeline_id, nil),
+    do: URI.encode_query(%{"pipeline" => to_string(pipeline_id)})
+
+  def new_query(pipeline_id, draft) do
+    URI.encode_query(%{
+      "pipeline" => to_string(pipeline_id),
+      "request_draft" => to_string(draft.id)
+    })
+  end
 
   # A new test asked for again for the same pipeline is the tab already open.
   @impl Workbench.Item
   def open_key("new?" <> query, tabs) do
     owner_id = owner_param(query)
+    draft_id = draft_param(query)
 
     Enum.find_value(tabs, fn
-      %{type: __MODULE__, key: key, state: %{test: nil, owner: %{id: id}}} ->
-        if to_string(id) == owner_id, do: key
+      %{type: __MODULE__, key: key, state: %{test: nil, owner: %{id: id}} = state} ->
+        if to_string(id) == owner_id and draft_id(state) == draft_id, do: key
 
       _other ->
         nil
@@ -275,6 +333,9 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   end
 
   def open_key(_id, _tabs), do: nil
+
+  defp draft_id(%{request_draft: %{id: id}}), do: to_string(id)
+  defp draft_id(_state), do: nil
 
   @impl Workbench.Item
   def title(%{test: %PipelineTest{name: name}}), do: "Test · #{name}"
@@ -361,7 +422,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   """
   @spec changed_since?(PipelineTest.t(), term(), String.t()) :: boolean()
   def changed_since?(%PipelineTest{id: id, updated_at: seen}, user, tenant_id) do
-    case Ash.get(PipelineTest, id, tenant: tenant_id, actor: user) do
+    case Ash.get(PipelineTest, id, action: :any, tenant: tenant_id, actor: user) do
       {:ok, %PipelineTest{updated_at: stored}} ->
         DateTime.compare(stored, seen) == :gt
 
@@ -442,7 +503,8 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
           into: %{},
           do: {{tenant_id, to_string(state.pipeline.id)}, draft}
 
-    for %{type: __MODULE__, key: key, tenant_id: tenant_id, state: state} <- tabs,
+    for %{type: __MODULE__, key: key, tenant_id: tenant_id, state: %{request_draft: nil} = state} <-
+          tabs,
         draft = Map.get(drafts, {tenant_id, to_string(state.owner.id)}),
         draft != state.owner_draft,
         do: {key, %{state | owner_draft: draft}}

@@ -117,6 +117,22 @@ defmodule Alternera.Editing.Kinds.Pipeline do
   # id, so a run shows them as needing a look.
   @impl true
   def saved(%Pipeline{} = before, %Pipeline{} = saved, log) do
+    before
+    |> Map.take(Flow.keys())
+    |> rename_in_tests(log, tenant_id: saved.tenant_id, pipeline_id: saved.id)
+  end
+
+  def saved(_before, _saved, _log), do: :ok
+
+  @doc """
+  Moves the tests' references for the step renames of a save's `log`, over
+  a definition (`before`, atom or string keys): the tests that run on the
+  pipeline, or, with `:request_draft_id`, on that draft
+  (`Testing.PipelineTests.rename_steps/4`).
+  """
+  @spec rename_in_tests(map(), [map()], keyword()) :: :ok
+  def rename_in_tests(before, log, opts) do
+    pipeline_id = Keyword.fetch!(opts, :pipeline_id)
     all = DraftDiff.step_renames(log)
     had = step_ids(before)
 
@@ -129,18 +145,24 @@ defmodule Alternera.Editing.Kinds.Pipeline do
 
     if map_size(onto_removed) > 0 do
       Logger.warning(
-        "Pipeline #{saved.id}: tests not moved for steps renamed onto a removed step's id: " <>
+        "Pipeline #{pipeline_id}: tests not moved for steps renamed onto a removed step's id: " <>
           inspect(onto_removed)
       )
     end
 
     case renames do
-      renames when map_size(renames) == 0 -> :ok
-      renames -> PipelineTests.rename_steps(saved.tenant_id, saved.id, renames)
+      renames when map_size(renames) == 0 ->
+        :ok
+
+      renames ->
+        PipelineTests.rename_steps(
+          Keyword.fetch!(opts, :tenant_id),
+          pipeline_id,
+          renames,
+          Keyword.get(opts, :request_draft_id)
+        )
     end
   end
-
-  def saved(_before, _saved, _log), do: :ok
 
   @impl true
   def in_transaction_context, do: Alternera.Pipelines.in_transaction_context()
@@ -154,9 +176,11 @@ defmodule Alternera.Editing.Kinds.Pipeline do
     )
   end
 
-  defp step_ids(%Pipeline{} = pipeline) do
+  defp step_ids(definition) do
     Flow.keys()
-    |> Enum.flat_map(&Node.ids(Map.get(pipeline, &1) || []))
+    |> Enum.flat_map(
+      &Node.ids(Map.get(definition, &1) || Map.get(definition, Atom.to_string(&1)) || [])
+    )
     |> MapSet.new()
   end
 end

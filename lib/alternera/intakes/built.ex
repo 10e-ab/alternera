@@ -7,6 +7,9 @@ defmodule Alternera.Intakes.Built do
   scenario changes name (`Intakes.ScenarioChanges` says what each comes
   to).
 
+  The tests of the request's own drafts (`Intakes.Drafts`) may prove its scenarios too, each with its outcome on
+  the draft; they are not counted among the pipelines' tests.
+
   Where a pipeline runs comes from `Pipelines.EnvironmentReleases.overview/1`:
   every environment whose set carries it, the default one ("Live")
   included. Its kind names the newest release that serves it, else the
@@ -21,9 +24,11 @@ defmodule Alternera.Intakes.Built do
   require Ash.Query
   require Logger
 
+  alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Links
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Releases
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.PipelineTestVerdict
@@ -56,7 +61,8 @@ defmodule Alternera.Intakes.Built do
   @typedoc """
   A pipeline test as the request page names it: its `name`, its pipeline's
   `pipeline_id` and `pipeline` name, whether it is `enabled`, and its
-  latest stored `outcome` (nil when it never ran).
+  latest stored `outcome` (nil when it never ran), and the
+  `request_draft_id` of a test that belongs to a request's draft.
   """
   @type test :: %{
           id: String.t(),
@@ -64,32 +70,34 @@ defmodule Alternera.Intakes.Built do
           pipeline_id: String.t(),
           pipeline: String.t(),
           enabled: boolean(),
+          request_draft_id: String.t() | nil,
           outcome: atom() | nil
         }
 
   @doc """
-  The rows of What was built, the linked pipelines' tests (`tests`, the
+  For a request: the rows of What was built, the linked pipelines' tests (`tests`, the
   counts; `choices`, each test, for a scenario's picker) and every test
   named in `test_ids` (`by_id`, the linked pipelines' and any other),
   from the intake's resolved links (`Submissions.resolve_links/1`) and
   the tests its scenario changes name
   (`Intakes.ScenarioChanges.test_ids/1`).
   """
-  @spec built(String.t(), [map()], [String.t()]) :: %{
+  @spec built(Intake.t(), [map()], [String.t()]) :: %{
           rows: [row()],
           tests: tests(),
           choices: [test()],
           by_id: %{String.t() => test()}
         }
-  def built(tenant_id, links, test_ids \\ []) do
+  def built(%Intake{tenant_id: tenant_id} = request, links, test_ids \\ []) do
     pipeline_ids = pipeline_ids(links)
     columns = if pipeline_ids == [], do: [], else: columns(tenant_id)
-    tests = read_tests(tenant_id, pipeline_ids, Enum.uniq(test_ids))
-    linked = Enum.filter(tests, &(&1.pipeline_id in pipeline_ids and &1.enabled))
+    draft_ids = draft_ids(request)
+    tests = read_tests(tenant_id, {pipeline_ids, draft_ids}, Enum.uniq(test_ids))
+    linked = Enum.filter(tests, &choice?(&1, pipeline_ids, draft_ids))
 
     %{
       rows: Enum.map(links, &row(&1, columns, tenant_id)),
-      tests: summary(linked),
+      tests: linked |> Enum.reject(& &1.request_draft_id) |> summary(),
       choices: linked,
       by_id: Map.new(tests, &{&1.id, &1})
     }
@@ -102,20 +110,43 @@ defmodule Alternera.Intakes.Built do
   """
   @spec tests_by_id(String.t(), [String.t()]) :: %{String.t() => test()}
   def tests_by_id(tenant_id, test_ids),
-    do: tenant_id |> read_tests([], Enum.uniq(test_ids)) |> Map.new(&{&1.id, &1})
+    do: tenant_id |> read_tests({[], []}, Enum.uniq(test_ids)) |> Map.new(&{&1.id, &1})
 
   @doc """
   The tests a scenario change may be proven with, as `built/3` gives them
   in `choices`, without reading where anything runs: the enabled tests of
-  the pipelines linked to the request (`links`, resolved).
+  the pipelines linked to the request (`links`, resolved) and of its drafts.
   """
-  @spec choices(String.t(), [map()]) :: [test()]
-  def choices(tenant_id, links) do
+  @spec choices(Intake.t(), [map()]) :: [test()]
+  def choices(%Intake{tenant_id: tenant_id} = request, links) do
     pipeline_ids = pipeline_ids(links)
+    draft_ids = draft_ids(request)
 
     tenant_id
-    |> read_tests(pipeline_ids, [])
-    |> Enum.filter(&(&1.pipeline_id in pipeline_ids and &1.enabled))
+    |> read_tests({pipeline_ids, draft_ids}, [])
+    |> Enum.filter(&choice?(&1, pipeline_ids, draft_ids))
+  end
+
+  defp choice?(%{enabled: false}, _pipeline_ids, _draft_ids), do: false
+
+  defp choice?(%{request_draft_id: nil} = test, pipeline_ids, _draft_ids),
+    do: test.pipeline_id in pipeline_ids
+
+  defp choice?(%{request_draft_id: id}, _pipeline_ids, draft_ids), do: id in draft_ids
+
+  defp draft_ids(%Intake{id: id, tenant_id: tenant_id}) do
+    RequestDraft
+    |> Ash.Query.filter(intake_id == ^id)
+    |> Ash.Query.select([:id])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, drafts} ->
+        Enum.map(drafts, &to_string(&1.id))
+
+      {:error, error} ->
+        Logger.error("Intakes: failed to read the drafts of #{id}: #{inspect(error)}")
+        []
+    end
   end
 
   defp pipeline_ids(links),
@@ -123,18 +154,25 @@ defmodule Alternera.Intakes.Built do
 
   @doc """
   The ids of the tests a scenario change may be proven with: the enabled
-  tests of the pipelines linked to the request (`links`, resolved), as
+  tests of the pipelines linked to the request (`links`, resolved) and of
+  its drafts, as
   `built/3` offers them in `choices`.
   """
-  @spec choice_ids(String.t(), [map()]) :: [String.t()]
-  def choice_ids(tenant_id, links) do
+  @spec choice_ids(Intake.t(), [map()]) :: [String.t()]
+  def choice_ids(%Intake{tenant_id: tenant_id} = request, links) do
     pipeline_ids = pipeline_ids(links)
+    draft_ids = draft_ids(request)
 
-    if pipeline_ids == [] do
+    if pipeline_ids == [] and draft_ids == [] do
       []
     else
       PipelineTest
-      |> Ash.Query.filter(pipeline_id in ^pipeline_ids and enabled == true)
+      |> Ash.Query.for_read(:any)
+      |> Ash.Query.filter(
+        enabled == true and
+          ((pipeline_id in ^pipeline_ids and is_nil(request_draft_id)) or
+             request_draft_id in ^draft_ids)
+      )
       |> Ash.Query.select([:id])
       |> Ash.read(tenant: tenant_id, authorize?: false)
       |> case do
@@ -214,22 +252,27 @@ defmodule Alternera.Intakes.Built do
     }
   end
 
-  # The enabled tests of the linked pipelines and every test named by id,
-  # with their pipeline's name and latest outcome.
-  defp read_tests(_tenant_id, [], []), do: []
+  # The enabled tests of the linked pipelines and of the drafts, and every
+  # test named by id, with their pipeline's name and latest outcome.
+  defp read_tests(_tenant_id, {[], []}, []), do: []
 
-  defp read_tests(tenant_id, pipeline_ids, test_ids) do
+  defp read_tests(tenant_id, {pipeline_ids, draft_ids}, test_ids) do
     test_ids = Enum.filter(test_ids, &match?({:ok, _}, Ecto.UUID.cast(&1)))
 
     PipelineTest
-    |> Ash.Query.filter((pipeline_id in ^pipeline_ids and enabled == true) or id in ^test_ids)
-    |> Ash.Query.select([:id, :name, :pipeline_id, :enabled])
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(
+      (enabled == true and
+         ((pipeline_id in ^pipeline_ids and is_nil(request_draft_id)) or
+            request_draft_id in ^draft_ids)) or id in ^test_ids
+    )
+    |> Ash.Query.select([:id, :name, :pipeline_id, :enabled, :request_draft_id])
     |> Ash.Query.sort(inserted_at: :asc)
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, tests} ->
         owners = tests |> Enum.map(&to_string(&1.pipeline_id)) |> Enum.uniq()
-        latest = PipelineTests.latest_results(owners, tenant_id)
+        latest = latest(tests, owners, tenant_id)
 
         names =
           case Links.names(tenant_id, :pipeline, owners) do
@@ -248,6 +291,7 @@ defmodule Alternera.Intakes.Built do
             pipeline_id: owner,
             pipeline: Map.get(names, owner, "a pipeline"),
             enabled: test.enabled,
+            request_draft_id: test.request_draft_id,
             outcome: Map.get(latest, id, %{})[:outcome]
           }
         end)
@@ -260,5 +304,21 @@ defmodule Alternera.Intakes.Built do
 
         []
     end
+  end
+
+  # A pipeline's test counts by its runs on the pipeline, a draft's by its
+  # runs on that draft.
+  defp latest(tests, owners, tenant_id) do
+    tests
+    |> Enum.map(& &1.request_draft_id)
+    |> Enum.uniq()
+    |> Enum.reduce(%{}, fn draft_id, acc ->
+      of_draft = for test <- tests, test.request_draft_id == draft_id, do: to_string(test.id)
+
+      owners
+      |> PipelineTests.latest_results(tenant_id, draft_id)
+      |> Map.take(of_draft)
+      |> Map.merge(acc)
+    end)
   end
 end

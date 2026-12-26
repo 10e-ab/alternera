@@ -47,6 +47,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditing do
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestFacts
@@ -113,20 +114,28 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditing do
   @doc "The test `id` of the pipeline, opened for editing and picked."
   @spec open(FlowState.t(), String.t(), term()) :: FlowState.t()
   def open(%{tests: %{list: list}} = state, id, user) do
-    if Enum.any?(list, &(&1.id == id)) do
-      state |> FlowEditing.stand_down() |> read(id, user) |> FlowTests.pick(id)
-    else
-      Logger.warning("Pipeline flow: test #{inspect(id)} is not one of #{state.pipeline.id}'s")
-      state
+    test = Enum.find(list, &(&1.id == id))
+
+    cond do
+      test == nil ->
+        Logger.warning("Pipeline flow: test #{inspect(id)} is not one of #{state.pipeline.id}'s")
+        state
+
+      # The pipeline's own test on a request's draft: shown, not changed.
+      not FlowTests.own?(state, test) ->
+        FlowTests.pick(state, id)
+
+      true ->
+        state |> FlowEditing.stand_down() |> read(id, user) |> FlowTests.pick(id)
     end
   end
 
   def open(state, _id, _user), do: state
 
-  @doc "A new test of the pipeline, opened for editing."
+  @doc "A new test of the pipeline, or of the request's draft shown, opened for editing."
   @spec new(FlowState.t(), term()) :: FlowState.t()
   def new(state, user) do
-    query = URI.encode_query(%{"pipeline" => to_string(state.pipeline.id)})
+    query = Item.new_query(state.pipeline.id, FlowRequestDraft.row(state))
     state |> FlowEditing.stand_down() |> read("new?" <> query, user) |> Map.put(:selected, nil)
   end
 
