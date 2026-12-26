@@ -1095,7 +1095,9 @@ Off deletes nothing and changes no item of the feature. What it closes:
 after it), and the header leaves the entry out. A Workbench tab of the
 feature does not load; one already open stays until it is closed. A guest's
 pages go to `/guest/turned-off` with Requests off. `/turned-off/<feature>`
-itself navigates to the feature when it is on again.
+itself navigates to the feature when it is on again. The assistant's own
+switch (`Assistant.TenantConfig`) is broadcast the same way: open pages drop
+or add its button and sidebar.
 
 | Downloads
 | The browser's controller routes (a request as Markdown, a document, a

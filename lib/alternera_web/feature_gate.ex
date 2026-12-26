@@ -9,6 +9,8 @@ defmodule AlterneraWeb.FeatureGate do
   feature goes to that page, and any other draws its header again. The
   header (`Layouts.app`) reads the switches itself; it is drawn again
   because `current_user`, which every page passes it, is stamped with them.
+  The assistant has no page of its own: its switch adds or drops its button
+  and sidebar (`Live.Hooks.AssistantHook` answers them).
 
   Like `AlterneraWeb.AlertsCount`, this names no LiveView: the router
   depends on it at compile time.
@@ -17,6 +19,7 @@ defmodule AlterneraWeb.FeatureGate do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView
 
+  alias Alternera.Assistant.TenantConfig
   alias Alternera.TenantFeatures
 
   # A switch made on another node reaches this node's settings cache by the
@@ -47,9 +50,13 @@ defmodule AlterneraWeb.FeatureGate do
     end
   end
 
-  defp changed({:tenant_features_changed, tenant_id, _id, _on?}, socket) do
-    if tenant_id == tenant_id(socket),
-      do: Process.send_after(self(), {__MODULE__, :look_again}, @settle_ms)
+  defp changed({:tenant_features_changed, tenant_id, id, _on?}, socket) do
+    if tenant_id == tenant_id(socket) do
+      # Its settings are cached per node, and dropped only where they were
+      # saved.
+      if id == :assistant, do: TenantConfig.invalidate(tenant_id)
+      Process.send_after(self(), {__MODULE__, :look_again}, @settle_ms)
+    end
 
     {:halt, socket}
   end
@@ -59,7 +66,7 @@ defmodule AlterneraWeb.FeatureGate do
     tenant_id = tenant_id(socket)
 
     case turned_on(tenant_id, path) || TenantFeatures.page_off(tenant_id, path || "/") do
-      nil -> {:halt, stamp(socket, TenantFeatures.off(tenant_id))}
+      nil -> {:halt, stamp(socket, tenant_id)}
       {:on, feature} -> {:halt, push_navigate(socket, to: home_path(feature, query))}
       feature -> {:halt, push_navigate(socket, to: turned_off_path(feature, query))}
     end
@@ -67,10 +74,12 @@ defmodule AlterneraWeb.FeatureGate do
 
   defp changed(_message, socket), do: {:cont, socket}
 
-  defp stamp(%{assigns: %{current_user: %{__metadata__: _} = user}} = socket, off),
-    do: assign(socket, :current_user, Ash.Resource.put_metadata(user, :features_off, off))
+  defp stamp(%{assigns: %{current_user: %{__metadata__: _} = user}} = socket, tenant_id) do
+    switches = {TenantFeatures.off(tenant_id), TenantConfig.get(tenant_id).enabled}
+    assign(socket, :current_user, Ash.Resource.put_metadata(user, :features_off, switches))
+  end
 
-  defp stamp(socket, _off), do: socket
+  defp stamp(socket, _tenant_id), do: socket
 
   # The page that says a feature is off, once it is on again.
   defp turned_on(tenant_id, "/turned-off/" <> id) do

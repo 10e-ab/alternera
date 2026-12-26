@@ -192,12 +192,7 @@ defmodule Alternera.TenantFeatures do
              action: :switch_feature,
              actor: actor
            ) do
-      Phoenix.PubSub.broadcast(
-        Alternera.PubSub,
-        @topic,
-        {:tenant_features_changed, tenant.id, id, on?}
-      )
-
+      broadcast(tenant.id, id, on?)
       {:ok, tenant}
     else
       {:error, error} ->
@@ -209,6 +204,19 @@ defmodule Alternera.TenantFeatures do
         {:error, error}
     end
   end
+
+  @doc """
+  Tells the open pages, on every node, that `id` was switched: `put/4` does,
+  and `Assistant.TenantConfig.put/3` for the assistant's own switch.
+  """
+  @spec broadcast(String.t(), id(), boolean()) :: :ok | {:error, term()}
+  def broadcast(tenant_id, id, on?),
+    do:
+      Phoenix.PubSub.broadcast(
+        Alternera.PubSub,
+        @topic,
+        {:tenant_features_changed, tenant_id, id, on?}
+      )
 
   @doc """
   Subscribes the caller to `{:tenant_features_changed, tenant_id, id, on?}`,
