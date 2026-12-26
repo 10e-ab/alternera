@@ -268,8 +268,9 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
   # `$.tokens[0].id` with a value, as the JSON around it: an item alone in its
   # array.
   defp nested(name, value) do
-    ~r/\[[^\]]*\]|[^.\[\]]+/
-    |> Regex.scan(name |> to_string() |> String.trim_leading("$"))
+    path = name |> to_string() |> String.trim_leading("$")
+
+    Regex.scan(~r/\[[^\]]*\]|[^.\[\]]+/, path)
     |> List.foldr(value, fn
       ["[" <> _index], inner -> [inner]
       [key], inner -> %{key => inner}
