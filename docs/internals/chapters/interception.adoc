@@ -12874,7 +12874,17 @@ recorded header of the same name.
 A *probe* is a test the proxy runs itself. `ProbeExecutor` sends the
 request through the proxy's own port, authenticating with a single-use
 internal token (<<inbound-lifecycle>>), so the probe is recorded like any
-client request and can hit mocks. A *scenario* (`ScenarioExecutor`)
+client request and can hit mocks. The probe's own `test_executions` row is
+written by `ProbeExecutor`, not `TestExecutionRecorder`: it holds the
+response's status, headers and first 1,000 characters of body, and the
+assertion results. The assertions are evaluated on the real response, then
+`ExecutionScopeRedaction.probe_response/4` applies the tenant's lists,
+to the whole body before it is cut, and the failure reason is built from
+what is left. A scenario's step takes its response fields from that row,
+but its request fields (target URL, headers, query, body) from the test's
+own configuration, as the test itself stores them: those are not
+redacted, since they are what a user wrote, not what traffic carried. A
+Configuration step's lists do not reach the response fields either. A *scenario* (`ScenarioExecutor`)
 sequences steps: enable mocks, run probes, verify that spies fired, wait,
 and always disable what it enabled. Both can run manually, on a cron
 schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
@@ -12973,6 +12983,11 @@ stays. The message of a crashed evaluation is withheld, since it can quote
 a value. It is done once per execution (`TestExecutionRecorder.redact/1`),
 before an execution goes to a buffer, whose process must not run body
 patterns.
+
+The warning a failing spy or mock logs names each failed assertion by type,
+operator and id. It adds the reason, which quotes the compared value, only
+for a status code, a response time, a request method and a group: no
+redaction list reaches a log file.
 
 An observed value that holds a redaction marker cannot be accepted into the
 test, one by one, by "Accept all" or by the MCP review tools

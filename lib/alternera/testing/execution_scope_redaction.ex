@@ -94,6 +94,29 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
     end
   end
 
+  @doc """
+  A probe's assertion results and the response headers and body its
+  execution keeps, with every value `scope` redacts removed. `body` is the
+  whole response body: cut it afterwards, since a pattern does not match a
+  secret the cut split.
+  """
+  @spec probe_response(term(), map(), term(), Scope.t()) :: {term(), map(), term()}
+  def probe_response(results, headers, body, %Scope{} = scope) do
+    if Scope.empty?(scope) do
+      {results, headers, body}
+    else
+      redacted = DataRedactor.redact_body(body, scope, :response)
+
+      # A probe's assertions are evaluated without a request.
+      clean = %{
+        request: not Scope.active?(scope, :request),
+        response: not Scope.active?(scope, :response) or (is_binary(body) and redacted == body)
+      }
+
+      {result(results, scope, clean), DataRedactor.redact_headers(headers, scope), redacted}
+    end
+  end
+
   defp update_map(attrs, key, fun) do
     case attrs do
       %{^key => %{} = value} -> Map.put(attrs, key, fun.(value))
@@ -260,11 +283,20 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
   # header's details hold it.
   defp keyed_leaf(node, _kind, []), do: node
 
+  # A comparing assertion whose text never names the header or parameter
+  # (the response had none at all, a bad regex): unplaceable, and its
+  # `expected` is compared elsewhere too, so it is kept from this leaf.
+  @no_name_texts ["Response headers not available", "Request headers not available"]
+  @no_name_prefixes ["Invalid regex pattern: "]
+
   defp keyed_leaf(node, kind, names) do
     prefixes = Enum.map(names, &(label(kind) <> " '" <> &1 <> "'"))
     subjects = subjects(node)
 
     cond do
+      unplaceable?(node, subjects) ->
+        withhold(node, fn _name, value -> withheld(value) end)
+
       Enum.any?(subjects, &hidden_prefix(&1, prefixes)) ->
         withhold(node, fn
           name, text when name in ["reason", "message", "details"] and is_binary(text) ->
@@ -281,6 +313,15 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
       true ->
         node
     end
+  end
+
+  defp unplaceable?(node, subjects) do
+    comparing? = to_string(field(node, :operator)) in ["equals", "contains", "matches_regex"]
+
+    comparing? and
+      Enum.any?(subjects, fn text ->
+        text in @no_name_texts or String.starts_with?(text, @no_name_prefixes)
+      end)
   end
 
   defp subjects(node) do

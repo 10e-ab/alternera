@@ -86,14 +86,23 @@ defmodule Alternera.DataRedactor do
   def redact_headers(headers, _tenant_id), do: headers
 
   # A `Referer` is a URL: the query params redacted in the request's own
-  # URL are redacted in it too.
+  # URL are redacted in it too. A probe's response headers are a list of
+  # values each (`ProbeExecutor.group_headers/1`); a live exchange's is one.
   defp redact_referer(headers, scope) do
     Map.new(headers, fn {key, value} ->
-      if is_binary(value) and HeaderUtils.lower?(to_string(key), "referer"),
-        do: {key, redact_url_query(value, scope)},
+      if HeaderUtils.lower?(to_string(key), "referer"),
+        do: {key, redact_referer_value(value, scope)},
         else: {key, value}
     end)
   end
+
+  defp redact_referer_value(value, scope) when is_binary(value),
+    do: redact_url_query(value, scope)
+
+  defp redact_referer_value(values, scope) when is_list(values),
+    do: Enum.map(values, &redact_url_query(&1, scope))
+
+  defp redact_referer_value(value, _scope), do: value
 
   @doc """
   Redact query parameters based on current settings.

@@ -4,22 +4,30 @@ defmodule Alternera.Testing.TestExecutorFailureSummaryTest do
   alias Alternera.Testing.TestExecutor
 
   describe "summarize_assertion_failures/1" do
-    test "names the failing leaves with type, operator and reason" do
+    test "names the failing leaves with type, operator and id, not the values compared" do
       results = %{
         assertions: [
           %{assertion_type: "status_code", passed: true},
           %{
             assertion_type: "response_body",
             operator: "equals",
+            assertion_id: "a1",
             passed: false,
-            reason: "Response body JSON does not match expected JSON"
+            reason: "Response body does not contain 'a-secret'"
+          },
+          %{
+            assertion_type: "status_code",
+            operator: "equals",
+            passed: false,
+            reason: "Expected 200, got 500"
           }
         ],
         groups: []
       }
 
       assert TestExecutor.summarize_assertion_failures(results) ==
-               "1 failed: response_body equals Response body JSON does not match expected JSON"
+               "2 failed: response_body equals (assertion a1); " <>
+                 "status_code equals Expected 200, got 500"
     end
 
     test "a negated group that failed with all-passing leaves is reported as the failure" do
