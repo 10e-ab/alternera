@@ -1754,8 +1754,13 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   end
 
   defp do_handle_event("accept_all_assertions", _params, socket) do
-    execution = socket.assigns.selected_execution
-    accept_assertion_set(socket, acceptable_assertions(execution))
+    %{
+      selected_execution: execution,
+      resolved_assertions: resolved,
+      assertion_states: states
+    } = socket.assigns
+
+    accept_assertion_set(socket, open_assertions(execution, resolved, states))
   end
 
   # An emptiness assertion has no value to copy: accepting it means asserting
@@ -7082,11 +7087,22 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         false
 
       ids ->
-        Enum.all?(ids, fn id ->
-          Map.get(assertion_states, id) == :passing or MapSet.member?(resolved_assertions, id)
-        end)
+        Enum.all?(ids, &assertion_settled?(&1, resolved_assertions, assertion_states))
     end
   end
+
+  @doc false
+  # The acceptable failures not settled yet: what "Accept all values" writes.
+  def open_assertions(execution, resolved_assertions, assertion_states) do
+    execution
+    |> acceptable_assertions()
+    |> Enum.reject(fn {id, _edit} ->
+      assertion_settled?(id, resolved_assertions, assertion_states)
+    end)
+  end
+
+  defp assertion_settled?(id, resolved_assertions, assertion_states),
+    do: Map.get(assertion_states, id) == :passing or MapSet.member?(resolved_assertions, id)
 
   @doc false
   # Assertion results are stored either as a bare list or wrapped in a summary

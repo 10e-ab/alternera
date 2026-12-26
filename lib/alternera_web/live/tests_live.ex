@@ -17,6 +17,7 @@ defmodule AlterneraWeb.TestsLive do
   alias Alternera.StreamTypes
   alias Alternera.Testing.ProbeExecutor
   alias Alternera.Testing.Test
+  alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias AlterneraWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraWeb.Live.Hooks.VisibilityHook
@@ -1920,12 +1921,16 @@ defmodule AlterneraWeb.TestsLive do
   def handle_info({:probe_complete, test_id, execution}, socket) do
     Logger.info("[Tests] Request test #{test_id} completed: #{execution.execution_result}")
 
+    # Masked as the execution's own page masks it.
+    scope = TestDisplayMasking.scope(socket.assigns.current_user, socket.assigns[:tenant_id])
+    reason = TestDisplayMasking.failure_reason(execution, scope)
+
     message =
       case execution.execution_result do
         :success -> "Request test passed!"
-        :failure -> "Request test failed: #{execution.failure_reason || "Spys failed"}"
+        :failure -> "Request test failed: #{reason || "Spys failed"}"
         :timeout -> "Request test timed out"
-        :error -> "Request test error: #{execution.failure_reason || "Unknown error"}"
+        :error -> "Request test error: #{reason || "Unknown error"}"
       end
 
     # Clear running state for this test

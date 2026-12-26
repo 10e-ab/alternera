@@ -881,8 +881,7 @@ request or the response body) for the exchanges it matches, even while
 the tenant's redaction is off, and can turn recording off for them
 (**Record exchange**). For a WebSocket, its lists apply to the
 handshake; the messages after it follow the tenant's patterns alone.
-They apply to the execution of a spy, but not to that of a mock or a
-probe, which follow the tenant's lists alone.
+They apply to the execution of a matched mock or spy as well.
 
 A secret a pipeline step sends (`{{secret.NAME}}`, see
 [pipelines](pipelines.md#tenant-variables-and-secrets)) is recorded as

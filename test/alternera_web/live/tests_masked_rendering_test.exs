@@ -242,6 +242,33 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       assert page =~ "lunch"
     end
 
+    test "are masked for a developer in the editor's Response", ctx do
+      failed_execution(ctx)
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(ctx.conn, ctx.editor),
+          "/tests/#{ctx.spy.id}/edit?test_layout=form"
+        )
+
+      view |> element("#test-tab-executions") |> render_click()
+      html = render(view)
+
+      assert html =~ "Header &#39;#{@header}&#39; has value"
+      refute_stored_values(html)
+    end
+
+    test "are masked for a developer in the notice of a request test's run", ctx do
+      execution = failed_execution(ctx)
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_view=table")
+
+      send(view.pid, {:probe_complete, ctx.spy.id, execution})
+
+      assert_push_event(view, "notification", %{type: "error", message: message})
+      assert message =~ "Header '#{@header}' has value '#{@mask}'"
+      refute_stored_values(message)
+    end
+
     test "accept what was observed, not the mask the page was sent", ctx do
       execution = failed_execution(ctx)
 

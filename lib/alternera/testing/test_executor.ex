@@ -7,6 +7,7 @@ defmodule Alternera.Testing.TestExecutor do
   require Logger
   alias Alternera.BodyStorage
   alias Alternera.Compression
+  alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.Response
@@ -1771,7 +1772,8 @@ defmodule Alternera.Testing.TestExecutor do
       execution_result: determine_execution_result(result),
       matching_duration_us: matching_duration,
       execution_duration_us: execution_duration,
-      request_snapshot: build_request_snapshot(request)
+      request_snapshot: build_request_snapshot(request),
+      redaction: redaction_scope(request, tenant_id)
     }
 
     # Add response snapshot for mock tests
@@ -1830,6 +1832,12 @@ defmodule Alternera.Testing.TestExecutor do
     end
   end
 
+  # What the exchange's own row is redacted by: the tenant's lists and, as
+  # the codec put them on the request (`directives`), those of the matched
+  # Configuration steps.
+  defp redaction_scope(request, tenant_id),
+    do: DataRedactor.scope(tenant_id, request[:directives] || %{})
+
   # Create a TestExecution record for mock tests with request assertions
   defp create_mock_test_execution(
          test,
@@ -1871,7 +1879,8 @@ defmodule Alternera.Testing.TestExecutor do
       request_snapshot: build_request_snapshot(request),
       # Built here rather than by the caller so the (common) 0-assertion mock,
       # which never reaches this function, never pays for it.
-      response_snapshot: build_response_snapshot(test, tenant_id)
+      response_snapshot: build_response_snapshot(test, tenant_id),
+      redaction: redaction_scope(request, tenant_id)
     }
 
     # Once, for the row and the broadcast.

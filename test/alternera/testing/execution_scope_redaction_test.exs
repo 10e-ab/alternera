@@ -157,6 +157,24 @@ defmodule Alternera.Testing.ExecutionScopeRedactionTest do
       assert leaf.reason == "Header 'Set-Cookie' is not present"
     end
 
+    # An invalid pattern's text names no header, so it may be a listed one's.
+    test "on an invalid pattern do not keep it" do
+      results =
+        evaluate(
+          for type <- ["request_header", "response_header"], operator <- ["matches_regex"] do
+            %{
+              "type" => type,
+              "header_name" => "x-api-key",
+              "operator" => operator,
+              "value" => "tok-secret("
+            }
+          end
+        )
+
+      assert dump(results) =~ "Invalid regex pattern"
+      refute dump(redacted_results(results)) =~ "tok-secret"
+    end
+
     test "on any other header or parameter are kept" do
       results =
         evaluate([
@@ -320,6 +338,12 @@ defmodule Alternera.Testing.ExecutionScopeRedactionTest do
           %{
             "type" => "header",
             "name" => "x-api-key",
+            "operator" => "equals",
+            "value" => "header-secret"
+          },
+          %{
+            "type" => "header",
+            "name" => "x-api-*",
             "operator" => "equals",
             "value" => "header-secret"
           },

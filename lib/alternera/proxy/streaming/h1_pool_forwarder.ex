@@ -1136,6 +1136,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     |> build_pipeline_request(parsed)
     |> with_original_identity(parsed)
     |> Map.put(:id, exchange_record_id(parsed))
+    # What the matched Configuration steps add to the redaction, for the
+    # execution a mock records of this request (`TestExecutor`).
+    |> Map.put(:directives, meta_of(parsed).directives)
   end
 
   # A matcher that raises must not take the request down with it: the

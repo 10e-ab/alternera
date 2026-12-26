@@ -324,6 +324,29 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
     assert has_element?(view, "#test-text-sidebar-output input[value='418']")
   end
 
+  test "values redacted before they were stored are not called identical", ctx do
+    test = spy(ctx)
+
+    run(ctx, test, :failure, %{
+      "assertions" => [
+        %{
+          "assertion_id" => @answer_id,
+          "assertion_type" => "status_code",
+          "passed" => false,
+          "expected" => "[REDACTED]",
+          "actual" => "[REDACTED]"
+        }
+      ]
+    })
+
+    view = open(ctx, test, "horizontal")
+    view |> element("#test-tab-executions") |> render_click()
+    html = render(view)
+
+    assert html =~ "The compared values were redacted before they were stored."
+    refute html =~ "Content is identical"
+  end
+
   test "an edit in Text is on the canvas when the layout comes back", ctx do
     test = mock(ctx)
     view = open(ctx, test, "text")

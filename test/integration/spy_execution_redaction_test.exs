@@ -1,9 +1,10 @@
 defmodule Alternera.Integration.SpyExecutionRedactionTest do
   @moduledoc """
-  A matched spy leaves a `test_executions` row beside the exchange's. What
-  the exchange's row lost to redaction, by the tenant's lists or by those of
-  a Configuration step, is not in the spy's row either, while the upstream
-  gets the request and the spy judges it as they were sent.
+  A matched spy or mock leaves a `test_executions` row beside the
+  exchange's. What the exchange's row lost to redaction, by the tenant's
+  lists or by those of a Configuration step, is not in the test's row
+  either, while the upstream gets the request and the test judges it as they
+  were sent.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -39,10 +40,10 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
       server_certificate_id: cert.id
     )
 
-    %{http_port: http_port} = RP.start_reverse_listeners!()
+    %{http_port: http_port, tls_port: tls_port} = RP.start_reverse_listeners!()
     on_exit(fn -> TestMatcher.invalidate_host_no_match_cache(tenant.id) end)
 
-    %{tenant: tenant, host: host, http_port: http_port, upstream: upstream}
+    %{tenant: tenant, host: host, http_port: http_port, tls_port: tls_port, upstream: upstream}
   end
 
   test "by the tenant's lists", ctx do
@@ -56,6 +57,51 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
   end
 
   test "by a Configuration step's lists while the tenant's redaction is off", ctx do
+    create_redacting_pipeline(ctx)
+    assert_spy_stored_redacted(ctx)
+  end
+
+  describe "a mock's row, by a Configuration step's lists" do
+    setup ctx do
+      create_redacting_pipeline(ctx)
+      :ok
+    end
+
+    test "of an HTTP/1.1 request, without and with assertions", ctx do
+      for assertions <- [[], [query("token", "token", "query-secret"), key_absent()]] do
+        mock = create_test(ctx.tenant, :mock, assertions)
+
+        request =
+          "GET /watched?token=query-secret&room=1 HTTP/1.1\r\nHost: #{ctx.host}\r\n" <>
+            "X-Api-Key: header-secret\r\nConnection: close\r\n\r\n"
+
+        assert {:ok, %{status: 200}} = RP.raw_h1_request(ctx.http_port, request)
+        assert_mock_stored_redacted(mock, assertions)
+        delete_test(ctx.tenant, mock)
+      end
+
+      assert RP.upstream_requests(ctx.upstream) == []
+    end
+
+    # A body the mock asserts on is read before it executes: the held stream
+    # takes another way to its mock than one answered on its head.
+    test "of an HTTP/2 stream, on its head and with its body", ctx do
+      for {method, body, assertions} <- [
+            {"GET", nil, []},
+            {"POST", ~s({"pin":"body-secret"}), [body_present(), key_absent()]}
+          ] do
+        mock = create_test(ctx.tenant, :mock, assertions)
+
+        assert h2_status(ctx, method, "/watched?token=query-secret&room=1", body) == 200
+        assert_mock_stored_redacted(mock, assertions)
+        delete_test(ctx.tenant, mock)
+      end
+
+      assert RP.upstream_requests(ctx.upstream) == []
+    end
+  end
+
+  defp create_redacting_pipeline(ctx) do
     SecureIngressTestHelpers.set_tenant!(ctx.tenant, %{redaction_enabled: false})
 
     Pipeline
@@ -71,7 +117,8 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
             "plugin" => "configuration",
             "settings" => %{
               "redact_headers" => ["x-api-key"],
-              "redact_query_params" => ["token"]
+              "redact_query_params" => ["token"],
+              "redact_request_body" => [~s("pin":"[^"]+")]
             }
           }
         ]
@@ -82,8 +129,63 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
     Pipelines.Engine.clear_cache(ctx.tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
     Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+  end
 
-    assert_spy_stored_redacted(ctx)
+  defp assert_mock_stored_redacted(mock, assertions) do
+    assert_eventually(
+      fn ->
+        {:ok, _flushed} = TestExecutionBuffer.flush()
+
+        assert {:ok, %{rows: [[snapshot, results, conditions]]}} = stored_execution(mock)
+
+        assert snapshot["query_string"] == "token=#{@redacted}&room=1"
+        # A mock keeps the results that failed, and the row it writes with
+        # them is another than the one it writes without assertions.
+        if assertions != [] do
+          assert [%{"assertion_id" => "key", "passed" => false}] = results["assertions"]
+        end
+
+        refute inspect([snapshot, results, conditions], limit: :infinity) =~ "-secret"
+      end,
+      timeout: 10_000
+    )
+  end
+
+  defp stored_execution(test) do
+    TrafficRepo.query(
+      "SELECT request_snapshot, assertion_results, matched_conditions " <>
+        "FROM test_executions WHERE test_id = $1",
+      [Ecto.UUID.dump!(test.id)]
+    )
+  end
+
+  defp h2_status(ctx, method, path, body) do
+    {:ok, conn} =
+      Mint.HTTP.connect(:https, "127.0.0.1", ctx.tls_port,
+        hostname: ctx.host,
+        protocols: [:http2],
+        transport_opts: [verify: :verify_none]
+      )
+
+    headers = [{"x-api-key", "header-secret"}, {"content-type", "application/json"}]
+    {:ok, conn, ref} = Mint.HTTP.request(conn, method, path, headers, body)
+    status = await_status(conn, ref)
+    Mint.HTTP.close(conn)
+    status
+  end
+
+  defp await_status(conn, ref) do
+    receive do
+      message ->
+        {:ok, conn, responses} = Mint.HTTP.stream(conn, message)
+
+        Enum.find_value(responses, fn
+          {:status, ^ref, status} -> status
+          _other -> nil
+        end) || await_status(conn, ref)
+    after
+      5_000 -> flunk("no answer on the HTTP/2 stream")
+    end
   end
 
   defp assert_spy_stored_redacted(ctx) do
@@ -103,12 +205,7 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
       fn ->
         {:ok, _flushed} = TestExecutionBuffer.flush()
 
-        assert {:ok, %{rows: [[snapshot, results, conditions]]}} =
-                 TrafficRepo.query(
-                   "SELECT request_snapshot, assertion_results, matched_conditions " <>
-                     "FROM test_executions WHERE test_id = $1",
-                   [Ecto.UUID.dump!(spy.id)]
-                 )
+        assert {:ok, %{rows: [[snapshot, results, conditions]]}} = stored_execution(spy)
 
         assert snapshot["query_string"] == "token=#{@redacted}&room=1"
 
@@ -125,12 +222,27 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
   end
 
   defp create_spy(tenant) do
-    spy =
+    create_test(tenant, :spy, [
+      query("token", "token", "query-secret"),
+      %{
+        "id" => "key",
+        "type" => "request_header",
+        "header_name" => "X-Api-Key",
+        "operator" => "equals",
+        "value" => "header-secret"
+      },
+      query("wrong", "token", "another"),
+      query("room", "room", "2")
+    ])
+  end
+
+  defp create_test(tenant, type, assertions) do
+    test =
       Test
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
-        name: "spy /watched",
-        type: :spy,
+        name: "#{type} /watched",
+        type: type,
         enabled: true,
         priority: 100,
         status_code: 200,
@@ -142,28 +254,44 @@ defmodule Alternera.Integration.SpyExecutionRedactionTest do
             "enabled" => true
           }
         },
-        assertions: %{
-          "combinator" => "and",
-          "groups" => [],
-          "assertions" => [
-            query("token", "token", "query-secret"),
-            %{
-              "id" => "key",
-              "type" => "request_header",
-              "header_name" => "X-Api-Key",
-              "operator" => "equals",
-              "value" => "header-secret"
-            },
-            query("wrong", "token", "another"),
-            query("room", "room", "2")
-          ]
-        }
+        assertions: typed_assertions(type, assertions)
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
+    invalidate_tests(tenant)
+    test
+  end
+
+  # A mock parks the assertions on its request under "request".
+  defp typed_assertions(:spy, assertions), do: group(assertions)
+  defp typed_assertions(:mock, []), do: %{}
+  defp typed_assertions(:mock, assertions), do: %{"request" => group(assertions)}
+
+  defp group(assertions),
+    do: %{"combinator" => "and", "groups" => [], "assertions" => assertions}
+
+  defp delete_test(tenant, test) do
+    Ash.destroy!(test, authorize?: false, tenant: tenant.id)
+    invalidate_tests(tenant)
+  end
+
+  defp invalidate_tests(tenant) do
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
     :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
-    spy
+  end
+
+  # Fails on the request, and its reason quotes the header.
+  defp key_absent do
+    %{
+      "id" => "key",
+      "type" => "request_header",
+      "header_name" => "X-Api-Key",
+      "operator" => "absent"
+    }
+  end
+
+  defp body_present do
+    %{"id" => "body", "type" => "request_body", "operator" => "contains", "value" => "pin"}
   end
 
   defp query(id, name, value) do

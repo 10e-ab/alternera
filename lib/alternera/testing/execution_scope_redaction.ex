@@ -287,7 +287,7 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
   # (the response had none at all, a bad regex): unplaceable, and its
   # `expected` is compared elsewhere too, so it is kept from this leaf.
   @no_name_texts ["Response headers not available", "Request headers not available"]
-  @no_name_prefixes ["Invalid regex pattern: "]
+  @no_name_prefixes ["Invalid regex pattern"]
 
   defp keyed_leaf(node, kind, names) do
     prefixes = Enum.map(names, &(label(kind) <> " '" <> &1 <> "'"))
@@ -316,7 +316,8 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
   end
 
   defp unplaceable?(node, subjects) do
-    comparing? = to_string(field(node, :operator)) in ["equals", "contains", "matches_regex"]
+    comparing? =
+      to_string(field(node, :operator)) in ["equals", "contains", "matches", "matches_regex"]
 
     comparing? and
       Enum.any?(subjects, fn text ->
@@ -442,7 +443,7 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
     kind = TestMasking.keyed_kind(kind)
     name = String.downcase(to_string(field(detail, :name)))
 
-    if Enum.any?(hidden_names(kind, scope), &(String.downcase(&1) == name)),
+    if Enum.any?(hidden_names(kind, scope), &names?(name, String.downcase(&1))),
       do: hide_compared(detail),
       else: detail
   end
@@ -452,6 +453,14 @@ defmodule Alternera.Testing.ExecutionScopeRedaction do
 
   defp condition(_kind, detail, scope, request_clean?),
     do: conditions(detail, scope, request_clean?)
+
+  # A `*` makes a condition's name a prefix (`Matching.Conditions`), so what
+  # it matched may be any name the prefix covers.
+  defp names?(condition_name, hidden) do
+    if String.contains?(condition_name, "*"),
+      do: String.starts_with?(hidden, String.replace(condition_name, "*", "")),
+      else: condition_name == hidden
+  end
 
   defp hide_compared(detail) do
     Map.new(detail, fn {key, value} ->

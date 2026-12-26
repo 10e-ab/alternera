@@ -124,6 +124,15 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
                "a2" => :passing
              })
     end
+
+    test "what was accepted is not offered again beside a redacted failure",
+         %{execution: execution} do
+      assert [{"a1", {:value, "new"}}] =
+               TestsListTab.open_assertions(execution, MapSet.new(), %{})
+
+      assert TestsListTab.open_assertions(execution, MapSet.new(["a1"]), %{}) == []
+      assert TestsListTab.open_assertions(execution, MapSet.new(), %{"a1" => :passing}) == []
+    end
   end
 
   defp create_spy(tenant, name, expected) do

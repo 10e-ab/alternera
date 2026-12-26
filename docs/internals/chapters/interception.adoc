@@ -12960,9 +12960,11 @@ returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
 The same two functions then apply the exchange's own redaction, through
 `Testing.ExecutionScopeRedaction.execution/2`: a spy's execution arrives
 with the exchange's `DataRedactor.Scope` (`redaction`, taken off before the
-insert), and one without, a mock's among them, gets the tenant's lists
-alone, so a Configuration step's lists do not reach a mock's execution. It
-redacts
+insert), and so does a mock's: both codecs put the matched Configuration
+steps' directives on the request a test is matched against (`directives`,
+from `ExchangeMetadata`), and `TestExecutor` builds the scope from them. An
+execution without a scope, a probe's among them, gets the tenant's lists
+alone. It redacts
 
 * the request snapshot: the listed parameters of its query string, its
   headers, and its body by the patterns. The snapshot keeps the first
