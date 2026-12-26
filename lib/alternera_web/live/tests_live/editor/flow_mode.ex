@@ -1280,6 +1280,9 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
        when expected or actual,
        do: "The compared values were redacted before they were stored."
 
+  defp identical_note(%{redacted: %{masked: true}}),
+    do: "The compared values look the same once they are masked for you."
+
   defp identical_note(_seen),
     do: "Content is identical: it failed on whitespace or formatting alone."
 

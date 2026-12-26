@@ -26,6 +26,7 @@ defmodule Alternera.Testing.TestDisplayMasking do
   alias Alternera.Settings.Defaults
   alias Alternera.Testing.AssertionHelpers
   alias Alternera.Testing.ExecutionRedaction
+  alias Alternera.Testing.ExecutionScopeRedaction
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestMasking
 
@@ -135,11 +136,22 @@ defmodule Alternera.Testing.TestDisplayMasking do
   The `assertion_results` of `execution` masked for display, in the shape
   they are stored in.
 
-  A result of a header or query assertion names no header: the name is read
-  from the test's assertion with the same id, and a result whose name cannot
-  be found is masked, since it cannot be shown to be harmless. Its expected
-  and actual value are replaced by the token and removed from the reason. A
-  body result's expected, actual and reason pass the body patterns.
+  The name a header or query result is about is read from its own texts, or
+  else from the test's assertion with the same id, which may have been edited
+  since. A result whose name cannot be found is masked, since it cannot be
+  shown to be harmless. Its expected and actual value are replaced by the
+  token and removed from the reason.
+
+  The body patterns are written for whole bodies, so in a body result they
+  are applied to whole bodies only. What was taken out of one (a JSONPath's
+  value, the text of a `contains`, a path that filters on a value) and a
+  reason that may quote it are hidden
+  when the tenant has body patterns, unless the result holds the whole body
+  and the patterns find nothing in it (`ExecutionScopeRedaction` redacts by
+  the same rule).
+
+  A URL result's values lose the query params the tenant masks. A passing
+  result keeps what it compared in its `details`, which are masked alike.
   """
   @spec assertion_results(map() | nil, DataMasker.scope()) :: term()
   def assertion_results(nil, _scope), do: nil
@@ -181,10 +193,13 @@ defmodule Alternera.Testing.TestDisplayMasking do
           else: item
 
       type in @body_result_types ->
+        mask_body_result(item, type, scope)
+
+      type == "request_url" ->
         item
-        |> update_field("expected", :expected, &mask_result_body(&1, scope))
-        |> update_field("actual", :actual, &mask_result_body(&1, scope))
-        |> update_field("reason", :reason, &body(reason_text(&1), scope))
+        |> update_compared(&url(&1, scope))
+        |> update_field("reason", :reason, &urls_in_text(reason_text(&1), scope))
+        |> update_details(&urls_in_text(&1, scope))
 
       true ->
         item
@@ -192,17 +207,42 @@ defmodule Alternera.Testing.TestDisplayMasking do
   end
 
   defp masked_result_key?(kind, item, assertions, scope) do
+    case result_key(item) || assertion_key(item, assertions) do
+      name when is_binary(name) -> TestMasking.masked_key?(kind, name, scope)
+      nil -> true
+    end
+  end
+
+  # The name in what the assertion module wrote.
+  defp result_key(item) do
+    details = field(item, "details", :details)
+
+    if is_map(details) do
+      field(details, "header", :header)
+    else
+      Enum.find_value([details, reason_text(field(item, "reason", :reason))], fn text ->
+        with true <- is_binary(text),
+             [name] <-
+               Regex.run(~r/\A(?:Header|Query parameter) '([^']+)'/, text,
+                 capture: :all_but_first
+               ) do
+          name
+        else
+          _ -> nil
+        end
+      end)
+    end
+  end
+
+  defp assertion_key(item, assertions) do
     id = field(item, "assertion_id", :assertion_id)
 
-    case id && AssertionHelpers.find_assertion_by_id(assertions, id) do
-      %{} = assertion ->
-        case TestMasking.entry_key(assertion) do
-          name when is_binary(name) -> TestMasking.masked_key?(kind, name, scope)
-          _ -> true
-        end
-
-      _ ->
-        true
+    with true <- not is_nil(id),
+         %{} = assertion <- AssertionHelpers.find_assertion_by_id(assertions, id),
+         name when is_binary(name) <- TestMasking.entry_key(assertion) do
+      name
+    else
+      _ -> nil
     end
   end
 
@@ -210,10 +250,245 @@ defmodule Alternera.Testing.TestDisplayMasking do
     secrets = compared_values(item)
 
     item
-    |> update_field("expected", :expected, fn _ -> @mask_value end)
-    |> update_field("actual", :actual, fn _ -> @mask_value end)
+    |> update_compared(fn _ -> @mask_value end)
     |> update_field("reason", :reason, &scrub(reason_text(&1), secrets))
+    |> update_field("details", :details, &hide_details/1)
   end
+
+  # What a passing header or query result's `details` say besides the value:
+  # a map by allow-list, a text without the values it quotes.
+  defp hide_details(%{} = details) when not is_struct(details) do
+    Map.new(details, fn {key, value} ->
+      if to_string(key) in ["header", "exists", "passed"],
+        do: {key, value},
+        else: {key, @mask_value}
+    end)
+  end
+
+  defp hide_details(details) when is_binary(details),
+    do: scrub(details, Enum.reject(quoted(details), &(&1 == "")))
+
+  defp hide_details(other), do: other
+
+  # The two values a result compared: its own, and those of the `details` map
+  # a passing one holds.
+  defp update_compared(item, fun), do: update_compared(item, fun, fun)
+
+  defp update_compared(item, expected_fun, actual_fun) do
+    update = fn map ->
+      map
+      |> update_field("expected", :expected, expected_fun)
+      |> update_field("actual", :actual, actual_fun)
+    end
+
+    item
+    |> update.()
+    |> update_field("details", :details, fn
+      %{} = details when not is_struct(details) -> update.(details)
+      other -> other
+    end)
+  end
+
+  # `details` that are a text, as a passing header or query result's are.
+  defp update_details(item, fun) do
+    update_field(item, "details", :details, fn
+      text when is_binary(text) -> fun.(text)
+      other -> other
+    end)
+  end
+
+  defp mask_body_result(item, type, scope) do
+    whole? = ExecutionScopeRedaction.whole_body?(item)
+
+    if DataMasker.body_patterns(scope) == [] or (whole? and clean_body?(item, scope)) do
+      item
+    else
+      reason = &mask_body_text(&1, type)
+      # What `equals` expects is a body too; the others look for a part of one.
+      expects_body? = whole? and field(item, "operator", :operator) in [nil, "equals"]
+
+      item
+      |> update_compared(
+        &if(expects_body? and not fragment?(&1), do: mask_result_body(&1, scope), else: hide(&1)),
+        &if(whole?, do: mask_result_body(&1, scope), else: hide(&1))
+      )
+      |> update_field("reason", :reason, &reason.(reason_text(&1)))
+      |> update_details(reason)
+      |> update_field("details", :details, fn
+        %{} = details when not is_struct(details) ->
+          update_field(details, "path", :path, &mask_path/1)
+
+        other ->
+          other
+      end)
+    end
+  end
+
+  # Whether no pattern matches in the whole body the result holds.
+  defp clean_body?(item, scope) do
+    details = field(item, "details", :details)
+    actual = field(if(is_map(details), do: details, else: item), "actual", :actual)
+
+    is_binary(actual) and body(actual, scope) == actual
+  end
+
+  # How the body assertions word the part of a body they looked for.
+  defp fragment?(value) when is_binary(value),
+    do: String.starts_with?(value, ["contains '", "does not contain '", "matches '"])
+
+  defp fragment?(_value), do: false
+
+  defp hide(nil), do: nil
+  defp hide(_value), do: @mask_value
+
+  @json_path_verdict ~r/\AJSONPath '(.*)' (?:not found in response body|did not match any values|value matches expected)\z/
+
+  # How the texts start that say what is wrong with an assertion or where a
+  # body breaks a schema. A schema's errors name a path and a constraint,
+  # never a value of the body (`Plugin.Provisional.JsonSchema`).
+  @valueless_starts [
+    "Schema validation failed: ",
+    "Validation failed: ",
+    "Schema error: ",
+    "Request body validates against JSON Schema",
+    "schema is required",
+    "schema must be ",
+    "path is required",
+    "value is required",
+    "value must be ",
+    "Unknown operator: "
+  ]
+
+  defp mask_body_text(text, type) when is_binary(text) do
+    if ExecutionScopeRedaction.valueless_body_text?(text) or
+         String.starts_with?(text, @valueless_starts) or valueless_verdict?(text),
+       do: text,
+       else: "#{body_label(type)} compared: value masked"
+  end
+
+  defp mask_body_text(other, _type), do: other
+
+  defp valueless_verdict?(text) do
+    case Regex.run(@json_path_verdict, text, capture: :all_but_first) do
+      [path] -> not compares?(path)
+      nil -> false
+    end
+  end
+
+  # Whether a JSONPath or XPath holds a filter, whose text may be a value of
+  # the body: a comparison, or a function given something to look for.
+  defp compares?(path) when is_binary(path),
+    do: String.contains?(path, ["[?", "=", "<", ">"]) or path =~ ~r/\w\([^)]/
+
+  defp compares?(_path), do: false
+
+  defp mask_path(path), do: if(compares?(path), do: @mask_value, else: path)
+
+  defp body_label("request_body"), do: "Request body"
+  defp body_label("response_body"), do: "Response body"
+
+  # A value may be a piece of a query (`token=abc`), which is no URL.
+  defp url(value, scope) when is_binary(value) do
+    if String.contains?(value, "?"),
+      do: DataMasker.mask_url_query(value, scope),
+      else: query_string(value, scope)
+  end
+
+  defp url(other, _scope), do: other
+
+  # By word, so that a long token is read once.
+  defp urls_in_text(text, scope) when is_binary(text) do
+    Regex.replace(~r/\S+/, text, fn word ->
+      if String.contains?(word, ["?", "="]), do: url(word, scope), else: word
+    end)
+  end
+
+  defp urls_in_text(other, _scope), do: other
+
+  @doc """
+  The `matched_conditions` of an execution masked for display: what each
+  condition expected of the request and what the request held, by the rules
+  of `assertion_results/2`. A header or parameter condition names a pattern
+  when its name holds a `*`, so what it matched may be a masked one, and it
+  is hidden.
+  """
+  @spec matched_conditions(term(), DataMasker.scope()) :: term()
+  def matched_conditions(conditions, :unmasked), do: conditions
+
+  def matched_conditions(%{} = conditions, scope) when not is_struct(conditions) do
+    Map.new(conditions, fn
+      {key, %{} = detail} when not is_struct(detail) ->
+        {key, matched_condition(to_string(key), detail, scope)}
+
+      pair ->
+        pair
+    end)
+  end
+
+  def matched_conditions(other, _scope), do: other
+
+  defp matched_condition(kind, detail, scope) when kind in ["url", "path"] do
+    actual = field(detail, "actual", :actual)
+    masked = url(actual, scope)
+
+    detail
+    |> update_field("actual", :actual, fn _ -> masked end)
+    |> update_field("pattern", :pattern, fn pattern ->
+      shown = url(pattern, scope)
+
+      if quotes_masked?(pattern, shown, actual, masked), do: @mask_value, else: shown
+    end)
+  end
+
+  defp matched_condition(kind, detail, scope) when kind in ["header", "query"] do
+    name = to_string(field(detail, "name", :name))
+
+    if String.contains?(name, "*") or
+         TestMasking.masked_key?(TestMasking.keyed_kind(kind), name, scope),
+       do: update_compared(detail, fn _ -> @mask_value end),
+       else: detail
+  end
+
+  # Only `equals` compares a whole body.
+  defp matched_condition(kind, detail, scope)
+       when kind in ["request_body", "request_body_json", "request_body_xml"] do
+    whole? = kind == "request_body" and field(detail, "operator", :operator) == "equals"
+
+    cond do
+      DataMasker.body_patterns(scope) == [] -> detail
+      whole? -> update_compared(detail, &mask_result_body(&1, scope))
+      true -> detail |> update_compared(&hide/1) |> mask_paths()
+    end
+  end
+
+  # Conditions grouped under a combinator.
+  defp matched_condition(_kind, detail, scope), do: matched_conditions(detail, scope)
+
+  defp mask_paths(detail) do
+    detail
+    |> update_field("json_path", :json_path, &mask_path/1)
+    |> update_field("xpath", :xpath, &mask_path/1)
+  end
+
+  # Whether a URL pattern quotes what was masked in the URL it matched. One
+  # found in the URL as it is does when its shown form is not in the masked
+  # URL. Of one with wildcards or a regex, each literal piece is looked for.
+  defp quotes_masked?(pattern, shown, actual, masked)
+       when is_binary(pattern) and pattern != "" and is_binary(actual) and is_binary(shown) do
+    if String.contains?(actual, pattern) do
+      not String.contains?(masked, shown)
+    else
+      actual = String.downcase(actual)
+      masked = String.downcase(masked)
+
+      pattern
+      |> String.downcase()
+      |> String.split(~r/[*^$()\[\]{}|+?.\\]/, trim: true)
+      |> Enum.any?(&(String.contains?(actual, &1) and not String.contains?(masked, &1)))
+    end
+  end
+
+  defp quotes_masked?(_pattern, _shown, _actual, _masked), do: false
 
   # The values a header or query result may quote in its reason.
   defp compared_values(item) do
@@ -248,6 +523,9 @@ defmodule Alternera.Testing.TestDisplayMasking do
           capture: :all_but_first
         ) ||
         Regex.run(~r/' expected '(.*)', got '(.*)'\z/s, reason, capture: :all_but_first) ||
+        Regex.run(~r/' (?:equals|contains|matches pattern) '(.*)'\z/s, reason,
+          capture: :all_but_first
+        ) ||
         Regex.run(~r/' should not be present but has value: (.*)\z/s, reason,
           capture: :all_but_first
         )
@@ -373,7 +651,7 @@ defmodule Alternera.Testing.TestDisplayMasking do
 
   @doc """
   An execution's failure reason masked for display: the body patterns, and
-  the values of the masked header and query results it may quote.
+  the values of the masked results it may quote.
   """
   @spec failure_reason(map() | nil, DataMasker.scope()) :: term()
   def failure_reason(nil, _scope), do: nil
@@ -382,11 +660,37 @@ defmodule Alternera.Testing.TestDisplayMasking do
   def failure_reason(execution, scope) do
     case Map.get(execution, :failure_reason) do
       reason when is_binary(reason) ->
-        reason |> scrub(masked_result_values(execution, scope)) |> body(scope)
+        reason
+        |> mask_quoted_reasons(execution, scope)
+        |> scrub(masked_result_values(execution, scope))
+        |> body(scope)
+        |> urls_in_text(scope)
 
       other ->
         other
     end
+  end
+
+  # The failure reason quotes the reasons of the failed results.
+  defp mask_quoted_reasons(text, execution, scope) do
+    shown = execution |> assertion_results(scope) |> reasons()
+
+    execution
+    |> Map.get(:assertion_results)
+    |> reasons()
+    |> Enum.zip(shown)
+    |> Enum.filter(fn {stored, shown} ->
+      is_binary(stored) and stored != "" and is_binary(shown)
+    end)
+    # Longest first: one reason may contain the other.
+    |> Enum.sort_by(fn {stored, _shown} -> byte_size(stored) end, :desc)
+    |> Enum.reduce(text, fn {stored, shown}, text -> String.replace(text, stored, shown) end)
+  end
+
+  defp reasons(results) do
+    results
+    |> AssertionHelpers.flatten_assertion_results()
+    |> Enum.map(&reason_text(field(&1, "reason", :reason)))
   end
 
   defp masked_result_values(execution, scope) do

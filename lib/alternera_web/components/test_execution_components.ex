@@ -27,6 +27,7 @@ defmodule AlterneraWeb.Components.TestExecutionComponents do
 
   alias Alternera.Testing.Review.Assertions, as: ReviewAssertions
   alias Alternera.Testing.TestDisplayMasking
+  alias AlterneraWeb.Components.MaskedValue
 
   @doc """
   Total cost of an execution: matching + execution.
@@ -163,21 +164,41 @@ defmodule AlterneraWeb.Components.TestExecutionComponents do
 
   @doc """
   Whether the expected and the actual value of assertion result `item` were
-  redacted before they were stored. `item` may be masked for display, which
-  hides the redaction marker, so the values are read from `execution`.
+  redacted before they were stored, and whether either is `masked` in `item`
+  for the viewer. `item` may be masked for display, which hides the redaction
+  marker and can make two different values equal, so the values are read from
+  `execution`. Only the answers are returned, never a stored value.
+
+  A result without its stored counterpart is `masked` when a value of it is
+  the mask token.
   """
-  @spec redacted_values(map(), map()) :: %{expected: boolean(), actual: boolean()}
+  @spec redacted_values(map(), map()) :: %{
+          expected: boolean(),
+          actual: boolean(),
+          masked: boolean()
+        }
   def redacted_values(execution, item) do
     id = result_id(item)
+    shown = compared_values(item)
 
-    stored =
-      (id && Enum.find(ReviewAssertions.result_list(execution), &(result_id(&1) == id))) || item
+    found =
+      id && Enum.find(ReviewAssertions.result_list(execution), &(result_id(&1) == id))
+
+    {expected, actual} = stored = if found, do: compared_values(found), else: shown
 
     %{
-      expected: TestDisplayMasking.redacted_actual?(stored["expected"] || stored[:expected]),
-      actual: TestDisplayMasking.redacted_actual?(stored["actual"] || stored[:actual])
+      expected: TestDisplayMasking.redacted_actual?(expected),
+      actual: TestDisplayMasking.redacted_actual?(actual),
+      masked:
+        if(found,
+          do: shown != stored,
+          else: shown |> Tuple.to_list() |> Enum.any?(&MaskedValue.token?/1)
+        )
     }
   end
+
+  defp compared_values(item),
+    do: {item["expected"] || item[:expected], item["actual"] || item[:actual]}
 
   defp result_id(item), do: item["assertion_id"] || item[:assertion_id]
 

@@ -252,6 +252,10 @@ defmodule AlterneraWeb.Components.TestExecutionDetails do
                             <div class="text-xs text-gray-500 dark:text-gray-300">
                               The compared values were redacted before they were stored.
                             </div>
+                          <% redacted.masked -> %>
+                            <div class="text-xs text-gray-500 dark:text-gray-300">
+                              The compared values look the same once they are masked for you.
+                            </div>
                           <% true -> %>
                             <%!-- No diff after normalization = whitespace/formatting only --%>
                             <div class="text-xs text-amber-600 dark:text-amber-400">

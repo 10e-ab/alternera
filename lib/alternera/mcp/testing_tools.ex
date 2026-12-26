@@ -10,14 +10,17 @@ defmodule Alternera.Mcp.TestingTools do
   alias Alternera.MaskingAccess
   alias Alternera.Matching.Conditions
   alias Alternera.Mcp.ToolFailure
+  alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.Conventions
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.TrafficQuery
   alias Alternera.Testing.Explore
   alias Alternera.Testing.MockScriptStarter
   alias Alternera.Testing.Scenario
   alias Alternera.Testing.ScenarioExecution
   alias Alternera.Testing.ScenarioExecutor
   alias Alternera.Testing.Test
+  alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.TestDocument
   alias Alternera.Testing.TestExecution
   alias Alternera.Testing.TestFromExchange
@@ -595,7 +598,10 @@ defmodule Alternera.Mcp.TestingTools do
       description """
       List test execution history with optional filtering.
 
-      Shows when tests matched requests and their results.
+      Shows when tests matched requests and their results, newest first.
+      Without test_id only the latest period is read: one day, week or month,
+      as the tenant partitions its traffic. Values the tenant masks come
+      masked to a caller who may not see them.
       """
 
       argument :test_id, :string do
@@ -621,7 +627,7 @@ defmodule Alternera.Mcp.TestingTools do
           actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
-          query = build_executions_query(input.arguments)
+          query = build_executions_query(input.arguments, tenant_id)
 
           read_opts =
             if tenant_id do
@@ -632,7 +638,8 @@ defmodule Alternera.Mcp.TestingTools do
 
           case Ash.read(query, read_opts) do
             {:ok, executions} ->
-              results = Enum.map(executions, &format_execution/1)
+              scope = MaskingAccess.scope(actor, tenant_id)
+              results = Enum.map(executions, &format_execution(&1, scope))
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
@@ -1305,7 +1312,7 @@ defmodule Alternera.Mcp.TestingTools do
     filter(query, enabled == ^enabled)
   end
 
-  defp build_executions_query(arguments) do
+  defp build_executions_query(arguments, tenant_id) do
     import Ash.Query
 
     limit = Map.get(arguments, :limit) || 100
@@ -1314,9 +1321,24 @@ defmodule Alternera.Mcp.TestingTools do
     |> apply_test_id_filter(arguments[:test_id])
     |> apply_execution_result_filter(arguments[:execution_result])
     |> apply_execution_type_filter(arguments[:execution_type])
+    |> bound_executions(arguments[:test_id], tenant_id)
+    # The assertions name the headers and params the results are about.
+    |> load(:test)
     |> sort(id: :desc)
     |> limit(limit)
   end
+
+  # The executions table is partitioned by time and refuses a read without a
+  # bound (`TimeRangeRequired`).
+  defp bound_executions(query, test_id, tenant_id) when test_id in [nil, ""] do
+    import Ash.Query
+
+    floor = tenant_id |> TrafficQuery.default_lookback_start() |> UUIDv7.from_datetime()
+    filter(query, id >= ^floor)
+  end
+
+  defp bound_executions(query, _test_id, _tenant_id),
+    do: TrafficQuery.all_history(query, "the latest executions of one test, for its history")
 
   defp apply_test_id_filter(query, nil), do: query
   defp apply_test_id_filter(query, ""), do: query
@@ -1414,17 +1436,18 @@ defmodule Alternera.Mcp.TestingTools do
 
   defp put_last_execution_result(formatted, _test), do: formatted
 
-  defp format_execution(execution) do
+  defp format_execution(execution, scope) do
     %{
       id: execution.id,
       test_id: execution.test_id,
       http_exchange_id: execution.http_exchange_id,
       match_type: to_string(execution.match_type),
-      matched_conditions: execution.matched_conditions,
+      matched_conditions:
+        TestDisplayMasking.matched_conditions(execution.matched_conditions, scope),
       execution_type: to_string(execution.execution_type),
       execution_result: to_string(execution.execution_result),
-      assertion_results: execution.assertion_results,
-      failure_reason: execution.failure_reason,
+      assertion_results: TestDisplayMasking.assertion_results(execution, scope),
+      failure_reason: TestDisplayMasking.failure_reason(execution, scope),
       matching_duration_us: execution.matching_duration_us,
       execution_duration_us: execution.execution_duration_us,
       response_time_us: execution.response_time_us,

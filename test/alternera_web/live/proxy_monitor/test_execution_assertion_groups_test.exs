@@ -40,7 +40,7 @@ defmodule AlterneraWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
             %{
               "id" => "b1b2c3d4-0000-4000-8000-000000000002",
               "type" => "response_body",
-              "operator" => "json_equals",
+              "operator" => "equals",
               "value" => ~s({"a": 1}),
               "enabled" => true
             }
@@ -83,7 +83,7 @@ defmodule AlterneraWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
             %{
               "assertion_id" => "b1b2c3d4-0000-4000-8000-000000000002",
               "assertion_type" => "response_body",
-              "operator" => "json_equals",
+              "operator" => "equals",
               "passed" => false,
               "expected" => ~s({"a": 1}),
               "actual" => ~s({"a": 2}),
