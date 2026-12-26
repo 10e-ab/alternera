@@ -1021,25 +1021,7 @@ defmodule Alternera.ExportImport.Importer do
       |> Enum.sort_by(&{test_created(&1), &1.id})
 
     # By name and creation time, before any test is taken by position.
-    by_creation = Enum.group_by(free, &{&1.name, test_created(&1)})
-
-    {by_time, claimed, _left} =
-      Enum.reduce(indexed, {%{}, claimed, by_creation}, fn
-        {%{"name" => name, "created_at" => created}, index}, {found, claimed, left} = acc
-        when is_binary(created) and not is_map_key(by_id_matches, index) ->
-          key = {name, file_time(created)}
-
-          case Map.get(left, key) do
-            [row | rest] ->
-              {Map.put(found, index, row), MapSet.put(claimed, row.id), Map.put(left, key, rest)}
-
-            _none ->
-              acc
-          end
-
-        _other, acc ->
-          acc
-      end)
+    {by_time, claimed} = match_tests_by_creation(indexed, free, by_id_matches, claimed)
 
     taken = Map.merge(by_id_matches, by_time)
 
@@ -1064,6 +1046,33 @@ defmodule Alternera.ExportImport.Importer do
       end)
 
     matched
+  end
+
+  # The free tests of the tenant that documents of the file name by name and
+  # creation time, by the document's index, with the ids claimed so far.
+  # A document `already` matched by its id is left alone.
+  defp match_tests_by_creation(indexed, free, already, claimed) do
+    by_creation = Enum.group_by(free, &{&1.name, test_created(&1)})
+
+    {found, claimed, _left} =
+      Enum.reduce(indexed, {%{}, claimed, by_creation}, fn
+        {%{"name" => name, "created_at" => created}, index}, {found, claimed, left} = acc
+        when is_binary(created) and not is_map_key(already, index) ->
+          key = {name, file_time(created)}
+
+          case Map.get(left, key) do
+            [row | rest] ->
+              {Map.put(found, index, row), MapSet.put(claimed, row.id), Map.put(left, key, rest)}
+
+            _none ->
+              acc
+          end
+
+        _other, acc ->
+          acc
+      end)
+
+    {found, claimed}
   end
 
   defp test_created(%{inserted_at: %DateTime{} = at}), do: DateTime.to_unix(at, :microsecond)

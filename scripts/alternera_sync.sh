@@ -6,7 +6,8 @@
 #
 # SOURCE_CONTEXT and TARGET_CONTEXT are CLI contexts (`alternera context
 # add`, `alternera login`). TENANT is the tenant's name or slug, the same on
-# both sides; the target's is created when it is missing. SINCE is a time
+# both sides; the target's is created when it is missing (it is there when
+# a tenant's id, name or slug is TENANT, whatever the case of the letters). SINCE is a time
 # (2026-12-24T08:00:00Z) or a duration (24h); left out, the script takes the
 # time of its last successful run from its state file, and everything on the
 # first run.
@@ -25,7 +26,7 @@
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
   exit 64
 fi
 
