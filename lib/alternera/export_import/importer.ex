@@ -1008,6 +1008,9 @@ defmodule Alternera.ExportImport.Importer do
     by_id = Map.new(existing, &{&1.id, &1})
     indexed = Enum.with_index(tests)
 
+    # Two documents of one file with the same id are the same test stated
+    # twice (a file edited by hand): both take that test, the last written
+    # wins, as before.
     by_id_matches =
       for {%{"id" => id}, index} <- indexed, is_map_key(by_id, id), into: %{} do
         {index, Map.fetch!(by_id, id)}
