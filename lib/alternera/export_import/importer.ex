@@ -1061,9 +1061,12 @@ defmodule Alternera.ExportImport.Importer do
       Enum.reduce(indexed, {%{}, claimed, by_creation}, fn
         {%{"name" => name, "created_at" => created}, index}, {found, claimed, left} = acc
         when is_binary(created) and not is_map_key(already, index) ->
-          key = {name, file_time(created)}
+          # A time that does not parse names no test: it is left to the
+          # pairing by name.
+          at = file_time(created)
+          key = {name, at}
 
-          case Map.get(left, key) do
+          case at && Map.get(left, key) do
             [row | rest] ->
               {Map.put(found, index, row), MapSet.put(claimed, row.id), Map.put(left, key, rest)}
 
