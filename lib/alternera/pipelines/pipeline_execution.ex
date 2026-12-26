@@ -348,6 +348,9 @@ defmodule Alternera.Pipelines.PipelineExecution do
     calculate :async_run, :boolean, expr(fragment("(? -> 'async_by') IS NOT NULL", summary))
     calculate :async_by, :map, expr(fragment("(? -> 'async_by')", summary))
 
+    # A draft's run (`draft_run?/1`), for the same lists.
+    calculate :draft_run, :boolean, expr(fragment("(? -> 'draft_run') IS NOT NULL", summary))
+
     # A source trigger's message mark alone (`consumed/1`), for the same
     # summary-free lists.
     calculate :consumed, :map, expr(fragment("(? -> 'consumed')", summary))
@@ -364,6 +367,19 @@ defmodule Alternera.Pipelines.PipelineExecution do
 
   def called?(%{"summary" => %{} = summary}), do: called?(%{summary: summary})
   def called?(_execution), do: false
+
+  @doc """
+  Whether a draft ran, sent with **Send request** (`summary.draft_run`), and
+  not a saved revision: from the loaded `draft_run` calculation, else from
+  the summary.
+  """
+  @spec draft_run?(map()) :: boolean()
+  def draft_run?(%{draft_run: draft_run?}) when is_boolean(draft_run?), do: draft_run?
+
+  def draft_run?(%{summary: %{} = summary}),
+    do: (Map.get(summary, "draft_run") || Map.get(summary, :draft_run)) == true
+
+  def draft_run?(_execution), do: false
 
   @doc """
   Whether `execution` is an inline Async scope's run (`summary.async_by`),

@@ -600,10 +600,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
   defp delivery_text(_count), do: ""
 
   defp details_text(row) do
-    [row.time_us && format_us(row.time_us), row.revision && "rev #{row.revision}"]
+    [row.time_us && format_us(row.time_us), row_version(row)]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
   end
+
+  defp row_version(%{draft_run?: true}), do: "Draft"
+  defp row_version(%{revision: nil}), do: nil
+  defp row_version(%{revision: revision}), do: "rev #{revision}"
 
   # A gone exchange still goes from the pipeline's copy of it.
   defp replayable?(flow, row, can_replay?) do

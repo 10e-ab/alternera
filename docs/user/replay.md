@@ -74,7 +74,8 @@ calls.
   nothing is sent.
 - **Draft in request**, one for each open request that holds a draft of
   the pipeline: the draft as last saved. On that draft's own page it is
-  **This draft**, and the one Run starts on.
+  **This draft**, and the one Run starts on. A draft that switches the
+  pipeline off or makes it private is refused with the reason.
 - **Environments**: any other of the tenant's
   [environments](variables-and-auth-profiles.md#environments) that runs on
   this installation, where licensing covers them.

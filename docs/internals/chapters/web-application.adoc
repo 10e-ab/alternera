@@ -2002,9 +2002,16 @@ over the pipeline read and keeps the `Intakes.Drafts` entry in the
 pipeline's `__metadata__`, and what differs asks for that mark.
 `FlowState.draft_key/1` is then the draft's session, on the canvas and in the
 Parallel and Text layouts' editor alike, and `Editor.Save.save_pipeline/3`,
-which would write the pipeline, refuses. Alerts, Executions, History, the
-triggers, the API section, a replay, a step's real run and Make it a pipeline
-are left out, because they act on the live pipeline. A draft of a request
+which would write the pipeline, refuses. Alerts, History, the triggers, the
+API section, a step's real run and Make it a pipeline are left out, because
+they act on the live pipeline. Executions lists the live pipeline's, and its
+mode is `{:preview, :draft}` unless another is picked
+(`FlowExecutionMode.default_mode/1`; `?execution_preview=recorded` names As
+recorded): the revisions it reads for As recorded and Preview against are the
+live pipeline's, marked as the draft's page by `FlowRequestDraft.mark/3`
+(`beside_draft:`) so that the way back stays the draft, and
+`FlowRequestDraft.drawn?/1` tells the two apart. Send request goes through
+the draft (<<replay-in-app>>). A draft of a request
 that is no longer open is read only. `PipelinesLive.FlowVersions` is the
 switcher: Live, Saved (while release control is on and the saved revision is
 not the released one) and one entry per open request's draft, read with

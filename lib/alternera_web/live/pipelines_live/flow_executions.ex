@@ -109,6 +109,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
           method: String.t() | nil,
           path: String.t() | nil,
           revision: pos_integer() | nil,
+          draft_run?: boolean(),
           time_us: non_neg_integer() | nil,
           success?: boolean() | nil,
           error: String.t() | nil,
@@ -723,8 +724,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
     Map.put(state, :replay_asked, ask)
   end
 
+  # An execution drawn As recorded puts the editor away, with its draft:
+  # `executions.draft?` keeps whether that one had unsaved changes. A request's
+  # draft counts as one there whether it has any or not, so it does not say.
   defp open_draft?(state) do
-    state.unseen_draft? or (is_map(state.draft) and Map.get(state.draft, :dirty?, false) == true)
+    state.unseen_draft? or (is_map(state.draft) and Map.get(state.draft, :dirty?, false) == true) or
+      (match?(%{draft?: true}, state.executions) and not FlowRequestDraft.draft?(state))
   end
 
   defp stored?(state, id, user) do
@@ -854,6 +859,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
       method: nil,
       path: nil,
       revision: nil,
+      draft_run?: false,
       time_us: nil,
       success?: nil,
       error: nil,
@@ -916,7 +922,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
         :success,
         :error_message
       ])
-      |> Ash.Query.load([:async_by, :consumed])
+      |> Ash.Query.load([:async_by, :consumed, :draft_run])
       |> Ash.Query.offset((window.page - 1) * @per_page)
       |> Ash.Query.limit(@per_page + 1)
 
@@ -1005,6 +1011,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
       method: execution.method,
       path: path(execution.original_url),
       revision: execution.pipeline_revision,
+      draft_run?: PipelineExecution.draft_run?(execution),
       time_us: execution.execution_time_us,
       success?: execution.success,
       error: execution.error_message,

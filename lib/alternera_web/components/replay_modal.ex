@@ -153,6 +153,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.ReplayRun
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Plugin.Editor.HeaderSuggestions
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.ReplayExecutor
@@ -1650,9 +1651,21 @@ defmodule AlterneraWeb.Components.ReplayModal do
            assigns[:tenant_id]
          ) do
       {:ok, %{draft: draft}} ->
-        if Drafts.open?(draft),
-          do: {:ok, %{request_draft: request_id}},
-          else: {:refused, "The request is closed, so its draft no longer runs."}
+        definition = RequestDraft.attrs(draft.definition)
+
+        cond do
+          not Drafts.open?(draft) ->
+            {:refused, "The request is closed, so its draft no longer runs."}
+
+          definition[:private] == true ->
+            {:refused, "The draft makes the pipeline private, so no request reaches it."}
+
+          definition[:enabled] == false ->
+            {:refused, "The draft switches the pipeline off, so no request runs it."}
+
+          true ->
+            {:ok, %{request_draft: request_id}}
+        end
 
       # Logged by `fetch/4`, or no such draft any more.
       {:error, _reason} ->

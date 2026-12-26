@@ -2097,10 +2097,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        <%= if @gap.reason == :no_revision do %>
-          This execution was recorded before revisions were kept:
-        <% else %>
-          Revision {@gap.revision}, the one that ran, is not kept:
+        <%= case @gap.reason do %>
+          <% :draft -> %>
+            A draft of the pipeline ran, not a saved revision:
+          <% :no_revision -> %>
+            This execution was recorded before revisions were kept:
+          <% :not_kept -> %>
+            Revision {@gap.revision}, the one that ran, is not kept:
         <% end %>
         its outcomes are laid over the pipeline as it is now.
         <span :if={@gap.unplaced != []} id={"#{@id}-recorded-gap-unplaced"}>

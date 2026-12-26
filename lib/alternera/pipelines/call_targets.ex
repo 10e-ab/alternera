@@ -124,8 +124,9 @@ defmodule Alternera.Pipelines.CallTargets do
   The pipeline `target` names for a run that brings its own callees
   (`callees`: `:targets`, a run's `:pipeline_call_targets`, and `:drafts`,
   a preview's `:called_drafts`): among the targets, else the drafts, else
-  the tenant's enabled pipelines (`fetch/2`). The run looks its callees up
-  this way (`Runner`'s `callee/3`), and so do the phase checks, from the
+  the tenant's enabled pipelines (`fetch/2`). A target held as `:off` is not
+  found: a pipeline whose draft is turned off (`Engine`). The run looks its
+  callees up this way (`Runner`'s `callee/3`), and so do the phase checks, from the
   callees a pipeline carries (`with_callees/2`).
   """
   @spec find(callees() | nil, String.t() | nil, String.t() | nil) :: {:ok, map()} | :error
@@ -136,6 +137,7 @@ defmodule Alternera.Pipelines.CallTargets do
          :error <- draft(Map.get(callees, :drafts), target) do
       fetch(tenant_id, target)
     else
+      :off -> :error
       %{} = callee -> {:ok, callee}
       {:unprepared, _memo, _pipeline} = lazy -> {:ok, prepared(lazy)}
       {:ok, draft} -> {:ok, draft}

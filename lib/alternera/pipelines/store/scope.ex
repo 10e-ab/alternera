@@ -20,6 +20,11 @@ defmodule Alternera.Pipelines.Store.Scope do
   `Store.Sweeper` drops a scope a crashed run left behind once it is older
   than #{10} minutes (`created_ms/1`).
 
+  A send of a draft (`Pipelines.Engine`) runs in a scope of its own too,
+  `draft/3`: every send of the same draft within the same hour shares one,
+  so that a cache the draft fills answers its next send, and live traffic
+  never reads it. It is dropped as a crashed run's is, once its hour is over.
+
   An environment's stores use the key `"<tenant_id>@env-<environment_id>"`
   (`environment/2`), so a request in an environment reads and writes its
   own entries and counters and never the default environment's or another
@@ -43,6 +48,28 @@ defmodule Alternera.Pipelines.Store.Scope do
   def new(tenant_id, created_ms \\ System.system_time(:millisecond))
       when is_binary(tenant_id) and is_integer(created_ms) do
     "#{tenant_id}#{@marker}#{created_ms}-#{:erlang.unique_integer([:positive])}"
+  end
+
+  @hour_ms 3_600_000
+  @draft "draft-"
+
+  @doc """
+  The scoped key the sends of draft `key` share in the hour of `now_ms`,
+  made from a store key (`environment/2`). Its `created_ms/1` is the end of
+  that hour, so the sweeper leaves it alone until then.
+  """
+  @spec draft(binary(), String.t(), integer()) :: binary()
+  def draft(tenant, key, now_ms \\ System.system_time(:millisecond))
+      when is_binary(tenant) and is_binary(key) and is_integer(now_ms),
+      do: "#{tenant}#{@marker}#{(div(now_ms, @hour_ms) + 1) * @hour_ms}-#{@draft}#{key}"
+
+  @doc "Whether `tenant` is a scoped key of a draft's sends (`draft/3`)."
+  @spec draft?(binary()) :: boolean()
+  def draft?(tenant) when is_binary(tenant) do
+    case :binary.split(tenant, @marker) do
+      [_base, rest] -> String.contains?(rest, "-" <> @draft)
+      [_not_scoped] -> false
+    end
   end
 
   @doc "Whether `tenant` is a run's scoped key."

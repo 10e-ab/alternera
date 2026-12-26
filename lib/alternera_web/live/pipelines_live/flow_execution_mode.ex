@@ -557,13 +557,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
 
   @doc """
   As recorded on a revision the flow cannot draw: `%{reason, revision,
-  unplaced}`, `reason` `:no_revision` (the execution recorded none) or
+  unplaced}`, `reason` `:draft` (a draft ran, `PipelineExecution.draft_run?/1`),
+  `:no_revision` (the execution recorded none) or
   `:not_kept` (no version holds it), and the recorded steps the current
   pipeline has no place for, by id (else path). Nil otherwise.
   """
   @spec gap(FlowState.t()) ::
           %{
-            reason: :no_revision | :not_kept,
+            reason: :draft | :no_revision | :not_kept,
             revision: pos_integer() | nil,
             unplaced: [String.t()]
           }
@@ -574,6 +575,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
 
       reason =
         cond do
+          recorded == nil and draft_run?(state) -> :draft
           recorded == nil -> :no_revision
           match?(%{missing?: true}, state.revision) -> :not_kept
           true -> nil
@@ -582,6 +584,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
       if reason, do: %{reason: reason, revision: recorded, unplaced: unplaced(state)}
     end
   end
+
+  defp draft_run?(state), do: match?(%{draft_run?: true}, FlowExecutions.shown(state))
 
   # The recorded steps of this pipeline whose path holds no node of the
   # flow drawn, or one with another step id.

@@ -12771,9 +12771,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         |> Map.put(:sends_correlation_id, Map.get(reverse, :send_correlation_id) == true)
 
       _ ->
-        ctx
+        if no_site?(state), do: Map.put(ctx, :direction, :reverse), else: ctx
     end
   end
+
+  # A reverse site's request the app sent while no site is served here
+  # (`Proxy.ReplayExecutor`): recorded as the reverse request it is.
+  defp no_site?(%{forward_call: %{no_site: true}}), do: true
+  defp no_site?(_state), do: false
 
   defp emit_recording(acc, state, parsed, conn) do
     if passthrough_host?(state, parsed) do

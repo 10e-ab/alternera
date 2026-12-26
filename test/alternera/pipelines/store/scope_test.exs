@@ -34,6 +34,24 @@ defmodule Alternera.Pipelines.Store.ScopeTest do
     end
   end
 
+  describe "a draft's key" do
+    test "is one for the hour, and stands until the hour is over", %{tenant: t} do
+      hour = 3_600_000
+      scoped = Scope.draft(t, "a-draft", 5 * hour + 1)
+
+      assert scoped == Scope.draft(t, "a-draft", 6 * hour - 1)
+      refute scoped == Scope.draft(t, "a-draft", 6 * hour)
+      refute scoped == Scope.draft(t, "other", 5 * hour + 1)
+
+      assert Scope.created_ms(scoped) == 6 * hour
+      assert Scope.scoped?(scoped)
+      assert Scope.draft?(scoped)
+      assert Scope.config_tenant(scoped) == t
+      refute Scope.draft?(Scope.new(t))
+      refute Scope.draft?(t)
+    end
+  end
+
   describe "isolation" do
     test "a scoped write is invisible to the tenant, and the other way round",
          %{tenant: t, scoped: s, limits: limits} do

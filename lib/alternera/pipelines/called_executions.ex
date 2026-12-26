@@ -280,7 +280,13 @@ defmodule Alternera.Pipelines.CalledExecutions do
   defp row({{caller_id, path, step_id, callee, harness?}, calling, calls}, data) do
     held = Enum.find(calls, &failed?/1) || hd(calls)
     steps = RecordedCalls.nested(held)
-    summary = data |> Map.get(:summary, %{}) |> consumed_only_by_harness(harness?)
+
+    summary =
+      data
+      |> Map.get(:summary, %{})
+      |> consumed_only_by_harness(harness?)
+      |> Map.delete(:draft_run)
+      |> put_present(:draft_run, held |> field(:summary) |> field(:draft_run))
 
     # The request and context the call found are on the calling step's
     # entry (`Runner`'s `call_at/2`): a For each records them once, not per

@@ -4693,15 +4693,27 @@ You change a request's draft as you change a pipeline, in every layout,
 alone or with others. **Save** writes the draft and says "Saved to the
 draft of …. Nothing is live." The line under the toolbar names the
 request, the version the draft was taken from, how far behind it is and
-who saved it last. A draft has **Configuration** and **Tests**;
-**Alerts**, **Executions** and **History** are the pipeline's. Also left
-out are its triggers, its API section, running a step for real, and
-changing another pipeline from here, since those act on live pipelines at
-once. The preview runs the draft, and the other pipelines it calls or
+who saved it last. A draft has **Configuration**, **Executions** and
+**Tests**; **Alerts** and **History** are the pipeline's. Also left out
+are its triggers, its API section, running a step for real, and changing
+another pipeline from here, since those act on live pipelines at once.
+
+There are two ways to try a draft on a request. **Executions** lists the
+live pipeline's executions: click one to run the draft on that request as
+a preview, with nothing sent. **Send request** sends a real one, through
+the draft as last saved: the systems it calls are called. **Run** in that
+window picks the draft, the live pipeline or an environment, so you can
+send the same request through each
+([Replay](replay.md#replaying-from-a-pipeline)). An Async step's
+background run runs the drafts too. A draft has caches and stores of its own:
+it reads nothing that live traffic stored, live traffic reads nothing of the
+draft's, and what a draft stored is gone within about an hour.
+The preview runs the draft, and the other pipelines it calls or
 that wrap it as they are saved; its [tests](#tests-in-a-requests-draft)
 run on all of the request's drafts.
 
-Drafts are taken and discarded on the request ([Draft](work.md#draft)).
+Drafts are started and discarded on the request
+([Pipeline drafts](work.md#pipeline-drafts)).
 If the draft you have open is discarded there, you go to the pipeline
 instead, or its Workbench tab closes. The draft of a declined request can
 be opened and its tests run, but neither can be changed.
@@ -4750,6 +4762,8 @@ and a line saying what is drawn:
     request, which the tooltip says: a template that reads what an
     earlier step gave can differ from what the exchange got when it went
     through.
+  - **A draft's run** is marked **Draft** in place of a revision, and is
+    laid over the pipeline as it is now, with a note that says so.
   - **An execution without its revision**, recorded before revisions
     were kept, or at a revision no version holds any more, is laid over
     the pipeline as it is now, with a note naming the recorded steps it

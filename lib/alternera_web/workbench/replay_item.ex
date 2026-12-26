@@ -145,7 +145,8 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
       {:ok,
        Map.merge(opened, %{
          pipeline: pipeline && summary(pipeline),
-         draft?: draft?(pipeline, tenant_id),
+         draft_key: draft_key(pipeline),
+         draft?: draft?(draft_key(pipeline), tenant_id),
          session: nil,
          inbox: []
        })}
@@ -270,12 +271,17 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     }
   end
 
-  defp draft?(nil, _tenant_id), do: false
+  # The editing draft that holds what is not saved yet: the pipeline's, or a
+  # request's draft's own.
+  defp draft_key(nil), do: nil
 
-  defp draft?(pipeline, tenant_id) do
+  defp draft_key(pipeline) do
     {_tenant, kind, id} = FlowRequestDraft.key(pipeline)
-    tenant_id |> Sessions.drafts(kind) |> Map.has_key?(id)
+    {kind, id}
   end
+
+  defp draft?(nil, _tenant_id), do: false
+  defp draft?({kind, id}, tenant_id), do: tenant_id |> Sessions.drafts(kind) |> Map.has_key?(id)
 
   @impl AlterneraWeb.Workbench.Item
   def title(%{title: title}), do: title
@@ -308,23 +314,45 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
         %{state: %{pipeline: %{id: pipeline_id}} = state},
         ctx
       ) do
-    if to_string(id) == pipeline_id do
-      request_id = get_in(state.pipeline, [:request_draft, :id])
+    if to_string(id) == pipeline_id,
+      do: read_again(state, tenant_id, ctx),
+      else: :unhandled
+  end
 
-      with {:ok, pipeline} <- read_pipeline(pipeline_id, ctx.current_user, tenant_id),
-           {:ok, pipeline} <- read_draft(pipeline, request_id, ctx.current_user) do
-        {:ok, %{state | pipeline: summary(pipeline), draft?: draft?(pipeline, tenant_id)}, []}
-      else
-        {:error, reason} ->
-          Logger.warning("Workbench.ReplayItem kept pipeline #{pipeline_id} as shown: #{reason}")
-          :unhandled
-      end
-    else
-      :unhandled
-    end
+  # The request's draft the tab sends to, saved: it has no unsaved changes
+  # any more, or others.
+  def handle_info(
+        {:request_draft_changed, tenant_id, id, _meta},
+        %{state: %{draft_key: {:request_draft, draft_id}} = state},
+        ctx
+      ) do
+    if to_string(id) == draft_id,
+      do: read_again(state, tenant_id, ctx),
+      else: :unhandled
   end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  defp read_again(%{pipeline: %{id: pipeline_id}} = state, tenant_id, ctx) do
+    request_id = get_in(state.pipeline, [:request_draft, :id])
+
+    with {:ok, pipeline} <- read_pipeline(pipeline_id, ctx.current_user, tenant_id),
+         {:ok, pipeline} <- read_draft(pipeline, request_id, ctx.current_user) do
+      key = draft_key(pipeline)
+
+      {:ok,
+       %{
+         state
+         | pipeline: summary(pipeline),
+           draft_key: key,
+           draft?: draft?(key, tenant_id)
+       }, []}
+    else
+      {:error, reason} ->
+        Logger.warning("Workbench.ReplayItem kept pipeline #{pipeline_id} as shown: #{reason}")
+        :unhandled
+    end
+  end
 
   # ---- Component -----------------------------------------------------------
 
@@ -347,21 +375,16 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     {:ok, socket}
   end
 
-  # Whether the pipeline has unsaved changes, read each time the tab is drawn
-  # and when it is saved: an edit in another tab tells this one nothing.
-  defp read_draft_again(
-         socket,
-         %{state: %{pipeline: %{request_draft: nil, id: id} = pipeline}} = tab
-       ) do
-    if socket.assigns[:drawn_for] == pipeline do
-      socket
-    else
-      draft? = tab.tenant_id |> Sessions.drafts(:pipeline) |> Map.has_key?(id)
-      assign(socket, draft?: draft?, drawn_for: pipeline)
-    end
-  end
+  # Whether there are unsaved changes, read when the tab is opened on the
+  # screen and when it hears of a save: an edit in another tab tells this one
+  # nothing.
+  defp read_draft_again(socket, %{state: state} = tab) do
+    drawn = {state.pipeline, state.draft_key, state.draft?}
 
-  defp read_draft_again(socket, tab), do: assign(socket, :draft?, tab.state.draft?)
+    if socket.assigns[:drawn_for] == drawn,
+      do: socket,
+      else: assign(socket, draft?: draft?(state.draft_key, tab.tenant_id), drawn_for: drawn)
+  end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do

@@ -259,6 +259,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
       assert flow(view).can_replay?
     end
 
+    test "a new request is sent through it from Configuration", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+      assert flow(view).executions == nil
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+      view |> element("#pipeline-flow-replay-picker-new") |> render_click()
+      assert has_element?(view, "[id$='replay-run'] option[selected]", "This draft")
+    end
+
     test "a request that holds none leads to the pipeline's own flow", ctx do
       other = request!(ctx, "Holds nothing")
 
@@ -510,6 +519,53 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
       :ok = Drafts.discard(ctx.draft, ctx.admin)
       _ = render(view)
       assert Enum.map(tabs(view), & &1.key) == [own]
+    end
+
+    test "its Send request says what is not saved, and refuses a draft no request reaches", ctx do
+      exchange = exchange(ctx)
+      item = "replay:#{exchange.id}?pipeline=#{ctx.pipeline.id}&request_draft=#{ctx.request.id}"
+      callout = "#p0-replay-pipeline-callout"
+      key = Sessions.key(ctx.tenant.id, :request_draft, ctx.draft.id)
+      {:ok, session, me, _} = Sessions.open_and_join(key, ctx.admin, [], idle_ms: 60_000)
+
+      {:ok, _rev} =
+        Session.apply(session, me, %{
+          "type" => "set_settings",
+          "id" => "tag",
+          "settings" => tag("7")["settings"]
+        })
+
+      view = workbench(ctx.conn, [item])
+      assert has_element?(view, callout, "Runs the draft of")
+      assert has_element?(view, callout, "not saved")
+
+      {:ok, _saved} = Session.commit(session, me)
+      Session.leave(session, me)
+      _ = render(view)
+      refute has_element?(view, callout, "not saved")
+
+      for {change, words} <- [
+            {%{"enabled" => false}, "switches the pipeline off"},
+            {%{"enabled" => true, "private" => true}, "makes the pipeline private"}
+          ] do
+        RequestDraft
+        |> stored_as(ctx, change)
+        |> Ash.update!(tenant: ctx.tenant.id)
+
+        view |> element("form[id$='-replay-form']") |> render_submit()
+        assert render(view) =~ words
+      end
+    end
+
+    defp stored_as(resource, ctx, change) do
+      draft = stored(ctx, resource, ctx.draft.id)
+
+      Ash.Changeset.for_update(
+        draft,
+        :update,
+        %{definition: Map.merge(draft.definition, change)},
+        actor: ctx.admin
+      )
     end
 
     test "a save in Parallel writes the draft, never the pipeline", ctx do

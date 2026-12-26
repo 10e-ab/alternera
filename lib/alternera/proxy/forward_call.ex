@@ -233,7 +233,7 @@ defmodule Alternera.Proxy.ForwardCall do
     depth = Map.get(call, :depth, 1)
 
     with :ok <- check_depth(depth),
-         :ok <- check_method(call.method),
+         :ok <- check_method(call.method, Map.get(call, :in_app) == true),
          {:ok, uri} <- parse_url(call.url),
          :ok <- check_headers(Map.get(call, :headers) || []),
          {:ok, call} <- check_upstream(call, uri),
@@ -287,9 +287,12 @@ defmodule Alternera.Proxy.ForwardCall do
   # sent, whoever the caller (the Request plugin checks it at save too).
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
-  defp check_method(method) when method in @methods, do: :ok
+  # The app's own send (`Proxy.ReplayExecutor`) may be a TRACE, as one through
+  # the listener may.
+  defp check_method(method, _in_app?) when method in @methods, do: :ok
+  defp check_method("TRACE", true = _in_app?), do: :ok
 
-  defp check_method(method) do
+  defp check_method(method, _in_app?) do
     Logger.warning("[ForwardCall] refused method #{inspect(method)}")
     {:error, "invalid_request", "the method #{inspect(method)} is not one a call may use"}
   end
