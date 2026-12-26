@@ -38,7 +38,7 @@ defmodule Alternera.Editing.Sessions do
   any instance (its live `Editing.Participant` rows, one read for the tenant).
   A failed read is logged and shows no badge.
   """
-  @spec drafts(String.t(), :pipeline | :test) :: %{String.t() => map()}
+  @spec drafts(String.t(), :pipeline | :test | :request_draft) :: %{String.t() => map()}
   def drafts(tenant_id, kind) do
     Alternera.Editing.Draft
     |> Ash.Query.for_read(:dirty_for_kind, %{kind: kind})

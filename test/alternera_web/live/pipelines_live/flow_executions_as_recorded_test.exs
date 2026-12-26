@@ -26,6 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
   alias Alternera.Pipelines.ResponseCacheStores
   alias Alternera.Pipelines.Store
   alias Alternera.Proxy.HttpExchange
+  alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTimings
 
@@ -313,6 +314,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert flow(view).draft == nil
     assert flow(view).drawn_from.name == pipeline.name
     assert "stored" in pills(view, "after/0")
+
+    # Send request still offers the unsaved changes.
+    [%{exchange_id: sent}] = flow(view).executions.rows
+    user = :sys.get_state(view.pid).socket.assigns.current_user
+    assert %{replay_asked: %{draft?: true}} = FlowExecutions.replay(flow(view), sent, user)
 
     # Preview offers the draft first.
     mode(view, "preview")
@@ -693,6 +699,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert again.executions.home == drawn.executions.home
     assert again.drawn_from == drawn.drawn_from
     assert "stored" in pills(view, "after/0")
+  end
+
+  test "a draft's run says so, in the list and over the flow",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    record(tenant, pipeline, exchange(tenant), %{
+      pipeline_revision: nil,
+      summary: %{"steps" => @kept_steps, "draft_run" => true}
+    })
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-recorded-gap", "A draft of the pipeline ran")
+    refute has_element?(view, "#pipeline-flow-recorded-gap", "before revisions")
+    assert [%{draft_run?: true, revision: nil}] = flow(view).executions.rows
   end
 
   test "an execution with no revision lays its outcomes over the pipeline as it is",

@@ -4317,15 +4317,17 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   # The dialog's Show on the flow: the flow's Executions on the exchange, a
   # tab with the Workbench on, as the row's Pipeline link.
-  defp show_replay_run(socket, %{pipeline_id: pipeline_id, exchange_id: exchange_id}) do
-    if Workbench.enabled?() do
-      key = FlowComponents.workbench_key(pipeline_id, exchange_id, tab: :executions)
-      Workbench.open_or_queue(socket, key)
-    else
-      push_navigate(socket,
-        to: FlowComponents.flow_path(pipeline_id, exchange_id, tab: :executions)
-      )
-    end
+  defp show_replay_run(socket, %{pipeline_id: pipeline_id, exchange_id: exchange_id} = run) do
+    # A send can run a request's draft from here: its flow is the draft's.
+    opts = [tab: :executions, request_draft: Map.get(run, :request_draft)]
+
+    if Workbench.enabled?(),
+      do:
+        Workbench.open_or_queue(
+          socket,
+          FlowComponents.workbench_key(pipeline_id, exchange_id, opts)
+        ),
+      else: push_navigate(socket, to: FlowComponents.flow_path(pipeline_id, exchange_id, opts))
   end
 
   # The test-writing role, read again for every event (as

@@ -972,14 +972,24 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   def handle_info({ReplayModal, :closed, _id}, socket),
     do: {:noreply, assign(socket, :replay, nil)}
 
-  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id}}, socket) do
-    user = socket.assigns.current_user
+  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id} = run}, socket) do
+    %{flow: flow, current_user: user} = socket.assigns
+    ran = Map.get(run, :request_draft)
 
-    {:noreply,
-     socket
-     |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
-     |> patch_url_params()
-     |> run_background()}
+    # What ran is not what this page draws: the live pipeline from a request's
+    # draft, or a request's draft from the live pipeline.
+    if ran == FlowRequestDraft.request_id(flow) do
+      {:noreply,
+       socket
+       |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
+       |> patch_url_params()
+       |> run_background()}
+    else
+      opts = [tab: :executions, request_draft: ran]
+
+      {:noreply,
+       push_navigate(socket, to: FlowComponents.flow_path(run.pipeline_id, exchange_id, opts))}
+    end
   end
 
   # A step's configuration saved from the details (`FlowStepEditor`): into

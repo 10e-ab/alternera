@@ -32,6 +32,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
   alias AlterneraWeb.Filters.RangeSelect
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.LastMatch
 
@@ -67,7 +68,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
           <div class="min-w-0">
             <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Executions</h2>
             <p class="text-xs text-gray-500 dark:text-gray-400">
-              Click one to preview its exchange.
+              {if FlowRequestDraft.draft?(@flow),
+                do:
+                  "The live pipeline's. Click one to run this draft on its request: nothing is sent.",
+                else: "Click one to preview its exchange."}
             </p>
           </div>
           <.refresh_button
@@ -245,6 +249,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
         row: row,
         connected?: row != nil and row.exchange_id == FlowState.linked_exchange_id(assigns.flow),
         revision: Map.get(assigns.flow.pipeline, :revision),
+        draft_drawn?: FlowRequestDraft.drawn?(assigns.flow),
         copy_at: copy_at(assigns.flow, row),
         can_replay?: FlowExecutions.replay_offered?(assigns.flow)
       )
@@ -358,11 +363,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
               {@row.error}
             </p>
             <p
-              :if={@row.revision && @row.revision != @revision}
+              :if={@row.revision && (@row.revision != @revision or @draft_drawn?)}
               id={"#{@id}-execution-revision-note"}
               class="text-xs text-gray-600 dark:text-gray-300"
             >
-              It ran at revision {@row.revision}; the preview shows revision {@revision} run on its exchange.
+              It ran at revision {@row.revision}; the preview shows {if @draft_drawn?,
+                do: "this draft",
+                else: "revision #{@revision}"} run on its exchange.
             </p>
             <p class="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
               <span class="min-w-0 truncate font-mono" title={@row.exchange_id}>{@row.exchange_id}</span>
@@ -593,10 +600,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
   defp delivery_text(_count), do: ""
 
   defp details_text(row) do
-    [row.time_us && format_us(row.time_us), row.revision && "rev #{row.revision}"]
+    [row.time_us && format_us(row.time_us), row_version(row)]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
   end
+
+  defp row_version(%{draft_run?: true}), do: "Draft"
+  defp row_version(%{revision: nil}), do: nil
+  defp row_version(%{revision: revision}), do: "rev #{revision}"
 
   # A gone exchange still goes from the pipeline's copy of it.
   defp replayable?(flow, row, can_replay?) do

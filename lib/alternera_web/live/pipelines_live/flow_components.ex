@@ -459,7 +459,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                previewed on the diagram; not for a new pipeline, nor for a
                flow opened at an earlier revision. --%>
             <button
-              :if={not @request_draft?}
               type="button"
               role="radio"
               id={"#{@id}-mode-executions"}
@@ -472,6 +471,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 cond do
                   FlowState.new?(@state) -> "A new pipeline has no executions until it is created"
                   FlowHistory.opened_earlier?(@state) -> "Not at an earlier revision"
+                  @request_draft? -> "The live pipeline's last executions, to run this draft on"
                   true -> "The pipeline's last executions, to preview or connect it to"
                 end
               }
@@ -2071,13 +2071,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        This exchange went through revision {@ran}; the preview runs revision {@drawn}. Steps that differ from revision {@ran} have no recorded calls, so the preview may answer otherwise than the exchange did.
+        This exchange went through revision {@ran}; the preview runs {drawn_text(@drawn)}. Steps that differ from revision {@ran} have no recorded calls, so the preview may answer otherwise than the exchange did.
       </span>
     </div>
     """
   end
 
   defp revision_gap_note(assigns), do: ~H""
+
+  defp drawn_text({:draft, base}), do: "this draft, taken from revision #{base}"
+  defp drawn_text(revision), do: "revision #{revision}"
 
   attr :id, :string, required: true
   attr :gap, :map, default: nil
@@ -2094,10 +2097,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        <%= if @gap.reason == :no_revision do %>
-          This execution was recorded before revisions were kept:
-        <% else %>
-          Revision {@gap.revision}, the one that ran, is not kept:
+        <%= case @gap.reason do %>
+          <% :draft -> %>
+            A draft of the pipeline ran, not a saved revision:
+          <% :no_revision -> %>
+            This execution was recorded before revisions were kept:
+          <% :not_kept -> %>
+            Revision {@gap.revision}, the one that ran, is not kept:
         <% end %>
         its outcomes are laid over the pipeline as it is now.
         <span :if={@gap.unplaced != []} id={"#{@id}-recorded-gap-unplaced"}>

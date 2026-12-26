@@ -90,6 +90,7 @@ defmodule Alternera.Proxy.ForwardCall do
   alias Alternera.Proxy.BodySpool
   alias Alternera.Proxy.GrantedClients
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias Alternera.Proxy.TraceContext
   alias Alternera.ReservedUpstreams
@@ -128,7 +129,11 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
           optional(:no_bypass) => boolean(),
-          optional(:as_own_user) => boolean()
+          optional(:as_own_user) => boolean(),
+          optional(:request_draft) => String.t() | nil,
+          optional(:open_draft) => struct() | nil,
+          optional(:in_app) => boolean(),
+          optional(:door) => :forward | {:site, map()} | :no_site
         }
 
   @type response :: %{
@@ -228,7 +233,7 @@ defmodule Alternera.Proxy.ForwardCall do
     depth = Map.get(call, :depth, 1)
 
     with :ok <- check_depth(depth),
-         :ok <- check_method(call.method),
+         :ok <- check_method(call.method, Map.get(call, :in_app) == true),
          {:ok, uri} <- parse_url(call.url),
          :ok <- check_headers(Map.get(call, :headers) || []),
          {:ok, call} <- check_upstream(call, uri),
@@ -282,9 +287,12 @@ defmodule Alternera.Proxy.ForwardCall do
   # sent, whoever the caller (the Request plugin checks it at save too).
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
-  defp check_method(method) when method in @methods, do: :ok
+  # The app's own send (`Proxy.ReplayExecutor`) may be a TRACE, as one through
+  # the listener may.
+  defp check_method(method, _in_app?) when method in @methods, do: :ok
+  defp check_method("TRACE", true = _in_app?), do: :ok
 
-  defp check_method(method) do
+  defp check_method(method, _in_app?) do
     Logger.warning("[ForwardCall] refused method #{inspect(method)}")
     {:error, "invalid_request", "the method #{inspect(method)} is not one a call may use"}
   end
@@ -396,6 +404,7 @@ defmodule Alternera.Proxy.ForwardCall do
   end
 
   # A plugin's call acts as no client.
+  defp granted_user(%{in_app: true}), do: {:ok, :in_app}
   defp granted_user(%{upstream: %{plugin: plugin}}), do: {:ok, {:plugin, plugin}}
 
   # A run of an Async step made as the user its exchange signed in as
@@ -444,6 +453,23 @@ defmodule Alternera.Proxy.ForwardCall do
   # with its credentials redacted, as the token fetch itself is
   # (`Proxy.CredentialRedaction`). The client the call is made for, when
   # one signed in, is `on_behalf_of`.
+  defp auth_info(:in_app, call) do
+    method = if match?({:site, _}, Map.get(call, :door)), do: :reverse_site, else: "internal"
+
+    %{
+      method: method,
+      ip: @client_ip,
+      tenant_id: call.tenant_id,
+      display_name: "Internal",
+      client_id: nil,
+      mock_version: nil,
+      spy_version: nil
+    }
+    |> with_chosen_environment(call)
+    |> with_request_draft(call)
+    |> with_record_exchange(call)
+  end
+
   defp auth_info({:plugin, plugin}, call) do
     %{
       method: "pipeline",
@@ -477,11 +503,28 @@ defmodule Alternera.Proxy.ForwardCall do
   # The call runs in the environment of the exchange that made it, not the
   # client's own (`Proxy.RequestEnvironment.put/2` keeps it).
   defp with_environment(auth_info, call) do
-    Map.merge(auth_info, %{
+    auth_info
+    |> Map.merge(%{
       environment_id: Map.get(call, :environment_id),
       inherited_environment: true
     })
+    |> with_request_draft(call)
   end
+
+  defp with_chosen_environment(auth_info, %{environment: {:chosen, id}}),
+    do: Map.put(auth_info, :chosen_environment, %{id: id})
+
+  defp with_chosen_environment(auth_info, _call), do: auth_info
+
+  defp with_request_draft(auth_info, %{request_draft: id}) when is_binary(id),
+    do: Map.put(auth_info, :request_draft, id)
+
+  # A pipeline with its unsaved edits, whole: the run, and the calls it makes,
+  # see it as it was when it was sent.
+  defp with_request_draft(auth_info, %{open_draft: %{id: _} = pipeline}),
+    do: Map.put(auth_info, :open_draft, pipeline)
+
+  defp with_request_draft(auth_info, _call), do: auth_info
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do
     case :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 1]) do
@@ -537,6 +580,7 @@ defmodule Alternera.Proxy.ForwardCall do
       client_ip: @client_ip,
       auth_info: auth_info(user, call),
       upstream_scheme: String.to_existing_atom(uri.scheme),
+      reverse: reverse(call),
       forward_call: %{
         exchange_id: exchange_id,
         parent_exchange_id: Map.get(call, :parent_exchange_id),
@@ -556,7 +600,7 @@ defmodule Alternera.Proxy.ForwardCall do
         # A plugin's call to a name it claims: `H1PoolForwarder` compares the
         # name with where the request ends up.
         reserved: reserved(call, uri),
-        report: {self(), ref},
+        report: if(Map.get(call, :in_app) != true, do: {self(), ref}),
         # When the forward side's pipelines must be done: before the call's
         # own deadline, so a step of theirs that runs long fails there, and
         # the call's exchange and its pipelines' executions are recorded,
@@ -565,7 +609,8 @@ defmodule Alternera.Proxy.ForwardCall do
         # A trigger's run (`Pipelines.Triggers.Run`): the pipelines the
         # exchange runs in place of the ones its host matches.
         candidates: Map.get(call, :candidates),
-        no_bypass: Map.get(call, :no_bypass) == true
+        no_bypass: Map.get(call, :no_bypass) == true,
+        no_site: Map.get(call, :door) == :no_site
       }
     ]
 
@@ -585,6 +630,9 @@ defmodule Alternera.Proxy.ForwardCall do
         {:error, "unavailable", "could not start the call's handler: #{inspect(reason)}"}
     end
   end
+
+  defp reverse(%{door: {:site, site}}), do: SiteCache.context(site, @client_ip)
+  defp reverse(_call), do: nil
 
   @doc false
   # The forward side's deadline for a call that ends at `deadline` and was

@@ -511,9 +511,9 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
         </.alternera_button>
         <.link
           id={"#{@id}-all"}
-          navigate={FlowComponents.flow_path(@picker.pipeline.id, nil, tab: :executions)}
+          navigate={FlowComponents.flow_path(@picker.pipeline.id, nil, executions(@picker))}
           data-workbench-open={
-            FlowComponents.workbench_key(@picker.pipeline.id, nil, tab: :executions)
+            FlowComponents.workbench_key(@picker.pipeline.id, nil, executions(@picker))
           }
           class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
         >
@@ -523,6 +523,11 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
     </div>
     """
   end
+
+  defp executions(%{pipeline: %{request_draft: %{id: id}}}),
+    do: [tab: :executions, request_draft: id]
+
+  defp executions(_picker), do: [tab: :executions]
 
   @doc """
   The tab the chooser opens on: `:examples` when nothing is recorded (no

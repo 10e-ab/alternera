@@ -549,27 +549,7 @@ defmodule Alternera.ReverseProxy.Ingress do
           # `fixed_upstream` is nil for an answer-only site: a request no
           # pipeline answered or moved is answered 404 by the codec, never
           # dialed (`no_upstream`).
-          reverse: %{
-            site_id: entry.site_id,
-            fixed_upstream: entry.upstream,
-            host_header_policy: entry.host_header_policy,
-            forward_headers: entry.forward_headers,
-            send_traceparent: entry.send_traceparent,
-            send_correlation_id: Map.get(entry, :send_correlation_id, false),
-            send_request_start: entry.send_request_start,
-            send_server_timing: entry.send_server_timing,
-            sign_in: Map.get(entry, :sign_in, :open),
-            sign_in_methods: Map.get(entry, :sign_in_methods, [:api_key]),
-            api_key_header: Map.get(entry, :api_key_header),
-            trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
-            pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
-            # Whether a response carries the client's RateLimit fields.
-            rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
-            # The certificate the client presented in the TLS handshake, DER,
-            # asked for only at a site that accepts one (`Listener`).
-            client_certificate_der: Map.get(meta, :client_certificate_der),
-            client_ip: client_ip
-          }
+          reverse: SiteCache.context(entry, client_ip, Map.get(meta, :client_certificate_der))
         }
 
         # Left out for an answer-only site, so the forwarder derives the

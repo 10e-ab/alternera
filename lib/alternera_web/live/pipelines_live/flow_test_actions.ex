@@ -333,7 +333,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
          call = if(preview_exchange(state) == exchange_id, do: call_values(state, user)),
          {:ok, test} <-
            PipelineTests.save_from_exchange(exchange_id, pipeline_id, user, state.tenant_id,
-             call: call
+             call: call,
+             request_draft: FlowRequestDraft.row(state)
            ) do
       state
       |> FlowState.show_details_tab("tests", user)

@@ -443,6 +443,13 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
               rev {execution_revision(execution)}
             </span>
             <span
+              :if={PipelineExecution.draft_run?(execution)}
+              title="A draft of the pipeline ran, sent with Send request"
+              class="alternera-pill alternera-pill-gray flex-shrink-0"
+            >
+              Draft
+            </span>
+            <span
               :if={PipelineExecution.async_run?(execution)}
               id={"pipeline-execution-async-#{execution.id}"}
               title={async_run_title(execution)}
@@ -811,6 +818,12 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
               label="Revision"
               value={to_string(execution_revision(@execution))}
               monospace
+            />
+
+            <.details_field
+              :if={PipelineExecution.draft_run?(@execution)}
+              label="Revision"
+              value="None: a draft ran, sent with Send request"
             />
 
             <.details_field
@@ -1647,6 +1660,14 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           class="alternera-pill alternera-pill-gray font-mono"
         >
           rev {execution_revision(@execution)}
+        </span>
+        <span
+          :if={PipelineExecution.draft_run?(@execution)}
+          data-draft-badge
+          title="A draft of the pipeline ran, sent with Send request"
+          class="alternera-pill alternera-pill-gray"
+        >
+          Draft
         </span>
         <span
           :if={@answered?}

@@ -1241,7 +1241,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         )
 
         why = Drafts.refusal(error) || ErrorMessage.human(error)
-        {:noreply, socket |> reload() |> assign(:error, "No draft was taken: " <> why)}
+        {:noreply, socket |> reload() |> assign(:error, "The pipeline was not copied: " <> why)}
     end
   end
 

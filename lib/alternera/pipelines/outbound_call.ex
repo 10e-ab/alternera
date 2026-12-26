@@ -59,10 +59,20 @@ defmodule Alternera.Pipelines.OutboundCall do
       # is made as (`Proxy.RequestEnvironment.put/2`); a message source's
       # context, which has no exchange, names its trigger's own.
       environment_id: TenantVars.environment(request) || Map.get(context, :environment_id),
+      request_draft: request_draft(request),
+      open_draft: open_draft(request),
       depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)
   end
+
+  defp request_draft(%{auth_info: %{request_draft: id}}) when is_binary(id), do: id
+  defp request_draft(_request), do: nil
+
+  # A pipeline's unsaved draft a send runs (`Proxy.ForwardCall`): the calls its
+  # steps make run it too.
+  defp open_draft(%{auth_info: %{open_draft: %{id: _} = pipeline}}), do: pipeline
+  defp open_draft(_request), do: nil
 
   # An exchange that is not recorded (a trigger's run with recording off)
   # makes calls that are not recorded either (`Proxy.ForwardCall`), and a

@@ -48,10 +48,10 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     ~H"""
     <section id="request-drafts">
       <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-drafts-heading">
-        Draft <.help_link topic={:request_drafts} />
+        Pipeline drafts <.help_link topic={:request_drafts} />
       </h2>
       <p class="alternera-page-note mb-3" id="request-drafts-lede">
-        Changes made here reach nobody. The pipelines stay as they are.
+        You work on a copy. The live pipeline stays as it is.
       </p>
 
       <div
@@ -106,11 +106,11 @@ defmodule AlterneraWeb.RequestLive.Drafts do
           </p>
         <% not @can_build -> %>
           <p :if={@drafts == []} class="alternera-page-note" id="request-drafts-none">
-            There is no draft yet. A tenant admin or a developer takes one.
+            No pipeline is being changed yet. A tenant admin or a developer starts one.
           </p>
         <% @candidates == [] and @drafts == [] -> %>
           <div class="alternera-card px-5 py-4" id="request-drafts-no-pipeline">
-            <p class="text-sm">This request has no pipeline yet to take a draft of.</p>
+            <p class="text-sm">This request has no pipeline to change yet.</p>
             <p class="alternera-page-note mt-1">
               Name the pipeline on one of the flows under Landscape, or have the assistant link it to the request.
             </p>
@@ -142,7 +142,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             phx-click="take_draft"
             phx-value-pipeline={id}
           >
-            Take a draft of {name}
+            Change {name}
           </.alternera_button>
         <% true -> %>
           <.actions_menu
@@ -154,7 +154,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             trigger_class={"alternera-btn alternera-btn-#{take_variant(@drafts)} alternera-btn-sm"}
           >
             <:trigger>
-              {if @drafts == [], do: "Take a draft", else: "Take a draft of another pipeline"}
+              {if @drafts == [], do: "Change a pipeline", else: "Change another pipeline"}
               <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
             </:trigger>
             <:group>
@@ -203,7 +203,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   @spec about(map(), map() | nil) :: String.t()
   def about(draft, changes) do
     [
-      "Taken from version #{draft.base_revision} on #{day(draft.taken_at)}",
+      "Copied from version #{draft.base_revision} on #{day(draft.taken_at)}",
       changes_words(changes),
       saved_words(draft)
     ]
@@ -230,9 +230,9 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     state = "This request is #{status |> Flow.label() |> String.downcase()}"
 
     case drafts do
-      [] -> "#{state}, so no draft can be taken for it."
-      [_] -> "#{state}. It keeps its draft, and no other can be taken for it."
-      _ -> "#{state}. It keeps its drafts, and no other can be taken for it."
+      [] -> "#{state}, so no pipeline can be changed for it."
+      [_] -> "#{state}. It keeps its draft, and no other pipeline can be changed for it."
+      _ -> "#{state}. It keeps its drafts, and no other pipeline can be changed for it."
     end
   end
 
