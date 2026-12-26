@@ -590,21 +590,21 @@ defmodule Alternera.AssistantEval do
   Creates the spec `name` with `summary` and links it to the pipeline
   `pipeline_name`, through `Specs.Library` as the task's actor (a tenant
   admin, who may write specs), so the assistant is handed its brief when
-  it works on that pipeline (`Assistant.SpecContext`). `topics` is
-  `[{topic, scenarios}]`, a scenario its sentence or a map of `text` with
+  it works on that pipeline (`Assistant.SpecContext`). `features` is
+  `[{feature, scenarios}]`, a scenario its sentence or a map of `text` with
   any of `given` and `then` (lists of lines), `when` and `question`.
   """
-  def spec!(ctx, pipeline_name, name, summary, topics) do
-    headings =
-      for {topic, scenarios} <- topics do
-        %{name: topic, scenarios: Enum.map(scenarios, &spec_scenario/1)}
+  def spec!(ctx, pipeline_name, name, summary, features) do
+    features =
+      for {feature, scenarios} <- features do
+        %{name: feature, scenarios: Enum.map(scenarios, &spec_scenario/1)}
       end
 
     {:ok, view} =
       Library.write_document(ctx.tenant.id, ctx.actor, %{
         name: name,
         summary: summary,
-        headings: headings
+        features: features
       })
 
     {:ok, _link} =

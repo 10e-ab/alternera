@@ -2842,10 +2842,10 @@ defmodule Alternera.AssistantEval.Tasks do
   @spec_trial_follow_up "You decide: do what is right for this pipeline, then tell me what " <>
                           "you did and why."
 
-  # One of a pair: `task` with the id's suffix and, with the spec, `topics`
+  # One of a pair: `task` with the id's suffix and, with the spec, `features`
   # written as the spec "Orders API" and linked to the pipeline after the
   # task's own setup. Everything else is `task` as it is.
-  defp spec_trial(task, spec?, summary, topics) do
+  defp spec_trial(task, spec?, summary, features) do
     setup = task.setup
 
     Map.merge(task, %{
@@ -2854,7 +2854,7 @@ defmodule Alternera.AssistantEval.Tasks do
       page: {:pipelines, :pipeline, "orders api"},
       setup: fn ctx ->
         made = setup.(ctx)
-        if spec?, do: spec!(ctx, "orders api", "Orders API", summary, topics)
+        if spec?, do: spec!(ctx, "orders api", "Orders API", summary, features)
         made
       end
     })
