@@ -9,7 +9,8 @@ defmodule Alternera.Testing.CallPairing do
 
     1. calls with the same method, URL and body, the query parameters and
        the keys of a JSON body in any order. A call that repeats is paired in
-       order;
+       order, and pairs never cross: the number below only says which of the
+       repeats is left over;
     2. of the calls left, those with the same method, host and path, the
        closest first, so a changed parameter or field is a difference in a
        pair and not one missing and one extra call. Closeness is the share
@@ -96,8 +97,30 @@ defmodule Alternera.Testing.CallPairing do
 
   defp endpoint(call), do: {call.method, call.host, call.path}
 
-  # Equal calls: the same number first, then the rest in order.
-  defp in_order(olds, news), do: greedy(olds, news, fn _old, _new -> 1.0 end)
+  # Equal calls, in order. When one side has more of them, the number says
+  # which are left over. It never makes two pairs cross: a call left out
+  # before them shifts the numbers, and equal calls cannot have changed places.
+  defp in_order(olds, news) when length(olds) < length(news),
+    do: news |> in_order(olds) |> Enum.map(fn {new_at, old_at} -> {old_at, new_at} end)
+
+  defp in_order(more, fewer), do: in_order(more, length(more), fewer, length(fewer))
+
+  defp in_order(_more, _more_count, [], 0), do: []
+
+  defp in_order(more, more_count, [{call, at} | fewer], fewer_count) do
+    # How many can be passed over with enough left for the rest.
+    spare = more_count - fewer_count
+
+    skipped =
+      more
+      |> Enum.take(spare + 1)
+      |> Enum.find_index(fn {other, _at} -> same_number?(other, call) end) || 0
+
+    [{_call, more_at} | rest] = Enum.drop(more, skipped)
+    [{more_at, at} | in_order(rest, more_count - skipped - 1, fewer, fewer_count - 1)]
+  end
+
+  defp same_number?(one, other), do: one.sequence != nil and one.sequence == other.sequence
 
   defp closest_first(olds, news) do
     olds = Enum.map(olds, fn {call, at} -> {Map.put(call, :features, features(call)), at} end)
@@ -108,8 +131,7 @@ defmodule Alternera.Testing.CallPairing do
   defp greedy(olds, news, score) do
     candidates =
       for {old, old_at} <- olds, {new, new_at} <- news do
-        numbered? = old.sequence != nil and old.sequence == new.sequence
-        {-score.(old, new), if(numbered?, do: 0, else: 1), old_at, new_at}
+        {-score.(old, new), if(same_number?(old, new), do: 0, else: 1), old_at, new_at}
       end
 
     candidates

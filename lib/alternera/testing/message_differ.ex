@@ -16,12 +16,17 @@ defmodule Alternera.Testing.MessageDiffer do
   each differing field is a difference of its own. The items of two arrays
   are lined up by `List.myers_difference/2`, so one inserted item is one
   added item and does not shift the rest; items that changed between two
-  equal ones are compared field by field. Arrays with more than 1,000 items
-  between their common start and end are lined up by position.
+  equal ones are compared field by field. Fields the rules ignore take no
+  part in the lining up, so a generated id in each item does not make them
+  all differ. Arrays with more than 1,000 items between their common start and
+  end are lined up by position. An ignored field is matched by its whole path
+  (`IgnoreRuleMatcher.whole_path_ignored?/2`).
 
   Any other body is one difference for the whole body, with
   `ResponseDiffer`'s line diff in `diff`. Two bodies of different kinds
-  (`ResponseComparability.body_kind/1`) get no line diff.
+  (`ResponseComparability.body_kind/1`) get no line diff. When such a body
+  holds a redacted value it is a gap, and a difference as well when lines
+  apart from the redacted ones changed.
   """
 
   alias Alternera.DataRedactor
@@ -33,6 +38,7 @@ defmodule Alternera.Testing.MessageDiffer do
   require Logger
 
   @max_aligned_items 1_000
+  @binary "application/octet-stream"
 
   @typedoc "A body as read, with its content type."
   @type body :: %{
@@ -107,6 +113,8 @@ defmodule Alternera.Testing.MessageDiffer do
   @doc """
   A body ready to compare: `read` is what `RecordedBody.read/2` gave, and
   the JSON is decoded here, once, when the content type is JSON or unknown.
+  A whole number written with a fraction (`10.0`) is decoded as `10`: it is
+  the same JSON number, and platforms differ in how they write it.
   """
   @spec prepare_body({:ok, binary()} | {:error, term()}, String.t() | nil) :: body()
   def prepare_body(read, content_type),
@@ -126,12 +134,24 @@ defmodule Alternera.Testing.MessageDiffer do
 
       :error
     else
-      {:ok, _json} = decoded -> decoded
+      {:ok, json} -> {:ok, plain_numbers(json)}
       false -> :error
     end
   end
 
   defp decode(_read, _content_type), do: :error
+
+  # Above 2^53 a float no longer holds every whole number.
+  defp plain_numbers(float) when is_float(float) and abs(float) < 9_007_199_254_740_992 do
+    whole = trunc(float)
+    if whole == float, do: whole, else: float
+  end
+
+  defp plain_numbers(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {key, plain_numbers(value)} end)
+
+  defp plain_numbers(list) when is_list(list), do: Enum.map(list, &plain_numbers/1)
+  defp plain_numbers(value), do: value
 
   @doc "Compares two bodies from `prepare_body/2`."
   @spec body(body(), body(), map()) :: outcome()
@@ -146,16 +166,16 @@ defmodule Alternera.Testing.MessageDiffer do
     do: old |> json(new, "$", rules) |> split()
 
   def body(%{read: {:ok, old_body}} = old, %{read: {:ok, new_body}} = new, rules) do
-    cond do
-      marked?(old_body) or marked?(new_body) ->
-        body_gap(:redacted, rules)
+    marked? = marked?(old_body) or marked?(new_body)
 
-      not Comparability.bodies_comparable?(old.content_type, new.content_type) ->
-        whole_body(:changed, nil, rules)
+    {differences, []} =
+      if Comparability.bodies_comparable?(old.content_type, new.content_type),
+        do: text(old, new, rules, marked?),
+        else: whole_body(:changed, nil, rules)
 
-      true ->
-        text(old, new, rules)
-    end
+    if marked?,
+      do: {differences, elem(body_gap(:redacted, rules), 1)},
+      else: {differences, []}
   end
 
   def body(%{read: {:error, reason}}, _new, rules), do: body_gap(reason, rules)
@@ -180,36 +200,88 @@ defmodule Alternera.Testing.MessageDiffer do
   # `ResponseDiffer` reads a record's response side, so the two bodies are
   # handed to it as one. Its verdict on a binary body has no changed line,
   # which the ignore rules would take for no change.
-  defp text(old, new, rules) do
-    result = ResponseDiffer.generate_diff(as_response(old), as_response(new))
-    binary? = result.diff_summary.content_type == "binary"
-    ignored? = not binary? and IgnoreRuleMatcher.body_diff_ignored?(rules, result)
-    whole_body(:changed, result.response_diff, rules, ignored?)
+  defp text(old, new, rules, marked?) do
+    type = text_type(old, new)
+    result = ResponseDiffer.generate_diff(as_response(old, type), as_response(new, type))
+
+    cond do
+      type == @binary ->
+        if marked?, do: {[], []}, else: whole_body(:changed, result.response_diff, rules)
+
+      marked? ->
+        beside_markers(result, old, new, rules)
+
+      true ->
+        text_difference(result, result.response_diff, rules)
+    end
   end
 
-  defp as_response(%{read: {:ok, body}} = side) do
+  defp text_difference(judged, diff, rules),
+    do: whole_body(:changed, diff, rules, IgnoreRuleMatcher.body_diff_ignored?(rules, judged))
+
+  # One type for the two sides, so that `ResponseDiffer` diffs them.
+  defp text_type(%{read: {:ok, old_body}} = old, %{read: {:ok, new_body}} = new) do
+    kinds = [Comparability.body_kind(old.content_type), Comparability.body_kind(new.content_type)]
+
+    cond do
+      not String.valid?(old_body) or not String.valid?(new_body) -> @binary
+      :xml in kinds -> "text/xml"
+      true -> "text/plain"
+    end
+  end
+
+  defp as_response(%{read: {:ok, body}}, type) do
     %{
       status_code: nil,
       response_headers: %{},
       response_text_body: body,
-      response_content_type: text_type(side.content_type, body)
+      response_content_type: type
     }
   end
 
-  defp text_type(content_type, body) do
-    cond do
-      Comparability.body_kind(content_type) in [:xml, :text] -> content_type
-      String.valid?(body) -> "text/plain"
-      true -> "application/octet-stream"
+  # What is known to differ in two texts of which one holds a redacted
+  # value. A run of changed lines with a marker in it may differ in nothing
+  # but that value, so it is read as unchanged; any other run did change. A
+  # body too long for a line diff says nothing here.
+  defp beside_markers(result, old, new, rules) do
+    lines =
+      result.response_diff
+      |> String.split("\n")
+      |> Enum.chunk_by(&changed_line?/1)
+      |> Enum.flat_map(fn run ->
+        if changed_line?(hd(run)) and Enum.any?(run, &marked?/1),
+          do: Enum.map(run, &("  " <> binary_part(&1, 2, byte_size(&1) - 2))),
+          else: run
+      end)
+
+    added = Enum.count(lines, &String.starts_with?(&1, "+ "))
+    removed = Enum.count(lines, &String.starts_with?(&1, "- "))
+
+    if added + removed == 0 or too_long?(old) or too_long?(new) do
+      {[], []}
+    else
+      summary =
+        Map.merge(result.diff_summary, %{
+          fields_added: added,
+          fields_removed: removed,
+          total_changes: added + removed
+        })
+
+      judged = %{result | response_diff: Enum.join(lines, "\n"), diff_summary: summary}
+      text_difference(judged, result.response_diff, rules)
     end
   end
+
+  defp changed_line?(line), do: String.starts_with?(line, ["+ ", "- "])
+
+  defp too_long?(%{read: {:ok, body}}),
+    do: length(String.split(body, "\n")) > ResponseDiffer.max_diff_lines()
 
   # -- JSON --------------------------------------------------------------------
 
   # A list of differences and gaps, nils among them.
   defp json(old, new, path, rules) do
     cond do
-      # `==`, not `===`: 1 and 1.0 are one JSON number.
       old == new -> marked_paths(new, path, rules)
       is_map(old) and is_map(new) -> objects(old, new, path, rules)
       is_list(old) and is_list(new) -> arrays(old, new, path, rules)
@@ -234,50 +306,109 @@ defmodule Alternera.Testing.MessageDiffer do
   end
 
   defp field(path, change, values, rules) do
-    ignored? = IgnoreRuleMatcher.body_path_ignored?(path, rules)
+    ignored? = blanket?(rules, "ignore_structural_changes") or path_ignored?(path, rules)
     Difference.new(:body, path, change, [ignored?: ignored?] ++ values)
   end
 
   defp arrays(old, new, path, rules) do
     old
-    |> aligned(new)
-    |> Enum.chunk_by(fn {edit, _items} -> edit == :eq end)
-    |> Enum.flat_map_reduce({0, 0}, fn
-      [{:eq, _} | _] = run, {old_at, new_at} ->
-        items = items(run, :eq)
-        found = pair_items(items, items, old_at, new_at, path, rules)
-        {found, {old_at + length(items), new_at + length(items)}}
-
-      changed, {old_at, new_at} ->
-        olds = items(changed, :del)
-        news = items(changed, :ins)
-        found = pair_items(olds, news, old_at, new_at, path, rules)
-        {found, {old_at + length(olds), new_at + length(news)}}
+    |> aligned(new, path, rules)
+    |> Enum.flat_map_reduce({0, 0}, fn {olds, news}, {old_at, new_at} ->
+      found = pair_items(olds, news, old_at, new_at, path, rules)
+      {found, {old_at + length(olds), new_at + length(news)}}
     end)
     |> elem(0)
   end
 
-  # Myers takes time in proportion to the lengths times the changes, so the
-  # equal start is taken off first and what is left is only aligned while it
-  # is short.
-  defp aligned(old, new) do
-    {start, old, new} = common_start(old, new, [])
-    {ending, old, new} = common_start(Enum.reverse(old), Enum.reverse(new), [])
-    {old, new} = {Enum.reverse(old), Enum.reverse(new)}
+  # The two arrays in runs, `{old items, new items}`: the items of a run are
+  # paired by position. Myers takes time in proportion to the lengths times
+  # the changes, so the equal start and end are taken off first and what is
+  # left is only aligned while it is short.
+  defp aligned(old, new, path, rules) do
+    old_keys = without_ignored(old, path, rules)
+    new_keys = without_ignored(new, path, rules)
+
+    start = common_start(old_keys, new_keys, 0)
+    old_middle = Enum.drop(old_keys, start)
+    new_middle = Enum.drop(new_keys, start)
+    ending = common_start(Enum.reverse(old_middle), Enum.reverse(new_middle), 0)
+    old_middle = Enum.drop(old_middle, -ending)
+    new_middle = Enum.drop(new_middle, -ending)
 
     middle =
-      if length(old) > @max_aligned_items or length(new) > @max_aligned_items,
-        do: [del: old, ins: new],
-        else: List.myers_difference(old, new)
+      if length(old_middle) > @max_aligned_items or length(new_middle) > @max_aligned_items,
+        do: [{length(old_middle), length(new_middle)}],
+        else: old_middle |> List.myers_difference(new_middle) |> run_lengths()
 
-    [eq: Enum.reverse(start)] ++ middle ++ [eq: ending]
+    take_runs([{start, start}] ++ middle ++ [{ending, ending}], old, new)
   end
 
-  defp common_start([same | old], [same | new], acc), do: common_start(old, new, [same | acc])
-  defp common_start(old, new, acc), do: {acc, old, new}
+  defp common_start([same | old], [same | new], count), do: common_start(old, new, count + 1)
+  defp common_start(_old, _new, count), do: count
 
-  defp items(edits, kind),
-    do: Enum.flat_map(edits, fn {edit, l} -> if edit == kind, do: l, else: [] end)
+  defp run_lengths(edits) do
+    edits
+    |> Enum.chunk_by(fn {edit, _items} -> edit == :eq end)
+    |> Enum.map(fn
+      [{:eq, items}] -> {length(items), length(items)}
+      changed -> {count(changed, :del), count(changed, :ins)}
+    end)
+  end
+
+  defp count(edits, kind),
+    do: Enum.sum(for {edit, items} <- edits, edit == kind, do: length(items))
+
+  defp take_runs([], [], []), do: []
+
+  defp take_runs([{old_count, new_count} | runs], old, new) do
+    {olds, old} = Enum.split(old, old_count)
+    {news, new} = Enum.split(new, new_count)
+    [{olds, news} | take_runs(runs, old, new)]
+  end
+
+  # The items with the fields the rules ignore taken out, to line them up
+  # by. A path is judged once, however many items have it.
+  defp without_ignored(items, path, rules) do
+    if get_in(rules, ["body", "ignored_field_patterns"]) in [nil, []] do
+      items
+    else
+      item_path = path <> "[]"
+
+      ignored =
+        items
+        |> field_paths(item_path, MapSet.new())
+        |> Enum.filter(&path_ignored?(&1, rules))
+        |> MapSet.new()
+
+      Enum.map(items, &drop_fields(&1, item_path, ignored))
+    end
+  end
+
+  defp field_paths(items, item_path, acc),
+    do: Enum.reduce(items, acc, &value_paths(&1, item_path, &2))
+
+  defp value_paths(map, path, acc) when is_map(map) do
+    Enum.reduce(map, acc, fn {key, value}, acc ->
+      child = path <> "." <> key
+      value_paths(value, child, MapSet.put(acc, child))
+    end)
+  end
+
+  defp value_paths(list, path, acc) when is_list(list), do: field_paths(list, path <> "[]", acc)
+  defp value_paths(_scalar, _path, acc), do: acc
+
+  defp drop_fields(map, path, ignored) when is_map(map) do
+    for {key, value} <- map,
+        child = path <> "." <> key,
+        not MapSet.member?(ignored, child),
+        into: %{},
+        do: {key, drop_fields(value, child, ignored)}
+  end
+
+  defp drop_fields(list, path, ignored) when is_list(list),
+    do: Enum.map(list, &drop_fields(&1, path <> "[]", ignored))
+
+  defp drop_fields(scalar, _path, _ignored), do: scalar
 
   defp pair_items([old | olds], [new | news], old_at, new_at, path, rules),
     do:
@@ -301,13 +432,7 @@ defmodule Alternera.Testing.MessageDiffer do
   # An item more or less is the array's length, which has a rule of its own;
   # the rule for added and removed fields does not cover it.
   defp item(path, change, values, rules) do
-    body_rules = Map.get(rules, "body", %{})
-    by_path = %{"body" => Map.take(body_rules, ["ignore_all", "ignored_field_patterns"])}
-
-    ignored? =
-      body_rules["ignore_array_length_changes"] == true or
-        IgnoreRuleMatcher.body_path_ignored?(path, by_path)
-
+    ignored? = blanket?(rules, "ignore_array_length_changes") or path_ignored?(path, rules)
     Difference.new(:body, path, change, [ignored?: ignored?] ++ values)
   end
 
@@ -315,12 +440,19 @@ defmodule Alternera.Testing.MessageDiffer do
     Difference.new(:body, path, :changed,
       old: old,
       new: new,
-      ignored?: IgnoreRuleMatcher.body_value_path_ignored?(path, rules)
+      ignored?: value_ignored?(path, rules)
     )
   end
 
+  defp value_ignored?(path, rules),
+    do: blanket?(rules, "ignore_value_changes") or path_ignored?(path, rules)
+
+  defp blanket?(rules, name), do: all_ignored?(rules) or get_in(rules, ["body", name]) == true
+
+  defp path_ignored?(path, rules), do: IgnoreRuleMatcher.whole_path_ignored?(path, rules)
+
   defp value_gap(path, rules) do
-    if not IgnoreRuleMatcher.body_value_path_ignored?(path, rules),
+    if not value_ignored?(path, rules),
       do: Difference.gap(:body, path, :redacted)
   end
 

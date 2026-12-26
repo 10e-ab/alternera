@@ -153,6 +153,19 @@ defmodule Alternera.Testing.FlowDiffTest do
       }
     end
 
+    test "calls to one endpoint whose content changed are not said to have moved" do
+      calls = fn first, second ->
+        Enum.map([first, second], fn {at, seq} ->
+          call("GET", "https://a.test/i?at=#{at}", nil, at * 10, 1)
+          |> Map.put(:request_headers, %{"ALTERNERA-MIGRATION-SEQ" => seq})
+        end)
+      end
+
+      old = %{old_flow() | calls: calls.({1, "2"}, {2, "3"})}
+      new = %{old_flow() | calls: calls.({8, "1"}, {9, "2"})}
+      assert FlowDiff.diff(old, new).order == nil
+    end
+
     test "calls with one sequence number had no order" do
       numbered =
         update_in(old_flow().calls, fn [a, b | rest] ->
@@ -189,12 +202,31 @@ defmodule Alternera.Testing.FlowDiffTest do
       assert FlowDiff.diff(old_flow(), new).result == :same
     end
 
+    test "a refusal and an On error answer reached the client and are compared" do
+      for ended <- [
+            %{termination: :proxy_refused},
+            %{
+              termination: :upstream_aborted,
+              termination_phase: :awaiting_response_head,
+              answered_by: "pipeline"
+            }
+          ] do
+        ended = Map.put(ended, :status_code, 503)
+        old = put_answer(old_flow(), %{status_code: 503})
+        assert FlowDiff.diff(old, put_answer(old_flow(), ended)).result == :same
+
+        other = Map.put(ended, :response_text_body, ~s({"e":2}))
+        assert FlowDiff.diff(old, put_answer(old_flow(), other)).result == :different
+      end
+    end
+
     test "cut, redacted or never delivered is not comparable" do
       for {attrs, part, reason} <- [
             {%{response_is_truncated: true, response_body_size: 99_999}, :body, :truncated},
             {%{response_text_body: ~s({"t":"#{@marker}"})}, :body, :redacted},
             {%{response_headers: %{"X-Token" => @marker}}, :header, :redacted},
             {%{termination: :client_aborted}, :answer, :not_completed},
+            {%{termination: :upstream_aborted}, :answer, :not_completed},
             {%{status_code: nil}, :answer, :not_completed}
           ] do
         flow = put_answer(old_flow(), attrs)

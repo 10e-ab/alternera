@@ -53,6 +53,27 @@ defmodule Alternera.Testing.CallPairingTest do
              [{0, 0, :same_content}, {1, nil, :missing}, {2, 1, :same_content}]
   end
 
+  test "numbers shifted by a call left out do not cross repeated calls" do
+    tok = &get("http://a.test/tok", &1)
+    old = [get("http://a.test/x", "1"), tok.("2"), tok.("3")]
+    new = [tok.("1"), tok.("2")]
+    assert pair(old, new) == [{0, nil, :missing}, {1, 0, :same_content}, {2, 1, :same_content}]
+  end
+
+  test "the number tells which repeat is extra" do
+    calls = &Enum.map(&1, fn seq -> get("http://a.test/token", seq) end)
+
+    assert pair(calls.(["1", "3"]), calls.(["1", "2", "3"])) ==
+             [{0, 0, :same_content}, {1, 2, :same_content}, {nil, 1, :extra}]
+  end
+
+  test "10.0 and 10 are the same content" do
+    amount = &%{post("http://a.test/x", %{}) | request_text_body: ~s({"amount":#{&1}})}
+
+    assert pair([amount.("10.0"), amount.("20.0")], [amount.("20"), amount.("10")]) ==
+             [{0, 1, :same_content}, {1, 0, :same_content}]
+  end
+
   test "parallel calls that share a number are still all paired" do
     calls = List.duplicate(get("http://a.test/token", "2"), 2)
     assert pair(calls, calls) == [{0, 0, :same_content}, {1, 1, :same_content}]

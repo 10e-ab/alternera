@@ -202,6 +202,31 @@ defmodule Alternera.Testing.RequestDifferTest do
       assert RequestDiffer.diff(binary.(<<255, 1>>), binary.(<<255, 2>>)).result == :different
     end
 
+    test "bodies whose types or encodings disagree" do
+      xml = request(%{request_text_body: "<a>1</a>", request_content_type: "text/xml"})
+      untyped = request(%{request_text_body: "<a>2</a>", request_content_type: nil})
+      untyped = %{untyped | request_headers: %{}}
+      assert {:body, nil, :changed} in found(RequestDiffer.diff(xml, untyped))
+
+      octets =
+        &request(%{
+          request_text_body: nil,
+          request_binary_body: &1,
+          request_storage_type: :inline_binary,
+          request_content_type: "application/octet-stream"
+        })
+
+      assert found(RequestDiffer.diff(octets.("abc"), octets.(<<255, 1>>))) ==
+               [{:body, nil, :changed}]
+    end
+
+    test "10.0 and 10 are one number, in arrays too" do
+      assert found(RequestDiffer.diff(body("[1.0,2.0,3.0]"), body("[0,1,2,3]"))) ==
+               [{:body, "$[0]", :added}]
+
+      assert found(RequestDiffer.diff(body("[1.5]"), body("[1]"))) == [{:body, "$[0]", :changed}]
+    end
+
     test "a body of another kind" do
       xml = request(%{request_text_body: "<a/>", request_content_type: "application/xml"})
       assert found(RequestDiffer.diff(request(), xml)) == [{:body, nil, :changed}]
@@ -267,6 +292,27 @@ defmodule Alternera.Testing.RequestDifferTest do
       assert gaps(RequestDiffer.diff(text, text)) == [{:body, nil, :redacted}]
     end
 
+    test "a text body with a redacted value still shows what else changed" do
+      xml = &request(%{request_text_body: &1, request_content_type: "text/xml"})
+      old = xml.("<a>\n<p>#{@marker}</p>\n<k/>\n<b>1</b>\n</a>")
+
+      changed = RequestDiffer.diff(old, xml.("<a>\n<p>#{@marker}</p>\n<k/>\n<b>2</b>\n</a>"))
+      assert changed.result == :different
+      assert found(changed) == [{:body, nil, :changed}]
+      assert gaps(changed) == [{:body, nil, :redacted}]
+
+      # The other side's value may be the redacted one.
+      unknown = RequestDiffer.diff(old, xml.("<a>\n<p>secret</p>\n<k/>\n<b>1</b>\n</a>"))
+      assert unknown.result == :not_comparable
+      assert unknown.differences == []
+    end
+
+    test "a redacted text body of another kind" do
+      xml = request(%{request_text_body: "<a>#{@marker}</a>", request_content_type: "text/xml"})
+      diff = RequestDiffer.diff(request(), xml)
+      assert {found(diff), gaps(diff)} == {[{:body, nil, :changed}], [{:body, nil, :redacted}]}
+    end
+
     test "a known difference wins over what could not be compared" do
       cut = request(%{method: "PUT", request_is_truncated: true, request_body_size: 100_000})
       assert %{result: :different, not_comparable: [_]} = RequestDiffer.diff(request(), cut)
@@ -314,6 +360,29 @@ defmodule Alternera.Testing.RequestDifferTest do
       assert ignored.("ignore_structural_changes") == ["$.gone"]
       assert ignored.("ignore_array_length_changes") == ["$.l[1]"]
       assert ignored.("ignore_all") == ["$.gone", "$.l[1]", "$.v"]
+    end
+
+    test "a rule for a nested field does not cover a top-level one of that name" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.order.id"}]}}
+
+      assert RequestDiffer.diff(body(~s({"id":1})), body(~s({"id":2})), rules: rules).result ==
+               :different
+
+      nested = &body(~s({"order":{"id":#{&1}}}))
+      assert RequestDiffer.diff(nested.(1), nested.(2), rules: rules).result == :same
+    end
+
+    test "an ignored field in each item does not keep items from lining up" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.lines[].ts"}]}}
+      old = body(~s({"lines":[{"sku":"A","ts":1},{"sku":"B","ts":2}]}))
+      new = body(~s({"lines":[{"sku":"X","ts":7},{"sku":"A","ts":8},{"sku":"B","ts":9}]}))
+      diff = RequestDiffer.diff(old, new, rules: rules)
+
+      assert Enum.map(diff.differences, &{&1.name, &1.change, &1.ignored?}) == [
+               {"$.lines[0]", :added, false},
+               {"$.lines[0].ts", :changed, true},
+               {"$.lines[1].ts", :changed, true}
+             ]
     end
 
     test "a text body goes by the text rules" do

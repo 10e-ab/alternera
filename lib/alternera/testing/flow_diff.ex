@@ -27,7 +27,9 @@ defmodule Alternera.Testing.FlowDiff do
   `MessageDiffer`, which reports each field and calls `ResponseDiffer` for a
   body that is not JSON. The body is the one the client got, after a
   pipeline's rewrite. An answer that did not reach the client whole
-  is not comparable.
+  is not comparable. A termination alone does not say that: a refusal by the
+  proxy reaches the client whole, and so does the answer a pipeline's
+  On error gives when the upstream fails.
 
   ## The calls
 
@@ -38,7 +40,8 @@ defmodule Alternera.Testing.FlowDiff do
 
   Calls that changed places are one `:order` difference. Two calls
   that overlapped in time on the old side, or that it gave the same sequence
-  number, had no order to change.
+  number, had no order to change. Neither do two calls to one endpoint
+  whose content changed: which answers to which is then a guess.
 
   ## Keys
 
@@ -178,9 +181,21 @@ defmodule Alternera.Testing.FlowDiff do
     outcomes |> RequestDiffer.summary() |> scoped("answer")
   end
 
-  defp answered?(exchange) do
-    is_integer(Map.get(exchange, :status_code)) and
-      Comparability.completed?(Map.get(exchange, :termination))
+  defp answered?(exchange),
+    do: is_integer(Map.get(exchange, :status_code)) and delivered?(exchange)
+
+  defp delivered?(exchange) do
+    case Map.get(exchange, :termination) do
+      :proxy_refused ->
+        true
+
+      :upstream_aborted ->
+        Map.get(exchange, :answered_by) == "pipeline" and
+          Map.get(exchange, :termination_phase) != :response_body
+
+      termination ->
+        Comparability.completed?(termination)
+    end
   end
 
   defp status(same, same, _ignored?), do: []
@@ -292,6 +307,7 @@ defmodule Alternera.Testing.FlowDiff do
           second <- both,
           first.old < second.old and first.new > second.new,
           not at_once?(elem(old_calls, first.old), elem(old_calls, second.old)),
+          not guessed?(first, second, old_calls),
           pair <- [first, second],
           uniq: true,
           do: pair
@@ -306,6 +322,14 @@ defmodule Alternera.Testing.FlowDiff do
       )
     end
   end
+
+  defp guessed?(%{match: :closest} = first, %{match: :closest} = second, old_calls) do
+    {_exchange, one} = elem(old_calls, first.old)
+    {_exchange, other} = elem(old_calls, second.old)
+    {one.method, one.host, one.path} == {other.method, other.host, other.path}
+  end
+
+  defp guessed?(_first, _second, _old_calls), do: false
 
   defp at_once?({first, first_request}, {second, second_request}) do
     same_number? =

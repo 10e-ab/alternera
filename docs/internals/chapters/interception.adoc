@@ -13266,7 +13266,8 @@ Closeness is the share of query parameters and body fields two calls have
 in common, over at most 1000 of them per call. The number in
 `ALTERNERA-MIGRATION-SEQ` only decides between calls that are otherwise
 equal, and the order does when there is none: parallel calls can share a
-number. A call without a counterpart is missing or extra. Headers take no
+number. Among identical calls it only says which one is left over, and
+never makes two pairs cross. A call without a counterpart is missing or extra. Headers take no
 part.
 
 `Testing.RequestDiffer` compares the two requests of a pair as their
@@ -13278,13 +13279,17 @@ names, and `ResponseDiffer.volatile_headers/0`. A response diff takes the
 last as prefixes (`server` covers `server-timing`); requests match them
 whole, because `age` as a prefix would hide a missing `agent-id`.
 
-`Testing.MessageDiffer` compares headers and bodies for both the requests
-and the answer. JSON gives one difference per field, with array items
-lined up so that an inserted item does not shift the rest; any other body,
-XML included, is one difference with `ResponseDiffer`'s line diff. The
-answer keeps the staleness rule for statuses: two that the ignore rules do
-not call one outcome are the only difference reported. Its body is the one
-the client got, a pipeline's rewrite included.
+`Testing.MessageDiffer` compares headers and bodies for both the
+requests and the answer. JSON gives one difference per field, with array
+items lined up, without the fields the rules ignore, so that an inserted
+item does not shift the rest. A rule's field is matched by its whole
+path here (`IgnoreRuleMatcher.whole_path_ignored?/2`): in a response
+diff a rule for `$.order.id` also covers a top-level `id`. `10.0` and
+`10` are one number. Any other body, XML included, is one difference
+with `ResponseDiffer`'s line diff. The answer keeps the staleness rule
+for statuses: two that the ignore rules do not call one outcome are the
+only difference reported. Its body is the one the client got, a
+pipeline's rewrite included.
 
 Each difference (`Testing.Difference`) has a key without values, with ids
 in the path and array indexes replaced, such as
@@ -13295,7 +13300,8 @@ in the list, marked `ignored?`, and do not count.
 The result is `:same`, `:different` or `:not_comparable`. A body cut at
 recording, a value redaction replaced (also when both sides hold the
 marker) and an answer that did not reach the client whole are *gaps*, not
-differences. A flow with a gap is never `:same`: it is `:different` when
+differences. A refusal by the proxy and a pipeline's On error answer to an
+upstream failure did reach it, whatever `termination` says. A flow with a gap is never `:same`: it is `:different` when
 something else is known to differ, else `:not_comparable`. Calls that
 changed places are one difference of their own, except calls that
 overlapped in time in the old flow or shared a sequence number there,
