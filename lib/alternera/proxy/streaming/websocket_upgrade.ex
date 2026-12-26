@@ -52,6 +52,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
+  alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
   alias Alternera.HttpUtils
   alias Alternera.Proxy.AuthRenewal
@@ -1802,8 +1803,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # `build_relay_recorders/3` + `safe_record_ws_session/3` pair.
   defp build_relay_recorders(state, parsed, response_headers_map) do
     pmd? = response_pmd_negotiated?(response_headers_map)
-    request_headers_map = headers_list_to_map(parsed.headers)
-    {path, query_params} = recording_path_and_query(parsed)
+    scope = redaction_scope(state, parsed)
+    {path, request_headers_map, query_params} = recorded_request_head(parsed, scope)
     session_id = Uniq.UUID.uuid7()
 
     # Feature 026: in reverse mode `parsed.host/port` are the site's fixed
@@ -1830,7 +1831,10 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
     case WebSocketRecorder.record_session_buffered(attrs) do
       {:ok, %{id: db_id}} ->
-        WebSocketRecorder.record_connection(session_id, response_headers_map)
+        WebSocketRecorder.record_connection(
+          session_id,
+          DataRedactor.redact_headers(response_headers_map, scope)
+        )
 
         # Carried on every record_message cast so messages record even when
         # the session is untracked in the recorder's in-memory map (L1.1,
@@ -2103,6 +2107,30 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     |> split_path_and_query()
   end
 
+  # What is redacted for this handshake: the tenant's lists, plus what its
+  # matched Configuration steps add, as for any exchange
+  # (`Streaming.Recording`).
+  defp redaction_scope(state, parsed) do
+    directives =
+      case Map.get(parsed, :metadata) do
+        %ExchangeMetadata{directives: directives} -> directives
+        _none -> %{}
+      end
+
+    DataRedactor.scope(state.tenant_id, directives)
+  end
+
+  # The request head as both rows store it, `{path, headers, query_params}`.
+  # `HttpExchangeRecorder` takes a request's headers and query as already
+  # redacted (it redacts only the response's), so they are redacted here:
+  # neither row may be built from `parsed.headers` directly.
+  defp recorded_request_head(parsed, scope) do
+    {path, query_params} = recording_path_and_query(parsed)
+
+    {path, parsed.headers |> headers_list_to_map() |> DataRedactor.redact_headers(scope),
+     DataRedactor.redact_query_params(query_params, scope)}
+  end
+
   # URL recorded as `websocket_sessions.upstream_url`.
   # Public (`@doc false`) for the unit test; the recorder pipeline needs DB
   # session infra the unit harness doesn't have.
@@ -2251,8 +2279,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
          opts
        ) do
     response_time_us = System.monotonic_time(:microsecond) - started_us
-    request_headers_map = headers_list_to_map(parsed.headers)
-    {clean_path, query_params} = recording_path_and_query(parsed)
+    scope = redaction_scope(state, parsed)
+    {clean_path, request_headers_map, query_params} = recorded_request_head(parsed, scope)
 
     prepared_request =
       %{
@@ -2289,10 +2317,10 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         # The forwarding headers the reverse site dropped from the handshake
         # (`H1PoolForwarder`'s `parsed.dropped_forwarding`); nil when none.
         dropped_request_headers:
-          Recording.dropped_headers_for_storage(
-            Map.get(parsed, :dropped_forwarding),
-            state.tenant_id
-          )
+          Recording.dropped_headers_for_storage(Map.get(parsed, :dropped_forwarding), scope),
+        # The scope the recorder applies to the response's headers and body
+        # and to the pipeline executions.
+        redaction: scope
       }
       |> Map.merge(RecordedClient.fields(Map.get(state, :auth_info)))
       |> put_request_environment(Map.get(state, :auth_info))
