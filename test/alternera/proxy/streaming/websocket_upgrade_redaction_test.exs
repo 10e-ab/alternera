@@ -17,6 +17,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
 
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.Streaming.WebSocketUpgrade
+  alias Alternera.ReverseProxyTestHelpers
   alias Alternera.TrafficRepo
 
   @redacted Alternera.DataRedactor.redacted_value()
@@ -84,6 +85,22 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
     refute_secrets([exchange, await_session(tenant)])
   end
 
+  test "the correlation id is left out when a Configuration step redacts its header", ctx do
+    tenant = correlating_tenant("X-Room")
+    upgrade(ctx, tenant, :forward, %{redact_headers: ["x-room"]}, accepted())
+
+    exchange = await_exchange(tenant, 101)
+    assert exchange.request_headers["x-room"] == @redacted
+    assert exchange.correlation_id == nil
+  end
+
+  test "the correlation id is kept when nothing redacts its header", ctx do
+    tenant = correlating_tenant("X-Room")
+    upgrade(ctx, tenant, :forward, %{redact_headers: ["authorization"]}, accepted())
+
+    assert await_exchange(tenant, 101).correlation_id == "1"
+  end
+
   test "a tenant without redaction keeps the handshake as it was sent", ctx do
     tenant = create_tenant(%{redaction_enabled: false, redact_headers: ["authorization"]})
     upgrade(ctx, tenant, :forward, %{}, accepted())
@@ -104,6 +121,12 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
 
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     tenant
+  end
+
+  defp correlating_tenant(header) do
+    %{redaction_enabled: false}
+    |> create_tenant()
+    |> ReverseProxyTestHelpers.set_correlation_header!(header)
   end
 
   defp accepted do
@@ -203,7 +226,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
             :dropped_request_headers,
             :response_headers,
             :response_text_body,
-            :direction
+            :direction,
+            :correlation_id
           ])
       )
     )

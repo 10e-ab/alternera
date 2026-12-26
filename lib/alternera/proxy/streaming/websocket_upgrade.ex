@@ -2310,7 +2310,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         # The tenant's correlation header's value (`Proxy.CorrelationHeader`):
         # the handshake's, else the exchange's id where the site adds it.
         correlation_id:
-          CorrelationHeader.for_recording(parsed.headers, state.tenant_id, state.tenant_id,
+          CorrelationHeader.for_recording(parsed.headers, state.tenant_id, scope,
             exchange_id: Map.get(parsed, :exchange_record_id),
             sends?: get_in(state, [:reverse, :send_correlation_id]) == true
           ),
