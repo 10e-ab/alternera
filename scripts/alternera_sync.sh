@@ -20,11 +20,12 @@
 # update_existing), ALTERNERA_SYNC_SECRETS (a file of KEY=value lines, the
 # target's secret variables), ALTERNERA_SYNC_OVERLAP_SECONDS (default: 300,
 # how far the next run reaches back before this one's start), DRY_RUN=1 to
-# preview the imports and change nothing.
+# preview the imports and change nothing (when the target has no such
+# tenant yet, it lists what the source would send, without a preview).
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
-  sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
   exit 64
 fi
 
@@ -78,11 +79,26 @@ if ! TENANT="$tenant" python3 -c 'import json, os, sys
 want = os.environ["TENANT"].lower()
 rows = json.load(sys.stdin)
 sys.exit(0 if any(want in (str(r.get(k, "")).lower() for k in ("id", "name", "slug")) for r in rows) else 1)' <<<"$target_tenants"; then
-  echo "creating tenant $tenant on $target_context"
   if [ -z "${DRY_RUN:-}" ]; then
+    echo "creating tenant $tenant on $target_context"
     "$bin" --context "$target_context" tenants create "$tenant"
+  else
+    # Nothing to preview an import against: the dry run lists what the
+    # source would send and says that all of it would be created.
+    echo "tenant $tenant is not on $target_context: a real run creates it, and every record below with it"
+    target_missing=1
   fi
 fi
+
+# An import on the target, or under a dry run with no tenant there yet, a
+# line saying it was left out.
+tgt_import() {
+  if [ -n "${target_missing:-}" ]; then
+    echo "  not previewed: the tenant is not on $target_context yet"
+  else
+    tgt "$@"
+  fi
+}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -101,7 +117,7 @@ src export "${base_args[@]}" --out "$work/base.zip"
 base_import=(import "$work/base.zip" --mode "$mode" --yes)
 [ -n "${ALTERNERA_SYNC_SECRETS:-}" ] && base_import+=(--secrets "$ALTERNERA_SYNC_SECRETS")
 [ -n "${DRY_RUN:-}" ] && base_import+=(--dry-run)
-tgt "${base_import[@]}"
+tgt_import "${base_import[@]}"
 
 sent=0
 for kind in "${kinds[@]}"; do
@@ -129,7 +145,7 @@ for kind in "${kinds[@]}"; do
 
   import_args=(import "$file" --mode "$mode" --yes)
   [ -n "${DRY_RUN:-}" ] && import_args+=(--dry-run)
-  tgt "$kind" "${import_args[@]}"
+  tgt_import "$kind" "${import_args[@]}"
 
   sent=$((sent + ${#ids[@]}))
 done
@@ -137,6 +153,7 @@ done
 if [ -z "${DRY_RUN:-}" ]; then
   mkdir -p "$state_dir"
   echo "$started" > "$state_file"
+  echo "done: $sent records sent from $source_context to $target_context (tenant $tenant)"
+else
+  echo "dry run: $sent records would be sent from $source_context to $target_context (tenant $tenant), nothing changed"
 fi
-
-echo "done: $sent records sent from $source_context to $target_context (tenant $tenant)"
