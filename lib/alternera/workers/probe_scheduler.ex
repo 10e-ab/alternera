@@ -17,6 +17,7 @@ defmodule Alternera.Workers.ProbeScheduler do
   require Logger
 
   alias Alternera.Features
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.ProbeExecutor
   alias Alternera.Testing.Test
   alias Crontab.CronExpression.Parser
@@ -28,7 +29,10 @@ defmodule Alternera.Workers.ProbeScheduler do
     if Features.probes_enabled?() do
       case args do
         %{"action" => "execute", "test_id" => test_id, "tenant_id" => tenant_id} ->
-          execute_test(test_id, tenant_id)
+          # Turned off between the tick and the job (`TenantFeatures`).
+          if TenantFeatures.off?(tenant_id, :tests),
+            do: :ok,
+            else: execute_test(test_id, tenant_id)
 
         _ ->
           schedule_due_tests()
@@ -46,7 +50,7 @@ defmodule Alternera.Workers.ProbeScheduler do
     Logger.debug("[ProbeScheduler] Checking for due probe tests")
 
     now = DateTime.utc_now()
-    tests = list_scheduled_tests()
+    tests = Enum.reject(list_scheduled_tests(), &TenantFeatures.off?(&1.tenant_id, :tests))
     due_tests = Enum.filter(tests, &test_due?(&1, now))
 
     Logger.debug(
@@ -66,9 +70,11 @@ defmodule Alternera.Workers.ProbeScheduler do
         where: t.type == "probe",
         where: t.schedule_enabled == true,
         where: not is_nil(t.cron_schedule),
+        # A table without a schema gives raw 16-byte ids, which a job's JSON
+        # arguments cannot hold.
         select: %{
-          id: t.id,
-          tenant_id: t.tenant_id,
+          id: type(t.id, Ecto.UUID),
+          tenant_id: type(t.tenant_id, Ecto.UUID),
           cron_schedule: t.cron_schedule
         }
       )

@@ -86,15 +86,19 @@ defmodule Alternera.Proxy.LingeringCloseTest do
     end
   end
 
+  # Generous: a loaded CI runner has stalled a TLS handshake for more than 5 s.
+  # Nothing waits this long when it works.
+  @tls_wait_ms 20_000
+
   describe "over TLS" do
     test "a client still writing its body reads the refusal" do
       {listen, port} = listen_tls()
 
       server =
         Task.async(fn ->
-          {:ok, t} = :ssl.transport_accept(listen, 5_000)
-          {:ok, s} = :ssl.handshake(t, 5_000)
-          {:ok, _head} = :ssl.recv(s, 0, 5_000)
+          {:ok, t} = :ssl.transport_accept(listen, @tls_wait_ms)
+          {:ok, s} = :ssl.handshake(t, @tls_wait_ms)
+          {:ok, _head} = :ssl.recv(s, 0, @tls_wait_ms)
           :ok = :ssl.send(s, @refusal)
           LingeringClose.close(s)
         end)
@@ -104,7 +108,7 @@ defmodule Alternera.Proxy.LingeringCloseTest do
           ~c"127.0.0.1",
           port,
           [verify: :verify_none, active: false, mode: :binary],
-          5_000
+          @tls_wait_ms
         )
 
       :ok = :ssl.send(c, @head)
@@ -115,7 +119,7 @@ defmodule Alternera.Proxy.LingeringCloseTest do
       assert response =~ "HTTP/1.1 413 "
       :ok = :ssl.close(c)
 
-      assert {outcome, drained} = Task.await(server, 10_000)
+      assert {outcome, drained} = Task.await(server, 2 * @tls_wait_ms)
       assert outcome == :closed
       assert drained > 0
     end
@@ -125,8 +129,8 @@ defmodule Alternera.Proxy.LingeringCloseTest do
 
       server =
         Task.async(fn ->
-          {:ok, t} = :ssl.transport_accept(listen, 5_000)
-          {:ok, s} = :ssl.handshake(t, 5_000)
+          {:ok, t} = :ssl.transport_accept(listen, @tls_wait_ms)
+          {:ok, s} = :ssl.handshake(t, @tls_wait_ms)
           :timer.tc(fn -> LingeringClose.close(s) end)
         end)
 
@@ -135,10 +139,10 @@ defmodule Alternera.Proxy.LingeringCloseTest do
           ~c"127.0.0.1",
           port,
           [verify: :verify_none, active: false, mode: :binary],
-          5_000
+          @tls_wait_ms
         )
 
-      assert {elapsed_us, {:idle, 0}} = Task.await(server, 5_000)
+      assert {elapsed_us, {:idle, 0}} = Task.await(server, @tls_wait_ms)
       assert elapsed_us < 1_000_000
       :ssl.close(c)
     end
@@ -172,7 +176,7 @@ defmodule Alternera.Proxy.LingeringCloseTest do
   end
 
   defp recv_all(socket, mod, acc \\ "") do
-    case mod.recv(socket, 0, 5_000) do
+    case mod.recv(socket, 0, @tls_wait_ms) do
       {:ok, data} -> recv_all(socket, mod, acc <> data)
       {:error, :closed} -> {:ok, acc}
       {:error, reason} -> {:error, reason, acc}
@@ -183,7 +187,7 @@ defmodule Alternera.Proxy.LingeringCloseTest do
     if String.ends_with?(acc, "\r\n\r\n") do
       {:ok, acc}
     else
-      case mod.recv(socket, 0, 5_000) do
+      case mod.recv(socket, 0, @tls_wait_ms) do
         {:ok, data} -> recv_head(socket, mod, acc <> data)
         {:error, reason} -> {:error, reason, acc}
       end

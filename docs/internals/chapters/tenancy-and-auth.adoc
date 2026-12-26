@@ -1066,6 +1066,75 @@ the tenant's. The one exception there is the assistant's conversation keys
 turn, so `expiring_keys/2` leaves them out and the next run retires a
 warning raised for one.
 
+[[tenant-features]]
+=== A tenant's features
+
+A tenant admin (or a super admin) chooses what the tenant uses on the
+tenant page's Features entry (`TenantShow.FeaturesTab`).
+`Alternera.TenantFeatures` is the registry: Pipelines, Tests, Resources,
+Systems, Specs, Requests, Alerts, Assistant and Observatory, the pages of
+each, and why one is not available on the installation (its feature flag or
+the licence), which shows a reason in place of the switch. The ids of the
+features turned off are in `Tenant.features_off`, empty for a new tenant,
+written by `:switch_feature` under a row lock (`Changes.SwitchFeature`), so
+two switches at the same moment both hold; the assistant keeps the switch it has,
+`Assistant.TenantConfig.enabled`. `TenantFeatures.off?/2` reads
+`SettingsCache`, no query, so the request path asks it per request. A
+switch refreshes the cache on its node and is then broadcast
+(`{:tenant_features_changed, tenant_id, id, on?}`); another node's
+`SettingsCache` reads the tenant's row when its copy differs.
+
+Off deletes nothing and changes no item of the feature. What it closes:
+
+[cols="1,3"]
+|===
+| Where | How
+
+| Pages
+| `FeatureGate` navigates to `/turned-off/<feature>`, on a switch too (300 ms
+after it), and the header leaves the entry out. A Workbench tab of the
+feature does not load; one already open stays until it is closed. A guest's
+pages go to `/guest/turned-off` with Requests off. `/turned-off/<feature>`
+itself navigates to the feature when it is on again. The assistant's own
+switch (`Assistant.TenantConfig`) is broadcast the same way: open pages drop
+or add its button and sidebar.
+
+| Downloads
+| The browser's controller routes (a request as Markdown, a document, a
+resource's CSV, a mock's stored body, `/export/tests` and
+`/export/pipelines`) answer 404 (`Plugs.FeatureDownloads`).
+
+| JSON:API, export and import
+| `FeatureFlagRoutes` answers 404, "X is turned off for this tenant", by the
+path's segment (`FeatureSurfaces.path_off/1`).
+
+| MCP
+| `McpNormalizeInput` leaves the tools out of the list and answers a call
+with an error text (`FeatureSurfaces.tools_off/1`).
+
+| Traffic
+| No pipeline runs, and a guarded request is refused (<<interception>>); the
+proxy's test hook finds no test, while auth profiles keep working.
+
+| Background work
+| No trigger, scheduled pipeline test, probe or scenario runs (a scenario's
+webhook answers 404), no environment's git branch is read
+(`EnvironmentGitPoll`), no test is checked for staleness, `Alerts.Watcher` does not judge the tenant and Raise an alert
+passes without raising, a coming request version waits
+(`Versions.apply_due/1`), and people get no mail about the feature
+(`PersonMail.timing/3`; a conversation's follows Systems or Requests, by what
+it is on). `Tenant.pipelines_on_at` is when Pipelines was last turned on
+again: the rule for a schedule that did not run counts from there.
+|===
+
+`test/alternera_web/tenant_features_web_test.exs` fails on an API segment, a
+tool or a Workbench tab type that is neither mapped in `FeatureSurfaces`
+nor listed in that test as belonging to no feature.
+
+Before a feature with something active is turned off, `FeatureUse.read/2`
+counts it and the page asks; Pipelines and Tests also want the tenant's
+name typed. When the count cannot be read nothing is turned off.
+
 === Roles and policies
 
 `Accounts.TenantRole` answers "is this user a tenant admin of that

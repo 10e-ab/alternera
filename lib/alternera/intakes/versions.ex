@@ -414,7 +414,11 @@ defmodule Alternera.Intakes.Versions do
     |> Ash.read(actor: SystemActor.new(), authorize?: false)
     |> case do
       {:ok, comings} ->
-        Enum.count(comings, &safe_due(&1, today))
+        # A tenant that does not use Requests keeps its coming changes for
+        # when it does again (`Alternera.TenantFeatures`).
+        comings
+        |> Enum.reject(&Alternera.TenantFeatures.off?(&1.tenant_id, :requests))
+        |> Enum.count(&safe_due(&1, today))
 
       {:error, error} ->
         Logger.error("Requests: failed to read the coming changes: #{inspect(error)}")

@@ -88,6 +88,7 @@ defmodule AlterneraWeb.GuestSweepTest do
     "/guest/requests/:id" => "the guest's own pages",
     "/guest/sign-in" => "the guest's own pages: how they sign in",
     "/guest/mail" => "the guest's own pages: what they are sent by mail",
+    "/guest/turned-off" => "the guest's own pages: told that they are turned off, no data",
     "/change-password" => "a page of its own for the user's own password, with no tenant in it"
   }
 

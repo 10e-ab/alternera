@@ -47,6 +47,7 @@ defmodule Alternera.Plugins.RaiseAlert do
   alias Alternera.Landscape.Systems
   alias Alternera.Plugin.Inputs
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
 
   @target %{in: :upstream, name: "url"}
 
@@ -99,8 +100,15 @@ defmodule Alternera.Plugins.RaiseAlert do
   def signature(_settings, derived),
     do: %{derived | reads: derived.reads ++ [%{location: @target, at: []}]}
 
+  # A tenant that does not use Alerts gets none, and the step passes.
   @impl true
   def call(inputs, opts, context) do
+    if TenantFeatures.off?(context[:tenant_id], :alerts),
+      do: {:ok, []},
+      else: act_on(inputs, opts, context)
+  end
+
+  defp act_on(inputs, opts, context) do
     title = Inputs.resolve(inputs, ["title"])
     summary = if opts.summary?, do: Inputs.resolve(inputs, ["summary"])
 

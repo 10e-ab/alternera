@@ -44,6 +44,7 @@ defmodule AlterneraWeb.WebhookController do
   require Ash.Query
 
   alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.{Scenario, ScenarioExecutor}
   alias AlterneraWeb.TenantAccess
 
@@ -57,6 +58,8 @@ defmodule AlterneraWeb.WebhookController do
     disabled or cannot be read
   - 404 Not Found if token is invalid, scenario not found, or the caller
     does not belong to the scenario's tenant
+  - 404 Not Found, saying so, while the tenant has Tests turned off
+    (`Alternera.TenantFeatures`)
   - 409 Conflict if scenario is disabled
   - 429 Too Many Requests when the client IP has exhausted its unknown-token
     attempts
@@ -132,37 +135,53 @@ defmodule AlterneraWeb.WebhookController do
             message: "Scenario execution started"
           })
 
-        {:error, :not_found} ->
-          # An unknown (or foreign-tenant) token is a failed authentication
-          # attempt against this IP; enough of them block it
-          # (AuthRateLimiter's threshold).
-          AuthRateLimiter.record_failure(client_ip)
-
-          conn
-          |> put_status(:not_found)
-          |> json(%{error: "Scenario not found"})
-
-        {:error, :webhook_disabled} ->
-          conn
-          |> put_status(:forbidden)
-          |> json(%{error: "Webhook disabled for this scenario"})
-
-        {:error, :tenant_disabled} ->
-          conn
-          |> put_status(:forbidden)
-          |> json(%{error: "This tenant is disabled"})
-
-        {:error, :tenant_unreadable} ->
-          conn
-          |> put_status(:forbidden)
-          |> json(%{error: "Tenant could not be verified"})
-
-        {:error, :scenario_disabled} ->
-          conn
-          |> put_status(:conflict)
-          |> json(%{error: "Scenario is disabled"})
+        {:error, reason} ->
+          refuse(conn, reason, client_ip)
       end
     end
+  end
+
+  defp refuse(conn, :not_found, client_ip) do
+    # An unknown (or foreign-tenant) token is a failed authentication
+    # attempt against this IP; enough of them block it
+    # (AuthRateLimiter's threshold).
+    AuthRateLimiter.record_failure(client_ip)
+
+    conn
+    |> put_status(:not_found)
+    |> json(%{error: "Scenario not found"})
+  end
+
+  defp refuse(conn, :webhook_disabled, _client_ip) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{error: "Webhook disabled for this scenario"})
+  end
+
+  defp refuse(conn, :tenant_disabled, _client_ip) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{error: "This tenant is disabled"})
+  end
+
+  defp refuse(conn, :tenant_unreadable, _client_ip) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{error: "Tenant could not be verified"})
+  end
+
+  defp refuse(conn, :turned_off, _client_ip) do
+    Logger.warning("[WebhookController] webhook trigger refused: the tenant turned Tests off")
+
+    conn
+    |> put_status(:not_found)
+    |> json(%{error: "Tests is turned off for this tenant"})
+  end
+
+  defp refuse(conn, :scenario_disabled, _client_ip) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{error: "Scenario is disabled"})
   end
 
   # The token names the scenario, and the scenario row names its tenant — so
@@ -180,6 +199,8 @@ defmodule AlterneraWeb.WebhookController do
          :ok <- TenantAccess.tenant_enabled(tenant_id, webhook_request(token)),
          {:ok, scenario} <- read_scenario(token, tenant_id) do
       cond do
+        # Scenarios are part of the tenant's Tests.
+        TenantFeatures.off?(tenant_id, :tests) -> {:error, :turned_off}
         not scenario.enabled -> {:error, :scenario_disabled}
         not scenario.webhook_enabled -> {:error, :webhook_disabled}
         true -> {:ok, scenario}

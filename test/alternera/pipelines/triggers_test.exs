@@ -487,4 +487,20 @@ defmodule Alternera.Pipelines.TriggersTest do
                )
     end
   end
+
+  test "with the tenant's Pipelines feature off no run is made, and Run now says why", ctx do
+    previous = Application.get_env(:alternera, :pipeline_triggers_enabled)
+    Application.put_env(:alternera, :pipeline_triggers_enabled, true)
+
+    on_exit(fn ->
+      Application.put_env(:alternera, :pipeline_triggers_enabled, previous)
+    end)
+
+    {:ok, trigger} = trigger(ctx, callee(ctx, [return_step("done")]), %{})
+
+    {:ok, _} =
+      Alternera.TenantFeatures.put(ctx.tenant, :pipelines, false, Alternera.SystemActor.new())
+
+    assert {:error, "Pipelines is turned off for this tenant"} = Triggers.run_now(trigger)
+  end
 end

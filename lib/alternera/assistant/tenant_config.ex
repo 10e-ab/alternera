@@ -222,6 +222,11 @@ defmodule Alternera.Assistant.TenantConfig do
            ) do
       RecordCache.delete(cache_key(tenant_id))
       Alternera.Assistant.Access.invalidate()
+
+      # Open pages show or drop the assistant (`AlterneraWeb.FeatureGate`).
+      if row.enabled != current.enabled,
+        do: Alternera.TenantFeatures.broadcast(tenant_id, :assistant, row.enabled)
+
       {:ok, from_row(row)}
     else
       {:error, error} = result ->

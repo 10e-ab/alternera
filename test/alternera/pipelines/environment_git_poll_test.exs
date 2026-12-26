@@ -706,4 +706,17 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
     assert [_one] = releases(ctx.reader)
     assert %{state: "skipped", branch: "release/prod"} = read_row(ctx.reader)
   end
+
+  test "nothing is read while the tenant has Pipelines off, and the branch is after", ctx do
+    write!(ctx)
+    tenant = ctx.reader.tenant
+    {:ok, _} = Alternera.TenantFeatures.put(tenant, :pipelines, false, ctx.reader.user)
+    assert :ok = EnvironmentGitPoll.read(tenant.id)
+    assert releases(ctx.reader) == []
+    assert read_row(ctx.reader) == nil
+
+    {:ok, _} = Alternera.TenantFeatures.put(tenant, :pipelines, true, ctx.reader.user)
+    assert :ok = EnvironmentGitPoll.read(tenant.id)
+    assert [_release] = releases(ctx.reader)
+  end
 end

@@ -40,6 +40,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Plugin.Body
+  alias Alternera.TenantFeatures
 
   @host "triggers.alternera"
 
@@ -125,6 +126,12 @@ defmodule Alternera.Pipelines.Triggers.Run do
   # is made, and the result is marked `unfit`. A pipeline it does not find
   # is `{:unserved, message}`, logged by the runner (`Triggers.Runner`).
   defp harness(trigger, build) do
+    if TenantFeatures.off?(trigger.tenant_id, :pipelines),
+      do: {:unserved, "Pipelines is turned off for the tenant"},
+      else: serve(trigger, build)
+  end
+
+  defp serve(trigger, build) do
     case served(trigger) do
       {:ok, prepared} ->
         case build.(prepared, tenant_id: trigger.tenant_id, timeout_ms: trigger.timeout_ms) do

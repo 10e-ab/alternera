@@ -3,6 +3,9 @@ defmodule AlterneraWeb.FeatureFlagRoutes do
   Keeps the unfinished Probes and Scenarios out of the JSON:API while their
   `Alternera.Features` flags are off, and the resource packages' routes
   (spec 069) while the licence lacks `:resources`, checked per request.
+  The routes of a feature the path's tenant turned off
+  (`Alternera.TenantFeatures`, by `AlterneraWeb.FeatureSurfaces`) answer
+  `404` too, saying which feature is off.
 
     * As a plug in front of `AlterneraWeb.AshJsonApiRouter` it answers
       `404` for the scenario and scenario-execution routes and the
@@ -20,6 +23,9 @@ defmodule AlterneraWeb.FeatureFlagRoutes do
 
   require Logger
 
+  alias Alternera.TenantFeatures
+  alias AlterneraWeb.FeatureSurfaces
+
   @scenario_path ~r{/tenants/[^/]+/scenario(s|-executions)(/|$)}
   @resource_path ~r{/tenants/[^/]+/resources(/|$)}
 
@@ -28,18 +34,27 @@ defmodule AlterneraWeb.FeatureFlagRoutes do
 
   @impl Plug
   def call(conn, _opts) do
-    if hidden_path?(conn.request_path) do
-      Logger.warning("[JSON:API] #{conn.request_path} refused: its feature is not enabled")
+    cond do
+      hidden_path?(conn.request_path) ->
+        Logger.warning("[JSON:API] #{conn.request_path} refused: its feature is not enabled")
+        not_found(conn, "Not found")
 
-      conn
-      |> Plug.Conn.put_status(:not_found)
-      |> Phoenix.Controller.json(%{
-        errors: [%{status: "404", title: "Not Found", detail: "Not found"}]
-      })
-      |> Plug.Conn.halt()
-    else
-      conn
+      feature = FeatureSurfaces.path_off(conn.request_path) ->
+        Logger.warning("[API] #{conn.request_path} refused: the tenant turned #{feature} off")
+        not_found(conn, "#{TenantFeatures.get(feature).name} is turned off for this tenant")
+
+      true ->
+        conn
     end
+  end
+
+  defp not_found(conn, detail) do
+    conn
+    |> Plug.Conn.put_status(:not_found)
+    |> Phoenix.Controller.json(%{
+      errors: [%{status: "404", title: "Not Found", detail: detail}]
+    })
+    |> Plug.Conn.halt()
   end
 
   @doc "Whether a JSON:API request path belongs to a feature that is off."

@@ -37,6 +37,7 @@ defmodule AlterneraWeb.TenantShowLive do
     ClientForm,
     ClientsTab,
     EnvironmentsTab,
+    FeaturesTab,
     GitConnectionSection,
     KeyExchangeTab,
     MembersTab,
@@ -79,6 +80,7 @@ defmodule AlterneraWeb.TenantShowLive do
   # page with unsaved changes. The navigation itself is in the template.
   @tab_labels %{
     "overview" => "Overview",
+    "features" => "Features",
     "members" => "Members",
     "api" => "Member API keys",
     "history" => "History",
@@ -996,6 +998,10 @@ defmodule AlterneraWeb.TenantShowLive do
   # A tenant saved here can change which entries exist (a rate-limit reset).
   def handle_info({:settings_tab_notify, {:tenant_updated, tenant}}, socket) do
     {:noreply, socket |> assign(:tenant, tenant) |> assign(:tab_modes, tab_modes(tenant))}
+  end
+
+  def handle_info({:features_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
   end
 
   def handle_info({:settings_tab_notify, msg}, socket) do

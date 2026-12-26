@@ -7,7 +7,8 @@ defmodule Alternera.Workers.PipelineTestScheduler do
   enqueues an `execute` job for each one whose cron matches the minute
   (unique per schedule for 50 s). The job runs the schedule's scope with
   `PipelineTests.run_scope/3` and `trigger: :schedule`, stores the run, and
-  marks the schedule's `last_run_at`.
+  marks the schedule's `last_run_at`. A tenant that turned Tests or
+  Pipelines off (`Alternera.TenantFeatures`) has none run.
   """
 
   use Oban.Worker,
@@ -19,6 +20,7 @@ defmodule Alternera.Workers.PipelineTestScheduler do
   require Ash.Query
 
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.PipelineTestSchedule
   alias Crontab.CronExpression.Parser
@@ -44,6 +46,7 @@ defmodule Alternera.Workers.PipelineTestScheduler do
     |> case do
       {:ok, schedules} ->
         schedules
+        |> Enum.reject(&off?(&1.tenant_id))
         |> Enum.filter(&due?(&1, now))
         |> Enum.each(&enqueue/1)
 
@@ -53,6 +56,11 @@ defmodule Alternera.Workers.PipelineTestScheduler do
 
     :ok
   end
+
+  # A scheduled run needs both the tests and the pipelines they test
+  # (`Alternera.TenantFeatures`).
+  defp off?(tenant_id),
+    do: TenantFeatures.off?(tenant_id, :tests) or TenantFeatures.off?(tenant_id, :pipelines)
 
   defp due?(schedule, now) do
     case Parser.parse(schedule.cron_schedule) do
@@ -91,7 +99,8 @@ defmodule Alternera.Workers.PipelineTestScheduler do
   defp execute(id, tenant_id) do
     case Ash.get(PipelineTestSchedule, id, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, %{enabled: true} = schedule} ->
-        run(schedule, tenant_id)
+        # Turned off between the tick and the job.
+        if off?(tenant_id), do: :ok, else: run(schedule, tenant_id)
 
       {:ok, _disabled} ->
         :ok

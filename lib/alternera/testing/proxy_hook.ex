@@ -4,12 +4,19 @@ defmodule Alternera.Testing.ProxyHook do
   (`Proxy.Interceptors.TestHook`).
 
   Hands each callback to the module that does the work.
+
+  While the tenant's Tests feature is off (`Alternera.TenantFeatures`)
+  this hook finds no mock and no spy and creates none, so a request goes on
+  as if the tenant had no tests; a mock named by id on a CONNECT line
+  answers as a disabled one. The auth profiles, which pipelines use too,
+  keep working.
   """
 
   @behaviour Alternera.Proxy.Interceptors.TestHook
 
   require Logger
 
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.AuthTokenCache
@@ -23,22 +30,53 @@ defmodule Alternera.Testing.ProxyHook do
   alias Alternera.Testing.TestMatcher
   alias Alternera.Testing.TestsRuntime
 
+  @no_match {{:error, :no_match}, 0, :no_host_tests}
+
   @impl true
-  defdelegate decide(request, tenant_id, body?), to: BodyMatch
+  def decide(request, tenant_id, body?) do
+    if off?(tenant_id) do
+      {result, lookup_us, mode} = @no_match
+      request = if body?, do: BodyMatch.unavailable(request), else: request
+      {:head, request, result, lookup_us, mode}
+    else
+      BodyMatch.decide(request, tenant_id, body?)
+    end
+  end
+
   @impl true
-  defdelegate find_match_measured(request, tenant_id), to: TestExecutor
+  def find_match_measured(request, tenant_id) do
+    if off?(tenant_id),
+      do: @no_match,
+      else: TestExecutor.find_match_measured(request, tenant_id)
+  end
+
   @impl true
-  defdelegate execute(request, tenant_id), to: TestExecutor
+  def execute(request, tenant_id) do
+    if off?(tenant_id),
+      do: {:error, :no_match},
+      else: TestExecutor.execute(request, tenant_id)
+  end
+
   @impl true
-  defdelegate execute_timed(request, tenant_id), to: TestExecutor
+  def execute_timed(request, tenant_id) do
+    if off?(tenant_id), do: @no_match, else: TestExecutor.execute_timed(request, tenant_id)
+  end
+
   @impl true
   defdelegate execute_matched(test, match_info, request, tenant_id, lookup_us), to: TestExecutor
   @impl true
-  defdelegate find_switched_mock(request, tenant_id), to: TestExecutor
+  def find_switched_mock(request, tenant_id) do
+    if off?(tenant_id),
+      do: {{:error, :no_match}, 0},
+      else: TestExecutor.find_switched_mock(request, tenant_id)
+  end
+
   @impl true
   defdelegate mock_waits?(test), to: TestExecutor
   @impl true
-  defdelegate switched_mocks?(tenant_id), to: TestMatcher
+  def switched_mocks?(tenant_id),
+    do: not off?(tenant_id) and TestMatcher.switched_mocks?(tenant_id)
+
   @impl true
   defdelegate reads_request_body?(test), to: MockScript
   @impl true
@@ -47,18 +85,39 @@ defmodule Alternera.Testing.ProxyHook do
   @impl true
   defdelegate check_test_header(headers), to: TestMatcher
   @impl true
-  defdelegate get_test_response(test_id, tenant_id, request), to: TestExecutor
+  def get_test_response(test_id, tenant_id, request) do
+    if off?(tenant_id),
+      do: {:error, :test_disabled},
+      else: TestExecutor.get_test_response(test_id, tenant_id, request)
+  end
+
   @impl true
   defdelegate create_error_response(status_code, message, test_id), to: TestExecutor
 
   @impl true
-  defdelegate mutation?(headers, reverse, auth_info, tenant_id), to: AutoMockDispatch
-  @impl true
-  defdelegate dispatch(view, headers, tenant_id, request_data, reverse, auth_info, opts),
-    to: AutoMockDispatch
+  def mutation?(headers, reverse, auth_info, tenant_id),
+    do: AutoMockDispatch.mutation?(headers, reverse, auth_info, tenant_id) and not off?(tenant_id)
 
   @impl true
-  defdelegate watching_spy(request, tenant_id), to: TestExecutor
+  def dispatch(view, headers, tenant_id, request_data, reverse, auth_info, opts) do
+    if off?(tenant_id),
+      do: :ok,
+      else:
+        AutoMockDispatch.dispatch(
+          view,
+          headers,
+          tenant_id,
+          request_data,
+          reverse,
+          auth_info,
+          opts
+        )
+  end
+
+  @impl true
+  def watching_spy(request, tenant_id),
+    do: if(off?(tenant_id), do: nil, else: TestExecutor.watching_spy(request, tenant_id))
+
   @impl true
   defdelegate evaluate_assertions_post_response(
                 test,
@@ -145,6 +204,8 @@ defmodule Alternera.Testing.ProxyHook do
     buffer_config = Application.get_env(:alternera, :test_execution_buffer, [])
     [{TestExecutionBuffer, buffer_config}]
   end
+
+  defp off?(tenant_id), do: TenantFeatures.off?(tenant_id, :tests)
 
   @impl true
   def recording_buffer, do: {:test_execution_buffer, TestExecutionBuffer, :test_execution_buffer}

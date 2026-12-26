@@ -2,15 +2,16 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
   @moduledoc """
   The LiveView side of the assistant sidebar (spec 057, R8,
   contracts/sidebar-events.md). `AlterneraWeb.LiveUserAuth` calls
-  `attach/1` on every authenticated mount; it does anything only for a user
-  the assistant is offered to in their current tenant
-  (`Alternera.Assistant.Access.offered?/2`: the installation's switch,
-  the tenant's switch and its rule of who may use it, and a backend to run
-  on), so every other user pays a cached lookup — no subscription, no
-  process.
+  `attach/1` on every authenticated mount. Whether the assistant is offered
+  to the user in their current tenant (`Alternera.Assistant.Access.offered?/2`:
+  the installation's switch, the tenant's switch and its rule of who may use
+  it, and a backend to run on) decides what the layout draws, and is asked
+  again when an event arrives. The hooks are there either way: a tenant admin
+  may turn the assistant on while the page is open, and its button appears
+  (`AlterneraWeb.FeatureGate`).
 
-  For those it assigns the default `:assistant_page_context` (tenant and
-  page) and, on the connected mount, attaches three hooks to the LiveView:
+  It assigns the default `:assistant_page_context` (tenant and page) and, on
+  the connected mount, attaches three hooks to the LiveView:
 
     * `:assistant_info` (`handle_info`) — the conversation's events,
       `{:assistant, conversation_id, event}` from
@@ -105,25 +106,27 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
     # the layout on every render after.
     Access.remember(user, user && user.current_tenant_id, socket.assigns[:mount_memberships])
 
-    if offered?(user) do
-      socket = assign(socket, :assistant_page_context, default_context(socket))
+    attach_for(user, socket)
+  end
 
-      if connected?(socket) do
-        # What the user's turns change, from any conversation, so the page
-        # follows (see the moduledoc).
-        Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.user_topic(user.id))
+  defp attach_for(%{id: user_id}, socket) do
+    socket = assign(socket, :assistant_page_context, default_context(socket))
 
-        socket
-        |> attach_hook(:assistant_info, :handle_info, &handle_info/2)
-        |> attach_hook(:assistant_events, :handle_event, &handle_event/3)
-        |> attach_hook(:assistant_params, :handle_params, &handle_params/3)
-      else
-        socket
-      end
+    if connected?(socket) do
+      # What the user's turns change, from any conversation, so the page
+      # follows (see the moduledoc).
+      Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.user_topic(user_id))
+
+      socket
+      |> attach_hook(:assistant_info, :handle_info, &handle_info/2)
+      |> attach_hook(:assistant_events, :handle_event, &handle_event/3)
+      |> attach_hook(:assistant_params, :handle_params, &handle_params/3)
     else
       socket
     end
   end
+
+  defp attach_for(_no_user, socket), do: socket
 
   @doc "Subscribes the calling LiveView to a conversation's events."
   @spec subscribe(String.t()) :: :ok | {:error, term()}
@@ -204,7 +207,7 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
 
   # AlterneraWeb.SearchLive -> :search, AlterneraWeb.PipelinesLive.Index
   # -> :pipelines. A finite set of modules, so the atoms are bounded.
-  defp page(view) when is_atom(view) do
+  defp page(view) when is_atom(view) and not is_nil(view) do
     case Module.split(view) do
       ["AlterneraWeb", name | _rest] ->
         name |> String.replace_suffix("Live", "") |> Macro.underscore() |> String.to_atom()
@@ -273,15 +276,25 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
       else: push_event(socket, "assistant:refresh", %{})
   end
 
-  defp handle_event("assistant_toggle", _params, socket) do
+  defp handle_event(event, params, socket)
+       when event in ["assistant_toggle", "assistant_toggle_tools", "assistant_send"] do
+    # Off, or not for this user: a click on a button that is about to go.
+    if offered?(socket.assigns[:current_user]),
+      do: handle_offered(event, params, socket),
+      else: {:halt, socket}
+  end
+
+  defp handle_event(_event, _params, socket), do: {:cont, socket}
+
+  defp handle_offered("assistant_toggle", _params, socket) do
     {:halt, toggle(socket)}
   end
 
-  defp handle_event("assistant_toggle_tools", _params, socket) do
+  defp handle_offered("assistant_toggle_tools", _params, socket) do
     {:halt, toggle_tools(socket)}
   end
 
-  defp handle_event("assistant_send", %{"assistant" => %{"text" => text} = form}, socket)
+  defp handle_offered("assistant_send", %{"assistant" => %{"text" => text} = form}, socket)
        when is_binary(text) do
     Phoenix.LiveView.send_update(AssistantSidebar,
       id: @component_id,
@@ -291,12 +304,10 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
     {:halt, socket}
   end
 
-  defp handle_event("assistant_send", params, socket) do
+  defp handle_offered("assistant_send", params, socket) do
     Logger.warning("[Assistant] send without text ignored: #{inspect(Map.keys(params))}")
     {:halt, socket}
   end
-
-  defp handle_event(_event, _params, socket), do: {:cont, socket}
 
   # The open flag is persisted through the user's own preferences action. A
   # refused write (logged) still flips it for this page, so the button works.

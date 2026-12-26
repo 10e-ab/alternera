@@ -215,6 +215,45 @@ defmodule AlterneraWeb.AssistantSidebarTest do
              AssistantSidebar.answer_parts("No code.")
   end
 
+  describe "the tenant's switch" do
+    # The page looks at the switches again 300 ms after one changed
+    # (`AlterneraWeb.FeatureGate`).
+    defp until(check, tries \\ 40) do
+      cond do
+        check.() -> :ok
+        tries == 0 -> flunk("the page did not follow the switch")
+        true -> Process.sleep(50) && until(check, tries - 1)
+      end
+    end
+
+    test "an open page drops the button and the sidebar, and gets them back", ctx do
+      put_openai_backend()
+      open_sidebar!(ctx.admin)
+      {:ok, view, _html} = live(ctx.conn, "/tests")
+      assert has_element?(view, @toggle)
+      assert has_element?(view, @sidebar)
+
+      {:ok, _} = TenantConfig.put(ctx.tenant.id, %{enabled: false}, ctx.admin)
+      until(fn -> not has_element?(view, @toggle) end)
+      refute has_element?(view, @sidebar)
+
+      {:ok, _} = TenantConfig.put(ctx.tenant.id, %{enabled: true}, ctx.admin)
+      until(fn -> has_element?(view, @toggle) end)
+    end
+
+    test "the button works on a page opened while the assistant was off", ctx do
+      put_openai_backend()
+      {:ok, _} = TenantConfig.put(ctx.tenant.id, %{enabled: false}, ctx.admin)
+      {:ok, view, _html} = live(ctx.conn, "/tests")
+      refute has_element?(view, @toggle)
+
+      {:ok, _} = TenantConfig.put(ctx.tenant.id, %{enabled: true}, ctx.admin)
+      until(fn -> has_element?(view, @toggle) end)
+      view |> element(@toggle) |> render_click()
+      assert has_element?(view, "#{@toggle}[aria-pressed='true']")
+    end
+  end
+
   describe "who sees it" do
     test "a super admin sees the toggle and the panel element", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/search")

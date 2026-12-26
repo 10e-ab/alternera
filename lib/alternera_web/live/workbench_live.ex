@@ -151,6 +151,7 @@ defmodule AlterneraWeb.WorkbenchLive do
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.Triggers
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.Live.Hooks.SaveExecutionTestHook
   alias AlterneraWeb.LiveUserAuth
   alias AlterneraWeb.PipelinesLive.TestReview
@@ -1964,6 +1965,10 @@ defmodule AlterneraWeb.WorkbenchLive do
         |> change(&Tabs.open(&1, tab))
         |> push_event("workbench:opened", %{key: tab.key})
 
+      {:error, {:turned_off, name}} ->
+        Logger.info("[Workbench] Not opening #{inspect(key)}: #{name} is turned off")
+        notify_info(socket, "#{name} is turned off for this tenant")
+
       {:error, reason} ->
         Logger.warning("[Workbench] Could not open #{inspect(key)}: #{reason}")
         socket
@@ -1972,6 +1977,7 @@ defmodule AlterneraWeb.WorkbenchLive do
 
   defp load_tab(socket, key, tenant_id) do
     with {:ok, {module, id}} <- parse(key),
+         :ok <- feature_on(tenant_id, key),
          ctx = %{
            current_user: socket.assigns.current_user,
            tenant_id: tenant_id,
@@ -1983,6 +1989,15 @@ defmodule AlterneraWeb.WorkbenchLive do
 
       {:ok,
        %{key: key, type: module, tenant_id: tenant_id, title: module.title(state), state: state}}
+    end
+  end
+
+  # A tab of a feature the tenant turned off does not open
+  # (`Alternera.TenantFeatures`); one open when it was stays until closed.
+  defp feature_on(tenant_id, key) do
+    case AlterneraWeb.FeatureSurfaces.tab_off(tenant_id, key) do
+      nil -> :ok
+      feature -> {:error, {:turned_off, TenantFeatures.get(feature).name}}
     end
   end
 
@@ -2040,6 +2055,10 @@ defmodule AlterneraWeb.WorkbenchLive do
           case load_tab(socket, key, tenant_id) do
             {:ok, tab} ->
               [{tab, stored_pane(item["pane"])}]
+
+            {:error, {:turned_off, name}} ->
+              Logger.info("[Workbench] Not restoring #{inspect(key)}: #{name} is turned off")
+              []
 
             {:error, reason} ->
               Logger.warning("[Workbench] Not restoring #{inspect(key)}: #{reason}")

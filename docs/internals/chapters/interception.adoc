@@ -7293,7 +7293,7 @@ when it is 400..499, a `body_too_large` error's 413 or 502, a
 `memory_limit` error's 503 or 502 (a claim the held-bytes budget refused,
 `BodyClaim.answer/2`; one stopped at its heap limit has none and is
 500), a `body_unavailable` error's 503, 503 for
-`pipelines_unavailable`, 403 for `forbidden`, and otherwise the type's
+`pipelines_unavailable` and `pipelines_off`, 403 for `forbidden`, and otherwise the type's
 own (`ErrorAnswer.default_status/1`): 500 for the pipeline's own failures
 (its `@internal_types`, among them the For each's `invalid_items`,
 `no_items` and `too_many_items`, the Async step's `no_client` and
@@ -7701,7 +7701,24 @@ error stop of type `pipelines_unavailable` (status 503) on the request
 serves it as it serves a cascade's failure: a request that ran no
 pipelines would get past the tenant's auth and routing pipelines.
 `Engine.tenant_pipelines/1`, which pipeline calls read their callees
-from, answers an empty list there. A read the database
+from, answers an empty list there.
+
+[[pipelines-off]]
+A tenant that turned its Pipelines feature off (<<tenant-features>>) has no
+pipeline run (`Engine.apply_off/3`); no pipeline's `enabled` changes. A
+request that an access check guards is refused 503 `pipelines_off` instead
+of passing unchecked: one the API's own check granted (`api_access`), and
+one that matches a pipeline with an access block (`Engine.guarded?/2`),
+whoever the client is. The matching walks the list in the cascade's order
+with every body condition assumed to hold, so a guard that only the body
+decides refuses, and stops at a matched pipeline without Continue, below
+which no guard was reached. An API's own refusal stands as it is, and when
+the list cannot be read the request is refused. The steps do not run, so
+two things are not seen: a check made by an ordinary step (Script, Fail,
+Validate API), and a guard that matches only what an earlier pipeline
+would have made of the request.
+
+A read the database
 refused rather than failed to answer (an `Ash.Error.Invalid` whose errors
 are all the query's own, `Ash.Error.Query.*`: an id that is no tenant's;
 `Releases.refused_query?/1`) is no failed read: `Releases.live_pipelines/1`

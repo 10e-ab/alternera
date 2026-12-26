@@ -177,6 +177,7 @@
     <div>
       <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
         <:tab id="overview" label="Overview" group="Tenant" />
+        <:tab id="features" label="Features" group="Tenant" />
         <:tab
           :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
           id="members"
@@ -310,6 +311,14 @@
             assistant_fill={@assistant_fill}
             scroll_to={@settings_scroll}
             leave_to={@leave_to}
+          />
+        <% "features" -> %>
+          <.live_component
+            module={FeaturesTab}
+            id="features-tab-component"
+            tenant={@tenant}
+            current_user={@current_user}
+            tenant_query={"?tenant_id=#{@tenant.id}"}
           />
         <% "api" -> %>
           <%= if Alternera.Licensing.feature_enabled?(:multi_user) do %>

@@ -17,6 +17,7 @@ defmodule Alternera.Workers.ScenarioScheduler do
   require Logger
 
   alias Alternera.Features
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.{Scenario, ScenarioExecutor}
   alias Crontab.CronExpression.Parser
   alias Crontab.DateChecker
@@ -27,7 +28,11 @@ defmodule Alternera.Workers.ScenarioScheduler do
     if Features.scenarios_enabled?() do
       case args do
         %{"action" => "execute", "scenario_id" => scenario_id, "tenant_id" => tenant_id} ->
-          execute_scenario(scenario_id, tenant_id)
+          # Scenarios are part of Tests; turned off between the tick and the
+          # job (`TenantFeatures`).
+          if TenantFeatures.off?(tenant_id, :tests),
+            do: :ok,
+            else: execute_scenario(scenario_id, tenant_id)
 
         _ ->
           schedule_due_scenarios()
@@ -45,7 +50,10 @@ defmodule Alternera.Workers.ScenarioScheduler do
     Logger.debug("[ScenarioScheduler] Checking for due scenarios")
 
     now = DateTime.utc_now()
-    scenarios = list_scheduled_scenarios()
+
+    scenarios =
+      Enum.reject(list_scheduled_scenarios(), &TenantFeatures.off?(&1.tenant_id, :tests))
+
     due_scenarios = Enum.filter(scenarios, &scenario_due?(&1, now))
 
     Logger.debug(
@@ -65,9 +73,11 @@ defmodule Alternera.Workers.ScenarioScheduler do
         where: s.enabled == true,
         where: s.schedule_enabled == true,
         where: not is_nil(s.cron_schedule),
+        # A table without a schema gives raw 16-byte ids, which a job's JSON
+        # arguments cannot hold.
         select: %{
-          id: s.id,
-          tenant_id: s.tenant_id,
+          id: type(s.id, Ecto.UUID),
+          tenant_id: type(s.tenant_id, Ecto.UUID),
           cron_schedule: s.cron_schedule
         }
       )

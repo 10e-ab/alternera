@@ -51,6 +51,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   alias Alternera.Proxy.Preparations.HideAssistantTraffic
   alias Alternera.Resources.Registry, as: ResourceRegistry
   alias Alternera.Settings
+  alias AlterneraWeb.FeatureSurfaces
   alias AshAi.Mcp.Server
 
   plug(Plug.Parsers,
@@ -69,12 +70,14 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
 
     tenant_id = Ash.PlugHelpers.get_tenant(conn)
     off = disabled_tools(tenant_id)
+    closed = FeatureSurfaces.tools_off(tenant_id)
 
     opts =
       Keyword.update(conn.assigns.router_opts, :tools, [], fn tools ->
         tools
         |> with_plugin_tools()
         |> available_tools()
+        |> Enum.reject(&MapSet.member?(closed, &1))
         |> narrow_for_key(key)
         |> without_disabled(off)
       end)
@@ -82,10 +85,14 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
     log_refused_call(params, conn.assigns.router_opts[:tools])
     log_narrowed_call(params, opts[:tools], key)
     log_disabled_call(params, off, tenant_id)
+    closed_call = closed_call(params, closed, tenant_id)
 
     cond do
       own_model_call?(params, key) ->
         refuse_own_model_call(conn, params, key)
+
+      closed_call ->
+        tool_error(conn, params, closed_call)
 
       refusal = choice_refusal(params, opts[:tools]) ->
         tool_error(conn, params, refusal)
@@ -97,6 +104,27 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
         |> Server.handle_post(params, session_id, opts)
     end
   end
+
+  # A tool of a feature the tenant turned off (`Alternera.TenantFeatures`)
+  # is not listed, and a call to one says why rather than "tool not found".
+  defp closed_call(
+         %{"method" => "tools/call", "params" => %{"name" => name}},
+         closed,
+         tenant_id
+       )
+       when is_binary(name) do
+    if Enum.any?(closed, &(Atom.to_string(&1) == name)) do
+      Logger.warning(
+        "[McpNormalizeInput] Refused MCP tool #{name} in tenant #{tenant_id}: the tenant " <>
+          "turned its feature off"
+      )
+
+      "The feature #{name} belongs to is turned off for this tenant. A tenant admin can " <>
+        "turn it on under Admin, Features."
+    end
+  end
+
+  defp closed_call(_params, _closed, _tenant_id), do: nil
 
   # A choice argument given a word it does not take is refused here with
   # the values it takes (`Mcp.ChoiceArguments`): past this point Ash says

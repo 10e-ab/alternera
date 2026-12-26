@@ -260,7 +260,9 @@ The same message goes to the tenant's own topic,
 `"pipeline_triggers:<tenant_id>"` (`Triggers.tenant_topic/1`), which the
 flow page and the Workbench hear for their tenant, to redraw a flow's
 Triggers in its Pipeline panel and in the editor's Details column
-(`FlowTriggers.refresh/2`). For
+(`FlowTriggers.refresh/2`). The triggers of a
+tenant whose Pipelines feature is off (<<tenant-features>>) are left out, so
+their runners stop, and 500 ms after a feature switch it reads again. For
 each unit it works out how many loops this node runs (`Coordinator.share/3`):
 
 * `one_node` (every cron and interval trigger, and a continuous one by

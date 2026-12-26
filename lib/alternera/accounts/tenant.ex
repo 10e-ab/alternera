@@ -554,6 +554,25 @@ defmodule Alternera.Accounts.Tenant do
       description "Switch whether a saved pipeline waits for a release"
     end
 
+    # Through `Alternera.TenantFeatures.put/4`, which announces the switch;
+    # an import or an API patch of settings cannot make it.
+    update :switch_feature do
+      accept []
+      require_atomic? false
+      description "Turn one of the tenant's features on or off"
+
+      argument :feature, :string do
+        allow_nil? false
+        # `TenantFeatures.stored_ids/0`, written out: that module names this one.
+        constraints match:
+                      ~r/\A(pipelines|tests|resources|systems|specs|requests|alerts|observatory)\z/
+      end
+
+      argument :on?, :boolean, allow_nil?: false
+
+      change Alternera.Accounts.Changes.SwitchFeature
+    end
+
     update :update_tree_views do
       accept @tree_view_fields
       require_atomic? false
@@ -1285,6 +1304,17 @@ defmodule Alternera.Accounts.Tenant do
       allow_nil? false
       default false
       public? true
+    end
+
+    attribute :features_off, {:array, :string} do
+      description "The features the tenant turned off (Alternera.TenantFeatures); every other one is on."
+      allow_nil? false
+      default []
+      public? true
+    end
+
+    attribute :pipelines_on_at, :utc_datetime_usec do
+      description "When Pipelines was last turned on again (Alternera.TenantFeatures); nil when it never was off."
     end
 
     # Rate limiting attributes

@@ -56,6 +56,19 @@ defmodule AlterneraWeb.WebhookControllerTest do
     end
   end
 
+  test "with the tenant's Tests off the scenario does not run", ctx do
+    actor = Alternera.SystemActor.new()
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :tests, false, actor)
+
+    conn = trigger(ctx.conn, ctx.scenario.webhook_token)
+    assert json_response(conn, 404) == %{"error" => "Tests is turned off for this tenant"}
+
+    assert [] ==
+             ScenarioExecution
+             |> Ash.Query.filter(scenario_id == ^ctx.scenario.id)
+             |> Ash.read!(authorize?: false, tenant: ctx.tenant.id)
+  end
+
   # A tenant-bound API key for a member of `tenant`.
   defp with_key(conn, tenant) do
     user = create_user(%{})

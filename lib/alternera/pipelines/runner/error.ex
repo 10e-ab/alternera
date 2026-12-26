@@ -149,6 +149,12 @@ defmodule Alternera.Pipelines.Runner.Error do
         "The tenant's pipelines could not be read and this node had served none yet, so the request was refused (503) rather than run with no pipeline at all."
     },
     %{
+      type: "pipelines_off",
+      source: "proxy",
+      description:
+        "The tenant turned Pipelines off, and an access check guards the request, so it was refused (503)."
+    },
+    %{
       type: "forbidden",
       source: "proxy",
       description:

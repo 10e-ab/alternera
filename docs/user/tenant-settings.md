@@ -77,6 +77,7 @@ phone they are a drop-down above the content. Each has a
 | Group | Entry | id | Shown when |
 |-------|-------|----|------------|
 | Tenant | [Overview](app:/tenants/{tenant}?tenants_tab=overview) | `overview` | always (the default) |
+| Tenant | [Features](app:/tenants/{tenant}?tenants_tab=features) | `features` | always |
 | Tenant | [Members](app:/tenants/{tenant}?tenants_tab=members) | `members` | `multi_tenant` |
 | Tenant | [Member API keys](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
 | Tenant | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
@@ -121,6 +122,42 @@ gate shows an empty page, and an unknown id shows "Unknown tab".
 slug and its id, with a copy button) and, on a licensable installation, the
 installation's [License card](admin-users-and-tenants.md#the-licence-key),
 editable only by a super admin and read-only for everyone else.
+
+### Features
+
+[**Features**](app:/tenants/{tenant}?tenants_tab=features) is where a
+tenant admin chooses what the tenant uses: Pipelines, Tests, Resources,
+Systems, Specs, Requests, Alerts, the Assistant and the Observatory. Every
+feature is on until someone turns it off. One the installation does not
+have shows why
+("Not licensed", "Off for this installation") in place of a switch.
+
+A feature that is off is off everywhere in the tenant: its entry leaves
+the top bar, its pages say that it is turned off, its API routes and downloads answer
+404, the assistant and other MCP clients lose its tools, and its
+background work stops. **Nothing is deleted.** Turning it on again
+restores what was there.
+
+When something is active, turning the feature off first says what will
+stop. For Pipelines and Tests, which change what happens to traffic, you
+also type the tenant's name.
+
+| Feature off | What happens |
+|---|---|
+| Pipelines | No pipeline runs, whether saved or in a live release. Requests go to their server unchanged. A site with no server behind it answers 404, unless a test answers. Schedules and queue triggers stop, and messages wait in their queues. Releases on an environment's git branch are read once it is on again. |
+| Tests | Mocks stop answering, so those requests reach the real server. Checks on traffic and scheduled runs stop. |
+| Resources | The pages, API and tools go away. Pipelines keep reading the records. |
+| Systems | The Systems and People pages go away, and mail to a system's address is not taken in. Mail about what is written on a system stops. |
+| Specs | The pages go away. Tests linked to scenarios keep running. |
+| Requests | Requests, tasks and guest pages go away, and their mail stops. A release that waits for a yes keeps waiting. |
+| Alerts | No rule is checked, nobody is told, and "Raise an alert" steps do nothing. |
+| Assistant | The same switch as on the [assistant's settings](assistant.md). |
+| Observatory | Only hidden here: its runs belong to the installation. |
+
+With Pipelines off, a request to a pipeline with an
+[access block](pipelines.md), or to an API that checks access, is refused
+with 503 instead of being let past the check. A check that a step inside a
+pipeline makes, such as a script, is not made, and the request goes through.
 
 ## Settings groups
 

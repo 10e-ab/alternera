@@ -490,20 +490,24 @@ defmodule Alternera.Conversations.Threads do
 
         {{:not_sent, :may_not_copy}, message}
 
-      PersonMail.timing(person, :conversation) == :off ->
+      PersonMail.timing(person, :conversation, about(message)) == :off ->
         Logger.info(
           "Conversations: no copy of message #{message.id}: #{person.name} takes no mail about conversations"
         )
 
         {{:not_sent, :turned_off}, message}
 
-      PersonMail.timing(person, :conversation) == :summary ->
+      PersonMail.timing(person, :conversation, about(message)) == :summary ->
         {queue_copy(message, person, opts), message}
 
       true ->
         claim_and_send(message, person, actor, address, settings, opts)
     end
   end
+
+  defp about(%{system_id: id}) when is_binary(id), do: :system
+  defp about(%{intake_id: id}) when is_binary(id), do: :request
+  defp about(_message), do: nil
 
   defp queue_copy(message, person, opts) do
     about = if opts[:about], do: " about #{opts[:about]}", else: ""

@@ -1,0 +1,132 @@
+defmodule Alternera.TenantFeaturesTest do
+  @moduledoc """
+  A tenant's feature switches (`Alternera.TenantFeatures`): who may write
+  them, that they reach the settings cache at once, and which page belongs
+  to which feature.
+  """
+  use Alternera.DataCase, async: true
+
+  import Alternera.TestHelpers
+
+  alias Alternera.Accounts.Tenant
+  alias Alternera.SettingsCache
+  alias Alternera.TenantFeatures
+  alias Ecto.Adapters.SQL.Sandbox
+
+  setup do
+    tenant = create_tenant()
+    admin = create_user(%{current_tenant_id: tenant.id})
+    %{tenant: tenant, admin: admin}
+  end
+
+  test "everything is on for a new tenant", %{tenant: tenant} do
+    assert tenant.features_off == []
+    for %{id: id} <- TenantFeatures.all(), do: refute(TenantFeatures.off?(tenant.id, id))
+    refute TenantFeatures.off?(nil, :pipelines)
+  end
+
+  test "a switch reaches the settings cache and is announced", %{tenant: tenant, admin: admin} do
+    TenantFeatures.subscribe()
+    id = tenant.id
+
+    assert {:ok, %{features_off: ["specs"]}} = TenantFeatures.put(tenant, :specs, false, admin)
+    assert TenantFeatures.off?(id, :specs)
+    assert_receive {:tenant_features_changed, ^id, :specs, false}
+
+    # The caller's copy is old: the other feature's switch is kept.
+    assert {:ok, %{features_off: ["alerts", "specs"]}} =
+             TenantFeatures.put(tenant, :alerts, false, admin)
+
+    assert {:ok, %{features_off: ["alerts"]}} = TenantFeatures.put(tenant, :specs, true, admin)
+    refute TenantFeatures.off?(id, :specs)
+  end
+
+  test "another tenant's switches are its own", %{tenant: tenant, admin: admin} do
+    other = create_tenant()
+    {:ok, _} = TenantFeatures.put(tenant, :pipelines, false, admin)
+    refute TenantFeatures.off?(other.id, :pipelines)
+  end
+
+  test "only an admin of the tenant switches", %{tenant: tenant} do
+    for role <- ["developer", "log_viewer"] do
+      member = create_user()
+      create_membership(member, tenant, role)
+      assert {:error, _} = TenantFeatures.put(tenant, :specs, false, member)
+    end
+
+    elsewhere = create_tenant()
+    stranger = create_user(%{current_tenant_id: elsewhere.id})
+    assert {:error, _} = TenantFeatures.put(tenant, :specs, false, stranger)
+
+    refute TenantFeatures.off?(tenant.id, :specs)
+  end
+
+  test "the assistant has its own switch, and an unknown id is refused", ctx do
+    assert TenantFeatures.put(ctx.tenant, :assistant, false, ctx.admin) ==
+             {:error, :assistant_settings}
+
+    assert {:error, _} =
+             Ash.update(ctx.tenant, %{feature: "nonsense", on?: false},
+               action: :switch_feature,
+               actor: ctx.admin
+             )
+  end
+
+  # The action writes the ids out: `Tenant` cannot ask the registry.
+  test "the action takes every stored id", %{tenant: tenant, admin: admin} do
+    ids = TenantFeatures.stored_ids()
+
+    # Each from the first copy of the row: a switch adds to what the row
+    # holds when it is locked, not to what the caller read.
+    switched =
+      for id <- ids do
+        {:ok, %Tenant{} = tenant} =
+          Ash.update(tenant, %{feature: id, on?: false}, action: :switch_feature, actor: admin)
+
+        tenant.features_off
+      end
+
+    assert List.last(switched) == Enum.sort(ids)
+    refute "assistant" in ids
+    assert length(ids) == length(TenantFeatures.all()) - 1
+  end
+
+  test "a page is closed by its feature, a document only by both of its", ctx do
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :requests, false, ctx.admin)
+    assert TenantFeatures.page_off(ctx.tenant.id, "/requests/new") == :requests
+    assert TenantFeatures.page_off(ctx.tenant.id, "/work") == :requests
+    assert TenantFeatures.page_off(ctx.tenant.id, "/documents/1") == nil
+    assert TenantFeatures.page_off(ctx.tenant.id, "/monitor") == nil
+    assert TenantFeatures.page_off(ctx.tenant.id, "/") == nil
+
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :systems, false, ctx.admin)
+    assert TenantFeatures.page_off(ctx.tenant.id, "/documents/1") == :requests
+  end
+
+  test "a cache that missed the switch takes it from the announcement", ctx do
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :tests, false, ctx.admin)
+    table = :"features_cache_#{System.unique_integer([:positive])}"
+
+    cache =
+      start_supervised!({SettingsCache, name: table, table_name: table, skip_initial_load: true})
+
+    Sandbox.allow(Alternera.Repo, self(), cache)
+    send(cache, {:tenant_features_changed, ctx.tenant.id, :tests, false})
+    :sys.get_state(cache)
+
+    assert [{_, %{features_off: ["tests"]}}] =
+             :ets.lookup(table, {:settings, to_string(ctx.tenant.id)})
+  end
+
+  test "turning Pipelines on again is dated, turning it on twice is not", ctx do
+    assert {:ok, %{pipelines_on_at: nil}} =
+             TenantFeatures.put(ctx.tenant, :pipelines, true, ctx.admin)
+
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :pipelines, false, ctx.admin)
+    {:ok, %{pipelines_on_at: at}} = TenantFeatures.put(ctx.tenant, :pipelines, true, ctx.admin)
+    assert %DateTime{} = at
+
+    assert {:ok, %{pipelines_on_at: ^at}} =
+             TenantFeatures.put(ctx.tenant, :pipelines, true, ctx.admin)
+  end
+end

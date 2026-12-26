@@ -11,7 +11,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   that takes releases and has a `git_branch`, at each multiple of the
   connection's `poll_interval_seconds` that falls in the coming minute, so
   15 s reads four times a minute and 300 s once in five. The read (args
-  `tenant_id`) goes through those environments one at a time, each under
+  `tenant_id`) does nothing while the tenant has Pipelines off
+  (`Alternera.TenantFeatures`): the first one after it is on again takes
+  what the branch then holds. Otherwise it goes through those environments one at a time, each under
   `:global.trans/2` on `{EnvironmentGitPoll, tenant, environment}`, and
   reads the environment's row (`EnvironmentGitRead`) inside it, so a read
   that waited on another sees what that one did:
@@ -94,6 +96,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
   alias Ecto.Adapters.SQL
 
   @impl Oban.Worker
@@ -114,7 +117,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
       with {:ok, tenants} <- polled_tenants() do
         minute = div(DateTime.to_unix(now), 60) * 60
 
-        for {tenant_id, interval} <- tenants, slot <- slots(minute, interval) do
+        for {tenant_id, interval} <- tenants,
+            not TenantFeatures.off?(tenant_id, :pipelines),
+            slot <- slots(minute, interval) do
           enqueue(tenant_id, slot, max(slot - DateTime.to_unix(now), 0))
         end
 
@@ -197,6 +202,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   @spec read(String.t(), String.t() | nil) :: :ok
   def read(tenant_id, retry \\ nil) do
     with true <- Licensing.feature_enabled?(:environments),
+         false <- TenantFeatures.off?(tenant_id, :pipelines),
          {:ok, %GitConnection{} = connection} <-
            GitConnections.get(tenant_id, actor: SystemActor.new()),
          {:ok, environments} <- environments(tenant_id) do

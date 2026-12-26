@@ -76,6 +76,7 @@ defmodule Alternera.Alerts.Watcher do
   alias Alternera.Pipelines.Triggers.Timing
   alias Alternera.Repo
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
 
   @tick_ms 15_000
   @slow_min_calls 5
@@ -106,8 +107,12 @@ defmodule Alternera.Alerts.Watcher do
       if Live.leader?() do
         tenants = state.tenants || tenants()
 
+        # A tenant that does not use Alerts is not watched; its open alerts
+        # stay as they are (`Alternera.TenantFeatures`).
         cache =
-          Enum.reduce(tenants, state.cache, fn tenant_id, cache ->
+          tenants
+          |> Enum.reject(&TenantFeatures.off?(&1, :alerts))
+          |> Enum.reduce(state.cache, fn tenant_id, cache ->
             try do
               {_results, entry} = run_once(tenant_id, cache: Map.get(cache, tenant_id))
               Map.put(cache, tenant_id, entry)
@@ -307,9 +312,11 @@ defmodule Alternera.Alerts.Watcher do
   end
 
   defp schedules_if_watched(tenant_id, entry) do
-    if Enum.any?(entry.rules, &(&1.id == "schedule" and &1.enabled)),
-      do: read_schedules(tenant_id),
-      else: []
+    # With Pipelines off no schedule runs, and none is late.
+    if Enum.any?(entry.rules, &(&1.id == "schedule" and &1.enabled)) and
+         not TenantFeatures.off?(tenant_id, :pipelines),
+       do: read_schedules(tenant_id),
+       else: []
   end
 
   @doc """
@@ -320,9 +327,11 @@ defmodule Alternera.Alerts.Watcher do
   def read_schedules(tenant_id) do
     sql = """
     SELECT t.id, t.name, t.pipeline_id, p.name, t.cron, t.timezone, t.updated_at,
-           (SELECT max((r ->> 'at')::timestamptz) FROM unnest(s.last_runs) r)
+           (SELECT max((r ->> 'at')::timestamptz) FROM unnest(s.last_runs) r),
+           n.pipelines_on_at
     FROM pipeline_triggers t
     JOIN pipelines p ON p.id = t.pipeline_id
+    JOIN tenants n ON n.id = t.tenant_id
     LEFT JOIN pipeline_trigger_states s
       ON s.trigger_id = t.id AND s.environment_id = '00000000-0000-0000-0000-000000000000'
     WHERE t.tenant_id = $1 AND t.mode = 'cron' AND t.enabled AND t.runs_in_live
@@ -330,8 +339,16 @@ defmodule Alternera.Alerts.Watcher do
 
     case Repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
       {:ok, %{rows: rows}} ->
-        Enum.map(rows, fn [id, name, pipeline, pipeline_name, cron, zone, changed, last] ->
-          changed = DateTime.from_naive!(changed, "Etc/UTC")
+        Enum.map(rows, fn [id, name, pipeline, pipeline_name, cron, zone, changed, last, on_at] ->
+          # The times that passed while Pipelines was off were not missed.
+          since =
+            [
+              DateTime.from_naive!(changed, "Etc/UTC"),
+              last,
+              on_at && DateTime.from_naive!(on_at, "Etc/UTC")
+            ]
+            |> Enum.filter(& &1)
+            |> Enum.max(DateTime)
 
           %{
             id: Ecto.UUID.load!(id),
@@ -340,7 +357,7 @@ defmodule Alternera.Alerts.Watcher do
             pipeline_name: pipeline_name,
             cron: cron,
             timezone: zone,
-            since: if(last && DateTime.compare(last, changed) == :gt, do: last, else: changed)
+            since: since
           }
         end)
 

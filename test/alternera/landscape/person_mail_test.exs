@@ -374,4 +374,47 @@ defmodule Alternera.Landscape.PersonMailTest do
       assert_no_email_sent()
     end
   end
+
+  test "no mail about a feature the tenant turned off", ctx do
+    actor = SystemActor.new()
+    assert PersonMail.timing(ctx.sam, :alert_told) != :off
+    assert PersonMail.timing(ctx.sam, :waiting) != :off
+
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :alerts, false, actor)
+    assert PersonMail.timing(ctx.sam, :alert_told) == :off
+    assert PersonMail.timing(ctx.sam, :waiting) != :off
+
+    {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, :requests, false, actor)
+    assert PersonMail.timing(ctx.sam, :waiting) == :off
+    assert PersonMail.timing(ctx.sam, :reminder) == :off
+  end
+
+  test "a system's conversation follows Systems, a request's follows Requests", ctx do
+    switch = fn id, on? ->
+      {:ok, _} = Alternera.TenantFeatures.put(ctx.tenant, id, on?, SystemActor.new())
+    end
+
+    note = %{kind: :note, body: "The window stays on Sundays."}
+    mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_conversation: :at_once})
+    {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :looks_after)
+    drain()
+
+    switch.(:requests, false)
+    {:ok, _} = Threads.add_message(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, note)
+    assert_email_sent(fn mail -> mail.subject =~ "wrote about ERP" end)
+    assert [%{kind: :conversation}] = items(ctx.sam)
+    assert PersonMail.timing(mia, :conversation, :request) == :off
+
+    # What was kept about the system still goes in the summary.
+    drain()
+    assert PersonMail.send_summaries() == 1
+    assert_email_sent(fn mail -> mail.subject =~ "morning summary" end)
+
+    switch.(:requests, true)
+    switch.(:systems, false)
+    drain()
+    {:ok, _} = Threads.add_message(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, note)
+    assert_no_email_sent()
+    assert PersonMail.timing(mia, :conversation, :request) == :at_once
+  end
 end

@@ -18,6 +18,10 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
   alias Alternera.Proxy.Streaming.UpstreamTlsResumption
   alias Alternera.Test.MtlsFixtures
 
+  # Generous: a loaded CI runner has stalled a TLS handshake for more than 5 s.
+  # Nothing waits this long when it works.
+  @wait_ms 20_000
+
   @host "localhost"
 
   describe "options/0 and enforce/1" do
@@ -65,14 +69,14 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
       leave_resumable_session(port, :"tlsv1.3")
 
       conn = h1_dial(port)
-      assert_receive {:server_handshake, resumed?}, 5_000
+      assert_receive {:server_handshake, resumed?}, @wait_ms
       refute resumed?
       assert {:ok, [session_resumption: false]} = session_resumption(conn)
       H1Connection.close(conn)
 
       # A second dial of the proxy's own does not resume the first either.
       conn = h1_dial(port)
-      assert_receive {:server_handshake, resumed?}, 5_000
+      assert_receive {:server_handshake, resumed?}, @wait_ms
       refute resumed?
       H1Connection.close(conn)
     end
@@ -82,7 +86,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
       leave_resumable_session(port, :"tlsv1.2")
 
       conn = h1_dial(port)
-      assert_receive {:server_handshake, resumed?}, 5_000
+      assert_receive {:server_handshake, resumed?}, @wait_ms
       refute resumed?
       assert {:ok, [session_resumption: false]} = session_resumption(conn)
       H1Connection.close(conn)
@@ -93,7 +97,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
       leave_resumable_session(port, :"tlsv1.3")
 
       conn = h1_dial(port, session_tickets: :auto, reuse_sessions: true)
-      assert_receive {:server_handshake, resumed?}, 5_000
+      assert_receive {:server_handshake, resumed?}, @wait_ms
       refute resumed?
       H1Connection.close(conn)
     end
@@ -115,7 +119,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
                    tls_opts: [verify: :verify_none] ++ extra
                  )
 
-        assert_receive {:server_handshake, resumed?}, 5_000
+        assert_receive {:server_handshake, resumed?}, @wait_ms
         refute resumed?
       end
     end
@@ -132,7 +136,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
                  tls_opts: [verify: :verify_none]
                )
 
-      assert_receive {:server_handshake, resumed?}, 5_000
+      assert_receive {:server_handshake, resumed?}, @wait_ms
       refute resumed?
     end
   end
@@ -197,7 +201,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
 
   defp accept_loop(lsock, test_pid) do
     with {:ok, tsock} <- :ssl.transport_accept(lsock),
-         {:ok, ssock} <- :ssl.handshake(tsock, 5_000) do
+         {:ok, ssock} <- :ssl.handshake(tsock, @wait_ms) do
       {:ok, [session_resumption: resumed?]} =
         :ssl.connection_information(ssock, [:session_resumption])
 
@@ -209,7 +213,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
   end
 
   defp echo(ssock) do
-    case :ssl.recv(ssock, 0, 10_000) do
+    case :ssl.recv(ssock, 0, @wait_ms) do
       {:ok, data} ->
         _ = :ssl.send(ssock, data)
         echo(ssock)
@@ -224,12 +228,12 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
   # session on offer for the next dial.
   defp leave_resumable_session(port, version) do
     refute resuming_client(port, version), "the first handshake cannot be a resumption"
-    assert_receive {:server_handshake, false}, 5_000
+    assert_receive {:server_handshake, false}, @wait_ms
 
     assert resuming_client(port, version),
            "the listener did not resume: the test would prove nothing"
 
-    assert_receive {:server_handshake, true}, 5_000
+    assert_receive {:server_handshake, true}, @wait_ms
   end
 
   defp resuming_client(port, version) do
@@ -248,8 +252,8 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
     {:ok, socket} =
       case version do
         :"tlsv1.3" ->
-          {:ok, tcp} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 2_000)
-          :ssl.connect(tcp, opts, 5_000)
+          {:ok, tcp} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], @wait_ms)
+          :ssl.connect(tcp, opts, @wait_ms)
 
         # OTP 29.1.2 files a TLS 1.2 session under the SNI name and looks one
         # up under the host `:ssl.connect` was given, which for the upgrade of
@@ -262,7 +266,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
             String.to_charlist(@host),
             port,
             [:binary, :inet, {:active, false} | opts],
-            5_000
+            @wait_ms
           )
       end
 
@@ -271,7 +275,7 @@ defmodule Alternera.Proxy.Streaming.UpstreamTlsResumptionTest do
 
     # The echo comes after the tickets on the wire, so they are stored.
     :ok = :ssl.send(socket, "ping")
-    {:ok, "ping"} = :ssl.recv(socket, 4, 5_000)
+    {:ok, "ping"} = :ssl.recv(socket, 4, @wait_ms)
     :ssl.close(socket)
 
     resumed?

@@ -17,6 +17,10 @@ defmodule AlterneraWeb.GuestAuth do
   the person is given, changed or taken away (`{:guest_view_changed,
   tenant_id}`, from `Landscape.People`).
 
+  A tenant that turned Requests off (`Alternera.TenantFeatures`) has no
+  guest pages: it is left out of the tenants a guest can be in, and a guest
+  with no other lands on `/guest/turned-off`.
+
   `current_person/1` reads the person again, with its parts, for a page
   that is about to write: a part taken away while the page is open stops
   what it allowed on the next click, not on the next mount.
@@ -32,6 +36,7 @@ defmodule AlterneraWeb.GuestAuth do
   alias Alternera.Accounts.{GuestLogins, User}
   alias Alternera.Landscape.Guests
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.AccessUnreadableError
   alias AlterneraWeb.GuestLive.Scope
 
@@ -45,33 +50,41 @@ defmodule AlterneraWeb.GuestAuth do
       {:ok, []} ->
         {:halt, redirect(socket, to: "/")}
 
+      {:ok, memberships} ->
+        # The guest pages are part of a tenant's Requests.
+        case Enum.reject(memberships, &TenantFeatures.off?(&1.tenant_id, :requests)) do
+          [] -> {:halt, redirect(socket, to: "/guest/turned-off")}
+          memberships -> enter(user, memberships, params, socket)
+        end
+
       # A failed read lets nobody in; it is logged by the read. Not a
       # redirect to sign-in, which sends a signed-in user back here.
       {:error, message} ->
         raise AccessUnreadableError, message <> " Try again in a moment."
+    end
+  end
 
-      {:ok, memberships} ->
-        {user, membership} = pick(user, memberships, params)
+  defp enter(user, memberships, params, socket) do
+    {user, membership} = pick(user, memberships, params)
 
-        with %{} = login <- GuestLogins.of_user_in(user.id, membership.tenant_id),
-             {:ok, person} <- Guests.person_of(login) do
-          {:cont,
-           socket
-           |> assign(:current_user, user)
-           |> assign(:guest_login, login)
-           |> assign(:guest_tenants, Enum.map(memberships, & &1.tenant))
-           |> assign(:person, person)
-           |> assign(:guest_clients, Scope.clients(login.tenant_id, person))
-           |> assign(:tenant_id, login.tenant_id)
-           |> subscribe(user)}
-        else
-          other ->
-            Logger.error(
-              "Guest pages: the view of #{user.id} in #{membership.tenant_id} could not be read: #{inspect(other)}"
-            )
+    with %{} = login <- GuestLogins.of_user_in(user.id, membership.tenant_id),
+         {:ok, person} <- Guests.person_of(login) do
+      {:cont,
+       socket
+       |> assign(:current_user, user)
+       |> assign(:guest_login, login)
+       |> assign(:guest_tenants, Enum.map(memberships, & &1.tenant))
+       |> assign(:person, person)
+       |> assign(:guest_clients, Scope.clients(login.tenant_id, person))
+       |> assign(:tenant_id, login.tenant_id)
+       |> subscribe(user)}
+    else
+      other ->
+        Logger.error(
+          "Guest pages: the view of #{user.id} in #{membership.tenant_id} could not be read: #{inspect(other)}"
+        )
 
-            raise AccessUnreadableError, "Your view could not be read. Try again in a moment."
-        end
+        raise AccessUnreadableError, "Your view could not be read. Try again in a moment."
     end
   end
 
@@ -114,6 +127,7 @@ defmodule AlterneraWeb.GuestAuth do
   defp subscribe(socket, user) do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Alternera.PubSub, "user_status:#{user.id}")
+      TenantFeatures.subscribe()
 
       socket
       |> attach_hook(:guest_status, :handle_info, &status/2)
@@ -150,6 +164,15 @@ defmodule AlterneraWeb.GuestAuth do
      |> put_flash(:info, "Your view of this tenant was taken away.")
      |> redirect(to: "/guest")}
   end
+
+  # The tenant turned Requests off, and the guest pages with it.
+  defp status(
+         {:tenant_features_changed, tenant_id, :requests, false},
+         %{assigns: %{tenant_id: tenant_id}} = socket
+       ),
+       do: {:halt, redirect(socket, to: "/guest/turned-off")}
+
+  defp status({:tenant_features_changed, _tenant_id, _id, _on?}, socket), do: {:halt, socket}
 
   # A part given, changed or taken away: the page mounts again, so it shows
   # what the person has now. A page about a system no longer theirs then
