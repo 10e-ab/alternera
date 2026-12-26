@@ -150,6 +150,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             palette_scope="Draft"
             class="relative inline-block"
             menu_id="request-draft-take-menu"
+            width="left-0 right-auto w-80 max-w-[90vw]"
             trigger_class={"alternera-btn alternera-btn-#{take_variant(@drafts)} alternera-btn-sm"}
           >
             <:trigger>
