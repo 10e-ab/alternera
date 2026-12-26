@@ -1006,29 +1006,35 @@ defmodule Alternera.ExportImport.Importer do
   # hand). One with none left is new.
   defp match_tests(tests, existing) do
     by_id = Map.new(existing, &{&1.id, &1})
+    indexed = Enum.with_index(tests)
 
     by_id_matches =
-      for {%{"id" => id}, index} <- Enum.with_index(tests), is_map_key(by_id, id), into: %{} do
+      for {%{"id" => id}, index} <- indexed, is_map_key(by_id, id), into: %{} do
         {index, Map.fetch!(by_id, id)}
       end
 
+    claimed = MapSet.new(by_id_matches, fn {_index, row} -> row.id end)
+
     free =
       existing
-      |> Enum.reject(&(&1 in Map.values(by_id_matches)))
+      |> Enum.reject(&MapSet.member?(claimed, &1.id))
       |> Enum.sort_by(&{test_created(&1), &1.id})
 
     # By name and creation time, before any test is taken by position.
-    {by_time, free} =
-      tests
-      |> Enum.with_index()
-      |> Enum.reduce({%{}, free}, fn
-        {%{"name" => name, "created_at" => created}, index}, {found, free}
-        when is_binary(created) and not is_map_key(by_id_matches, index) ->
-          at = file_time(created)
+    by_creation = Enum.group_by(free, &{&1.name, test_created(&1)})
 
-          case at && Enum.find(free, &(&1.name == name and test_created(&1) == at)) do
-            nil -> {found, free}
-            row -> {Map.put(found, index, row), List.delete(free, row)}
+    {by_time, claimed, _left} =
+      Enum.reduce(indexed, {%{}, claimed, by_creation}, fn
+        {%{"name" => name, "created_at" => created}, index}, {found, claimed, left} = acc
+        when is_binary(created) and not is_map_key(by_id_matches, index) ->
+          key = {name, file_time(created)}
+
+          case Map.get(left, key) do
+            [row | rest] ->
+              {Map.put(found, index, row), MapSet.put(claimed, row.id), Map.put(left, key, rest)}
+
+            _none ->
+              acc
           end
 
         _other, acc ->
@@ -1037,10 +1043,13 @@ defmodule Alternera.ExportImport.Importer do
 
     taken = Map.merge(by_id_matches, by_time)
 
+    by_name =
+      free
+      |> Enum.reject(&MapSet.member?(claimed, &1.id))
+      |> Enum.group_by(& &1.name)
+
     {matched, _left} =
-      tests
-      |> Enum.with_index()
-      |> Enum.map_reduce(Enum.group_by(free, & &1.name), fn
+      Enum.map_reduce(indexed, by_name, fn
         {_data, index}, left when is_map_key(taken, index) ->
           {Map.fetch!(taken, index), left}
 

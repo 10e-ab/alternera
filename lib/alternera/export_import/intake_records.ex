@@ -1304,7 +1304,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
     {taken, _claimed} =
       Enum.reduce(others, {taken, MapSet.new(Map.values(taken))}, fn doc, {taken, claimed} ->
-        case match_free(doc, stored, claimed) do
+        # A document stated twice, word for word, is one request: the
+        # second keeps what the first took, and claims no other.
+        case not is_map_key(taken, doc) && match_free(doc, stored, claimed) do
+          false -> {taken, claimed}
           nil -> {taken, claimed}
           id -> {Map.put(taken, doc, id), MapSet.put(claimed, id)}
         end

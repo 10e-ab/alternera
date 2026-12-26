@@ -443,6 +443,49 @@ defmodule Alternera.ExportImport.ImporterTest do
       assert statuses.(target) == [200, 418, 503]
     end
 
+    test "a test without a creation time takes the oldest of its name left", %{
+      tenant: tenant,
+      user: user
+    } do
+      target = create_tenant()
+      name = "GET https://example.com/b"
+
+      [first, second] =
+        for status <- [200, 201] do
+          {:ok, test} = create_test_resource(tenant, user, %{name: name, status_code: status})
+          test
+        end
+
+      {:ok, zip} = Archive.create_archive([first, second], [], tenant)
+      assert {:ok, %{tests: %{created: 2}}} = Importer.apply_import(zip, target.id, :create_only)
+
+      statuses = fn ->
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.filter(&(&1.name == name))
+        |> Enum.sort_by(& &1.inserted_at, DateTime)
+        |> Enum.map(& &1.status_code)
+      end
+
+      # The second by its creation time, and a document with none (a file
+      # written by hand) the one that is left: the first.
+      document = fn test, status, keep? ->
+        map = %{Exporter.export_test(test) | "id" => Ash.UUID.generate()}
+        map = put_in(map, ["response", "status_code"], status)
+        Exporter.to_yaml(if keep?, do: map, else: Map.delete(map, "created_at"))
+      end
+
+      for {yaml, expected} <- [
+            {document.(second, 418, true), [200, 418]},
+            {document.(second, 503, false), [503, 418]}
+          ] do
+        assert {:ok, %{tests: %{updated: 1, created: 0}}} =
+                 Importer.apply_import(yaml, target.id, :update_existing)
+
+        assert statuses.() == expected
+      end
+    end
+
     test "imported tests keep the order they were created in", %{tenant: tenant, user: user} do
       target = create_tenant()
 
