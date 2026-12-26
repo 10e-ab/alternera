@@ -19,6 +19,7 @@ defmodule Alternera.Testing.FlowRun do
   request body the recording did not keep whole.
   """
 
+  alias Alternera.HeaderUtils
   alias Alternera.Pipelines.TestRun
   alias Alternera.Proxy.ExchangeFlow
   alias Alternera.Proxy.HttpExchange
@@ -159,7 +160,7 @@ defmodule Alternera.Testing.FlowRun do
 
     headers =
       Map.reject(head.headers || %{}, fn {name, _value} ->
-        String.downcase(to_string(name)) in ["content-encoding", "content-length"]
+        HeaderUtils.lower_in?(to_string(name), ["content-encoding", "content-length"])
       end)
 
     headers =

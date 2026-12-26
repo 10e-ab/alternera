@@ -36,6 +36,7 @@ defmodule Alternera.Testing.RecordedAnswers do
   use Agent
 
   alias Alternera.DataRedactor
+  alias Alternera.HeaderUtils
   alias Alternera.Pipelines.SavedStepOutputs
   alias Alternera.Pipelines.StepKinds
   alias Alternera.Pipelines.WireSecrets
@@ -194,6 +195,8 @@ defmodule Alternera.Testing.RecordedAnswers do
       do: step.module.replay_redirect(step.opts, built, recorded, hops)
   end
 
+  # A retry starts over from the step's own call, not from where its redirects
+  # led, as a live step's does.
   defp ended(pid, step, {_built, call} = made, entry, {failed, round, renewed?}) do
     failure = Map.get(entry, "failure")
 
@@ -291,7 +294,7 @@ defmodule Alternera.Testing.RecordedAnswers do
 
     if Map.get(built, :authorize?) == true do
       headers
-      |> Map.reject(fn {name, _value} -> String.downcase(name) == "authorization" end)
+      |> Map.reject(fn {name, _value} -> HeaderUtils.lower?(name, "authorization") end)
       |> Map.put("authorization", DataRedactor.redacted_value())
     else
       headers
