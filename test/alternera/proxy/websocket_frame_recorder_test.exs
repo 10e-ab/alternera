@@ -185,6 +185,27 @@ defmodule Alternera.Proxy.WebSocketFrameRecorderTest do
                       %{total_size: 1_048_576, truncated?: true}}
     end
 
+    test "redaction patterns that cannot be read stop neither the relay nor the recording" do
+      # Not the map of directives the context holds, so reading it raises.
+      ctx = %{
+        session_id: "s",
+        db_id: Uniq.UUID.uuid7(),
+        tenant_id: Uniq.UUID.uuid7(),
+        upstream_url: "ws://upstream.test",
+        redaction: :broken
+      }
+
+      state =
+        new_recorder(session_ctx: ctx, capture_threshold: 4)
+        |> WebSocketFrameRecorder.feed(frame("0123456789"))
+
+      refute state.dead
+
+      # More than is kept, and told so: the recorder still redacts it.
+      assert_receive {:recorded, _dir, :text, "01234567",
+                      %{total_size: 10, truncated?: true, keep: 4}}
+    end
+
     test "fragmented message reassembles across fragments" do
       state =
         new_recorder()

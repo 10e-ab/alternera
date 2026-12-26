@@ -188,11 +188,11 @@ defmodule Alternera.Plugins.Configuration do
       ),
       list_field(
         "redact_request_body",
-        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's request body only: every match is stored as the redaction marker. Each must compile. Applied even when the tenant's redaction is off."
+        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's request body, and for the messages a WebSocket's client sends: every match is stored as the redaction marker. Each must compile. Applied even when the tenant's redaction is off."
       ),
       list_field(
         "redact_response_body",
-        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's response body only. Each must compile. Applied even when the tenant's redaction is off."
+        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's response body, and for the messages a WebSocket's upstream sends. Each must compile. Applied even when the tenant's redaction is off."
       ),
       enum_field(
         "error_detail",

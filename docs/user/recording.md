@@ -865,9 +865,9 @@ every URL the exchange keeps: the one the client asked for, the one a
 pipeline sent the request to, and the request as it was before the
 pipelines. A WebSocket handshake's headers, query and URL are redacted
 the same way, in its exchange and in its session. A WebSocket message,
-text or binary, has the tenant's body patterns applied to the part of it
-that is kept: of a message longer than that, a match the cut splits is
-not redacted.
+text or binary, has the tenant's body patterns applied. Of a message too
+long to be kept whole, a match that starts in the part that is kept is
+redacted whole, unless it ends more than 64 KB past that part.
 
 A matched test's [execution](tests.md) is redacted by the same lists: the
 query and body it keeps of the request, and the values its conditions and
@@ -880,8 +880,9 @@ can add header names, query parameters and body patterns (for the
 request or the response body) for the exchanges it matches, even while
 the tenant's redaction is off, and can turn recording off for them
 (**Record exchange**). For a WebSocket, its lists apply to the
-handshake; the messages after it follow the tenant's patterns alone.
-They apply to the execution of a matched mock or spy as well.
+handshake, and its body patterns to every message after it: those for
+the request body to what the client sends, those for the response body to
+what the upstream sends. They apply to the execution of a matched mock or spy as well.
 
 A secret a pipeline step sends (`{{secret.NAME}}`, see
 [pipelines](pipelines.md#tenant-variables-and-secrets)) is recorded as

@@ -14,6 +14,11 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   any size can no longer be skipped, and per-connection recording memory is
   ~capture_threshold + one socket chunk, regardless of message size.
 
+  When the direction has redaction patterns (`WebSocketRecorder.redacts?/2`,
+  asked as each message starts), the tee keeps twice the threshold: the
+  second half is never stored, it lets a pattern match a secret the cut
+  splits. The message is handed over with `:keep`, the bytes to keep of it.
+
   permessage-deflate payloads inflate incrementally (the zlib context is
   preserved across chunks and messages per RFC 7692); inflated output past
   the capture threshold is discarded by the tee but still counted. A
@@ -54,10 +59,11 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   @type direction :: :client_to_server | :server_to_client
 
   @type session_ctx :: %{
-          session_id: String.t(),
-          db_id: String.t() | nil,
-          tenant_id: String.t() | nil,
-          upstream_url: String.t() | nil
+          :session_id => String.t(),
+          :db_id => String.t() | nil,
+          :tenant_id => String.t() | nil,
+          :upstream_url => String.t() | nil,
+          optional(:redaction) => map()
         }
 
   @type t :: %__MODULE__{
@@ -106,7 +112,8 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
       include `permessage-deflate` for this direction; the recorder
       sets up a zlib inflate context per RFC 7692.
     * `:session_ctx` — session context map (`session_id`, `db_id`,
-      `tenant_id`, `upstream_url`) carried on every `record_message`
+      `tenant_id`, `upstream_url`, and `redaction`, the handshake's
+      Configuration directives) carried on every `record_message`
       call so recording works even when the session is not tracked in
       `WebSocketRecorder`'s in-memory map.
     * `:capture_threshold` — captured-prefix size per message; defaults
@@ -190,7 +197,7 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
 
     case BodyTee.finalize(msg.tee) do
       {:inline, captured, total_size, _truncated?} ->
-        safe_record(state, msg.type, captured, %{total_size: total_size, truncated?: true})
+        safe_record(state, msg.type, captured, capture_meta(state, captured, total_size, true))
 
       other ->
         Logger.error(
@@ -332,7 +339,7 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
           message = %{
             type: if(op == 0x1, do: :text, else: :binary),
             pmd?: compressed?,
-            tee: BodyTee.init(on_overflow: :truncate, threshold: state.capture_threshold),
+            tee: BodyTee.init(on_overflow: :truncate, threshold: capture_window(state)),
             inflated: 0
           }
 
@@ -430,10 +437,8 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
 
         case BodyTee.finalize(tee) do
           {:inline, captured, total_size, truncated?} ->
-            safe_record(state, msg.type, captured, %{
-              total_size: total_size,
-              truncated?: truncated?
-            })
+            meta = capture_meta(state, captured, total_size, truncated?)
+            safe_record(state, msg.type, captured, meta)
 
             state
 
@@ -465,6 +470,32 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
 
         go_dead(state, "pmd_inflate_error")
     end
+  end
+
+  # How much of a message the tee holds: what is kept, and as much again for
+  # the redaction patterns when there are any. Runs in `feed/2`, outside
+  # `safe_record/4`, so it catches for itself: no failure may reach the relay.
+  defp capture_window(state) do
+    if WebSocketRecorder.redacts?(state.session_ctx, state.direction),
+      do: 2 * state.capture_threshold,
+      else: state.capture_threshold
+  rescue
+    e ->
+      Logger.error("WebSocketFrameRecorder: redaction patterns not read: #{inspect(e)}")
+      2 * state.capture_threshold
+  catch
+    kind, reason ->
+      Logger.error(
+        "WebSocketFrameRecorder: redaction patterns not read: #{kind} #{inspect(reason)}"
+      )
+
+      2 * state.capture_threshold
+  end
+
+  defp capture_meta(%{capture_threshold: keep}, captured, total_size, truncated?) do
+    if byte_size(captured) > keep,
+      do: %{total_size: total_size, truncated?: true, keep: keep},
+      else: %{total_size: total_size, truncated?: truncated?}
   end
 
   # The open message is not recorded here: the stop is stamped on the

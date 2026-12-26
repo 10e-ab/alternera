@@ -2644,7 +2644,9 @@ and `yes`/`no`, and a string of digits is read as a number.
   keeps the tenant's level. A catch or On error reading `error.answer` sees the answer at
   this level.
 The four redaction lists apply whether the tenant's own redaction is on
-or off, and cover HTTP exchanges, not WebSocket sessions or messages.
+or off. On a WebSocket handshake they cover the handshake and the messages
+after it: **Redact request body** what the client sends, **Redact response
+body** what the upstream sends.
 
 A value the plugin cannot read is refused on save; a stored one
 (written by hand, or from an older release) is listed in red in the step

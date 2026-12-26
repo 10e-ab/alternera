@@ -79,13 +79,14 @@ defmodule Alternera.BodyPatterns do
   @doc """
   Where the regexes match in `body`: `{start, length}` in bytes, empty
   matches left out, or `{:error, :match_limit}` when one ran past the match
-  limit, which leaves nothing known about the body.
+  limit, which leaves nothing known about the body. `limit_factor` is as in
+  `RegexCache.spans/3`.
   """
-  @spec spans(binary(), [Regex.t()]) ::
+  @spec spans(binary(), [Regex.t()], pos_integer()) ::
           {:ok, [{non_neg_integer(), pos_integer()}]} | {:error, :match_limit}
-  def spans(body, regexes) when is_binary(body) and is_list(regexes) do
+  def spans(body, regexes, limit_factor \\ 1) when is_binary(body) and is_list(regexes) do
     Enum.reduce_while(regexes, {:ok, []}, fn regex, {:ok, spans} ->
-      case RegexCache.spans(regex, body) do
+      case RegexCache.spans(regex, body, limit_factor) do
         {:ok, found} ->
           {:cont, {:ok, Enum.filter(found, fn {_start, length} -> length > 0 end) ++ spans}}
 
@@ -98,31 +99,59 @@ defmodule Alternera.BodyPatterns do
 
   @doc """
   `body` with each of `spans` (`spans/2`) replaced as `substitute/4` replaces
-  a match. Spans that overlap are one match.
+  a match. Spans that overlap are one match, and it keeps its key only when
+  one of them covers the rest and none of the rest reaches into the key:
+  otherwise it is replaced whole, since the key would be part of a match.
   """
   @spec replace_spans(binary(), [{non_neg_integer(), pos_integer()}], binary()) :: binary()
   def replace_spans(body, spans, token) when is_binary(body) and is_binary(token) do
     {pieces, from} =
       spans
+      |> Enum.uniq()
       |> Enum.sort()
       |> merge_spans([])
-      |> Enum.reduce({[], 0}, fn {start, length}, {pieces, from} ->
+      |> Enum.reduce({[], 0}, fn {{start, length} = span, parts}, {pieces, from} ->
         between = binary_part(body, from, start - from)
         matched = binary_part(body, start, length)
-        {[replace_match(matched, token), between | pieces], start + length}
+
+        replaced =
+          if keeps_key?(matched, span, parts), do: replace_match(matched, token), else: token
+
+        {[replaced, between | pieces], start + length}
       end)
 
     IO.iodata_to_binary(Enum.reverse([binary_part(body, from, byte_size(body) - from) | pieces]))
   end
 
+  # Each merged span with the spans it was made of.
   defp merge_spans([], merged), do: Enum.reverse(merged)
 
-  defp merge_spans([{start, length} | rest], [{last, last_length} | merged])
-       when start <= last + last_length do
-    merge_spans(rest, [{last, max(last_length, start + length - last)} | merged])
+  defp merge_spans([{start, length} = span | rest], [{{last, last_length}, parts} | merged])
+       when start < last + last_length do
+    covered = {last, max(last_length, start + length - last)}
+    merge_spans(rest, [{covered, [span | parts]} | merged])
   end
 
-  defp merge_spans([span | rest], merged), do: merge_spans(rest, [span | merged])
+  defp merge_spans([span | rest], merged), do: merge_spans(rest, [{span, [span]} | merged])
+
+  defp keeps_key?(_matched, _span, [_one]), do: true
+
+  defp keeps_key?(matched, {start, _length} = span, parts) do
+    value_start = start + key_size(matched)
+
+    span in parts and
+      Enum.all?(parts, fn {from, _} = part -> part == span or from >= value_start end)
+  end
+
+  # What `replace_match/2` keeps of a match, up to its `=` or `:`.
+  defp key_size(matched) do
+    separator = if String.contains?(matched, "="), do: "=", else: ":"
+
+    case :binary.match(matched, separator) do
+      {position, 1} -> position + 1
+      :nomatch -> 0
+    end
+  end
 
   @doc """
   Remove every match of every pattern from `body`, key and all — the form

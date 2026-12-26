@@ -85,6 +85,34 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
     refute_secrets([exchange, await_session(tenant)])
   end
 
+  test "a Configuration step's body patterns apply to the messages, by side", ctx do
+    tenant = create_tenant(%{redaction_enabled: false})
+
+    directives = %{redact_request_body: ["ask-[a-z]+"], redact_response_body: ["answer-[a-z]+"]}
+    payload = "ask-secret answer-secret"
+
+    # A masked frame from the client, an unmasked one from the upstream.
+    messages = {
+      <<0x81, 1::1, byte_size(payload)::7, 0::32>> <> payload,
+      <<0x81, byte_size(payload)>> <> payload
+    }
+
+    upgrade(ctx, tenant, :forward, directives, accepted(), messages)
+
+    query =
+      from(m in "websocket_messages",
+        where: m.tenant_id == type(^tenant.id, :binary_id),
+        select: {m.direction, m.payload_text}
+      )
+
+    assert_eventually(fn -> assert [_, _] = TrafficRepo.all(query) end, timeout: 5_000)
+
+    assert Map.new(TrafficRepo.all(query)) == %{
+             "client_to_server" => "#{@redacted} answer-secret",
+             "server_to_client" => "ask-secret #{@redacted}"
+           }
+  end
+
   test "the correlation id is left out when a Configuration step redacts its header", ctx do
     tenant = correlating_tenant("X-Room")
     upgrade(ctx, tenant, :forward, %{redact_headers: ["x-room"]}, accepted())
@@ -146,7 +174,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
 
   # Runs one handshake to its end: the upstream gets the credentials as the
   # client sent them, and answers with `answer`.
-  defp upgrade(ctx, tenant, direction, directives, answer) do
+  defp upgrade(ctx, tenant, direction, directives, answer, messages \\ nil) do
     headers = [
       {"host", "127.0.0.1:#{ctx.port}"},
       {"upgrade", "websocket"},
@@ -195,9 +223,19 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeRedactionTest do
 
     :ok = :gen_tcp.send(upstream, answer)
     assert read_until_double_crlf(ctx.client, <<>>, 5_000) =~ "session=resp-secret"
+    exchange_messages(ctx.client, upstream, messages)
     :ok = :gen_tcp.close(ctx.client)
     :ok = :gen_tcp.close(upstream)
     await_owner_task(task, 5_000)
+  end
+
+  defp exchange_messages(_client, _upstream, nil), do: :ok
+
+  defp exchange_messages(client, upstream, {from_client, from_upstream}) do
+    :ok = :gen_tcp.send(client, from_client)
+    assert {:ok, ^from_client} = :gen_tcp.recv(upstream, byte_size(from_client), 5_000)
+    :ok = :gen_tcp.send(upstream, from_upstream)
+    assert {:ok, ^from_upstream} = :gen_tcp.recv(client, byte_size(from_upstream), 5_000)
   end
 
   defp reverse(:forward, _port), do: %{}
