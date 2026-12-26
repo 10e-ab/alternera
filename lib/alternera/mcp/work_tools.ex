@@ -705,10 +705,7 @@ defmodule Alternera.Mcp.WorkTools do
     Enum.reduce_while(given, {:ok, %{}}, fn yes, {:ok, notes} ->
       yes = stringify(yes)
 
-      case maybe_system(tenant_id, actor, yes["system"]) do
-        {:ok, nil} ->
-          {:halt, {:error, "each yes names its system"}}
-
+      case yes_system(tenant_id, actor, yes["system"]) do
         # Two for one system: the later would silently replace the earlier.
         {:ok, %{id: id, name: name}} when is_map_key(notes, id) ->
           {:halt, {:error, "#{name} is named twice in yeses: give one yes per system"}}
@@ -721,6 +718,12 @@ defmodule Alternera.Mcp.WorkTools do
       end
     end)
   end
+
+  defp yes_system(tenant_id, actor, system) when is_binary(system) and system != "",
+    do: maybe_system(tenant_id, actor, system)
+
+  defp yes_system(_tenant_id, _actor, _system),
+    do: {:error, "each yes names its system, by key or id"}
 
   defp stringify(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
 

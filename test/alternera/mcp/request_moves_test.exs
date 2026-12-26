@@ -91,6 +91,11 @@ defmodule Alternera.Mcp.RequestMovesTest do
     assert Exception.message(error) =~ "nobody is asked for a yes"
     assert request(ctx).decisions == nil
 
+    for system <- [nil, "", 7] do
+      assert {:error, error} = plan(ctx, %{yeses: [%{"system" => system}]})
+      assert Exception.message(error) =~ "each yes names its system"
+    end
+
     # Nor do two for one system, by key and by id.
     twice = yeses ++ [%{"system" => ctx.erp.id, "note" => "By mail"}]
     assert {:error, error} = plan(ctx, %{yeses: twice})

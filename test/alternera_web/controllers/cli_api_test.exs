@@ -91,6 +91,25 @@ defmodule AlterneraWeb.CliApiTest do
       assert body["data"]["tenant_id"] == ctx.tenant.id
     end
 
+    test "a slug of 16 characters is not taken for an id", %{conn: conn} = ctx do
+      slug = "t" <> String.pad_leading("#{System.unique_integer([:positive])}", 15, "0")
+      assert byte_size(slug) == 16
+      tenant = create_tenant(%{slug: slug})
+      create_membership(ctx.user, tenant, "tenant_admin")
+
+      body =
+        conn
+        |> json_conn()
+        |> post("/api/auth/api-keys", %{
+          email: to_string(ctx.user.email),
+          password: "password123",
+          tenant: slug
+        })
+        |> json_response(201)
+
+      assert body["data"]["tenant_id"] == tenant.id
+    end
+
     test "a wrong password is a 401 that does not say which", %{conn: conn} = ctx do
       body =
         conn
