@@ -43,6 +43,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.FlowCompareItem
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   import AlterneraWeb.Components.Icon, only: [icon: 1]
@@ -246,6 +247,18 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         >
           <.icon name="hero-bookmark" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
           <span>Save as example</span>
+        </button>
+
+        <%!-- What a pipeline would have done with this request, its backend
+                calls answered from the recording (`Workbench.FlowCompareItem`). --%>
+        <button
+          :if={@can_create_pipeline && FlowCompareItem.offered?(@exchange) && Workbench.enabled?()}
+          type="button"
+          data-workbench-open={"flow-compare:#{@exchange.id}"}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-scale" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+          <span>Compare with a pipeline</span>
         </button>
       </:group>
 

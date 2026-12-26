@@ -13251,7 +13251,8 @@ A *flow* is one inbound exchange and the backend calls made for it.
 `Testing.FlowDiff.diff/3` takes two of them and lists what differs. It is
 the comparison a move from another integration platform needs (the old
 platform's recorded flow against the new pipeline's), but nothing in it
-knows what produced a flow. No screen, API or worker calls it yet, and it
+knows what produced a flow. `Testing.FlowRun` calls it
+(<<flow-run>>), and it
 reads nothing from the database: the flows come in as maps of exchanges,
 and only a body kept in a file is read, through `Proxy.RecordedBody` and
 `Proxy.RewrittenBodies`. A flow marked `ambiguous?`, or not `complete?`,
@@ -13306,3 +13307,59 @@ something else is known to differ, else `:not_comparable`. Calls that
 changed places are one difference of their own, except calls that
 overlapped in time in the old flow or shared a sequence number there,
 which had no order to keep.
+
+[[flow-run]]
+=== Running a recorded flow through a pipeline
+
+`Testing.FlowRun.run/4` takes a request another system handled, runs it
+through a pipeline with the backends' recorded answers and compares the two
+flows. `Proxy.ExchangeFlow` reads the recorded one; an ambiguous or
+incomplete flow, or a request body not recorded whole, is refused before
+anything runs. The run is a pipeline test's (<<pipeline-test-runs>>) with
+three differences:
+
+* `alone?` leaves only the owner in the cascade, enabled and with the host
+  pattern `*`, since the new integration usually has another host. The
+  pipelines it calls are still found. Its conditions apply:
+  `TestRun.conditions_match?/3` answers for a list of pipelines without
+  running them (`FlowRun.split_matching/2`), and an owner that did not match gives `:stopped_matching`
+  with the condition, not the missing answer that followed from it;
+* `call_answers` replaces the stubs per step. A recording of another system
+  knows no steps, so the answer is chosen by what the call is, once the step
+  has built it. The Request plugin puts the method, URL, headers and body in
+  its dry run's summary as `built_call`, and `Runner`'s `outside/3` takes it
+  out and hands it to the function with the step. The entry that comes back
+  goes on as a stub's does, a `"failure"` included. A step that waits for
+  the body phase has built nothing yet and is passed over until then;
+* `upstream` is a function of the forwarded request, so that the request a
+  pipeline forwards is answered as a backend call too.
+
+`Testing.RecordedAnswers` is that function's state, an `Agent` for the time
+of the run, because the steps of a parallel block run in processes of their
+own. It answers with a recorded call that has the same method, URL and
+body, each given once and in the order they were made, else with the
+closest one left to the same method, host and path (`CallPairing`). A
+recorded call given as the closest is still given to a later call that is
+exactly it. With neither, the step fails with `no_recorded_answer`. A retry
+takes the next recorded call that is the same, and the step ends on its
+failure when there is none. A recorded call that got no whole answer
+(`FlowDiff.delivered?/1`) fails the step as `timeout` or `connection` by its
+termination, whatever status the proxy recorded for it, so the step's
+`retry` covers it as it would live. A redirect the step follows
+(`Plugins.Request.replay_redirect/4`) is a call of its own and is answered
+from the recording too. A step that reaches outside but builds no HTTP
+call (a queue, a command, a Camel route) fails with `not_replayable` and is
+listed in the result.
+
+The calls are kept as the recorder would have kept them, redacted by the
+tenant's lists, and a secret, which a test run does not resolve, as the
+redaction marker, so `FlowDiff` reports it as a gap. An `authorization`
+header that a live call would get from an auth profile is a gap too, and so
+is the text a dry run of Authorize or Pass client identity writes in place
+of a token. A forwarded request that the recording has no whole answer to
+leaves the pipeline without one: `unanswered` in the result says why.
+
+`Workbench.FlowComparison` turns the result into rows. A difference in a
+body is masked by what masking does to the whole body: its value is shown
+only when the body comes through unchanged, or when the value is still in it
+and its own field, in the objects and arrays around it, is not masked.

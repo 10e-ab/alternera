@@ -681,6 +681,14 @@ defmodule Alternera.Pipelines.Runner do
   # the step's next stub, up to the retry's attempts and with no pause, and
   # the entry the step ends on carries the ones before it (`"attempted"`).
   # An attempt with no stub left is `no_stub` too: no stub answers twice.
+  #
+  # A run whose calls are answered by what they are (`call_answers`) has no
+  # list per step: the answer is chosen once the step has built its call
+  # (`outside/3`).
+  defp recorded_output(_step, _context, %{ex: %{call_answers: answers}} = frame)
+       when is_function(answers),
+       do: {:none, frame}
+
   defp recorded_output(%{side_effect?: true} = step, context, frame)
        when not is_map_key(step, :saved) do
     pipeline_id = Map.get(context, :pipeline_id)
@@ -709,6 +717,8 @@ defmodule Alternera.Pipelines.Runner do
   end
 
   defp recorded_output(_step, _context, frame), do: {:none, frame}
+
+  defp call_answers(frame), do: Map.get(frame.ex, :call_answers)
 
   # The step's next output from its list, and the frame counting it.
   defp next_output(entries, pipeline_id, step, frame, test_run?) do
@@ -977,6 +987,7 @@ defmodule Alternera.Pipelines.Runner do
           :pipeline_dry_run,
           :pipeline_ignore_cache,
           :pipeline_recorded_outputs,
+          :pipeline_call_answers,
           :pipeline_called_drafts,
           :pipeline_store_scope,
           :pipeline_test_run,
@@ -1001,6 +1012,11 @@ defmodule Alternera.Pipelines.Runner do
       # output takes its own, in the pipelines it calls too
       # (`with_recorded_output/3`).
       recorded_outputs: Map.get(request, :pipeline_recorded_outputs) || %{},
+      # A function that answers the calls of a test run by what they are,
+      # whichever step makes them (`Testing.RecordedAnswers`), in place of
+      # outputs per step: `fn step, built_call, context -> {:ok, entry} |
+      # {:error, type, message} end` (`outside/3`).
+      call_answers: Map.get(request, :pipeline_call_answers),
       # The drafts a preview runs in place of the saved pipelines they are
       # of, pipeline id => prepared pipeline (`Pipelines.Preview`'s
       # `:called_drafts`): a call finds its callee among them first
@@ -1228,6 +1244,7 @@ defmodule Alternera.Pipelines.Runner do
   @runner_only_request_keys [
     :pipeline_call_targets,
     :pipeline_recorded_outputs,
+    :pipeline_call_answers,
     :pipeline_called_drafts
   ]
 
@@ -5340,6 +5357,7 @@ defmodule Alternera.Pipelines.Runner do
         provisional?: provisional?(frame),
         dry_run?: dry_run?,
         test_run?: Map.get(frame.ex, :test_run?) == true,
+        call_answers: if(dry_run?, do: call_answers(frame)),
         # The outputs a later step reads, or all of them for the step whose
         # body output is its pipeline's result: a step that must read a
         # body to give it as an output (Request's spooled response) reads
@@ -6509,6 +6527,30 @@ defmodule Alternera.Pipelines.Runner do
   defp outside(result, %{side_effect?: true} = step, %{play?: true}),
     do: played(result, step)
 
+  # A run that answers calls by what they are: the step's dry run built its
+  # call (`:built_call`), and the answer to it goes on as a saved output
+  # does. A step waiting for the body phase has built none yet.
+  defp outside(
+         result,
+         %{side_effect?: true} = step,
+         %{dry_run?: true, call_answers: answers} = context
+       )
+       when is_function(answers, 3) and elem(result, 0) in [:cont, :ok] do
+    case pop_built_call(result) do
+      {:deferred, result} ->
+        result
+
+      {built, result} ->
+        case answers.(step, built, context) do
+          {:ok, entry} ->
+            outside(result, Map.put(step, :saved, entry), %{context | call_answers: nil})
+
+          {:error, type, message} ->
+            {:error, type, message}
+        end
+    end
+  end
+
   # A pipeline test's stub the step does not take (`"failure"`) fails the
   # step as the live call would, in place of the dry run's result; a dry
   # run that itself failed (a variable it could not resolve) keeps its own
@@ -6529,6 +6571,26 @@ defmodule Alternera.Pipelines.Runner do
        do: result |> with_saved(entry, step, Map.get(context, :tenant_id)) |> with_attempts(entry)
 
   defp outside(result, _step, _context), do: result
+
+  defp pop_built_call({:cont, message, %{summary: %{} = summary} = extras}) do
+    {built, summary} = pop_built(summary)
+    {built, {:cont, message, %{extras | summary: summary}}}
+  end
+
+  defp pop_built_call({:ok, body, %{} = summary}) do
+    {built, summary} = pop_built(summary)
+    {built, {:ok, body, summary}}
+  end
+
+  defp pop_built_call({:ok, body, %{} = summary, extras}) do
+    {built, summary} = pop_built(summary)
+    {built, {:ok, body, summary, extras}}
+  end
+
+  defp pop_built_call(result), do: {nil, result}
+
+  defp pop_built(%{deferred: true} = summary), do: {:deferred, summary}
+  defp pop_built(summary), do: Map.pop(summary, :built_call)
 
   defp played({:cont, message, %{} = extras}, step) do
     {record, extras} = Map.pop(extras, :record)

@@ -184,7 +184,12 @@ defmodule Alternera.Testing.FlowDiff do
   defp answered?(exchange),
     do: is_integer(Map.get(exchange, :status_code)) and delivered?(exchange)
 
-  defp delivered?(exchange) do
+  @doc """
+  Whether the answer `exchange` records reached its client whole: a status
+  alone does not say so, since the proxy records one for a call that failed.
+  """
+  @spec delivered?(map()) :: boolean()
+  def delivered?(exchange) do
     case Map.get(exchange, :termination) do
       :proxy_refused ->
         true

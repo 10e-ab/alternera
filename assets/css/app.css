@@ -2461,7 +2461,10 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 
 /* A Replay tab's two columns scroll on their own and fill the body, which
    needs a height to share out: the panel takes all it may, up to the
-   max-height it has wherever it sits (centred, pinned). */
+   max-height it has wherever it sits (centred, pinned). A comparison with a
+   pipeline (`Workbench.FlowCompareItem`) takes it too, so the panel keeps its
+   size while the request runs and as calls are opened. */
+#workbench:not([data-split]) [data-modal-panel]:has([data-flow-compare-fill]),
 #workbench:not([data-split]) [data-modal-panel]:has([data-replay-fill]) {
   height: 100dvh;
 }

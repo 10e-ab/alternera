@@ -661,6 +661,15 @@ defmodule Alternera.Plugins.Request do
       Map.get(context, :provisional?) == true ->
         {:ok, [], %{deferred: true, needs_body: true}}
 
+      # The runner has an answer for the call this run builds
+      # (`Testing.RecordedAnswers`), so it is given the call whole,
+      # and one that cannot be built fails as a live one does.
+      is_function(Map.get(context, :call_answers)) ->
+        with {:ok, request} <- resolve_call(inputs, opts),
+             do:
+               {:ok, [],
+                inputs |> would_call(opts) |> Map.put(:built_call, built_call(request, opts))}
+
       Map.get(context, :dry_run?) == true ->
         {:ok, [], would_call(inputs, opts)}
 
@@ -783,6 +792,33 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
+  @doc """
+  The call a live step would make after `request` was answered as
+  `exchange`, a redirect it follows: `{:ok, request}`, nil when the answer is
+  none it follows, or `{:error, message}` when it would fail there. `hops` is
+  how many it has followed. For a run whose calls a recording answers.
+  """
+  @spec replay_redirect(map(), map(), map(), non_neg_integer()) ::
+          {:ok, map()} | {:error, String.t()} | nil
+  def replay_redirect(opts, request, exchange, hops) do
+    status = Map.get(exchange, :status_code)
+
+    if status in @redirect_statuses and opts.follow_redirects and
+         not success?(status, opts.success_statuses),
+       do: next_hop(request, header_list(Map.get(exchange, :response_headers)), status, hops)
+  end
+
+  defp next_hop(request, headers, status, hops) do
+    with true <- hops < @max_redirects,
+         {:ok, url} <- redirect_url(request.url, headers),
+         true <- same_origin?(url, request.url) do
+      {:ok, redirected(request, url, status)}
+    else
+      false -> {:error, redirect_refused(status)}
+      :error -> {:error, "the call answered #{status} without a usable Location"}
+    end
+  end
+
   defp replayed_failure(opts, exchange, status) do
     body =
       case recorded_body(exchange, :response) do
@@ -887,6 +923,14 @@ defmodule Alternera.Plugins.Request do
       },
       opts
     )
+  end
+
+  # `authorize?`: a live call would also carry the token of the tenant's
+  # auth profile, which a dry run does not fetch.
+  defp built_call(request, opts) do
+    request
+    |> Map.take([:method, :url, :headers, :body])
+    |> Map.put(:authorize?, Map.get(opts, :authorize) == true)
   end
 
   # Whether a row writes the response: the call that would fill it is not
@@ -1753,29 +1797,17 @@ defmodule Alternera.Plugins.Request do
   # (`authorize`) sends the token with every hop, so a redirect elsewhere
   # must never be followed.
   defp redirect(response, request, opts, context, deadline, {attempt, hops}, calls) do
-    with true <- hops < @max_redirects,
-         {:ok, url} <- redirect_url(request.url, response.headers),
-         true <- same_origin?(url, request.url) do
-      follow(
-        redirected(request, url, response.status),
-        opts,
-        context,
-        deadline,
-        attempt,
-        hops + 1,
-        calls
-      )
-    else
-      false ->
-        {{:error, "http_status",
-          "the call redirected #{response.status} past #{@max_redirects} hops or to another origin",
-          response.status, response}, calls}
+    case next_hop(request, response.headers, response.status, hops) do
+      {:ok, request} ->
+        follow(request, opts, context, deadline, attempt, hops + 1, calls)
 
-      :error ->
-        {{:error, "http_status", "the call answered #{response.status} without a usable Location",
-          response.status, response}, calls}
+      {:error, message} ->
+        {{:error, "http_status", message, response.status, response}, calls}
     end
   end
+
+  defp redirect_refused(status),
+    do: "the call redirected #{status} past #{@max_redirects} hops or to another origin"
 
   # The service writes `Location`: one that does not parse is no redirect.
   defp redirect_url(base, headers) do
