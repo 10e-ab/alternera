@@ -139,6 +139,8 @@ defmodule Alternera.Testing.ProxyHook do
   @impl true
   defdelegate match_context_map(source), to: TestExecutor
   @impl true
+  defdelegate redact_execution(attrs), to: TestExecutionRecorder, as: :redact
+  @impl true
   defdelegate create_execution(attrs), to: TestExecutionRecorder, as: :create
 
   @impl true

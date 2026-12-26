@@ -231,6 +231,7 @@ defmodule AlterneraWeb.Components.TestExecutionDetails do
                     <% actual_val = item["actual"] || item[:actual] %>
                     <% expected_val = item["expected"] || item[:expected] %>
                     <% assertion_id = item["assertion_id"] || item[:assertion_id] %>
+                    <% redacted = TestExecutionComponents.redacted_values(@execution, item) %>
                     <div class="ml-7 mt-2 space-y-2 text-sm">
                       <%= if expected_val && actual_val do %>
                         <% expected_str =
@@ -244,28 +245,33 @@ defmodule AlterneraWeb.Components.TestExecutionDetails do
                             else: Jason.encode!(actual_val)
 
                         diff_lines = DiffHelper.compute_diff(expected_str, actual_str) %>
-                        <%= if diff_lines != [] do %>
-                          <AssertionDiff.assertion_diff lines={diff_lines} />
-                        <% else %>
-                          <%!-- No diff after normalization = whitespace/formatting only --%>
-                          <div class="text-xs text-amber-600 dark:text-amber-400">
-                            Content is identical — failed due to whitespace/formatting difference only.
-                          </div>
-                          <%= if assertion_id && @execution.test && !passes_now do %>
-                            <div class="mt-1">
-                              <button
-                                type="button"
-                                id={"#{@id_prefix}execution-assertion-#{assertion_id}-normalize"}
-                                phx-click="enable_normalize_json"
-                                phx-target={@target}
-                                phx-value-assertion-id={assertion_id}
-                                class="alternera-btn alternera-btn-outline alternera-btn-xs gap-1.5 py-1"
-                              >
-                                <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
-                                Enable JSON normalization
-                              </button>
+                        <%= cond do %>
+                          <% diff_lines != [] -> %>
+                            <AssertionDiff.assertion_diff lines={diff_lines} />
+                          <% redacted.expected or redacted.actual -> %>
+                            <div class="text-xs text-gray-500 dark:text-gray-300">
+                              The compared values were redacted before they were stored.
                             </div>
-                          <% end %>
+                          <% true -> %>
+                            <%!-- No diff after normalization = whitespace/formatting only --%>
+                            <div class="text-xs text-amber-600 dark:text-amber-400">
+                              Content is identical — failed due to whitespace/formatting difference only.
+                            </div>
+                            <%= if assertion_id && @execution.test && !passes_now do %>
+                              <div class="mt-1">
+                                <button
+                                  type="button"
+                                  id={"#{@id_prefix}execution-assertion-#{assertion_id}-normalize"}
+                                  phx-click="enable_normalize_json"
+                                  phx-target={@target}
+                                  phx-value-assertion-id={assertion_id}
+                                  class="alternera-btn alternera-btn-outline alternera-btn-xs gap-1.5 py-1"
+                                >
+                                  <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
+                                  Enable JSON normalization
+                                </button>
+                              </div>
+                            <% end %>
                         <% end %>
                       <% else %>
                         <%= if expected_val do %>
@@ -459,7 +465,8 @@ defmodule AlterneraWeb.Components.TestExecutionDetails do
                         </div>
                       <% end %>
                       <%= if not ReviewAssertions.presence_operator?(item_operator) && has_real_diff &&
-                               assertion_id && @execution.test && !passes_now do %>
+                               not redacted.actual && assertion_id && @execution.test &&
+                               !passes_now do %>
                         <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                           <button
                             type="button"

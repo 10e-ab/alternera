@@ -127,6 +127,24 @@ defmodule Alternera.DataRedactorTest do
     end
   end
 
+  describe "redact_headers/2 with a list-valued Referer" do
+    test "redacts a query param in every value of the list" do
+      tenant =
+        Alternera.TestHelpers.create_tenant(%{
+          redaction_enabled: true,
+          redact_query_params: ["key"]
+        })
+
+      result =
+        DataRedactor.redact_headers(
+          %{"Referer" => ["https://a.test/x?key=secret", "https://a.test/y"]},
+          tenant.id
+        )
+
+      assert result["Referer"] == ["https://a.test/x?key=[REDACTED]", "https://a.test/y"]
+    end
+  end
+
   describe "redact_query_params/2" do
     test "does not redact when disabled", %{tenant: tenant} do
       query_params = %{

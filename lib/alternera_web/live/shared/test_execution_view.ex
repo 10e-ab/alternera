@@ -141,8 +141,9 @@ defmodule AlterneraWeb.Live.Shared.TestExecutionView do
   Re-runs each failed assertion's CURRENT config against the value that was
   actually observed, so the details can say whether the condition passes
   now: assertion id => `:passing`, `:failing` or `:unknown`. Types whose
-  observed value cannot be reconstructed from the execution record stay
-  `:unknown` and fall back to the accepted marker.
+  observed value cannot be reconstructed from the execution record, and
+  values redacted before they were stored, stay `:unknown` and fall back to
+  the accepted marker.
 
   `globals` are the tenant-wide ignore paths. They change what an assertion
   compares without touching the test, so the re-check has to see them or a
@@ -179,7 +180,8 @@ defmodule AlterneraWeb.Live.Shared.TestExecutionView do
   # A json_schema assertion's registry schemas are read as they are now
   # (`AssertionSchemas`), as the re-check asks whether it holds now.
   defp assertion_state(test, id, actual, globals) do
-    with config when is_map(config) <- AssertionHelpers.find_assertion_by_id(test.assertions, id),
+    with false <- TestDisplayMasking.redacted_actual?(actual),
+         config when is_map(config) <- AssertionHelpers.find_assertion_by_id(test.assertions, id),
          config =
            config
            |> IgnoreFields.apply_global(globals)
@@ -249,17 +251,18 @@ defmodule AlterneraWeb.Live.Shared.TestExecutionView do
   "Update assertion to match actual": the assertion takes the value the
   execution observed. The value is read from the execution, not from the
   page (`actual`): the page is sent it masked, and what is accepted is what
-  was seen. `opts` are `Testing.Review`'s (`actor`, `tenant`, `context`).
+  was seen. A value that was redacted before it was stored is refused.
+  `opts` are `Testing.Review`'s (`actor`, `tenant`, `context`).
   `{:ok, updated_test, message}` or `{:error, message}`.
   """
   @spec accept_value(map(), String.t(), term(), keyword(), String.t()) ::
           {:ok, Test.t(), String.t()} | {:error, String.t()}
   def accept_value(execution, assertion_id, actual, opts, log_prefix) do
-    with {:ok, test} <- fetch_test(execution, "update assertion", log_prefix) do
-      parsed_actual =
-        execution
-        |> TestDisplayMasking.observed_actual(assertion_id, actual)
-        |> AssertionHelpers.accepted_assertion_value()
+    observed = TestDisplayMasking.observed_actual(execution, assertion_id, actual)
+
+    with {:ok, test} <- fetch_test(execution, "update assertion", log_prefix),
+         :ok <- not_redacted(observed, assertion_id, log_prefix) do
+      parsed_actual = AssertionHelpers.accepted_assertion_value(observed)
 
       test.id
       |> Review.edit_assertions(
@@ -389,6 +392,20 @@ defmodule AlterneraWeb.Live.Shared.TestExecutionView do
 
       test ->
         {:ok, test}
+    end
+  end
+
+  defp not_redacted(observed, assertion_id, log_prefix) do
+    if TestDisplayMasking.redacted_actual?(observed) do
+      Logger.warning(
+        "[#{log_prefix}] Cannot update assertion #{inspect(assertion_id)}: " <>
+          "the observed value was redacted"
+      )
+
+      {:error,
+       "The observed value was redacted before it was stored. Edit the assertion by hand."}
+    else
+      :ok
     end
   end
 

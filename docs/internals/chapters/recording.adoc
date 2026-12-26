@@ -852,22 +852,31 @@ Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
 gone. What one exchange redacts is a `DataRedactor.Scope`, built once in
-`Streaming.Recording` (`DataRedactor.scope/2`): the tenant's lists when
+`Streaming.Recording` (`DataRedactor.scope/2`), or in
+`Streaming.WebSocketUpgrade` for a WebSocket handshake, which records its
+own row: the tenant's lists when
 its `redaction_enabled` is on, plus the lists the matched Configuration
 steps add (`redact_headers`, `redact_query_params`,
 `redact_request_body`, `redact_response_body`), which apply either way.
 The tenant's body patterns cover both sides; a step's apply to its side
 only. The scope travels on the prepared request (`redaction`) to the
-recorder, `RewrittenBodies.store/5` and the execution records
-(`Pipelines.Engine.build_execution_records/4`), so every copy of the
+recorder, `RewrittenBodies.store/5`, the execution records
+(`Pipelines.Engine.build_execution_records/4`) and a matched spy's test
+execution (`Testing.ExecutionScopeRedaction`), so every copy of the
 exchange is redacted alike. Every `DataRedactor` entry point takes a
 scope or a tenant id, which stands for the tenant-only scope; the
 callers outside the exchange recording (the WebSocket recorder, the
-masker, the legacy door) pass a tenant id. A redacted query parameter is redacted wherever the recording holds a
+masker, the legacy door) pass a tenant id.
+`HttpExchangeRecorder` redacts the response's headers and both bodies
+itself, but takes the request's headers and query parameters as already
+redacted, so whoever builds the prepared request redacts those.
+A redacted query parameter is redacted wherever the recording holds a
 URL: `query_params`, the exchange's `url`, its `forwarded_url` and the
 `url` of its `original_request` (`Streaming.Recording.do_emit/2`), and a
-WebSocket session's `upstream_url`, whose handshake headers and query
-parameters `WebSocketRecorder` redacts as an exchange's.
+WebSocket session's `upstream_url`. A handshake is stored twice, as the
+upgrade's exchange and as the session; `WebSocketUpgrade` redacts the
+headers and query parameters of both with the handshake's scope, and
+`WebSocketRecorder` applies the tenant's lists to the session once more.
 A secret reference a pipeline step put in the request or the response
 (`{{secret.NAME}}`) needs no pass of its own: the recorder takes both as
 the steps left them, reference and all, without the exchange's token,

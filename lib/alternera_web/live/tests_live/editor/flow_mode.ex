@@ -61,6 +61,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
   alias AlterneraWeb.Components.AssertionBuilder
   alias AlterneraWeb.Components.AssertionDiff
   alias AlterneraWeb.Components.EditorFind
+  alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.DiffHelper
   alias AlterneraWeb.Live.Shared.TestExecutionView
   alias AlterneraWeb.PipelinesLive.EditingPresence
@@ -381,7 +382,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
         results: results,
         on_request: assertions(assigns.doc, :request),
         on_response: assertions(assigns.doc, :response),
-        execution: assigns.run && assigns.run.execution,
+        execution: shown_execution(assigns.run),
         verdict: verdict(assigns.run)
       )
 
@@ -567,7 +568,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
         observed: observed(assigns.run),
         on_request: assertions(assigns.doc, :request),
         on_response: assertions(assigns.doc, :response),
-        execution: assigns.run && assigns.run.execution
+        execution: shown_execution(assigns.run)
       )
 
     ~H"""
@@ -634,7 +635,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
         observed: observed(assigns.run),
         on_request: assertions(assigns.doc, :request),
         on_response: assertions(assigns.doc, :response),
-        execution: assigns.run && assigns.run.execution,
+        execution: shown_execution(assigns.run),
         verdict: verdict(assigns.run)
       )
 
@@ -719,7 +720,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
         observed: observed(assigns.run),
         on_request: assertions(assigns.doc, :request),
         on_response: assertions(assigns.doc, :response),
-        execution: assigns.run && assigns.run.execution
+        execution: shown_execution(assigns.run)
       )
 
     ~H"""
@@ -1114,7 +1115,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
           lines={lines}
         />
         <p :if={lines == []} class="text-xs text-gray-600 dark:text-gray-300">
-          Content is identical: it failed on whitespace or formatting alone.
+          {identical_note(seen)}
         </p>
         <textarea
           :if={is_nil(lines) and present(assertion["value"])}
@@ -1241,6 +1242,13 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
 
   defp run_results(_none), do: %{}
 
+  # The run's execution as it is drawn: its failure reason masked. Its
+  # results are masked in `observed/1`.
+  defp shown_execution(%{execution: %{} = execution, mask: mask}),
+    do: %{execution | failure_reason: TestDisplayMasking.failure_reason(execution, mask)}
+
+  defp shown_execution(_none), do: nil
+
   # What a run saw, by assertion, masked as the execution's details are.
   defp observed(%{execution: %{} = execution, mask: mask}) do
     masked = TestDisplayMasking.assertion_results(execution, mask)
@@ -1252,7 +1260,8 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
        %{
          expected: item["expected"] || item[:expected],
          actual: item["actual"] || item[:actual],
-         reason: item["reason"] || item[:reason]
+         reason: item["reason"] || item[:reason],
+         redacted: TestExecutionComponents.redacted_values(execution, item)
        }}
     end
   end
@@ -1265,6 +1274,14 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
        do: DiffHelper.compute_diff(text(expected), text(actual))
 
   defp diff_lines(_seen, _passed), do: nil
+
+  # Two values that are drawn alike.
+  defp identical_note(%{redacted: %{expected: expected, actual: actual}})
+       when expected or actual,
+       do: "The compared values were redacted before they were stored."
+
+  defp identical_note(_seen),
+    do: "Content is identical: it failed on whitespace or formatting alone."
 
   defp recorded(actual), do: actual |> text() |> String.slice(0, @value_shown)
 

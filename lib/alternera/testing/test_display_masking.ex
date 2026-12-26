@@ -21,9 +21,11 @@ defmodule Alternera.Testing.TestDisplayMasking do
   require Logger
 
   alias Alternera.DataMasker
+  alias Alternera.DataRedactor
   alias Alternera.MaskingAccess
   alias Alternera.Settings.Defaults
   alias Alternera.Testing.AssertionHelpers
+  alias Alternera.Testing.ExecutionRedaction
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestMasking
 
@@ -205,15 +207,59 @@ defmodule Alternera.Testing.TestDisplayMasking do
   end
 
   defp hide_result_values(item) do
-    secrets =
-      [field(item, "expected", :expected), field(item, "actual", :actual)]
-      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    secrets = compared_values(item)
 
     item
     |> update_field("expected", :expected, fn _ -> @mask_value end)
     |> update_field("actual", :actual, fn _ -> @mask_value end)
     |> update_field("reason", :reason, &scrub(reason_text(&1), secrets))
   end
+
+  # The values a header or query result may quote in its reason.
+  defp compared_values(item) do
+    reason = reason_text(field(item, "reason", :reason))
+
+    Enum.filter(
+      [field(item, "expected", :expected), field(item, "actual", :actual) | quoted(reason)],
+      &(is_binary(&1) and &1 != "")
+    )
+  end
+
+  # The texts of the header and query assertions that say a name was there
+  # or not, or that its value was redacted.
+  @valueless_endings [
+    " is present",
+    " is absent",
+    " is not present",
+    " not found in response",
+    " should not exist but was found",
+    ": value redacted"
+  ]
+
+  # The values in the texts of the header and query assertions. A result
+  # often holds its observed value nowhere else: `actual` is only what
+  # `Assertions.Evaluator` can read from a reason, and is cut at a quote. A
+  # text of another wording is a value as a whole, since what it quotes is
+  # not known.
+  defp quoted(reason) when is_binary(reason) do
+    values =
+      Regex.run(~r/' has value '(.*)' but expected '(.*)'\z/s, reason, capture: :all_but_first) ||
+        Regex.run(~r/' value '(.*)' does not (?:contain|match pattern) '(.*)'\z/s, reason,
+          capture: :all_but_first
+        ) ||
+        Regex.run(~r/' expected '(.*)', got '(.*)'\z/s, reason, capture: :all_but_first) ||
+        Regex.run(~r/' should not be present but has value: (.*)\z/s, reason,
+          capture: :all_but_first
+        )
+
+    cond do
+      values -> values
+      String.ends_with?(reason, @valueless_endings) -> []
+      true -> [reason]
+    end
+  end
+
+  defp quoted(_reason), do: []
 
   defp scrub(text, secrets) when is_binary(text) do
     # Longest first: one value may contain the other.
@@ -310,6 +356,22 @@ defmodule Alternera.Testing.TestDisplayMasking do
   end
 
   @doc """
+  Whether an observed value (`observed_actual/3`) was redacted before it was
+  stored, whole or in part. Such a value must not be accepted into a test: the
+  redaction marker would become its expected value.
+  """
+  @spec redacted_actual?(term()) :: boolean()
+  def redacted_actual?(actual) when is_binary(actual),
+    do: String.contains?(actual, [DataRedactor.redacted_value(), ExecutionRedaction.marker()])
+
+  # A JSONPath assertion observes a decoded value.
+  def redacted_actual?(%{} = actual) when not is_struct(actual),
+    do: actual |> Map.values() |> Enum.any?(&redacted_actual?/1)
+
+  def redacted_actual?(actual) when is_list(actual), do: Enum.any?(actual, &redacted_actual?/1)
+  def redacted_actual?(_actual), do: false
+
+  @doc """
   An execution's failure reason masked for display: the body patterns, and
   the values of the masked header and query results it may quote.
   """
@@ -340,18 +402,16 @@ defmodule Alternera.Testing.TestDisplayMasking do
     |> Enum.flat_map(fn item ->
       kind = TestMasking.keyed_kind(to_string(field(item, "assertion_type", :assertion_type)))
 
-      if kind && masked_result_key?(kind, item, assertions, scope) do
-        [field(item, "expected", :expected), field(item, "actual", :actual)]
-      else
-        []
-      end
+      if kind && masked_result_key?(kind, item, assertions, scope),
+        do: compared_values(item),
+        else: []
     end)
-    |> Enum.filter(&(is_binary(&1) and &1 != ""))
   end
 
   @doc """
   A stored request or response snapshot of an execution masked for display:
-  its headers, its body, and the query string of its path or URL.
+  its headers, its body, and its query string, on its own or in its path or
+  URL.
   """
   @spec snapshot(term(), DataMasker.scope()) :: term()
   def snapshot(snapshot, :unmasked), do: snapshot
@@ -370,10 +430,21 @@ defmodule Alternera.Testing.TestDisplayMasking do
       {key, value} when key in ["path", :path, "url", :url] and is_binary(value) ->
         {key, DataMasker.mask_url_query(value, scope)}
 
+      {key, value} when key in ["query_string", :query_string] and is_binary(value) ->
+        {key, query_string(value, scope)}
+
       pair ->
         pair
     end)
   end
 
   def snapshot(other, _scope), do: other
+
+  # `mask_url_query/2` reads a URL, so the query gets the `?` it lacks.
+  defp query_string("", _scope), do: ""
+
+  defp query_string(query, scope) do
+    "?" <> masked = DataMasker.mask_url_query("?" <> query, scope)
+    masked
+  end
 end

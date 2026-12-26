@@ -519,6 +519,7 @@
                       <% actual_val = item["actual"] || item[:actual] %>
                       <% expected_val = item["expected"] || item[:expected] %>
                       <% assertion_id = item["assertion_id"] || item[:assertion_id] %>
+                      <% redacted = TestExecutionComponents.redacted_values(execution, item) %>
                       <div class="ml-7 mt-2 space-y-2 text-sm">
                         <%= if expected_val && actual_val do %>
                           <% expected_str =
@@ -532,35 +533,42 @@
                               else: Jason.encode!(actual_val)
 
                           diff_lines = DiffHelper.compute_diff(expected_str, actual_str) %>
-                          <%= if diff_lines != [] do %>
-                            <div class="rounded-md border border-gray-200 dark:border-gray-600 overflow-hidden">
-                              <div class="px-3 py-1.5 bg-gray-100 dark:bg-gray-700 text-xs font-medium text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
-                                <.icon name="hero-document-magnifying-glass" class="w-3.5 h-3.5" />
-                                Diff <span class="text-red-500 ml-auto">− expected</span>
-                                <span class="text-blue-500 ml-1">+ actual</span>
+                          <%= cond do %>
+                            <% diff_lines != [] -> %>
+                              <div class="rounded-md border border-gray-200 dark:border-gray-600 overflow-hidden">
+                                <div class="px-3 py-1.5 bg-gray-100 dark:bg-gray-700 text-xs font-medium text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
+                                  <.icon
+                                    name="hero-document-magnifying-glass"
+                                    class="w-3.5 h-3.5"
+                                  /> Diff <span class="text-red-500 ml-auto">− expected</span>
+                                  <span class="text-blue-500 ml-1">+ actual</span>
+                                </div>
+                                <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
                               </div>
-                              <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
-                            </div>
-                          <% else %>
-                            <div class="text-xs text-red-600 dark:text-red-400">
-                              Content is identical — failed due to whitespace/formatting difference only.
-                            </div>
-                            <%= if assertion_id && execution.test_id do %>
-                              <div class="mt-1">
-                                <button
-                                  type="button"
-                                  phx-click="enable_normalize_json"
-                                  phx-target={@myself}
-                                  phx-value-assertion-id={assertion_id}
-                                  phx-value-execution-id={execution.id}
-                                  data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
-                                  class="alternera-btn alternera-btn-primary alternera-btn-sm gap-1.5"
-                                >
-                                  <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
-                                  Enable JSON normalization
-                                </button>
+                            <% redacted.expected or redacted.actual -> %>
+                              <div class="text-xs text-gray-500 dark:text-gray-300">
+                                The compared values were redacted before they were stored.
                               </div>
-                            <% end %>
+                            <% true -> %>
+                              <div class="text-xs text-red-600 dark:text-red-400">
+                                Content is identical — failed due to whitespace/formatting difference only.
+                              </div>
+                              <%= if assertion_id && execution.test_id do %>
+                                <div class="mt-1">
+                                  <button
+                                    type="button"
+                                    phx-click="enable_normalize_json"
+                                    phx-target={@myself}
+                                    phx-value-assertion-id={assertion_id}
+                                    phx-value-execution-id={execution.id}
+                                    data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
+                                    class="alternera-btn alternera-btn-primary alternera-btn-sm gap-1.5"
+                                  >
+                                    <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
+                                    Enable JSON normalization
+                                  </button>
+                                </div>
+                              <% end %>
                           <% end %>
                         <% else %>
                           <%= if expected_val do %>
@@ -607,7 +615,7 @@
                           else
                             actual_val != nil
                           end %>
-                        <%= if has_real_diff && assertion_id && execution.test_id do %>
+                        <%= if has_real_diff && not redacted.actual && assertion_id && execution.test_id do %>
                           <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                             <button
                               type="button"

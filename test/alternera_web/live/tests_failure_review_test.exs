@@ -94,6 +94,47 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
     end
   end
 
+  describe "failure_review_resolved?/3" do
+    setup do
+      failed = fn id, actual ->
+        %{
+          "assertion_id" => id,
+          "operator" => "equals",
+          "passed" => false,
+          "actual" => actual
+        }
+      end
+
+      {:ok, execution: %{assertion_results: [failed.("a1", "new"), failed.("a2", "[REDACTED]")]}}
+    end
+
+    test "a redacted failure keeps the review open", %{execution: execution} do
+      refute TestsListTab.failure_review_resolved?(execution, MapSet.new(["a1"]))
+
+      refute TestsListTab.failure_review_resolved?(execution, MapSet.new(), %{
+               "a1" => :passing,
+               "a2" => :unknown
+             })
+    end
+
+    test "a redacted failure is settled once resolved or passing", %{execution: execution} do
+      assert TestsListTab.failure_review_resolved?(execution, MapSet.new(["a1", "a2"]))
+
+      assert TestsListTab.failure_review_resolved?(execution, MapSet.new(["a1"]), %{
+               "a2" => :passing
+             })
+    end
+
+    test "what was accepted is not offered again beside a redacted failure",
+         %{execution: execution} do
+      assert [{"a1", {:value, "new"}}] =
+               TestsListTab.open_assertions(execution, MapSet.new(), %{})
+
+      assert TestsListTab.open_assertions(execution, MapSet.new(["a1"]), %{}) == []
+      assert TestsListTab.open_assertions(execution, MapSet.new(), %{"a1" => :passing}) == []
+    end
+  end
+
   defp create_spy(tenant, name, expected) do
     Test
     |> Ash.Changeset.for_create(
@@ -486,6 +527,38 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
       # Re-run against the observed value, so this is verified, not assumed.
       assert html =~ "passes now"
       refute html =~ "Update assertion to match actual"
+    end
+
+    test "a value redacted before it was stored is not accepted", %{conn: conn, tenant: tenant} do
+      spy = create_spy(tenant, "Redacted Review Spy", "old-value")
+      record_failed_assertion(tenant, spy, "old-value", ~s({"card": "[REDACTED]"}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Response body JSON does not match expected JSON"
+      refute has_element?(view, "button[phx-click=update_assertion]")
+
+      # A page rendered before the button was hidden can still send the event.
+      view
+      |> with_target("#tests-list-tab-mocks_spies")
+      |> render_click("update_assertion", %{
+        "assertion-id" => "assert-1",
+        "actual" => "posted-value"
+      })
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message:
+          "The observed value was redacted before it was stored. Edit the assertion by hand."
+      })
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: Alternera.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"id" => "assert-1", "value" => "old-value"}] =
+               reloaded.assertions["assertions"]
     end
 
     test "a failure still failing against the current config says so", %{

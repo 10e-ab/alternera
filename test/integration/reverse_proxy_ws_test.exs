@@ -28,6 +28,7 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
   import Alternera.TestHelpers
 
   alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Testing.TestMatcher
   alias Alternera.TrafficRepo
 
   @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -490,6 +491,144 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
         end,
         timeout: 10_000
       )
+    end
+  end
+
+  # The whole door in front of the upgrade: the lists apply to what is
+  # stored, never to what the upstream gets.
+  describe "the handshake's credentials under the tenant's redaction" do
+    setup ctx do
+      tenant =
+        Alternera.SecureIngressTestHelpers.set_tenant!(ctx.tenant, %{
+          redaction_enabled: true,
+          redact_headers: ["authorization", "x-api-key"],
+          redact_query_params: ["token"]
+        })
+
+      %{tenant: tenant}
+    end
+
+    test "are not stored for a handshake through the reverse door", ctx do
+      {:ok, sock} =
+        :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+      assert_handshake_stored_redacted(ctx, sock, "/ws/redacted", ctx.host, "")
+    end
+
+    test "are not stored for a handshake through the forward door", ctx do
+      %{port: port} = Alternera.SecureIngressTestHelpers.start_forward_proxy!()
+      client = create_client(ctx.tenant)
+      auth = Base.encode64("#{client.username}:#{client.__metadata__[:plaintext_password]}")
+
+      {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 5_000)
+      origin = "127.0.0.1:#{ctx.upstream.port}"
+
+      assert_handshake_stored_redacted(
+        ctx,
+        sock,
+        "http://#{origin}/ws/redacted",
+        origin,
+        "Proxy-Authorization: Basic #{auth}\r\n"
+      )
+    end
+
+    defp assert_handshake_stored_redacted(ctx, sock, target, host, extra) do
+      spy = create_handshake_spy(ctx.tenant)
+
+      :ok =
+        :gen_tcp.send(
+          sock,
+          "GET #{target}?token=query-secret&room=1 HTTP/1.1\r\n" <>
+            "Host: #{host}\r\n" <>
+            extra <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Authorization: Bearer header-secret\r\n" <>
+            "X-Api-Key: header-secret\r\n" <>
+            "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+
+      {:ok, answer, _buf} = read_head_keep_rest(sock, 5_000)
+      assert answer =~ "HTTP/1.1 101"
+
+      assert_receive {:upstream_ws_head, head}, 5_000
+      assert head_values(head, "authorization") == ["Bearer header-secret"]
+      assert head =~ "token=query-secret"
+      :gen_tcp.close(sock)
+
+      redacted = Alternera.DataRedactor.redacted_value()
+      tenant_id = [Ecto.UUID.dump!(ctx.tenant.id)]
+
+      assert_eventually(fn ->
+        assert [[headers, query]] =
+                 ws_query(
+                   "SELECT request_headers, query_params FROM http_exchanges " <>
+                     "WHERE tenant_id = $1 AND status_code = 101",
+                   tenant_id
+                 )
+
+        assert headers["authorization"] == redacted
+        assert headers["x-api-key"] == redacted
+        assert query == %{"token" => redacted, "room" => "1"}
+
+        assert [[^query]] =
+                 ws_query(
+                   "SELECT query_params FROM websocket_sessions WHERE tenant_id = $1",
+                   tenant_id
+                 )
+
+        # A spy that matched the handshake keeps a record of its own.
+        assert [["success", snapshot, results]] =
+                 ws_query(
+                   "SELECT execution_result, request_snapshot, assertion_results " <>
+                     "FROM test_executions WHERE test_id = $1",
+                   [Ecto.UUID.dump!(spy.id)]
+                 )
+
+        assert snapshot["query_string"] == "token=#{redacted}&room=1"
+        refute inspect([snapshot, results], limit: :infinity) =~ "-secret"
+      end)
+    end
+
+    defp create_handshake_spy(tenant) do
+      spy =
+        Alternera.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "spy on the handshake",
+          type: :spy,
+          enabled: true,
+          priority: 100,
+          status_code: 200,
+          conditions: %{
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/ws/redacted",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          assertions: %{
+            "combinator" => "and",
+            "groups" => [],
+            "assertions" => [
+              %{
+                "id" => "token",
+                "type" => "request_query",
+                "param_name" => "token",
+                "operator" => "equals",
+                "value" => "query-secret"
+              }
+            ]
+          }
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+      :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+      on_exit(fn -> TestMatcher.invalidate_for_tenant(tenant.id) end)
+      spy
     end
   end
 

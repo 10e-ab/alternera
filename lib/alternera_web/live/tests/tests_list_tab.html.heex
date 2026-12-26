@@ -799,12 +799,7 @@
       <button
         :if={
           @failure_queue != [] and @selected_execution != nil and
-            acceptable_assertions(@selected_execution) != [] and
-            not failure_review_resolved?(
-              @selected_execution,
-              @resolved_assertions,
-              @assertion_states
-            )
+            open_assertions(@selected_execution, @resolved_assertions, @assertion_states) != []
         }
         type="button"
         phx-click="accept_all_assertions"

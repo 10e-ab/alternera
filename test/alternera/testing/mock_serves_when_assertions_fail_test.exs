@@ -133,6 +133,52 @@ defmodule Alternera.Testing.MockServesWhenAssertionsFailTest do
     assert failed["expected"] =~ "11:50:50"
   end
 
+  test "a mismatched header's value is not written to the log", ctx do
+    mock = %{
+      id: ctx.test_id,
+      name: "GET /whoami",
+      type: :mock,
+      status_code: 200,
+      response_headers: %{},
+      response_text_body: "{}",
+      assertions: %{
+        "request" => %{
+          "combinator" => "and",
+          "enabled" => true,
+          "groups" => [],
+          "not" => false,
+          "assertions" => [
+            %{
+              "id" => "session",
+              "type" => "request_header",
+              "operator" => "equals",
+              "header_name" => "x-session",
+              "enabled" => true,
+              "value" => "expected-secret"
+            }
+          ]
+        }
+      }
+    }
+
+    {result, log} =
+      execute_mock_logging(
+        mock,
+        %{
+          method: "GET",
+          url: "https://api.example.com/whoami",
+          headers: %{"x-session" => "sent-secret"},
+          body: nil
+        },
+        ctx.tenant_id
+      )
+
+    assert {:ok, _response} = result
+    assert log =~ "Mock request assertions failed"
+    refute log =~ "expected-secret"
+    refute log =~ "sent-secret"
+  end
+
   test "a matching body serves the mock with no assertion failure", ctx do
     body = ~s({"created_by":"ERPCONNECT"})
 

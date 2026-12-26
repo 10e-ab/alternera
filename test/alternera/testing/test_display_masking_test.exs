@@ -12,6 +12,8 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
 
   alias Alternera.DataMasker
   alias Alternera.SettingsCache
+  alias Alternera.Testing.AssertionHelpers
+  alias Alternera.Testing.Assertions.Evaluator
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.TestExecution
@@ -149,6 +151,115 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
     refute reason =~ @card
     assert reason =~ "1 failed"
     assert TestDisplayMasking.failure_reason(execution, :unmasked) == execution.failure_reason
+  end
+
+  describe "a header or parameter that should not have been there" do
+    # The result as `Assertions.Evaluator` stores it: what was found is in
+    # the reason and nowhere else.
+    setup do
+      reason = "Header '#{@header}' should not be present but has value: #{@observed}"
+
+      result =
+        "a-1"
+        |> header_result(%{"operator" => "absent", "reason" => reason})
+        |> Map.drop(["expected", "actual"])
+
+      %{result: result, reason: reason}
+    end
+
+    test "is masked in the result and in the execution's failure reason", ctx do
+      execution = %{
+        test: %{assertions: assertions(@header)},
+        failure_reason: "1 failed: " <> ctx.reason,
+        assertion_results: [ctx.result]
+      }
+
+      masked = "Header '#{@header}' should not be present but has value: #{@mask}"
+
+      assert [%{"reason" => ^masked}] =
+               TestDisplayMasking.assertion_results(execution, ctx.scope)
+
+      assert TestDisplayMasking.failure_reason(execution, ctx.scope) == "1 failed: " <> masked
+    end
+
+    test "is shown when the tenant does not mask it", ctx do
+      execution = %{
+        test: %{assertions: assertions("Accept")},
+        failure_reason: ctx.reason,
+        assertion_results: [ctx.result]
+      }
+
+      assert TestDisplayMasking.assertion_results(execution, ctx.scope) == [ctx.result]
+      assert TestDisplayMasking.failure_reason(execution, ctx.scope) == ctx.reason
+    end
+  end
+
+  # Over the real assertion modules, so a text one words anew fails here. The
+  # value has a quote and the end of a text without one.
+  test "no failed header or query assertion's text shows what was observed", %{scope: scope} do
+    observed = "it's-SEKRIT is absent"
+    request = %{headers: %{@header => observed}, query_params: %{"token" => observed}}
+    response = %{status_code: 200, headers: %{@header => observed}}
+
+    assertions =
+      for {type, name_key, name} <- [
+            {"request_header", "header_name", @header},
+            {"request_query", "param_name", "token"},
+            {"response_header", "header_name", @header}
+          ],
+          {operator, value} <- [
+            {"equals", "want"},
+            {"contains", "want"},
+            {"matches_regex", "^want"},
+            {"matches_regex", "SEKRIT("},
+            {"not_exists", nil}
+          ],
+          not (type == "request_query" and operator == "matches_regex") do
+        %{
+          "id" => "#{type}-#{operator}-#{byte_size(value || "")}",
+          "type" => type,
+          name_key => name,
+          "operator" => operator,
+          "value" => value
+        }
+      end
+
+    {_status, results} =
+      Evaluator.evaluate(
+        %{"combinator" => "and", "groups" => [], "assertions" => assertions},
+        request,
+        response,
+        []
+      )
+
+    failed = AssertionHelpers.flatten_assertion_results(results)
+    assert length(failed) == length(assertions)
+    assert Enum.count(failed, &(&1.reason =~ observed)) >= 8
+
+    execution = %{
+      test: %{assertions: %{"assertions" => assertions}},
+      failure_reason: Enum.map_join(failed, "; ", & &1.reason),
+      assertion_results: results
+    }
+
+    shown = TestDisplayMasking.assertion_results(execution, scope)
+    refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ "SEKRIT"
+    refute TestDisplayMasking.failure_reason(execution, scope) =~ "SEKRIT"
+  end
+
+  test "snapshot/2 masks a query string kept on its own", %{scope: scope} do
+    for {query, shown} <- [
+          {"token=tok-SEKRIT&page=2", "token=#{@mask}&page=2"},
+          {"page=2", "page=2"},
+          {"", ""},
+          {nil, nil}
+        ] do
+      assert TestDisplayMasking.snapshot(%{"query_string" => query}, scope) ==
+               %{"query_string" => shown}
+
+      assert TestDisplayMasking.snapshot(%{query_string: query}, scope) ==
+               %{query_string: shown}
+    end
   end
 
   test "snapshot/2 masks headers, the body and the query string", %{scope: scope} do

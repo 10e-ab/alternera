@@ -9,11 +9,13 @@ defmodule Alternera.Testing.ProbeExecutor do
   require Logger
 
   alias Alternera.BodyStorage
+  alias Alternera.DataRedactor
   alias Alternera.Proxy.InternalHttpClient
   alias Alternera.Testing.Assertions.Evaluator
   alias Alternera.Testing.AssertionSchemas
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthTokenCache
+  alias Alternera.Testing.ExecutionScopeRedaction
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestExecution
   alias Alternera.Testing.TestExecutor
@@ -98,8 +100,10 @@ defmodule Alternera.Testing.ProbeExecutor do
          scenario_execution_id,
          timeout
        ) do
+    # The URL as written: the substituted one can hold a secret variable.
     Logger.info(
-      "[ProbeExecutor] Executing probe test #{original_test.id} (#{original_test.name}) to #{substituted_test.target_url}"
+      "[ProbeExecutor] Executing probe test #{original_test.id} (#{original_test.name}) to " <>
+        DataRedactor.redact_url_query(original_test.target_url, tenant_id)
     )
 
     # One trace for the probe and the token fetch it may need, so the two
@@ -338,30 +342,37 @@ defmodule Alternera.Testing.ProbeExecutor do
       response_time_us: 0
     }
 
-    # Build response snapshot for debugging
-    response_snapshot = %{
-      status_code: response.status,
-      headers: headers,
-      body_preview: truncate_body(response.body, 1000)
-    }
-
     # Evaluate assertions if any (with variable substitution)
     # Probes assert like any other test, so the tenant's global ignore paths
     # apply here too.
     # Registry schemas as live traffic reads them (`AssertionSchemas`).
     assertions = AssertionSchemas.resolve(test.assertions, tenant_id, :live)
 
-    case Evaluator.evaluate(assertions, %{}, response_map,
-           variables: variables,
-           global_ignore_fields: TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
-         ) do
-      {:success, details} ->
-        {:success, details, nil, response_snapshot}
+    {result, details} =
+      Evaluator.evaluate(assertions, %{}, response_map,
+        variables: variables,
+        global_ignore_fields: TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
+      )
 
-      {:failure, details} ->
-        failure_reason = build_failure_reason(details)
-        {:failure, details, failure_reason, response_snapshot}
-    end
+    # Judged on the real response; the execution, the failure reason and a
+    # scenario's step, which is built from the execution, keep what the
+    # tenant's redaction leaves.
+    {details, headers, body} =
+      ExecutionScopeRedaction.probe_response(
+        details,
+        headers,
+        response.body,
+        DataRedactor.scope(tenant_id)
+      )
+
+    response_snapshot = %{
+      status_code: response.status,
+      headers: headers,
+      body_preview: truncate_body(body, 1000)
+    }
+
+    failure_reason = if result == :failure, do: build_failure_reason(details)
+    {result, details, failure_reason, response_snapshot}
   end
 
   defp truncate_body(body, max_length) when is_binary(body) do

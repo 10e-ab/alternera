@@ -4328,7 +4328,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     do: Map.get(pending_meta_for(state, sid), :auth_info) || Map.get(state, :auth_info)
 
   # The same, for the stream whose exchange id is `record_id`
-  # (`put_stream_secrets/3` finds its stream the same way); the connection's
+  # (`put_stream_metadata/3` finds its stream the same way); the connection's
   # for a request no stream holds that id for.
   defp record_auth_info(state, record_id) when is_binary(record_id) do
     case Enum.find(Map.values(Map.get(state, :pending_meta, %{})), &(&1.record_id == record_id)) do
@@ -7353,7 +7353,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     |> Map.put(:body, body)
     |> Map.put(:id, exchange_record_id)
     |> Map.put(:auth_info, record_auth_info(state, exchange_record_id))
-    |> put_stream_secrets(state, exchange_record_id)
+    |> put_stream_metadata(state, exchange_record_id)
   end
 
   # The parts of the stream's exchange a step left a stamped secret
@@ -7361,15 +7361,20 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # a test is matched against the request without searching it for one
   # when none does (`WireSecrets.unstamp_request/1`). A request no stream
   # holds that id for (`run_test_executor/4`'s own) says nothing, and is
-  # searched.
-  defp put_stream_secrets(request, state, record_id) when is_binary(record_id) do
+  # searched. With them, what the stream's matched Configuration steps add
+  # to the redaction, for the execution a mock records of the request
+  # (`TestExecutor`).
+  defp put_stream_metadata(request, state, record_id) when is_binary(record_id) do
     case Enum.find(Map.values(Map.get(state, :pending_meta, %{})), &(&1.record_id == record_id)) do
-      %{metadata: %ExchangeMetadata{secrets: secrets}} -> Map.put(request, :secrets, secrets)
-      _none -> request
+      %{metadata: %ExchangeMetadata{secrets: secrets, directives: directives}} ->
+        Map.merge(request, %{secrets: secrets, directives: directives})
+
+      _none ->
+        request
     end
   end
 
-  defp put_stream_secrets(request, _state, _record_id), do: request
+  defp put_stream_metadata(request, _state, _record_id), do: request
 
   # Finish a match `match_before_dispatch/3` already made. The lookup it
   # measured is handed back so the hot-path matching telemetry (and the

@@ -7,6 +7,7 @@ defmodule Alternera.Testing.TestExecutor do
   require Logger
   alias Alternera.BodyStorage
   alias Alternera.Compression
+  alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.Response
@@ -788,6 +789,11 @@ defmodule Alternera.Testing.TestExecutor do
       {true, :error, []}
   end
 
+  # A reason quotes the value it compared, and no redaction list reaches a log
+  # file, so it is logged only for the types that compare nothing a client or
+  # an upstream could put a secret in.
+  @logged_reason_types ~w(group status_code response_time request_method)
+
   # The assertions ran on the real request. What leaves the evaluation — the
   # failure log lines, the mock's metadata, the execution row — carries
   # verdicts only when the request is one that carries credentials: a failing
@@ -801,15 +807,23 @@ defmodule Alternera.Testing.TestExecutor do
   end
 
   # `reason` is whatever the assertion evaluator returned: a string for simple
-  # comparisons, a MAP (reason/actual/expected) for JSON body diffs. Interpolating
-  # it directly raised `Protocol.UndefinedError` on the map shape, so every field
-  # goes through `inspect/1` and `Map.get/2` — a log line must never be the thing
-  # that breaks mock serving.
+  # comparisons, a MAP (reason/actual/expected) for JSON body diffs — either can
+  # quote what a client or upstream sent. So the reason is logged only for the
+  # types that never compare such a value (`@logged_reason_types`, shared with
+  # the spy's own log line), by `inspect/1` and `Map.get/2`, since a log line
+  # must never be the thing that breaks mock serving.
   defp log_failed_assertion({:failed, details}) when is_map(details) do
+    type = Map.get(details, :type) || Map.get(details, :assertion_type)
+    id = Map.get(details, :assertion_id) || get_in(details, [:config, "id"])
+
+    said =
+      if to_string(type) in @logged_reason_types,
+        do: inspect(Map.get(details, :reason)),
+        else: id && "(assertion #{id})"
+
     Logger.warning(
-      "[TestExecutor] Failed assertion - type: #{inspect(Map.get(details, :type))}, " <>
-        "operator: #{inspect(Map.get(details, :operator))}, " <>
-        "reason: #{inspect(Map.get(details, :reason))}"
+      "[TestExecutor] Failed assertion - type: #{inspect(type)}, " <>
+        "operator: #{inspect(Map.get(details, :operator))}, reason: #{said}"
     )
   end
 
@@ -1216,12 +1230,6 @@ defmodule Alternera.Testing.TestExecutor do
           "[TestExecutor] Assertion test FAILED: #{test.name || test.id} " <>
             "(#{evaluation_duration}µs) - #{summarize_assertion_failures(assertion_results)}"
         )
-
-        # The full tree, bodies and all, stays available where it is free: the
-        # `test_executions` row the UI renders, and :debug for a local session.
-        Logger.debug(fn ->
-          "[TestExecutor] Assertion results: #{inspect(assertion_results, pretty: true)}"
-        end)
     end
 
     # Return the results - caller should record asynchronously
@@ -1326,9 +1334,14 @@ defmodule Alternera.Testing.TestExecutor do
   defp format_failure(assertion) do
     type = assertion_value(assertion, :assertion_type) || assertion_value(assertion, :type)
     operator = assertion_value(assertion, :operator)
-    reason = assertion_value(assertion, :reason) || assertion_value(assertion, :details)
+    id = assertion_value(assertion, :assertion_id)
 
-    [type, operator, reason]
+    said =
+      if to_string(type) in @logged_reason_types,
+        do: assertion_value(assertion, :reason) || assertion_value(assertion, :details),
+        else: id && "(assertion #{id})"
+
+    [type, operator, said]
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.map_join(" ", &truncate_logged_value/1)
   end
@@ -1404,6 +1417,9 @@ defmodule Alternera.Testing.TestExecutor do
         request_snapshot: request_snapshot,
         response_snapshot: response_snapshot
       }
+
+      # Once, for the row and the broadcast.
+      execution_data = TestExecutionRecorder.redact(execution_data)
 
       case TestExecutionRecorder.create(execution_data) do
         {:ok, execution_id} ->
@@ -1756,7 +1772,8 @@ defmodule Alternera.Testing.TestExecutor do
       execution_result: determine_execution_result(result),
       matching_duration_us: matching_duration,
       execution_duration_us: execution_duration,
-      request_snapshot: build_request_snapshot(request)
+      request_snapshot: build_request_snapshot(request),
+      redaction: redaction_scope(request, tenant_id)
     }
 
     # Add response snapshot for mock tests
@@ -1776,6 +1793,9 @@ defmodule Alternera.Testing.TestExecutor do
         _ ->
           execution_data
       end
+
+    # Once, for the row and the broadcast, and not in the buffer's process.
+    execution_data = TestExecutionRecorder.redact(execution_data)
 
     # Broadcast callback invoked after bulk insert completes
     broadcast_fn = fn record_id, exec_data ->
@@ -1811,6 +1831,12 @@ defmodule Alternera.Testing.TestExecutor do
       _ -> :error
     end
   end
+
+  # What the exchange's own row is redacted by: the tenant's lists and, as
+  # the codec put them on the request (`directives`), those of the matched
+  # Configuration steps.
+  defp redaction_scope(request, tenant_id),
+    do: DataRedactor.scope(tenant_id, request[:directives] || %{})
 
   # Create a TestExecution record for mock tests with request assertions
   defp create_mock_test_execution(
@@ -1853,8 +1879,12 @@ defmodule Alternera.Testing.TestExecutor do
       request_snapshot: build_request_snapshot(request),
       # Built here rather than by the caller so the (common) 0-assertion mock,
       # which never reaches this function, never pays for it.
-      response_snapshot: build_response_snapshot(test, tenant_id)
+      response_snapshot: build_response_snapshot(test, tenant_id),
+      redaction: redaction_scope(request, tenant_id)
     }
+
+    # Once, for the row and the broadcast.
+    execution_data = TestExecutionRecorder.redact(execution_data)
 
     # Runs inline on the connection process, and this execution_id is folded
     # into the mock response the client is waiting for. Same rule as

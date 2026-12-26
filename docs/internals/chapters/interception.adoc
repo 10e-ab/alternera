@@ -12874,7 +12874,17 @@ recorded header of the same name.
 A *probe* is a test the proxy runs itself. `ProbeExecutor` sends the
 request through the proxy's own port, authenticating with a single-use
 internal token (<<inbound-lifecycle>>), so the probe is recorded like any
-client request and can hit mocks. A *scenario* (`ScenarioExecutor`)
+client request and can hit mocks. The probe's own `test_executions` row is
+written by `ProbeExecutor`, not `TestExecutionRecorder`: it holds the
+response's status, headers and first 1,000 characters of body, and the
+assertion results. The assertions are evaluated on the real response, then
+`ExecutionScopeRedaction.probe_response/4` applies the tenant's lists,
+to the whole body before it is cut, and the failure reason is built from
+what is left. A scenario's step takes its response fields from that row,
+but its request fields (target URL, headers, query, body) from the test's
+own configuration, as the test itself stores them: those are not
+redacted, since they are what a user wrote, not what traffic carried. A
+Configuration step's lists do not reach the response fields either. A *scenario* (`ScenarioExecutor`)
 sequences steps: enable mocks, run probes, verify that spies fired, wait,
 and always disable what it enabled. Both can run manually, on a cron
 schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
@@ -12946,6 +12956,45 @@ real bytes; the results are also redacted where they are evaluated, so
 the failure log and the `alternera-test-failure-reason` header carry
 no value either. On the spy path the mark rides on the map `execute_spy/3`
 returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
+
+The same two functions then apply the exchange's own redaction, through
+`Testing.ExecutionScopeRedaction.execution/2`: a spy's execution arrives
+with the exchange's `DataRedactor.Scope` (`redaction`, taken off before the
+insert), and so does a mock's: both codecs put the matched Configuration
+steps' directives on the request a test is matched against (`directives`,
+from `ExchangeMetadata`), and `TestExecutor` builds the scope from them. An
+execution without a scope, a probe's among them, gets the tenant's lists
+alone. It redacts
+
+* the request snapshot: the listed parameters of its query string, its
+  headers, and its body by the patterns. The snapshot keeps the first
+  10,000 characters of a body, and a cut may split a secret, so under body
+  patterns a cut body is replaced whole;
+* an assertion on a listed header or query parameter: its values, and any
+  text other than the fixed ones that say the name was present or missing;
+* an assertion on a body the patterns find something in, or on one the row
+  has no whole copy of to check: a whole body goes through the patterns,
+  and a JSONPath value, a schema's errors or a quoted part is replaced,
+  since the patterns are written for whole bodies;
+* the query of a request URL, and the values of a matched condition by the
+  same rules.
+
+Verdicts are untouched, and so are the `alternera-test-*` headers sent to
+the client. A mock's response snapshot is the test's stored answer and
+stays. The message of a crashed evaluation is withheld, since it can quote
+a value. It is done once per execution (`TestExecutionRecorder.redact/1`),
+before an execution goes to a buffer, whose process must not run body
+patterns.
+
+The warning a failing spy or mock logs names each failed assertion by type,
+operator and id. It adds the reason, which quotes the compared value, only
+for a status code, a response time, a request method and a group: no
+redaction list reaches a log file.
+
+An observed value that holds a redaction marker cannot be accepted into the
+test, one by one, by "Accept all" or by the MCP review tools
+(`Review.Assertions.acceptable/1`), and is not re-checked against the test
+as it is now: either would judge the marker.
 
 `CredentialRedaction` rewrites a form or JSON body field by field,
 replacing the credential fields (nested ones too, in JSON) with the
