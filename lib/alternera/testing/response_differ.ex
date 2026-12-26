@@ -56,6 +56,19 @@ defmodule Alternera.Testing.ResponseDiffer do
     "alternera-trace"
   ]
 
+  @doc "The headers left out of a diff because their values change by themselves, lower case."
+  @spec volatile_headers() :: [String.t()]
+  def volatile_headers, do: @volatile_headers
+
+  @doc """
+  Whether a response diff leaves out the header `lower` (a lower-case
+  name): it starts with one of `volatile_headers/0`, so `x-cache` takes
+  `x-cache-hits` with it and `server` takes `server-timing`.
+  """
+  @spec volatile_header?(String.t()) :: boolean()
+  def volatile_header?(lower) when is_binary(lower),
+    do: Enum.any?(@volatile_headers, &String.starts_with?(lower, &1))
+
   @doc """
   Generates a complete diff between a test and an exchange.
 
@@ -631,10 +644,7 @@ defmodule Alternera.Testing.ResponseDiffer do
     |> Enum.reject(fn {key, _value} ->
       key_lower = String.downcase(to_string(key))
 
-      ControlHeaders.control?(key_lower) or
-        Enum.any?(@volatile_headers, fn excluded ->
-          String.starts_with?(key_lower, excluded)
-        end)
+      ControlHeaders.control?(key_lower) or volatile_header?(key_lower)
     end)
     |> Map.new()
   end

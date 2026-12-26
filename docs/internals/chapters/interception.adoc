@@ -13244,3 +13244,59 @@ review. `ignore_stub_change/4` writes the rule to the pipeline test, as
 `PipelineTests.pending_updates/2`, `update_counts/2` and
 `update_ignorable/4` are the review's queue, the **Update** badge and
 what **Ignore this field** offers.
+
+=== Comparing two flows
+
+A *flow* is one inbound exchange and the backend calls made for it.
+`Testing.FlowDiff.diff/3` takes two of them and lists what differs. It is
+the comparison a move from another integration platform needs (the old
+platform's recorded flow against the new pipeline's), but nothing in it
+knows what produced a flow. No screen, API or worker calls it yet, and it
+reads nothing from the database: the flows come in as maps of exchanges,
+and only a body kept in a file is read, through `Proxy.RecordedBody` and
+`Proxy.RewrittenBodies`. A flow marked `ambiguous?`, or not `complete?`,
+is refused as not comparable before anything is read.
+
+`Testing.CallPairing` decides which call answers to which. Position is a
+poor guide, since one call left out would shift every pair after it, so
+calls are paired by content: first those with the same method, URL (query
+parameters in any order) and body (JSON keys in any order), then, of those
+left, the ones with the same method, host and path, closest first.
+Closeness is the share of query parameters and body fields two calls have
+in common, over at most 1000 of them per call. The number in
+`ALTERNERA-MIGRATION-SEQ` only decides between calls that are otherwise
+equal, and the order does when there is none: parallel calls can share a
+number. A call without a counterpart is missing or extra. Headers take no
+part.
+
+`Testing.RequestDiffer` compares the two requests of a pair as their
+sender sent them, before a pipeline changed the head
+(`OriginalRequest.head_of_exchange/1`). It leaves out the headers that
+differ between any two platforms: `alternera-*`, `traceparent` and
+`tracestate`, those of one connection, the correlation header the caller
+names, and `ResponseDiffer.volatile_headers/0`. A response diff takes the
+last as prefixes (`server` covers `server-timing`); requests match them
+whole, because `age` as a prefix would hide a missing `agent-id`.
+
+`Testing.MessageDiffer` compares headers and bodies for both the requests
+and the answer. JSON gives one difference per field, with array items
+lined up so that an inserted item does not shift the rest; any other body,
+XML included, is one difference with `ResponseDiffer`'s line diff. The
+answer keeps the staleness rule for statuses: two that the ignore rules do
+not call one outcome are the only difference reported. Its body is the one
+the client got, a pipeline's rewrite included.
+
+Each difference (`Testing.Difference`) has a key without values, with ids
+in the path and array indexes replaced, such as
+`GET crm.internal/customers/{}|query|v|changed`, so that a difference seen
+in many flows can be counted once. Differences the ignore rules cover stay
+in the list, marked `ignored?`, and do not count.
+
+The result is `:same`, `:different` or `:not_comparable`. A body cut at
+recording, a value redaction replaced (also when both sides hold the
+marker) and an answer that did not reach the client whole are *gaps*, not
+differences. A flow with a gap is never `:same`: it is `:different` when
+something else is known to differ, else `:not_comparable`. Calls that
+changed places are one difference of their own, except calls that
+overlapped in time in the old flow or shared a sequence number there,
+which had no order to keep.
