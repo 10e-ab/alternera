@@ -4,8 +4,8 @@ defmodule Alternera.Intakes.DraftIntoPipelineRollbackTest do
   were moved: all of it is undone.
   """
 
-  # Serial: a trigger on a shared table makes the last write fail, and adding
-  # it waits for, and holds up, every other test that writes a draft.
+  # async: false — a trigger on a shared table makes the last write fail, and
+  # adding it waits for, and holds up, every other test that writes a draft.
   use Alternera.DataCase, async: false
 
   import Alternera.SpecsFixtures

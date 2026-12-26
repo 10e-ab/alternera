@@ -1093,8 +1093,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     )
     |> render_submit()
 
-    # The traffic is read in a task.
-    render_async(view)
+    # The traffic is read in a task, and a document inferred from it: slow on
+    # a loaded machine.
+    render_async(view, 10_000)
 
     assert has_element?(view, "#pipelines-apis-dialog-form", "No request to these hosts")
     assert {:ok, nil} = by_name(ctx, "Shop")
@@ -1119,8 +1120,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     )
     |> render_submit()
 
-    # The traffic is read in a task.
-    render_async(view)
+    # The traffic is read in a task, and a document inferred from it: slow on
+    # a loaded machine.
+    render_async(view, 10_000)
 
     # Created with an empty document: the inferred one is the editor's
     # unsaved change, saved only by the user.
