@@ -22,8 +22,8 @@ defmodule Alternera.Conversations.Requests do
   conversation.
 
   The flow and a system that requires its yes are checked before the
-  reason is kept, and the reason is taken back should the move fail (the
-  actor may plan but not move): a reason left behind would let a later
+  reason is kept, and the reason is taken back should the move fail (one
+  too long for the move's note): a reason left behind would let a later
   plain approval through without telling anyone. Once approved, an owner
   who could not be told is logged, and the approval stands.
   """

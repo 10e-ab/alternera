@@ -136,6 +136,33 @@ defmodule Alternera.Mcp.RequestMovesTest do
     assert Exception.message(error) =~ "Sam Cole has not said yes for ERP"
   end
 
+  test "a reason saved before the move fails is taken back", ctx do
+    test = self()
+    handler = "request-moves-#{ctx.id}"
+
+    # Each write of the reason, so the test knows that it was saved first.
+    :telemetry.attach(
+      handler,
+      [:alternera, :repo, :query],
+      fn _event, _measured, %{query: query}, _config ->
+        if self() == test and query =~ ~r/^UPDATE "intakes".*"yes_waived"/s,
+          do: send(test, :reason_written)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    # The reason has no limit; the note of the move, which holds it, has.
+    reason = String.duplicate("a", 4000)
+    assert {:error, _} = move(ctx, %{to: :approved, without_yes: reason})
+
+    assert_received :reason_written
+    assert_received :reason_written
+    assert %{status: :submitted, yes_waived: nil} = request(ctx)
+    assert told(ctx) == []
+  end
+
   test "a client is linked, and a built request's brief asks nothing", ctx do
     TestHelpers.create_client(ctx.tenant, %{display_name: "Orders client"})
 
