@@ -245,11 +245,13 @@ defmodule Alternera.TenantFeatures do
 
   @doc """
   The feature `tenant_id` turned off that closes the page at `path`, or nil
-  for a page it may open.
+  for a page it may open. The path is decoded as the router decodes it, so
+  `/sp%65cs` is `/specs`.
   """
   @spec page_off(String.t() | nil, String.t()) :: id() | nil
   def page_off(tenant_id, path) when is_binary(path) do
-    with segment when is_binary(segment) <- segment(String.split(path, "/", trim: true)),
+    with segment when is_binary(segment) <-
+           path |> String.split("/", trim: true) |> Enum.map(&URI.decode/1) |> segment(),
          [first | _] = features <- Map.get(@pages, segment),
          true <- Enum.all?(features, &off?(tenant_id, &1)) do
       first

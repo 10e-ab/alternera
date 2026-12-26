@@ -10,6 +10,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
   import AlterneraWeb.McpRpc
   import Phoenix.LiveViewTest
 
+  alias Alternera.Intakes.{Intake, Types}
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
   alias AlterneraWeb.FeatureSurfaces
@@ -165,6 +166,68 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
       off(ctx.tenant, :systems)
       assert response(get(ctx.conn, document), 404) =~ "is turned off"
     end
+  end
+
+  # The plug reads the switches of the tenant the address names; that the
+  # user may read that tenant is each controller's check.
+  describe "downloads of a tenant the user is no member of" do
+    setup ctx do
+      other = create_tenant()
+      admin = create_user(%{current_tenant_id: other.id})
+
+      {:ok, types} = Types.list(other.id, admin)
+
+      {:ok, request} =
+        Ash.create(
+          Intake,
+          %{intake_type_id: hd(types).id, title: "Hidden from strangers"},
+          action: :start,
+          actor: admin,
+          tenant: other.id
+        )
+
+      Map.merge(ctx, %{other: other, admin: admin, request: request})
+    end
+
+    test "are refused, whatever the user's own tenant has on", ctx do
+      paths = [
+        "/requests/#{ctx.request.id}/markdown",
+        "/export/tests",
+        "/export/pipelines",
+        "/export/tests/#{Ash.UUID.generate()}",
+        "/resources/currencies/export.csv",
+        "/export/all",
+        "/export/settings"
+      ]
+
+      for path <- paths do
+        conn = get(ctx.conn, path <> "?tenant_id=#{ctx.other.id}")
+        # The exports send them back to /tests, the others say not found.
+        assert conn.status in [302, 404], "#{path}: #{conn.status}"
+        refute conn.resp_body =~ "Hidden from strangers"
+        assert get_resp_header(conn, "content-disposition") == []
+      end
+
+      # The request is there for one who may read it.
+      conn = get(log_in_user(build_conn(), ctx.admin), "/requests/#{ctx.request.id}/markdown")
+      assert response(conn, 200) =~ "Hidden from strangers"
+    end
+  end
+
+  test "an address written differently is the same page or download", ctx do
+    other = create_tenant()
+    create_membership(ctx.user, other, "tenant_admin")
+    off(other, :pipelines)
+
+    for path <- [
+          "/export/pipelines?tenant_id=%20#{other.id}",
+          "/export/p%69pelines?tenant_id=#{other.id}"
+        ] do
+      assert response(get(ctx.conn, path), 404) == "Pipelines is turned off for this tenant."
+    end
+
+    off(ctx.tenant, :specs)
+    assert {:error, {_kind, %{to: "/turned-off/specs"}}} = live(ctx.conn, "/sp%65cs")
   end
 
   describe "the API" do

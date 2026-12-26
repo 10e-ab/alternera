@@ -8,7 +8,7 @@ defmodule AlterneraWeb.Plugs.FeatureDownloads do
   hook, never sees; both ask `TenantFeatures.page_off/2`.
 
   The tenant is the `tenant_id` parameter or the user's current one, as the
-  controllers have it; a mock's body is always read in the current one.
+  controllers have it, which check that the user may read it; a mock's body is always read in the current one.
   """
 
   @behaviour Plug
@@ -45,11 +45,13 @@ defmodule AlterneraWeb.Plugs.FeatureDownloads do
 
   defp tenant_id(%{path_info: ["tests" | _rest]}, current), do: current
 
-  # The settings cache keys a tenant by its id in lower case.
+  # The settings cache keys a tenant by its id in lower case; the
+  # controllers' reads (`Ash.Type.UUID`) also take one with spaces around it,
+  # so this casts as they do.
   defp tenant_id(conn, current) do
-    case Ecto.UUID.cast(conn.query_params["tenant_id"]) do
-      {:ok, tenant_id} -> tenant_id
-      :error -> current
+    case Ash.Type.cast_input(Ash.Type.UUID, conn.query_params["tenant_id"], []) do
+      {:ok, tenant_id} when is_binary(tenant_id) -> tenant_id
+      _none_or_no_id -> current
     end
   end
 end
