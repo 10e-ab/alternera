@@ -196,6 +196,10 @@ or a developer may **Approve without the yes** by giving the reason: the reason 
 the request and each owner whose yes is missing is told in their
 conversation. A system set to **Nothing is built without a yes** (on its
 [page](systems.md)) takes no reason: its owner's yes is required.
+A client does both over [MCP](mcp.md): `plan_request` records yeses
+given elsewhere (`yeses`, each with its system and a note), and
+`change_request_status` to approved takes the reason as `without_yes`.
+The assistant may do neither.
 
 Link each flow to its pipeline in the **Pipeline** column on
 **Landscape** once it is built: the flow's **New** becomes **Built** and the picture draws it

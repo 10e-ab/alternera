@@ -63,11 +63,13 @@ defmodule AlterneraWeb.ApiKeyMint do
   def resolve_tenant(_user, ref) when ref in [nil, ""], do: {:ok, nil}
 
   def resolve_tenant(user, ref) when is_binary(ref) do
-    case Ecto.UUID.cast(ref) do
+    # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes a
+    # 16-character name or slug as a raw id.
+    case byte_size(ref) == 36 && Ecto.UUID.cast(ref) do
       {:ok, id} ->
         {:ok, id}
 
-      :error ->
+      _name ->
         Tenant
         |> Ash.Query.filter(slug == ^ref or name == ^ref)
         |> Ash.read(authorize?: false)

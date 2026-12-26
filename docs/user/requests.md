@@ -546,7 +546,8 @@ changes when it names one, requester, builder, dates), then the answers under th
 `## Landscape` and `## Technical details`, each with its short
 answers as `key: value` lines and its long answers as sections, then
 `## Unanswered`, the questions with no answer yet and the tab each is on,
-which an agent is told to ask about rather than guess, then the
+which an agent is told to ask about rather than guess (left out once
+the request is built or declined), then the
 systems with their parts, the flows (each with its path and whether it
 is built or planned), the data that moves, the coming changes, the
 changes since the first submit, the result and the history. It is the

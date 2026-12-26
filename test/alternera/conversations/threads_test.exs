@@ -91,6 +91,21 @@ defmodule Alternera.Conversations.ThreadsTest do
     assert said.on.title == "Orders"
   end
 
+  test "a person's name of 16 characters is not taken for an id", ctx do
+    name = "Alexandra Bergen"
+    assert byte_size(name) == 16
+    {:ok, person} = People.create(ctx.tenant.id, ctx.admin, %{name: name})
+
+    assert {:ok, message, _copy} =
+             Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+               how: :mail,
+               name: name,
+               body: "Go ahead."
+             })
+
+    assert message.author_person_id == person.id
+  end
+
   test "an applied suggestion sets the answer and keeps the message as its source", ctx do
     {:ok, message} =
       Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{

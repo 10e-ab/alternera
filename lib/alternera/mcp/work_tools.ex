@@ -31,7 +31,9 @@ defmodule Alternera.Mcp.WorkTools do
 
   require Logger
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Owners
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
@@ -367,6 +369,9 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :decisions, :string, description: "What was agreed, in prose"
 
+      argument :yeses, {:array, :map},
+        description: "Owners' yeses given elsewhere, {system, note}; not by the assistant"
+
       argument :handover, :string,
         description:
           "The hand-over message to the requester, in Markdown: put into the Build dialog's message field " <>
@@ -388,6 +393,7 @@ defmodule Alternera.Mcp.WorkTools do
 
           with {:ok, request} <- fetch_request(tenant_id, actor, args.request),
                {:ok, attrs} <- plan_attrs(request, actor, args),
+               {:ok, attrs} <- put_yeses(attrs, request, actor, args[:yeses]),
                {:ok, request} <- planned(request, actor, attrs, args[:scenarios]) do
             {:ok,
              %{
@@ -396,6 +402,7 @@ defmodule Alternera.Mcp.WorkTools do
                flows: request.flows,
                estimate: request.estimate,
                decisions: request.decisions,
+               yeses: request.yeses,
                scenario_changes: request.scenario_changes,
                handover: request.handover_draft
              }}
@@ -518,10 +525,11 @@ defmodule Alternera.Mcp.WorkTools do
   end
 
   defp fetch_pipeline(tenant_id, actor, id_or_name) do
+    # A 16-character name casts as a raw id: only 36 characters are one.
     filter =
-      case Ecto.UUID.cast(id_or_name) do
+      case byte_size(id_or_name) == 36 && Ecto.UUID.cast(id_or_name) do
         {:ok, id} -> [id: id]
-        :error -> [name: id_or_name]
+        _name -> [name: id_or_name]
       end
 
     case Ash.read(Ash.Query.filter_input(Alternera.Pipelines.Pipeline, filter),
@@ -670,6 +678,52 @@ defmodule Alternera.Mcp.WorkTools do
     |> put(:decisions, args[:decisions])
     |> put(:handover_draft, args[:handover])
   end
+
+  # The yeses go into the plan's one update. A person records them: the
+  # assistant may not say someone agreed.
+  defp put_yeses(attrs, _request, _actor, given) when given in [nil, []], do: {:ok, attrs}
+
+  defp put_yeses(attrs, request, actor, given) do
+    with :ok <- by_a_person(actor),
+         {:ok, notes} <- yes_notes(request.tenant_id, actor, given),
+         {:ok, yeses} <- Owners.with_yeses(request, actor, notes) do
+      {:ok, Map.put(attrs, :yeses, yeses)}
+    end
+  end
+
+  defp by_a_person(actor) do
+    if match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor)) do
+      Logger.warning("[Assistant] refused: may not record an owner's yes")
+      {:error, "the assistant may not record an owner's yes: ask a person to"}
+    else
+      :ok
+    end
+  end
+
+  # `%{system id => note}` from `[{system, note}]`.
+  defp yes_notes(tenant_id, actor, given) do
+    Enum.reduce_while(given, {:ok, %{}}, fn yes, {:ok, notes} ->
+      yes = stringify(yes)
+
+      case yes_system(tenant_id, actor, yes["system"]) do
+        # Two for one system: the later would silently replace the earlier.
+        {:ok, %{id: id, name: name}} when is_map_key(notes, id) ->
+          {:halt, {:error, "#{name} is named twice in yeses: give one yes per system"}}
+
+        {:ok, system} ->
+          {:cont, {:ok, Map.put(notes, system.id, yes["note"])}}
+
+        {:error, error} ->
+          {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp yes_system(tenant_id, actor, system) when is_binary(system) and system != "",
+    do: maybe_system(tenant_id, actor, system)
+
+  defp yes_system(_tenant_id, _actor, _system),
+    do: {:error, "each yes names its system, by key or id"}
 
   defp stringify(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
 

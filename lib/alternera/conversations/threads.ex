@@ -322,7 +322,7 @@ defmodule Alternera.Conversations.Threads do
 
       # An id names someone in People; one that names nobody is refused
       # rather than kept as the author's name.
-      if person == nil and match?({:ok, _}, Ecto.UUID.cast(name)),
+      if person == nil and match?({:ok, _}, person_id(name)),
         do: {:error, "No one in People has the id #{name}"},
         else: write_down(tenant_id, actor, subject, attrs, person, opts)
     end
@@ -377,11 +377,16 @@ defmodule Alternera.Conversations.Threads do
   # is never added as a name; anything else is matched case aside, and
   # added when the actor may.
   defp person_named(tenant_id, actor, name) do
-    case Ecto.UUID.cast(name) do
+    case person_id(name) do
       {:ok, id} -> person_by(tenant_id, actor, :id, id)
       :error -> person_named_by_text(tenant_id, actor, name)
     end
   end
+
+  # Only a 36-character text is an id: `Ecto.UUID.cast/1` also takes a
+  # 16-character name as a raw id.
+  defp person_id(name) when byte_size(name) == 36, do: Ecto.UUID.cast(name)
+  defp person_id(_name), do: :error
 
   defp person_named_by_text(tenant_id, actor, name) do
     # An address, or a name that holds an @ (a team called "ops@home").

@@ -58,7 +58,7 @@ defmodule Alternera.Intakes.Markdown do
       description(intake),
       facts(intake),
       answers(shown, intake.answers, removed),
-      unanswered(shown, intake.answers),
+      unanswered(intake, shown),
       systems(intake, names),
       flows(intake, names),
       data_rows(intake),
@@ -200,7 +200,10 @@ defmodule Alternera.Intakes.Markdown do
     |> Enum.join("\n")
   end
 
-  defp unanswered(shown, answers) do
+  # A request that is built or declined has nothing left to ask about.
+  defp unanswered(%{status: status}, _shown) when status in [:built, :declined], do: nil
+
+  defp unanswered(%{answers: answers}, shown) do
     rows =
       for field <- shown, Map.get(answers, field["key"]) in [nil, "", []] do
         required = if field["required"], do: " (required)", else: ""
@@ -238,15 +241,23 @@ defmodule Alternera.Intakes.Markdown do
 
     "## Flows\n\n" <>
       Enum.map_join(flows, "", fn flow ->
-        starts = if flow["starts_when"], do: "When #{escape(flow["starts_when"])}: ", else: ""
+        starts = starts_when(flow["starts_when"])
         does = if flow["does"], do: " " <> escape(flow["does"]), else: ""
         state = if FlowPath.built?(flow), do: "built", else: "planned"
         path = escape(FlowPath.path_words(flow, systems))
-        "- #{starts}**#{escape(flow["name"])}** (#{path}; #{state}).#{does}\n"
+        "- **#{escape(flow["name"])}** (#{path}; #{state}).#{starts}#{does}\n"
       end)
   end
 
   defp flows(_intake, _names), do: nil
+
+  # Its own words after a label: "When An order is paid:" read badly.
+  defp starts_when(text) do
+    case text |> to_string() |> String.trim() |> String.trim_trailing(".") do
+      "" -> ""
+      text -> " Starts when: #{escape(text)}."
+    end
+  end
 
   defp data_rows(%{data_rows: [_ | _] = rows}) do
     "## Data that moves\n\n| What | From | To | Sensitivity | Note |\n|---|---|---|---|---|\n" <>
