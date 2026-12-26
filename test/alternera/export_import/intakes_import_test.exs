@@ -236,6 +236,62 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert again.requests.unchanged == 1, inspect(again.requests)
   end
 
+  test "drafts of one title each land on their own request, import after import", ctx do
+    purposes = ["First", "Second", "Third"]
+
+    for purpose <- purposes do
+      {:ok, _draft} =
+        Submissions.start(ctx.source.id, ctx.requester, ctx.type.id, "New request", %{
+          "purpose" => purpose
+        })
+    end
+
+    drafts = fn tenant, admin ->
+      {:ok, listed} = Submissions.list(tenant.id, admin, %{})
+
+      for %{title: "New request", id: id} <- listed do
+        {:ok, intake} = Submissions.get(tenant.id, admin, id)
+        intake
+      end
+    end
+
+    zip = export!(ctx.source, requests: true)
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.requests.created == 4, inspect(results.requests)
+
+    # The same file again: each draft is found, none is written on another.
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, mode: :update_existing)
+    assert preview.summary.requests == %{create: 0, update: 0, skip: 4}
+
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.requests.errors == []
+    assert %{created: 0, updated: 0, unchanged: 4, failed: 0} = results.requests
+
+    assert ctx.target
+           |> drafts.(ctx.target_admin)
+           |> Enum.map(& &1.answers["purpose"])
+           |> Enum.sort() ==
+             purposes
+
+    # One draft changes at the source: that one alone is updated here.
+    second =
+      ctx.source |> drafts.(ctx.source_admin) |> Enum.find(&(&1.answers["purpose"] == "Second"))
+
+    {:ok, _} =
+      Submissions.save(second, ctx.requester, %{answers: %{"purpose" => "Second, changed"}})
+
+    zip = export!(ctx.source, requests: true)
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert results.requests.errors == []
+    assert %{created: 0, updated: 1, unchanged: 3, failed: 0} = results.requests
+
+    assert ctx.target
+           |> drafts.(ctx.target_admin)
+           |> Enum.map(& &1.answers["purpose"])
+           |> Enum.sort() ==
+             ["First", "Second, changed", "Third"]
+  end
+
   test "a request's scenario changes name their tests by pipeline and test name", ctx do
     source_test =
       pipeline_test!(ctx.source, pipeline_id(ctx.source, "Orders"), "accepts an order")

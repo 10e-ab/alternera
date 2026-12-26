@@ -75,6 +75,10 @@ defmodule Alternera.ExportImport.Exporter do
       "id" => test.id,
       "name" => test.name,
       "type" => to_string(test.type),
+      # When it was created, which an import keeps: what tells tests of
+      # one name apart on the next import (`Importer.match_tests/2`), and
+      # the order mocks of one priority are tried in.
+      "created_at" => created_at(test),
       "description" => test.description,
       "priority" => test.priority,
       "host_pattern" => Map.get(test, :host_pattern),
@@ -93,6 +97,9 @@ defmodule Alternera.ExportImport.Exporter do
     |> maybe_add_response(test, bodies, scope)
     |> maybe_add_probe_fields(test)
   end
+
+  defp created_at(%{inserted_at: %DateTime{} = at}), do: DateTime.to_iso8601(at)
+  defp created_at(_test), do: nil
 
   # Only stamped when the export is actually masked: an unmasked export must
   # stay byte for byte what it was before this field existed.
